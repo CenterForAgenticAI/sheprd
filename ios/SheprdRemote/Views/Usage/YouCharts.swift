@@ -60,12 +60,16 @@ struct YouHoursChart: View {
                 }
             }
             .chartXSelection(value: $selection)
+            // Days fall on the summary's fixed-offset midnights; bin them
+            // in that zone, not the phone's.
+            .environment(\.calendar, summary.calendar)
+            .environment(\.timeZone, summary.timeZone)
             .frame(height: 170)
             .accessibilityLabel(accessibilityText)
             HStack {
-                Text(days.first.map { label($0.date) } ?? "")
+                Text(days.first.map { summary.dayLabel($0.at) } ?? "")
                 Spacer()
-                Text(days.last.map { label($0.date) } ?? "")
+                Text(days.last.map { summary.dayLabel($0.at) } ?? "")
             }
             .font(.caption2)
             .foregroundStyle(.secondary)
@@ -103,11 +107,7 @@ struct YouHoursChart: View {
     /// `Nov 15 · you 1.2 h · agents 3.6 h · 46 prompts`.
     private func detail(_ day: YouDay) -> String {
         let prompts = day.prompts == 1 ? "one prompt" : "\(YouFormat.count(day.prompts)) prompts"
-        return "\(label(day.date)) · you \(YouFormat.duration(day.activeMs)) · agents \(YouFormat.duration(day.agentMs)) · \(prompts)"
-    }
-
-    private func label(_ date: Date) -> String {
-        date.formatted(.dateTime.month(.abbreviated).day())
+        return "\(summary.dayLabel(day.at)) · you \(YouFormat.duration(day.activeMs)) · agents \(YouFormat.duration(day.agentMs)) · \(prompts)"
     }
 
     private var accessibilityText: String {
@@ -188,8 +188,8 @@ struct YouEveryDayCard: View {
     /// each day's prompts.
     private var cells: [Int64?] {
         guard let first = summary.days.first else { return [] }
-        let weekday = Calendar.current.component(.weekday, from: first.date)
-        let lead = (weekday + 5) % 7
+        // The weekday under the summary's own offset, not the phone's zone.
+        let lead = summary.weekdayRow(first.at)
         return Array(repeating: nil, count: lead) + summary.days.map(\.prompts)
     }
 

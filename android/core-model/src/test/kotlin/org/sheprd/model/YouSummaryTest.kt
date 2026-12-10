@@ -71,7 +71,7 @@ class YouSummaryTest {
     @Test
     fun groupsDaysIntoMondayWeeks() {
         val you = SheprdJson.decodeFromString<YouSummary>(wire)
-        val weeks = you.weeks(ZoneOffset.UTC)
+        val weeks = you.weeks()
         // 1796284800000 is Thursday 2026-12-03 UTC; seven days span two Monday-first weeks.
         assertEquals(2, weeks.size)
         assertTrue(weeks.all { it.size == 7 })
@@ -79,7 +79,32 @@ class YouSummaryTest {
         assertEquals(you.days[0], weeks[0][3])
         assertEquals(you.days[4], weeks[1][0])
         assertNull(weeks[1][3])
-        assertTrue(YouSummary().weeks(ZoneOffset.UTC).isEmpty())
+        assertTrue(YouSummary().weeks().isEmpty())
+    }
+
+    @Test
+    fun placesDaysUnderTheQueryOffset() {
+        val minus4h = -4L * 3_600_000L
+        val jan15 = YouDay(at = java.time.Instant.parse("2026-01-15T04:00:00Z").toEpochMilli(), prompts = 3)
+        val you = SheprdJson.decodeFromString<YouSummary>(
+            """{"offset":$minus4h,"days":[{"at":${jan15.at},"prompts":3}]}""",
+        )
+        assertEquals(java.time.LocalDate.of(2026, 1, 15), you.dateOf(jan15.at))
+        assertEquals("Jan 15", YouFormat.day(jan15.at, you.zone))
+        val weeks = you.weeks()
+        assertEquals(1, weeks.size)
+        assertEquals(jan15, weeks[0][3]) // Monday first: Thursday is row 3.
+
+        // US clocks spring forward on 2026-03-08. Days counted at -4 h still land on two dates,
+        // where the phone's zone (still -5 h on Mar 7) would have pulled the first into Mar 6.
+        val mar7 = YouDay(at = java.time.Instant.parse("2026-03-07T04:00:00Z").toEpochMilli(), prompts = 1)
+        val mar8 = YouDay(at = java.time.Instant.parse("2026-03-08T04:00:00Z").toEpochMilli(), prompts = 2)
+        val dst = YouSummary(offset = minus4h, days = listOf(mar7, mar8))
+        assertEquals(java.time.LocalDate.of(2026, 3, 7), dst.dateOf(mar7.at))
+        assertEquals(java.time.LocalDate.of(2026, 3, 8), dst.dateOf(mar8.at))
+        val placed = dst.weeks().flatten().filterNotNull()
+        assertEquals(listOf(mar7, mar8), placed)
+        assertEquals(ZoneOffset.UTC, YouSummary().zone)
     }
 
     @Test

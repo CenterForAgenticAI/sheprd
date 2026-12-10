@@ -68,8 +68,7 @@ struct YouSections: View {
     private var note: String {
         let base = "Hours are estimates: each prompt counts the time since your previous one, at most 10 minutes; agents count the pauses between their steps, at most 10 minutes each."
         guard let since = summary.historySince else { return base }
-        let day = Date(timeIntervalSince1970: TimeInterval(since) / 1000)
-            .formatted(.dateTime.month(.abbreviated).day().year())
+        let day = summary.dayLabel(since, year: true)
         return "\(base) History goes back to \(day)."
     }
 

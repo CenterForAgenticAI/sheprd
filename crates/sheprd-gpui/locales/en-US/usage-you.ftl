@@ -87,3 +87,4 @@ usage-you-share-failed-title = Could not make the card
 usage-you-share-draw-failed = The card could not be drawn: { $error }
 # $path is where the card was to be saved; $error is the system's reason.
 usage-you-share-save-failed = Could not save { $path }: { $error }
+usage-you-share-no-folder = There is no folder to save the card in.

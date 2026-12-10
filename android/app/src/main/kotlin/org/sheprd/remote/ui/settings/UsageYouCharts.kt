@@ -54,7 +54,7 @@ internal fun YouHoursPerDayChart(summary: YouSummary) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val day = selected?.let { days.getOrNull(it) }
         Text(
-            day?.let { YouFormat.dayDetail(it) } ?: "Touch a bar to see that day",
+            day?.let { YouFormat.dayDetail(it, summary.zone) } ?: "Touch a bar to see that day",
             style = MaterialTheme.typography.labelMedium,
             color = if (day == null) muted else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -105,8 +105,8 @@ internal fun YouHoursPerDayChart(summary: YouSummary) {
         }
         if (days.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(YouFormat.day(days.first().at), style = label, color = muted)
-                if (days.size > 1) Text(YouFormat.day(days.last().at), style = label, color = muted)
+                Text(YouFormat.day(days.first().at, summary.zone), style = label, color = muted)
+                if (days.size > 1) Text(YouFormat.day(days.last().at, summary.zone), style = label, color = muted)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -215,7 +215,7 @@ internal fun YouHeatmap(summary: YouSummary) {
             }
         }
         Text(
-            selected?.let { YouFormat.dayDetail(it) } ?: "Touch a day to see it",
+            selected?.let { YouFormat.dayDetail(it, summary.zone) } ?: "Touch a day to see it",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

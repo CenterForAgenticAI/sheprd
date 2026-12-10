@@ -66,16 +66,16 @@ object YouFormat {
     fun share(percent: Double?): String =
         if (percent == null || !percent.isFinite()) "—" else "${String.format(Locale.ROOT, "%.1f", percent)}%"
 
-    /** A day for the chart's detail line: `Nov 15`. */
-    fun day(atMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    /** A day for the chart's detail line: `Nov 15`; pass the summary's [YouSummary.zone]. */
+    fun day(atMs: Long, zone: ZoneId): String =
         DateTimeFormatter.ofPattern("MMM d", Locale.US).format(Instant.ofEpochMilli(atMs).atZone(zone))
 
-    /** A full date for the footer: `Jul 17, 2026`. */
-    fun date(atMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    /** A full date for the footer: `Jul 17, 2026`; pass the summary's [YouSummary.zone]. */
+    fun date(atMs: Long, zone: ZoneId): String =
         DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US).format(Instant.ofEpochMilli(atMs).atZone(zone))
 
     /** The selected day of the Hours per day chart. */
-    fun dayDetail(day: YouDay, zone: ZoneId = ZoneId.systemDefault()): String {
+    fun dayDetail(day: YouDay, zone: ZoneId): String {
         val prompts = if (day.prompts == 1L) "1 prompt" else "${count(day.prompts)} prompts"
         return "${day(day.at, zone)} · you ${duration(day.activeMs)} · agents ${duration(day.agentMs)} · $prompts"
     }

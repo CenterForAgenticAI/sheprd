@@ -37,11 +37,17 @@ struct UsageYouPage<Controls: View>: View {
             if let key { await store.load(key, model: model) }
         }
         // Runs on every visit and when the computer comes online, so a read
-        // that failed while it was connecting, or one gone stale, is redone.
+        // that failed while it was connecting, or one gone stale, is redone;
+        // then reads again each minute while the page is open. The task
+        // ends when the page goes away or the range or computer changes,
+        // and the summary on screen stays while each read runs.
         .task(id: fetchTrigger) {
             guard let trigger = fetchTrigger, trigger.online else { return }
-            if store.needsRead(trigger.key) {
-                await store.load(trigger.key, model: model)
+            while !Task.isCancelled {
+                if store.needsRead(trigger.key) {
+                    await store.load(trigger.key, model: model)
+                }
+                try? await Task.sleep(for: .seconds(YouSummaryStore.freshFor))
             }
         }
         .onChange(of: key.flatMap { store.entries[$0]?.summary }, initial: true) { _, summary in

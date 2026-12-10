@@ -22,6 +22,10 @@ public struct YouSummary: Decodable, Equatable, Sendable {
     public var range: Range
     public var since: Int64
     public var until: Int64
+    /// The query's offset from UTC in milliseconds, east positive: every
+    /// day and time here is local under this fixed offset, whatever
+    /// daylight saving did since. 0 from older computers.
+    public var offset: Int64
     /// The oldest prompt the computer knows of, nil with none.
     public var historySince: Int64?
     public var totals: YouTotals
@@ -44,6 +48,7 @@ public struct YouSummary: Decodable, Equatable, Sendable {
         range: Range,
         since: Int64,
         until: Int64,
+        offset: Int64 = 0,
         historySince: Int64? = nil,
         totals: YouTotals = YouTotals(),
         previous: YouTotals = YouTotals(),
@@ -60,6 +65,7 @@ public struct YouSummary: Decodable, Equatable, Sendable {
         self.range = range
         self.since = since
         self.until = until
+        self.offset = offset
         self.historySince = historySince
         self.totals = totals
         self.previous = previous
@@ -75,7 +81,7 @@ public struct YouSummary: Decodable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case range, since, until, totals, previous, days, hours, streak
+        case range, since, until, offset, totals, previous, days, hours, streak
         case devices, agents, models, projects, app
         case historySince = "history_since"
         case medianWords = "median_words"
@@ -86,6 +92,7 @@ public struct YouSummary: Decodable, Equatable, Sendable {
         range = try container.decode(Range.self, forKey: .range)
         since = try container.decode(Int64.self, forKey: .since)
         until = try container.decode(Int64.self, forKey: .until)
+        offset = try container.decodeIfPresent(Int64.self, forKey: .offset) ?? 0
         historySince = try container.decodeIfPresent(Int64.self, forKey: .historySince)
         totals = try container.decodeIfPresent(YouTotals.self, forKey: .totals) ?? YouTotals()
         previous = try container.decodeIfPresent(YouTotals.self, forKey: .previous) ?? YouTotals()
@@ -115,6 +122,39 @@ public struct YouSummary: Decodable, Equatable, Sendable {
         guard total > 0 else { return nil }
         let night = hours.enumerated().filter { Self.isLate(hour: $0.offset) }.reduce(Int64(0)) { $0 + $1.element }
         return Double(night) / Double(total)
+    }
+
+    /// The summary's own fixed zone: its offset, never the phone's zone
+    /// now or at that date, so a day stays on its date across daylight
+    /// saving changes.
+    public var timeZone: TimeZone {
+        TimeZone(secondsFromGMT: Int(offset / 1000)) ?? .gmt
+    }
+
+    /// A Gregorian calendar in the summary's zone.
+    public var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return calendar
+    }
+
+    /// The date of a time here, as a Date to format in `timeZone`.
+    public func date(_ at: Int64) -> Date {
+        Date(timeIntervalSince1970: TimeInterval(at) / 1000)
+    }
+
+    /// `Jan 15` (with the year, `Jan 15, 2026`) for a time here, in the
+    /// summary's zone.
+    public func dayLabel(_ at: Int64, year: Bool = false, locale: Locale = .current) -> String {
+        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
+            .month(.abbreviated).day()
+        if year { style = style.year() }
+        return date(at).formatted(style)
+    }
+
+    /// The row of a day's weekday, Monday 0 to Sunday 6.
+    public func weekdayRow(_ at: Int64) -> Int {
+        (calendar.component(.weekday, from: date(at)) + 5) % 7
     }
 
     /// The most prompts on any one day, at least 1.

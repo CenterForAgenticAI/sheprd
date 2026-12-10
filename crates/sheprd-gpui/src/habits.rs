@@ -112,20 +112,22 @@ pub(crate) fn install(cx: &mut App) {
     .detach();
 }
 
-/// Everything this app saved since it started. Saving and reading hold it
-/// with the file, so a read sees the file and what it holds of this app's
-/// counts together, and the page can add only what came after.
+/// Held across each read and write of the counts file, off the UI thread,
+/// so a read sees the file and [`SAVED`] as of the same save.
+static FILE: Mutex<()> = Mutex::new(());
+/// Everything this app saved since it started, changed only while [`FILE`]
+/// is held; drawing reads it without ever waiting on the disk.
 static SAVED: Mutex<Option<Day>> = Mutex::new(None);
 
-fn saved_lock() -> MutexGuard<'static, Option<Day>> {
-    SAVED.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(mutex: &'static Mutex<T>) -> MutexGuard<'static, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn save(path: &Path, day: &Day) {
-    let mut saved = saved_lock();
+    let _file = lock(&FILE);
     let today = chrono::Local::now().date_naive().to_string();
     match Counts::add(path, &today, day) {
-        Ok(()) => saved.get_or_insert_with(Day::default).add(day),
+        Ok(()) => lock(&SAVED).get_or_insert_with(Day::default).add(day),
         Err(error) => tracing::warn!(%error, "could not save usage counts"),
     }
 }
@@ -133,13 +135,14 @@ fn save(path: &Path, day: &Day) {
 /// The saved counts, or none when they do not read, with what this app had
 /// saved when they were read. Blocking: reads the file.
 pub(crate) fn load(path: &Path) -> (Option<Counts>, Day) {
-    let saved = saved_lock();
-    (Counts::load(path).ok(), saved.clone().unwrap_or_default())
+    let _file = lock(&FILE);
+    let counts = Counts::load(path).ok();
+    (counts, saved())
 }
 
-/// What this app saved since it started.
+/// What this app saved since it started. Never waits on the file.
 pub(crate) fn saved() -> Day {
-    saved_lock().clone().unwrap_or_default()
+    lock(&SAVED).clone().unwrap_or_default()
 }
 
 #[cfg(test)]

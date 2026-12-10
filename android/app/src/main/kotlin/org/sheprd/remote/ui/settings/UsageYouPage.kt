@@ -38,6 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -48,6 +51,9 @@ import org.sheprd.model.YouRange
 import org.sheprd.model.YouSummary
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
+
+/** How often the You page reads its summary again while it is on screen. */
+private const val REFRESH_MS = 60_000L
 
 /** The You page: how you work with your agents on one computer. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,8 +81,17 @@ internal fun UsageYouContent(fleet: FleetController, range: YouRange) {
     val stale = fresh == null && entry?.tooOld != true && entry?.error == null
     val summary = fresh ?: lastShown.value.takeIf { stale }
 
-    LaunchedEffect(key, online) {
-        if (online) UsageYouStore.load(fleet, key)
+    // Read now, then once a minute while this page is shown and the app is in the foreground;
+    // the store keeps the current summary on screen during each read.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(key, online, lifecycle) {
+        if (!online) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                UsageYouStore.load(fleet, key)
+                delay(REFRESH_MS)
+            }
+        }
     }
 
     val context = LocalContext.current
@@ -136,7 +151,8 @@ internal fun UsageYouContent(fleet: FleetController, range: YouRange) {
                     color = if (shareMessage != null) WarningOrange else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (entry?.loading == true && !pulling) LinearProgressIndicator(Modifier.fillMaxWidth())
+            // The minute-by-minute reads stay quiet; show progress only while nothing for this range is on screen yet.
+            if (entry?.loading == true && fresh == null && !pulling) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         PullToRefreshBox(
             isRefreshing = pulling,
@@ -227,7 +243,7 @@ private fun LazyListScope.youItems(
             padded("commands") {
                 YouBarList("Commands you run most", summary.app.commands.map { YouBarRow(YouFormat.commandName(it.name), it.count) })
             }
-            padded("footnote") { YouFootnote(summary.historySince) }
+            padded("footnote") { YouFootnote(summary) }
         }
     }
 }

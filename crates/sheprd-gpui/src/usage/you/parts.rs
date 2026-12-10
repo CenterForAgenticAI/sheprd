@@ -2,7 +2,7 @@
 //! day, prompts by hour, the year of days, and labelled bars.
 
 use crate::{i18n::fl, usage::activity::parts::Paint};
-use chrono::{Datelike, Local, TimeZone};
+use chrono::{DateTime, Datelike, NaiveDateTime};
 use gpui::{prelude::*, *};
 use sheprd_traces::habits::Summary;
 
@@ -50,11 +50,15 @@ pub(super) fn change(now: i64, before: i64, range: &str) -> String {
     )
 }
 
-/// `Dec 9`, in local time.
-pub(super) fn day(at: i64) -> String {
-    Local
-        .timestamp_millis_opt(at)
-        .single()
+/// The time `at` reads as at `offset` from UTC: the offset the summary's
+/// days were cut at, so a daylight-saving change never moves a day.
+fn local(at: i64, offset: i64) -> Option<NaiveDateTime> {
+    DateTime::from_timestamp_millis(at + offset).map(|time| time.naive_utc())
+}
+
+/// `Dec 9`, on the summary's own calendar.
+pub(super) fn day(at: i64, offset: i64) -> String {
+    local(at, offset)
         .map(|time| time.format("%b %-d").to_string())
         .unwrap_or_default()
 }
@@ -86,7 +90,7 @@ pub(super) fn hours_chart(
         .map(|day| {
             fl!(
                 "usage-you-chart-day",
-                day = self::day(day.at),
+                day = self::day(day.at, summary.offset),
                 you = duration(day.active_ms),
                 agents = duration(day.agent_ms),
                 prompts = day.prompts
@@ -164,8 +168,13 @@ pub(super) fn hours_chart(
                 .justify_between()
                 .text_size(paint.small())
                 .text_color(rgb(theme.muted))
-                .children(summary.days.first().map(|first| day(first.at)))
-                .children(summary.days.last().map(|last| day(last.at))),
+                .children(
+                    summary
+                        .days
+                        .first()
+                        .map(|first| day(first.at, summary.offset)),
+                )
+                .children(summary.days.last().map(|last| day(last.at, summary.offset))),
         )
         .child(
             div()
@@ -240,9 +249,7 @@ pub(super) fn every_day(paint: &Paint, summary: &Summary) -> Div {
         .unwrap_or(0)
         .max(1);
     let lead = summary.days.first().map_or(0, |first| {
-        Local
-            .timestamp_millis_opt(first.at)
-            .single()
+        local(first.at, summary.offset)
             .map_or(0, |time| time.weekday().num_days_from_monday() as usize)
     });
     let mut cells: Vec<Option<i64>> = vec![None; lead];
@@ -322,6 +329,18 @@ pub(super) fn command_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{command_name, count, late};
+    use chrono::Datelike;
+
+    #[test]
+    fn days_read_on_the_summary_calendar_not_todays_zone() {
+        // A New York summer query (UTC-4) still names a winter day by the
+        // date it was cut on.
+        let offset = -4 * 3_600_000;
+        let winter = 1_768_449_600_000; // 2026-01-15T04:00:00Z
+        assert_eq!(super::day(winter, offset), "Jan 15");
+        let weekday = super::local(winter, offset).map(|time| time.weekday());
+        assert_eq!(weekday, Some(chrono::Weekday::Thu));
+    }
 
     #[test]
     fn names_counts_and_late_hours() {

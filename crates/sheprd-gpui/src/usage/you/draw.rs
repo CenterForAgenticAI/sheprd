@@ -127,7 +127,7 @@ impl SheprdWindow {
         };
         let long = matches!(summary.range, Range::Quarter | Range::Year);
         let note = match summary.history_since {
-            Some(since) => fl!("usage-you-note", day = parts::day(since)),
+            Some(since) => fl!("usage-you-note", day = parts::day(since, summary.offset)),
             None => fl!("usage-you-note-empty"),
         };
         body.child(headline(&paint, &summary))

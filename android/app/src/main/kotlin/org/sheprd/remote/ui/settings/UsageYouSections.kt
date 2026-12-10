@@ -183,8 +183,8 @@ internal fun YouBarList(title: String, rows: List<YouBarRow>, agentsColored: Boo
 }
 
 @Composable
-internal fun YouFootnote(historySince: Long?) {
-    val history = historySince?.let { " History goes back to ${YouFormat.date(it)}." }.orEmpty()
+internal fun YouFootnote(summary: YouSummary) {
+    val history = summary.historySince?.let { " History goes back to ${YouFormat.date(it, summary.zone)}." }.orEmpty()
     Text(
         "Hours are estimates: each prompt counts the time since your previous one, at most 10 minutes; " +
             "agents count the pauses between their steps, at most 10 minutes each.$history",

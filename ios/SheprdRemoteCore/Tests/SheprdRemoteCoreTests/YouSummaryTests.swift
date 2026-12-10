@@ -116,6 +116,24 @@ struct YouSummaryTests {
         #expect(YouFormat.streak(41) == "41 days")
     }
 
+    @Test func placesDaysUnderTheSummaryOffset() throws {
+        // New York in summer: 4 h behind UTC; its midnight is 04:00 UTC.
+        let json = #"{"range":"7d","since":1768449600000,"until":1768536000000,"offset":-14400000,"days":[{"at":1768449600000}]}"#
+        let summary = try JSONDecoder().decode(YouSummary.self, from: Data(json.utf8))
+        #expect(summary.offset == -14_400_000)
+        let at = try #require(summary.days.first?.at)
+        #expect(at == 1_768_449_600_000) // 2026-01-15T04:00:00Z
+        #expect(summary.dayLabel(at, locale: Locale(identifier: "en_US")) == "Jan 15")
+        #expect(summary.dayLabel(at, year: true, locale: Locale(identifier: "en_US")) == "Jan 15, 2026")
+        #expect(summary.weekdayRow(at) == 3) // Thursday, Monday first
+        let parts = summary.calendar.dateComponents([.year, .month, .day], from: summary.date(at))
+        #expect(parts.year == 2026 && parts.month == 1 && parts.day == 15)
+        // An older computer sends no offset: UTC.
+        let old = try JSONDecoder().decode(YouSummary.self, from: Data(#"{"range":"7d","since":0,"until":1}"#.utf8))
+        #expect(old.offset == 0)
+        #expect(old.dayLabel(0, locale: Locale(identifier: "en_US")) == "Jan 1")
+    }
+
     @Test func writesShareText() {
         let hour: Int64 = 3_600_000
         var summary = YouSummary(

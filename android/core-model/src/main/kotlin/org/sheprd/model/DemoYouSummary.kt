@@ -3,6 +3,7 @@ package org.sheprd.model
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 /** Deterministic prompting habits for the demo computers' You page. */
 object DemoYouSummary {
@@ -62,7 +63,9 @@ object DemoYouSummary {
             DemoData.laptop.device -> laptop
             else -> return null
         }
-        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        // Like the computer, place every day under one fixed offset: the phone's offset right now.
+        val fixed = zone.rules.getOffset(Instant.ofEpochMilli(nowMs))
+        val today = Instant.ofEpochMilli(nowMs).atOffset(fixed).toLocalDate()
         val first = today.minusDays(range.days - 1L)
         val random = Lcg(device.hashCode().toLong() * 17L + range.ordinal)
         val days = (0 until range.days).map { index ->
@@ -72,7 +75,7 @@ object DemoYouSummary {
             val prompts = if (quiet) 0L else (profile.promptsPerDay * (0.3 + random.next() * 1.4)).toLong()
             val activeMs = prompts * (2 + (random.next() * 3).toLong()) * MINUTE_MS
             val agentMs = (activeMs * profile.leverage * (0.6 + random.next() * 0.8)).toLong()
-            YouDay(at = midnight(date, zone), prompts = prompts, activeMs = activeMs, agentMs = agentMs)
+            YouDay(at = midnight(date, fixed), prompts = prompts, activeMs = activeMs, agentMs = agentMs)
         }
         val prompts = days.sumOf { it.prompts }
         val activeMs = days.sumOf { it.activeMs }
@@ -94,9 +97,10 @@ object DemoYouSummary {
         val streak = days.takeLastWhile { it.prompts > 0 }.size.toLong()
         return YouSummary(
             range = range.wire,
-            since = midnight(first, zone),
+            since = midnight(first, fixed),
             until = nowMs,
-            historySince = midnight(today.minusDays(400), zone),
+            historySince = midnight(today.minusDays(400), fixed),
+            offset = fixed.totalSeconds * 1_000L,
             totals = totals,
             previous = totals.copy(
                 prompts = prompts * 4 / 5,
@@ -132,7 +136,7 @@ object DemoYouSummary {
             .filter { it.count > 0 }
             .sortedByDescending { it.count }
 
-    private fun midnight(date: LocalDate, zone: ZoneId): Long = date.atStartOfDay(zone).toInstant().toEpochMilli()
+    private fun midnight(date: LocalDate, offset: ZoneOffset): Long = date.atStartOfDay(offset).toInstant().toEpochMilli()
 
     /** A tiny deterministic generator so the demo page looks the same on every visit. */
     private class Lcg(seed: Long) {

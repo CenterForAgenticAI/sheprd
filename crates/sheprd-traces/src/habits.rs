@@ -122,10 +122,15 @@ impl Query {
 
     /// The local date `at` falls on, as `YYYY-MM-DD`.
     pub fn date(&self, at: i64) -> String {
-        chrono::DateTime::from_timestamp_millis(at + self.offset)
-            .map(|time| time.date_naive().to_string())
-            .unwrap_or_default()
+        date(at, self.offset)
     }
+}
+
+/// The date `at` falls on at `offset` from UTC, as `YYYY-MM-DD`.
+pub fn date(at: i64, offset: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(at + offset)
+        .map(|time| time.date_naive().to_string())
+        .unwrap_or_default()
 }
 
 /// Totals of a span.
@@ -188,6 +193,11 @@ pub struct Summary {
     pub range: Range,
     pub since: i64,
     pub until: i64,
+    /// The offset from UTC the days were cut at, in milliseconds: a day's
+    /// date is the UTC date of `at + offset`, whatever zone the reader is
+    /// in now, so daylight-saving changes never move a day.
+    #[serde(default)]
+    pub offset: i64,
     /// The oldest prompt the index holds, on any machine.
     pub history_since: Option<i64>,
     pub totals: Totals,
@@ -216,6 +226,7 @@ impl Summary {
             range: query.range,
             since: query.since,
             until: query.until,
+            offset: query.offset,
             hours: vec![0; 24],
             days: (0..query.range.days())
                 .map(|index| Day {

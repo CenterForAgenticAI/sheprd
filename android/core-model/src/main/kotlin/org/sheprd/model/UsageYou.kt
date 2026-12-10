@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * Your own prompting habits on one computer, decoded from
@@ -18,6 +18,12 @@ data class YouSummary(
     val since: Long = 0L,
     val until: Long = 0L,
     @SerialName("history_since") val historySince: Long? = null,
+    /**
+     * The query's fixed offset from UTC in milliseconds, east positive (the `tz` sent, times 60 000).
+     * Every day's `at`, [since], [until], and [historySince] is local time under this offset;
+     * older computers omit it (0, UTC).
+     */
+    val offset: Long = 0L,
     val totals: YouTotals = YouTotals(),
     val previous: YouTotals? = null,
     val days: List<YouDay> = emptyList(),
@@ -30,6 +36,13 @@ data class YouSummary(
     val projects: List<YouCount> = emptyList(),
     val app: YouApp = YouApp(),
 ) {
+    /** The fixed offset every time in this summary is local to; never the phone's current zone. */
+    val zone: ZoneOffset
+        get() = ZoneOffset.ofTotalSeconds((offset / 1_000L).coerceIn(-MAX_OFFSET_SECONDS, MAX_OFFSET_SECONDS).toInt())
+
+    /** The calendar date [atMs] falls on under [offset]. */
+    fun dateOf(atMs: Long): LocalDate = Instant.ofEpochMilli(atMs).atOffset(zone).toLocalDate()
+
     val isEmpty: Boolean
         get() = totals.prompts <= 0L && totals.activeMs <= 0L && totals.agentMs <= 0L
 
@@ -61,9 +74,9 @@ data class YouSummary(
      * The days as calendar weeks starting Monday, each column seven slots
      * (Monday first); slots outside the range are null.
      */
-    fun weeks(zone: ZoneId = ZoneId.systemDefault()): List<List<YouDay?>> {
+    fun weeks(): List<List<YouDay?>> {
         if (days.isEmpty()) return emptyList()
-        val byDate = days.associateBy { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
+        val byDate = days.associateBy { dateOf(it.at) }
         val first = byDate.keys.min()
         val last = byDate.keys.max()
         var monday: LocalDate = first.with(DayOfWeek.MONDAY)
@@ -79,6 +92,9 @@ data class YouSummary(
     companion object {
         /** 10 pm through 4 am: the hours drawn in the agents' color. */
         val NIGHT_HOURS: Set<Int> = setOf(22, 23, 0, 1, 2, 3, 4)
+
+        /** java.time's limit for a fixed offset: ±18 hours. */
+        private const val MAX_OFFSET_SECONDS = 18L * 3_600L
     }
 }
 

@@ -85,6 +85,7 @@ extension DemoData {
             range: range,
             since: since,
             until: nowMs,
+            offset: offset,
             historySince: nowMs - 420 * day,
             totals: totals,
             previous: previous,
