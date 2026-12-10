@@ -16,10 +16,7 @@ fn removing_a_key_keeps_the_other_lines() {
         format!("# mine\nOTHER=1\nKEY={SECRET}\n")
     );
     assert!(remove(&roots, "KEY", &dest).unwrap());
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        "# mine\nOTHER=1\n"
-    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# mine\nOTHER=1\n");
     // Nothing left to remove, and a key that only shares a prefix stays.
     assert!(!remove(&roots, "KEY", &dest).unwrap());
     assert!(!remove(&roots, "OTHE", &dest).unwrap());

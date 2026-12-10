@@ -133,7 +133,9 @@ pub fn is_receipt_for(text: &str, key: &str) -> bool {
             .and_then(|rest| rest.strip_prefix(key))
             .and_then(|rest| rest.strip_prefix(" ("))
             .and_then(|rest| rest.split_once(" bytes) "))
-            .is_some_and(|(count, _)| !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()))
+            .is_some_and(|(count, _)| {
+                !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit())
+            })
     })
 }
 

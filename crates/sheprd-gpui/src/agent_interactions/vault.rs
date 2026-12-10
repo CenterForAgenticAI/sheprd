@@ -18,9 +18,7 @@ use std::path::{Path, PathBuf};
 pub(crate) fn parse_destination(raw: &str) -> Result<Destination, Error> {
     match writer::parse_destination(raw)? {
         destination @ (Destination::EnvFile(_) | Destination::Keychain(_)) => Ok(destination),
-        Destination::File(_) | Destination::Env => {
-            Err(writer::Error::InvalidDestination.into())
-        }
+        Destination::File(_) | Destination::Env => Err(writer::Error::InvalidDestination.into()),
     }
 }
 
