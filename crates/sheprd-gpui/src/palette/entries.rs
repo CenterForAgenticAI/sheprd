@@ -103,6 +103,7 @@ impl SheprdWindow {
                     }
                     Command::TryDemo => !crate::demo::active(),
                     Command::DemoJournal => crate::demo::active(),
+                    Command::TakeTour => self.config.features.onboarding_tour,
                     _ => true,
                 })
                 .map(|info| {
