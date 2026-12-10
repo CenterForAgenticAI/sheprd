@@ -60,14 +60,14 @@ pub(crate) struct RailHandler {
 impl Handler for RailHandler {
     fn instructions(&mut self) -> Option<String> {
         Some(
-            "These tools manage structured panels in the chat right sidebar (beside Pull \
-             requests, TODO, Shells, and Changed files). Use `rail_upsert` with a stable `id` \
-             to create or update a live progress tracker, interactive checklist, metric grid, \
-             findings list, key-value metadata, score bar, table, or log tail in place without \
-             spamming the transcript. Pass `\"scope\": \"worktree\"` to share panels (such as \
-             security findings or review checklists) across every chat tab in the same worktree; \
-             omit `scope` (or pass `\"tab\"`) for this chat tab only. Use `rail_remove` when \
-             finished."
+            "These tools manage structured panels in the chat right sidebar, which the user \
+             may call the context pane or right pane (beside Pull requests, TODO, Shells, and \
+             Changed files). Use `rail_upsert` with a stable `id` to create or update a live \
+             progress tracker, interactive checklist, metric grid, findings list, key-value \
+             metadata, score bar, table, or log tail in place without spamming the transcript. \
+             Pass `\"scope\": \"worktree\"` to share panels (such as security findings or review \
+             checklists) across every chat tab in the same worktree; omit `scope` (or pass \
+             `\"tab\"`) for this chat tab only. Use `rail_remove` when finished."
                 .to_owned(),
         )
     }
