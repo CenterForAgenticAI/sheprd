@@ -54,6 +54,21 @@ fn card_view(transcript: &Transcript, history: ShareHistory, include_tools: bool
     )
 }
 
+/// Returns the transcript from which a preview card is drawn for `policy`:
+/// live shares draw from the full shared history (since guests can page back),
+/// whereas static snapshots draw strictly from the bounded `projected`
+/// snapshot so the card never describes omitted messages.
+pub(super) fn card_source(
+    transcript: &Transcript,
+    projected: &Transcript,
+    policy: Policy,
+) -> Transcript {
+    match policy.mode {
+        ShareMode::Live => card_view(transcript, policy.history, policy.include_tools),
+        ShareMode::Static => projected.clone(),
+    }
+}
+
 /// Runs the exact guest projection filter for the owner's preview dialog,
 /// and draws the card the link would show through the same filter; the PNG
 /// comes back beside the preview, for [`super::Service::approve`].
@@ -62,26 +77,20 @@ pub(crate) fn project_preview(
     policy: Policy,
     expires_ms: Option<u64>,
 ) -> Result<(SharePreview, Option<Vec<u8>>)> {
-    let (projected, card_history) = match policy.mode {
-        ShareMode::Live => (
-            project(transcript, policy.history, policy.include_tools)?,
-            policy.history,
-        ),
-        ShareMode::Static => (
-            projection::static_snapshot(
-                transcript,
-                Content {
-                    tools: policy.include_tools,
-                },
-            )?,
-            ShareHistory::All,
-        ),
+    let projected = match policy.mode {
+        ShareMode::Live => project(transcript, policy.history, policy.include_tools)?,
+        ShareMode::Static => projection::static_snapshot(
+            transcript,
+            Content {
+                tools: policy.include_tools,
+            },
+        )?,
     };
     // Nothing to copy or draw when no image was asked for.
     let png = match policy.card {
         ShareCard::None => None,
         style => card::png(
-            &card_view(transcript, card_history, policy.include_tools),
+            &card_source(transcript, &projected, policy),
             style,
             expires_ms,
         )

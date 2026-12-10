@@ -56,17 +56,19 @@ impl Error {
                 ServiceError::NoRelays
                 | ServiceError::NotReady
                 | ServiceError::StaticUnsupported
+                | ServiceError::StaticLimitReached
                 | ServiceError::EmptySnapshot,
             ) => StatusCode::CONFLICT,
             Self::Service(ServiceError::UnknownChat(_) | ServiceError::UnknownShare) => {
                 StatusCode::NOT_FOUND
             }
-            Self::Service(ServiceError::Relay(_) | ServiceError::RemoteAttach(_)) => {
-                StatusCode::BAD_GATEWAY
-            }
-            Self::Service(ServiceError::Sharing(_)) | Self::Join => {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
+            Self::Service(
+                ServiceError::Relay(_)
+                | ServiceError::RemoteAttach(_)
+                | ServiceError::StaticDeleteFailed { .. },
+            ) => StatusCode::BAD_GATEWAY,
+            Self::Service(ServiceError::Sharing(_) | ServiceError::StaticSaveFailed(_))
+            | Self::Join => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 }

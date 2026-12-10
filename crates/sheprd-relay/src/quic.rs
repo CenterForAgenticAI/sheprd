@@ -30,7 +30,7 @@ use tokio::{sync::broadcast::error::RecvError, time::timeout};
 /// How long a new stream has to send its request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long reading a static snapshot's sealed bytes (and optional card) may take.
-const STATIC_READ_TIMEOUT: Duration = Duration::from_secs(30);
+const STATIC_READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// PNG file header validated on uploaded static link-preview cards.
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 pub use crate::pin::client_transport;
@@ -299,18 +299,19 @@ async fn publish_static(
         Err(_) => return reply_and_end(&mut send, Status::Malformed).await,
     };
     let opt_card_id = (card_size > 0).then_some(card_id);
-    if let Err(status) = broker::check_publish_static(
+    let reservation = match broker::check_publish_static(
         &hub,
         address,
         token,
-        &id,
+        id,
         seconds,
         payload_size,
-        opt_card_id.as_ref(),
+        opt_card_id,
         card_size,
     ) {
-        return reply_and_end(&mut send, status).await;
-    }
+        Ok(reservation) => reservation,
+        Err(status) => return reply_and_end(&mut send, status).await,
+    };
     let total = payload_size.saturating_add(card_size);
     let reading = hub.large_messages();
     if !reading.hold(total) {
@@ -350,9 +351,7 @@ async fn publish_static(
         hub.offend(address, Offense::Malformed);
         return reply_and_end(&mut send, Status::Malformed).await;
     }
-    let stored = hub.publish_static(
-        address,
-        id,
+    let stored = reservation.commit(
         payload,
         card,
         delete_hash,

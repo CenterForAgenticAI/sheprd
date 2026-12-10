@@ -38,7 +38,14 @@ use std::{
 
 const FILE_VERSION: u32 = 1;
 const MAX_STATE_BYTES: usize = 128 * 1024;
-const MAX_STATIC_RECORDS: usize = 64;
+pub(crate) const MAX_STATIC_RECORDS: usize = 64;
+
+/// Why a new [`StaticRecord`] could not be stored on disk.
+#[derive(Debug)]
+pub(crate) enum InsertError {
+    LimitReached,
+    Io(std::io::Error),
+}
 
 /// A sealed static snapshot ready to upload, with its one-time link secret and
 /// owner delete token.
@@ -259,21 +266,38 @@ impl StaticStore {
         self.records.values().map(StaticRecord::summary).collect()
     }
 
-    pub(crate) fn insert(&mut self, record: StaticRecord, now_ms: u64) {
+    pub(crate) fn has_capacity(&mut self, now_ms: u64) -> bool {
+        let before = self.records.len();
         self.records.retain(|_, entry| entry.expires_ms > now_ms);
-        while self.records.len() >= MAX_STATIC_RECORDS {
-            let Some(oldest) = self
-                .records
-                .iter()
-                .min_by_key(|(_, entry)| entry.created_ms)
-                .map(|(id, _)| *id)
-            else {
-                break;
-            };
-            self.records.remove(&oldest);
+        if self.records.len() != before {
+            self.save_best_effort();
         }
-        self.records.insert(record.share, record);
-        self.save_best_effort();
+        self.records.len() < MAX_STATIC_RECORDS
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        record: StaticRecord,
+        now_ms: u64,
+    ) -> std::result::Result<(), InsertError> {
+        self.records.retain(|_, entry| entry.expires_ms > now_ms);
+        if self.records.len() >= MAX_STATIC_RECORDS && !self.records.contains_key(&record.share) {
+            return Err(InsertError::LimitReached);
+        }
+        let key = record.share;
+        let previous = self.records.insert(key, record);
+        if let Err(error) = save(&self.path, &self.records) {
+            match previous {
+                Some(old) => {
+                    self.records.insert(key, old);
+                }
+                None => {
+                    self.records.remove(&key);
+                }
+            }
+            return Err(InsertError::Io(error));
+        }
+        Ok(())
     }
 
     pub(crate) fn get(&self, share: ShareId) -> Option<StaticRecord> {
@@ -288,12 +312,11 @@ impl StaticStore {
         removed
     }
 
-    pub(crate) fn take_all(&mut self) -> Vec<StaticRecord> {
-        let all: Vec<StaticRecord> = std::mem::take(&mut self.records).into_values().collect();
-        if !all.is_empty() {
-            self.save_best_effort();
-        }
-        all
+    /// Returns a cloned snapshot of all tracked records without mutating or
+    /// clearing persisted state, so callers can confirm each relay deletion
+    /// before removing its record.
+    pub(crate) fn snapshot_all(&self) -> Vec<StaticRecord> {
+        self.records.values().cloned().collect()
     }
 
     fn save_best_effort(&self) {

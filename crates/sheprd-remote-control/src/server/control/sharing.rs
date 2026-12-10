@@ -121,7 +121,7 @@ pub(crate) fn answer(state: &Shared, runtime: &Handle, request: Request) -> Resp
         },
         Request::ShareStopAll => match runtime.block_on(sharing.stop_all(state.relay.as_deref())) {
             Ok(()) => Response::Done,
-            Err(error) => map_error(ServiceError::Sharing(error)),
+            Err(error) => map_error(error),
         },
         _ => Response::Error {
             code: ErrorCode::Unsupported,
@@ -137,6 +137,9 @@ fn map_error(error: ServiceError) -> Response {
         ServiceError::UnknownShare => ErrorCode::UnknownShare,
         ServiceError::StaticUnsupported => ErrorCode::Unsupported,
         ServiceError::NotReady
+        | ServiceError::StaticLimitReached
+        | ServiceError::StaticSaveFailed(_)
+        | ServiceError::StaticDeleteFailed { .. }
         | ServiceError::EmptySnapshot
         | ServiceError::RemoteAttach(_)
         | ServiceError::Sharing(_)

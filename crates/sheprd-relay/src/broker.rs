@@ -7,7 +7,8 @@ use crate::{
     RouteId,
     bucket::Outcome,
     hub::{
-        Accepted, DialRefusal, Hub, ListenRefusal, Registration, Session, snapshots::DeleteOutcome,
+        Accepted, DialRefusal, Hub, ListenRefusal, Registration, Session,
+        snapshots::{DeleteOutcome, StaticReservation},
     },
     metrics::{Dial, Listen, Offense},
     route::prove,
@@ -215,20 +216,19 @@ pub async fn dial(
     Ok((accepted, session))
 }
 
-/// Validates a static snapshot publish header before reading the payload bytes:
-/// checks per-address rate limit, listen token (on private relays), relay's
-/// configured max lifetime, and storage quotas / id availability.
+/// Validates a static snapshot publish header and reserves per-IP, wide-block,
+/// and global snapshot quota before reading the payload bytes.
 #[allow(clippy::too_many_arguments)]
 pub fn check_publish_static(
     hub: &Arc<Hub>,
     address: IpAddr,
     token: &[u8],
-    id: &InvitationId,
+    id: InvitationId,
     seconds: u32,
     payload_len: usize,
-    card_id: Option<&InvitationId>,
+    card_id: Option<InvitationId>,
     card_len: usize,
-) -> Result<(), Status> {
+) -> Result<StaticReservation, Status> {
     if let Some(offense) = limited(hub.allow_static_publish(address)) {
         if let Some(offense) = offense {
             hub.offend(address, offense);
@@ -248,10 +248,8 @@ pub fn check_publish_static(
         return Err(Status::Refused);
     }
     let total = payload_len.saturating_add(card_len);
-    if !hub.can_publish_static(address, id, card_id, total) {
-        return Err(Status::TooMany);
-    }
-    Ok(())
+    hub.reserve_static(address, id, card_id, total)
+        .ok_or(Status::TooMany)
 }
 
 /// Validates and performs an owner-authenticated early deletion of a static

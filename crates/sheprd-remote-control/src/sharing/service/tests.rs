@@ -524,5 +524,200 @@ async fn static_snapshot_uploads_sealed_survives_service_drop_and_clamps_to_rela
     assert!(!on_disk.contains(raw_secret));
     assert!(!on_disk.contains("Can you fix"));
 
+    // stop_all with no relays must report incomplete deletion AND preserve
+    // every unconfirmed record (and its delete token) on disk.
+    let stop_err = reopened.stop_all(None).await.unwrap_err();
+    assert!(matches!(
+        stop_err,
+        ServiceError::StaticDeleteFailed { remaining: 2 }
+    ));
+    assert_eq!(reopened.list().len(), 2);
+    drop(reopened);
+    let reopened_again =
+        tokio::task::spawn_blocking(move || Service::open(&dir.path().join("sharing")))
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(reopened_again.list().len(), 2);
+
     quic_task.abort();
+}
+
+#[test]
+fn static_store_refuses_new_records_at_limit_without_evicting_active_keys() {
+    use crate::sharing::static_share::{
+        InsertError, MAX_STATIC_RECORDS, StaticRecord, StaticStore,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let private_dir = dir.path().join("sharing");
+    let mut store = StaticStore::open(&private_dir, 1_000);
+    let make = |idx: u128, expires_ms: u64| StaticRecord {
+        share: ShareId(uuid::Uuid::from_u128(idx + 1)),
+        pane: "w1:p1".into(),
+        include_tools: false,
+        created_ms: 1_000 + idx as u64,
+        expires_ms,
+        relay: "https://relay.example.test".into(),
+        card: ShareCard::None,
+        id: [idx as u8; 16],
+        delete_token: [idx as u8; 32],
+    };
+    for i in 0..MAX_STATIC_RECORDS {
+        store.insert(make(i as u128, 100_000), 1_000).unwrap();
+    }
+    assert!(!store.has_capacity(1_000));
+    let overflow = make(999, 100_000);
+    assert!(matches!(
+        store.insert(overflow.clone(), 1_000),
+        Err(InsertError::LimitReached)
+    ));
+    // Every existing active record kept its delete token intact.
+    assert_eq!(store.list(1_000).len(), MAX_STATIC_RECORDS);
+    assert!(store.get(ShareId(uuid::Uuid::from_u128(1))).is_some());
+
+    // Once one is removed, inserting succeeds again.
+    store.remove(ShareId(uuid::Uuid::from_u128(1)));
+    assert!(store.has_capacity(1_000));
+    store.insert(overflow, 1_000).unwrap();
+    assert_eq!(store.list(1_000).len(), MAX_STATIC_RECORDS);
+}
+
+#[tokio::test]
+async fn static_upload_is_undone_when_saving_delete_token_fails() {
+    let (endpoint, info) =
+        sheprd_relay::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
+    let quic = endpoint.local_addr().unwrap();
+    let pin = URL_SAFE_NO_PAD
+        .decode(&info.pin)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let options = sheprd_relay::Options {
+        share_viewer: true,
+        public_host: Some("relay.example.test".into()),
+        max_static_share_duration: Some(Some(Duration::from_secs(1800))),
+        ..Default::default()
+    };
+    let (_, hub) = sheprd_relay::app(&options, Some(info)).unwrap();
+    let quic_task = tokio::spawn(sheprd_relay::quic::run(endpoint, Arc::clone(&hub)));
+
+    let dir = tempfile::tempdir().unwrap();
+    let sharing_dir = dir.path().join("sharing");
+    let service = tokio::task::spawn_blocking({
+        let sharing_dir = sharing_dir.clone();
+        move || Service::open(&sharing_dir)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+
+    // Place a non-empty directory at static-shares.json so persisting fails.
+    let blocker = sharing_dir.join("static-shares.json");
+    std::fs::create_dir_all(blocker.join("keep")).unwrap();
+
+    let relay = Endpoint::parse("https://relay.example.test").unwrap();
+    let err = service
+        .create_static_on(
+            "w1:p1",
+            &sample_transcript(),
+            &relay,
+            client::connect(quic, pin).await.unwrap(),
+            Support {
+                invitations: true,
+                cards: false,
+                static_max_secs: Some(1800),
+            },
+            &[],
+            false,
+            ShareCard::None,
+            None,
+            Duration::from_secs(600),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::StaticSaveFailed(_)));
+    // The failed save rolled back both local state and the uploaded relay blob.
+    assert!(service.list().is_empty());
+    // Relay quota stays clean: a subsequent publish on a fresh store works.
+    let _ = std::fs::remove_dir_all(&blocker);
+    let ok = service
+        .create_static_on(
+            "w1:p1",
+            &sample_transcript(),
+            &relay,
+            client::connect(quic, pin).await.unwrap(),
+            Support {
+                invitations: true,
+                cards: false,
+                static_max_secs: Some(1800),
+            },
+            &[],
+            false,
+            ShareCard::None,
+            None,
+            Duration::from_secs(600),
+        )
+        .await
+        .unwrap();
+    assert_eq!(service.list().len(), 1);
+    let (_, fragment) = ok.link.expose().split_once('#').unwrap();
+    let secret: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(
+            fragment
+                .strip_prefix(sheprd_chat_protocol::sharing::snapshot::STATIC_FRAGMENT_PREFIX)
+                .unwrap(),
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert!(hub.snapshot(&sheprd_tunnel::sealed::id(&secret)).is_some());
+    quic_task.abort();
+}
+
+#[test]
+fn static_preview_card_uses_bounded_snapshot_not_omitted_messages() {
+    use sheprd_chat_protocol::sharing::snapshot::MAX_STATIC_ENTRIES;
+    let mut transcript = Transcript {
+        agent: "Claude".into(),
+        ..Transcript::default()
+    };
+    transcript.entries.push(Entry {
+        id: EntryId(1),
+        kind: EntryKind::User {
+            text: "OMITTED_EARLIEST_PROMPT".into(),
+            files: 0,
+            note: None,
+            guest: None,
+        },
+    });
+    for i in 2..=(MAX_STATIC_ENTRIES as u64 + 10) {
+        transcript.entries.push(Entry {
+            id: EntryId(i),
+            kind: EntryKind::User {
+                text: format!("kept prompt {i}"),
+                files: 0,
+                note: None,
+                guest: None,
+            },
+        });
+    }
+    let projected =
+        crate::sharing::projection::static_snapshot(&transcript, Content { tools: false }).unwrap();
+    assert_eq!(projected.entries.len(), MAX_STATIC_ENTRIES);
+    assert!(projected.truncated);
+    let static_policy = Policy {
+        mode: ShareMode::Static,
+        history: ShareHistory::All,
+        include_tools: false,
+        card: ShareCard::Activity,
+    };
+    let source = preview::card_source(&transcript, &projected, static_policy);
+    assert_eq!(source.entries.len(), MAX_STATIC_ENTRIES);
+    assert!(matches!(
+        &source.entries[0].kind,
+        EntryKind::User { text, .. } if text == "kept prompt 11"
+    ));
+    let (preview, _) = project_preview(&transcript, static_policy, None).unwrap();
+    assert!(preview.truncated);
+    assert_eq!(preview.total_entries, MAX_STATIC_ENTRIES);
 }

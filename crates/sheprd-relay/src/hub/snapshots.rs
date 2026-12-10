@@ -11,7 +11,7 @@ use crate::{
     wire::{DeleteToken, InvitationId, MAX_CARD, MAX_STATIC_SHARE, static_delete_hash},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::IpAddr,
     sync::Arc,
     time::{Duration, Instant},
@@ -87,10 +87,90 @@ pub(super) struct Snapshots {
     /// Maps a static card's public id back to its owning snapshot id so cards
     /// expire and delete atomically with their snapshot.
     cards: HashMap<InvitationId, InvitationId>,
+    /// Snapshot and card ids currently reserved by in-flight uploads whose
+    /// declared bytes are already charged against global, per-IP, and block
+    /// quotas.
+    reserved_ids: HashSet<InvitationId>,
+    reserved_cards: HashSet<InvitationId>,
     counts_ip: Counts<IpAddr>,
     counts_block: Counts<IpAddr>,
     bytes_ip: Counts<IpAddr>,
     bytes_block: Counts<IpAddr>,
+}
+
+/// An in-flight static snapshot upload reservation charged against this relay's
+/// global, per-IP, and wide-block snapshot quotas before reading the body.
+/// Dropping it without calling [`Self::commit`] releases the reservation.
+pub struct StaticReservation {
+    hub: Arc<Hub>,
+    address: IpAddr,
+    id: InvitationId,
+    card_id: Option<InvitationId>,
+    total_bytes: usize,
+    committed: bool,
+}
+
+impl StaticReservation {
+    /// Atomically converts this reservation into a stored static snapshot (and
+    /// optional card). Returns `false` if validation fails, in which case
+    /// dropping the reservation releases the quota.
+    #[must_use]
+    pub fn commit(
+        mut self,
+        bytes: Vec<u8>,
+        card: Option<(InvitationId, Vec<u8>)>,
+        delete_hash: [u8; 32],
+        lifetime: Duration,
+    ) -> bool {
+        let max = self.hub.limits.max_static_share_duration;
+        if max.is_zero() || lifetime.is_zero() || lifetime > max {
+            return false;
+        }
+        if bytes.is_empty() || bytes.len() > MAX_STATIC_SHARE {
+            return false;
+        }
+        if let Some((cid, ref png)) = card
+            && (Some(cid) != self.card_id || png.is_empty() || png.len() > MAX_CARD)
+        {
+            return false;
+        }
+        if card.is_none() && self.card_id.is_some() {
+            return false;
+        }
+        let actual_total = bytes.len() + card.as_ref().map_or(0, |(_, png)| png.len());
+        if actual_total != self.total_bytes {
+            return false;
+        }
+        let now = Instant::now();
+        let mut state = self.hub.state();
+        state.snapshots.prune(now);
+        if self.card_id.is_some_and(|cid| state.cards.has(&cid, now)) {
+            return false;
+        }
+        state.snapshots.commit_reserved(
+            self.address,
+            self.id,
+            bytes,
+            card,
+            delete_hash,
+            now + lifetime,
+        );
+        self.committed = true;
+        true
+    }
+}
+
+impl Drop for StaticReservation {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.hub.state().snapshots.release_reservation(
+                self.address,
+                &self.id,
+                self.card_id.as_ref(),
+                self.total_bytes,
+            );
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -141,10 +221,12 @@ impl Snapshots {
     }
 
     pub(super) fn has_card(&self, card_id: &InvitationId, now: Instant) -> bool {
-        self.cards
-            .get(card_id)
-            .and_then(|snap_id| self.held.get(snap_id))
-            .is_some_and(|held| held.expires > now)
+        self.reserved_cards.contains(card_id)
+            || self
+                .cards
+                .get(card_id)
+                .and_then(|snap_id| self.held.get(snap_id))
+                .is_some_and(|held| held.expires > now)
     }
 
     fn can_fit(
@@ -155,10 +237,12 @@ impl Snapshots {
         size: usize,
         quota: Quota,
     ) -> bool {
-        if self.held.contains_key(id) {
+        if self.held.contains_key(id) || self.reserved_ids.contains(id) {
             return false;
         }
-        if card_id.is_some_and(|card_id| self.cards.contains_key(card_id)) {
+        if card_id.is_some_and(|card_id| {
+            self.cards.contains_key(card_id) || self.reserved_cards.contains(card_id)
+        }) {
             return false;
         }
         if self.bytes.saturating_add(size) > quota.total_bytes {
@@ -170,6 +254,79 @@ impl Snapshots {
             && self.counts_block.get(&block) < quota.per_block
             && self.bytes_ip.get(&source).saturating_add(size) <= quota.bytes_per_ip
             && self.bytes_block.get(&block).saturating_add(size) <= quota.bytes_per_block
+    }
+
+    fn reserve(
+        &mut self,
+        address: IpAddr,
+        id: InvitationId,
+        card_id: Option<InvitationId>,
+        size: usize,
+    ) {
+        let source = source_key(address);
+        let block = wide_key(address);
+        self.bytes += size;
+        self.counts_ip.add(source);
+        self.counts_block.add(block);
+        self.bytes_ip.add_by(source, size);
+        self.bytes_block.add_by(block, size);
+        self.reserved_ids.insert(id);
+        if let Some(cid) = card_id {
+            self.reserved_cards.insert(cid);
+        }
+    }
+
+    fn release_reservation(
+        &mut self,
+        address: IpAddr,
+        id: &InvitationId,
+        card_id: Option<&InvitationId>,
+        size: usize,
+    ) {
+        if !self.reserved_ids.remove(id) {
+            return;
+        }
+        if let Some(cid) = card_id {
+            self.reserved_cards.remove(cid);
+        }
+        self.bytes = self.bytes.saturating_sub(size);
+        let source = source_key(address);
+        let block = wide_key(address);
+        self.counts_ip.remove(&source);
+        self.counts_block.remove(&block);
+        self.bytes_ip.remove_by(&source, size);
+        self.bytes_block.remove_by(&block, size);
+    }
+
+    fn commit_reserved(
+        &mut self,
+        address: IpAddr,
+        id: InvitationId,
+        bytes: Vec<u8>,
+        card: Option<(InvitationId, Vec<u8>)>,
+        delete_hash: [u8; 32],
+        expires: Instant,
+    ) {
+        self.reserved_ids.remove(&id);
+        let (card_id, card_bytes) = match card {
+            Some((cid, png)) => {
+                self.reserved_cards.remove(&cid);
+                self.cards.insert(cid, id);
+                (Some(cid), Some(Arc::<[u8]>::from(png)))
+            }
+            None => (None, None),
+        };
+        self.held.insert(
+            id,
+            Held {
+                expires,
+                address,
+                delete_hash,
+                bytes: bytes.into(),
+                card_id,
+                card: card_bytes,
+            },
+        );
     }
 
     fn insert(
@@ -239,30 +396,42 @@ impl Hub {
         u32::try_from(self.limits.max_static_share_duration.as_secs()).unwrap_or(u32::MAX)
     }
 
-    /// Pre-checks whether `address` can publish a static snapshot of
-    /// `total_bytes` under `id` (and optional `card_id`) before reading the
-    /// body off the stream.
+    /// Atomically reserves per-IP, wide-block, and total snapshot quota for an
+    /// in-flight upload of `total_bytes` under `id` (and optional `card_id`)
+    /// before reading the body off the stream.
     #[must_use]
-    pub fn can_publish_static(
-        &self,
+    pub fn reserve_static(
+        self: &Arc<Self>,
         address: IpAddr,
-        id: &InvitationId,
-        card_id: Option<&InvitationId>,
+        id: InvitationId,
+        card_id: Option<InvitationId>,
         total_bytes: usize,
-    ) -> bool {
-        if self.static_share_max_secs() == 0 {
-            return false;
+    ) -> Option<StaticReservation> {
+        if self.static_share_max_secs() == 0 || total_bytes == 0 {
+            return None;
         }
         let quota = Quota::for_hub(self);
         let now = Instant::now();
         let mut state = self.state();
         state.snapshots.prune(now);
-        if card_id.is_some_and(|cid| state.cards.has(cid, now)) {
-            return false;
+        if card_id.is_some_and(|cid| state.cards.has(&cid, now)) {
+            return None;
         }
-        state
+        if !state
             .snapshots
-            .can_fit(address, id, card_id, total_bytes, quota)
+            .can_fit(address, &id, card_id.as_ref(), total_bytes, quota)
+        {
+            return None;
+        }
+        state.snapshots.reserve(address, id, card_id, total_bytes);
+        Some(StaticReservation {
+            hub: Arc::clone(self),
+            address,
+            id,
+            card_id,
+            total_bytes,
+            committed: false,
+        })
     }
 
     /// Stores a sealed static snapshot (and optional PNG card) under `id` for

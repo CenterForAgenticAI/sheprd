@@ -49,6 +49,12 @@ pub(crate) enum ServiceError {
     UnknownShare,
     #[error("this relay does not support static session snapshots")]
     StaticUnsupported,
+    #[error("too many active static snapshots; delete one before creating another")]
+    StaticLimitReached,
+    #[error("could not save the snapshot's delete key locally: {0}")]
+    StaticSaveFailed(std::io::Error),
+    #[error("could not delete {remaining} static snapshot(s) from their relay; retry when online")]
+    StaticDeleteFailed { remaining: usize },
     #[error("this conversation has no shareable messages yet")]
     EmptySnapshot,
     #[error("could not attach to the remote chat: {0}")]
@@ -445,6 +451,15 @@ impl Service {
         let seconds =
             u32::try_from(lifetime.as_secs().clamp(1, u64::from(max_secs))).unwrap_or(max_secs);
         let created_ms = now_ms();
+        if !self
+            .static_shares
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .has_capacity(created_ms)
+        {
+            connection.close(0u32.into(), b"done");
+            return Err(ServiceError::StaticLimitReached);
+        }
         let expires_ms = created_ms.saturating_add(u64::from(seconds) * 1000);
         let Some(prepared) =
             static_share::prepare(relay, transcript, include_tools, created_ms, expires_ms)?
@@ -462,8 +477,13 @@ impl Service {
             support.cards,
         )
         .await;
-        connection.close(0u32.into(), b"done");
-        let (card_id, link) = result?;
+        let (card_id, link) = match result {
+            Ok(uploaded) => uploaded,
+            Err(error) => {
+                connection.close(0u32.into(), b"done");
+                return Err(error.into());
+            }
+        };
         let share = ShareId(uuid::Uuid::new_v4());
         let record = static_share::StaticRecord {
             share,
@@ -481,10 +501,23 @@ impl Service {
             delete_token: prepared.delete_token,
         };
         let summary = record.summary();
-        self.static_shares
+        let inserted = self
+            .static_shares
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(record, created_ms);
+        if let Err(error) = inserted {
+            // Undo the relay upload so we never return or orphan a snapshot
+            // whose delete key failed to persist.
+            let _ = client::delete_static(&connection, token, prepared.id, &prepared.delete_token)
+                .await;
+            connection.close(0u32.into(), b"done");
+            return Err(match error {
+                static_share::InsertError::LimitReached => ServiceError::StaticLimitReached,
+                static_share::InsertError::Io(io) => ServiceError::StaticSaveFailed(io),
+            });
+        }
+        connection.close(0u32.into(), b"done");
         Ok(ShareCreated {
             share: summary,
             grant: share.0,
@@ -774,26 +807,37 @@ impl Service {
     }
 
     /// Owner kill switch: stops every live share, closes all guest streams,
-    /// and attempts to delete tracked static snapshots from their relays.
-    pub(crate) async fn stop_all(&self, relays: Option<&Relays>) -> Result<()> {
-        let result = self.owner.stop_all().await;
+    /// and deletes tracked static snapshots from their relays. Each snapshot's
+    /// saved delete token stays persisted until its relay confirms deletion (or
+    /// the snapshot expires), and any unconfirmed deletion returns an error.
+    pub(crate) async fn stop_all(
+        &self,
+        relays: Option<&Relays>,
+    ) -> std::result::Result<(), ServiceError> {
+        let live_result = self.owner.stop_all().await;
         self.shutdown_routes();
         let records = self
             .static_shares
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take_all();
+            .snapshot_all();
         let now = now_ms();
+        let mut remaining = 0usize;
         for record in records {
-            if record.expires_ms > now && !static_share::delete_from_relay(relays, &record).await {
-                // Keep unconfirmed deletions so the user can retry once online.
+            if record.expires_ms <= now || static_share::delete_from_relay(relays, &record).await {
                 self.static_shares
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .insert(record, now);
+                    .remove(record.share);
+            } else {
+                remaining += 1;
             }
         }
-        result
+        live_result?;
+        if remaining > 0 {
+            return Err(ServiceError::StaticDeleteFailed { remaining });
+        }
+        Ok(())
     }
 
     pub(crate) fn shutdown_routes(&self) {

@@ -259,3 +259,50 @@ async fn static_snapshot_survives_disconnect_enforces_limits_and_deletes_with_to
 
     quic_task.abort();
 }
+
+#[test]
+fn in_flight_static_reservations_consume_per_ip_quota_and_release_on_drop() {
+    let limits = Limits {
+        max_static_share_duration: Duration::from_secs(3600),
+        ..Limits::default()
+    };
+    let hub = Arc::new(Hub::new(limits, crate::hub::Access::Open));
+    let ip: std::net::IpAddr = "203.0.113.10".parse().unwrap();
+    let other_ip: std::net::IpAddr = "198.51.100.7".parse().unwrap();
+    let chunk = 1024 * 1024 + 384 * 1024; // 1.375 MiB (max snapshot + card)
+
+    // Public per-IP byte quota is 4 MiB, so at most 2 concurrent max-sized
+    // in-flight uploads can be reserved by one IP; a 3rd would exceed 4 MiB
+    // and is rejected before pinning the shared large-message read budget.
+    let r1 = hub
+        .reserve_static(ip, [1; 16], None, chunk)
+        .expect("first reservation fits");
+    let r2 = hub
+        .reserve_static(ip, [2; 16], None, chunk)
+        .expect("second reservation fits");
+    assert!(
+        hub.reserve_static(ip, [3; 16], None, chunk).is_none(),
+        "third concurrent max upload from one IP must be refused by per-IP byte quota"
+    );
+    // Duplicate snapshot id while in-flight is also rejected.
+    assert!(hub.reserve_static(other_ip, [1; 16], None, 64).is_none());
+    // Another unrelated IP can still reserve cleanly.
+    let other = hub
+        .reserve_static(other_ip, [4; 16], None, chunk)
+        .expect("other IP keeps its own quota");
+
+    // Dropping a stalled reservation frees the IP's quota immediately.
+    drop(r1);
+    let r3 = hub
+        .reserve_static(ip, [3; 16], Some([0x33; 16]), chunk)
+        .expect("freed quota accepts a new upload");
+    assert!(r3.commit(
+        vec![0xAB; 1024 * 1024],
+        Some(([0x33; 16], vec![0xCD; 384 * 1024])),
+        [0x55; 32],
+        Duration::from_secs(60),
+    ));
+    assert!(hub.snapshot(&[3; 16]).is_some());
+    drop(r2);
+    drop(other);
+}
