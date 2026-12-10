@@ -30,6 +30,8 @@ data class Home(
     val workspaces: List<Workspace> = emptyList(),
     val tags: Tags? = null,
     @SerialName("shortcuts_ms") val shortcutsMs: Long? = null,
+    /** What the last workspace a phone made here was made with; null until one is, and from older computers. */
+    @SerialName("recent_workspace") val recentWorkspace: RecentWorkspace? = null,
     @SerialName("github_hosts") val githubHosts: List<GitHubAccount>? = null,
     val machines: List<Machine> = emptyList(),
     val displays: List<Display> = emptyList(),

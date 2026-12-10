@@ -277,6 +277,9 @@ pub async fn run(options: Options) -> Result<()> {
         reports: Mutex::new(web::report_limit()),
         seen: Mutex::new(seen),
         sharing,
+        recent_workspace: web::RecentWorkspaces::load(crate::app::recent_workspace::file(
+            &options.state_dir,
+        )),
         shortcuts: web::Shortcuts::load(crate::app::shortcuts::file(&options.state_dir)),
         tags: web::Tags::load(crate::app::tags::file(&options.state_dir)),
         typed: web::Typed::default(),

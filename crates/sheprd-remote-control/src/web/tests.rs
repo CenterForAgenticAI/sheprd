@@ -46,6 +46,7 @@ mod pairing;
 mod presence;
 mod prompt;
 mod pull_requests;
+mod recent_workspace;
 mod relay_share;
 mod rename;
 mod routes;
@@ -144,6 +145,7 @@ pub(crate) fn state_lending(
         reports: Mutex::new(report_limit()),
         seen: Mutex::new(seen),
         sharing: None,
+        recent_workspace: RecentWorkspaces::load(crate::app::recent_workspace::file(dir)),
         shortcuts: Shortcuts::load(crate::app::shortcuts::file(dir)),
         tags: Tags::load(crate::app::tags::file(dir)),
         typed: Typed::default(),

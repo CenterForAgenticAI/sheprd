@@ -40,6 +40,26 @@ extension AppModel {
     /// How long a made workspace the person moved away from stays offered.
     static let creationReadyFor: Duration = .seconds(30)
 
+    /// What the last workspace was made with, from this phone or another:
+    /// the New Workspace form opens with it.
+    var recentWorkspace: RecentWorkspace.Made? {
+        RecentWorkspace.latest(local: ownRecentWorkspace, homes: fleet.machines.map { ($0.id, $0.home) })
+    }
+
+    /// Keeps what the form was created with, and tells its computer, whose
+    /// home tells the person's other phones. One too old to answers 404,
+    /// and this phone alone remembers.
+    func remember(_ made: RecentWorkspace.Made) {
+        ownRecentWorkspace = made
+        Task {
+            guard let kept = try? await fleet.call(made.device, { client, token in
+                try await client.madeWorkspace(made.workspace, bearer: token)
+            }), ownRecentWorkspace == made else { return }
+            // By the computer's clock, as the other phones read it.
+            ownRecentWorkspace?.workspace.updatedMs = kept.updatedMs
+        }
+    }
+
     /// Asks `device` to make `request` in the background. False when the
     /// computer is too old to, and the caller waits for it instead.
     func startCreation(_ request: NewWorkspaceRequest, device: String, tabTitle: String) async throws -> Bool {

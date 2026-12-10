@@ -78,8 +78,10 @@ import org.sheprd.model.NewOptions
 import org.sheprd.model.NewProjectRequest
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PaneKey
+import org.sheprd.model.RecentWorkspace
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.ui.design.AgentIcon
 import org.sheprd.remote.ui.design.RepositoryAvatar
 import org.sheprd.remote.ui.design.Tokens
@@ -130,6 +132,16 @@ internal object FolderPaths {
     }
 }
 
+/** The computer a new workspace starts on: the one asked for, else the last one used while it is online. */
+internal fun defaultComputer(initial: String?, recent: RecentWorkspace.Made?, machines: List<MachineState>): String {
+    if (initial != null) return initial
+    val online = machines.filter { it.status == MachineLinkState.ONLINE }
+    // Before any computer connects, as on a fresh launch, the last one is still the best guess.
+    val candidates = online.ifEmpty { machines }
+    val chosen = candidates.firstOrNull { it.computer.device == recent?.device } ?: candidates.firstOrNull()
+    return chosen?.computer?.device.orEmpty()
+}
+
 private enum class WorkspaceStartMode(val label: String) {
     WORKTREE("New worktree"),
     FOLDER("Open folder"),
@@ -141,6 +153,7 @@ private enum class NewWorkspaceStep {
     PROJECT,
 }
 
+/** The new workspace form, which opens as the last workspace was created, from this phone or another ([RecentWorkspace]). */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NewWorkspaceSheet(
@@ -154,19 +167,16 @@ fun NewWorkspaceSheet(
     val settings by fleet.settings.collectAsState()
     val scope = rememberCoroutineScope()
 
-    val defaultDevice = remember(initialDevice, state.machines) {
-        initialDevice
-            ?: state.machines.firstOrNull { it.status == MachineLinkState.ONLINE }?.computer?.device
-            ?: state.machines.firstOrNull()?.computer?.device.orEmpty()
-    }
+    val recent = remember { fleet.recentWorkspace() }
 
-    var selectedDevice by remember { mutableStateOf(defaultDevice) }
+    var selectedDevice by remember { mutableStateOf(defaultComputer(initialDevice, recent, state.machines)) }
     var options by remember { mutableStateOf<NewOptions?>(null) }
     var loadingOptions by remember { mutableStateOf(false) }
     var folder by remember { mutableStateOf(initialFolder.orEmpty()) }
     var step by remember { mutableStateOf(NewWorkspaceStep.FORM) }
     var startMode by remember {
-        mutableStateOf(if (initialFolder != null) WorkspaceStartMode.WORKTREE else WorkspaceStartMode.WORKTREE)
+        val worktree = initialFolder != null || recent?.workspace?.start != RecentWorkspace.START_FOLDER
+        mutableStateOf(if (worktree) WorkspaceStartMode.WORKTREE else WorkspaceStartMode.FOLDER)
     }
     var branchOrTitle by remember { mutableStateOf("") }
     val proposedBranch = remember { NewWorkspaceRequest.proposedBranch() }
@@ -183,9 +193,10 @@ fun NewWorkspaceSheet(
                 .onSuccess { opt ->
                     options = opt
                     if (folder.isEmpty() || (initialFolder == null && folder !in opt.folders)) {
-                        folder = FolderPaths.defaultFolder(opt)
+                        val home = fleet.state.value.machines.firstOrNull { it.computer.device == selectedDevice }?.home
+                        folder = recent?.folder(selectedDevice, opt, home) ?: FolderPaths.defaultFolder(opt)
                     }
-                    selectedAgent = opt.agent(listOf(selectedAgent, fleet.settings.value.recentAgent, "claude"))?.id.orEmpty()
+                    selectedAgent = opt.agent(listOf(selectedAgent, recent?.workspace?.agent, fleet.settings.value.recentAgent, "claude"))?.id.orEmpty()
                 }
                 .onFailure { err ->
                     error = err.message
@@ -206,16 +217,29 @@ fun NewWorkspaceSheet(
                 trimmed.isNotEmpty() -> trimmed
                 else -> proposedBranch
             }
-            fleet.createWorkspace(
-                selectedDevice,
-                NewWorkspaceRequest(
-                    cwd = folder.trim(),
-                    branch = branchName,
-                    agent = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } },
-                    prompt = prompt.trim(),
-                    title = trimmed.takeIf { !worktree && it.isNotEmpty() },
-                ),
-            ).onSuccess { pane ->
+            val device = selectedDevice
+            val request = NewWorkspaceRequest(
+                cwd = folder.trim(),
+                branch = branchName,
+                agent = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } },
+                prompt = prompt.trim(),
+                title = trimmed.takeIf { !worktree && it.isNotEmpty() },
+            )
+            fleet.createWorkspace(device, request).onSuccess { pane ->
+                val home = fleet.state.value.machines.firstOrNull { it.computer.device == device }?.home
+                fleet.rememberWorkspace(
+                    RecentWorkspace.Made(
+                        device,
+                        RecentWorkspace(
+                            folder = request.cwd,
+                            project = RecentWorkspace.project(request.cwd, home),
+                            start = if (worktree) RecentWorkspace.START_NEW_BRANCH else RecentWorkspace.START_FOLDER,
+                            opens = RecentWorkspace.OPENS_CHAT,
+                            agent = request.agent,
+                            updatedMs = System.currentTimeMillis(),
+                        ),
+                    ),
+                )
                 onCreated(pane)
                 onDismiss()
             }.onFailure {

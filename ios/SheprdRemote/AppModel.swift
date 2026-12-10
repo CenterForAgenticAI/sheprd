@@ -117,6 +117,13 @@ final class AppModel {
     var recentAgent = UserDefaults.standard.string(forKey: "recentAgent") {
         didSet { UserDefaults.standard.set(recentAgent, forKey: "recentAgent") }
     }
+    /// What the New Workspace form was last created with on this phone,
+    /// for computers too old to keep it (`recentWorkspace`). Kept across
+    /// launches.
+    @ObservationIgnored var ownRecentWorkspace = UserDefaults.standard.data(forKey: "recentWorkspace")
+        .flatMap({ try? JSONDecoder().decode(RecentWorkspace.Made.self, from: $0) }) {
+        didSet { UserDefaults.standard.set(ownRecentWorkspace.flatMap { try? JSONEncoder().encode($0) }, forKey: "recentWorkspace") }
+    }
     /// What new chats start with, by agent name, kept across launches.
     private(set) var startChoices = AppModel.savedStartChoices() {
         didSet {
@@ -606,6 +613,7 @@ final class AppModel {
     func forget(_ computer: Computer) {
         computers.removeAll { $0.device == computer.device }
         save()
+        if ownRecentWorkspace?.device == computer.device { ownRecentWorkspace = nil }
         try? NotifyKey.forget(computer.fingerprint)
         if ActivityGrouping.shared(for: computer.fingerprint) {
             Task { await tokens.groupingChanged(sharedChanged: true) }

@@ -5,7 +5,9 @@ import SwiftUI
 /// New workspace A: one form for the computer, the project, what its
 /// worktree starts from (as the desktop's new worktree dialog: a new
 /// branch, a local branch, a pull request, an issue, or a checkout that
-/// exists), what it opens in, the agent, and an optional first prompt.
+/// exists), what it opens in, the agent, and an optional first prompt. It
+/// opens as the last workspace was created, from this phone or another
+/// (`AppModel.recentWorkspace`).
 struct NewWorkspaceSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -20,6 +22,15 @@ struct NewWorkspaceSheet: View {
     @State private var loadedFrom: String?
     @State private var folder: String?
     @State private var start: WorkspaceStart.Kind
+    /// The last workspace made when the form opened: another phone making
+    /// one meanwhile does not change the form under the person.
+    @State private var recent: RecentWorkspace.Made?
+    /// The last workspace's start, until the folder's repository says
+    /// whether it offers that.
+    @State private var recentStart: WorkspaceStart.Kind?
+    /// The last workspace's choices were put in the form, which reappears
+    /// after each list it pushes.
+    @State private var restored = false
     /// What the folder's repository may start from; `nil` until read, or
     /// from a computer too old to say.
     @State private var sources: NewSources?
@@ -111,9 +122,11 @@ struct NewWorkspaceSheet: View {
                 }
             }
             .onAppear {
+                restore()
                 guard device == nil else { return }
                 let online = model.fleet.machines.filter { if case .online = $0.status { true } else { false } }
-                device = online.first { $0.id == model.recentDevice }?.id ?? online.first?.id
+                device = [recent?.device, model.recentDevice].lazy
+                    .compactMap { id in online.first { $0.id == id }?.id }.first ?? online.first?.id
             }
             .task(id: device) { await load() }
             .task(id: sourcesKey) { await loadSources() }
@@ -233,7 +246,9 @@ struct NewWorkspaceSheet: View {
     }
 
     /// The online computers that can take a workspace, best first.
-    private var ranked: [Home.Candidate] {
+    private var ranked: [Home.Candidate] { ranked(for: repository) }
+
+    private func ranked(for repository: String?) -> [Home.Candidate] {
         let candidates = model.fleet.machines.compactMap { machine -> Home.Candidate? in
             guard case .online = machine.status, let home = machine.home else { return nil }
             return Home.Candidate(id: machine.id, label: model.displayName(machine.computer), home: home)
@@ -286,6 +301,32 @@ struct NewWorkspaceSheet: View {
     /// Sources are read again for each computer and folder.
     private var sourcesKey: String { "\(device ?? "")\n\(folder ?? "")" }
 
+    /// Puts the last workspace's choices in the form, once. A checkout the
+    /// person came from keeps its computer, folder, and new branch.
+    private func restore() {
+        guard !restored else { return }
+        restored = true
+        recent = model.recentWorkspace
+        guard let last = recent?.workspace else { return }
+        opens = NewWorkspaceRequest.Opens(rawValue: last.opens) ?? .chat
+        if preset == nil, let kind = WorkspaceStart.Kind(rawValue: last.start) {
+            switch kind {
+            case .folder, .newBranch:
+                start = kind
+            case .branch, .pull, .issue, .checkout:
+                start = .newBranch
+                recentStart = kind
+            }
+        }
+        if device == nil, last.leastBusy {
+            let best = ranked(for: last.project)
+            if best.count > 1 {
+                automatic = true
+                device = best.first?.id
+            }
+        }
+    }
+
     private func load() async {
         // Choosing the computer here would change the task's id and
         // cancel this load; `onAppear` chooses it first.
@@ -309,8 +350,9 @@ struct NewWorkspaceSheet: View {
             folder = (preset?.device == device ? preset?.folder : nil)
                 ?? checkout.flatMap { loaded.folders.contains($0) ? $0 : nil }
                 ?? loaded.folders.first { URL(filePath: $0).lastPathComponent == name }
+                ?? recent?.folder(on: device, options: loaded, home: home)
                 ?? loaded.recent.first
-            agent = loaded.agent(preferring: [agent, model.recentAgent, "claude"])?.id ?? ""
+            agent = loaded.agent(preferring: [agent, recent?.workspace.agent, model.recentAgent, "claude"])?.id ?? ""
         } catch where !Task.isCancelled {
             problem = error.localizedDescription
         } catch {}
@@ -335,6 +377,9 @@ struct NewWorkspaceSheet: View {
             sourcesKnown = true
         }
         sourcesFrom = sourcesKey
+        // Only where the person has not chosen another start meanwhile.
+        if let recentStart, start == .newBranch { start = recentStart }
+        recentStart = nil
         if !offered.contains(start) { start = .newBranch }
         if !sourcesKnown { opens = .chat }
     }
@@ -343,18 +388,23 @@ struct NewWorkspaceSheet: View {
         guard let device, let folder else { return }
         let chatTitle = opens == .shell ? "Terminal" : options?.agents.first { $0.id == agent }?.name ?? "Chat"
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let made = picks.request(for: start, branch: branch)
+        let picked = picks.request(for: start, branch: branch)
         let request = NewWorkspaceRequest(
             cwd: folder,
-            branch: made.branch,
+            branch: picked.branch,
             agent: agent,
             prompt: opens == .chat ? prompt.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             start: opens == .chat ? model.startChoice(for: chatTitle).start : nil,
             session: preset?.device == device && preset?.folder == folder ? session : nil,
-            title: trimmed.isEmpty ? made.title : trimmed,
-            source: made.source,
+            title: trimmed.isEmpty ? picked.title : trimmed,
+            source: picked.source,
             opens: opens == .shell ? .shell : nil
         )
+        let made = RecentWorkspace.Made(device: device, workspace: RecentWorkspace(
+            folder: folder, project: repository ?? URL(filePath: folder).lastPathComponent,
+            start: start.rawValue, opens: opens.rawValue, agent: agent, leastBusy: automatic,
+            updatedMs: UInt64(max(Date.now.timeIntervalSince1970, 0) * 1000)
+        ))
         problem = nil
         creatingSince = .now
         Task {
@@ -363,12 +413,14 @@ struct NewWorkspaceSheet: View {
                 // The computer accepts it at once and the toast follows it;
                 // one too old for that is waited for here.
                 if try await model.startCreation(request, device: device, tabTitle: chatTitle) {
+                    model.remember(made)
                     dismiss()
                     return
                 }
                 let created = try await model.fleet.call(device) { client, token in
                     try await client.createWorkspace(request, bearer: token)
                 }
+                model.remember(made)
                 dismiss()
                 if request.opens == .shell {
                     if let pane = created.pane {
