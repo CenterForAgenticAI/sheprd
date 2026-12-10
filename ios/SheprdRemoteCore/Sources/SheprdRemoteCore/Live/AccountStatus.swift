@@ -2,10 +2,14 @@ import Foundation
 
 /// What the dot on the person's avatar says of their computers, as
 /// Android's `AccountLink` does: one that needs a look outweighs one
-/// connecting, which outweighs the rest being connected.
+/// connecting, which outweighs one being connected. A computer that is
+/// merely offline, such as one asleep or carried away, needs no look: it
+/// grays the dot only when no computer is reachable.
 public enum AccountLink: Equatable, Sendable {
     case connected
     case connecting
+    /// Every computer is offline.
+    case offline
     case attention
 
     /// One computer's link, as the avatar weighs it.
@@ -25,16 +29,18 @@ public enum AccountLink: Equatable, Sendable {
         let attention = entries.contains { entry in
             if entry.needsUpdate { return true }
             switch entry.status {
-            case .online, .connecting: return false
-            case .offline, .relayBanned, .revoked, .outdated: return true
+            case .online, .connecting, .offline: return false
+            case .relayBanned, .revoked, .outdated: return true
             }
         }
         if attention {
             self = .attention
         } else if entries.contains(where: { $0.status == .connecting }) {
             self = .connecting
-        } else {
+        } else if entries.contains(where: { if case .online = $0.status { true } else { false } }) {
             self = .connected
+        } else {
+            self = .offline
         }
     }
 
@@ -43,6 +49,7 @@ public enum AccountLink: Equatable, Sendable {
         switch self {
         case .connected: "All computers connected"
         case .connecting: "Connecting to a computer"
+        case .offline: "Every computer offline"
         case .attention: "A computer needs a look"
         }
     }
@@ -102,5 +109,30 @@ public enum AccountSummary {
     /// "2 paired · 2 online".
     public static func pairedLine(paired: Int, online: Int) -> String {
         "\(paired) paired · \(online) online"
+    }
+
+    /// What the avatar's exclamation mark is about, counted by reason:
+    /// "1 unpaired · 2 need an update". Nil when no computer needs a look;
+    /// one merely offline does not.
+    public static func troubleLine(_ entries: [AccountLink.Entry]) -> String? {
+        var unpaired = 0, refused = 0, update = 0
+        for entry in entries {
+            if entry.needsUpdate {
+                update += 1
+                continue
+            }
+            switch entry.status {
+            case .online, .connecting, .offline: break
+            case .revoked: unpaired += 1
+            case .relayBanned: refused += 1
+            case .outdated: update += 1
+            }
+        }
+        let parts = [
+            unpaired > 0 ? "\(unpaired) unpaired" : nil,
+            refused > 0 ? "\(refused) refused by the relay" : nil,
+            update > 0 ? "\(update) \(update == 1 ? "needs" : "need") an update" : nil,
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

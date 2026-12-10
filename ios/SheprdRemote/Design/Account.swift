@@ -66,8 +66,8 @@ struct AccountAvatar: View {
     }
 }
 
-/// The avatar's dot: green when every computer is connected, gray while
-/// one connects, and orange with an exclamation mark when one needs a
+/// The avatar's dot: green when the computers within reach are connected,
+/// gray while one connects or when none is reachable, and orange with an exclamation mark when one needs a
 /// look, so the one that asks for something is not told by color alone.
 private struct AccountDot: View {
     var link: AccountLink
@@ -92,7 +92,7 @@ private struct AccountDot: View {
     private var color: Color {
         switch link {
         case .connected: Tokens.Status.idle
-        case .connecting: Tokens.Status.unknown
+        case .connecting, .offline: Tokens.Status.unknown
         case .attention: Tokens.Tone.held
         }
     }
