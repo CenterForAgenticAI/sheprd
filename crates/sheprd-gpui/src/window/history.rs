@@ -287,7 +287,7 @@ impl SheprdWindow {
     fn focus_in_flight(&self) -> bool {
         self.pending_navigation.is_some()
             || self.pending_toast.is_some()
-            || (self.live.snapshot.is_some() && self.live.activation_pending())
+            || self.live.activation_pending()
     }
 
     /// Whether an in-flight travel should wait for the next focus change before
@@ -301,13 +301,16 @@ impl SheprdWindow {
     /// travel reveal once its Herdr workspace/pane settles.
     pub(crate) fn observe_nav_history(
         &mut self,
-        window: Option<&mut Window>,
+        mut window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
         if self.nav_history.is_in_travel() {
             return;
         }
-        self.finish_pending_reveal(window.as_deref(), cx);
+        self.finish_pending_reveal(window.as_deref_mut(), cx);
+        if let Some(window) = window.as_deref_mut() {
+            self.flush_core_focus(window, cx);
+        }
         let in_flight = self.focus_in_flight();
         let waiting = self.travel_waiting();
         let stop = self.current_stop(window.as_deref(), cx);
@@ -323,7 +326,7 @@ impl SheprdWindow {
         }
     }
 
-    fn finish_pending_reveal(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
+    fn finish_pending_reveal(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some(reveal) = self.nav_history.pending_reveal().cloned() else {
             return;
         };
@@ -383,9 +386,19 @@ impl SheprdWindow {
                 if self.browser_key().as_ref() != Some(&(scope, workspace)) {
                     return;
                 }
-                self.activate_core_pane_deferred(tab, terminal, window.is_some());
-                self.select_page_tab_in_layout(tab, cx);
-                self.nav_history.land(travel_index);
+                if let Some(window) = window {
+                    self.nav_history.set_in_travel(true);
+                    self.show_core_pane(tab, &terminal, window, cx);
+                    self.nav_history.land(travel_index);
+                    self.nav_history.set_in_travel(false);
+                } else {
+                    // Queue deferred keyboard focus even when observed without
+                    // a `Window` (such as from `poll_endpoints`) so the next
+                    // frame or core poll gives the returned pane keyboard focus.
+                    self.activate_core_pane_deferred(tab, terminal, true);
+                    self.select_page_tab_in_layout(tab, cx);
+                    self.nav_history.land(travel_index);
+                }
                 cx.notify();
             }
             PendingReveal::PageTab {
@@ -401,8 +414,15 @@ impl SheprdWindow {
                 if self.browser_key().as_ref() != Some(&(scope, workspace)) {
                     return;
                 }
-                self.select_page_tab_in_layout(tab, cx);
-                self.nav_history.land(travel_index);
+                if let Some(window) = window {
+                    self.nav_history.set_in_travel(true);
+                    self.show_browser_tab_in(None, tab, window, cx);
+                    self.nav_history.land(travel_index);
+                    self.nav_history.set_in_travel(false);
+                } else {
+                    self.select_page_tab_in_layout(tab, cx);
+                    self.nav_history.land(travel_index);
+                }
                 cx.notify();
             }
         }
@@ -564,14 +584,16 @@ impl SheprdWindow {
         };
         if queued {
             self.leave_activity_to_workspaces_without_recording(window, cx);
+            window.focus(&self.focus, cx);
+            let departed = self.current_stop(Some(window), cx);
             self.nav_history.begin(
                 index,
+                departed,
                 Some(PendingReveal::HerdrPane {
                     endpoint: endpoint.to_owned(),
                     pane: pane.to_owned(),
                 }),
             );
-            window.focus(&self.focus, cx);
         }
     }
 
@@ -615,8 +637,11 @@ impl SheprdWindow {
         };
         if queued {
             self.leave_activity_to_workspaces_without_recording(window, cx);
+            window.focus(&self.focus, cx);
+            let departed = self.current_stop(Some(window), cx);
             self.nav_history.begin(
                 index,
+                departed,
                 Some(PendingReveal::CorePane {
                     endpoint: endpoint.to_owned(),
                     workspace: workspace.to_owned(),
@@ -665,8 +690,11 @@ impl SheprdWindow {
         };
         if queued {
             self.leave_activity_to_workspaces_without_recording(window, cx);
+            window.focus(&self.focus, cx);
+            let departed = self.current_stop(Some(window), cx);
             self.nav_history.begin(
                 index,
+                departed,
                 Some(PendingReveal::PageTab {
                     endpoint: endpoint.to_owned(),
                     workspace: workspace.to_owned(),

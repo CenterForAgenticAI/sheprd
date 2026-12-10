@@ -90,6 +90,10 @@ pub(crate) struct Trail {
     /// Back/Forward steps continue from here and arriving at this stop moves
     /// `cursor` without discarding forward entries.
     travel: Option<usize>,
+    /// Unchanged intermediate stop already visible on the daemon right after
+    /// leaving an overlay/Activity screen for an async jump. Ignored while the
+    /// jump is still in flight so it does not cancel `travel` or pollute history.
+    departed: Option<Stop>,
     /// Follow-up reveal to complete once an async Herdr navigation arrives.
     pending_reveal: Option<PendingReveal>,
     /// True while `travel_to` is synchronously executing a jump, suppressing
@@ -108,11 +112,15 @@ impl Trail {
         if self.in_travel {
             return;
         }
+        if navigating && self.travel.is_some() && stop.is_some() && self.departed == stop {
+            return;
+        }
         if let Some(stop) = stop {
             self.record(stop);
         }
         if !navigating {
             self.travel = None;
+            self.departed = None;
             self.pending_reveal = None;
         }
     }
@@ -130,12 +138,14 @@ impl Trail {
             self.entries.push_back(stop);
             self.cursor = 0;
             self.travel = None;
+            self.departed = None;
             self.pending_reveal = None;
             return;
         }
         if self.entries.get(self.cursor) == Some(&stop) {
             if self.travel == Some(self.cursor) {
                 self.travel = None;
+                self.departed = None;
                 self.pending_reveal = None;
             }
             return;
@@ -156,10 +166,12 @@ impl Trail {
             && self.entries.get(index) == Some(&stop)
         {
             self.cursor = index;
+            self.departed = None;
             self.pending_reveal = None;
             return;
         }
         // Somewhere new: like a browser, truncate whatever was ahead.
+        self.departed = None;
         self.pending_reveal = None;
         self.entries.truncate(self.cursor + 1);
         self.entries.push_back(stop);
@@ -174,14 +186,21 @@ impl Trail {
         if index < self.entries.len() {
             self.cursor = index;
             self.travel = None;
+            self.departed = None;
             self.pending_reveal = None;
         }
     }
 
     /// Marks an async travel to `index` as in flight.
-    pub(crate) fn begin(&mut self, index: usize, reveal: Option<PendingReveal>) {
+    pub(crate) fn begin(
+        &mut self,
+        index: usize,
+        departed: Option<Stop>,
+        reveal: Option<PendingReveal>,
+    ) {
         if index < self.entries.len() {
             self.travel = Some(index);
+            self.departed = departed.filter(|stop| self.entries.get(index) != Some(stop));
             self.pending_reveal = reveal;
         }
     }
@@ -189,6 +208,7 @@ impl Trail {
     /// Clears any in-flight travel without changing `cursor`.
     pub(crate) fn cancel_travel(&mut self) {
         self.travel = None;
+        self.departed = None;
         self.pending_reveal = None;
     }
 
@@ -392,13 +412,13 @@ mod tests {
         }
         let (idx, _) = trail.peek(Step::Back, Some(&herdr("c")), |_| true).unwrap();
         assert_eq!(idx, 1);
-        trail.begin(idx, None);
+        trail.begin(idx, None, None);
 
         // Second Back while first is still in flight steps from 1 -> 0.
         let (idx2, stop2) = trail.peek(Step::Back, Some(&herdr("c")), |_| true).unwrap();
         assert_eq!(idx2, 0);
         assert_eq!(stop2, &herdr("a"));
-        trail.begin(idx2, None);
+        trail.begin(idx2, None, None);
 
         // Old snapshot arriving while navigating does not disturb the travel.
         trail.observe(Some(herdr("c")), true);
@@ -409,6 +429,64 @@ mod tests {
         assert_eq!(
             trail.peek(Step::Forward, Some(&herdr("a")), |_| true),
             Some((1, &herdr("b")))
+        );
+    }
+
+    #[test]
+    fn pending_jump_from_activity_ignores_underlying_pane_until_settled() {
+        let mut trail = Trail::default();
+        trail.observe(Some(herdr("a")), false);
+        trail.observe(Some(herdr("b")), false);
+        trail.observe(Some(Stop::Activity(ActivityPanel::Overview)), false);
+
+        // From Overview (cursor 2), jump straight to "a" (index 0) while the
+        // underlying daemon still shows "b".
+        trail.begin(
+            0,
+            Some(herdr("b")),
+            Some(PendingReveal::HerdrPane {
+                endpoint: "local".into(),
+                pane: "a".into(),
+            }),
+        );
+
+        // Intermediate observation sees underlying "b" before the daemon answers:
+        // travel and pending_reveal remain intact.
+        trail.observe(Some(herdr("b")), true);
+        assert_eq!(trail.travel_index(), Some(0));
+        assert!(trail.pending_reveal().is_some());
+
+        // Destination "a" arrives: cursor lands at 0 and forward keeps b -> Overview.
+        trail.observe(Some(herdr("a")), false);
+        assert_eq!(trail.travel_index(), None);
+        assert_eq!(
+            trail.peek(Step::Forward, Some(&herdr("a")), |_| true),
+            Some((1, &herdr("b")))
+        );
+    }
+
+    #[test]
+    fn newer_user_choice_cancels_pending_jump_from_activity() {
+        let mut trail = Trail::default();
+        trail.observe(Some(herdr("a")), false);
+        trail.observe(Some(herdr("b")), false);
+        trail.observe(Some(Stop::Activity(ActivityPanel::Overview)), false);
+
+        trail.begin(0, Some(herdr("b")), None);
+        trail.observe(Some(herdr("b")), true);
+        assert_eq!(trail.travel_index(), Some(0));
+
+        // User picks Usage while "a" is still in flight: cancels the jump and
+        // appends Usage after Overview.
+        trail.observe(Some(Stop::Activity(ActivityPanel::Usage)), true);
+        assert_eq!(trail.travel_index(), None);
+        assert_eq!(
+            trail.peek(
+                Step::Back,
+                Some(&Stop::Activity(ActivityPanel::Usage)),
+                |_| true
+            ),
+            Some((2, &Stop::Activity(ActivityPanel::Overview)))
         );
     }
 

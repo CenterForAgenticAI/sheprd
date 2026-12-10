@@ -54,7 +54,7 @@ fn split_history<'a>(
                 view.endpoints[0].live.snapshot = Some(snapshot);
                 view.observe_nav_history(None, cx);
             }
-            view.nav_history.begin(1, None);
+            view.nav_history.begin(1, None, None);
             shown.focused_pane_id = Some("b".into());
             let snapshot = Arc::new(shown.clone());
             view.live.snapshot = Some(snapshot.clone());
@@ -140,7 +140,7 @@ fn navigation_click(cx: &mut TestAppContext, step: Step) {
                 stop,
                 crate::window::history::Stop::HerdrPane { pane, .. } if pane == "b"
             ));
-            view.nav_history.begin(index, None);
+            view.nav_history.begin(index, None, None);
             shown.focused_pane_id = Some("b".into());
             let snapshot = Arc::new(shown.clone());
             view.live.snapshot = Some(snapshot.clone());

@@ -130,7 +130,7 @@ fn a_press_that_cannot_be_sent_leaves_the_landing_step_alone(cx: &mut TestAppCon
     // A first Back to "b" was queued and is still landing.
     cx.update(|_, cx| {
         view.update(cx, |view, _| {
-            view.nav_history.begin(1, None);
+            view.nav_history.begin(1, None, None);
         })
     });
     // A second press the window cannot send (no connection here) must not
