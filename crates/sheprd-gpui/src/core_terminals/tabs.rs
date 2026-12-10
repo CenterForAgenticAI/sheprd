@@ -320,7 +320,7 @@ impl SheprdWindow {
     }
 
     /// Takes every pane's new screen, follows the pane the keyboard moved
-    /// to, closes panes whose program ended in a split, and titles each tab
+    /// to, closes panes whose program ended, a tab with its last pane, and titles each tab
     /// after its pane in use, as a Herdr tab is titled after its program.
     pub(super) fn poll_core_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.observe_recent_focus(window, cx);
@@ -383,15 +383,26 @@ impl SheprdWindow {
         // view is removed; the next window tick would see only a closed pane.
         self.poll_kept_archives(cx);
         let mut ended = Vec::new();
+        let mut finished = Vec::new();
         for ((tab, terminal), view) in views {
+            if !view.read(cx).ended() {
+                continue;
+            }
             let split = self
                 .core_terminals
                 .tabs
                 .get(&tab)
                 .is_some_and(|shown| shown.panes.count() > 1);
-            if split && view.read(cx).ended() {
+            if split {
                 ended.push((tab, terminal));
+            } else if self.closes_when_ended(tab, &terminal, cx) {
+                finished.push(tab);
             }
+        }
+        // A tab whose last program ended, as a shell left with Ctrl-D, closes
+        // as Herdr 1's does.
+        for tab in finished {
+            self.close_browser_tab(tab, window, cx);
         }
         for (tab, terminal) in ended {
             if self.remove_core_pane(tab, &terminal, window, cx)
@@ -428,6 +439,19 @@ impl SheprdWindow {
                 Store::update(cx, |store| store.visited(tab, None, Some(&title)));
             }
         }
+    }
+
+    /// Whether `tab`, whose only pane's program ended, closes. Herdr's own
+    /// tabs are its to close, and an archive script's stays on its output,
+    /// so a failure can be read.
+    fn closes_when_ended(&self, tab: TabId, terminal: &TerminalId, cx: &App) -> bool {
+        let archive = self.core_terminals.info(tab, terminal).is_some_and(|info| {
+            info.labels
+                .contains_key(crate::worktree_scripts::ARCHIVE_LABEL)
+        });
+        self.core_terminals.tabs.contains_key(&tab)
+            && !archive
+            && !super::herdr_app::is_herdr_app_tab(tab, cx)
     }
 
     /// What `tab`'s strip shows: the name the user gave the tab, else that

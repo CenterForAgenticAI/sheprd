@@ -30,7 +30,7 @@ mod trust;
 
 pub(crate) use config::{Config, PATH as CONFIG_PATH, checkout_removed, read as read_config};
 pub(crate) use error::Error;
-pub(crate) use kept::Kept;
+pub(crate) use kept::{ARCHIVE_LABEL, Kept};
 #[cfg(feature = "cloud")]
 pub(crate) use launch::SCRIPT_ENV;
 pub(crate) use launch::{Checkout, command_line, created_tab, created_tab_terminal, main_checkout};

@@ -12,6 +12,7 @@ mod copy_mode;
 mod copy_mode_relink;
 mod cross_workspace;
 mod effects;
+mod ended;
 mod fall_through;
 mod fallback_bells;
 mod fallback_reuse;
