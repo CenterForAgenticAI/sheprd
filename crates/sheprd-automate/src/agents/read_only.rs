@@ -87,6 +87,8 @@ fn review_dir(checkout: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    // The Git fixture is Unix-only.
+    #[cfg(unix)]
     #[test]
     fn claude_gets_only_read_tools_and_the_review_folder() {
         let dir = tempfile::tempdir().unwrap();

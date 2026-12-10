@@ -106,6 +106,8 @@ fn stamp_uses_the_settled_commit_and_refuses_anything_but_an_id() {
     assert!(is_sha(A) && !is_sha("HEAD") && !is_sha("abc"));
 }
 
+// The Git fixture is Unix-only.
+#[cfg(unix)]
 #[test]
 fn a_run_started_by_hand_reviews_from_the_last_completed_review() {
     let dir = tempfile::tempdir().unwrap();
