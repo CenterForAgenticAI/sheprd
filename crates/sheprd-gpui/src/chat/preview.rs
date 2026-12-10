@@ -160,6 +160,7 @@ impl Options {
                 | "progress-before"
                 | "pull-requests"
                 | "pull-requests-before"
+                | "pull-requests-ci"
                 | "rail-panels"
                 | "rail-panels-customize"
                 | "rail-panels-empty"
@@ -178,7 +179,7 @@ impl Options {
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, resume, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, resume, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -555,7 +556,7 @@ fn install(
         transcript.entries = progress::entries(options.case == "progress");
     }
     if options.case.starts_with("pull-requests") {
-        pull_requests::apply(&mut transcript, options.case == "pull-requests");
+        pull_requests::apply(&mut transcript, &options.case);
     }
     if options.case.starts_with("rail-panels") {
         rail_panels::apply(&mut transcript, &options.case);
@@ -695,7 +696,7 @@ fn install(
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("pull-requests") {
-        pull_requests::seed(view, PANE);
+        pull_requests::seed(view, PANE, &options.case);
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("rail-panels") {

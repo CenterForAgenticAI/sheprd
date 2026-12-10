@@ -122,6 +122,7 @@ fn every_topic_reaches_the_view() {
                 mentioned: false,
             }],
             greptile: None,
+            main_ci: None,
             labels: ChatLabels::default(),
         }),
     };

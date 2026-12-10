@@ -16,7 +16,7 @@ use gpui::{prelude::*, *};
 const WIDTH: f32 = 400.;
 
 /// Where the chat runs, which picks the automations of its repository.
-pub(in crate::chat) fn chat_cwd(chat: &ChatPane) -> Option<&str> {
+pub(crate) fn chat_cwd(chat: &ChatPane) -> Option<&str> {
     chat.session
         .transcript()
         .session
