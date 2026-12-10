@@ -4,9 +4,10 @@ import Testing
 
 struct LibraryTests {
     private static func item(
-        _ id: String, at: Int64, kind: LibraryKind = .media, url: String? = nil, kept: Bool = true, host: String = "h"
+        _ id: String, at: Int64, kind: LibraryKind = .media, url: String? = nil, kept: Bool = true, host: String = "h",
+        version: Int64 = 0
     ) -> LibraryItem {
-        LibraryItem(id: id, kind: kind, at: at, url: url, kept: kept, host: LibraryHost(id: host, label: host))
+        LibraryItem(id: id, kind: kind, at: at, url: url, kept: kept, host: LibraryHost(id: host, label: host), version: version)
     }
 
     private static func page(
@@ -97,11 +98,21 @@ struct LibraryTests {
     @Test func anItemTwoComputersListShowsOnce() {
         var merge = LibraryMerge()
         merge.show(Self.page([Self.item("b", at: 2), Self.item("a", at: 1)]), from: "one", live: true)
-        merge.show(Self.page([Self.item("c", at: 3), Self.item("b", at: 2, kept: false)]), from: "two", live: true)
+        merge.show(Self.page([Self.item("c", at: 3), Self.item("b", at: 2, kept: false, version: 1)]), from: "two", live: true)
         #expect(Self.ids(merge) == ["c", "b", "a"])
         #expect(merge.entries[1].sources == ["one", "two"])
         // One of them heard of the purge.
         #expect(!merge.entries[1].item.kept)
+    }
+
+    @Test func anItemSentAgainAfterAPurgeIsKeptThoughOneComputerLags() {
+        var merge = LibraryMerge()
+        merge.show(Self.page([Self.item("a", at: 1, kept: false, version: 2)]), from: "one", live: true)
+        merge.show(Self.page([Self.item("a", at: 9, version: 3)]), from: "two", live: true)
+        #expect(merge.entries.count == 1)
+        #expect(merge.entries[0].item.kept)
+        #expect(merge.entries[0].item.at == 9)
+        #expect(merge.entries[0].sources == ["one", "two"])
     }
 
     @Test func itemsSentAtOnceSortByIdAsTheComputersDo() {
@@ -167,7 +178,8 @@ struct LibraryTests {
         merge.show(Self.page([Self.item("z", at: 99)], more: true), from: "one", live: true)
         #expect(Self.ids(merge) == ["z"])
         // A page asked for before that would leave the gap unseen.
-        #expect(!merge.append(Self.page([Self.item("a", at: 1)]), from: "one", after: LibraryPlace(at: 2, id: "b")))
+        let late = merge.append(Self.page([Self.item("a", at: 1)]), from: "one", after: LibraryPlace(at: 2, id: "b"))
+        #expect(!late)
         #expect(Self.ids(merge) == ["z"])
     }
 

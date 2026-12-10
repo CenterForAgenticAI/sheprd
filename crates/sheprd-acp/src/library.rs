@@ -10,7 +10,7 @@
 
 use std::{
     io::{self, Write as _},
-    path::{Path, PathBuf},
+    path::PathBuf,
     thread,
     time::Duration,
 };
@@ -18,8 +18,11 @@ use std::{
 use anyhow::{Context as _, Result};
 use crossbeam_channel::{Sender, bounded};
 use sheprd_chat_protocol::{Author as Who, Image};
-use sheprd_library::{Author, Host, Library, New, capture::Chat};
-use sheprd_traces::redact::Redactor;
+use sheprd_library::{
+    Author, Host, Library, New,
+    capture::Chat,
+    local::{self, Secrets},
+};
 use uuid::Uuid;
 
 /// What waits to be recorded; past it, items are dropped rather than the
@@ -63,7 +66,7 @@ impl Recorder {
         Self::start_at(
             path,
             sheprd_chat_protocol::thread::threads_dir(),
-            local_host,
+            local::host,
         )
     }
 
@@ -82,8 +85,8 @@ impl Recorder {
                 let Ok(mut library) = Library::open(&path) else {
                     return;
                 };
-                let _ = import(&mut library, &host, threads.as_deref(), None);
-                let secrets = Redactor::new(None);
+                let _ = local::import(&mut library, &host, threads.as_deref(), None);
+                let secrets = Secrets::default();
                 let mut repository: Option<(PathBuf, Option<String>)> = None;
                 for mut record in receiver {
                     if repository
@@ -91,7 +94,7 @@ impl Recorder {
                         .is_none_or(|(cwd, _)| *cwd != record.chat.cwd)
                     {
                         repository =
-                            Some((record.chat.cwd.clone(), repository_of(&record.chat.cwd)));
+                            Some((record.chat.cwd.clone(), local::repository(&record.chat.cwd)));
                     }
                     record.chat.repository = repository.as_ref().and_then(|(_, name)| name.clone());
                     for new in items(record, &secrets) {
@@ -108,7 +111,7 @@ impl Recorder {
     }
 }
 
-fn items(record: Record, secrets: &Redactor) -> Vec<New> {
+fn items(record: Record, secrets: &Secrets) -> Vec<New> {
     let Record {
         at,
         chat,
@@ -122,7 +125,7 @@ fn items(record: Record, secrets: &Redactor) -> Vec<New> {
                 .into_iter()
                 .collect()
         }
-        Sent::Message(text) => chat.message(&text, entry, at, |url| public(secrets, url)),
+        Sent::Message(text) => chat.message(&text, entry, at, |url| secrets.allow(url)),
         Sent::Picture {
             author,
             image,
@@ -142,48 +145,6 @@ fn items(record: Record, secrets: &Redactor) -> Vec<New> {
     }
 }
 
-/// Whether `url` holds nothing the redactor takes for a secret, as a signed
-/// address does.
-fn public(secrets: &Redactor, url: &str) -> bool {
-    secrets.redact(url) == url
-}
-
-/// This computer, as Traces names it.
-fn local_host() -> Option<Host> {
-    let traces = sheprd_traces::path()?;
-    let host = sheprd_traces::Host::local(traces.parent()?).ok()?;
-    Some(Host {
-        id: host.id,
-        label: host.label,
-    })
-}
-
-/// The name of the repository `cwd` is in, whichever worktree that is.
-fn repository_of(cwd: &Path) -> Option<String> {
-    let common = sheprd_memory::Checkout::find(cwd).ok()?.common_dir;
-    let named = if common.file_name()? == ".git" {
-        common.parent()?
-    } else {
-        &common
-    };
-    let name = named.file_name()?.to_str()?;
-    Some(name.strip_suffix(".git").unwrap_or(name).to_owned())
-}
-
-/// Takes in the threads kept in `dir` before the library was.
-fn import(
-    library: &mut Library,
-    host: &Host,
-    dir: Option<&Path>,
-    limit: Option<Duration>,
-) -> sheprd_library::Result<usize> {
-    let Some(dir) = dir else { return Ok(0) };
-    let secrets = Redactor::new(None);
-    sheprd_library::import::threads(library, host, dir, limit, repository_of, |url| {
-        public(&secrets, url)
-    })
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// One page of what changed after a sequence.
@@ -201,10 +162,10 @@ pub(crate) fn run(command: Command) -> Result<()> {
     let mut out = io::stdout().lock();
     match command {
         Command::Export { after, replica } => {
-            let host = local_host();
+            let host = local::host();
             if let Some(host) = &host {
                 let threads = sheprd_chat_protocol::thread::threads_dir();
-                import(&mut library, host, threads.as_deref(), Some(IMPORT))?;
+                local::import(&mut library, host, threads.as_deref(), Some(IMPORT))?;
             }
             let mut page = library.export(replica, after)?;
             page.host = host;

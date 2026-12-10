@@ -53,6 +53,27 @@ impl Error {
     }
 }
 
+/// Where the library is, after starting to take in the chats kept before it:
+/// on a computer without the desktop app, nothing else might before a phone
+/// looks. A demo has none.
+pub(crate) fn start(demo: bool) -> Option<PathBuf> {
+    let path = sheprd_library::path()?;
+    if !demo {
+        let path = path.clone();
+        let started = std::thread::Builder::new()
+            .name("library-import".into())
+            .spawn(move || {
+                if let Err(error) = sheprd_library::local::import_kept(&path) {
+                    tracing::warn!(%error, "earlier chats were not imported into the library");
+                }
+            });
+        if let Err(error) = started {
+            tracing::warn!(%error, "library import did not start");
+        }
+    }
+    Some(path)
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct Request {
     kind: Option<String>,

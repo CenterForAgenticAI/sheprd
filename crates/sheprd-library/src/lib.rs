@@ -20,6 +20,7 @@ pub mod capture;
 mod error;
 pub mod extract;
 pub mod import;
+pub mod local;
 mod location;
 mod model;
 mod store;

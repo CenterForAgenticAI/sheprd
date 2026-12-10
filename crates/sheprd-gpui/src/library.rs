@@ -428,17 +428,25 @@ impl SheprdWindow {
     /// The device and pane of `item`'s chat, while both are still there.
     fn library_chat(&self, item: &Item, cx: &App) -> Option<(usize, String)> {
         let pane = item.source.pane.clone()?;
-        let route = cx
-            .try_global::<Service>()
-            .and_then(|service| service.route_to(&item.host.id));
+        let service = cx.try_global::<Service>()?;
+        let route = service.route_to(&item.host.id);
+        // An item can arrive through another computer from one this has no
+        // route to, whose panes may be named like those here.
+        if route.is_none() && !service.is_here(&item.host.id) {
+            return None;
+        }
         let index = self.endpoints.iter().position(|endpoint| {
-            let Ok(host) = crate::teleport::Host::new(&endpoint.connection.target) else {
-                return false;
-            };
+            let target = &endpoint.connection.target;
             endpoint.enabled
                 && match &route {
-                    Some(route) => !host.is_local() && host.machine_identity() == *route,
-                    None => host.is_local(),
+                    Some(route) => crate::teleport::Host::new(target)
+                        .is_ok_and(|host| !host.is_local() && host.machine_identity() == *route),
+                    None => matches!(
+                        target,
+                        sheprd_client::ConnectTarget::Local
+                            | sheprd_client::ConnectTarget::Session { .. }
+                            | sheprd_client::ConnectTarget::Socket(_)
+                    ),
                 }
         })?;
         if crate::chat::core_pane::terminal_of(&pane).is_some() {

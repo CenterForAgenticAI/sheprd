@@ -146,7 +146,40 @@ impl Library {
         };
         private_dir(&dir).map_err(failed)?;
         fs::copy(&path, &named).map_err(failed)?;
+        self.bound_opened(sha, super::MAX_OPENED);
         Ok(named)
+    }
+
+    /// Deletes the opened copies made longest ago while they take more than
+    /// `max`, but never the one for `sha`, which is being opened.
+    fn bound_opened(&self, sha: &str, max: u64) {
+        let mut opened: Vec<(i64, u64, PathBuf)> = fs::read_dir(&self.named)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|dir| dir.file_name() != sha)
+            .map(|dir| {
+                let files = fs::read_dir(dir.path()).into_iter().flatten().flatten();
+                let (at, size) = files.filter_map(|file| file.metadata().ok()).fold(
+                    (0, 0),
+                    |(at, size), meta| {
+                        (
+                            at.max(modified(&meta).unwrap_or_default()),
+                            size + meta.len(),
+                        )
+                    },
+                );
+                (at, size, dir.path())
+            })
+            .collect();
+        opened.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
+        let mut total = 0;
+        for (_, size, dir) in opened {
+            total += size;
+            if total > max {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
     }
 
     /// Keeps the content of item `id`, fetched from its own computer. It
@@ -239,7 +272,7 @@ impl Library {
 
     /// Deletes the files no item uses. One written moments ago may belong to
     /// an item another process is still recording, so it is left.
-    fn sweep(&self) -> Result<()> {
+    pub(super) fn sweep(&self) -> Result<()> {
         let used: HashSet<String> = {
             let mut statement = self
                 .connection
@@ -281,6 +314,11 @@ impl Library {
         self.evict(max).unwrap();
     }
 
+    #[cfg(test)]
+    pub(crate) fn bound_opened_to(&self, sha: &str, max: u64) {
+        self.bound_opened(sha, max);
+    }
+
     /// Removes the oldest copies while they take more than `max`, down to a
     /// tenth below it, so this stays rare.
     pub(super) fn evict(&mut self, max: u64) -> Result<()> {
@@ -292,8 +330,10 @@ impl Library {
         let before: Option<i64> = self
             .connection
             .query_row(
-                "SELECT at FROM (SELECT at, sum(size) OVER (ORDER BY at, id) AS total FROM items \
-                 WHERE copied = 1) WHERE total >= ?1 ORDER BY at LIMIT 1",
+                // A copy goes only with the last item that shares it.
+                "SELECT at FROM (SELECT at, sum(size) OVER (ORDER BY at, sha) AS total FROM \
+                 (SELECT sha, max(at) AS at, max(size) AS size FROM items WHERE copied = 1 \
+                 GROUP BY sha)) WHERE total >= ?1 ORDER BY at LIMIT 1",
                 [excess],
                 |row| row.get(0),
             )

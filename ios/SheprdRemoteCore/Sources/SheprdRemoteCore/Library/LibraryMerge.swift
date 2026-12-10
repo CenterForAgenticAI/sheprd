@@ -128,10 +128,12 @@ public struct LibraryMerge: Equatable, Sendable {
                     continue
                 }
                 if !entry.sources.contains(device) { entry.sources.append(device) }
-                // A purge reaches the computers that read it later.
-                entry.item.kept = entry.item.kept && item.kept
-                entry.item.hasThumb = entry.item.hasThumb || item.hasThumb
-                entry.item.shared = max(entry.item.shared, item.shared)
+                // A change, such as a purge or sending it again, reaches the
+                // computers that read it later: the newest copy tells.
+                let older = item.version > entry.item.version ? entry.item : item
+                if item.version > entry.item.version { entry.item = item }
+                entry.item.hasThumb = entry.item.hasThumb || older.hasThumb
+                entry.item.shared = max(entry.item.shared, older.shared)
                 found[item.id] = entry
             }
         }

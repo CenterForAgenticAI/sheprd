@@ -74,6 +74,9 @@ public struct LibraryItem: Codable, Hashable, Identifiable, Sendable {
     public var name: String?
     public var mime: String?
     public var size: Int64?
+    /// Grows each time its own computer changes it: the higher of two copies
+    /// is the newer.
+    public var version: Int64
     /// Whether its own computer still keeps a copy of it.
     public var kept: Bool
     public var hasThumb: Bool
@@ -91,7 +94,7 @@ public struct LibraryItem: Codable, Hashable, Identifiable, Sendable {
         id: String, kind: LibraryKind, author: Author = .agent, at: Int64, title: String? = nil, detail: String? = nil,
         url: String? = nil, name: String? = nil, mime: String? = nil, size: Int64? = nil, kept: Bool = true,
         hasThumb: Bool = false, host: LibraryHost, agent: String = "", chat: String = "", pane: String? = nil,
-        repository: String? = nil, shared: Int = 1
+        repository: String? = nil, shared: Int = 1, version: Int64 = 0
     ) {
         self.id = id
         self.kind = kind
@@ -103,6 +106,7 @@ public struct LibraryItem: Codable, Hashable, Identifiable, Sendable {
         self.name = name
         self.mime = mime
         self.size = size
+        self.version = version
         self.kept = kept
         self.hasThumb = hasThumb
         self.host = host
@@ -114,7 +118,7 @@ public struct LibraryItem: Codable, Hashable, Identifiable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, author, at, title, detail, url, name, mime, size, kept, host, agent, chat, pane, repository, shared
+        case id, kind, author, at, title, detail, url, name, mime, size, version, kept, host, agent, chat, pane, repository, shared
         case hasThumb = "has_thumb"
     }
 
@@ -130,6 +134,7 @@ public struct LibraryItem: Codable, Hashable, Identifiable, Sendable {
         name = try fields.decodeIfPresent(String.self, forKey: .name)
         mime = try fields.decodeIfPresent(String.self, forKey: .mime)
         size = try fields.decodeIfPresent(Int64.self, forKey: .size)
+        version = try fields.decodeIfPresent(Int64.self, forKey: .version) ?? 0
         kept = try fields.decodeIfPresent(Bool.self, forKey: .kept) ?? false
         hasThumb = try fields.decodeIfPresent(Bool.self, forKey: .hasThumb) ?? false
         host = try fields.decode(LibraryHost.self, forKey: .host)

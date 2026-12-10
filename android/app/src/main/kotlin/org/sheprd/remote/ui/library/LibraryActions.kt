@@ -57,7 +57,7 @@ internal class LibraryActions(
     data class Note(val text: String, val failed: Boolean)
 
     private val item get() = entry.item
-    private val name = LibraryFiles.fileName(item)
+    private val name = item.fileName
 
     /** An Android app this build may install itself. */
     val installs: Boolean get() = ApkInstaller.canInstallInApp && name.endsWith(".apk", ignoreCase = true)

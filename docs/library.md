@@ -35,7 +35,9 @@ One private SQLite file per computer and user, `library/library.sqlite3` in
 Sheprd's state directory, with the copies beside it in `library/copies`. A file
 up to 25 MB is copied, so it can still be opened after the original is
 deleted. A larger one is only referred to, and opens while the original is
-unchanged. Copies take 2 GB at most: past that, the oldest go first. The newest
+unchanged. Copies take 2 GB at most: past that, the oldest go first. Opening one hands
+the other program a second copy, so editing it leaves the library's alone;
+those take 256 MB at most. The newest
 50,000 items are listed.
 
 Sheprd reads each connected computer's items and thumbnails over the connection

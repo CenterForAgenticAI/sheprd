@@ -74,7 +74,7 @@ class LibraryFiles internal constructor(private val fleet: FleetController, priv
      */
     suspend fun file(entry: LibraryEntry, onProgress: (Long, Long) -> Unit = { _, _ -> }): LibraryFile = withContext(Dispatchers.IO) {
         val item = entry.item
-        val kept = File(File(files, item.id), fileName(item))
+        val kept = File(File(files, item.id), item.fileName)
         downloads.getOrPut(item.id) { Mutex() }.withLock {
             if (kept.isFile) return@withLock LibraryFile.Ready(kept)
             if (item.purged) return@withLock LibraryFile.Purged
@@ -162,11 +162,5 @@ class LibraryFiles internal constructor(private val fleet: FleetController, priv
         const val PREVIEW_SIDE = 480
         private const val MAX_THUMBS = 48L * 1024 * 1024
         private const val MAX_FILES = 256L * 1024 * 1024
-
-        /** The name to save the item's file under: its own, kept to characters every file system takes. */
-        fun fileName(item: LibraryItem): String {
-            val safe = item.name.orEmpty().map { if (it.isLetterOrDigit() || it in "._- ()") it else '_' }.joinToString("").trim().trimStart('.').takeLast(80)
-            return safe.ifEmpty { if (item.mime == "text/html") "page.html" else item.kind.wire }
-        }
     }
 }

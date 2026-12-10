@@ -59,6 +59,8 @@ data class LibraryItem(
     val name: String? = null,
     val mime: String? = null,
     val size: Long? = null,
+    /** Grows each time its own computer changes it: the higher of two copies is the newer. */
+    val version: Long = 0,
     /** Whether its own computer still keeps a copy of it. */
     val kept: Boolean = false,
     val hasThumb: Boolean = false,
@@ -90,6 +92,21 @@ data class LibraryItem(
             ?.takeIf { it.length in 1..4 && it.all(Char::isLetterOrDigit) }
             ?.uppercase()
 
+    /** The name to save its file under: its own, kept to characters every file system takes, with the extension its type has when it has no name. */
+    val fileName: String
+        get() {
+            val safe = name.orEmpty().map { if (it.isLetterOrDigit() || it in "._- ()") it else '_' }.joinToString("").trim().trimStart('.').takeLast(80)
+            if (safe.isNotEmpty()) return safe
+            return when (mime) {
+                "image/gif" -> "picture.gif"
+                "image/jpeg" -> "picture.jpg"
+                "image/png" -> "picture.png"
+                "image/webp" -> "picture.webp"
+                "text/html" -> "page.html"
+                else -> kind.wire
+            }
+        }
+
     /** A file was kept once and has been purged since; a link never had one. */
     val purged: Boolean get() = kind != LibraryKind.LINK && !kept
 
@@ -115,6 +132,7 @@ data class LibraryItem(
                 name = json.text("name"),
                 mime = json.text("mime"),
                 size = json.primitive("size")?.longOrNull,
+                version = json.primitive("version")?.longOrNull ?: 0,
                 kept = json.primitive("kept")?.booleanOrNull ?: false,
                 hasThumb = json.primitive("has_thumb")?.booleanOrNull ?: false,
                 host = LibraryHost(host?.text("id").orEmpty(), host?.text("label").orEmpty()),

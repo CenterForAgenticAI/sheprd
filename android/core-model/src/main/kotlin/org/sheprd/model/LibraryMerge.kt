@@ -177,10 +177,9 @@ object LibraryMerge {
     private fun floor(shelves: List<LibraryShelf>): LibraryCursor? =
         shelves.filter { it.hasMore }.mapNotNull { it.listing.end }.maxOrNull()
 
+    /** A change, such as a purge or sending it again, reaches the computers that read this one later: the newest copy tells. */
     private fun LibraryEntry.with(other: LibraryItem, device: String): LibraryEntry = copy(
-        item = item.copy(
-            // A purge reaches the computers that read this one later; nothing is kept again once purged.
-            kept = item.kept && other.kept,
+        item = (if (other.version > item.version) other else item).copy(
             hasThumb = item.hasThumb || other.hasThumb,
             shared = maxOf(item.shared, other.shared),
         ),

@@ -14,9 +14,6 @@ use sheprd_chat_protocol::{
 
 use crate::{Host, Library, New, Result, capture::Chat};
 
-/// The most threads one import reads, newest first.
-const MAX_THREADS: usize = 500;
-
 /// Imports the threads in `dir`, newest first, once per library; how many
 /// items it added. It stops between threads once `limit` has passed, and the
 /// next call goes on from there, so one that was cut short loses nothing. A
@@ -45,21 +42,24 @@ pub fn threads(
         .filter_map(|path| Record::read(&path).ok())
         .collect();
     records.sort_by_key(|record| std::cmp::Reverse(record.updated_ms));
-    records.truncate(MAX_THREADS);
     let written = |record: &Record| i64::try_from(record.updated_ms).unwrap_or(i64::MAX);
     records.retain(|record| written(record) < from);
     let mut added = 0;
-    for record in records {
+    for (index, record) in records.iter().enumerate() {
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Ok(added);
         }
         let contents =
             Contents::read(&thread::transcript_path(dir, &record.thread.id)).unwrap_or_default();
-        for new in items(&record, &contents, repository(&record.cwd), &keep) {
+        for new in items(record, &contents, repository(&record.cwd), &keep) {
             // One item that cannot be copied leaves the rest to import.
             added += usize::from(library.record(host, new).is_ok());
         }
-        library.imported(Some(written(&record)))?;
+        // Threads written in the same moment are only passed together.
+        let next = records.get(index + 1).map(written);
+        if next.is_none_or(|next| next < written(record)) {
+            library.imported(Some(written(record)))?;
+        }
     }
     library.imported(None)?;
     Ok(added)

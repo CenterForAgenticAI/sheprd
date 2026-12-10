@@ -1,7 +1,7 @@
 //! Purging old files: a dialog that counts the copies older than an age
 //! here and on each connected machine, and removes them once confirmed.
 //! Captions, links, and thumbnails stay listed.
-use super::service::{self, Service, Swept};
+use super::service::{self, Remote, Service, Swept};
 use crate::{
     SheprdWindow,
     automations::bytes,
@@ -25,10 +25,31 @@ pub(crate) struct Purge {
     pub(super) before: i64,
     /// `None` while the machines are being asked.
     pub(super) counted: Option<Vec<Swept>>,
-    _count: Option<Task<()>>,
+    /// The machines asked; only those that answered are purged.
+    pub(super) asked: Vec<Remote>,
+    pub(super) _count: Option<Task<()>>,
 }
 
 impl Purge {
+    /// Whether this computer, and which machines, were counted: what the
+    /// person confirms.
+    pub(super) fn counted_on(&self) -> (bool, Vec<Remote>) {
+        let counted = self.counted.as_deref().unwrap_or_default();
+        let local = counted
+            .iter()
+            .any(|(host, result)| host.is_none() && result.is_ok());
+        // Answers come in the order the machines were asked.
+        let answers = counted.iter().filter(|(host, _)| host.is_some());
+        let remotes = self
+            .asked
+            .iter()
+            .zip(answers)
+            .filter(|(_, (_, result))| result.is_ok())
+            .map(|(remote, _)| remote.clone())
+            .collect();
+        (local, remotes)
+    }
+
     pub(super) fn total(&self) -> Option<Purged> {
         let mut total = Purged::default();
         for (_, result) in self.counted.as_ref()? {
@@ -66,10 +87,14 @@ impl SheprdWindow {
     /// Asks every machine what is older than `days`.
     pub(super) fn count_library_purge(&mut self, days: i64, cx: &mut Context<Self>) {
         let before = chrono::Utc::now().timestamp_millis() - days * DAY_MS;
+        let asked = cx
+            .try_global::<Service>()
+            .map(Service::remotes)
+            .unwrap_or_default();
         let counting = cx.try_global::<Service>().map(|service| {
-            let (path, remotes) = (service.path().to_owned(), service.remotes());
+            let (path, remotes) = (service.path().to_owned(), asked.clone());
             cx.background_executor()
-                .spawn(async move { service::purge(&path, &remotes, before, true) })
+                .spawn(async move { service::purge(&path, true, &remotes, before, true) })
         });
         let count = counting.map(|counting| {
             cx.spawn(async move |this, cx| {
@@ -88,6 +113,7 @@ impl SheprdWindow {
             days,
             before,
             counted: None,
+            asked,
             _count: count,
         });
         cx.notify();
@@ -110,11 +136,14 @@ impl SheprdWindow {
         let (Some(purge), Some(service)) = (purge, cx.try_global::<Service>()) else {
             return;
         };
-        let (path, remotes, before) = (service.path().to_owned(), service.remotes(), purge.before);
+        let (path, before) = (service.path().to_owned(), purge.before);
+        // A machine that came back since was not counted, so it is left.
+        let (local, remotes) = purge.counted_on();
+        let unasked = purge.counted.as_deref().map(silent).unwrap_or_default();
         self.show_flash(Flash::success(fl!("library-purging")), cx);
         let purging = cx
             .background_executor()
-            .spawn(async move { service::purge(&path, &remotes, before, false) });
+            .spawn(async move { service::purge(&path, local, &remotes, before, false) });
         cx.spawn(async move |this, cx| {
             let swept = purging.await;
             let _ = this.update(cx, |this, cx| {
@@ -129,7 +158,7 @@ impl SheprdWindow {
                     count = total.files,
                     size = bytes(total.bytes)
                 );
-                let silent = silent(&swept);
+                let silent = [unasked, silent(&swept)].concat();
                 let flash = if silent.is_empty() {
                     Flash::success(done)
                 } else {

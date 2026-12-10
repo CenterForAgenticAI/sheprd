@@ -10,7 +10,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicI64, Ordering},
         mpsc,
     },
@@ -55,6 +55,8 @@ pub(crate) struct Remote {
 }
 
 pub(crate) struct Service {
+    /// This computer, as its own items name it.
+    here: Arc<OnceLock<String>>,
     path: PathBuf,
     peers: BTreeMap<String, Peer>,
     /// Moves when a peer's error changes, which no sequence shows.
@@ -81,9 +83,20 @@ impl Service {
         let service = Self::new(path);
         let (path, sequence) = (service.path.clone(), service.sequence.clone());
         let (routes, stop) = (service.routes.clone(), service.stop.clone());
+        let here = service.here.clone();
+        // A demo has no chats from before it, and starts no Git.
+        let import = !crate::demo::active();
         let started = std::thread::Builder::new()
             .name("sheprd-library".into())
-            .spawn(move || watch(&path, &sequence, &routes, &stop));
+            .spawn(move || {
+                if let Some(host) = sheprd_library::local::host() {
+                    let _ = here.set(host.id);
+                }
+                if import {
+                    import_kept(path.clone());
+                }
+                watch(&path, &sequence, &routes, &stop);
+            });
         if let Err(error) = started {
             tracing::warn!(%error, "library watcher did not start");
         }
@@ -103,6 +116,7 @@ impl Service {
 
     pub(crate) fn new(path: PathBuf) -> Self {
         Self {
+            here: Arc::default(),
             path,
             peers: BTreeMap::new(),
             reports: 0,
@@ -139,6 +153,16 @@ impl Service {
                 route: route.clone(),
             })
             .collect()
+    }
+
+    /// Whether `host` is this computer.
+    pub(crate) fn is_here(&self, host: &str) -> bool {
+        self.here.get().is_some_and(|here| here == host)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_here(&self, host: &str) {
+        let _ = self.here.set(host.to_owned());
     }
 
     /// The route to the machine `host` names, if one reached it.
@@ -229,6 +253,21 @@ impl Service {
                 Err(_) => peer.next = now + RETRY,
             }
         }
+    }
+}
+
+/// Takes in the chats kept before the library, which may take a while, so
+/// what is already there shows meanwhile.
+fn import_kept(path: PathBuf) {
+    let started = std::thread::Builder::new()
+        .name("library-import".into())
+        .spawn(move || match sheprd_library::local::import_kept(&path) {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "imported earlier chats into the library"),
+            Err(error) => tracing::warn!(%error, "earlier chats were not imported"),
+        });
+    if let Err(error) = started {
+        tracing::warn!(%error, "library import did not start");
     }
 }
 
@@ -326,9 +365,15 @@ pub(super) fn file(path: &Path, remotes: &[Remote], item: &Item) -> Result<PathB
 /// What one machine's purge removed, or would; `None` names this computer.
 pub(super) type Swept = (Option<String>, Result<Purged, Error>);
 
-/// Removes the copies of everything sent before `before`, here and on every
-/// connected machine, or counts them when `dry_run`. Blocks.
-pub(super) fn purge(path: &Path, remotes: &[Remote], before: i64, dry_run: bool) -> Vec<Swept> {
+/// Removes the copies of everything sent before `before` on this computer,
+/// when `local`, and on `remotes`, or counts them when `dry_run`. Blocks.
+pub(super) fn purge(
+    path: &Path,
+    local: bool,
+    remotes: &[Remote],
+    before: i64,
+    dry_run: bool,
+) -> Vec<Swept> {
     let here = || -> Result<Purged, Error> {
         if dry_run {
             return Ok(match Library::open_read_only(path)? {
@@ -353,7 +398,7 @@ pub(super) fn purge(path: &Path, remotes: &[Remote], before: i64, dry_run: bool)
             .iter()
             .map(|remote| (remote, scope.spawn(move || there(remote))))
             .collect();
-        let mut swept = vec![(None, here())];
+        let mut swept: Vec<Swept> = local.then(|| (None, here())).into_iter().collect();
         swept.extend(jobs.into_iter().map(|(remote, job)| {
             let result = job.join().unwrap_or(Err(Error::WorkerStopped));
             (Some(remote.label.clone()), result)

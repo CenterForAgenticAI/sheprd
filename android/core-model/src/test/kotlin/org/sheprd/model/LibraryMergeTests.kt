@@ -30,7 +30,17 @@ class LibraryMergeTests {
         assertEquals(listOf("a", "c", "b"), entries.map { it.id })
         assertEquals(listOf("mac", "pc"), entries.first().devices)
         assertTrue(entries.first().item.hasThumb)
-        assertTrue("purged on one is purged", entries.first().item.purged)
+    }
+
+    @Test
+    fun `the newest copy of an item tells whether it was purged`() {
+        fun copy(version: Long, kept: Boolean, at: Long = 3) = item("a", at, kept = kept).copy(version = version, title = "v$version")
+        fun merged(one: LibraryItem, two: LibraryItem) = LibraryMerge.entries(listOf(shelf("mac", one), shelf("pc", two))).single().item
+        assertTrue(merged(copy(1, kept = true), copy(2, kept = false)).purged)
+        assertTrue(merged(copy(2, kept = false), copy(1, kept = true)).purged)
+        // Sent again after the purge, which one computer has not read yet.
+        val again = merged(copy(2, kept = false), copy(3, kept = true, at = 9))
+        assertEquals(listOf(false, "v3", 9L), listOf(again.purged, again.title, again.at))
     }
 
     @Test

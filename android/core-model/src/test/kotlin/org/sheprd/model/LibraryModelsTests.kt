@@ -151,4 +151,14 @@ class LibraryModelsTests {
             assertTrue(named.isNotEmpty() && panes.containsAll(named))
         }
     }
+
+    @Test
+    fun `a file is saved under its name, or one its type can be told from`() {
+        fun item(name: String?, mime: String?, kind: LibraryKind = LibraryKind.MEDIA) =
+            LibraryItem("a", kind, LibraryAuthor.AGENT, 1, name = name, mime = mime, host = LibraryHost("h", "mac")).fileName
+        assertEquals("picture.png", item(null, "image/png"))
+        assertEquals("picture.jpg", item("", "image/jpeg"))
+        assertEquals("page.html", item(null, "text/html", LibraryKind.MOCKUP))
+        assertEquals("_etc_a b.pdf", item("/etc/a b.pdf", "application/pdf", LibraryKind.FILE))
+    }
 }

@@ -102,7 +102,7 @@ fn a_file_opens_under_its_name_and_a_purge_counts_before_it_removes() {
     assert_eq!(opened.extension().unwrap(), "html");
 
     let count = |dry_run| {
-        let swept = service::purge(&path, &[], i64::MAX, dry_run);
+        let swept = service::purge(&path, true, &[], i64::MAX, dry_run);
         assert!(swept.len() == 1 && swept[0].0.is_none());
         *swept[0].1.as_ref().unwrap()
     };
@@ -234,4 +234,64 @@ fn the_section_lays_out_selects_and_asks_before_purging(cx: &mut TestAppContext)
         });
     });
     assert!(Library::open(&path).unwrap().stored().unwrap().files > 0);
+}
+
+#[test]
+fn only_the_machines_that_were_counted_are_purged() {
+    let remote = |label: &str| {
+        let target = sheprd_client::ConnectTarget::Ssh {
+            target: label.to_owned(),
+            session: String::new(),
+        };
+        service::Remote {
+            host: crate::teleport::Host::new(&target).unwrap(),
+            label: label.to_owned(),
+            route: format!("ssh:{label}"),
+        }
+    };
+    let purge = |counted| super::Purge {
+        days: 30,
+        before: 1,
+        counted,
+        // Two machines may have the same name.
+        asked: vec![remote("studio"), remote("studio"), remote("away")],
+        _count: None,
+    };
+    let answer = |label: &str| {
+        (
+            Some(label.to_owned()),
+            Ok(sheprd_library::Purged::default()),
+        )
+    };
+    let silent = |label: &str| (Some(label.to_owned()), Err(super::Error::WorkerStopped));
+    let counted = purge(Some(vec![
+        (None, Ok(sheprd_library::Purged::default())),
+        silent("studio"),
+        answer("studio"),
+        silent("away"),
+    ]));
+    let (local, remotes) = counted.counted_on();
+    assert!(local);
+    assert_eq!(remotes.len(), 1);
+    assert_eq!(remotes[0].label, "studio");
+    let (local, remotes) = purge(None).counted_on();
+    assert!(!local && remotes.is_empty());
+}
+
+#[gpui::test]
+fn a_chat_is_looked_for_here_only_when_it_ran_here(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = library(dir.path());
+    let service = service::Service::new(path.clone());
+    service.set_here("here");
+    cx.update(|cx| cx.set_global(service));
+    let mut item = loaded(&path).listing.items.remove(0);
+    item.source.pane = Some("core:t1".into());
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.read_with(cx, |view, cx| {
+        assert!(view.library_chat(&item, cx).is_some());
+        // Forwarded by another computer, with a pane named like one here.
+        item.host.id = "elsewhere".into();
+        assert!(view.library_chat(&item, cx).is_none());
+    });
 }

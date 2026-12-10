@@ -21,7 +21,7 @@ mod hosts;
 mod indicators;
 mod kept;
 pub(crate) mod labels;
-mod library;
+pub(crate) mod library;
 mod load_history;
 mod log;
 mod nearby;

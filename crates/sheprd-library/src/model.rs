@@ -117,6 +117,10 @@ pub struct Item {
     /// The content's SHA-256, in hexadecimal, when its host read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha: Option<String>,
+    /// Grows each time its own host changes it: of two computers' copies of
+    /// an item, the higher is the newer.
+    #[serde(default)]
+    pub version: i64,
     /// Whether its own host still keeps a copy of it.
     #[serde(default)]
     pub kept: bool,

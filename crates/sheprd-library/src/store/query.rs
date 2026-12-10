@@ -33,7 +33,7 @@ impl Library {
         ))?;
         let rows = statement.query_map(params_from_iter(values), |row| {
             Ok(Item {
-                shared: row.get(22)?,
+                shared: row.get(23)?,
                 ..item(row)?
             })
         })?;
@@ -126,7 +126,7 @@ impl Library {
     }
 
     /// This computer, as its newest own item names it.
-    fn here(&self) -> Result<Option<Host>> {
+    pub fn here(&self) -> Result<Option<Host>> {
         Ok(self
             .connection
             .query_row(

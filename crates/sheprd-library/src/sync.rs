@@ -31,7 +31,6 @@ pub struct Page {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Sent {
     pub item: Item,
-    pub version: i64,
     /// A JPEG, as base64.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumb: Option<String>,

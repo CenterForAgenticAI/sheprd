@@ -26,6 +26,9 @@ pub const SCHEMA_VERSION: i64 = 1;
 pub const MAX_COPY: u64 = 25 * 1024 * 1024;
 /// The most the copies take in all; the oldest go first.
 pub const MAX_COPIES: u64 = 2 * 1024 * 1024 * 1024;
+/// The most the second copies made for other programs take; the ones opened
+/// longest ago go first.
+pub(crate) const MAX_OPENED: u64 = 256 * 1024 * 1024;
 /// The most items kept; the oldest go first.
 pub const MAX_ITEMS: u32 = 50_000;
 /// The most items one listing returns.
@@ -94,7 +97,7 @@ CREATE TABLE IF NOT EXISTS peers (
 ";
 
 const COLUMNS: &str = "id, kind, author, at, title, detail, url, name, mime, size, path, sha, \
-     kept, has_thumb, host, host_label, agent, chat, session, entry, pane, repository";
+     kept, has_thumb, host, host_label, agent, chat, session, entry, pane, repository, version";
 
 /// The library of this host and user.
 #[derive(Debug)]
@@ -253,8 +256,11 @@ impl Library {
             ],
         )?;
         keep_thumb(&transaction, id, content.thumb.as_deref())?;
-        bound(&transaction)?;
+        let dropped = bound(&transaction)?;
         transaction.commit()?;
+        if dropped {
+            self.sweep()?;
+        }
         self.evict(MAX_COPIES)?;
         Ok(id)
     }
@@ -308,7 +314,7 @@ impl Library {
             .query_row("SELECT replica FROM clock", [], |row| uuid(row, 0))?;
         let after = if replica == Some(own) { after } else { 0 };
         let mut statement = self.connection.prepare(&format!(
-            "SELECT {COLUMNS}, seq, version, \
+            "SELECT {COLUMNS}, seq, \
              (SELECT jpeg FROM thumbs WHERE thumbs.id = items.id) FROM items WHERE seq > ?1 ORDER BY seq LIMIT ?2"
         ))?;
         let mut rows = statement.query(params![after, limit(sync::MAX_PAGE + 1)])?;
@@ -331,10 +337,9 @@ impl Library {
                 base64::engine::general_purpose::STANDARD.encode(thumb)
             });
             bytes += thumb.as_ref().map_or(0, String::len) + 1024;
-            page.through = row.get(22)?;
+            page.through = row.get(23)?;
             page.items.push(Sent {
                 item: item(row)?,
-                version: row.get(23)?,
                 thumb,
             });
         }
@@ -385,7 +390,7 @@ impl Library {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            if known.is_some_and(|(version, own)| own || version >= sent.version) {
+            if known.is_some_and(|(version, own)| own || version >= sent.item.version) {
                 continue;
             }
             let seq = next(&transaction)?;
@@ -405,7 +410,7 @@ impl Library {
                 params![
                     item.id.to_string(),
                     seq,
-                    sent.version,
+                    item.version,
                     item.kind.name(),
                     item.author.name(),
                     item.at,
@@ -442,8 +447,11 @@ impl Library {
                 page.host.as_ref().map(|host| host.id.as_str()),
             ],
         )?;
-        bound(&transaction)?;
+        let dropped = bound(&transaction)?;
         transaction.commit()?;
+        if dropped {
+            self.sweep()?;
+        }
         Ok(())
     }
 }
@@ -500,15 +508,15 @@ fn next(transaction: &Transaction<'_>) -> Result<i64> {
     )
 }
 
-/// Drops the oldest items past [`MAX_ITEMS`]; their copies go when the next
-/// eviction finds them unused.
-fn bound(transaction: &Transaction<'_>) -> Result<()> {
-    transaction.execute(
+/// Drops the oldest items past [`MAX_ITEMS`]; whether any went, which may
+/// leave copies no item uses.
+fn bound(transaction: &Transaction<'_>) -> Result<bool> {
+    let dropped = transaction.execute(
         "DELETE FROM items WHERE id IN \
          (SELECT id FROM items ORDER BY at DESC, id DESC LIMIT -1 OFFSET ?1)",
         [MAX_ITEMS],
     )?;
-    Ok(())
+    Ok(dropped > 0)
 }
 
 fn item(row: &Row<'_>) -> rusqlite::Result<Item> {
@@ -550,6 +558,7 @@ fn item(row: &Row<'_>) -> rusqlite::Result<Item> {
             pane: row.get(20)?,
             repository: row.get(21)?,
         },
+        version: row.get(22)?,
         shared: 1,
     })
 }

@@ -74,6 +74,44 @@ fn a_file_too_large_to_copy_is_served_only_while_unchanged() {
 }
 
 #[test]
+fn eviction_counts_a_shared_copy_once_and_by_its_newest_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = open(dir.path());
+    let mut send = |session: &str, at, byte: u8| {
+        let mut item = new(Kind::Mockup, at, Content::Bytes(vec![byte; 100]));
+        item.source.session = session.into();
+        library.record(&host("a"), item).unwrap()
+    };
+    // Sent in three old chats and once lately: one file, still in use.
+    for (at, session) in [(1, "a"), (2, "b"), (3, "c"), (90, "d")] {
+        send(session, at, 1);
+    }
+    let old = send("a", 10, 2);
+    let recent = send("a", 80, 3);
+    library.evict_to(250);
+    assert!(library.stored().unwrap().bytes <= 250);
+    assert!(matches!(library.file(old), Err(Error::Gone)));
+    assert!(library.file(recent).is_ok());
+}
+
+#[test]
+fn opened_copies_stay_within_their_own_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = open(dir.path());
+    let mut opened = Vec::new();
+    for byte in 1..=3_u8 {
+        let item = new(Kind::Mockup, byte.into(), Content::Bytes(vec![byte; 100]));
+        let id = library.record(&host("a"), item).unwrap();
+        let sha = library.get(id).unwrap().unwrap().sha.unwrap();
+        opened.push((sha, library.named_file(id).unwrap()));
+    }
+    library.bound_opened_to(&opened[2].0, 100);
+    let left = opened.iter().filter(|(_, path)| path.exists()).count();
+    assert_eq!(left, 2, "the one being opened, and one more that fits");
+    assert!(opened[2].1.exists());
+}
+
+#[test]
 fn the_oldest_copies_go_when_there_are_too_many() {
     let dir = tempfile::tempdir().unwrap();
     let mut library = open(dir.path());

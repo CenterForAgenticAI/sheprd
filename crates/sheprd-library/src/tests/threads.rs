@@ -5,6 +5,36 @@ use sheprd_chat_protocol::{
 };
 
 #[test]
+fn every_kept_thread_is_imported_however_many() {
+    let dir = tempfile::tempdir().unwrap();
+    let threads = dir.path().join("threads");
+    for number in 0..520_u64 {
+        let id = ThreadId::random();
+        let text = format!("See https://example.com/{number}");
+        let entry = Entry {
+            id: EntryId(1),
+            kind: EntryKind::Agent { text },
+        };
+        let mut writer = Writer::open(&threads, &id).unwrap();
+        writer.append(&[&entry]).unwrap();
+        Record {
+            created_ms: 1,
+            cwd: dir.path().to_owned(),
+            thread: Thread::new(id, Agent::Claude),
+            title: String::new(),
+            // Several in each moment.
+            updated_ms: 1 + number / 4,
+        }
+        .write(&threads)
+        .unwrap();
+    }
+    let mut library = open(dir.path());
+    let added =
+        import::threads(&mut library, &host("a"), &threads, None, |_| None, |_| true).unwrap();
+    assert_eq!(added, 520);
+}
+
+#[test]
 fn an_import_cut_short_goes_on_where_it_stopped() {
     let dir = tempfile::tempdir().unwrap();
     let threads = dir.path().join("threads");
