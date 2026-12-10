@@ -90,8 +90,11 @@ settings-preview-workspace = Workspace
 settings-preview-worktree = feature-branch
 settings-preview-agent = Agent · working
 settings-preview-terminal = Terminal ready
-settings-preview-status-ready = Ready
-settings-preview-status-load = CPU 18% · RAM 14G
+settings-preview-usage = Claude
+settings-preview-cpu = CPU
+settings-preview-gpu = GPU
+settings-preview-disk = Disk
+settings-preview-network = 12 ms
 
 ## Pages, and the line under each page's title.
 
@@ -209,6 +212,8 @@ settings-status-disk = Disk space
 settings-status-disk-description = The selected host's home volume usage and free space, turning yellow at 80% and red at 90% full. Off by default.
 settings-status-network-quality = Network latency and loss
 settings-status-network-quality-description = Times one TCP connect to 1.1.1.1:443 every 15 seconds from this machine, about a megabyte a day.
+settings-status-device-tags = Device tags
+settings-status-device-tags-description = Whether paired phones have your device tags, once something is tagged and a phone is paired.
 settings-status-keep-awake = Keep awake
 settings-status-keep-awake-description = The cup keeps the machine from sleeping. System only lets the display sleep and lock, like caffeinate -i. A cup already on keeps its scope until it is turned off and on again.
 settings-status-hosts = Devices

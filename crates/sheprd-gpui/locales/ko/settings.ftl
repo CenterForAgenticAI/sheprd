@@ -71,8 +71,6 @@ settings-preview-workspace = 워크스페이스
 settings-preview-worktree = feature-branch
 settings-preview-agent = 에이전트 · 작업 중
 settings-preview-terminal = 터미널 준비됨
-settings-preview-status-ready = 준비됨
-settings-preview-status-load = CPU 18% · RAM 14G
 
 ## 섹션 목록의 페이지 묶음입니다.
 

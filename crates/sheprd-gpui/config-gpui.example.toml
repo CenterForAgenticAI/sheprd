@@ -914,6 +914,9 @@ message_effects = true
 # "detailed" draws a disk meter with the share and free space; "compact" drops
 # the meter.
 # disk_detail = "detailed"
+# Whether paired phones have your device tags ("Tags synced · 2 phones"),
+# once something is tagged and a phone is paired.
+# device_tags = true
 # The cup that keeps the machine awake; it stays while holding, so it can stop.
 # keep_awake = true
 # What the cup keeps awake: "display" holds the display and the system, so the
@@ -924,8 +927,8 @@ message_effects = true
 # Start an indefinite keep-awake hold automatically when Sheprd launches.
 # keep_awake_on_launch = false
 # Buttons: "label" for icon and name, "icon" for the icon alone, or "hidden".
-# theme = "label"
-# shortcuts = "label"
+# theme = "hidden"
+# shortcuts = "hidden"
 # report_issue = "label"
 # When the items no longer fit on one row: "shelf" moves the least important
 # ones (Report issue first, then Shortcuts, Theme, ...) behind a "+N" button
