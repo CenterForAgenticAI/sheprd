@@ -547,91 +547,24 @@ fn newer_entry_auto_clears_modals_but_preserves_progress_and_runbook() {
 }
 
 #[test]
-fn vault_injects_0600_env_file_uses_private_credentials_store_and_redacts_debug() {
+fn the_desktop_card_writes_env_files_and_keychain_entries_only() {
+    // The writer and its tests live in `sheprd_credentials::writer`; the
+    // card keeps the destinations it always wrote.
+    assert!(vault::parse_destination("env-file:.env.local").is_ok());
+    assert!(vault::parse_destination("keychain:stripe-dev").is_ok());
+    assert!(vault::parse_destination("file:.secrets/key").is_err());
+    assert!(vault::parse_destination("env").is_err());
+    assert!(vault::parse_destination("env-file:../escape.env").is_err());
+    assert!(vault::validate_key("BAD KEY").is_err());
     let secret = vault::SecretValue::new("sk_test_super_secret_999".to_owned()).unwrap();
     assert!(!format!("{secret:?}").contains("sk_test_super_secret_999"));
-    assert!(vault::parse_destination("env-file:../escape.env").is_err());
-    assert!(vault::parse_destination("env-file:/etc/passwd").is_err());
-    assert!(vault::parse_destination(r"env-file:\Windows\win.ini").is_err());
-    assert!(vault::parse_destination("env-file:.").is_err());
-    assert!(vault::validate_key("BAD KEY").is_err());
-
-    let workspace = tempfile::tempdir().unwrap();
-    let creds = tempfile::tempdir().unwrap();
     let dest = vault::parse_destination("env-file:.env.test.local").unwrap();
-
-    // Missing workspace root must fail rather than falling back to temp dir.
     assert!(matches!(
-        vault::inject_with_store(
-            None,
-            creds.path(),
-            sheprd_credentials::Store::File,
-            "STRIPE_TEST_KEY",
-            &dest,
-            &secret,
-        ),
-        Err(error::Error::WorkspaceNotFound)
+        vault::inject(None, "STRIPE_TEST_KEY", &dest, &secret),
+        Err(error::Error::Vault(
+            sheprd_credentials::writer::Error::WorkspaceNotFound
+        ))
     ));
-
-    let receipt = vault::inject_with_store(
-        Some(workspace.path()),
-        creds.path(),
-        sheprd_credentials::Store::File,
-        "STRIPE_TEST_KEY",
-        &dest,
-        &secret,
-    )
-    .unwrap();
-    assert!(!receipt.summary.contains("sk_test_super_secret_999"));
-
-    let written = std::fs::read_to_string(workspace.path().join(".env.test.local")).unwrap();
-    assert_eq!(written, "STRIPE_TEST_KEY=sk_test_super_secret_999\n");
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(workspace.path().join(".env.test.local"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
-
-        // Keychain destination must store in credentials_dir (outside workspace),
-        // never in a `.sheprd-vault` directory inside the project repo.
-        let kc_dest = vault::parse_destination("keychain:stripe-dev").unwrap();
-        let kc_receipt = vault::inject_with_store(
-            Some(workspace.path()),
-            creds.path(),
-            sheprd_credentials::Store::File,
-            "STRIPE_TEST_KEY",
-            &kc_dest,
-            &secret,
-        )
-        .unwrap();
-        assert!(!kc_receipt.summary.contains("sk_test_super_secret_999"));
-        assert!(!workspace.path().join(".sheprd-vault").exists());
-        let saved_path = creds.path().join("agent-stripe-dev-STRIPE_TEST_KEY");
-        assert!(saved_path.exists());
-        let saved_mode = std::fs::metadata(&saved_path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(saved_mode, 0o600);
-
-        // Refuse symlink target.
-        let link = workspace.path().join(".env.link");
-        std::os::unix::fs::symlink(workspace.path().join(".env.test.local"), &link).unwrap();
-        let link_dest = vault::parse_destination("env-file:.env.link").unwrap();
-        assert!(matches!(
-            vault::inject_with_store(
-                Some(workspace.path()),
-                creds.path(),
-                sheprd_credentials::Store::File,
-                "STRIPE_TEST_KEY",
-                &link_dest,
-                &secret,
-            ),
-            Err(error::Error::SymlinkRefused { .. })
-        ));
-    }
 }
 
 #[test]

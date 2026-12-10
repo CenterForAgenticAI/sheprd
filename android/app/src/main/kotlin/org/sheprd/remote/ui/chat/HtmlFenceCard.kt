@@ -107,7 +107,6 @@ internal fun HtmlFenceCard(code: String, onOpenLink: (String) -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HtmlFenceDialog(
     title: String,
@@ -117,47 +116,75 @@ private fun HtmlFenceDialog(
     onOpenLink: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        HtmlPage(title, code, onOpenLink, onDismiss, previewable, initial)
+    }
+}
+
+/**
+ * A page full screen, sandboxed, beside its source. Without its [code] yet,
+ * it shows [waiting] under the same title; [footer] says more below it.
+ */
+@Composable
+internal fun HtmlPage(title: String, code: String?, onOpenLink: (String) -> Unit, onDismiss: () -> Unit, waiting: @Composable () -> Unit, footer: @Composable () -> Unit) {
+    HtmlPage(title, code, onOpenLink, onDismiss, remember(code) { code != null && HtmlFence.previewable(code) }, HtmlTab.Page, waiting, footer)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HtmlPage(
+    title: String,
+    code: String?,
+    onOpenLink: (String) -> Unit,
+    onDismiss: () -> Unit,
+    previewable: Boolean,
+    initial: HtmlTab,
+    waiting: @Composable () -> Unit = {},
+    footer: @Composable () -> Unit = {},
+) {
     var tab by remember { mutableStateOf(initial) }
     // A fence that grew past MAX_PAGE while open only has its source.
     val shown = if (previewable) tab else HtmlTab.Source
     val context = LocalContext.current
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close") }
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close") }
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (code != null) {
                     IconButton(onClick = { copyHtml(context, code) }) {
                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy source")
                     }
                 }
-                if (previewable) {
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                        HtmlTab.entries.forEachIndexed { index, each ->
-                            SegmentedButton(
-                                selected = shown == each,
-                                onClick = { tab = each },
-                                shape = SegmentedButtonDefaults.itemShape(index, HtmlTab.entries.size),
-                            ) { Text(each.name) }
-                        }
-                    }
-                }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when (shown) {
-                        HtmlTab.Page -> SandboxedPage(code, onOpenLink)
-                        HtmlTab.Source -> HtmlSource(code)
+            }
+            if (previewable) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    HtmlTab.entries.forEachIndexed { index, each ->
+                        SegmentedButton(
+                            selected = shown == each,
+                            onClick = { tab = each },
+                            shape = SegmentedButtonDefaults.itemShape(index, HtmlTab.entries.size),
+                        ) { Text(each.name) }
                     }
                 }
             }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                when {
+                    code == null -> waiting()
+                    shown == HtmlTab.Page -> SandboxedPage(code, onOpenLink)
+                    else -> HtmlSource(code)
+                }
+            }
+            footer()
         }
     }
 }

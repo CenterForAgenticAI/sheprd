@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use sheprd_chat_protocol::{Image, ImageType, MAX_CAPTION, Tool, ToolContent, ToolStatus};
+use sheprd_library::local_target;
 
 /// Pictures read for one message or tool call; later ones stay text.
 pub(crate) const MAX_PICTURES: usize = 4;
@@ -81,7 +82,7 @@ pub(crate) fn linked(text: &str, cwd: &Path) -> Vec<Linked> {
                     .split_once(char::is_whitespace)
                     .unwrap_or((target, ""))
             });
-        if let Some(path) = local(target, cwd)
+        if let Some(path) = local_target(target, cwd)
             && !links.iter().any(|link| link.path == path)
         {
             links.push(Linked {
@@ -158,58 +159,6 @@ fn caption(alt: &str, title: &str) -> Option<String> {
     (!caption.is_empty()).then(|| caption.chars().take(MAX_CAPTION).collect())
 }
 
-fn local(target: &str, cwd: &Path) -> Option<PathBuf> {
-    if target.is_empty() || target.contains('\n') {
-        return None;
-    }
-    if target.starts_with("file:") {
-        let url = url::Url::parse(target).ok()?;
-        // A host other than this machine names a network share.
-        if url
-            .host_str()
-            .is_some_and(|host| !host.is_empty() && host != "localhost")
-        {
-            return None;
-        }
-        return url.to_file_path().ok().filter(|path| !network(path));
-    }
-    // Opening a share's path makes Windows sign in to that server with the
-    // user's credentials, so a link never names one.
-    if target.starts_with("\\\\") || target.starts_with("//") {
-        return None;
-    }
-    // Any other scheme, such as https: or data:, is not a file here. A
-    // Windows drive letter looks like a one-letter scheme, so it is kept.
-    if let Some((scheme, _)) = target.split_once(':')
-        && scheme.len() > 1
-        && scheme
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || "+-.".contains(ch))
-    {
-        return None;
-    }
-    let path = Path::new(target);
-    let path = if path.is_absolute() {
-        path.to_owned()
-    } else {
-        cwd.join(path)
-    };
-    (!network(&path)).then_some(path)
-}
-
-/// Whether `path` names a network share or a device rather than a file on
-/// this machine's own disks.
-fn network(path: &Path) -> bool {
-    use std::path::{Component, Prefix};
-    matches!(
-        path.components().next(),
-        Some(Component::Prefix(prefix)) if matches!(
-            prefix.kind(),
-            Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..) | Prefix::Verbatim(..)
-        )
-    ) || path.as_os_str().to_string_lossy().starts_with("//")
-}
-
 /// The pictures a finished tool call wrote or read, from the files it
 /// names, when it shows none of its own.
 pub(crate) fn of_tool(tool: &Tool, cwd: &Path) -> Vec<ToolContent> {
@@ -230,7 +179,7 @@ pub(crate) fn of_tool(tool: &Tool, cwd: &Path) -> Vec<ToolContent> {
         .iter()
         .map(|location| without_line(location))
         .chain(diffs)
-        .filter_map(|name| local(name, cwd))
+        .filter_map(|name| local_target(name, cwd))
         .filter(|path| crate::files::image_type(path).is_some())
         .filter(|path| {
             let new = !seen.contains(path);

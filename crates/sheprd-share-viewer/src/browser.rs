@@ -5,6 +5,9 @@ use sheprd_chat_protocol::{
     sharing::{
         MAX_RESPONSE_BYTES, Read, Update, VERSION,
         admission::{self, Envelope, MAX_LINK_BYTES, VIEWER_PATH},
+        snapshot::{
+            MAX_STATIC_SNAPSHOT_BYTES, STATIC_FRAGMENT_PREFIX, SnapshotError, StaticSnapshot,
+        },
     },
 };
 use sheprd_relay::{
@@ -32,12 +35,54 @@ fn secret(fragment: &str) -> Option<[u8; sealed::SECRET_LEN]> {
     (B64.decode_slice(fragment, &mut secret).ok() == Some(secret.len())).then_some(secret)
 }
 
+/// A static snapshot link's fragment is `s.` followed by the 32-byte secret.
+fn static_secret(fragment: &str) -> Option<[u8; sealed::SECRET_LEN]> {
+    fragment
+        .strip_prefix(STATIC_FRAGMENT_PREFIX)
+        .and_then(secret)
+}
+
 /// The id to fetch a short link's sealed invitation by, from the relay's
 /// `/v1/invitation/{id}`, or nothing for a long link. The secret itself
 /// never leaves this worker.
 #[wasm_bindgen(js_name = invitationId)]
 pub fn invitation_id(fragment: &str) -> Option<String> {
     secret(fragment).map(|secret| B64.encode(sealed::id(&secret)))
+}
+
+/// The id to fetch a static snapshot by, from the relay's `/v1/snapshot/{id}`,
+/// or nothing when `fragment` is not a static snapshot link. The secret never
+/// leaves this worker.
+#[wasm_bindgen(js_name = staticId)]
+pub fn static_id(fragment: &str) -> Option<String> {
+    static_secret(fragment).map(|secret| B64.encode(sealed::id(&secret)))
+}
+
+/// Opens and validates an encrypted static snapshot against `landing` and the
+/// secret in `fragment`. Returns the validated snapshot JSON for the viewer.
+#[wasm_bindgen(js_name = openStatic)]
+pub fn open_static(landing: &str, fragment: &str, sealed_bytes: &[u8]) -> Result<String> {
+    if landing.len() + fragment.len() + 1 > MAX_LINK_BYTES
+        || sealed_bytes.is_empty()
+        || sealed_bytes.len() > MAX_STATIC_SNAPSHOT_BYTES
+    {
+        return Err(invalid(()));
+    }
+    let base = landing
+        .strip_suffix(VIEWER_PATH)
+        .ok_or_else(|| invalid(()))?;
+    let relay = Endpoint::parse(base).map_err(invalid)?;
+    if !relay.is_secure() || relay.to_string() != base {
+        return Err(invalid(()));
+    }
+    let secret = static_secret(fragment).ok_or_else(|| invalid(()))?;
+    let json = sealed::open(&secret, sealed_bytes).map_err(invalid)?;
+    let snapshot: StaticSnapshot = serde_json::from_slice(&json).map_err(invalid)?;
+    snapshot.validate(base).map_err(|err| match err {
+        SnapshotError::Version => JsError::new("version"),
+        SnapshotError::Invalid => invalid(()),
+    })?;
+    serde_json::to_string(&snapshot).map_err(invalid)
 }
 
 #[wasm_bindgen]

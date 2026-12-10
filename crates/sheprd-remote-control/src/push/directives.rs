@@ -6,7 +6,7 @@
 use sheprd_chat_protocol::{
     action_button::{ActionButton, MAX_BUTTONS, button_line},
     directive::{self, Directive, Interaction},
-    next_step::{next_line, offered},
+    next_step::{self, next_line},
 };
 use std::borrow::Cow;
 
@@ -19,16 +19,15 @@ const URGENT_BLOCKS: &[Interaction] = &[
     Interaction::Urgent,
 ];
 
-/// The agent's suggested next message (`::next Commit and open a PR`): the
-/// last `::next` line outside code that can be offered
-/// ([`sheprd_chat_protocol::next_step`]). An empty or too long one suggests
-/// nothing.
-pub(crate) fn next_step(text: &str) -> Option<String> {
-    prose(text)
-        .filter(|(_, prose)| *prose)
-        .filter_map(|(line, _)| next_line(line).and_then(offered))
-        .last()
-        .map(str::to_owned)
+/// The agent's suggested next messages (`::next Commit and open a PR`),
+/// main first: its `::next` lines outside code, as
+/// [`sheprd_chat_protocol::next_step::collect`] keeps them.
+pub(crate) fn next_steps(text: &str) -> Vec<String> {
+    next_step::collect(
+        prose(text)
+            .filter(|(_, prose)| *prose)
+            .filter_map(|(line, _)| next_line(line)),
+    )
 }
 
 /// `text` without its `::next` lines outside code, and with each
@@ -139,7 +138,7 @@ impl Fence {
 
 /// The lines of `text`, each with whether it is prose: outside a code
 /// fence, where a directive counts.
-fn prose(text: &str) -> impl Iterator<Item = (&str, bool)> {
+pub(crate) fn prose(text: &str) -> impl Iterator<Item = (&str, bool)> {
     let mut fence: Option<Fence> = None;
     text.lines().map(move |line| match fence {
         Some(open) => {

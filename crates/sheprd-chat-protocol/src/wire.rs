@@ -25,10 +25,12 @@ pub const VERSION: u32 = 1;
 /// `Command::RemoveRailPanel`, 11 is worktree-scoped right-sidebar panels:
 /// `Transcript::worktree_rail_panels`, `Change::WorktreeRailPanels`,
 /// `Command::UpsertWorktreeRailPanel`, and `Command::RemoveWorktreeRailPanel`,
-/// 12 is `PullRequestAction::Viewed`: pull requests the agent only read.
+/// 12 is `PullRequestAction::Viewed`: pull requests the agent only read,
+/// 13 is the conversation's outline: `Command::LoadOutline` and
+/// `ServerMessage::Outline`.
 /// A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 12;
+pub const REVISION: u32 = 13;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -211,6 +213,12 @@ pub enum Command {
         #[serde(default)]
         limit: u32,
     },
+    /// Requests every prompt strictly before `before` in the chat's kept
+    /// on-disk thread, one line each, without loading its entries
+    /// (revision 13).
+    LoadOutline {
+        before: crate::EntryId,
+    },
     /// Starts an interactive agent sign-in flow (revision 9).
     StartAuth {
         method_id: String,
@@ -272,6 +280,17 @@ pub enum ServerMessage {
         /// thread file itself.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         trimmed: bool,
+    },
+    /// The prompts before the entries the client holds, sent only to the
+    /// client that requested them (revision 13).
+    Outline {
+        /// The command that requested it.
+        id: CommandId,
+        /// Oldest first.
+        turns: Vec<crate::OutlineTurn>,
+        /// What is missing between the first two.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gap: Option<crate::OutlineGap>,
     },
     /// The outcome of one command.
     Ack {

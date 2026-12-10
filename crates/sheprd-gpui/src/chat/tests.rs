@@ -62,12 +62,14 @@ mod list;
 mod loading;
 mod luau;
 mod menus;
+mod next_steps;
 mod notices;
 mod observed_status;
 mod observer_program;
 mod opencode;
 mod origin;
 mod origin_pull;
+mod outline;
 mod overlay;
 mod pane_menu;
 mod pane_name;
@@ -79,11 +81,13 @@ mod questions;
 mod rail;
 mod rail_pull_requests;
 mod rail_resize;
+mod rail_shared;
 mod recall;
 mod relocale;
 mod restore;
 mod resume_picker;
 mod running;
+mod scrollbar;
 mod selection;
 mod sent_notes;
 mod session;
@@ -125,10 +129,15 @@ mod zoom;
 const WAIT: Duration = Duration::from_secs(5);
 
 /// Where a prompt typed in a chat on this machine says it comes from.
-const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin::new(
-    sheprd_chat_protocol::Device::Desktop,
-    sheprd_chat_protocol::Via::Local,
-);
+/// The chat shows the agent's `::next` suggestions as chips, so it says so.
+const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin {
+    device: sheprd_chat_protocol::Device::Desktop,
+    via: sheprd_chat_protocol::Via::Local,
+    phone: None,
+    guest: None,
+    spoken: false,
+    suggests: true,
+};
 
 fn epoch(n: u128) -> uuid::Uuid {
     uuid::Uuid::from_u128(n)

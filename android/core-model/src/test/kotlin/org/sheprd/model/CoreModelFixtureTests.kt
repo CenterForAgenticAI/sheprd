@@ -37,6 +37,8 @@ class CoreModelFixtureTests {
         assertEquals(3, home.workspaces.size)
         assertEquals(1, home.waiting)
         assertEquals(2, home.sessionGroups().size)
+        assertEquals("new_branch", home.recentWorkspace?.start)
+        assertEquals("codex", home.recentWorkspace?.agent)
 
         assertTrue(SheprdJson.decodeFromString<LiveEvent>(v2Fixture("bye.json").readText()) is LiveEvent.Bye)
         assertTrue(SheprdJson.decodeFromString<LiveEvent>(v2Fixture("chat_changes.json").readText()) is LiveEvent.ChatChanges)

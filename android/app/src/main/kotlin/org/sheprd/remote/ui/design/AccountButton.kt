@@ -41,6 +41,7 @@ import org.sheprd.remote.ui.theme.SheprdTheme
 enum class AccountLink(val label: String) {
     CONNECTED("All computers connected"),
     CONNECTING("Connecting to a computer"),
+    OFFLINE("Every computer offline"),
     ATTENTION("A computer needs a look"),
 }
 
@@ -79,7 +80,7 @@ internal enum class AccountFace {
 fun AccountAvatar(person: AccountPerson?, link: AccountLink, modifier: Modifier = Modifier, size: Dp = Tokens.Size.iconCircle) {
     val dot = when (link) {
         AccountLink.CONNECTED -> Tokens.Status.idle
-        AccountLink.CONNECTING -> Tokens.Status.unknown
+        AccountLink.CONNECTING, AccountLink.OFFLINE -> Tokens.Status.unknown
         AccountLink.ATTENTION -> Tokens.Tone.held
     }.current
     var photoFailed by remember(person?.photo) { mutableStateOf(false) }

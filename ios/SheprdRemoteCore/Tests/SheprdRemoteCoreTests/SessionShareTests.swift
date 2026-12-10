@@ -5,9 +5,10 @@ import Testing
 /// The share screen reads the daemon's `web::share` answers as it writes them.
 @Suite struct SessionShareTests {
     @Test func aChoiceIsSentInTheDaemonsNames() throws {
-        let choice = SessionShare.Choice(history: .all, includeTools: true, card: .activity,
-                                         lifetimeSecs: 900, cardToken: "t")
+        let choice = SessionShare.Choice(mode: .static, history: .all, includeTools: true,
+                                         card: .activity, lifetimeSecs: 900, cardToken: "t")
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(choice)) as? [String: Any]
+        #expect(json?["mode"] as? String == "static")
         #expect(json?["history"] as? String == "all")
         #expect(json?["include_tools"] as? Bool == true)
         #expect(json?["card"] as? String == "activity")
@@ -17,10 +18,10 @@ import Testing
 
     @Test func anOverviewReadsWithAndWithoutNewerFields() throws {
         let body = """
-        {"relay": null, "active": [
-          {"share": "6f1c1c55-8f6e-4a43-9a52-0d1a3e8b2f10", "pane": "p1", "history": "from_now",
-           "include_tools": false, "created_ms": 1000, "expires_ms": 3601000, "grants": 1,
-           "relay": "https://relay.example", "card": "transcript", "viewers": 2},
+        {"relay": null, "static_share_max_secs": 3600, "active": [
+          {"share": "6f1c1c55-8f6e-4a43-9a52-0d1a3e8b2f10", "pane": "p1", "mode": "static",
+           "history": "all", "include_tools": false, "created_ms": 1000, "expires_ms": 3601000,
+           "grants": 0, "relay": "https://relay.example", "card": "transcript", "viewers": 0},
           {"share": "1b7a0b5e-0c35-4c7e-8a2a-3c4b5d6e7f80", "pane": "p1", "history": "all",
            "include_tools": true, "created_ms": 1, "expires_ms": 2, "grants": 1,
            "relay": "https://relay.example"}
@@ -28,9 +29,18 @@ import Testing
         """
         let overview = try JSONDecoder().decode(SessionShare.Overview.self, from: Data(body.utf8))
         #expect(overview.relay == nil)
-        #expect(overview.active.map(\.viewers) == [2, 0])
+        #expect(overview.staticShareMaxSecs == 3600)
+        #expect(overview.active.map(\.mode) == [.static, .live])
+        #expect(overview.active.map(\.viewers) == [0, 0])
         #expect(overview.active.map(\.card) == [.transcript, .none])
         #expect(overview.active[0].expires == Date(timeIntervalSince1970: 3601))
+    }
+
+    @Test func staticLifetimesRespectRelayMaximum() {
+        #expect(SessionShare.staticLifetimes(maxSecs: 3600) == [300, 900, 1800, 3600])
+        #expect(SessionShare.staticLifetimes(maxSecs: 86_400) == [900, 3600, 21_600, 86_400])
+        #expect(SessionShare.staticLifetimes(maxSecs: 1200) == [300, 900, 1200])
+        #expect(SessionShare.staticLifetimes(maxSecs: 0) == [])
     }
 
     @Test func aPreviewAndALinkRead() throws {

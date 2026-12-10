@@ -75,6 +75,7 @@ fn every_setting_is_read_from_its_variable() {
             Kind::Port => "443",
             Kind::Text => match *name {
                 "auto-ban" | "install-links" | "share-viewer" => "off",
+                "max-static-share-duration" => "2h",
                 "ban" => "203.0.113.0/24, 2001:db8::/32",
                 "client-ip-header" => "do-connecting-ip",
                 _ => "operator",

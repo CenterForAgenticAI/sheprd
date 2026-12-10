@@ -10,7 +10,12 @@ version.workspace      = true
 [lints]
 workspace = true
 
+[features]
+# Draws the You page's share card (SVG to PNG with the system's fonts).
+card = ["dep:resvg"]
+
 [dependencies]
+resvg = { optional = true, workspace = true }
 chrono.workspace        = true
 notify.workspace        = true
 rusqlite.workspace      = true

@@ -366,6 +366,7 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
     let mut load = state.load.clone();
     let mut tags = state.tags.subscribe();
     let mut shortcuts = state.shortcuts.subscribe();
+    let mut recent_workspace = state.recent_workspace.subscribe();
     let mut labels = state.labels.subscribe();
     let mut favorites = state.favorites.subscribe();
     let mut opened = state.opened.changed();
@@ -396,6 +397,7 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
                 changed = displays.changed() => if changed.is_err() { return } else { break },
                 changed = tags.changed() => if changed.is_err() { return } else { break },
                 changed = shortcuts.changed() => if changed.is_err() { return } else { break },
+                changed = recent_workspace.changed() => if changed.is_err() { return } else { break },
                 changed = labels.changed() => if changed.is_err() { return } else { break },
                 changed = favorites.changed() => if changed.is_err() { return } else { break },
                 changed = opened.changed() => if changed.is_err() { return } else { break },

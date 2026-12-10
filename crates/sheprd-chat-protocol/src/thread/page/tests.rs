@@ -144,6 +144,7 @@ fn skips_excluded_ids_and_reports_trimmed_once_exhausted() {
         trimmed: vec![Trimmed {
             from: EntryId(2),
             to: EntryId(49),
+            prompts: Some(0),
         }],
     };
     let exclude = BTreeSet::from([EntryId(51)]);

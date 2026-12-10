@@ -59,16 +59,26 @@ impl TmuxDrive {
     /// Starts a native `sheprd-acp` chat for `harness` in `checkout`, with
     /// `endpoint` and the run's labels set as the session is made, so a
     /// lost reply never leaves an unlabelled agent. Answers its terminal.
+    #[allow(clippy::too_many_arguments)]
     pub fn start_chat_in_dir(
         &self,
         checkout: &Path,
         harness: &str,
+        agent_args: &[String],
         label: &str,
         space: Option<&str>,
         acp_program: &Path,
         endpoint: &EndpointId,
     ) -> Result<String> {
-        let spawn = chat_spawn(checkout, harness, label, space, acp_program, endpoint);
+        let spawn = chat_spawn(
+            checkout,
+            harness,
+            agent_args,
+            label,
+            space,
+            acp_program,
+            endpoint,
+        );
         Ok(self.tmux.spawn(&spawn)?.id.to_string())
     }
 
@@ -87,6 +97,7 @@ impl TmuxDrive {
 fn chat_spawn(
     checkout: &Path,
     harness: &str,
+    agent_args: &[String],
     label: &str,
     space: Option<&str>,
     acp_program: &Path,
@@ -100,10 +111,7 @@ fn chat_spawn(
         labels.insert(SPACE_LABEL.to_owned(), space.to_owned());
     }
     Spawn {
-        argv: vec![
-            acp_program.to_string_lossy().into_owned(),
-            harness.to_owned(),
-        ],
+        argv: crate::chat::argv(acp_program, harness, agent_args),
         cwd: Some(checkout.to_path_buf()),
         env: vec![(ENDPOINT_ENV.to_owned(), endpoint.to_string())],
         labels,

@@ -8,7 +8,7 @@ fn a_permission_answered_from_one_client_resolves_everywhere() {
     prompt(&mut harness, 0, "test");
     let permission = ask_permission(&mut harness, 77);
     assert!(harness.transcript().is_blocked());
-    assert_eq!(harness.reports.borrow().last(), Some(&Activity::Blocked));
+    assert_eq!(harness.reports.borrow().last(), Some(&Standing::Asking));
     let asked = harness.transcript().permissions[0].clone();
     assert_eq!(asked.title, "Run cargo test");
     assert_eq!(asked.options.len(), 2);
@@ -30,7 +30,7 @@ fn a_permission_answered_from_one_client_resolves_everywhere() {
         json!({"outcome": "selected", "optionId": "allow"})
     );
     assert!(!harness.transcript().is_blocked());
-    assert_eq!(harness.reports.borrow().last(), Some(&Activity::Working));
+    assert_eq!(harness.reports.borrow().last(), Some(&Standing::Working));
     for receiver in [&gui, &local] {
         assert!(drain(receiver).iter().any(|message| matches!(
             message,

@@ -425,7 +425,14 @@ internal fun BubbleEffectView(
 internal fun AgentInteractionCard(
     interaction: AgentInteraction,
     onQuickReply: (String) -> Unit,
+    secretCard: (@Composable (InteractionPayload.Secret) -> Unit)? = null,
 ) {
+    val payload = interaction.payload
+    // A `:::secret` block is answered from the phone where the chat knows its computer.
+    if (payload is InteractionPayload.Secret && secretCard != null) {
+        secretCard(payload)
+        return
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -479,6 +486,16 @@ internal fun AgentInteractionCard(
                 is InteractionPayload.OAuth -> {
                     p.code?.let { Text("Code: $it", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) }
                     if (p.url.isNotEmpty()) Text(p.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+
+                is InteractionPayload.Secret -> {
+                    if (p.key.isNotEmpty()) Text("Key: ${p.key}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    if (p.dest.isNotEmpty()) Text("Destination: ${p.dest}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Open this chat to answer from the vault.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 else -> {}

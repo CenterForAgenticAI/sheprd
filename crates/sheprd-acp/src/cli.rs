@@ -9,6 +9,7 @@ use std::{
 use crate::{agents::Agent, mirror::transcript::TranscriptAgent};
 
 mod display;
+mod library;
 mod session_helpers;
 mod traces;
 
@@ -95,6 +96,8 @@ pub(crate) enum Parsed {
         json: bool,
     },
     Session(crate::session_helpers::Command),
+    /// What this host's chats sent, for the computers that read it.
+    Library(crate::library::Command),
     /// This host's index of agent sessions.
     Traces(crate::traces::Command),
     /// Serve a thread's transcript file to its agent over MCP on stdio.
@@ -263,11 +266,23 @@ Usage:
   sheprd-acp traces usage [--range 24h|7d|30d|90d] [--host ID] [--json]
                         Tokens and estimated API cost by agent, model, machine,
                         and project, with the previous range for comparison.
+  sheprd-acp traces habits [--range 7d|30d|90d|365d] [--host ID] [--card FILE] [--json]
+                        Your prompts, estimated hours, streaks, and the app's
+                        own counts, from every session the index holds; --card
+                        writes the share card as a PNG.
   sheprd-acp traces peers [--json]
                         Last acknowledged replication progress for each host route.
   sheprd-acp traces exchange
                         One bounded replication request on stdin and reply on stdout;
                         used by connected Sheprd hosts over authenticated transport.
+  sheprd-acp library export [--after N] [--replica ID]
+                        One page of what this host's chats sent, as JSON; used by
+                        connected Sheprd hosts over authenticated transport.
+  sheprd-acp library fetch ITEM
+                        Write an item's kept copy to stdout.
+  sheprd-acp library purge --before UNIX_MS [--dry-run]
+                        Remove the kept copies of what was sent before a time,
+                        or count them; their captions and thumbnails stay.
   sheprd-acp thread-mcp --thread ID
                         Serve thread ID's conversation to its agent over MCP
                         on stdin/stdout, read-only (chats start it themselves).
@@ -423,6 +438,10 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some("mirror") => {
             args.next();
             return mirror(args);
+        }
+        Some("library") => {
+            args.next();
+            return library::parse(args);
         }
         Some("traces") => {
             args.next();

@@ -44,6 +44,7 @@ sheprd-github.workspace         = true
 sheprd-review = { optional = true, workspace = true }
 sheprd-i18n.workspace           = true
 sheprd-mcp                      = { optional = true, workspace = true }
+sheprd-library.workspace        = true
 sheprd-memory.workspace         = true
 sheprd-mods.workspace           = true
 sheprd-notify.workspace         = true
@@ -60,7 +61,7 @@ sheprd-relay-agent.workspace            = true
 sheprd-rex = { optional = true, workspace = true }
 sheprd-updater.workspace        = true
 sheprd-tmux = { optional = true, workspace = true }
-sheprd-traces.workspace         = true
+sheprd-traces                   = { features = ["card"], workspace = true }
 sheprd-usage.workspace          = true
 sheprd-vcs.workspace            = true
 if-addrs.workspace             = true
@@ -253,7 +254,7 @@ fontdb.workspace       = true
 futures-lite.workspace = true
 gdk.workspace          = true
 gtk.workspace          = true
-nix.workspace          = true
+nix                    = { features = ["signal"], workspace = true }
 oo7.workspace          = true
 webkit2gtk.workspace   = true
 x11rb.workspace        = true
@@ -270,7 +271,7 @@ objc2-user-notifications.workspace = true
 cocoa                        = { optional = true, workspace = true }
 core-graphics                = { optional = true, workspace = true }
 foreign-types                = { optional = true, workspace = true }
-nix.workspace                = true
+nix                          = { features = ["signal"], workspace = true }
 objc                         = { optional = true, workspace = true }
 objc2.workspace              = true
 objc2-app-kit.workspace      = true

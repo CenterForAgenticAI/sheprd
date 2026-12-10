@@ -33,14 +33,9 @@ pub(crate) use render::{
 };
 // The control socket reads samples too.
 pub(crate) use sample::Sample;
-// Tests elsewhere build samples with a GPU or disk.
-#[cfg(test)]
+// Settings' live preview and tests build samples with a GPU or disk.
 pub(crate) use gpu::Gpu;
-#[cfg(any(test, feature = "integration-test"))]
-pub(crate) use sample::Disk;
-#[cfg(not(any(test, feature = "integration-test")))]
-use sample::Disk;
-pub(crate) use sample::Memory;
+pub(crate) use sample::{Disk, Memory};
 use sample::{Os, Ticks};
 use std::{
     collections::{HashMap, VecDeque},
@@ -415,6 +410,15 @@ pub(crate) struct Reading {
 }
 
 impl Reading {
+    /// A reading that took `samples` in order, for drawing without a host.
+    pub fn sampled(samples: impl IntoIterator<Item = Sample>) -> Self {
+        let mut reading = Self::default();
+        for sample in samples {
+            reading.apply(&Ok(sample));
+        }
+        reading
+    }
+
     pub fn latest(&self) -> Option<&Sample> {
         self.latest.as_ref()
     }

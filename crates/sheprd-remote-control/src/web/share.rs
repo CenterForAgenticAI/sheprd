@@ -15,7 +15,9 @@
 
 use super::{ApiError, Device, Shared};
 use crate::{
-    control::sharing::{ShareCard, ShareCreated, ShareHistory, SharePreview, ShareSummary},
+    control::sharing::{
+        ShareCard, ShareCreated, ShareHistory, ShareMode, SharePreview, ShareSummary,
+    },
     sharing::{
         MAX_LIFETIME, ShareId,
         service::{CreateRequest, Policy, Service, ServiceError},
@@ -28,6 +30,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sheprd_relay::wire::MAX_STATIC_SHARE_SECS;
 use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
@@ -48,18 +51,24 @@ pub(crate) enum Error {
 impl Error {
     pub(super) fn status(&self) -> StatusCode {
         match self {
-            Self::Unavailable | Self::Service(ServiceError::NoRelays | ServiceError::NotReady) => {
-                StatusCode::CONFLICT
-            }
+            Self::Unavailable
+            | Self::Service(
+                ServiceError::NoRelays
+                | ServiceError::NotReady
+                | ServiceError::StaticUnsupported
+                | ServiceError::StaticLimitReached
+                | ServiceError::EmptySnapshot,
+            ) => StatusCode::CONFLICT,
             Self::Service(ServiceError::UnknownChat(_) | ServiceError::UnknownShare) => {
                 StatusCode::NOT_FOUND
             }
-            Self::Service(ServiceError::Relay(_) | ServiceError::RemoteAttach(_)) => {
-                StatusCode::BAD_GATEWAY
-            }
-            Self::Service(ServiceError::Sharing(_)) | Self::Join => {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
+            Self::Service(
+                ServiceError::Relay(_)
+                | ServiceError::RemoteAttach(_)
+                | ServiceError::StaticDeleteFailed { .. },
+            ) => StatusCode::BAD_GATEWAY,
+            Self::Service(ServiceError::Sharing(_) | ServiceError::StaticSaveFailed(_))
+            | Self::Join => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 }
@@ -70,6 +79,10 @@ pub(super) struct Overview {
     /// The relay a new link would use; `None` when none is set, so no link
     /// can be made.
     relay: Option<String>,
+    /// Longest static snapshot lifetime (seconds) the selected relay supports,
+    /// or `None` when static shares are unavailable on that relay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    static_share_max_secs: Option<u32>,
     /// This chat's shares, newest first.
     active: Vec<ShareSummary>,
 }
@@ -77,6 +90,8 @@ pub(super) struct Overview {
 /// A guest's view, as the person chooses it.
 #[derive(Debug, Deserialize)]
 pub(super) struct Choice {
+    #[serde(default)]
+    mode: ShareMode,
     #[serde(default)]
     history: ShareHistory,
     #[serde(default)]
@@ -94,6 +109,7 @@ pub(super) struct Choice {
 impl Choice {
     fn policy(&self) -> Policy {
         Policy {
+            mode: self.mode,
             history: self.history,
             include_tools: self.include_tools,
             card: self.card,
@@ -101,7 +117,11 @@ impl Choice {
     }
 
     fn lifetime(&self) -> Duration {
-        Duration::from_secs(self.lifetime_secs).clamp(MIN_LIFETIME, MAX_LIFETIME)
+        let max = match self.mode {
+            ShareMode::Live => MAX_LIFETIME,
+            ShareMode::Static => Duration::from_secs(u64::from(MAX_STATIC_SHARE_SECS)),
+        };
+        Duration::from_secs(self.lifetime_secs).clamp(MIN_LIFETIME, max)
     }
 }
 
@@ -124,12 +144,20 @@ pub(super) async fn overview(
         .filter(|share| share.pane == pane)
         .collect();
     active.sort_by_key(|share| std::cmp::Reverse(share.created_ms));
-    let relay = state
+    let relay_endpoint = state
         .relay
         .as_deref()
-        .and_then(|relays| relays.share_relay(None))
-        .map(|relay| relay.to_string());
-    Ok(Json(Overview { relay, active }))
+        .and_then(|relays| relays.share_relay(None));
+    let static_share_max_secs = match (state.relay.as_deref(), relay_endpoint.as_ref()) {
+        (Some(relays), Some(endpoint)) => relays.fetch_static_max(endpoint).await,
+        _ => None,
+    };
+    let relay = relay_endpoint.map(|relay| relay.to_string());
+    Ok(Json(Overview {
+        relay,
+        static_share_max_secs,
+        active,
+    }))
 }
 
 pub(super) async fn preview(
@@ -161,6 +189,7 @@ pub(super) async fn create(
     let request = CreateRequest {
         pane: &pane,
         endpoint: None,
+        mode: choice.mode,
         history: choice.history,
         include_tools: choice.include_tools,
         card: choice.card,
@@ -183,7 +212,7 @@ pub(super) async fn stop(
     Path(share): Path<Uuid>,
 ) -> Result<Json<Value>, ApiError> {
     service(&state)?
-        .revoke(ShareId(share), None)
+        .revoke(state.relay.as_deref(), ShareId(share), None)
         .await
         .map_err(Error::from)?;
     Ok(Json(json!({})))

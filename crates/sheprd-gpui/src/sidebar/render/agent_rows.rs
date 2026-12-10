@@ -97,7 +97,7 @@ impl SheprdWindow {
                 host: (multi && endpoint.id != crate::endpoint::LOCAL)
                     .then_some(endpoint.label.as_str()),
             };
-            let Some(lines) = self.configured_agent_lines(&agent, row_cx.host) else {
+            let Some(lines) = self.configured_agent_lines(index, &agent, row_cx.host) else {
                 continue;
             };
             match favorites.next(self.favorite_agent(index, &agent)) {
@@ -126,6 +126,7 @@ impl SheprdWindow {
     /// None when the configured rows leave this agent out.
     pub(super) fn configured_agent_lines(
         &self,
+        index: usize,
         agent: &Listed<'_>,
         host: Option<&str>,
     ) -> Option<Vec<Vec<tokens::ResolvedToken>>> {
@@ -133,9 +134,23 @@ impl SheprdWindow {
             return Some(Vec::new());
         }
         let layout = &self.config.sidebar_layout.agents;
+        let shown = self.listed_status(index, agent);
         match agent {
+            Listed::Herdr1 { agent, snapshot } if agent.agent_status != shown => {
+                let mut agent = (*agent).clone();
+                agent.agent_status = shown;
+                tokens::agent_rows(layout, &agent, snapshot, host)
+            }
             Listed::Herdr1 { agent, snapshot } => tokens::agent_rows(layout, agent, snapshot, host),
-            Listed::Core(core) => Some(tokens::core_agent_rows(layout, core, host)),
+            Listed::Core(core) => {
+                let mut agent = core.agent.clone();
+                agent.status = shown;
+                let core = crate::sidebar::CoreAgent {
+                    agent: &agent,
+                    ..*core
+                };
+                Some(tokens::core_agent_rows(layout, &core, host))
+            }
         }
     }
 

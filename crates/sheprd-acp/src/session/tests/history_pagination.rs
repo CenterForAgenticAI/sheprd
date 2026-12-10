@@ -8,7 +8,7 @@ fn kept_ready(dir: &std::path::Path, id: ThreadId) -> Harness {
     let mut cfg = config();
     cfg.cwd = kept::work();
     cfg.harness = Some(Agent::Claude);
-    cfg.thread = Some(ThreadStart::read(dir.to_owned(), id).unwrap());
+    cfg.thread = Some(kept::reopen(dir, id));
     let mut harness = harness_with(cfg);
     harness.session.start();
     let init = harness.sent()[0]["id"].as_i64().unwrap();
@@ -161,7 +161,7 @@ fn load_history_after_thread_reopen_skips_recovered_duplicates() {
     cfg.harness = Some(Agent::Claude);
     cfg.load = Some("s1".to_owned());
     cfg.history = Some(history);
-    cfg.thread = Some(ThreadStart::read(dir.path().to_owned(), thread).unwrap());
+    cfg.thread = Some(kept::reopen(dir.path(), thread));
     let mut harness = harness_with(cfg);
     harness.session.start();
     let init = harness.sent()[0]["id"].as_i64().unwrap();
@@ -292,7 +292,7 @@ fn disk_trimmed_thread_reports_trimmed_when_reaching_the_end() {
     cfg.harness = Some(Agent::Claude);
     cfg.load = Some("s1".to_owned());
     cfg.history = Some(history);
-    cfg.thread = Some(ThreadStart::read(dir.path().to_owned(), thread).unwrap());
+    cfg.thread = Some(kept::reopen(dir.path(), thread));
     let mut harness = harness_with(cfg);
     harness.session.start();
     let init = harness.sent()[0]["id"].as_i64().unwrap();
@@ -363,7 +363,7 @@ fn load_history_returns_reopened_entries_after_live_truncation() {
     cfg.harness = Some(Agent::Claude);
     cfg.load = Some("s1".to_owned());
     cfg.history = Some(history);
-    cfg.thread = Some(ThreadStart::read(dir.path().to_owned(), thread).unwrap());
+    cfg.thread = Some(kept::reopen(dir.path(), thread));
     let mut harness = harness_with(cfg);
     harness.session.start();
     let init = harness.sent()[0]["id"].as_i64().unwrap();
@@ -437,4 +437,97 @@ fn load_history_returns_reopened_entries_after_live_truncation() {
             "turn three"
         ]
     );
+}
+
+fn load_outline(
+    harness: &mut Harness,
+    receiver: &Receiver<ServerMessage>,
+    before: EntryId,
+) -> Vec<sheprd_chat_protocol::OutlineTurn> {
+    let id = CommandId::random();
+    harness.session.handle(Input::Command {
+        command: Command::LoadOutline { before },
+        conn: ConnId(1),
+        id,
+    });
+    let messages = drain(receiver);
+    assert!(
+        messages
+            .iter()
+            .any(|msg| matches!(msg, ServerMessage::Ack { id: got, rejected: None } if *got == id)),
+        "LoadOutline should acknowledge: {messages:?}"
+    );
+    messages
+        .into_iter()
+        .find_map(|msg| match msg {
+            ServerMessage::Outline {
+                id: got,
+                turns,
+                gap: None,
+            } if got == id => Some(turns),
+            _ => None,
+        })
+        .expect("LoadOutline should return an Outline")
+}
+
+#[test]
+fn load_outline_names_every_prompt_the_live_window_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = kept_ready(dir.path(), ThreadId::random());
+    let client = harness.subscribe(1, false, None);
+    for turn in 0..6 {
+        let id = prompt(&mut harness, 0, &format!("prompt {turn}"));
+        harness.update(json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": format!("answer {turn}")}
+        }));
+        for index in 0..5 {
+            let big = "x".repeat(128 * 1024);
+            harness.update(json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": format!("d{turn}-{index}"),
+                "title": "Edit",
+                "kind": "edit",
+                "status": "completed",
+                "content": [{"type": "diff", "path": "f.rs", "oldText": big, "newText": big}]
+            }));
+        }
+        harness.respond(id, json!({"stopReason": "end_turn"}));
+        // A client that falls too far behind is dropped.
+        let _ = drain(&client);
+    }
+    let transcript = harness.transcript();
+    assert!(transcript.truncated);
+    let live = transcript
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.kind, EntryKind::User { .. }))
+        .count();
+    assert!(live < 6, "the live window should have dropped prompts");
+    let first_live = transcript.entries[0].id;
+
+    let turns = load_outline(&mut harness, &client, first_live);
+    assert_eq!(turns.len() + live, 6, "every prompt is named once");
+    for (at, turn) in turns.iter().enumerate() {
+        assert_eq!(turn.label, format!("prompt {at}"));
+        assert_eq!(turn.summary, format!("answer {at}"));
+    }
+
+    // Each is an entry that paging back brings.
+    let (page, ..) = load_page(
+        &mut harness,
+        ConnId(1),
+        &client,
+        EntryId(turns[0].id.0 + 1),
+        1,
+    );
+    assert_eq!(page[0].id, turns[0].id);
+}
+
+#[test]
+fn an_unkept_session_has_an_empty_outline() {
+    let mut harness = ready();
+    let client = harness.subscribe(1, false, None);
+    let _ = drain(&client);
+    assert!(load_outline(&mut harness, &client, EntryId(9)).is_empty());
 }

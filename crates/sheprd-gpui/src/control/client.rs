@@ -128,6 +128,12 @@ impl Output {
         self
     }
 
+    /// The status of a command this ran, which exits as it did.
+    pub(crate) fn exiting(mut self, status: u8) -> Self {
+        self.status = status;
+        self
+    }
+
     /// The text a person reads, the data a program reads, and whether it
     /// reports a failure (`failed`), for answers that are not printed.
     #[cfg(feature = "mcp")]
@@ -582,6 +588,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Labels(command) => labels::run(command),
         ControlCommand::Lock(command) => locks::run(command, context),
         ControlCommand::Notes(command) => work::notes(command, context),
+        ControlCommand::Library(command) => work::library(command, context),
         ControlCommand::Memory(command) => work::memory(command, context),
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(command) => crate::mcp::command(command),

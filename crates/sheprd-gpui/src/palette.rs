@@ -158,9 +158,10 @@ enum Action {
         id: String,
     },
     /// An approved automation matching the active selection or focused item.
+    /// Boxed: the match, with its run input, is far larger than any other.
     Automation {
         machine: crate::automations::Machine,
-        matched: crate::automations::MatchedAutomation,
+        matched: Box<crate::automations::MatchedAutomation>,
     },
 }
 
@@ -261,7 +262,7 @@ impl SheprdWindow {
                     fl!("automations-title"),
                     Action::Automation {
                         machine: machine.clone(),
-                        matched,
+                        matched: Box::new(matched),
                     },
                     None,
                     &keywords,

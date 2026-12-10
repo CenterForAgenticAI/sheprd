@@ -66,6 +66,7 @@ import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
+import org.sheprd.model.RecentWorkspace
 import org.sheprd.model.favoriteState
 import org.sheprd.model.withFavorite
 import org.sheprd.model.SheprdJson
@@ -104,6 +105,9 @@ class FleetController(
     val github = GitHubClient()
     val push = PushCoordinator(context)
     val relayManager = RelayManager(context)
+
+    /** What was sent in the chats of every paired computer; built when a screen first shows it. */
+    val library: LibraryController by lazy { LibraryController(this, scope) }
 
     val settings: StateFlow<UserSettings> = repository.settingsFlow
         .stateIn(scope, SharingStarted.Eagerly, UserSettings())
@@ -350,13 +354,16 @@ class FleetController(
         cachedSessions.remove(computer.device)
         attempts.forget(computer.device)
         driver.forget(computer.device)
+        creations.forget(computer.device)
         DeviceKey.delete(computer)
         push.onComputerRemoved(computer.device)
         relayManager.removeComputer(computer.device)
         hostLinks.forget(computer)
         shortcutSync.offline(computer.device)
+        library.forget(computer.device)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
+        if (repository.recentWorkspace?.device == computer.device) repository.recentWorkspace = null
         _state.update { st ->
             st.copy(
                 machines = st.machines.filterNot { it.computer.device == computer.device },
@@ -766,6 +773,65 @@ class FleetController(
         }
     }
 
+    /** New workspaces being made in the background, for the creation toasts. */
+    val creations = CreationTracker(
+        scope = scope,
+        begin = { device, req ->
+            val (client, bearer) = sessionFor(device)
+            client.startCreation(req, bearer)
+        },
+        poll = { device, remote ->
+            val (client, bearer) = sessionFor(device)
+            client.creationStatus(remote, bearer)
+        },
+    )
+
+    /**
+     * Asks [device] to make [req] in the background and returns once it is
+     * accepted. False when the computer is too old for background creation.
+     */
+    suspend fun startCreation(
+        device: String,
+        req: NewWorkspaceRequest,
+        origin: String,
+        onMade: () -> Unit = {},
+    ): Result<Boolean> {
+        if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
+        return runCatching {
+            creations.start(device, req, origin, onMade).also { started ->
+                if (started && req.opens != "shell") recordRecentAgent(req.agent)
+            }
+        }.onFailure { if (it is CancellationException) throw it }
+    }
+
+    /** What the last workspace was made with, from this phone or another: the New Workspace form opens with it. */
+    fun recentWorkspace(): RecentWorkspace.Made? = RecentWorkspace.latest(
+        repository.recentWorkspace,
+        _state.value.machines.map { it.computer.device to it.home },
+    )
+
+    /**
+     * Keeps what the form was created with, and tells its computer, whose home tells the person's
+     * other phones. One too old to answers 404, and this phone alone remembers.
+     */
+    fun rememberWorkspace(made: RecentWorkspace.Made) {
+        repository.recentWorkspace = made
+        scope.launch {
+            try {
+                val (client, bearer) = sessionFor(made.device)
+                val kept = client.madeWorkspace(made.workspace, bearer)
+                // By the computer's clock, as the other phones read it.
+                if (repository.recentWorkspace == made) {
+                    repository.recentWorkspace = made.copy(workspace = made.workspace.copy(updatedMs = kept.updatedMs))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The workspace was made; only its choices stay on this phone.
+            }
+        }
+    }
+
     suspend fun startWorktreeFromShare(
         device: String,
         req: NewWorkspaceRequest,
@@ -1073,6 +1139,7 @@ class FleetController(
     }
     fun clearCache() {
         repository.clearCache()
+        library.clear()
         _state.update { it.copy(notice = "Cache cleared") }
     }
 

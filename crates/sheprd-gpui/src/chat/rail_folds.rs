@@ -20,6 +20,7 @@ pub(crate) enum RailSection {
     Reviews,
     /// Last, so the other sections keep the indexes their ids are made of.
     MainCi,
+    Shared,
 }
 
 /// How many sections there are, for the folds kept per section.
@@ -38,6 +39,7 @@ impl RailSection {
         #[cfg(feature = "reviews")]
         Self::Reviews,
         Self::MainCi,
+        Self::Shared,
     ];
 
     pub(crate) const fn index(self) -> usize {
@@ -48,6 +50,7 @@ impl RailSection {
     fn opens_by_itself(self, busy: bool) -> bool {
         match self {
             Self::MainCi
+            | Self::Shared
             | Self::Plan
             | Self::Subagents
             | Self::Shells
