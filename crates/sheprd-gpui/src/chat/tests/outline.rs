@@ -396,3 +396,78 @@ fn a_click_on_a_loaded_prompt_gives_up_an_earlier_jump(cx: &mut TestAppContext) 
         );
     });
 }
+
+#[gpui::test]
+fn a_jump_opens_the_fold_that_paging_back_brings_over_its_prompt(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = outlined(&view, &program, None, cx);
+    // The loaded entries hold only the brought conversation's last prompt,
+    // with nothing before it to fold.
+    let info = sheprd_chat_protocol::SessionInfo {
+        can_steer: false,
+        continued: Some(EntryId(105)),
+        cwd: None,
+        id: "s1".into(),
+        title: None,
+    };
+    send(
+        &mut stream,
+        &change(
+            Change::Session {
+                session: Some(info),
+            },
+            cursor(1, 1),
+        ),
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            let pane = view.chats.pane(PANE).unwrap();
+            pane.session.transcript().session.is_some()
+        })
+    });
+    view.read_with(cx, |view, _| {
+        assert!(view.chats.pane(PANE).unwrap().earlier().is_none());
+    });
+
+    click(&view, 20, cx);
+    let (id, _) = page_asked(&mut stream);
+    page(&mut stream, id, 50, 100);
+    // The fold is open on the way too, so its rows and the header show.
+    let (id, _) = page_asked_polling(&view, &program, &mut stream, cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.chats.pane(PANE).unwrap().earlier().unwrap().open);
+    });
+    page(&mut stream, id, 1, 50);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats.pane(PANE).unwrap().seeking().is_none()
+        })
+    });
+    redraw(&view, cx);
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.pane(PANE).unwrap();
+        assert!(!pane.earlier().unwrap().hides(19));
+        assert_eq!(pane.list.logical_scroll_top().item_ix, 19);
+    });
+    assert_eq!(turns(&view, cx)["selected"], "20");
+}
+
+/// The next page asked for, once the view took in the one before.
+fn page_asked_polling(
+    view: &Entity<SheprdWindow>,
+    program: &Program,
+    stream: &mut Peer,
+    cx: &mut VisualTestContext,
+) -> (CommandId, EntryId) {
+    let first =
+        |view: &SheprdWindow| view.chats.pane(PANE).unwrap().session.transcript().entries[0].id;
+    let before = view.read_with(cx, |view, _| first(view));
+    wait_until(|| {
+        poll(view, program, cx);
+        view.read_with(cx, |view, _| first(view) != before)
+    });
+    page_asked(stream)
+}

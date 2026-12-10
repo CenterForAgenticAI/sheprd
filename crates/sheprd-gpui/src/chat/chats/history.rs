@@ -77,7 +77,6 @@ impl ChatPane {
         if !self.session.outline().contains(prompt) || self.list_keys.is_empty() {
             return false;
         }
-        self.reveal(0);
         self.seek = Some(prompt);
         self.continue_seek();
         true
@@ -106,13 +105,16 @@ impl ChatPane {
             self.session.history_state(),
             HistoryState::Complete | HistoryState::Trimmed
         );
+        let row = if arrived { row } else { 0 };
+        // Each page may bring a fold over what it loaded, closed.
+        self.reveal(row);
         if arrived || ended {
             self.seek = None;
         } else {
             self.load_earlier_history(SEEK_PAGE_LIMIT);
         }
         self.list.scroll_to(ListOffset {
-            item_ix: if arrived { row } else { 0 },
+            item_ix: row,
             offset_in_item: px(0.),
         });
         self.glide.user_scrolled();
