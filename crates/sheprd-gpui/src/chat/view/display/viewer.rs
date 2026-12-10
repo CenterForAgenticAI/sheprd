@@ -22,7 +22,10 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::screen::{DisplayDescriptor, DisplayKind};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// Screen heights, compact and expanded. The width follows the screen.
 const COMPACT_HEIGHT: f32 = 320.;
@@ -56,8 +59,12 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let detected = actions::latest_from_transcript(chat.session.transcript());
-        let (route, available, active) = self.resolve_chat_displays(chat, detected.as_ref(), cx)?;
+        let (route, available, active) =
+            self.resolve_chat_displays(chat, detected.as_ref(), true, cx)?;
         let pane_id = chat.target.pane_id.clone();
+        if let Some(w) = watch_mut(&pane_id, cx) {
+            w.drawn = Some(Instant::now());
+        }
         let recent_action = live::last_action(&route, &active.id, cx);
 
         let (tall, mode, mut frame, mut frame_size, mut frame_bytes, mut backend, mut problem) = {

@@ -34,7 +34,10 @@ pub(crate) fn retire(texture: Arc<RenderImage>, cx: &mut App) {
     retired.push(texture);
 }
 
-/// Frees the textures viewers replaced since the last paint.
+/// Frees the textures viewers replaced since the last paint. One queue serves
+/// every window: `App::drop_image` frees a texture from all windows' atlases,
+/// not only the one passed as current, so whichever chat window paints first
+/// releases another window's frames too.
 pub(crate) fn drop_retired(window: &mut Window, cx: &mut App) {
     let Some(retired) = cx.try_global::<Retired>() else {
         return;

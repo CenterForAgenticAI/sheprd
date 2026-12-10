@@ -32,10 +32,17 @@ use sheprd_chat_protocol::{
     EntryId,
     screen::{DisplayDescriptor, DisplayKind},
 };
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 const STREAM_LEASE_TTL: Duration = Duration::from_secs(3);
 const STREAM_LEASE_RENEW: Duration = Duration::from_millis(1200);
+/// How long a new device call waits for discovery to find its display
+/// before it stops opening the viewer.
+const PENDING_TRIGGER_TTL: Duration = Duration::from_secs(30);
 
 struct DisplayWatch {
     route: Route,
@@ -59,6 +66,9 @@ struct DisplayWatch {
     backend: Option<String>,
     problem: Option<String>,
     last_pill_timer_seq: u64,
+    /// When the viewer last drew. A viewer scrolled out of the transcript
+    /// stops drawing, and its lease lapses.
+    drawn: Option<Instant>,
 }
 
 impl DisplayWatch {
@@ -80,6 +90,7 @@ impl DisplayWatch {
             backend: None,
             problem: None,
             last_pill_timer_seq: 0,
+            drawn: None,
         }
     }
 
@@ -113,9 +124,46 @@ struct ChatDisplayWatches {
     /// The latest device-using entry each synced chat had, so only a call
     /// made after the chat loaded opens its viewer, never its history.
     seen: HashMap<String, u64>,
+    /// New device calls whose display discovery has not found yet; the
+    /// viewer opens once it does.
+    pending: HashMap<String, Instant>,
+    /// Whether each chat used a device anywhere in its transcript.
+    used: HashMap<String, UsedScan>,
 }
 
 impl Global for ChatDisplayWatches {}
+
+/// How far a chat's transcript was searched for device calls.
+#[derive(Clone, Copy)]
+struct UsedScan {
+    first: Option<EntryId>,
+    scanned: usize,
+    used: bool,
+}
+
+/// Whether `pane_id`'s chat used a device anywhere in its transcript, not
+/// only in the recent entries searched for actions. Only entries added since
+/// the last call are searched, unless earlier history was loaded above them.
+fn used_device(pane_id: &str, entries: &[sheprd_chat_protocol::Entry], cx: &mut App) -> bool {
+    let first = entries.first().map(|entry| entry.id);
+    let used = &mut cx.default_global::<ChatDisplayWatches>().used;
+    let scan = used
+        .get(pane_id)
+        .copied()
+        .filter(|scan| scan.first == first && scan.scanned <= entries.len())
+        .unwrap_or(UsedScan {
+            first,
+            scanned: 0,
+            used: false,
+        });
+    let scan = UsedScan {
+        first,
+        scanned: entries.len(),
+        used: scan.used || actions::used_in(&entries[scan.scanned..]),
+    };
+    used.insert(pane_id.to_owned(), scan);
+    scan.used
+}
 
 fn watch<'a>(pane_id: &str, cx: &'a App) -> Option<&'a DisplayWatch> {
     cx.try_global::<ChatDisplayWatches>()?.watches.get(pane_id)
@@ -180,6 +228,26 @@ fn note_trigger(pane_id: &str, synced: bool, latest: Option<u64>, cx: &mut App) 
             fresh.then_some(seq)
         }
     }
+}
+
+/// Holds a new device call of `pane_id` until its display is found.
+fn hold_trigger(pane_id: &str, at: Instant, cx: &mut App) {
+    cx.default_global::<ChatDisplayWatches>()
+        .pending
+        .insert(pane_id.to_owned(), at);
+}
+
+/// Whether a held device call of `pane_id` should open the viewer now: only
+/// once its display is online, and only within `PENDING_TRIGGER_TTL`. A call
+/// whose display is still being discovered stays held.
+fn take_trigger(pane_id: &str, online: bool, cx: &mut App) -> bool {
+    if !online {
+        return false;
+    }
+    cx.default_global::<ChatDisplayWatches>()
+        .pending
+        .remove(pane_id)
+        .is_some_and(|at| at.elapsed() < PENDING_TRIGGER_TTL)
 }
 
 impl SheprdWindow {
@@ -277,17 +345,28 @@ impl SheprdWindow {
         }
         let pane_key = pane_id.to_owned();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            // Each tick asks for a redraw; a viewer that did not draw since
+            // the last ask is off-screen, scrolled out of its transcript.
+            let mut asked = Instant::now();
             loop {
                 cx.background_executor().timer(STREAM_LEASE_RENEW).await;
                 let keep_going = this.update(cx, |view, cx| {
                     let visible = view.chats.shown(&pane_key)
                         && view.on_screen_chat_panes(cx).iter().any(|p| p == &pane_key);
-                    let state = watch(&pane_key, cx)
-                        .map(|w| (w.open, w.mode, w.tall, w.route.clone(), w.target_id.clone()));
-                    let Some((open, mode, tall, route, target_id)) = state else {
+                    let state = watch(&pane_key, cx).map(|w| {
+                        (
+                            w.open,
+                            w.mode,
+                            w.tall,
+                            w.route.clone(),
+                            w.target_id.clone(),
+                            w.drawn.is_some_and(|drawn| drawn >= asked),
+                        )
+                    });
+                    let Some((open, mode, tall, route, target_id, drawn)) = state else {
                         return false;
                     };
-                    if !open || mode == StreamMode::Paused || !visible {
+                    if !open || mode == StreamMode::Paused || !visible || !drawn {
                         if let Some(w) = watch_mut(&pane_key, cx) {
                             w.lease_task_running = false;
                         }
@@ -302,6 +381,8 @@ impl SheprdWindow {
                         STREAM_LEASE_TTL,
                         cx,
                     );
+                    asked = Instant::now();
+                    cx.notify();
                     true
                 });
                 if !matches!(keep_going, Ok(true)) {
@@ -319,12 +400,13 @@ impl SheprdWindow {
         &self,
         chat: &ChatPane,
         detected: Option<&DetectedDisplayAction>,
+        used: bool,
         cx: &mut Context<Self>,
     ) -> Option<(Route, Vec<DisplayDescriptor>, DisplayDescriptor)> {
         let pane_id = &chat.target.pane_id;
         let watch_state =
             watch(pane_id, cx).map(|w| (w.explicit, w.open, w.route.clone(), w.target_id.clone()));
-        if detected.is_none() && watch_state.is_none() {
+        if !used && detected.is_none() && watch_state.is_none() {
             live::unbind_pane(pane_id, cx);
             return None;
         }
@@ -397,11 +479,16 @@ impl SheprdWindow {
         let pane_id = &chat.target.pane_id;
         let detected = actions::latest_from_transcript(chat.session.transcript());
         let latest = detected.as_ref().map(|action| action.entry_seq);
-        let fresh = note_trigger(pane_id, chat.session.synced(), latest, cx);
-        let resolved = self.resolve_chat_displays(chat, detected.as_ref(), cx)?;
+        if note_trigger(pane_id, chat.session.synced(), latest, cx).is_some() {
+            hold_trigger(pane_id, Instant::now(), cx);
+        }
+        let used = used_device(pane_id, &chat.session.transcript().entries, cx);
+        // A call made before discovery found its display stays pending.
+        let resolved = self.resolve_chat_displays(chat, detected.as_ref(), used, cx)?;
         let (route, _, active) = &resolved;
+        let fresh = take_trigger(pane_id, active.online, cx);
         let watches = cx.default_global::<ChatDisplayWatches>();
-        if fresh.is_some() && active.online && !watches.watches.contains_key(pane_id) {
+        if fresh && !watches.watches.contains_key(pane_id) {
             watches.watches.insert(
                 pane_id.clone(),
                 DisplayWatch::new(route.clone(), active.id.clone(), false),
@@ -411,7 +498,7 @@ impl SheprdWindow {
             return Some(resolved);
         };
         let before = watch.open.then_some(watch.anchor).flatten();
-        if fresh.is_some() && active.online && !watch.dismissed {
+        if fresh && !watch.dismissed {
             watch.open = true;
         }
         if let Some(seq) = latest
@@ -541,40 +628,4 @@ impl SheprdWindow {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::note_trigger;
-    use gpui::TestAppContext;
-
-    #[gpui::test]
-    fn only_a_call_made_after_the_chat_loaded_opens_the_viewer(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            // Nothing counts before the history arrives.
-            assert_eq!(note_trigger("a", false, Some(4), cx), None);
-            // The history's own calls set the baseline without opening.
-            assert_eq!(note_trigger("a", true, Some(4), cx), None);
-            assert_eq!(note_trigger("a", true, Some(4), cx), None);
-            assert_eq!(note_trigger("a", true, Some(9), cx), Some(9));
-            assert_eq!(note_trigger("a", true, Some(9), cx), None);
-        });
-    }
-
-    #[gpui::test]
-    fn each_chat_counts_only_its_own_calls(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            assert_eq!(note_trigger("used", true, None, cx), None);
-            assert_eq!(note_trigger("other", true, None, cx), None);
-            assert_eq!(note_trigger("used", true, Some(3), cx), Some(3));
-            // The other chat never ran a device command.
-            assert_eq!(note_trigger("other", true, None, cx), None);
-        });
-    }
-
-    #[gpui::test]
-    fn a_conversation_that_starts_over_waits_for_its_next_call(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            assert_eq!(note_trigger("a", true, Some(40), cx), None);
-            assert_eq!(note_trigger("a", true, Some(2), cx), None);
-            assert_eq!(note_trigger("a", true, Some(5), cx), Some(5));
-        });
-    }
-}
+mod tests;
