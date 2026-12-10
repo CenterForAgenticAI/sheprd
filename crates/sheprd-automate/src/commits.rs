@@ -8,7 +8,10 @@
 //! fired on, or the one it saw when it first looked at a space, never fires.
 
 use crate::store::Store;
-use sheprd_automation::{CommitEvent, SpaceValues};
+use sheprd_automation::{
+    CommitEvent, SpaceValues,
+    report::{CommitRange, ItemRef, RunInput},
+};
 use std::{collections::HashMap, path::Path};
 
 /// How often the daemon asks each open space for its head.
@@ -27,10 +30,18 @@ pub struct Head {
 /// The commit `dir` is on, or its branch's upstream for [`CommitEvent::Push`];
 /// `None` outside Git, on an unborn branch, or with no upstream.
 pub fn head(dir: &Path, on: CommitEvent) -> Option<Head> {
-    let rev = match on {
+    at(dir, rev(on))
+}
+
+fn rev(on: CommitEvent) -> &'static str {
+    match on {
         CommitEvent::Commit => "HEAD",
         CommitEvent::Push => "@{upstream}",
-    };
+    }
+}
+
+/// Commit `rev` of the repository at `dir`.
+fn at(dir: &Path, rev: &str) -> Option<Head> {
     let output = sheprd_client::new_command("git")
         .arg("-C")
         .arg(dir)
@@ -55,37 +66,36 @@ pub fn fill(space: &mut SpaceValues, on: CommitEvent) {
     space.since = found.parent;
 }
 
-/// For a pass of `on_commit` trigger `trigger`: the space's commit as `on`
-/// sees it, and `since` the commit the trigger fired on before this one, so a
-/// review covers every commit since the last, not only the newest.
-pub fn stamp(
-    store: &Store,
-    script: &str,
-    trigger: usize,
-    on: CommitEvent,
-    space: &mut SpaceValues,
-) {
-    fill(space, on);
-    if space.head.is_empty() {
+/// For a pass of an `on_commit` run: the commit the daemon saw settle and
+/// where its review starts (the last commit a run completed on there, else
+/// the commit's parent), never the checkout as it is now, which may have
+/// moved on since.
+pub fn stamp(space: &mut SpaceValues, range: &CommitRange) {
+    // A run's input can come from `run-now` too: only a commit id reaches git.
+    if !is_sha(&range.head) {
         return;
     }
-    if let Ok(Some(before)) = store.fired_commit_before(script, trigger, &space.path, &space.head) {
-        space.since = before;
-    }
+    let found = (!space.path.is_empty())
+        .then(|| at(Path::new(&space.path), &range.head))
+        .flatten()
+        .unwrap_or_default();
+    space.head = range.head.clone();
+    space.subject = found.subject;
+    space.since = if !is_sha(&range.since) {
+        found.parent
+    } else {
+        range.since.clone()
+    };
 }
 
 /// The checkout `dir` belongs to and the commit it is on as `on` sees it:
 /// one cheap `git rev-parse` per space and poll. Terminals in a checkout's
 /// subfolders map to the same checkout, so it is watched once.
 pub fn tip(dir: &Path, on: CommitEvent) -> Option<(String, String)> {
-    let rev = match on {
-        CommitEvent::Commit => "HEAD",
-        CommitEvent::Push => "@{upstream}",
-    };
     let output = sheprd_client::new_command("git")
         .arg("-C")
         .arg(dir)
-        .args(["rev-parse", "--show-toplevel", rev])
+        .args(["rev-parse", "--show-toplevel", rev(on)])
         .output()
         .ok()?;
     if !output.status.success() {
@@ -97,6 +107,28 @@ pub fn tip(dir: &Path, on: CommitEvent) -> Option<(String, String)> {
     let sha = lines.next()?.trim();
     (!top.is_empty() && sha.len() >= 7 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
         .then(|| (top.to_owned(), sha.to_owned()))
+}
+
+/// After an `on_commit` run completed: its commit is where the next review
+/// of that space starts. A run that failed leaves the start where it was, so
+/// the next review still covers that commit.
+pub fn record_reviewed(store: &Store, script: &str, trigger: usize, input: &RunInput, now: i64) {
+    let Some(range) = input.commit.as_ref().filter(|range| is_sha(&range.head)) else {
+        return;
+    };
+    for item in &input.items {
+        if let ItemRef::Space {
+            path: Some(path), ..
+        } = item
+        {
+            let _ = store.record_reviewed_commit(script, trigger, path, &range.head, now);
+        }
+    }
+}
+
+/// A full or abbreviated hexadecimal commit id.
+pub fn is_sha(text: &str) -> bool {
+    (7..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn parse_log(text: &str) -> Option<Head> {

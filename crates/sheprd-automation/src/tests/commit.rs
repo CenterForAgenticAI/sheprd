@@ -128,3 +128,20 @@ fn fire_space_carries_the_commit_tokens() {
         "9d10b4e"
     );
 }
+
+#[test]
+fn on_commit_refuses_a_batch_action() {
+    let refused = load(
+        r#"
+local all = sheprd.action({ name = "all", accepts = "space", batch = true }, function(fire) end)
+sheprd.on_commit { action = all }
+"#,
+    );
+    assert!(matches!(
+        refusal(refused),
+        Refusal::Invalid {
+            function: "sheprd.on_commit",
+            ..
+        }
+    ));
+}

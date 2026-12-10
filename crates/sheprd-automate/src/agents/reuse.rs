@@ -3,7 +3,7 @@
 //! reviewer that runs on every commit keeps its context and one tab this way.
 
 use super::{
-    Error, LaunchAgent, OpenAgent, Outcome, StepContext, deliver_turns, discover_open_agents, note,
+    LaunchAgent, OpenAgent, Outcome, StepContext, deliver_turns, discover_open_agents, note,
     record_existing_agent, snapshot_pane_tokens,
 };
 use crate::{steps::StepResult, store::AgentRow};
@@ -39,8 +39,8 @@ fn prompt(
     agent: &OpenAgent,
     until: Until<'_>,
 ) -> Outcome {
-    let reservation = (context.reserve_agent)().map_err(Error::Budget)?;
-    context.reserved.set(Some(reservation));
+    // The runner reserved this step's agent slot before it called the step;
+    // `record_existing_agent` takes it, as a new agent's record does.
     let cwd = agent
         .cwd
         .as_ref()

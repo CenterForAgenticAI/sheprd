@@ -111,6 +111,7 @@ fn run(run: RunSummary) -> RunSummary {
 fn input(input: RunInput) -> RunInput {
     RunInput {
         kind: input.kind,
+        commit: input.commit,
         items: input
             .items
             .into_iter()

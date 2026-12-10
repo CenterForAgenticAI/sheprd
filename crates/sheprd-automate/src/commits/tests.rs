@@ -78,3 +78,30 @@ fn a_commit_made_while_the_daemon_was_away_fires() {
         Verdict::Fire
     );
 }
+
+#[test]
+fn stamp_uses_the_settled_commit_and_refuses_anything_but_an_id() {
+    let mut space = SpaceValues {
+        path: "/nowhere".to_owned(),
+        ..SpaceValues::default()
+    };
+    stamp(
+        &mut space,
+        &CommitRange {
+            head: B.to_owned(),
+            since: A.to_owned(),
+        },
+    );
+    assert_eq!((space.head.as_str(), space.since.as_str()), (B, A));
+
+    let mut space = SpaceValues::default();
+    stamp(
+        &mut space,
+        &CommitRange {
+            head: "--output=/tmp/x".to_owned(),
+            since: String::new(),
+        },
+    );
+    assert_eq!(space.head, "");
+    assert!(is_sha(A) && !is_sha("HEAD") && !is_sha("abc"));
+}

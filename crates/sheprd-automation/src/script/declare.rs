@@ -383,13 +383,13 @@ impl Declare {
                     range: "a handle returned by `sheprd.action` or the name of one",
                 })
             })?;
+            let base = &declared.triggers[declared.actions[action_id].trigger_index];
             if matches!(self, Self::OnCommit)
-                && declared.triggers[declared.actions[action_id].trigger_index].for_each
-                    != Some(InputKind::Space)
+                && (base.for_each != Some(InputKind::Space) || base.batch)
             {
                 return Err(site.refuse(Problem::Shape {
                     field: "action",
-                    rule: "declared with `accepts = \"space\"` when `sheprd.on_commit` binds it",
+                    rule: "declared with `accepts = \"space\"` and no `batch` when `sheprd.on_commit` binds it: each commit is one space's",
                 }));
             }
             let action_scheduled = declared.actions[action_id].scheduled;

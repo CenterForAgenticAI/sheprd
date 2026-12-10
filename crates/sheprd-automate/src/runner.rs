@@ -152,16 +152,18 @@ pub fn execute(
             });
         }
     };
-    // Every space pass knows its commit; an `on_commit` pass also knows the
-    // commit it fired on last, so its review covers everything since.
+    // Every space pass knows its commit; an `on_commit` pass reviews the one
+    // the daemon saw settle, from the last commit a run completed on there.
+    let commit = job.input.as_ref().and_then(|input| input.commit.as_ref());
     let passes = passes
         .into_iter()
         .map(|pass| match pass {
             Pass::Space(mut space) => {
-                match trigger.schedule {
-                    Schedule::Commit { on, .. } => {
-                        crate::commits::stamp(&store, &job.path, job.trigger, on, &mut space);
+                match (&trigger.schedule, commit) {
+                    (Schedule::Commit { .. }, Some(range)) => {
+                        crate::commits::stamp(&mut space, range);
                     }
+                    (Schedule::Commit { on, .. }, None) => crate::commits::fill(&mut space, *on),
                     _ => crate::commits::fill(&mut space, CommitEvent::Commit),
                 }
                 Pass::Space(space)
@@ -398,6 +400,12 @@ pub fn execute(
     } else {
         RunState::Stopped
     };
+    if state == RunState::Completed
+        && matches!(trigger.schedule, Schedule::Commit { .. })
+        && let Some(input) = &job.input
+    {
+        crate::commits::record_reviewed(&store, &job.path, job.trigger, input, now());
+    }
     notes.extend(stopped);
     Ok(Ended {
         state,

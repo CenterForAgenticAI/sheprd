@@ -114,7 +114,7 @@ opens a new tab in that space instead of a worktree. `fire.space` holds
 To review each commit ("review my agents' commits as they land"), use
 `sheprd.on_commit`: it runs like a `space` trigger, once for the space that
 committed, and `{space_since}`..`{space_head}` covers every commit since its
-last firing there. Add `reuse = true` to `agent` so the same reviewer chat
+last completed run there. Add `reuse = true` to `agent` so the same reviewer chat
 takes each commit instead of a new tab every time, and have it publish
 findings with `rail_upsert` and `scope: "worktree"`. The `local-review`
 sample does exactly this; install it rather than writing one from scratch.

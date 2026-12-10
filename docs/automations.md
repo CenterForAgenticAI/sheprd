@@ -97,10 +97,13 @@ every 10 seconds with `git rev-parse`; it installs no Git hook. While the
 script's previous run is still going, the newest commit waits for it.
 
 The handler gets `fire.space` like a `space` trigger, with the commit:
-`head`, `head_short`, `subject` (untrusted) and `since`, the commit the
-trigger last fired on in that space (else `head`'s parent), so
+`head`, `head_short`, `subject` (untrusted) and `since`, the last commit a
+run of the trigger completed on in that space (else `head`'s parent), so
 `git diff {space_since} {space_head}` covers everything since the last
-review. Every `space` pass carries `head`, `head_short` and `subject`.
+review, including commits whose run failed. `head` is the commit that
+settled, even when the checkout moved on while the run waited. A
+`batch = true` action cannot be bound to it. It watches every open space,
+past the 16 a `space` run goes through. Every `space` pass carries `head`, `head_short` and `subject`.
 
 `agent { ..., space = fire.space.id, cwd = fire.space.path, reuse = true }`
 prompts the agent the script started in that space before, while it is still

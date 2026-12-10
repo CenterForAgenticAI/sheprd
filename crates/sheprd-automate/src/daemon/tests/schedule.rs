@@ -140,6 +140,16 @@ fn on_commit_fires_once_on_a_new_commit_after_its_debounce() {
         "{calls}"
     );
 
+    // A completed run is where the next review starts.
+    assert_eq!(
+        daemon
+            .store
+            .reviewed_commit(&path, 0, &repo.to_string_lossy())
+            .unwrap()
+            .as_deref(),
+        Some(head.sha.as_str())
+    );
+
     // The same commit never fires again.
     daemon.watch_commits(false, start + 200);
     daemon.watch_commits(false, start + 400);

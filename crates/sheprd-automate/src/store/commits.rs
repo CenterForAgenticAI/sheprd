@@ -1,6 +1,7 @@
-//! The commits an `on_commit` trigger fired on, kept as dispatches so they
-//! survive a daemon restart: kind `commit:<trigger>`, item the space's
-//! checkout, fingerprint the commit.
+//! The commits an `on_commit` trigger fired on (kind `commit:<trigger>`) and
+//! the last one a run of it completed on (kind `reviewed:<trigger>`), kept as
+//! dispatches so they survive a daemon restart: item the space's checkout,
+//! fingerprint the commit.
 
 use super::Store;
 use crate::Result;
@@ -8,6 +9,10 @@ use rusqlite::{OptionalExtension, params};
 
 fn kind(trigger: usize) -> String {
     format!("commit:{trigger}")
+}
+
+fn reviewed_kind(trigger: usize) -> String {
+    format!("reviewed:{trigger}")
 }
 
 impl Store {
@@ -30,25 +35,38 @@ impl Store {
             .optional()?)
     }
 
-    /// The commit trigger `trigger` of `script` fired on in `space` before
-    /// `sha`, the one it fires on now.
-    pub fn fired_commit_before(
+    /// The last commit a run of trigger `trigger` of `script` completed on
+    /// in `space`: where the next review starts. Kept apart from the commits
+    /// it fired on, so a failed run leaves its commit to the next review.
+    pub fn reviewed_commit(
         &self,
         script: &str,
         trigger: usize,
         space: &str,
-        sha: &str,
     ) -> Result<Option<String>> {
         Ok(self
             .connection
             .query_row(
                 "SELECT fingerprint FROM dispatches
-                 WHERE script = ?1 AND kind = ?2 AND item_key = ?3 AND fingerprint != ?4
+                 WHERE script = ?1 AND kind = ?2 AND item_key = ?3
                  ORDER BY dispatched_at DESC, rowid DESC LIMIT 1",
-                params![script, kind(trigger), space, sha],
+                params![script, reviewed_kind(trigger), space],
                 |row| row.get(0),
             )
             .optional()?)
+    }
+
+    /// Records that a run of trigger `trigger` of `script` completed on `sha`
+    /// in `space`.
+    pub fn record_reviewed_commit(
+        &self,
+        script: &str,
+        trigger: usize,
+        space: &str,
+        sha: &str,
+        now: i64,
+    ) -> Result<()> {
+        self.record_dispatch(script, &reviewed_kind(trigger), space, sha, None, now)
     }
 
     /// Records that trigger `trigger` of `script` fired on `sha` in `space`.
@@ -86,16 +104,14 @@ mod tests {
             store.fired_commit("s", 1, "/w").unwrap().as_deref(),
             Some("ccc")
         );
+        // Firing is not reviewing: only a completed run moves the start.
+        assert_eq!(store.reviewed_commit("s", 0, "/w").unwrap(), None);
+        store
+            .record_reviewed_commit("s", 0, "/w", "aaa", 50)
+            .unwrap();
         assert_eq!(
-            store
-                .fired_commit_before("s", 0, "/w", "bbb")
-                .unwrap()
-                .as_deref(),
+            store.reviewed_commit("s", 0, "/w").unwrap().as_deref(),
             Some("aaa")
-        );
-        assert_eq!(
-            store.fired_commit_before("s", 1, "/w", "ccc").unwrap(),
-            None
         );
         // Going back to an earlier commit is a new firing of it.
         store.record_fired_commit("s", 0, "/w", "aaa", 40).unwrap();

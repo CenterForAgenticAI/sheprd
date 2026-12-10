@@ -8,7 +8,7 @@ use crate::{
 };
 use sheprd_automation::{
     CommitEvent, Schedule,
-    report::{InputKind, ItemRef, Reason, RunInput},
+    report::{CommitRange, InputKind, ItemRef, Reason, RunInput},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -40,21 +40,21 @@ impl Daemon<'_> {
         let mut open: HashMap<Option<PathBuf>, Vec<String>> = HashMap::new();
         let mut watched = HashSet::new();
         for trigger in &wanted {
-            let dirs = open.entry(trigger.repo.clone()).or_insert_with(|| {
-                match spaces::passes(&self.drive, trigger.repo.as_deref(), None) {
-                    Ok(found) => found
-                        .passes
-                        .into_iter()
-                        .map(|space| space.path)
-                        .filter(|path| !path.is_empty())
-                        .collect(),
-                    Err(error) => {
-                        self.log
-                            .warn(format!("on_commit: could not list the spaces: {error}"));
-                        Vec::new()
+            let dirs =
+                open.entry(trigger.repo.clone()).or_insert_with(|| {
+                    match spaces::open_spaces(&self.drive, trigger.repo.as_deref()) {
+                        Ok(found) => found
+                            .into_iter()
+                            .map(|space| space.path)
+                            .filter(|path| !path.is_empty())
+                            .collect(),
+                        Err(error) => {
+                            self.log
+                                .warn(format!("on_commit: could not list the spaces: {error}"));
+                            Vec::new()
+                        }
                     }
-                }
-            });
+                });
             let mut checkouts = HashSet::new();
             for dir in dirs.iter() {
                 let Some((checkout, sha)) = commits::tip(Path::new(dir), trigger.on) else {
@@ -83,7 +83,13 @@ impl Daemon<'_> {
                 if verdict != Verdict::Fire || self.live.contains_key(&trigger.path) {
                     continue;
                 }
-                let input = RunInput::new(
+                let since = self
+                    .store
+                    .reviewed_commit(&trigger.path, trigger.index, &checkout)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                let mut input = RunInput::new(
                     InputKind::Space,
                     vec![ItemRef::Space {
                         id: None,
@@ -91,6 +97,10 @@ impl Daemon<'_> {
                         name: None,
                     }],
                 );
+                input.commit = Some(Box::new(CommitRange {
+                    head: sha.clone(),
+                    since,
+                }));
                 self.start(
                     &trigger.path,
                     trigger.index,
