@@ -61,7 +61,7 @@ struct SessionChoicePicker: View {
                         if selected { Image(systemName: "checkmark").foregroundStyle(.tint).fontWeight(.semibold) }
                     }
                     .padding(.vertical, Tokens.Space.s)
-                    .frame(minHeight: Tokens.Size.tapTarget)
+                    .frame(minHeight: Tokens.Size.tapTargetIOS)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
