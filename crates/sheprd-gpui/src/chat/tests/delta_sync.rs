@@ -399,3 +399,164 @@ fn disk_cache_hydrates_remote_pane_and_applies_delta_snapshot_and_updates_cache(
             .is_some_and(|item| item.cursor == delta_cursor && item.transcript.entries.len() == 3)
     });
 }
+
+#[test]
+fn delta_snapshot_drops_saved_history_when_truncation_moves_past_last_entry() {
+    use crate::chat::session::HistoryState;
+
+    let mut session = Session::default();
+    session.begin();
+    session
+        .receive(ServerMessage::Welcome {
+            agent: "Claude".into(),
+            pane: Some("p1".into()),
+            version: VERSION,
+        })
+        .unwrap();
+
+    let epoch = Cursor::new_epoch().epoch;
+    let mut initial = Transcript::new("Claude");
+    initial.truncated = true;
+    initial.entries = vec![sample_entry(10, "ten"), sample_entry(11, "eleven")];
+    session
+        .receive(ServerMessage::Snapshot {
+            cursor: Cursor { epoch, seq: 20 },
+            transcript: Box::new(initial),
+        })
+        .unwrap();
+
+    // User pages back to load older entries 1 and 2.
+    let Some(ClientMessage::Command { id: load_id, .. }) = session.request_history(50) else {
+        panic!("expected history load command");
+    };
+    session
+        .receive(ServerMessage::History {
+            id: load_id,
+            entries: vec![sample_entry(1, "one"), sample_entry(2, "two")],
+            has_more: false,
+            trimmed: false,
+        })
+        .unwrap();
+    assert!(session.history_loaded());
+    assert_eq!(session.history_state(), HistoryState::Complete);
+    assert_eq!(
+        session
+            .transcript()
+            .entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>(),
+        vec![EntryId(1), EntryId(2), EntryId(10), EntryId(11)]
+    );
+
+    // Client disconnects long enough for entries 12 and 13 to be created and
+    // truncated before 14; live window no longer overlaps our last entry (11).
+    let mut next_meta = session.transcript().meta();
+    next_meta.truncated = true;
+    session
+        .receive(ServerMessage::DeltaSnapshot(Box::new(DeltaSnapshot {
+            cursor: Cursor { epoch, seq: 600 },
+            base_seq: 20,
+            truncated_before: Some(EntryId(14)),
+            entries: vec![sample_entry(14, "fourteen"), sample_entry(15, "fifteen")],
+            meta: next_meta,
+        })))
+        .unwrap();
+
+    // Saved prefix must be dropped (no hole between 11 and 14) and history
+    // paging reset so the user can page back into 13, 12, 11, ...
+    assert!(!session.history_loaded());
+    assert_eq!(session.history_state(), HistoryState::Available);
+    assert_eq!(
+        session
+            .transcript()
+            .entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>(),
+        vec![EntryId(14), EntryId(15)]
+    );
+    assert_eq!(session.keys().len(), 2);
+}
+
+#[test]
+fn delta_snapshot_preserves_saved_history_when_truncation_overlaps() {
+    use crate::chat::session::HistoryState;
+
+    let mut session = Session::default();
+    session.begin();
+    session
+        .receive(ServerMessage::Welcome {
+            agent: "Claude".into(),
+            pane: Some("p1".into()),
+            version: VERSION,
+        })
+        .unwrap();
+
+    let epoch = Cursor::new_epoch().epoch;
+    let mut initial = Transcript::new("Claude");
+    initial.truncated = true;
+    initial.entries = vec![
+        sample_entry(10, "ten"),
+        sample_entry(11, "eleven"),
+        sample_entry(12, "twelve"),
+    ];
+    session
+        .receive(ServerMessage::Snapshot {
+            cursor: Cursor { epoch, seq: 20 },
+            transcript: Box::new(initial),
+        })
+        .unwrap();
+
+    // Load older entries and also leave a second load in flight across reconnect.
+    let Some(ClientMessage::Command { id: load_id, .. }) = session.request_history(50) else {
+        panic!("expected history load command");
+    };
+    session
+        .receive(ServerMessage::History {
+            id: load_id,
+            entries: vec![sample_entry(1, "one"), sample_entry(2, "two")],
+            has_more: true,
+            trimmed: false,
+        })
+        .unwrap();
+    let Some(ClientMessage::Command { id: in_flight, .. }) = session.request_history(50) else {
+        panic!("expected second history load command");
+    };
+    assert_eq!(session.history_state(), HistoryState::Loading(in_flight));
+
+    // Truncation boundary (12) still overlaps our newest saved entry (12), so
+    // no entries between 12 and 13 could have been dropped.
+    let mut next_meta = session.transcript().meta();
+    next_meta.truncated = true;
+    session
+        .receive(ServerMessage::DeltaSnapshot(Box::new(DeltaSnapshot {
+            cursor: Cursor { epoch, seq: 600 },
+            base_seq: 20,
+            truncated_before: Some(EntryId(12)),
+            entries: vec![sample_entry(13, "thirteen"), sample_entry(14, "fourteen")],
+            meta: next_meta,
+        })))
+        .unwrap();
+
+    assert!(session.history_loaded());
+    // In-flight load from the dropped connection resets to Available.
+    assert_eq!(session.history_state(), HistoryState::Available);
+    assert_eq!(
+        session
+            .transcript()
+            .entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>(),
+        vec![
+            EntryId(1),
+            EntryId(2),
+            EntryId(10),
+            EntryId(11),
+            EntryId(12),
+            EntryId(13),
+            EntryId(14),
+        ]
+    );
+}
