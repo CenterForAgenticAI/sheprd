@@ -278,7 +278,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ),
     (
         "space",
-        "Create a space on your last- or most-used backend, or manage closed spaces",
+        "Create a space on your last- or most-used backend, list or close other spaces, or manage closed ones",
     ),
     (
         "progress",

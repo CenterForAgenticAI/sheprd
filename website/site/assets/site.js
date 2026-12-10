@@ -34,6 +34,47 @@ document.addEventListener("DOMContentLoaded", function () {
   var guess = /Windows/.test(ua) ? "t-win" : /Linux|X11/.test(ua) && !/Android/.test(ua) ? "t-linux" : /iPhone|iPad|Android/.test(ua) ? "t-phone" : null;
   if (guess) selects[selects.length - 1](document.getElementById(guess), false);
 
+  // Opens a linked screenshot large in this page. Without this script, or with
+  // a modifier key, the link opens the image itself.
+  document.querySelectorAll("a.zoom").forEach(function (link) {
+    if (!window.HTMLDialogElement) return;
+    link.addEventListener("click", function (e) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      var small = link.querySelector("img");
+      var box = document.createElement("dialog");
+      box.className = "lightbox";
+      box.setAttribute("aria-label", "Screenshot, enlarged");
+      var img = document.createElement("img");
+      img.alt = small.alt;
+      img.width = small.getAttribute("width");
+      img.height = small.getAttribute("height");
+      img.style.setProperty("--ratio", small.getAttribute("width") / small.getAttribute("height"));
+      // The small image is loaded already: it shows until the large one is in.
+      img.src = small.currentSrc || small.src;
+      var large = new Image();
+      large.onload = function () { img.src = large.src; };
+      large.src = link.href;
+      var close = document.createElement("button");
+      close.type = "button";
+      close.setAttribute("aria-label", "Close");
+      close.textContent = "\u00d7";
+      box.appendChild(img);
+      box.appendChild(close);
+      box.addEventListener("click", function () { box.close(); });
+      box.addEventListener("close", function () {
+        document.documentElement.style.overflow = "";
+        box.remove();
+        link.focus({ preventScroll: true });
+      });
+      document.body.appendChild(box);
+      document.documentElement.style.overflow = "hidden";
+      box.showModal();
+      // Where it is wider than the screen, start on the chat, not the sidebar.
+      box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2;
+    });
+  });
+
   // Copy buttons on the install commands.
   var status = document.getElementById("copy-status");
   document.querySelectorAll(".get-panel pre").forEach(function (pre) {

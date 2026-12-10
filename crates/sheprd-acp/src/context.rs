@@ -11,7 +11,7 @@
 //! what the person asked.
 //!
 //! With the memory guide it also says that the pull requests the agent
-//! works on show in the chat's rail, and how to list one it changed
+//! works on or reads show in the chat's rail, and how to list one it changed
 //! without `gh`, when the chat listens for the `sheprd` command to reach it.
 //!
 //! With the first prompt, and again when it changes, it tells the agent
@@ -104,8 +104,8 @@ pub(crate) fn memory_guide(sheprd: &Path) -> String {
 pub(crate) fn pull_requests_guide(sheprd: &Path) -> String {
     format!(
         "Pull requests you create, push to, comment on, review, merge, or close show in \
-         this chat's side rail. `gh pr` commands are picked up on their own; for one you \
-         changed another way, run `{} chat pr add URL`.\n",
+         this chat's side rail, and so do those you only read. `gh pr` commands are picked \
+         up on their own; for one you changed another way, run `{} chat pr add URL`.\n",
         quoted(sheprd)
     )
 }

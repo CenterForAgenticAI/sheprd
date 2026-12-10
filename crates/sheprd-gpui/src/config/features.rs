@@ -138,6 +138,8 @@ features! {
         "features-moonframe-tools-description";
     moonframe_window: MoonframeWindow = false, "features-moonframe-window",
         "features-moonframe-window-description";
+    onboarding_tour: OnboardingTour = false, "features-onboarding-tour",
+        "features-onboarding-tour-description";
     qa_menu: QaMenu = false, "features-qa-menu",
         "features-qa-menu-description";
     // Review services (Greptile, a self-hosted reviewer, or any compatible

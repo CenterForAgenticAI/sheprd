@@ -69,5 +69,7 @@ class AgentActivitySheetTests {
             "Owner/Repo · created, marked ready",
             pull(ChatPullRequest.Action.CREATED, ChatPullRequest.Action.READY).caption(),
         )
+        assertEquals("Owner/Repo · viewed", pull(ChatPullRequest.Action.VIEWED).caption())
+        assertEquals("Owner/Repo · merged", pull(ChatPullRequest.Action.VIEWED, ChatPullRequest.Action.MERGED).caption())
     }
 }
