@@ -49,23 +49,26 @@ import org.sheprd.model.UsageCombine
 import org.sheprd.model.UsageMetric
 import org.sheprd.model.UsageRange
 import org.sheprd.model.UsageSummary
+import org.sheprd.model.YouRange
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
 
-/** The Usage page's three views; Limits hosts the plan limits page. */
+/** The Usage page's views; Limits hosts the plan limits page and You your own habits. */
 enum class UsageView(val label: String, val metric: UsageMetric?) {
     COST("Cost", UsageMetric.COST),
     TOKENS("Tokens", UsageMetric.TOKENS),
     LIMITS("Limits", null),
+    YOU("You", null),
 }
 
-/** Cost and token activity per computer or across all of them, with plan limits as the third view. */
+/** Cost and token activity per computer or across all of them, plan limits, and your own prompting habits. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UsagePage(fleet: FleetController) {
     val state by fleet.state.collectAsState()
     var view by rememberSaveable { mutableStateOf(UsageView.COST) }
     var range by rememberSaveable { mutableStateOf(UsageRange.DEFAULT) }
+    var youRange by rememberSaveable { mutableStateOf(YouRange.DEFAULT) }
 
     Column(Modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -82,25 +85,40 @@ fun UsagePage(fleet: FleetController) {
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            UsageRange.entries.forEach { option ->
-                FilterChip(
-                    selected = range == option,
-                    onClick = { range = option },
-                    enabled = view != UsageView.LIMITS,
-                    label = { Text(option.label) },
-                )
+            if (view == UsageView.YOU) {
+                YouRange.entries.forEach { option ->
+                    FilterChip(
+                        selected = youRange == option,
+                        onClick = { youRange = option },
+                        label = { Text(option.label) },
+                    )
+                }
+            } else {
+                UsageRange.entries.forEach { option ->
+                    FilterChip(
+                        selected = range == option,
+                        onClick = { range = option },
+                        enabled = view != UsageView.LIMITS,
+                        label = { Text(option.label) },
+                    )
+                }
             }
         }
         val metric = view.metric
         Box(Modifier.weight(1f)) {
-            if (metric == null) {
-                LimitsView(fleet)
-            } else if (state.machines.isEmpty()) {
-                Column(Modifier.padding(16.dp)) {
-                    NoticeCard("Pair a computer to see its token usage and estimated cost.")
+            when {
+                view == UsageView.LIMITS -> LimitsView(fleet)
+                state.machines.isEmpty() -> Column(Modifier.padding(16.dp)) {
+                    NoticeCard(
+                        if (view == UsageView.YOU) {
+                            "Pair a computer to see how you work with your agents."
+                        } else {
+                            "Pair a computer to see its token usage and estimated cost."
+                        },
+                    )
                 }
-            } else {
-                UsageActivityContent(fleet = fleet, metric = metric, range = range)
+                view == UsageView.YOU || metric == null -> UsageYouContent(fleet = fleet, range = youRange)
+                else -> UsageActivityContent(fleet = fleet, metric = metric, range = range)
             }
         }
     }
@@ -365,7 +383,7 @@ private fun LazyListScope.activityItems(
 
 /** The computer picker, with all of them as a choice, and the fleet machine filter. */
 @Composable
-private fun UsagePickers(
+internal fun UsagePickers(
     computers: List<Triple<String, String, Boolean>>,
     /** The picked computer, null for all of them. */
     device: String?,
@@ -373,13 +391,15 @@ private fun UsagePickers(
     machines: List<Pair<String, String>>,
     host: String?,
     onHost: (String?) -> Unit,
+    /** Whether "All computers" is a choice; You reads one computer's history. */
+    offersAll: Boolean = true,
 ) {
     if (computers.size <= 1 && machines.size <= 1 && host == null) return
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (computers.size > 1) {
             PickerChip(
                 label = if (device == null) "All computers" else computers.firstOrNull { it.first == device }?.second ?: "Computer",
-                options = listOf(Triple(null, "All computers", true)) +
+                options = (if (offersAll) listOf(Triple(null, "All computers", true)) else emptyList()) +
                     computers.map { (id, name, online) -> Triple(id, if (online) name else "$name (offline)", online) },
                 onPick = onDevice,
             )

@@ -4,6 +4,7 @@ usage-section-cost = 비용
 usage-section-tokens = 토큰
 usage-section-limits = 한도
 usage-section-machines = 기기
+usage-section-you = 나
 usage-refresh = 새로 고침
 usage-updating = 업데이트하는 중…
 usage-off = 요금제 사용량이 꺼져 있습니다. 에이전트의 한도를 읽으려면 설정에서 사용량을 켜세요.
