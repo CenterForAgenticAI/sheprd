@@ -14,7 +14,9 @@ use crate::{
 };
 use sheprd_chat_protocol::{
     Author, EDIT_OMITTED, EntryId, EntryKind, MAX_QUESTION_ANSWERS, MAX_QUESTION_TEXT,
-    QuestionAnswer, Tool, ToolContent, ToolKind, ToolStatus, Transcript, next_step::next_line,
+    QuestionAnswer, Tool, ToolContent, ToolKind, ToolStatus, Transcript,
+    directive::{self, Directive},
+    next_step::next_line,
 };
 use std::{
     borrow::Cow,
@@ -715,62 +717,53 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
             if next_line(line).is_some() {
                 continue;
             }
-            // Only the first pane effect plays; later ones are dropped too.
-            if let Some(effect) = super::effects::screen_line(line) {
-                screen = screen.or(Some(effect));
-                continue;
-            }
-            if let Some(cue) = crate::agent_interactions::parse::cue_line(line) {
-                flush(&mut markdown, &mut parts, visuals);
-                parts.push(Part::Cue(cue));
-                continue;
-            }
-            if let Some((directive, title)) = crate::agent_interactions::parse::opening(line) {
-                flush(&mut markdown, &mut parts, visuals);
-                let mut inner = String::new();
-                let mut code: Option<Fence<'_>> = None;
-                for line in lines.by_ref() {
-                    match &code {
-                        Some(fence) if fence.closes(line) => code = None,
-                        Some(_) => {}
-                        None if super::effects::bubble_closing(line) => break,
-                        None if next_line(line).is_some() => continue,
-                        None => code = Fence::open(line),
+            match directive::line(line) {
+                // Only the first pane effect plays; later ones are dropped too.
+                Some(Directive::Screen(effect)) => {
+                    screen = screen.or(Some(effect));
+                    continue;
+                }
+                Some(Directive::Cue(name)) => {
+                    if let Some(cue) =
+                        sheprd_control_protocol::protocol::modal::CueKind::parse(name)
+                    {
+                        flush(&mut markdown, &mut parts, visuals);
+                        parts.push(Part::Cue(cue));
+                        continue;
                     }
-                    inner.push_str(line);
                 }
-                let parsed =
-                    crate::agent_interactions::parse::parse_block(directive, &title, &inner);
-                parts.push(Part::Interaction(Rc::new(parsed)));
-                continue;
-            }
-            if let Some(effect) = super::effects::bubble_opening(line)
-                && bubbles < BUBBLES
-            {
-                flush(&mut markdown, &mut parts, visuals);
-                bubbles += 1;
-                // A bubble still streaming reaches the end of the message;
-                // a `:::` inside a code fence is the code's, not its end.
-                let mut inner = String::new();
-                let mut code: Option<Fence<'_>> = None;
-                for line in lines.by_ref() {
-                    match &code {
-                        Some(fence) if fence.closes(line) => code = None,
-                        Some(_) => {}
-                        None if super::effects::bubble_closing(line) => break,
-                        None if next_line(line).is_some() => continue,
-                        None => code = Fence::open(line),
+                Some(Directive::Interaction { kind, title }) => {
+                    flush(&mut markdown, &mut parts, visuals);
+                    let mut inner = String::new();
+                    let mut code: Option<Fence<'_>> = None;
+                    for line in lines.by_ref() {
+                        match &code {
+                            Some(fence) if fence.closes(line) => code = None,
+                            Some(_) => {}
+                            None if directive::closes(line) => break,
+                            None if next_line(line).is_some() => continue,
+                            None => code = Fence::open(line),
+                        }
+                        inner.push_str(line);
                     }
-                    inner.push_str(line);
+                    let parsed = crate::agent_interactions::parse::parse_block(kind, title, &inner);
+                    parts.push(Part::Interaction(Rc::new(parsed)));
+                    continue;
                 }
-                if !inner.trim().is_empty() {
-                    parts.push(match prose(&inner, visuals) {
-                        Part::Rich(blocks) => Part::Bubble(effect, blocks),
-                        // Too large to be rich: shown, but without its effect.
-                        text => text,
-                    });
+                Some(Directive::Bubble(opening)) if bubbles < directive::MAX_BUBBLES => {
+                    flush(&mut markdown, &mut parts, visuals);
+                    bubbles += 1;
+                    let inner = super::effects::bubble_text(opening, &mut lines);
+                    if !inner.trim().is_empty() {
+                        parts.push(match prose(&inner, visuals) {
+                            Part::Rich(blocks) => Part::Bubble(opening.effect, blocks),
+                            // Too large to be rich: shown, but without its effect.
+                            text => text,
+                        });
+                    }
+                    continue;
                 }
-                continue;
+                _ => {}
             }
         }
         if let Some(part) = picture::parse(line) {
@@ -886,9 +879,6 @@ enum Embed {
     Widget,
     Luau,
 }
-
-/// Bubble effects per message; later openings stay text.
-const BUBBLES: usize = 8;
 
 /// Cards and Luau components per message; excess ones remain readable
 /// source.

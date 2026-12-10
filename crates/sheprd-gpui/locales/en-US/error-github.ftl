@@ -62,6 +62,9 @@ error-github-accounts-too-many = [github] accounts may list at most { $limit } a
 
 ## The GitHub CLI (gh). `gh auth login` and `gh auth status` are commands.
 
+error-github-cli-host-keychain = GitHub CLI on this device keeps its token in the macOS keychain, which SSH sessions cannot read. Sign in here instead, or run `gh auth login --insecure-storage` there.
+error-github-cli-host-missing = GitHub CLI (gh) was not found on this device. Install it there and run `gh auth login`, or sign in here.
+error-github-cli-host-timeout = This device's GitHub CLI did not answer within 20 seconds. Check that the device is reachable and `gh auth status` there, then try again.
 error-github-cli-missing = GitHub CLI (gh) was not found. Install it and run `gh auth login`, or sign in here.
 error-github-cli-process = Could not run the GitHub CLI (gh).
 error-github-cli-rejected = GitHub rejected the GitHub CLI's token. Run `gh auth login` to renew it, then try again.

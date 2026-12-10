@@ -4,6 +4,7 @@ import fnmatch
 import itertools
 from pathlib import Path
 import re
+import tomllib
 import unittest
 
 import test_ci_policy as policy
@@ -80,3 +81,42 @@ class NixWorkflowTests(unittest.TestCase):
         for path in embedded:
             with self.subTest(path=path):
                 self.assertIn(f"./{path}", flake)
+
+    def test_flake_output_hashes_match_cargo_lock_git_dependencies(self):
+        lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
+        git_packages = {}
+        for package in lock["package"]:
+            source = package.get("source", "")
+            if source.startswith("git+"):
+                git_packages[f"{package['name']}-{package['version']}"] = source
+        self.assertTrue(git_packages)
+        moonframe = next(
+            package for package in lock["package"] if package["name"] == "moonframe"
+        )
+        flake = (ROOT / "flake.nix").read_text()
+        hash_rev = re.search(r'moonframeHashRev\s*=\s*"([0-9a-f]{40})";', flake)
+        self.assertIsNotNone(hash_rev, "flake.nix must record moonframeHashRev for moonframeHash")
+        self.assertEqual(
+            hash_rev[1],
+            moonframe["source"].rsplit("#", 1)[1],
+            "flake.nix moonframeHash/moonframeHashRev is out of date with Cargo.lock",
+        )
+        raw_keys = re.findall(r'outputHashes\."([^"]+)"\s*=', flake)
+        self.assertTrue(raw_keys)
+        resolved = [
+            key.replace("${moonframePackage.version}", moonframe["version"])
+            for key in raw_keys
+        ]
+        for key in resolved:
+            self.assertIn(
+                key,
+                git_packages,
+                f"flake.nix outputHashes entry {key!r} has no matching git dependency in Cargo.lock",
+            )
+        covered_revs = {git_packages[key].rsplit("#", 1)[1] for key in resolved}
+        required_revs = {source.rsplit("#", 1)[1] for source in git_packages.values()}
+        self.assertEqual(
+            covered_revs,
+            required_revs,
+            "flake.nix outputHashes must cover every distinct git revision in Cargo.lock",
+        )

@@ -47,6 +47,7 @@ mod space_create;
 mod tab_finished;
 mod ui_agent_group;
 mod ui_panel;
+mod ui_tour;
 mod ui_traces;
 mod usage_pick;
 mod worktrees;

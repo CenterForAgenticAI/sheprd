@@ -305,10 +305,8 @@ struct IssueWorktreeForm: View {
         opens = .chat
         problem = nil
         do {
-            let loaded = try await model.fleet.call(device) { client, token in try await client.newOptions(bearer: token) }
-            let sources = try await model.fleet.call(device) { client, token in
-                try await client.newSources(cwd: checkout.cwd, bearer: token)
-            }
+            let loaded = try await model.fleet.newOptions(device)
+            let sources = try await model.fleet.newSources(device, cwd: checkout.cwd)
             guard !Task.isCancelled else { return }
             options = loaded
             agent = loaded.agent(preferring: [agent, model.recentAgent, "claude"])?.id ?? ""

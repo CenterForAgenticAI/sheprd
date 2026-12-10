@@ -190,3 +190,27 @@ fn chats_with_another_primary_pull_request_do_not_share_insights() {
     assert!(store.get(&second).is_none());
     assert_eq!(second.repository(), "acme/app");
 }
+
+#[test]
+fn missing_scope_asks_for_a_new_sign_in_until_one_works() {
+    let mut store = GreptileStore::default();
+    let key = InsightsKey {
+        pulls: vec![("acme/app".into(), 17)],
+    };
+    let refused = || Err(sheprd_greptile::Error::InsufficientScope);
+    let revision = store.revision();
+    assert!(store.finish_fetch(store.generation, key.clone(), refused()));
+    assert!(store.needs_sign_in());
+    // The Luau rail redraws only on a new revision.
+    assert!(store.revision() > revision);
+    assert!(!store.needs_fetch(&key, Instant::now()));
+    // Refused again, nothing on screen changes.
+    assert!(!store.finish_fetch(store.generation, key.clone(), refused()));
+
+    // Signing in again clears it, and so does a read that works.
+    store.invalidate();
+    assert!(!store.needs_sign_in());
+    assert!(store.finish_fetch(store.generation, key.clone(), refused()));
+    assert!(store.finish_fetch(store.generation, key, Ok(ChatInsights::default())));
+    assert!(!store.needs_sign_in());
+}

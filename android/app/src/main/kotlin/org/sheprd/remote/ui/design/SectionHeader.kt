@@ -61,7 +61,7 @@ fun SectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .sizeIn(minHeight = Tokens.Size.tapTarget)
+            .sizeIn(minHeight = Tokens.Size.tapTargetAndroid)
             .then(tap)
             .padding(horizontal = Tokens.Space.xs),
         verticalAlignment = Alignment.CenterVertically,

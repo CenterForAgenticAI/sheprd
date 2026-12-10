@@ -19,6 +19,10 @@ pub enum Error {
     Credentials(#[from] sheprd_credentials::Error),
     #[error("Greptile denied access to this resource")]
     Forbidden,
+    #[error(
+        "the Greptile sign-in lacks a needed permission; sign in again in Settings > Providers"
+    )]
+    InsufficientScope,
     #[error("invalid Greptile API URL")]
     InvalidApiUrl,
     #[error("invalid Greptile API key or credential record")]

@@ -23,6 +23,8 @@ use std::{
 #[cfg(unix)]
 mod store;
 
+mod scope;
+
 #[test]
 fn api_url_validation_allows_https_and_loopback_only() {
     assert_eq!(

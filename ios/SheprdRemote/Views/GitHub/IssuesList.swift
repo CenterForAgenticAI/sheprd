@@ -8,6 +8,7 @@ import SwiftUI
 struct IssuesList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.stackPush) private var stackPush
     var section: Binding<GitHubTabSection>?
     @State private var opened: WorkspaceKey?
     @State private var openedIssue: IssueRoute?
@@ -24,7 +25,10 @@ struct IssuesList: View {
             config: .init(query: query, sort: sort, filter: filter),
             actions: IssuesTableController.Actions(
                 openIssue: { openedIssue = $0 },
-                openWorkspace: { opened = $0 },
+                // On the path, so the tabs it opens stack above it.
+                openWorkspace: { key in
+                    if let stackPush { stackPush.push(.workspace(key)) } else { opened = key }
+                },
                 createWorktree: { creatingWorktreeFor = $0 },
                 openURL: { openURL($0) },
                 refresh: {
@@ -85,7 +89,7 @@ struct IssuesList: View {
             }
         }
         #endif
-        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
         .sheet(item: $creatingWorktreeFor) { issue in
             IssueWorktreeSheet(
                 worktrees: IssueWorktrees(issue),
