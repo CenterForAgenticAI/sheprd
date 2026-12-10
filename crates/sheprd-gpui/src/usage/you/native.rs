@@ -102,6 +102,7 @@ fn summary() -> Summary {
         range: Range::Year,
         since: query.since,
         until: query.until,
+        offset: query.offset,
         history_since: days.iter().find(|day| day.prompts > 0).map(|day| day.at),
         totals,
         previous,
