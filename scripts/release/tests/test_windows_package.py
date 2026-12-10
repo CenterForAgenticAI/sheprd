@@ -145,7 +145,7 @@ class InstallerTests(unittest.TestCase):
 
         self.assertIn('#define Core "herdr-core.exe"\n', script)
         self.assertIn("\nCloseApplicationsFilterExcludes={#Core}\n", script)
-        core = re.search(r'^Source: "\{#SourceDir\}\\\{#Core\}";.*$', script, re.MULTILINE).group(0)
+        core = re.search(r'^Source: "\{#SourceDir\}\\herdr-core\.exe";.*$', script, re.MULTILINE).group(0)
         # restartreplace has no effect in a per-user install.
         self.assertNotIn("restartreplace", core)
         self.assertIn('Type: files; Name: "{app}\\herdr-core-*.old"', script)

@@ -130,7 +130,7 @@ Source: "{#SourceDir}\herdr-automate.exe"; DestDir: "{app}"; Flags: ignoreversio
 Source: "{#SourceDir}\herdr-nearby.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; herdr-core keeps running Herdr 2 terminals after the app closes, and Setup
 ; never stops it: a running one is moved aside first (MoveCoreAside).
-Source: "{#SourceDir}\{#Core}"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete
+Source: "{#SourceDir}\herdr-core.exe"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete
 Source: "{#SourceDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 ; Uninstall removes only directories Setup created. Over an install.ps1 copy
