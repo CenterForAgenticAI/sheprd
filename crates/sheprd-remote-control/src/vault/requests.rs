@@ -124,6 +124,14 @@ pub(super) enum Standing {
     Open,
 }
 
+impl Standing {
+    /// For a chat not known to be caught up: one that seems to wait may
+    /// have its receipt already.
+    pub(super) fn unless_open(self) -> Self {
+        if self == Self::Open { Self::Away } else { self }
+    }
+}
+
 /// How request `request` of the chat in `pane` stands.
 pub(super) fn standing(state: &State, pane: &str, request: &str) -> Standing {
     let layout = state.hub.layout();

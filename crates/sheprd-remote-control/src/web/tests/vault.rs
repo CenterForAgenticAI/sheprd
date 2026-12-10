@@ -29,11 +29,11 @@ struct Computer {
 
 impl Computer {
     async fn asking(asks: &[(&str, &str)]) -> Self {
-        Self::dropping(asks, 0).await
+        Self::losing(asks, Loses::Nothing).await
     }
 
-    /// Whose chat drops its connection at each of the first `drops` prompts.
-    async fn dropping(asks: &[(&str, &str)], drops: usize) -> Self {
+    /// Whose chat loses its connection as `loses` says.
+    async fn losing(asks: &[(&str, &str)], loses: Loses) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("app")).unwrap();
         let endpoint = EndpointId::random();
@@ -44,7 +44,7 @@ impl Computer {
             .map(|(key, dest)| format!(":::secret\nkey: {key}\ndest: {dest}\nRun the tests\n:::\n"))
             .collect();
         let (sent, prompts) = mpsc::channel();
-        serve(listener, text, sent, drops);
+        serve(listener, text, sent, loses);
         let layout = Layout {
             connected: true,
             boot: "b".into(),
@@ -148,9 +148,18 @@ impl Computer {
     }
 }
 
+/// When a chat's connection drops.
+enum Loses {
+    Nothing,
+    /// At each of the first so many prompts, which it never takes.
+    Prompts(usize),
+    /// Once, after taking a prompt but before saying so. Back again, it is
+    /// slow to send what was missed.
+    Answer,
+}
+
 /// A chat program whose agent said `text`, reporting each prompt it takes.
-/// It drops the connection at each of the first `drops` prompts instead.
-fn serve(listener: UnixListener, text: String, prompts: mpsc::Sender<String>, mut drops: usize) {
+fn serve(listener: UnixListener, text: String, prompts: mpsc::Sender<String>, mut loses: Loses) {
     std::thread::spawn(move || {
         let mut transcript = Transcript::new("Claude");
         transcript.entries = vec![Entry {
@@ -158,6 +167,7 @@ fn serve(listener: UnixListener, text: String, prompts: mpsc::Sender<String>, mu
             kind: EntryKind::Agent { text },
         }];
         let epoch = uuid::Uuid::new_v4();
+        let mut slow = false;
         while let Ok((stream, _)) = listener.accept() {
             let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
             let mut writer = stream;
@@ -174,15 +184,32 @@ fn serve(listener: UnixListener, text: String, prompts: mpsc::Sender<String>, mu
                 },
             ] {
                 write_frame(&mut writer, &message).unwrap();
+                if slow {
+                    std::thread::sleep(Duration::from_millis(300));
+                }
             }
             while let Ok(Some(message)) = read_frame::<_, ClientMessage>(&mut reader) {
                 if let ClientMessage::Command { command, id } = message {
                     if let Command::Prompt { text, .. } = command {
-                        if drops > 0 {
-                            drops -= 1;
+                        if let Loses::Prompts(left @ 1..) = &mut loses {
+                            *left -= 1;
                             break;
                         }
+                        transcript.entries.push(Entry {
+                            id: EntryId(2),
+                            kind: EntryKind::User {
+                                guest: None,
+                                text: text.clone(),
+                                files: 0,
+                                note: None,
+                            },
+                        });
                         let _ = prompts.send(text);
+                        if matches!(loses, Loses::Answer) {
+                            loses = Loses::Nothing;
+                            slow = true;
+                            break;
+                        }
                     }
                     let _ = write_frame(&mut writer, &ServerMessage::Ack { id, rejected: None });
                 }
@@ -376,7 +403,7 @@ async fn an_older_key_taken_back_leaves_a_newer_one_in_the_same_file() {
 
 #[tokio::test]
 async fn a_receipt_lost_with_the_connection_is_sent_again() {
-    let computer = Computer::dropping(&[("API_KEY", "file:key")], 2).await;
+    let computer = Computer::losing(&[("API_KEY", "file:key")], Loses::Prompts(2)).await;
     let request = computer.requests().await.remove(0);
     let receipt = computer.deliver(&request, |_| {}).await;
     assert_eq!(receipt["status"], "written");
@@ -387,6 +414,23 @@ async fn a_receipt_lost_with_the_connection_is_sent_again() {
             told,
             prompts.recv_timeout(Duration::from_millis(200)).is_ok(),
         )
+    })
+    .await
+    .unwrap();
+    assert_eq!(told, receipt["summary"]);
+    assert!(!more, "the receipt came twice");
+}
+
+#[tokio::test]
+async fn a_receipt_taken_just_before_the_connection_drops_is_not_repeated() {
+    let computer = Computer::losing(&[("API_KEY", "file:key")], Loses::Answer).await;
+    let request = computer.requests().await.remove(0);
+    let receipt = computer.deliver(&request, |_| {}).await;
+    let prompts = computer.prompts;
+    // Long enough to reconnect, catch up, and wrongly send it again.
+    let (told, more) = tokio::task::spawn_blocking(move || {
+        let told = prompts.recv_timeout(Duration::from_secs(30)).unwrap();
+        (told, prompts.recv_timeout(Duration::from_secs(3)).is_ok())
     })
     .await
     .unwrap();

@@ -5,7 +5,7 @@
 
 use super::requests::{Standing, standing};
 use crate::{hub::Event, web::Shared};
-use sheprd_chat_protocol::{Command, Origin};
+use sheprd_chat_protocol::{Command, CommandId, Origin};
 use std::time::Duration;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
@@ -26,8 +26,14 @@ pub(crate) async fn tell(state: Shared, origin: Origin, note: Note) {
     // From before the first try, so no reconnection goes unseen.
     let mut events = state.hub.subscribe_all();
     loop {
-        match standing(&state, &note.pane, &note.request) {
-            // A try that failed may have arrived all the same.
+        // A try that failed may have arrived all the same, which the
+        // transcript shows only once the chat's missed changes are in.
+        let standing = if caught_up(&state, &note.pane).await {
+            standing(&state, &note.pane, &note.request)
+        } else {
+            standing(&state, &note.pane, &note.request).unless_open()
+        };
+        match standing {
             Standing::Answered | Standing::Gone => return,
             Standing::Away => {}
             Standing::Open => {
@@ -49,6 +55,17 @@ pub(crate) async fn tell(state: Shared, origin: Origin, note: Note) {
         }
         let _ = tokio::time::timeout(RETRY, reconnected(&mut events, &note.pane)).await;
     }
+}
+
+/// Whether everything the chat in `pane` did before now is in its
+/// transcript here. A chat answers on the connection its changes come on,
+/// in order, so once it answers a command they have all arrived; the command
+/// withdraws a prompt that never was, which changes nothing.
+async fn caught_up(state: &Shared, pane: &str) -> bool {
+    let nothing = Command::Unqueue {
+        id: CommandId::random(),
+    };
+    state.hub.command(pane, nothing).await.is_ok()
 }
 
 /// Waits until `pane`'s chat connects or drops, or may have.
