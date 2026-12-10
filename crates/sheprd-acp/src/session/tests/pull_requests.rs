@@ -247,3 +247,173 @@ fn clipping_an_old_push_lists_no_pull_request_again() {
     listed.extend(pull_request_changes(&receiver));
     assert!(listed.is_empty(), "{listed:?}");
 }
+
+/// A chat in a checkout whose `origin` is github.com/o/r.
+fn in_checkout() -> (tempfile::TempDir, Harness) {
+    let dir = tempfile::tempdir().unwrap();
+    checkout(dir.path(), "o/r");
+    let mut harness = harness_with(Config {
+        cwd: dir.path().to_owned(),
+        ..config()
+    });
+    harness.session.start();
+    let initialize = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(
+        initialize,
+        json!({"protocolVersion": 1, "agentCapabilities": {}}),
+    );
+    let new = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.respond(new, json!({"sessionId": "s1"}));
+    (dir, harness)
+}
+
+fn checkout(dir: &std::path::Path, repo: &str) {
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(
+        dir.join(".git/config"),
+        format!("[remote \"origin\"]\n\turl = git@github.com:{repo}.git\n"),
+    )
+    .unwrap();
+}
+
+fn ran(harness: &mut Harness, call: &str, input: Value, output: &str) {
+    harness.update(json!({
+        "sessionUpdate": "tool_call", "toolCallId": call, "title": "bash", "kind": "execute",
+        "rawInput": input, "status": "completed",
+        "content": [{"type": "content", "content": {"type": "text", "text": output}}],
+    }));
+}
+
+fn viewed(harness: &Harness) -> Vec<(String, u64)> {
+    harness
+        .transcript()
+        .pull_requests
+        .iter()
+        .filter(|pull| pull.only_viewed())
+        .map(|pull| (pull.repo.clone(), pull.number))
+        .collect()
+}
+
+#[test]
+fn a_bare_number_read_in_a_checkout_lists_its_pull_request_once() {
+    let (_dir, mut harness) = in_checkout();
+    let receiver = harness.subscribe(1, false, None);
+    drain(&receiver);
+    let command = "gh pr diff 2882 --name-only; gh pr diff 2882 | wc -l";
+    for call in 0..10 {
+        ran(
+            &mut harness,
+            &format!("call-{call}"),
+            json!({"command": command}),
+            "src/lib.rs\n12",
+        );
+    }
+    let changes = pull_request_changes(&receiver);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].url, "https://github.com/o/r/pull/2882");
+    assert_eq!(changes[0].actions, [PullRequestAction::Viewed]);
+    assert_eq!(harness.transcript().pull_requests, changes);
+}
+
+#[test]
+fn a_calls_own_folder_says_whose_number_it_is() {
+    let (dir, mut harness) = in_checkout();
+    let other = tempfile::tempdir().unwrap();
+    checkout(other.path(), "x/y");
+    checkout(&dir.path().join("nested"), "n/n");
+    let run = "gh pr diff 5";
+    ran(
+        &mut harness,
+        "absolute",
+        json!({"command": run, "workdir": other.path()}),
+        "",
+    );
+    ran(
+        &mut harness,
+        "relative",
+        json!({"command": run, "workdir": "nested"}),
+        "",
+    );
+    ran(
+        &mut harness,
+        "cd",
+        json!({"command": "cd nested && gh pr diff 6"}),
+        "",
+    );
+    assert_eq!(
+        viewed(&harness),
+        [
+            ("x/y".to_owned(), 5),
+            ("n/n".to_owned(), 5),
+            ("n/n".to_owned(), 6)
+        ]
+    );
+}
+
+#[test]
+fn a_read_adds_nothing_to_a_pull_request_already_listed() {
+    let (_dir, mut harness) = in_checkout();
+    push_call(&mut harness, "push");
+    harness.command(
+        0,
+        Command::AddPullRequest {
+            url: "https://github.com/o/r/pull/8".to_owned(),
+        },
+    );
+    let before = harness.transcript().pull_requests.clone();
+    let receiver = harness.subscribe(1, false, None);
+    drain(&receiver);
+    prompt(&mut harness, 1, "look again");
+    ran(
+        &mut harness,
+        "read",
+        json!({"command": "gh pr view 7; gh pr checks 8"}),
+        "",
+    );
+    assert_eq!(pull_request_changes(&receiver), []);
+    assert_eq!(harness.transcript().pull_requests, before);
+}
+
+#[test]
+fn a_pull_request_read_first_still_takes_what_is_done_to_it() {
+    let (_dir, mut harness) = in_checkout();
+    ran(
+        &mut harness,
+        "read",
+        json!({"command": "gh pr view 7; gh pr view 8"}),
+        "",
+    );
+    assert_eq!(viewed(&harness).len(), 2);
+    merge_call(&mut harness, "tool_call", "completed");
+    // Changed another way, as the agent says.
+    harness.command(
+        0,
+        Command::AddPullRequest {
+            url: "https://github.com/o/r/pull/8".to_owned(),
+        },
+    );
+    assert_eq!(viewed(&harness), []);
+    assert_eq!(
+        harness.transcript().pull_requests[0].actions,
+        [PullRequestAction::Viewed, PullRequestAction::Merged]
+    );
+}
+
+#[test]
+fn reads_leave_room_for_pull_requests_worked_on() {
+    let (_dir, mut harness) = in_checkout();
+    for number in 1..=MAX_PULL_REQUESTS {
+        ran(
+            &mut harness,
+            &format!("read-{number}"),
+            json!({"command": format!("gh pr view {}", number + 100)}),
+            "",
+        );
+    }
+    assert_eq!(
+        harness.transcript().pull_requests.len(),
+        MAX_PULL_REQUESTS / 2
+    );
+    push_call(&mut harness, "push");
+    assert_eq!(harness.transcript().pull_requests.last().unwrap().number, 7);
+}

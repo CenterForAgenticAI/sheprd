@@ -1,6 +1,6 @@
 import Foundation
 
-/// A pull request the agent worked on in this chat:
+/// A pull request the agent worked on or read in this chat:
 /// `sheprd_chat_protocol::PullRequest`, kept by GitHub repository and
 /// number.
 public struct ChatPullRequest: Codable, Hashable, Sendable, Identifiable {
@@ -22,6 +22,15 @@ public struct ChatPullRequest: Codable, Hashable, Sendable, Identifiable {
         self.number = number
         self.repo = repo
         url = "https://github.com/\(repo)/pull/\(number)"
+    }
+
+    /// The pull request a page on github.com shows; nil for any other address.
+    public init?(page: String) {
+        let parts = page.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 7, parts[0] == "https:", parts[1].isEmpty, parts[2] == "github.com",
+              !parts[3].isEmpty, !parts[4].isEmpty, parts[5] == "pull", let number = UInt64(parts[6]), number > 0
+        else { return nil }
+        self.init(repo: "\(parts[3])/\(parts[4])", number: number)
     }
 
     enum CodingKeys: String, CodingKey { case actions, number, repo, url }
@@ -58,6 +67,8 @@ public struct ChatPullRequest: Codable, Hashable, Sendable, Identifiable {
     /// Something the agent did to a pull request.
     public enum Action: String, Codable, Hashable, Sendable {
         case created, pushed, edited, commented, reviewed, ready, merged, closed, reopened
+        /// Only read, as `gh pr view` does.
+        case viewed
         /// An action from a newer program.
         case other
 
@@ -68,6 +79,28 @@ public struct ChatPullRequest: Codable, Hashable, Sendable, Identifiable {
 }
 
 extension Transcript {
+    /// The pull requests as the desktop rail lists them: the one of the
+    /// branch the chat's workspace has out, whose page is `page`, then every
+    /// other, newest first, which the chat only mentions.
+    public func pullRequests(ownPage page: String?) -> (own: ChatPullRequest?, mentioned: [ChatPullRequest]) {
+        let newest = Array(pullRequests.reversed())
+        guard let own = page.flatMap(ChatPullRequest.init(page:)) else { return (nil, newest) }
+        return (newest.first { $0.isSame(as: own) } ?? own, newest.filter { !$0.isSame(as: own) })
+    }
+
+    /// This transcript with the branch's own pull request, whose page is
+    /// `page`, beside any it lists, for an open panel to show and count. What
+    /// opens the panel reads the transcript as it came, so the pull request
+    /// alone is no reason to.
+    public func withPullRequest(ownPage page: String?) -> Transcript {
+        guard let own = pullRequests(ownPage: page).own,
+              !pullRequests.contains(where: { $0.isSame(as: own) })
+        else { return self }
+        var shown = self
+        shown.pullRequests.append(own)
+        return shown
+    }
+
     /// Adds `pull`, or the actions it does not have yet to the one already
     /// kept: `add_pull_request` in `change.rs`.
     mutating func record(_ pull: ChatPullRequest) throws(ChangeError) {
