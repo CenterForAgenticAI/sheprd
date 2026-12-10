@@ -8,6 +8,7 @@ tab-menu-unmute = 알림 켜기
 tab-menu-unmute-workspace = 워크스페이스 알림 켜기
 tab-menu-unmute-device = 기기 알림 켜기
 tab-menu-close = 탭 닫기
+tab-menu-backend = 백엔드 · { $backend }
 tab-menu-rename-placeholder = 탭 이름
 tab-menu-rename-title = 탭 이름 바꾸기
 tab-menu-cancel = 취소

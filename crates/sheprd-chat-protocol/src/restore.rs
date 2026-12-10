@@ -27,7 +27,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, EndpointId};
+use crate::{Agent, EndpointId, PiProgram};
 
 /// The record format this program writes and reads.
 pub const VERSION: u32 = 1;
@@ -77,6 +77,11 @@ pub struct Record {
     /// The thread the chat kept, which `herdr-acp --thread` continues; none
     /// from programs before threads, or before the thread's first prompt.
     pub thread: Option<crate::thread::ThreadId>,
+    /// The pi-family program a Pi chat ran with. A restore continues the
+    /// chat with the program its session belongs to rather than the first
+    /// one the restoring shell happens to find; `None` for other agents,
+    /// for records written before the choice, and when none was named.
+    pub pi_program: Option<PiProgram>,
 }
 
 /// The record as it is stored; [`Record`] is what a valid one reads as.
@@ -92,6 +97,10 @@ struct Stored {
     // Optional, so records stay readable both ways across the version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thread: Option<crate::thread::ThreadId>,
+    // The program's name as a string, so one this build does not know reads
+    // as no choice rather than refusing the whole record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pi_program: Option<String>,
     version: u32,
 }
 
@@ -106,6 +115,7 @@ impl From<&Record> for Stored {
             session: record.session.clone(),
             socket: record.socket.clone(),
             thread: record.thread,
+            pi_program: record.pi_program.map(|program| program.name().to_owned()),
             version: VERSION,
         }
     }
@@ -127,6 +137,7 @@ impl TryFrom<Stored> for Record {
             session: stored.session,
             socket: stored.socket,
             thread: stored.thread,
+            pi_program: stored.pi_program.as_deref().and_then(PiProgram::from_name),
         };
         record.validate()?;
         Ok(record)

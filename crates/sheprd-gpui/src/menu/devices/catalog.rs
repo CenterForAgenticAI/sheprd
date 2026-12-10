@@ -38,14 +38,13 @@ impl SheprdWindow {
     }
 
     pub(super) fn open_add_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu.page = Some(Page::AddProvider);
-        window.focus(&self.menu.focus.clone(), cx);
+        self.show_add_device_focused(Page::AddProvider, window, cx);
     }
 
     /// Settings > Cloud devices on its first tab, for a provider the user has
     /// not picked yet.
-    fn open_cloud_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dismiss_menu(window, cx);
+    fn open_cloud_settings(&mut self, cx: &mut Context<Self>) {
+        self.close_add_device(cx);
         #[cfg(not(test))]
         crate::settings_window::open_cloud(cx.weak_entity(), None, cx);
         #[cfg(test)]
@@ -100,8 +99,8 @@ impl SheprdWindow {
                     .justify_end()
                     .child(
                         self.settings_button("add-provider-settings")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_cloud_settings(window, cx);
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_cloud_settings(cx);
                             })),
                     ),
             );
@@ -180,8 +179,8 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         match event.keystroke.key.as_str() {
-            "enter" => self.open_cloud_settings(window, cx),
-            "escape" => self.dismiss_menu(window, cx),
+            "enter" => self.open_cloud_settings(cx),
+            "escape" => self.close_add_device(cx),
             _ => return,
         }
         cx.stop_propagation();

@@ -90,7 +90,13 @@ fn a_spoken_prompt_is_answered_aloud_then_it_listens_again() {
 fn a_failed_transcription_shows_a_notice_and_listens_again() {
     let mut conversation = Conversation::new(&Transcript::default());
     let ask = heard_one(&mut conversation);
-    let actions = conversation.transcribed(ask, Err(crate::voice::Error::TranscriptionStatus(401)));
+    let actions = conversation.transcribed(
+        ask,
+        Err(crate::voice::Error::TranscriptionStatus(
+            401,
+            "unauthorized".to_owned(),
+        )),
+    );
     assert_eq!(actions, vec![Action::Listen]);
     assert!(conversation.notice().unwrap().contains("401"));
     // Silence written down is nothing to send either.

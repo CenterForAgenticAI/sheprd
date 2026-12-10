@@ -1,0 +1,3 @@
+chat-history-load = 이전 메시지 불러오기
+chat-history-loading = 이전 메시지를 불러오는 중…
+chat-history-trimmed = 이전 메시지는 잘라 냈습니다

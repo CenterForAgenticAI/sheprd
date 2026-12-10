@@ -35,10 +35,30 @@ error-remote-teleport-decode = { $step ->
     [sessions] 에이전트 세션 옮기기 실패: 예상과 다른 출력
    *[launch] 프로그램 시작 실패: 예상과 다른 출력
 }
+error-remote-teleport-tmux = { $step ->
+    [discover] tmux에서 일치하는 저장소를 찾지 못했습니다: { $error }
+    [review] tmux에서 이동을 검토하지 못했습니다: { $error }
+    [clone] tmux에서 저장소를 대상에 복사하지 못했습니다: { $error }
+    [open] tmux에서 대상의 저장소를 열지 못했습니다: { $error }
+    [handoff] tmux에서 에이전트에게 인계 메모를 요청하지 못했습니다: { $error }
+    [capture] tmux에서 커밋과 변경 사항을 담지 못했습니다: { $error }
+    [transfer] tmux에서 변경 사항을 대상에 복사하지 못했습니다: { $error }
+    [fetch] tmux에서 대상의 브랜치를 가져오지 못했습니다: { $error }
+    [create-worktree] tmux에서 대상 워크트리를 만들지 못했습니다: { $error }
+    [restore] tmux에서 커밋하지 않은 변경 사항을 복원하지 못했습니다: { $error }
+    [tabs] tmux에서 탭을 다시 만들지 못했습니다: { $error }
+    [retire] tmux에서 원본 워크스페이스의 프로그램을 멈추지 못했습니다: { $error }
+    [credentials] tmux에서 대상에 GitHub 자격 증명을 설치하지 못했습니다: { $error }
+    [sessions] tmux에서 에이전트 세션을 옮기지 못했습니다: { $error }
+   *[launch] tmux에서 프로그램을 시작하지 못했습니다: { $error }
+}
 error-remote-teleport-unsupported-host = Teleport에는 로컬 세션, SSH 호스트, 클라우드 기기가 필요합니다. 사용자 지정 소켓과 WSL 엔드포인트는 지원하지 않습니다
 error-remote-teleport-development-session = 호스트 스크립트는 개발(--dev) 세션에 닿을 수 없습니다
 error-remote-teleport-workspace-gone = 워크스페이스가 호스트에서 더 이상 열려 있지 않습니다
+error-remote-teleport-arguments-joined = { $host }에서 tmux 탭의 { $program } 인수를 정확히 읽을 수 없습니다. 이동 뒤에 끝내거나 다시 시작하세요
 error-remote-teleport-core-missing = 작업이 열릴 { $host }에서 Herdr 2가 실행 중이 아닙니다
+error-remote-teleport-tmux-handoff-unavailable = { $agent }은(는) { $host }의 tmux에서 이어 간 세션을 확인할 수 없고, 그곳의 어떤 에이전트도 인계 메모를 받을 수 없습니다
+error-remote-teleport-tmux-missing = 작업이 열릴 { $host }에서 tmux를 쓸 수 없습니다
 error-remote-teleport-tab-too-large = 패인 { $panes }개짜리 탭은 Herdr 2에서 열 수 없습니다. Herdr 2는 탭 하나에 { $most }개까지 담습니다
 error-remote-teleport-pane-gone = 패인이 호스트에서 더 이상 열려 있지 않습니다
 error-remote-teleport-repository-not-open = { $host }에서 저장소가 열려 있지 않습니다

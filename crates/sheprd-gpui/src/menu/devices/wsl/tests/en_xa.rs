@@ -22,12 +22,15 @@ fn adding_and_removing_a_distribution_shows_only_messages_under_en_xa() {
             .chain(["WSL".into(), "default".into()])
             .collect();
 
-        view.update(cx, |view, cx| {
+        view.update_in(cx, |view, window, cx| {
             open_form(view, &["Ubuntu", "Debian"], cx);
+            view.show_add_device(Page::AddWsl, window, cx);
             // As the form opens it, with Herdr's default session.
-            let session = view.menu.wsl_setup.as_ref().unwrap().session.clone();
+            let session = view.menu.add.wsl_setup.as_ref().unwrap().session.clone();
             session.update(cx, |input, cx| input.set_placeholder("default", cx));
         });
+        let main = cx;
+        let cx = crate::menu::devices::add_device_test_window(&view, main);
         draw(cx);
         assert_translated("Add WSL", &recorder.take(), &data);
 
@@ -54,7 +57,7 @@ fn adding_and_removing_a_distribution_shows_only_messages_under_en_xa() {
         ];
         for (name, distros, step, error) in cases {
             view.update(cx, |view, cx| {
-                if let Some(setup) = &mut view.menu.wsl_setup {
+                if let Some(setup) = &mut view.menu.add.wsl_setup {
                     setup.distros = distros;
                     setup.step = step;
                     setup.error = error;
@@ -65,8 +68,11 @@ fn adding_and_removing_a_distribution_shows_only_messages_under_en_xa() {
             assert_translated(&format!("Add WSL ({name})"), &recorder.take(), &data);
         }
 
+        view.update(cx, |view, cx| view.close_add_device(cx));
+        let cx = main;
+        draw(cx);
+        recorder.take();
         view.update_in(cx, |view, window, cx| {
-            view.dismiss_menu(window, cx);
             let id = format!("{}Ubuntu", crate::endpoint::WSL_PREFIX);
             view.open_remove_wsl(&id, Point::default(), window, cx);
         });

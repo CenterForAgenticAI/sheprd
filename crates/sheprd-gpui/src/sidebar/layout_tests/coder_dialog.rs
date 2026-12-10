@@ -15,14 +15,18 @@ fn the_coder_pane_of_add_device_fits(cx: &mut gpui::TestAppContext) {
     if crate::cloud::unavailable().is_some() {
         return;
     }
+    // The main window's focus, which Add Device leaves where it is.
+    let before = cx.update(|window, cx| window.focused(cx));
     cx.update(|window, cx| {
         view.update(cx, |view, cx| view.open_coder_fixture(window, cx));
-        full_draw(window, cx).clear(cx);
     });
+    // Add Device opens in a window of its own, leaving this one usable.
+    let main = cx;
+    let cx = crate::menu::devices::add_device_test_window(&view, main);
     for (width, height) in [(320., 300.), (800., 600.)] {
         cx.simulate_resize(size(px(width), px(height)));
         cx.update(|window, cx| full_draw(window, cx).clear(cx));
-        let panel = cx.debug_bounds("menu-panel").unwrap();
+        let panel = cx.debug_bounds("add-device-window").unwrap();
         let dialog = cx.debug_bounds("coder-setup-dialog").unwrap();
         let submit = cx.debug_bounds("coder-setup-submit").unwrap();
         assert!(dialog.right() <= panel.right() && dialog.left() >= panel.left());
@@ -38,12 +42,15 @@ fn the_coder_pane_of_add_device_fits(cx: &mut gpui::TestAppContext) {
             assert!(rail.size.width > px(150.), "{rail:?}");
         }
     }
-    // Typing stays in the dialog; shortcuts cannot reach the terminal behind it.
+    // The main window's shortcuts stay with it; typing here stays here.
     cx.simulate_keystrokes("cmd-b");
     cx.update(|_, cx| assert!(view.read(cx).sidebar_visible));
     cx.simulate_keystrokes("escape");
-    cx.update(|window, cx| {
+    main.run_until_parked();
+    main.update(|window, cx| {
+        assert_eq!(view.read(cx).add_device_page(), None);
+        assert!(!crate::menu::devices::add_device_window_open(&view, cx));
         assert!(view.read(cx).menu.page.is_none());
-        assert!(view.read(cx).focus.is_focused(window));
+        assert_eq!(window.focused(cx), before);
     });
 }

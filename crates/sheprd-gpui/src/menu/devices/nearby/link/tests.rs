@@ -35,20 +35,19 @@ fn an_empty_field_does_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_links_code_shows_once_the_claim_brings_it(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
-    view.update_in(cx, |view, window, cx| {
+    view.update_in(cx, |view, _, cx| {
         let studio = Found {
             peripheral: String::new(),
             name: "Studio".into(),
         };
         assert_eq!(studio.bluetooth(), None);
-        view.menu.nearby_setup.as_mut().unwrap().step = Step::Exchanging(studio.clone());
+        view.menu.add.nearby_setup.as_mut().unwrap().step = Step::Exchanging(studio.clone());
         view.nearby_output(
             PairOutput::Linked {
                 computer: "Studio".into(),
                 fleet: None,
                 pairing: "p".into(),
             },
-            window,
             cx,
         );
         let showing = |code: &str, claimed| Step::Code {
@@ -62,7 +61,6 @@ fn a_links_code_shows_once_the_claim_brings_it(cx: &mut TestAppContext) {
             PairOutput::Claimed {
                 code: Some("12ab56".into()),
             },
-            window,
             cx,
         );
         assert_eq!(setup(view).step, showing("", true));
@@ -70,7 +68,6 @@ fn a_links_code_shows_once_the_claim_brings_it(cx: &mut TestAppContext) {
             PairOutput::Claimed {
                 code: Some("428913".into()),
             },
-            window,
             cx,
         );
         assert_eq!(setup(view).step, showing("428913", true));
@@ -83,17 +80,23 @@ fn add_link_opens_nearby_sheprd_with_the_link_and_pairs_on_no_click(cx: &mut Tes
     view.update_in(cx, |view, window, cx| {
         // A window on an explicit socket has no Add Device.
         assert!(!view.open_pairing_link("sheprd-pair:abc", window, cx));
-        view.menu.page = None;
+        assert_eq!(view.menu.add.page, None);
         view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Session {
             name: "default".into(),
             development: false,
         };
         assert!(view.open_pairing_link("sheprd-pair:abc", window, cx));
-        assert_eq!(view.menu.page, Some(crate::menu::Page::AddNearby));
+        assert_eq!(view.menu.add.page, Some(crate::menu::Page::AddNearby));
+        // It opens in its own window, leaving this one's menu closed.
+        assert_eq!(view.menu.page, None);
+        // A script opened it, so pairing waits for a deliberate click.
+        assert!(view.menu.add.opened_without_user_gesture);
         let setup = setup(view);
         assert_eq!(setup.link.read(cx).text(), "sheprd-pair:abc");
         // Nothing starts before the user clicks Pair.
         assert_eq!(setup.step, Step::Looking);
         assert!(setup.pairing.is_none());
     });
+    let add = crate::menu::devices::add_device_test_window(&view, cx);
+    assert!(add.debug_bounds("nearby-setup-link-pair").is_some());
 }

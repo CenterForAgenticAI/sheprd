@@ -17,7 +17,8 @@ use std::{borrow::Cow, collections::BTreeMap, path::PathBuf};
 
 /// How this window starts a chat on this machine, as a new worktree's chat
 /// starts: its `herdr-acp`, whether that takes `--choose`, the `[chat.env]`
-/// variables, and the chat agents `[chat] agents` allows here.
+/// variables with the ones Sheprd sets itself, and the chat agents
+/// `[chat] agents` allows here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Chats {
     pub(crate) program: PathBuf,
