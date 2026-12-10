@@ -61,11 +61,11 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
             })
         }
         Response::Work {
-            reply: Reply::KeptSpaces { spaces },
+            reply: Reply::KeptSpaces { spaces, omitted },
         } => {
-            let json = serde_json::json!({ "spaces": spaces });
-            let output = Output::data(list_lines(&spaces), &json)?;
-            Ok(if spaces.is_empty() {
+            let json = serde_json::json!({ "spaces": spaces, "omitted": omitted });
+            let output = Output::data(list_lines(&spaces, omitted), &json)?;
+            Ok(if spaces.is_empty() && omitted == 0 {
                 output.nothing()
             } else {
                 output
@@ -88,8 +88,8 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
 }
 
 /// One line per kept space, tab-separated: ID, label, and folder, with
-/// `own` after the caller's own space.
-pub(super) fn list_lines(spaces: &[KeptSpaceInfo]) -> String {
+/// `own` after the caller's own space, then how many did not fit.
+pub(super) fn list_lines(spaces: &[KeptSpaceInfo], omitted: usize) -> String {
     let clean = |text: &str| -> String { text.chars().filter(|ch| !ch.is_control()).collect() };
     spaces
         .iter()
@@ -105,6 +105,7 @@ pub(super) fn list_lines(spaces: &[KeptSpaceInfo]) -> String {
             }
             line
         })
+        .chain((omitted > 0).then(|| format!("... and {omitted} more not shown")))
         .collect::<Vec<_>>()
         .join("\n")
 }

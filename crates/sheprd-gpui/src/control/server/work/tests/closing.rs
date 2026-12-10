@@ -156,7 +156,7 @@ fn space_list_names_every_kept_space_git_or_not_and_marks_the_callers(
                 ..caller(None)
             };
             let Response::Work {
-                reply: Reply::KeptSpaces { spaces },
+                reply: Reply::KeptSpaces { spaces, omitted },
             } = close::list(view, &caller, cx)
             else {
                 panic!("space list answer")
@@ -165,6 +165,7 @@ fn space_list_names_every_kept_space_git_or_not_and_marks_the_callers(
                 .iter()
                 .map(|space| (space.workspace.as_str(), space.path.as_str(), space.own))
                 .collect();
+            assert_eq!(omitted, 0);
             assert!(listed.contains(&(own_id.as_str(), own, true)), "{listed:?}");
             assert!(
                 listed.contains(&(other_id.as_str(), other, false)),
@@ -172,4 +173,24 @@ fn space_list_names_every_kept_space_git_or_not_and_marks_the_callers(
             );
         })
     });
+}
+
+#[test]
+fn a_space_list_of_long_folders_still_fits_one_message() {
+    use super::closed::{REPLY_BUDGET, fitting};
+    use crate::control::protocol::{MAX_MESSAGE, work::KeptSpaceInfo};
+    let rows = (0..64).map(|n| KeptSpaceInfo {
+        workspace: format!("space-{n}"),
+        label: "l".repeat(256),
+        path: format!("/{}", "p".repeat(4095)),
+        own: false,
+    });
+    let (spaces, omitted) = fitting(rows, REPLY_BUDGET);
+    assert!(!spaces.is_empty());
+    assert!(omitted > 0);
+    assert_eq!(spaces.len() + omitted, 64);
+    let reply = Response::Work {
+        reply: Reply::KeptSpaces { spaces, omitted },
+    };
+    assert!(serde_json::to_vec(&reply).unwrap().len() < MAX_MESSAGE);
 }

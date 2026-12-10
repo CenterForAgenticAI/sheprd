@@ -134,7 +134,11 @@ fn space_list_prints_every_kept_space_and_marks_the_callers() {
         },
     ];
     assert_eq!(
-        list_lines(&spaces),
+        list_lines(&spaces, 0),
         "space-1\tnotes[2J\t/tmp/notes\nspace-2\tfix\t/src/app\town"
+    );
+    assert_eq!(
+        list_lines(&spaces[..1], 2),
+        "space-1\tnotes[2J\t/tmp/notes\n... and 2 more not shown"
     );
 }

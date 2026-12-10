@@ -74,11 +74,19 @@ fn space_list_has_a_stable_wire_form() {
                 own: false,
             },
         ],
+        omitted: 0,
     };
     let text = serde_json::to_string(&reply).unwrap();
     assert_eq!(
         text,
         r#"{"kind":"kept_spaces","spaces":[{"workspace":"space-1","label":"notes","path":"/tmp/notes","own":true},{"workspace":"space-2","label":"fix","path":"/src/app"}]}"#
     );
+    assert_eq!(serde_json::from_str::<Reply>(&text).unwrap(), reply);
+    let reply = Reply::KeptSpaces {
+        spaces: Vec::new(),
+        omitted: 3,
+    };
+    let text = serde_json::to_string(&reply).unwrap();
+    assert_eq!(text, r#"{"kind":"kept_spaces","spaces":[],"omitted":3}"#);
     assert_eq!(serde_json::from_str::<Reply>(&text).unwrap(), reply);
 }

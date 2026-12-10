@@ -3,22 +3,23 @@
 //! does, from another space's terminal. The caller's own
 //! space never closes this way, and one with an agent working or waiting on
 //! the person only with `--force`.
-use super::{find, in_window};
+use super::{
+    closed::{REPLY_BUDGET, fitting},
+    find, in_window,
+};
 use crate::SheprdWindow;
 use crate::control::{
     protocol::{
         Caller, ErrorCode, Response,
-        work::{
-            KeptSpaceInfo, MAX_CLOSE_SPACES, MAX_LIST_SPACES, Reply, SpaceCloseInfo,
-            SpaceCloseOutcome,
-        },
+        work::{KeptSpaceInfo, MAX_CLOSE_SPACES, Reply, SpaceCloseInfo, SpaceCloseOutcome},
     },
     server::tabs::finished::busy_terminals,
 };
 use gpui::{App, Context, Window};
 
 /// Every space `view` keeps on the caller's host, in the user's order: the
-/// IDs [`close`] takes, the caller's own marked.
+/// IDs [`close`] takes, the caller's own marked. Those past what one
+/// message carries are counted in `omitted` instead.
 pub(super) fn list(view: &SheprdWindow, caller: &Caller, cx: &App) -> Response {
     let found = match find(view, caller) {
         Ok(found) => found,
@@ -26,23 +27,24 @@ pub(super) fn list(view: &SheprdWindow, caller: &Caller, cx: &App) -> Response {
     };
     let own = found.workspace.id.clone();
     let scope = crate::browser::scope(&view.endpoints[found.index]);
-    let spaces = cx
+    let (spaces, omitted) = cx
         .try_global::<crate::browser::Store>()
         .map(|store| {
-            store
-                .kept_workspaces(&scope)
-                .take(MAX_LIST_SPACES)
-                .map(|workspace| KeptSpaceInfo {
-                    workspace: workspace.id.clone(),
-                    label: workspace.label.clone(),
-                    path: workspace.cwd.clone(),
-                    own: workspace.id == own,
-                })
-                .collect()
+            fitting(
+                store
+                    .kept_workspaces(&scope)
+                    .map(|workspace| KeptSpaceInfo {
+                        workspace: workspace.id.clone(),
+                        label: workspace.label.clone(),
+                        path: workspace.cwd.clone(),
+                        own: workspace.id == own,
+                    }),
+                REPLY_BUDGET,
+            )
         })
         .unwrap_or_default();
     Response::Work {
-        reply: Reply::KeptSpaces { spaces },
+        reply: Reply::KeptSpaces { spaces, omitted },
     }
 }
 

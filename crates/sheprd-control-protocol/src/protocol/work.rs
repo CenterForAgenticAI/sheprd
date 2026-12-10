@@ -218,6 +218,9 @@ pub enum Reply {
     /// The spaces the app keeps on the caller's host (`sheprd space list`).
     KeptSpaces {
         spaces: Vec<KeptSpaceInfo>,
+        /// Spaces left out so the answer fits one message.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        omitted: usize,
     },
     /// What `sheprd space close` did to each space named, in order.
     SpacesClosed {
@@ -226,9 +229,6 @@ pub enum Reply {
         dry_run: bool,
     },
 }
-
-/// The most spaces one `space list` answer carries.
-pub const MAX_LIST_SPACES: usize = 512;
 
 /// One space the app keeps on the caller's host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
