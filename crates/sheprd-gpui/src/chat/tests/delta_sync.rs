@@ -229,10 +229,12 @@ fn background_sync_keeps_only_multiplexed_ssh_hosts_without_colliding_with_selec
         |route| matches!(route, Route::Ssh(host) if host == "muxed-host"),
     );
 
-    assert_eq!(known.len(), 2);
+    assert_eq!(known.len(), 3);
     assert_eq!(known[0], selected_target);
-    assert_eq!(known[1].pane_id, "remote-1");
+    assert_eq!(known[1].pane_id, "shared-id");
     assert_eq!(known[1].route, Route::Ssh("muxed-host".into()));
+    assert_eq!(known[2].pane_id, "remote-1");
+    assert_eq!(known[2].route, Route::Ssh("muxed-host".into()));
 
     // A background Herdr pane is never considered shown on screen for another selected route.
     assert!(background::is_shown_target(
@@ -247,9 +249,15 @@ fn background_sync_keeps_only_multiplexed_ssh_hosts_without_colliding_with_selec
         &["shared-id".into(), "remote-1".into()],
         &[],
     ));
+    assert!(!background::is_shown_target(
+        &known[2],
+        Some(&Route::Local),
+        &["shared-id".into(), "remote-1".into()],
+        &[],
+    ));
     // Once the user switches back to muxed-host, remote-1 becomes shown and High priority.
     assert!(background::is_shown_target(
-        &known[1],
+        &known[2],
         Some(&Route::Ssh("muxed-host".into())),
         &["remote-1".into()],
         &[],
@@ -276,6 +284,97 @@ fn background_sync_keeps_only_multiplexed_ssh_hosts_without_colliding_with_selec
         .filter(|target| target.route == Route::Ssh("muxed-host".into()))
         .count();
     assert_eq!(remote_count, sheprd_chat_protocol::mux::MAX_STREAMS);
+}
+
+#[gpui::test]
+fn background_host_chat_with_matching_pane_id_never_covers_or_focuses_selected_terminal(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::sidebar::layout_tests::full_draw;
+
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    // Clear the chat token on the selected local host so `w1:p1` is an ordinary
+    // shell terminal, not a chat.
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot.agents[0].tokens.clear();
+    });
+
+    let mut program = Program::new();
+    let socket = program.path.clone();
+    let bg_target = Target {
+        endpoint: EP_B.parse().unwrap(),
+        existing: None,
+        pane_id: "w1:p1".into(),
+        route: Route::Ssh("bg-host".into()),
+        surface: Surface::Herdr,
+    };
+
+    // Attach the background host's `w1:p1` chat while the selected route is Local.
+    view.update(cx, |view, _| {
+        view.chats.set_selected_route(Some(Route::Local));
+        view.chats.reconcile_prioritized(
+            vec![bg_target.clone()],
+            std::slice::from_ref(&bg_target),
+            Instant::now(),
+            |_| false,
+            &mut |_, since, resend| Link::start(socket.clone(), since, resend),
+        );
+    });
+    let (mut bg_stream, _) = program.accept();
+    send(&mut bg_stream, &welcome());
+    send(
+        &mut bg_stream,
+        &snapshot(cursor(7, 1), vec![agent(1, "Background host reply")]),
+    );
+
+    // Wait for the background chat to sync in `all_panes`.
+    wait_until(|| {
+        view.update(cx, |view, _| {
+            view.chats.poll_targets(Instant::now(), |_| false);
+            view.chats
+                .all_panes()
+                .any(|pane| pane.target == bg_target && pane.available())
+        })
+    });
+
+    // Draw the window and run focus reconciliation while Local is selected.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.follow_chat_focus(window, cx);
+        });
+        full_draw(window, cx).clear(cx);
+    });
+
+    // The background host's `w1:p1` chat must NOT be visible, rendered, or
+    // focused over the selected host's `w1:p1` shell terminal.
+    assert!(cx.debug_bounds("chat-view").is_none());
+    view.read_with(cx, |view, _| {
+        assert!(view.chats.pane("w1:p1").is_none());
+        assert!(!view.chats.shown("w1:p1"));
+        assert!(!view.chats.raw("w1:p1"));
+    });
+    assert!(cx.update(|window, cx| !view.read(cx).chat_focused(window, cx)));
+
+    // Switching the selected route to the background host exposes its already-
+    // synced `w1:p1` chat immediately without reconnecting.
+    view.update(cx, |view, _| {
+        view.chats
+            .set_selected_route(Some(Route::Ssh("bg-host".into())));
+        let pane = view
+            .chats
+            .pane("w1:p1")
+            .expect("foreground chat on bg-host");
+        assert!(pane.available());
+        assert_eq!(
+            pane.session.transcript().entries[0].kind.text(),
+            Some("Background host reply")
+        );
+        assert!(view.chats.shown("w1:p1"));
+    });
+
+    drop(bg_stream);
+    program.stop();
 }
 
 #[gpui::test]
