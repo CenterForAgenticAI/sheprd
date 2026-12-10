@@ -1,11 +1,11 @@
 //! The composer's agent button: in a chat that may switch agents
-//! (`sheprd-acp --choose`, whenever its agent is idle), it names the agent
+//! (`sheprd-acp --choose`; while a turn runs, for the next prompt), it names the agent
 //! running and opens a menu of the others installed where the chat runs.
 
 use super::super::super::chats::{ChatPane, Menu};
 use crate::{SheprdWindow, chat::short_text, config::ChatAgents, i18n::fl, icons::AgentIcon};
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::{Agent, Command, Transcript};
+use sheprd_chat_protocol::{Agent, Command, Status, Transcript};
 use sheprd_usage::pick::pick;
 
 /// The agent's mark on the button and in the menu.
@@ -26,6 +26,20 @@ pub(super) fn offered(
         .filter(|&agent| allowed.allows(agent) || harnesses.current == Some(agent))
         .collect();
     (agents.len() > 1).then_some((agents, harnesses.current))
+}
+
+/// The agent picked while the turn now running ran, which the chat switches
+/// to once that turn ends: none once it ended or the chat already runs it.
+pub(in crate::chat) fn pending(
+    transcript: &Transcript,
+    pending: Option<(Agent, u64)>,
+) -> Option<Agent> {
+    let (agent, started_ms) = pending?;
+    let turn = transcript
+        .turn
+        .filter(|_| transcript.status == Status::Working)?;
+    let current = transcript.harnesses.as_ref()?.current;
+    (turn.started_ms == started_ms && current != Some(agent)).then_some(agent)
 }
 
 /// `agent`'s mark, found by its name as on the command line: the transcript
@@ -51,12 +65,20 @@ impl SheprdWindow {
     ) -> Option<Stateful<Div>> {
         let transcript = chat.session.transcript();
         let (_, current) = offered(transcript, self.chat_agents_allowed(chat))?;
-        let name = transcript.agent.clone();
+        let next = pending(transcript, chat.pending_agent);
+        let (shown, name, hint) = match next {
+            Some(agent) => {
+                let name = agent.display_name().to_owned();
+                let hint = fl!("chat-pick-next-prompt-hint", agent = name.clone());
+                (Some(agent), name, hint)
+            }
+            None => (current, transcript.agent.clone(), transcript.agent.clone()),
+        };
         let pane = chat.target.pane_id.clone();
         Some(
             self.chat_header_button("chat-agent-picker".into())
-                .tooltip(self.chat_setting_hint(&fl!("chat-settings-agent"), &name))
-                .child(mark(current).element(MARK, self.theme.foreground))
+                .tooltip(self.chat_setting_hint(&fl!("chat-settings-agent"), &hint))
+                .child(mark(shown).element(MARK, self.theme.foreground))
                 .flex_shrink_1()
                 .min_w(px(46.))
                 .child(
@@ -66,6 +88,17 @@ impl SheprdWindow {
                         .truncate()
                         .child(crate::notifications::safe_text(&name, 80)),
                 )
+                .when(next.is_some(), |button| {
+                    button.child(
+                        div()
+                            .id("chat-agent-next-prompt")
+                            .debug_selector(|| "chat-agent-next-prompt".into())
+                            .flex_none()
+                            .text_size(px(10.))
+                            .text_color(rgb(self.theme.subtext()))
+                            .child(fl!("chat-pick-next-prompt")),
+                    )
+                })
                 .child(
                     svg()
                         .path("icons/chevron-down.svg")
@@ -87,11 +120,11 @@ impl SheprdWindow {
         row: impl Fn(usize, bool) -> Stateful<Div>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some((agents, current)) =
-            offered(chat.session.transcript(), self.chat_agents_allowed(chat))
-        else {
+        let transcript = chat.session.transcript();
+        let Some((agents, current)) = offered(transcript, self.chat_agents_allowed(chat)) else {
             return Vec::new();
         };
+        let current = pending(transcript, chat.pending_agent).or(current);
         let pane_id = chat.target.pane_id.clone();
         agents
             .into_iter()
@@ -180,23 +213,38 @@ impl SheprdWindow {
     }
 
     /// Switches the chat in `pane_id` to `agent`, which the launcher then
-    /// starts the next chat with too.
+    /// starts the next chat with too. While a turn runs, the chat switches
+    /// once it ends, and the button shows `agent` for the next prompt;
+    /// picking the running agent again cancels that.
     pub(in crate::chat) fn choose_chat_agent(
         &mut self,
         pane_id: &str,
         agent: Agent,
         cx: &mut Context<Self>,
     ) {
-        let current = self
-            .chats
-            .pane(pane_id)
-            .and_then(|pane| pane.session.transcript().harnesses.as_ref())
-            .and_then(|harnesses| harnesses.current);
-        if current == Some(agent) {
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
+        let transcript = pane.session.transcript();
+        let current = transcript.harnesses.as_ref().and_then(|h| h.current);
+        let waiting = pending(transcript, pane.pending_agent);
+        let turn = transcript
+            .turn
+            .filter(|_| transcript.status == Status::Working);
+        if current == Some(agent) && waiting.is_none() || waiting == Some(agent) {
             return;
         }
+        pane.pending_agent = turn
+            .filter(|_| current != Some(agent))
+            .map(|turn| (agent, turn.started_ms));
         self.chats.last_started = Some(agent);
-        self.chat_send(pane_id, Command::SetAgent { agent }, cx);
+        let command = Command::SwitchAgent {
+            agent,
+            model: None,
+            when_idle: true,
+        };
+        self.chat_send(pane_id, command, cx);
+        cx.notify();
     }
 }
 
