@@ -391,6 +391,15 @@ Spotlight ignore them, and pairing a computer ends it. App Review uses it, as
 the app shows nothing without a computer. In the simulator, `-demo YES`
 starts it and `-demoChat PANE` opens one of its chats.
 
+### Ratings
+
+The app asks the App Store for its rating prompt when a regular user comes
+back to Home from a finished chat (`ReviewPrompt`, `ReviewAsker`). iOS decides
+whether it shows, at most three times a year, and never shows it in TestFlight,
+so the app does not ask there. Never put a question or a custom screen before
+it: App Review disallows them (guideline 5.6.1). Settings links to the review
+page and to a public GitHub form (`mobile_report.yml`).
+
 ## Pair
 
 1. In Sheprd, open Remote control > Pair device.
