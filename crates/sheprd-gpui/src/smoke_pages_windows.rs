@@ -211,14 +211,22 @@ mod probe_tests {
     fn topmost_target_held_by_gpui_covers_pages() {
         let refused =
             windows::core::Error::from_hresult(DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED);
-        let error = topmost_target_free(Err(refused)).unwrap_err();
-        assert!(error.to_string().contains("cover the page"), "{error:#}");
+        let error = topmost_target_free(Err(refused)).map_err(|error| error.to_string());
+        assert!(
+            error
+                .as_ref()
+                .is_err_and(|error| error.contains("cover the page")),
+            "{error:?}"
+        );
     }
 
     #[test]
     fn other_probe_failures_are_reported_as_probe_errors() {
         let failed = windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL);
-        let error = topmost_target_free(Err(failed)).unwrap_err();
-        assert!(error.to_string().contains("probe"), "{error:#}");
+        let error = topmost_target_free(Err(failed)).map_err(|error| error.to_string());
+        assert!(
+            error.as_ref().is_err_and(|error| error.contains("probe")),
+            "{error:?}"
+        );
     }
 }
