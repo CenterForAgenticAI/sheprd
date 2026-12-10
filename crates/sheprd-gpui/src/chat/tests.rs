@@ -81,6 +81,7 @@ mod relocale;
 mod restore;
 mod resume_picker;
 mod running;
+mod scrollbar;
 mod selection;
 mod sent_notes;
 mod session;
