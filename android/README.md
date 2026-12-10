@@ -5,7 +5,7 @@ Native Android client for Sheprd's remote control (`sheprd-remote-control`), bui
 ## Highlights (À la Android)
 
 - **Material 3 Expressive + Dynamic Color:** Adapts to the device wallpaper on Android 12+, supports Light / Dark / System appearance (terminals always stay dark), edge-to-edge drawing, and predictive back gestures.
-- **Adaptive Phone, Foldable & Tablet UI:** Material 3 `NavigationBar` on compact phones; `NavigationRail` + split List/Detail layout on foldables, tablets, and desktop windows (`>= 600dp`).
+- **Adaptive Phone, Foldable & Tablet UI:** a floating tab bar with a New Workspace button on compact phones, where Settings opens from the avatar in each tab's header; `NavigationRail` + split List/Detail layout on foldables, tablets, and desktop windows (`>= 600dp`).
 - **End-to-End Trust Model:** Pins each computer's self-signed CA certificate by SHA-256 (`PinnedTrustManager`), refuses cleartext HTTP and redirects, and keeps a hardware-backed EC P-256 `DeviceKey` in Android Keystore (StrongBox when available, TEE fallback).
 - **Relay & Post-Quantum Tunnel:** `Noise_IKpsk2_25519_ChaChaPoly_SHA256` + `ML-KEM-768` (FIPS 203) over Sheprd WebSocket relays with a local `127.0.0.1` loopback TLS proxy.
 - **Pairing:** CameraX + ZXing QR scanner, paste pairing link, LAN mDNS (`_herdr-remote._tcp.`) via `NsdManager`, and Bluetooth LE (`DD750B9A-9568-4FC3-B357-B7515AE46DED`) with SAS commitment verification.

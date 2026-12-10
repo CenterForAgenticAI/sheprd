@@ -623,9 +623,12 @@ class FleetController(
         }
     }
 
+    private val readRequests = OrderedRequests(scope)
+
+    /** Marks [panes] read or unread, after any earlier such request to [device] has finished. */
     fun setRead(device: String, panes: List<String>, read: Boolean) {
         if (DemoData.owns(device) || panes.isEmpty()) return
-        scope.launch {
+        readRequests.launch(device) {
             runCatching {
                 val (client, bearer) = sessionFor(device)
                 client.setRead(read, panes, bearer)
