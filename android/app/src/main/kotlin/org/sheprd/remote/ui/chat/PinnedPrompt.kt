@@ -44,9 +44,10 @@ internal object ChatTitle {
 @Composable
 internal fun PinnedPromptCard(text: String, onReveal: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         shape = MaterialTheme.shapes.large,
-        shadowElevation = 3.dp,
+        shadowElevation = 8.dp,
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         PinnedPromptText(text, onReveal, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
@@ -69,7 +70,7 @@ internal fun PinnedPromptText(text: String, onReveal: () -> Unit, modifier: Modi
             .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+        Box(Modifier.width(4.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraSmall))
         Text(
             text = text,
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
