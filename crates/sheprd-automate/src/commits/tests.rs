@@ -139,3 +139,70 @@ fn a_run_started_by_hand_reviews_from_the_last_completed_review() {
     );
     assert_eq!(space.subject, "c");
 }
+
+/// The `local-review` sample's `sh` step, run as the runner runs it: the
+/// snapshot holds the reviewed commit's files, never newer checkout edits.
+#[cfg(unix)]
+#[test]
+fn the_local_review_sample_snapshots_the_reviewed_commit() {
+    use sheprd_automation::{Limits, Source, Step, Values, Verdict};
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("r");
+    std::fs::create_dir_all(repo.join("d$(x)")).unwrap();
+    let git = |args: &[&str]| crate::testing::git(&repo, args);
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a b.txt"), "one").unwrap();
+    std::fs::write(repo.join("d$(x)/f"), "one").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "one"]);
+    std::fs::write(repo.join("a b.txt"), "two").unwrap();
+    git(&["commit", "-q", "-am", "two"]);
+    std::fs::write(repo.join("a b.txt"), "uncommitted").unwrap();
+    let (since, head) = (
+        at(&repo, "HEAD~1").unwrap().sha,
+        at(&repo, "HEAD").unwrap().sha,
+    );
+
+    let sample = sheprd_automation::samples::find("local-review").unwrap();
+    let mut first = None;
+    Source::new("local-review", sample.source)
+        .load(Limits::default())
+        .unwrap()
+        .run::<std::convert::Infallible>(0, |call| {
+            first.get_or_insert_with(|| call.clone());
+            Verdict::Succeeded
+        })
+        .unwrap();
+    let space = SpaceValues {
+        path: repo.to_string_lossy().into_owned(),
+        head: head.clone(),
+        since,
+        ..SpaceValues::default()
+    };
+    let resolved = first.unwrap().resolve(&Values {
+        space: Some(&space),
+        ..Values::default()
+    });
+    let Step::Sh { command } = &resolved.call.step else {
+        panic!("{:?}", resolved.call.step);
+    };
+    let output = sheprd_client::new_command("sh")
+        .args(["-c", command])
+        .envs(resolved.env.iter().map(|(k, v)| (k, v)))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let review = std::path::PathBuf::from(String::from_utf8(output.stdout).unwrap());
+    let snapshot = review.join("snapshot");
+    assert_eq!(
+        std::fs::read_to_string(snapshot.join("a b.txt")).unwrap(),
+        "two"
+    );
+    // Unchanged in the range: not exported.
+    assert!(!snapshot.join("d$(x)/f").exists());
+    assert!(
+        std::fs::read_to_string(review.join("changes.diff"))
+            .unwrap()
+            .contains("+two")
+    );
+}

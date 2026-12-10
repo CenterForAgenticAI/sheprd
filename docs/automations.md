@@ -120,7 +120,9 @@ tools that run commands or code and the web, and refuses the bypass mode;
 `Glob` and the `sheprd-rail` tools remain, confined to the checkout and its
 `git rev-parse --git-path sheprd-review` folder. Have the script, not the
 reviewer, run Git: write the diff into that folder with `sh`, as the sample
-does. Other agents, Codex among them, read project configuration that can
+does, along with the changed files as they are in `{space_head}` (the sample
+exports them through a private index), since the checkout may already hold
+newer work. Other agents, Codex among them, read project configuration that can
 add commands, so they refuse `read_only`. `reuse` hands a read-only step
 only a chat that was started read-only.
 
@@ -135,9 +137,9 @@ it reviews each commit or each push.
 
 ```lua
 local review = sheprd.action({ name = "local-review", accepts = "space" }, function(fire)
-  sh([[cd {space_path} && d="$(git rev-parse --path-format=absolute --git-path sheprd-review)" && git diff {space_since} {space_head} > "$d/changes.diff" && printf '%s' "$d"]])
+  sh([[cd {space_path} && d="$(git rev-parse --path-format=absolute --git-path sheprd-review)" && mkdir -p "$d" && git diff {space_since} {space_head} > "$d/changes.diff" && printf '%s' "$d"]])
   agent {
-    harness = "codex", mode = "chat", space = fire.space.id, cwd = fire.space.path,
+    harness = "claude", mode = "chat", space = fire.space.id, cwd = fire.space.path,
     reuse = true, read_only = true, wait = true,
     prompt = "Review {log_tail:1}/changes.diff and publish findings ...",
   }
