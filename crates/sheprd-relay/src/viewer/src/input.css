@@ -32,6 +32,9 @@
   --diff-add-bg: rgba(45, 134, 89, 0.11);
   --diff-del-bg: rgba(207, 58, 74, 0.11);
   --diff-hunk-bg: rgba(37, 99, 235, 0.09);
+  --segment-bg: rgba(30, 32, 48, 0.06);
+  --segment-active-bg: var(--bg-canvas);
+  --segment-active-shadow: 0 1px 2px rgba(30, 32, 48, 0.09);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -65,6 +68,9 @@
     --diff-add-bg: rgba(163, 217, 139, 0.13);
     --diff-del-bg: rgba(239, 122, 133, 0.13);
     --diff-hunk-bg: rgba(108, 178, 255, 0.12);
+    --segment-bg: rgba(0, 0, 0, 0.24);
+    --segment-active-bg: var(--bg-elevated);
+    --segment-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
   }
 }
 
@@ -98,6 +104,9 @@
   --diff-add-bg: rgba(163, 217, 139, 0.13);
   --diff-del-bg: rgba(239, 122, 133, 0.13);
   --diff-hunk-bg: rgba(108, 178, 255, 0.12);
+  --segment-bg: rgba(0, 0, 0, 0.24);
+  --segment-active-bg: var(--bg-elevated);
+  --segment-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
 }
 
 @theme inline {
@@ -249,6 +258,16 @@ body[data-state="version"] #badge {
   margin: 0.2rem 0;
   white-space: pre-wrap;
 }
+.prose-entry li > ul,
+.prose-entry li > ol {
+  margin: 0.2rem 0;
+}
+.prose-entry ul ul {
+  list-style-type: circle;
+}
+.prose-entry ul ul ul {
+  list-style-type: square;
+}
 .prose-entry blockquote {
   margin: 0.6rem 0;
   padding: 0.25rem 0.85rem;
@@ -291,6 +310,35 @@ body[data-state="version"] #badge {
 .diff-hunk {
   background: var(--diff-hunk-bg);
   color: var(--blue);
+}
+
+/* Segmented Preview / Source switch for Markdown fences */
+.md-segment {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 1px;
+  border-radius: 0.45rem;
+  background: var(--segment-bg);
+  border: 1px solid var(--border-hairline);
+}
+.md-segment-btn {
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.35rem;
+  font-size: 11px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+.md-segment-btn:hover {
+  color: var(--text-ink);
+}
+.md-segment-btn[aria-pressed="true"] {
+  background: var(--segment-active-bg);
+  color: var(--text-ink);
+  box-shadow: var(--segment-active-shadow);
 }
 
 /* Subtle timeline dot states */

@@ -3,64 +3,19 @@
 //! person's attention, `::next` suggests the person's next message, and no
 //! directive belongs in a notification's text.
 
-use sheprd_chat_protocol::next_step::{next_line, offered};
-
-/// Block interaction directives that carry an optional title on their opening
-/// line (`:::urgent Tap your YubiKey` … `:::`).
-const INTERACTION_BLOCKS: &[&str] = &[
-    "countdown",
-    "diff",
-    "drop",
-    "modal",
-    "oauth",
-    "otp",
-    "progress",
-    "runbook",
-    "secret",
-    "spotlight",
-    "urgent",
-];
+use sheprd_chat_protocol::{
+    directive::{self, Directive, Interaction},
+    next_step::{next_line, offered},
+};
 
 /// Block directives that ask for urgent/time-sensitive attention on a phone.
-const URGENT_BLOCKS: &[&str] = &["countdown", "oauth", "otp", "secret", "urgent"];
-
-/// Whether `line` is a directive: `::name`, `::cue name`, `::next text`,
-/// `:::name [title]`, or the `:::` that ends a block, indented by three
-/// spaces at most, as a line indented further is code.
-fn directive(line: &str) -> Option<&str> {
-    let indent = line.len() - line.trim_start_matches(' ').len();
-    if indent > 3 || line.starts_with('\t') {
-        return None;
-    }
-    let trimmed = line.trim();
-    let rest = trimmed.strip_prefix("::")?;
-    if let Some(block) = rest.strip_prefix(':') {
-        if block.is_empty() {
-            return Some("");
-        }
-        let name = block.split_whitespace().next().unwrap_or("");
-        if block == name && name.chars().all(|c| c.is_ascii_lowercase()) {
-            return Some(name);
-        }
-        if INTERACTION_BLOCKS.contains(&name) {
-            return Some(name);
-        }
-        return None;
-    }
-    if rest.chars().all(|c| c.is_ascii_lowercase()) {
-        return Some(rest);
-    }
-    if next_line(line).is_some() {
-        return Some("next");
-    }
-    if let Some(cue) = rest.strip_prefix("cue ")
-        && !cue.trim().is_empty()
-        && cue.trim().chars().all(|c| c.is_ascii_lowercase())
-    {
-        return Some("cue");
-    }
-    None
-}
+const URGENT_BLOCKS: &[Interaction] = &[
+    Interaction::Countdown,
+    Interaction::Oauth,
+    Interaction::Otp,
+    Interaction::Secret,
+    Interaction::Urgent,
+];
 
 /// The agent's suggested next message (`::next Commit and open a PR`): the
 /// last `::next` line outside code that can be offered
@@ -84,24 +39,6 @@ pub(crate) fn without_next_steps(text: &str) -> String {
         .join("\n")
 }
 
-/// Optional title carried on an interaction directive's opening line.
-fn interaction_title(line: &str) -> Option<&str> {
-    let indent = line.len() - line.trim_start_matches(' ').len();
-    if indent > 3 || line.starts_with('\t') {
-        return None;
-    }
-    let block = line.trim().strip_prefix(":::")?;
-    let mut parts = block.splitn(2, char::is_whitespace);
-    let name = parts.next()?;
-    if !INTERACTION_BLOCKS.contains(&name) {
-        return None;
-    }
-    parts
-        .next()
-        .map(str::trim)
-        .filter(|title| !title.is_empty())
-}
-
 /// A code fence: its marker, and how long a run of it opened the fence.
 #[derive(Clone, Copy)]
 struct Fence {
@@ -111,7 +48,8 @@ struct Fence {
 
 impl Fence {
     /// The fence `line` opens: three or more backticks or tildes, indented
-    /// by three spaces at most.
+    /// by three spaces at most. A backtick run with another backtick after
+    /// it is inline code, as in ```` ```git status``` ````, not a fence.
     fn open(line: &str) -> Option<Self> {
         let trimmed = line.trim_start_matches(' ');
         if line.len() - trimmed.len() > 3 {
@@ -119,7 +57,8 @@ impl Fence {
         }
         let marker = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
         let length = trimmed.chars().take_while(|c| *c == marker).count();
-        (length >= 3).then_some(Self { marker, length })
+        let info = &trimmed[length * marker.len_utf8()..];
+        (length >= 3 && !(marker == '`' && info.contains('`'))).then_some(Self { marker, length })
     }
 
     /// Whether `line` closes the fence: a run of its marker at least as
@@ -144,7 +83,17 @@ pub(crate) fn prose(text: &str) -> impl Iterator<Item = (&str, bool)> {
         }
         None => {
             fence = Fence::open(line);
-            (line, fence.is_none())
+            if fence.is_some() {
+                return (line, false);
+            }
+            // Text beside a bubble's effect name may open a code fence; the
+            // opening line itself is still prose, a directive to read.
+            if let Some(Directive::Bubble(opening)) = directive::line(line)
+                && !opening.closed
+            {
+                fence = Fence::open(opening.text);
+            }
+            (line, true)
         }
     })
 }
@@ -154,31 +103,46 @@ pub(crate) fn prose(text: &str) -> impl Iterator<Item = (&str, bool)> {
 /// `:::oauth`, `:::secret`, `:::countdown`) outside code.
 pub(super) fn wizzes(text: &str) -> bool {
     prose(text).any(|(line, prose)| {
-        if !prose {
-            return false;
-        }
-        let Some(name) = directive(line) else {
-            return false;
-        };
-        let trimmed = line.trim();
-        (trimmed == "::wizz" && name == "wizz")
-            || (trimmed.starts_with(":::") && URGENT_BLOCKS.contains(&name))
+        prose
+            && match directive::line(line) {
+                Some(Directive::Screen(effect)) => effect == directive::Screen::Wizz,
+                Some(Directive::Interaction { kind, .. }) => URGENT_BLOCKS.contains(&kind),
+                _ => false,
+            }
     })
 }
 
 /// `text` without its directive lines, which only mean something drawn; an
 /// interaction block's opening title stays as readable text for push excerpts.
 pub(super) fn without_directives(text: &str) -> String {
+    let mut bubble = false;
     prose(text)
         .filter_map(|(line, prose)| {
-            if prose && directive(line).is_some() {
-                interaction_title(line)
-            } else {
-                Some(line)
+            if !prose {
+                return Some(line);
+            }
+            if bubble && let Some(end) = directive::bubble_end(line) {
+                bubble = false;
+                return shown(end);
+            }
+            match directive::line(line) {
+                Some(Directive::Bubble(opening)) => {
+                    bubble = !opening.closed;
+                    shown(opening.text)
+                }
+                Some(Directive::Interaction { title, .. }) => shown(title),
+                Some(Directive::Close | Directive::Screen(_) | Directive::Cue(_)) => None,
+                None if next_line(line).is_some() => None,
+                None => Some(line),
             }
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `text`, a directive's, when there is any to show.
+fn shown(text: &str) -> Option<&str> {
+    (!text.is_empty()).then_some(text)
 }
 
 /// Live Activity metadata extracted from interaction blocks in an agent reply.
@@ -204,23 +168,14 @@ pub(crate) fn extract_live_interaction(text: &str) -> LiveInteraction {
         if !is_prose {
             continue;
         }
-        let Some(block) = line.trim().strip_prefix(":::") else {
+        let Some(Directive::Interaction { kind, title }) = directive::line(line) else {
             continue;
         };
-        if block.is_empty() {
-            continue;
-        }
-        let mut parts = block.splitn(2, char::is_whitespace);
-        let name = parts.next().unwrap_or("");
-        if !INTERACTION_BLOCKS.contains(&name) {
-            continue;
-        }
-        let title = parts.next().map(str::trim).unwrap_or("");
         let mut headers = Vec::new();
         while i < lines.len() {
             let (inner, inner_prose) = lines[i];
             i += 1;
-            if inner_prose && inner.trim() == ":::" {
+            if inner_prose && directive::closes(inner) {
                 break;
             }
             if let Some((k, v)) = inner.trim().split_once(':') {
@@ -230,7 +185,7 @@ pub(crate) fn extract_live_interaction(text: &str) -> LiveInteraction {
                 }
             }
         }
-        if name == "progress" {
+        if kind == Interaction::Progress {
             let mut percent = None;
             let mut done = false;
             for (k, v) in &headers {
@@ -246,7 +201,7 @@ pub(crate) fn extract_live_interaction(text: &str) -> LiveInteraction {
             }
             out.progress_done = done;
             out.progress_percent = if done { None } else { percent };
-        } else if URGENT_BLOCKS.contains(&name) {
+        } else if URGENT_BLOCKS.contains(&kind) {
             let mut preset: Option<&str> = None;
             let mut auto_clear = true;
             for (k, v) in &headers {
@@ -256,11 +211,11 @@ pub(crate) fn extract_live_interaction(text: &str) -> LiveInteraction {
                     _ => {}
                 }
             }
-            let default_title = match name {
-                "otp" => "Enter 2FA code",
-                "oauth" => "Complete sign-in",
-                "secret" => "Provide secret securely",
-                "countdown" => "Confirm scheduled action",
+            let default_title = match kind {
+                Interaction::Otp => "Enter 2FA code",
+                Interaction::Oauth => "Complete sign-in",
+                Interaction::Secret => "Provide secret securely",
+                Interaction::Countdown => "Confirm scheduled action",
                 _ => "Action required",
             };
             let chosen_title = if title.is_empty() {
@@ -269,7 +224,7 @@ pub(crate) fn extract_live_interaction(text: &str) -> LiveInteraction {
                 title
             };
             out.blocker_title = Some(chosen_title.chars().take(120).collect());
-            out.blocker_kind = Some(preset.unwrap_or(name).chars().take(32).collect());
+            out.blocker_kind = Some(preset.unwrap_or(kind.name()).chars().take(32).collect());
             out.blocker_auto_clear = auto_clear;
         }
     }

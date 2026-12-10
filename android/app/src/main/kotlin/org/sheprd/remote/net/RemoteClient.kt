@@ -503,6 +503,12 @@ class RemoteClient(
     suspend fun providerUsage(bearer: String): ProviderUsage = send("GET", "/api/v2/usage", bearer = bearer, timeoutSec = 30)
     suspend fun refreshProviderUsage(bearer: String): ProviderUsage = send("POST", "/api/v2/usage/refresh", bodyJson = "{}", bearer = bearer, timeoutSec = 30)
 
+    /** Token and cost activity over [range] (`GET /api/v2/usage/activity`), optionally for one fleet [host]. */
+    suspend fun usageActivity(bearer: String, range: String, tzMinutes: Int, host: String? = null): org.sheprd.model.UsageSummary {
+        val hostQuery = host?.takeIf { it.isNotBlank() }?.let { "&host=${q(it)}" }.orEmpty()
+        return send("GET", "/api/v2/usage/activity?range=${q(range)}&tz=$tzMinutes$hostQuery", bearer = bearer, timeoutSec = 30)
+    }
+
     suspend fun registerWebPush(sub: ApiModels.WebPushSubscription, bearer: String) {
         sendUnit("POST", "/api/push", SheprdJson.encodeToString(ApiModels.WebPushSubscription.serializer(), sub), bearer)
     }

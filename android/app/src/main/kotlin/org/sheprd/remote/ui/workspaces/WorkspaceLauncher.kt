@@ -44,9 +44,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.sheprd.model.AgentChoice
-import org.sheprd.model.Home
 import org.sheprd.remote.net.RemoteStatusException
-import org.sheprd.remote.ui.components.AgentBadgeIcon
+import org.sheprd.remote.ui.design.AgentIcon
+import org.sheprd.remote.ui.design.AgentIconSize
 
 /** The tab id the launcher uses for the terminal while it starts. */
 internal const val TERMINAL_LAUNCH_ID = "\u0000terminal"
@@ -128,7 +128,7 @@ internal fun WorkspaceLauncher(
             }
             choice.recent?.let { recent ->
                 BigTile(recent.name, starting == recent.id, enabled, { onAgent(recent) }, Modifier.weight(1f)) {
-                    AgentBadgeIcon(agent = recent.id, status = Home.AgentStatus.IDLE, size = 40.dp)
+                    AgentIcon(agent = recent.id, size = AgentIconSize.LARGE)
                 }
             }
         }
@@ -147,7 +147,7 @@ internal fun WorkspaceLauncher(
                 Text("Other agents", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 AnimatedVisibility(!showsOthers) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        choice.preview.forEach { AgentBadgeIcon(agent = it.id, status = Home.AgentStatus.IDLE, size = 22.dp) }
+                        choice.preview.forEach { AgentIcon(agent = it.id, size = AgentIconSize.SMALL) }
                         if (choice.unpreviewed > 0) {
                             Text(
                                 "+${choice.unpreviewed}",
@@ -170,7 +170,7 @@ internal fun WorkspaceLauncher(
                             busy = starting == agent.id,
                             description = "New ${agent.name} tab",
                             onClick = { onAgent(agent) },
-                        ) { AgentBadgeIcon(agent = agent.id, status = Home.AgentStatus.IDLE, size = 28.dp) }
+                        ) { AgentIcon(agent = agent.id, size = AgentIconSize.MEDIUM) }
                     }
                 }
             }

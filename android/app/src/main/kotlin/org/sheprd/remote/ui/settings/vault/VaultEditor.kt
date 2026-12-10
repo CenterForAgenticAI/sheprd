@@ -35,8 +35,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import org.sheprd.remote.ui.settings.SettingsFootnote
-import org.sheprd.remote.ui.settings.SettingsSectionHeader
+import org.sheprd.remote.ui.design.SettingsFootnote
+import org.sheprd.remote.ui.design.SettingsSectionHeader
 import org.sheprd.remote.vault.VaultBusy
 import org.sheprd.remote.vault.VaultFailure
 import org.sheprd.remote.vault.VaultUiState
@@ -63,6 +63,8 @@ internal fun VaultEditor(
     var label by remember(entry?.id) { mutableStateOf(entry?.label.orEmpty()) }
     var note by remember(entry?.id) { mutableStateOf(entry?.note.orEmpty()) }
     var scope by remember(entry?.id) { mutableStateOf(entry?.scope ?: VaultScope()) }
+    // The repository URL typed but not added yet: Save keeps it.
+    var repositoryInput by remember(entry?.id) { mutableStateOf("") }
     // Deliberately `remember`, not `rememberSaveable`: a value must never reach the saved-state Bundle.
     var value by remember(entry?.id) { mutableStateOf("") }
     var attempted by remember(entry?.id) { mutableStateOf(false) }
@@ -76,7 +78,7 @@ internal fun VaultEditor(
         name = name,
         label = label,
         note = note,
-        scope = scope,
+        scope = VaultFormatting.withPendingRepository(scope, repositoryInput),
         value = if (entry != null && value.isEmpty()) null else SecretValue(value),
     )
     val problems = remember(draft, state.file) { VaultRules.problems(draft.normalized(), state.file, entry?.id) }
@@ -162,8 +164,17 @@ internal fun VaultEditor(
         )
 
         SettingsSectionHeader(title = "Offer To")
-        VaultScopeSection(scope = scope, computers = computers, enabled = editable, onChange = { scope = it })
-        SettingsFootnote("Default destination: ${entry?.takeIf { it.scope == scope }?.defaultDestination ?: scope.defaultDestination}")
+        VaultScopeSection(
+            scope = scope,
+            computers = computers,
+            enabled = editable,
+            repositoryInput = repositoryInput,
+            onRepositoryInput = { repositoryInput = it },
+            onChange = { scope = it },
+        )
+        SettingsFootnote(
+            "Default destination: ${entry?.takeIf { it.scope == draft.scope }?.defaultDestination ?: draft.scope.defaultDestination}",
+        )
 
         Spacer(Modifier.height(4.dp))
         Button(

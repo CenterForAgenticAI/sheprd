@@ -42,6 +42,7 @@ mod typed;
 mod update;
 mod uploads;
 pub(crate) mod usage;
+mod usage_activity;
 mod vault;
 mod workspace;
 
@@ -412,6 +413,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/term/{pane}/convert", post(crate::native::convert))
         .route("/api/v2/update", get(update::status).post(update::request))
         .route("/api/v2/usage", get(usage::get))
+        .route("/api/v2/usage/activity", get(usage_activity::get))
         .route("/api/v2/usage/refresh", post(usage::refresh))
         .route(
             "/api/v2/vault/deliver",
@@ -692,6 +694,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Upload(#[from] uploads::Error),
     #[error(transparent)]
+    UsageActivity(#[from] usage_activity::Error),
+    #[error(transparent)]
     Vault(#[from] crate::vault::Error),
     // keep-sorted end
 }
@@ -707,6 +711,7 @@ impl IntoResponse for ApiError {
             Self::Project(error) => error.status(),
             Self::Share(error) => error.status(),
             Self::Source(error) => error.status(),
+            Self::UsageActivity(error) => error.status(),
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Auth(auth::Error::RateLimited | auth::Error::NearbyBusy) => {

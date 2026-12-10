@@ -76,6 +76,22 @@ final class PinnedTrust: NSObject, URLSessionTaskDelegate, Sendable {
         _ session: URLSession,
         didReceive challenge: URLAuthenticationChallenge
     ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        respond(to: challenge)
+    }
+
+    /// `URLSession.bytes(for:)` uses an internal task delegate that dispatches
+    /// server-trust challenges only to the task-level method, bypassing
+    /// session-level `didReceive:`. Answering both keeps streaming requests
+    /// (such as served browser pages) pinned to the computer's CA.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didReceive challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        respond(to: challenge)
+    }
+
+    private func respond(to challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust
         else { return (.performDefaultHandling, nil) }
@@ -388,6 +404,15 @@ final class RemoteClient: Sendable {
     /// Asks this computer to refresh LLM provider usage now.
     func refreshProviderUsage(bearer: String) async throws -> ProviderUsage {
         try await send("POST", "/api/v2/usage/refresh", body: NoBody(), bearer: bearer, timeout: 30)
+    }
+
+    /// Token use and its estimated cost over `range`, in days that start at
+    /// the phone's midnight, of one machine or all of them. An older
+    /// computer answers 404.
+    func usageSummary(_ range: UsageSummary.Range, offsetMinutes: Int, host: String?, bearer: String) async throws -> UsageSummary {
+        var items = ["range": range.rawValue, "tz": String(offsetMinutes)]
+        if let host { items["host"] = host }
+        return try await send("GET", "/api/v2/usage/activity?\(Self.query(items))", bearer: bearer, timeout: 30)
     }
 
     // MARK: Hosts

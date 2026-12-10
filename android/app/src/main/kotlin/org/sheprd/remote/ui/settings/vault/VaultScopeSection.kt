@@ -18,10 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -29,13 +25,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsExpressiveGroup
+import org.sheprd.remote.ui.design.SettingsFootnote
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsSwitchRow
+import org.sheprd.remote.ui.design.settingsPositionFor
 import org.sheprd.remote.ui.settings.SettingsAccents
-import org.sheprd.remote.ui.settings.SettingsCardItem
-import org.sheprd.remote.ui.settings.SettingsExpressiveGroup
-import org.sheprd.remote.ui.settings.SettingsFootnote
-import org.sheprd.remote.ui.settings.SettingsItemPosition
-import org.sheprd.remote.ui.settings.SettingsSwitchRow
-import org.sheprd.remote.ui.settings.settingsPositionFor
 import org.sheprd.vault.VaultScope
 
 /** Edits who a secret may be offered to: any computer, chosen paired computers, and repositories. */
@@ -44,6 +40,8 @@ internal fun VaultScopeSection(
     scope: VaultScope,
     computers: List<VaultComputer>,
     enabled: Boolean,
+    repositoryInput: String,
+    onRepositoryInput: (String) -> Unit,
     onChange: (VaultScope) -> Unit,
 ) {
     SettingsExpressiveGroup {
@@ -90,19 +88,29 @@ internal fun VaultScopeSection(
     }
     RepositoryList(
         repositories = scope.repositories,
+        input = repositoryInput,
         enabled = enabled,
+        onInput = onRepositoryInput,
+        onAdd = {
+            onChange(VaultFormatting.withPendingRepository(scope, repositoryInput))
+            onRepositoryInput("")
+        },
         onChange = { onChange(scope.copy(repositories = it)) },
     )
 }
 
+/** The repositories a secret is limited to; [input] is held by the editor so Save sees it too. */
 @Composable
-private fun RepositoryList(repositories: List<String>, enabled: Boolean, onChange: (List<String>) -> Unit) {
-    var input by remember { mutableStateOf("") }
+private fun RepositoryList(
+    repositories: List<String>,
+    input: String,
+    enabled: Boolean,
+    onInput: (String) -> Unit,
+    onAdd: () -> Unit,
+    onChange: (List<String>) -> Unit,
+) {
     fun add() {
-        val url = input.trim()
-        if (url.isEmpty()) return
-        if (url !in repositories) onChange(repositories + url)
-        input = ""
+        if (input.isNotBlank()) onAdd()
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         repositories.forEachIndexed { index, url ->
@@ -126,7 +134,7 @@ private fun RepositoryList(repositories: List<String>, enabled: Boolean, onChang
         }
         OutlinedTextField(
             value = input,
-            onValueChange = { input = it },
+            onValueChange = onInput,
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             label = { Text("Repository URL") },
             placeholder = { Text("https://github.com/org/app") },

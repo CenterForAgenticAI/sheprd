@@ -7,6 +7,8 @@ const THEIRS: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 fn view() -> View {
     View {
+        tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: OURS.into(),
         me: "me".into(),
         members: vec![MemberView {

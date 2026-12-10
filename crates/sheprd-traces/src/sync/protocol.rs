@@ -1,4 +1,4 @@
-use super::{Batch, Error, MAX_EVENTS, MAX_RECORDS, PROTOCOL, Peer, storage, tags};
+use super::{Batch, Error, MAX_EVENTS, MAX_RECORDS, MAX_USAGE, PROTOCOL, Peer, storage, tags};
 use crate::{Result, Store};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -309,8 +309,27 @@ pub(super) fn validate(batch: &Batch) -> std::result::Result<(), Error> {
             || record.version.replica != record.origin
             || record.generation > record.version
             || record.events.len() > MAX_EVENTS
+            || record.usage.len() > MAX_USAGE
         {
             return Err(Error::Invalid("record version"));
+        }
+        for usage in &record.usage {
+            let t = &usage.tokens;
+            if usage.model.len() > crate::usage::MAX_MODEL
+                || usage.at < 0
+                || [
+                    t.input,
+                    t.cache_write_5m,
+                    t.cache_write_1h,
+                    t.cache_read,
+                    t.output,
+                    t.reasoning,
+                ]
+                .into_iter()
+                .any(|count| !(0..=1_000_000_000_000).contains(&count))
+            {
+                return Err(Error::Limit);
+            }
         }
         let s = &record.session;
         if [

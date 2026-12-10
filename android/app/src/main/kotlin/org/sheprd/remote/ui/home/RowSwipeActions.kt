@@ -37,6 +37,7 @@ internal val HomeRow.closeRequest: CloseRequest?
     }
 
 /** Read or Unread, then the star, pulled from the left edge as on iOS. */
+@Composable
 internal fun leadingSwipeActions(
     unread: Boolean,
     favorite: Boolean,

@@ -84,10 +84,10 @@ struct NewWorkspaceSheet: View {
                     } header: {
                         Text("First prompt")
                     } footer: {
-                        if let problem { Text(problem).foregroundStyle(.red) }
+                        if let problem { problemNote(problem) }
                     }
                 } else if let problem {
-                    Section { Text(problem).foregroundStyle(.red) }
+                    Section { problemNote(problem) }
                 }
             }
             .disabled(creating)
@@ -119,6 +119,16 @@ struct NewWorkspaceSheet: View {
             .task(id: sourcesKey) { await loadSources() }
         }
         .interactiveDismissDisabled(creating)
+    }
+
+    /// Why Create did not go through: an error, or on the demo's
+    /// computers, the notice that nothing is sent.
+    @ViewBuilder private func problemNote(_ problem: String) -> some View {
+        if let device, DemoFleet.owns(device) {
+            Label(problem, systemImage: "info.circle").foregroundStyle(.secondary)
+        } else {
+            Text(problem).foregroundStyle(.red)
+        }
     }
 
     private var computerSection: some View {
@@ -288,7 +298,7 @@ struct NewWorkspaceSheet: View {
         folder = nil
         problem = nil
         do {
-            let loaded = try await model.fleet.call(device) { client, token in try await client.newOptions(bearer: token) }
+            let loaded = try await model.fleet.newOptions(device)
             if let fp = model.fleet.machines.first(where: { $0.id == device })?.computer.fingerprint.hex {
                 ShareOptionsCache.recordOptions(loaded, forComputer: fp)
             }
@@ -315,9 +325,7 @@ struct NewWorkspaceSheet: View {
         sources = nil
         guard let device, let folder else { return }
         do {
-            let read = try await model.fleet.call(device) { client, token in
-                try await client.newSources(cwd: folder, bearer: token)
-            }
+            let read = try await model.fleet.newSources(device, cwd: folder)
             guard !Task.isCancelled else { return }
             sources = read
             sourcesKnown = read != nil

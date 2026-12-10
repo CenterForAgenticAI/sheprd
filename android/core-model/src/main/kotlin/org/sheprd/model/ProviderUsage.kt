@@ -200,8 +200,9 @@ data class ProviderUsageSummary(
         }
 
     companion object {
+        /** Totals across computers, counting an account signed in on several of them once. */
         fun of(snapshots: Collection<ProviderUsage>, nowMs: Long = System.currentTimeMillis()): ProviderUsageSummary {
-            val all = snapshots.flatMap { it.providers }
+            val all = ProviderAccounts.merge(snapshots.toList()).map { it.reading }
             return ProviderUsageSummary(
                 connected = all.count { it.hasNumbers || it.accessNeeded },
                 overusing = all.count { it.isOverusing(nowMs) },

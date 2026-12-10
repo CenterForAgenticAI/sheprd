@@ -2,6 +2,7 @@
 use super::*;
 use crate::protocol::{Call, Caller, Request};
 
+mod tour;
 mod traces;
 
 #[test]

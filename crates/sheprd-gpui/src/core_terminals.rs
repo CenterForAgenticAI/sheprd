@@ -40,6 +40,7 @@ pub(crate) mod mutes;
 mod names;
 mod phone;
 mod presence;
+pub(crate) mod previews;
 mod processes;
 mod programs;
 mod provider;
@@ -433,6 +434,8 @@ pub(crate) struct CoreTerminals {
     look: Option<Look>,
     /// The kept workspace the user brought to the front, by its host.
     in_front: Option<(Scope, String)>,
+    /// Cached text previews for listed terminal agents, refreshed off the UI thread.
+    pub(crate) previews: previews::TerminalPreviews,
     /// When each agent of `sessions` last changed state, to order it among
     /// Herdr 1's agents, per core: terminal IDs are unique only within one.
     pub(crate) recency: HashMap<Scope, crate::state::StatusRecency>,
@@ -882,6 +885,9 @@ impl SheprdWindow {
         self.adopt_labelled_terminals(listed, cx);
         if listed {
             self.hear_core_agents(cx);
+            cx.notify();
+        }
+        if self.config.features.moonframe_layouts && self.poll_core_previews(cx) {
             cx.notify();
         }
         if let Some(view) = fallback {

@@ -38,15 +38,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.sheprd.remote.ui.design.SettingsBannerCard
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsExpressiveGroup
+import org.sheprd.remote.ui.design.SettingsFootnote
+import org.sheprd.remote.ui.design.SettingsIconTile
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsSectionHeader
+import org.sheprd.remote.ui.design.settingsPositionFor
 import org.sheprd.remote.ui.settings.SettingsAccents
-import org.sheprd.remote.ui.settings.SettingsBannerCard
-import org.sheprd.remote.ui.settings.SettingsCardItem
-import org.sheprd.remote.ui.settings.SettingsExpressiveGroup
-import org.sheprd.remote.ui.settings.SettingsFootnote
-import org.sheprd.remote.ui.settings.SettingsIconBadge
-import org.sheprd.remote.ui.settings.SettingsItemPosition
-import org.sheprd.remote.ui.settings.SettingsSectionHeader
-import org.sheprd.remote.ui.settings.settingsPositionFor
 import org.sheprd.remote.vault.VaultBiometricAvailability
 import org.sheprd.remote.vault.VaultBusy
 import org.sheprd.remote.vault.VaultFailure
@@ -198,7 +198,7 @@ private fun VaultRow(entry: VaultEntry, scope: String, updated: String, index: I
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            SettingsIconBadge(icon = Icons.Rounded.Key, tint = SettingsAccents.Privacy)
+            SettingsIconTile(icon = Icons.Rounded.Key, tint = SettingsAccents.Privacy)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = entry.name,
@@ -233,7 +233,7 @@ private fun VaultRow(entry: VaultEntry, scope: String, updated: String, index: I
 private fun IntroCard(creating: Boolean, enabled: Boolean, onCreate: () -> Unit) {
     SettingsCardItem(position = SettingsItemPosition.SINGLE) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SettingsIconBadge(icon = Icons.Rounded.Key, tint = SettingsAccents.Privacy, size = 48.dp, iconSize = 24.dp)
+            SettingsIconTile(icon = Icons.Rounded.Key, tint = SettingsAccents.Privacy, size = 48.dp)
             Text("Keep secrets on this phone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(
                 "Store API keys and tokens, sealed with a key only your fingerprint or face unlocks. " +

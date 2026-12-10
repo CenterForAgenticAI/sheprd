@@ -15,6 +15,7 @@ mod github;
 mod idle;
 mod name;
 mod presence_verb;
+mod pull_requests_verb;
 mod push_relay;
 mod push_relay_revoke;
 mod push_status;
