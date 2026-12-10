@@ -17,22 +17,29 @@ import play_upload  # noqa: E402
 
 
 class FakePlay(play_upload.Play):
-    def __init__(self, track=None, bundles=None, fail_on=None):
+    def __init__(self, track=None, tracks=None, bundles=None, fail_on=None, fail_once_on=None):
         super().__init__("org.sheprd.remote", "token")
         self.track = track or {}
+        self.tracks = tracks or {}
         self.bundles = bundles or []
         self.fail_on = fail_on
+        self.fail_once_on = dict(fail_once_on or {})
         self.calls = []
 
     def request(self, method, url, body=None, content_type="application/json", timeout=60):
         path = url.split("/applications/", 1)[1]
         self.calls.append((method, path))
+        for needle, message in list(self.fail_once_on.items()):
+            if needle in path:
+                del self.fail_once_on[needle]
+                raise play_upload.PlayError(message)
         if self.fail_on and self.fail_on in path:
             raise play_upload.PlayError("boom")
         if method == "POST" and path.endswith("/edits"):
             return {"id": "e1"}
         if method == "GET" and "/tracks/" in path:
-            return self.track
+            track_name = path.rsplit("/tracks/", 1)[1]
+            return self.tracks.get(track_name, self.track)
         if method == "GET" and path.endswith("/bundles"):
             return {"bundles": self.bundles}
         if method == "POST" and "uploadType=media" in path:
@@ -79,6 +86,70 @@ class UploadTests(unittest.TestCase):
         with self.assertRaises(play_upload.PlayError):
             self.run_upload(play)
         self.assertEqual(play.calls[-1], ("DELETE", "org.sheprd.remote/edits/e1"))
+
+    def test_promotes_internal_version_code_to_alpha_without_uploading(self):
+        play = FakePlay(tracks={
+            "internal": {"releases": [{"status": "completed", "versionCodes": ["42"]}]},
+            "alpha": {"releases": [{"status": "completed", "versionCodes": ["41"]}]},
+        })
+        result = play_upload.promote(play, 42, "internal", "alpha", "20261209.42", "commit abc")
+        self.assertIn("promoted versionCode 42 from internal to the alpha track", result)
+        self.assertFalse(any("uploadType=media" in path for _, path in play.calls))
+        self.assertEqual(play.calls, [
+            ("POST", "org.sheprd.remote/edits"),
+            ("GET", "org.sheprd.remote/edits/e1/tracks/alpha"),
+            ("GET", "org.sheprd.remote/edits/e1/tracks/internal"),
+            ("PUT", "org.sheprd.remote/edits/e1/tracks/alpha"),
+            ("POST", "org.sheprd.remote/edits/e1:commit"),
+        ])
+        self.assertEqual(play.put_body["releases"][0]["versionCodes"], ["42"])
+
+    def test_promote_refuses_version_code_missing_from_source_track(self):
+        play = FakePlay(tracks={
+            "internal": {"releases": [{"status": "completed", "versionCodes": ["41"]}]},
+            "alpha": {"releases": [{"status": "completed", "versionCodes": ["40"]}]},
+        })
+        with self.assertRaisesRegex(play_upload.PlayError, "not on the internal track"):
+            play_upload.promote(play, 42, "internal", "alpha", "20261209.42", "commit abc")
+        self.assertEqual(play.calls[-1], ("DELETE", "org.sheprd.remote/edits/e1"))
+
+    def test_promote_skips_when_target_track_is_already_at_or_ahead(self):
+        play = FakePlay(tracks={
+            "internal": {"releases": [{"status": "completed", "versionCodes": ["42"]}]},
+            "alpha": {"releases": [{"status": "completed", "versionCodes": ["42"]}]},
+        })
+        result = play_upload.promote(play, 42, "internal", "alpha", "20261209.42", "commit abc")
+        self.assertIn("nothing to promote", result)
+        self.assertEqual(play.calls[-1], ("DELETE", "org.sheprd.remote/edits/e1"))
+
+    def test_commit_retries_with_changes_not_sent_for_review_when_required(self):
+        play = FakePlay(
+            tracks={
+                "internal": {"releases": [{"status": "completed", "versionCodes": ["42"]}]},
+                "alpha": {"releases": [{"status": "completed", "versionCodes": ["41"]}]},
+            },
+            fail_once_on={
+                ":commit": "POST ...:commit failed: HTTP 400: Please set changesNotSentForReview to true",
+            },
+        )
+        result = play_upload.promote(play, 42, "internal", "alpha", "20261209.42", "commit abc")
+        self.assertIn("changesNotSentForReview=true", result)
+        self.assertEqual(play.calls[-2:], [
+            ("POST", "org.sheprd.remote/edits/e1:commit"),
+            ("POST", "org.sheprd.remote/edits/e1:commit?changesNotSentForReview=true"),
+        ])
+
+    def test_cli_rejects_promote_from_same_track_or_both_sources(self):
+        with self.assertRaises(SystemExit):
+            play_upload.main([
+                "--package", "p", "--promote-from", "alpha", "--track", "alpha",
+                "--version-code", "42", "--release-name", "r",
+            ])
+        with self.assertRaises(SystemExit):
+            play_upload.main([
+                "--package", "p", "--aab", __file__, "--promote-from", "internal",
+                "--version-code", "42", "--release-name", "r",
+            ])
 
 
 class HelperTests(unittest.TestCase):

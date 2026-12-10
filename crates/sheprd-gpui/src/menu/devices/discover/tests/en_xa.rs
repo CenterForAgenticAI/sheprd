@@ -31,8 +31,9 @@ fn nearby_devices_show_only_messages_under_en_xa() {
             view.open_add_device(window, cx);
             view.start_device_discovery_with(form::report, cx);
         });
-        form::settle(cx);
-        draw(cx);
+        let add = crate::menu::devices::add_device_test_window(&view, cx);
+        form::settle(add);
+        draw(add);
         let data: Vec<String> = [
             "m4max",
             "m4max.tail1.ts.net",
