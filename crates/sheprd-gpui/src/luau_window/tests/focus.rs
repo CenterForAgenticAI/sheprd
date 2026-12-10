@@ -55,7 +55,7 @@ fn host_focus_reclaim_keeps_rename_dialog_focused_and_selected(cx: &mut TestAppC
             overlay: Some(host.region(Region::Overlay, cx)),
             _focus: keep_terminal_focus(host.clone(), window, cx),
             _sizes: None,
-            view: host.main(),
+            view: Some(host.main()),
         });
         let focus = cx.focus_handle();
         host_focus = Some(focus.clone());

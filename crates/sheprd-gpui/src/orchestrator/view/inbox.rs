@@ -689,7 +689,7 @@ const SPIN: std::time::Duration = std::time::Duration::from_millis(900);
 const FACET_LABELS: usize = 12;
 
 /// The busy Refresh icon, turning, also standing for a source's sync.
-fn spinner(id: ElementId, size: f32, color: u32) -> AnyElement {
+pub(super) fn spinner(id: ElementId, size: f32, color: u32) -> AnyElement {
     svg()
         .path("icons/refresh.svg")
         .size(px(size))

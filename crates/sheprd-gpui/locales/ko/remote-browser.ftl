@@ -4,3 +4,4 @@ remote-browser-needs-ssh = { $device }의 에이전트가 { $address }을(를) �
 remote-browser-too-many-forwards = 포워딩을 기다리는 페이지가 너무 많습니다
 remote-browser-too-many-tabs = 열린 브라우저 탭이 너무 많습니다
 remote-browser-forward-timeout = 포트 { $port }을(를) 포워딩하는 데 너무 오래 걸렸습니다
+remote-browser-file-unsupported = { $device }의 에이전트가 { $path } 표시를 요청했지만 이 컴퓨터는 그곳에서 파일을 가져올 수 없습니다

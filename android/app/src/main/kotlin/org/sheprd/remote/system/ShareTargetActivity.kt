@@ -51,6 +51,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,32 +99,33 @@ class ShareTargetActivity : FragmentActivity() {
             val fleetState by app.fleet.state.collectAsState()
             val scope = rememberCoroutineScope()
 
-            var mode by remember { mutableStateOf(AndroidShareMode.WORKTREE) }
-            var worktreeMode by remember { mutableStateOf(AndroidWorktreeMode.fromPref(prefs.getString("worktreeMode", null))) }
-            var prompt by remember { mutableStateOf(sharedText) }
+            // The person's picks are saved, so a rotation keeps them.
+            var mode by rememberSaveable { mutableStateOf(AndroidShareMode.WORKTREE) }
+            var worktreeMode by rememberSaveable { mutableStateOf(AndroidWorktreeMode.fromPref(prefs.getString("worktreeMode", null))) }
+            var prompt by rememberSaveable { mutableStateOf(sharedText) }
             var images by remember { mutableStateOf<List<SharedImageItem>>(emptyList()) }
             var imagesLoaded by remember(initialUris) { mutableStateOf(initialUris.isEmpty()) }
             var loadingImages by remember(initialUris) { mutableStateOf(initialUris.isNotEmpty()) }
-            var selectedDevice by remember { mutableStateOf(prefs.getString("device", "").orEmpty()) }
+            var selectedDevice by rememberSaveable { mutableStateOf(prefs.getString("device", "").orEmpty()) }
             var optionsByDevice by remember { mutableStateOf<Map<String, NewOptions>>(emptyMap()) }
             var workspacesByDevice by remember { mutableStateOf<Map<String, List<Home.Workspace>>>(emptyMap()) }
             val options = optionsByDevice[selectedDevice]
             var loadingOptions by remember { mutableStateOf(false) }
             var loadingWorkspaces by remember { mutableStateOf(false) }
-            var projectPath by remember { mutableStateOf(prefs.getString("project", "").orEmpty()) }
-            var selectedWorkspaceId by remember { mutableStateOf(prefs.getString("workspace", "").orEmpty()) }
-            var worktreeQuery by remember { mutableStateOf("") }
-            var selectedAgent by remember { mutableStateOf(prefs.getString("agent", "claude").orEmpty().ifEmpty { "claude" }) }
-            var selectedModel by remember { mutableStateOf(prefs.getString("model", "").orEmpty()) }
-            var selectedThought by remember { mutableStateOf(prefs.getString("thought", "").orEmpty()) }
-            var selectedMode by remember { mutableStateOf(prefs.getString("mode", "").orEmpty()) }
-            var userPickedModel by remember { mutableStateOf(false) }
-            var userPickedThought by remember { mutableStateOf(false) }
-            var userPickedMode by remember { mutableStateOf(false) }
-            var autoAccept by remember { mutableStateOf(prefs.getBoolean("autoAccept", false)) }
-            var branch by remember { mutableStateOf(NewWorkspaceRequest.proposedBranch()) }
-            var title by remember { mutableStateOf("") }
-            var selectedChatId by remember { mutableStateOf("") }
+            var projectPath by rememberSaveable { mutableStateOf(prefs.getString("project", "").orEmpty()) }
+            var selectedWorkspaceId by rememberSaveable { mutableStateOf(prefs.getString("workspace", "").orEmpty()) }
+            var worktreeQuery by rememberSaveable { mutableStateOf("") }
+            var selectedAgent by rememberSaveable { mutableStateOf(prefs.getString("agent", "claude").orEmpty().ifEmpty { "claude" }) }
+            var selectedModel by rememberSaveable { mutableStateOf(prefs.getString("model", "").orEmpty()) }
+            var selectedThought by rememberSaveable { mutableStateOf(prefs.getString("thought", "").orEmpty()) }
+            var selectedMode by rememberSaveable { mutableStateOf(prefs.getString("mode", "").orEmpty()) }
+            var userPickedModel by rememberSaveable { mutableStateOf(false) }
+            var userPickedThought by rememberSaveable { mutableStateOf(false) }
+            var userPickedMode by rememberSaveable { mutableStateOf(false) }
+            var autoAccept by rememberSaveable { mutableStateOf(prefs.getBoolean("autoAccept", false)) }
+            var branch by rememberSaveable { mutableStateOf(NewWorkspaceRequest.proposedBranch()) }
+            var title by rememberSaveable { mutableStateOf("") }
+            var selectedChatId by rememberSaveable { mutableStateOf("") }
 
             var sending by remember { mutableStateOf(false) }
             var statusMessage by remember { mutableStateOf<String?>(null) }

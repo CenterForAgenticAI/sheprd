@@ -28,6 +28,13 @@ use std::time::Duration;
 pub const PURPOSE_SSH: u8 = 1;
 /// The session carries one removal exchange.
 pub const PURPOSE_REMOVAL: u8 = 2;
+/// The session carries one sync of the fleet's log between daemons
+/// (`sheprd_remote_control::control::fleet::exchange`); an agent holds no
+/// log and ends it.
+pub const PURPOSE_SYNC: u8 = 3;
+/// The session stays open after its sync, carrying each change as it
+/// happens both ways, to a member's anchor; an agent ends it.
+pub const PURPOSE_FOLLOW: u8 = 4;
 /// A session proof's length: a P-256 signature, `r` then `s`.
 pub const PROOF_LEN: usize = 64;
 /// What a session proof signs, after [`DOMAIN`] and before the hash.

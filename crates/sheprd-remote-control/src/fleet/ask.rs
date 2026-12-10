@@ -268,6 +268,10 @@ pub(crate) fn answer(state: &State, fleet: &Fleet, ask: Ask, now_ms: u64) -> Res
                 joins: fleet.joins().list(now_ms, &paired),
             })
         }
+        Ask::Checkpoint => {
+            let pruned = fleet.checkpoint(now_ms)?;
+            Ok(Answer::Checkpoint { pruned })
+        }
     }
 }
 
@@ -309,11 +313,32 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
     if let Err(error) = fleet.release_if_left(&mut inner) {
         tracing::warn!(%error, "could not forget a fleet this computer left");
     }
+    let tunneled = fleet.peers.tunneled(2 * super::spread::REFRESH);
+    let online = fleet.peers.online(fleet.me());
     inner.log.as_ref().map(|log| View {
         hosted: fleet
             .host()
             .filter(|host| log.state().hosts.contains_key(host))
             .map(|host| host.to_string()),
+        tunneled: tunneled
+            .iter()
+            .filter_map(|member| {
+                log.state()
+                    .members
+                    .get(member)?
+                    .bundle
+                    .host
+                    .as_ref()?
+                    .id()
+                    .ok()
+            })
+            .map(|host| host.to_string())
+            .collect(),
+        online: online
+            .iter()
+            .filter(|member| log.state().members.contains_key(member))
+            .map(ToString::to_string)
+            .collect(),
         ..View::of(log, &fleet.me(), &suspended)
     })
 }

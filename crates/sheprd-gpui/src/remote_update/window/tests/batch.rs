@@ -53,6 +53,8 @@ fn fleet_view() -> View {
         flagged: false,
     };
     View {
+        tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "f".repeat(64),
         me: "me-id".into(),
         members: vec![

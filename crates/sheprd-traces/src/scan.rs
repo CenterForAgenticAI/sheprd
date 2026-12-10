@@ -7,6 +7,7 @@ use crate::{
     parse::Parser,
     redact::Redactor,
     store::{Cursor, Update},
+    usage::Usage,
 };
 use serde::Serialize;
 use sheprd_client::herdr::AgentKind;
@@ -17,6 +18,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod backfill;
 mod open;
 
 /// The most bytes read from one file in one scan; the rest waits.
@@ -181,6 +183,7 @@ struct PreparedUpdate {
     path: String,
     cursor: Cursor,
     events: Vec<crate::Event>,
+    usage: Vec<Usage>,
     restart: bool,
 }
 
@@ -235,9 +238,20 @@ fn prepare_file(
             ident,
             offset: 0,
             parser: Parser::new(),
+            counted: true,
         },
     };
-    if cursor.offset == metadata.len() && !restart {
+    // A file indexed before usage was recorded counts what it already held.
+    let mut usage = Vec::new();
+    let counting = !cursor.counted;
+    if counting {
+        let (parser, found) =
+            backfill::read(&mut handle, cursor.offset, agent, redactor).map_err(io)?;
+        cursor.parser = parser;
+        cursor.counted = true;
+        usage = found;
+    }
+    if cursor.offset == metadata.len() && !restart && !counting {
         return Ok(None);
     }
     handle.seek(SeekFrom::Start(cursor.offset)).map_err(io)?;
@@ -257,6 +271,7 @@ fn prepare_file(
             path: key.into_owned(),
             cursor,
             events: Vec::new(),
+            usage,
             restart,
         }));
     };
@@ -271,7 +286,7 @@ fn prepare_file(
         if let Ok(line) = std::str::from_utf8(line) {
             cursor
                 .parser
-                .record(agent, start, line, redactor, &mut events);
+                .read(agent, start, line, redactor, &mut events, &mut usage);
         }
     }
     // The split yields one empty piece after the final newline.
@@ -281,6 +296,7 @@ fn prepare_file(
         path: key.into_owned(),
         cursor,
         events,
+        usage,
         restart,
     }))
 }
@@ -292,6 +308,7 @@ fn apply_prepared(store: &mut Store, host: &Host, prepared: &PreparedUpdate) -> 
         path: &prepared.path,
         cursor: &prepared.cursor,
         events: &prepared.events,
+        usage: &prepared.usage,
         restart: prepared.restart,
     })
 }

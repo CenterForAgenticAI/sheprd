@@ -7460,8 +7460,8 @@ dependencies = [
 
 [[package]]
 name = "moonframe"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "anstream",
  "anstyle",
@@ -7479,16 +7479,21 @@ dependencies = [
  "moonframe-packages",
  "moonframe-providers",
  "moonframe-store",
- "notify 8.2.2",
+ "notify 9.0.0",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-application-services",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
+ "objc2-vision",
  "raw-window-handle",
  "rust-embed",
  "rustix",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
@@ -7498,8 +7503,8 @@ dependencies = [
 
 [[package]]
 name = "moonframe-acp"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "agent-client-protocol-schema",
  "libc",
@@ -7512,8 +7517,8 @@ dependencies = [
 
 [[package]]
 name = "moonframe-core"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "chrono",
  "fluent-bundle",
@@ -7533,24 +7538,24 @@ dependencies = [
 
 [[package]]
 name = "moonframe-diagram"
-version = "1.8.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=b02238b563a07daae4ae4f66a01b75126782a7cd#b02238b563a07daae4ae4f66a01b75126782a7cd"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "gpui-kit",
 ]
 
 [[package]]
 name = "moonframe-history"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "tracing",
 ]
 
 [[package]]
 name = "moonframe-packages"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -7564,7 +7569,7 @@ dependencies = [
 [[package]]
 name = "moonframe-provider"
 version = "0.4.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "serde",
  "serde_json",
@@ -7573,8 +7578,8 @@ dependencies = [
 
 [[package]]
 name = "moonframe-providers"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "libc",
  "moonframe-core",
@@ -7584,12 +7589,13 @@ dependencies = [
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
+ "url",
 ]
 
 [[package]]
 name = "moonframe-store"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "moonframe-core",
  "rusqlite",
@@ -8146,6 +8152,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-application-services"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69282c2b5bc58fba07cb9de2113619532eb551e98efe3d8d695509ef45fbd53b"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "objc2-core-foundation",
+]
+
+[[package]]
 name = "objc2-audio-toolbox"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8248,6 +8265,7 @@ checksum = "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
 dependencies = [
  "bitflags 2.13.2",
  "dispatch2",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-io-surface",
@@ -8492,6 +8510,16 @@ dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "objc2-vision"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bfc194758a2d5d7540b1ad283bfb9ca318ec608991892326e95b428230b2689b"
+dependencies = [
+ "objc2 0.6.5",
  "objc2-foundation 0.3.2",
 ]
 
@@ -11439,6 +11467,7 @@ dependencies = [
  "chrono",
  "crossbeam-channel",
  "crossterm",
+ "image",
  "ratatui",
  "rustix",
  "serde",
@@ -11518,6 +11547,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sheprd-chat-protocol",
  "sheprd-luau",
  "tempfile",
  "thiserror 2.0.21",
@@ -12175,6 +12205,7 @@ dependencies = [
  "sheprd-session",
  "sheprd-terminal",
  "sheprd-tmux",
+ "sheprd-traces",
  "sheprd-tunnel",
  "sheprd-usage",
  "socket2",

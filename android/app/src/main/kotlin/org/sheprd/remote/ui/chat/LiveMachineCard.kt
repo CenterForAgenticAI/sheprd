@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -83,7 +84,7 @@ class LiveMachineViewerState {
     val pacer = MachineFramePacer()
 
     private fun keyFor(device: String, machine: Home.Machine?): String? =
-        machine?.let { "$device:${it.name}:${it.hostId.orEmpty()}" }
+        machine?.let { "$device:${it.displayId ?: it.name}:${it.hostId.orEmpty()}" }
 
     fun syncTarget(device: String, machine: Home.Machine?) {
         val nextKey = keyFor(device, machine)
@@ -141,8 +142,8 @@ fun LiveMachineToolbarAction(
     IconButton(onClick = onClick) {
         Box {
             Icon(
-                Icons.Default.Computer,
-                contentDescription = if (active) "Hide live VM ${machine.name}" else "Show live VM ${machine.name}",
+                if (machine.isAndroid) Icons.Default.Smartphone else Icons.Default.Computer,
+                contentDescription = if (active) "Hide live display ${machine.name}" else "Show live display ${machine.name}",
                 tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Box(
@@ -434,7 +435,7 @@ private fun LiveMachineLoop(
     val actionTrigger = if (state.mode == MachineStreamMode.ON_ACTION) machine.actionSeq else 0L
     val manualTrigger = if (state.mode == MachineStreamMode.ON_ACTION) state.refreshToken else 0
 
-    LaunchedEffect(device, machine.name, machine.hostId, expanded, enabled, resumed, state.mode, actionTrigger, manualTrigger) {
+    LaunchedEffect(device, machine.name, machine.hostId, machine.displayId, expanded, enabled, resumed, state.mode, actionTrigger, manualTrigger) {
         state.syncTarget(device, machine)
         if (!enabled || !resumed || state.mode == MachineStreamMode.PAUSED) return@LaunchedEffect
         if (state.mode == MachineStreamMode.ON_ACTION && state.bitmap != null && machine.actionSeq > 0L) {
@@ -443,7 +444,11 @@ private fun LiveMachineLoop(
         while (isActive) {
             val (width, quality) = state.pacer.requestParams(expanded)
             val started = System.currentTimeMillis()
-            val result = fleet.loadMachineFrame(device, machine.name, machine.hostId, width, quality, state.lastHash)
+            val result = if (machine.displayId != null) {
+                fleet.loadDisplayFrame(device, machine.displayId!!, width, quality, state.lastHash)
+            } else {
+                fleet.loadMachineFrame(device, machine.name, machine.hostId, width, quality, state.lastHash)
+            }
             if (!state.matchesTarget(device, machine)) break
             val rtt = (System.currentTimeMillis() - started).coerceAtLeast(0L)
             val delayMs = result.fold(

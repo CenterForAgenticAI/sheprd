@@ -8,7 +8,7 @@
 use super::{Dialog, OrchestratorView};
 use crate::{i18n::fl, orchestrator::actions::valid_model, teleport::AgentKind};
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::{Agent, picks};
+use sheprd_chat_protocol::picks;
 use std::path::Path;
 
 /// Agents whose chat names a model by the id their command line takes as
@@ -28,7 +28,7 @@ fn read(dir: &Path) -> Picks {
     SAME_IDS
         .iter()
         .filter_map(|&kind| {
-            let agent: Agent = kind.name().parse().ok()?;
+            let agent = crate::worktree_landing::chat_agent(kind)?;
             let model = picks::picked_model(dir, agent).filter(|model| valid_model(model))?;
             Some((kind, model))
         })

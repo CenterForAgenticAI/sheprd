@@ -640,7 +640,10 @@ impl SettingsWindow {
                             true,
                         )
                         .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_code.clone()));
+                            crate::window::clipboard::write::write_item(
+                                ClipboardItem::new_string(copy_code.clone()),
+                                cx,
+                            );
                         }),
                     );
                 }

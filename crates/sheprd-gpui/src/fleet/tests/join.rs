@@ -108,9 +108,9 @@ fn the_member_named_leads_and_the_others_keep_their_order() {
 #[test]
 fn a_machine_in_another_fleet_is_asked_rarely() {
     let (elsewhere, now) = link(Standing::Elsewhere, Duration::from_secs(600), &[]);
-    assert!(!elsewhere.due(&[], now));
+    assert!(!elsewhere.due("m", &[], now).is_some());
     let (elsewhere, now) = link(Standing::Elsewhere, OUTSIDE, &[]);
-    assert!(elsewhere.due(&[], now));
+    assert!(elsewhere.due("m", &[], now).is_some());
 }
 
 #[test]
@@ -238,7 +238,7 @@ fn a_proven_live_host_with_no_log_triggers_handover_while_removed_hosts_do_not()
             prove,
         )
         .unwrap(),
-        Asked::Fleet(joined, host.clone())
+        Asked::Fleet(Box::new(joined), host.clone())
     );
     // Unproven host claiming our fleet -> Unproven.
     let unproven = applied(&our_fleet, vec!["h1".into()], None);

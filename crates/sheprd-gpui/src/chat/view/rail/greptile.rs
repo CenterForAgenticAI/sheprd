@@ -68,7 +68,9 @@ impl SheprdWindow {
         } else {
             rgb(theme.muted)
         };
-        let summary = if findings.is_empty() && incomplete {
+        let summary = if findings.is_empty() && self.greptile.needs_sign_in() {
+            fl!("greptile-rail-sign-in-again")
+        } else if findings.is_empty() && incomplete {
             fl!("greptile-rail-incomplete")
         } else if findings.is_empty() {
             insights

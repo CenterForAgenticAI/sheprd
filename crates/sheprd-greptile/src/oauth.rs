@@ -24,12 +24,19 @@ use std::{
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(180);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Discovered OAuth authorization server endpoints.
+/// Scopes the app needs: `read` for reviews and findings, `write` to trigger a
+/// review, and `offline_access` for a refresh token. Greptile grants only the
+/// scopes asked for, so a sign-in without them cannot call any tool.
+const SCOPES: [&str; 3] = ["read", "write", "offline_access"];
+
+/// Discovered OAuth authorization server endpoints and the scopes to ask for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OAuthMetadata {
     pub authorization_endpoint: String,
     pub token_endpoint: String,
     pub registration_endpoint: Option<String>,
+    /// Space-separated scopes to request at registration and authorization.
+    pub scope: String,
 }
 
 /// Active browser OAuth sign-in waiting for the loopback callback.
@@ -59,17 +66,14 @@ pub fn discover(api_url: &str, custom_server: bool) -> Result<OAuthMetadata> {
     let agent = build_agent(custom_server, HTTP_TIMEOUT);
     let base = validate_api_url(api_url)?;
     let prm_url = format!("{base}/.well-known/oauth-protected-resource");
-    let auth_server = match fetch_json(&agent, &prm_url) {
-        Ok(prm) => prm
-            .get("authorization_servers")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.first())
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| "https://auth.greptile.com".to_owned()),
-        Err(_) => "https://auth.greptile.com".to_owned(),
-    };
-    let auth_base = validate_api_url(&auth_server)?;
+    let prm = fetch_json(&agent, &prm_url).unwrap_or_default();
+    let auth_server = prm
+        .get("authorization_servers")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(Value::as_str)
+        .unwrap_or("https://auth.greptile.com");
+    let auth_base = validate_api_url(auth_server)?;
     let as_url = format!("{auth_base}/.well-known/oauth-authorization-server");
     let meta = fetch_json(&agent, &as_url)
         .map_err(|e| Error::OAuth(format!("authorization server discovery failed: {e}")))?;
@@ -90,7 +94,27 @@ pub fn discover(api_url: &str, custom_server: bool) -> Result<OAuthMetadata> {
         authorization_endpoint: validate_api_url(authorization_endpoint)?,
         token_endpoint: validate_api_url(token_endpoint)?,
         registration_endpoint,
+        scope: requested_scope(&prm),
     })
+}
+
+/// [`SCOPES`] narrowed to those the protected resource advertises, since a
+/// server may refuse a sign-in asking for one it does not know. The resource's
+/// list decides rather than the authorization server's, which omits `write`
+/// on api.greptile.com although it accepts it.
+fn requested_scope(prm: &Value) -> String {
+    let advertised = prm.get("scopes_supported").and_then(Value::as_array);
+    let supported: Vec<&str> = SCOPES
+        .into_iter()
+        .filter(|scope| {
+            advertised.is_some_and(|list| list.iter().any(|s| s.as_str() == Some(*scope)))
+        })
+        .collect();
+    if supported.is_empty() {
+        SCOPES.join(" ")
+    } else {
+        supported.join(" ")
+    }
 }
 
 /// Prepares a PKCE loopback OAuth session: binds `127.0.0.1:0`, discovers
@@ -127,13 +151,14 @@ pub fn start(
     let resource = format!("{}/mcp", validate_api_url(api_url)?);
 
     let authorize_url = format!(
-        "{}?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&state={}&resource={}",
+        "{}?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&state={}&resource={}&scope={}",
         metadata.authorization_endpoint,
         encode(&client_id),
         encode(&redirect_uri),
         encode(&challenge),
         encode(&state),
         encode(&resource),
+        encode(&metadata.scope),
     );
 
     Ok(PendingOAuth {
@@ -250,6 +275,7 @@ fn register_client(
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
+        "scope": metadata.scope,
     });
     let body = serde_json::to_vec(&payload)?;
     let response = agent

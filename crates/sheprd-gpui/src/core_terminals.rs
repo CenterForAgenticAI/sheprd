@@ -39,6 +39,8 @@ pub(crate) mod moves;
 pub(crate) mod mutes;
 mod names;
 mod phone;
+mod presence;
+pub(crate) mod previews;
 mod processes;
 mod programs;
 mod provider;
@@ -432,6 +434,8 @@ pub(crate) struct CoreTerminals {
     look: Option<Look>,
     /// The kept workspace the user brought to the front, by its host.
     in_front: Option<(Scope, String)>,
+    /// Cached text previews for listed terminal agents, refreshed off the UI thread.
+    pub(crate) previews: previews::TerminalPreviews,
     /// When each agent of `sessions` last changed state, to order it among
     /// Herdr 1's agents, per core: terminal IDs are unique only within one.
     pub(crate) recency: HashMap<Scope, crate::state::StatusRecency>,
@@ -467,6 +471,9 @@ pub(crate) struct CoreTerminals {
     #[cfg(feature = "tmux")]
     tmux_kill_retry:
         std::sync::Arc<std::sync::Mutex<HashMap<crate::browser::Ending, std::time::Instant>>>,
+    /// When windows elsewhere were seen in use on this computer's core's
+    /// terminals (`remote_browser::presence`).
+    viewers: crate::remote_browser::presence::Seen,
     views: HashMap<(TabId, TerminalId), Entity<CoreTerminalView>>,
     /// Terminals to start, one after another, once the hub of each one's
     /// host connects: a shell, or the program its spawn names. Several
@@ -878,6 +885,9 @@ impl SheprdWindow {
         self.adopt_labelled_terminals(listed, cx);
         if listed {
             self.hear_core_agents(cx);
+            cx.notify();
+        }
+        if self.config.features.moonframe_layouts && self.poll_core_previews(cx) {
             cx.notify();
         }
         if let Some(view) = fallback {

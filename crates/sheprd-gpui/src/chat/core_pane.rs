@@ -584,8 +584,7 @@ impl SheprdWindow {
             .core_terminals
             .drives(tab)
             .then(|| self.chats.pane(&pane_id))
-            .flatten()
-            .filter(|chat| chat.available());
+            .flatten();
         let Some(chat) = chat else {
             return self.core_pane_menu_area(tab, terminal, view.clone(), cx);
         };
@@ -595,10 +594,16 @@ impl SheprdWindow {
             .bounds()
             .map(|bounds| bounds.size)
             .unwrap_or_default();
-        let overlay = if self.chats.raw(&pane_id) {
-            self.render_chat_switch(&pane_id, Place::Fill(size), cx)
+        let overlay = if chat.available() {
+            if self.chats.raw(&pane_id) {
+                self.render_chat_switch(&pane_id, Place::Fill(size), cx)
+            } else {
+                self.render_chat(chat, Place::Fill(size), cx)
+            }
+        } else if chat.loading() && !self.chats.raw(&pane_id) {
+            self.render_acp_chat_loading(chat, Place::Fill(size), cx)
         } else {
-            self.render_chat(chat, Place::Fill(size), cx)
+            return self.core_pane_menu_area(tab, terminal, view.clone(), cx);
         };
         div()
             .relative()

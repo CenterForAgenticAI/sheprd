@@ -82,7 +82,11 @@
             lib.importTOML ./Cargo.lock
           ).package;
           moonframeRev = lib.last (lib.splitString "#" moonframePackage.source);
-          moonframeHash = "sha256-/Ysv0qU+8X1tf2SS6FV6MN4/Zt+vg54Z6SaIzrt1HIA=";
+          moonframeHashRev = "e98b843982ebd146553b69c31e7b4ab72e12eb69";
+          moonframeHash =
+            assert lib.assertMsg (moonframeRev == moonframeHashRev)
+              "flake.nix moonframeHash is for ${moonframeHashRev}, but Cargo.lock pins ${moonframeRev}";
+            "sha256-qdMsKwS1bHjH57kbea1IvqCRWyrRiqmhvFfLBATWjPI=";
           moonframeSrc = pkgs.fetchgit {
             url = "https://github.com/moonframehq/moonframe";
             rev = moonframeRev;
@@ -116,12 +120,9 @@
           };
           cargoLock = {
             lockFile = ./Cargo.lock;
-            # All Moonframe crates share this pinned Git checkout, including
-            # when the optional feature is off and Cargo only vendors it.
+            # All Moonframe crates (including moonframe-diagram) share this
+            # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
-            # moonframe-diagram is pinned to its own, newer Moonframe commit in
-            # Cargo.toml, so that checkout needs a hash of its own.
-            outputHashes."moonframe-diagram-1.8.0" = "sha256-RMJwCtqyK3tItWgq2VCVf9jOdsxOi/yGu3DLcg0MEHk=";
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };

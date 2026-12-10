@@ -169,7 +169,7 @@ impl SheprdWindow {
     }
 
     pub(super) fn copy_local_port_text(&mut self, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
         self.show_flash(Flash::success(fl!("local-ports-copied")), cx);
     }
 

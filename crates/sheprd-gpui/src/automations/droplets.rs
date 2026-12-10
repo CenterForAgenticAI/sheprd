@@ -1,23 +1,22 @@
-//! Both droplet drag-and-drop surfaces (Pinned Sidebar Shelf + Activity-Bar
-//! Pop-Out Droplet Drawer), active context extraction for the Command Palette
-//! and single-click runs, and row drop targets in the Automations section.
+//! Droplet drag and drop: the pinned sidebar shelf, active context
+//! extraction for the Command Palette and single-click runs, and row drop
+//! targets in the Automations section. The drawer beside the Automations
+//! activity-bar icon lives in [`drawer`].
+
+mod drawer;
+
+pub(crate) use drawer::DropletDrag;
 
 use super::{
     Action, Machine,
     dispatch::{ContextItem, MatchedAutomation, match_automations},
 };
 use crate::{
-    SheprdWindow, config::corners, direction::Logical, i18n::fl, notifications::safe_text,
-    sidebar::ActivityPanel, window::Flash,
+    SheprdWindow, config::corners, i18n::fl, notifications::safe_text, sidebar::ActivityPanel,
+    window::Flash,
 };
 use gpui::{prelude::*, *};
 use sheprd_automation::report::ScriptState;
-use std::time::{Duration, Instant};
-
-/// Width of the pop-out Droplet Drawer anchored beside the activity bar.
-const DRAWER_WIDTH: f32 = 276.;
-/// How long after the last drag-move event the pop-out drawer stays open.
-const DRAG_TTL: Duration = Duration::from_millis(650);
 
 /// Internal GPUI drag payload carried when dragging spaces, tabs/panes, PRs,
 /// or issues onto a droplet shelf chip, drawer card, or automation row.
@@ -52,20 +51,6 @@ impl Render for DropletDragChip {
             .text_size(px(12.))
             .shadow_md()
             .child(safe_text(&self.label, 48))
-    }
-}
-
-/// Active drag state for the Activity-Bar Pop-Out Droplet Drawer.
-pub(crate) struct DropletDrag {
-    pub(crate) machine: Machine,
-    pub(crate) label: String,
-    pub(crate) items: Vec<ContextItem>,
-    pub(crate) at: Instant,
-}
-
-impl DropletDrag {
-    pub(crate) fn fresh(&self) -> bool {
-        self.at.elapsed() < DRAG_TTL
     }
 }
 
@@ -290,33 +275,6 @@ impl SheprdWindow {
         );
     }
 
-    /// Records a drag hovering the Automations activity-bar icon so the pop-out
-    /// Droplet Drawer opens immediately.
-    pub(crate) fn note_droplet_drag(
-        &mut self,
-        machine: Machine,
-        label: String,
-        items: Vec<ContextItem>,
-        cx: &mut Context<Self>,
-    ) {
-        if items.is_empty() {
-            return;
-        }
-        self.automations.droplet_drag = Some(DropletDrag {
-            machine,
-            label,
-            items,
-            at: Instant::now(),
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn clear_droplet_drag(&mut self, cx: &mut Context<Self>) {
-        if self.automations.droplet_drag.take().is_some() {
-            cx.notify();
-        }
-    }
-
     /// Surface A: Compact Pinned Droplets Shelf at the bottom of the sidebar.
     /// Click a chip to run on the active context, or drag & drop files/spaces
     /// directly onto a chip.
@@ -331,7 +289,6 @@ impl SheprdWindow {
             .automations
             .droplet_drag
             .as_ref()
-            .filter(|d| d.fresh())
             .map(|d| (d.machine.clone(), d.items.clone()));
         let (machine, items) = drag_ctx
             .clone()
@@ -512,199 +469,6 @@ impl SheprdWindow {
                         }),
                 )
                 .child(chips),
-        )
-    }
-
-    /// Surface B: Pop-out Droplet Drawer anchored beside the activity bar when
-    /// dragging compatible items over the Automations icon.
-    pub(crate) fn render_droplet_drawer(
-        &self,
-        rail_width: f32,
-        top_inset: f32,
-        cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
-        let drag = self
-            .automations
-            .droplet_drag
-            .as_ref()
-            .filter(|d| d.fresh())?;
-        let status = self
-            .automations
-            .host(&drag.machine)
-            .and_then(|host| host.status());
-        let matched = status
-            .map(|status| match_automations(status, &drag.items))
-            .unwrap_or_default();
-        let theme = &self.theme;
-        let small = px((self.config.ui.size - 1.).max(9.));
-        let drag_machine = drag.machine.clone();
-        let drag_label = drag.label.clone();
-
-        let mut list = div().flex().flex_col().gap(px(6.));
-        if matched.is_empty() {
-            list = list.child(
-                div()
-                    .px(px(8.))
-                    .py(px(6.))
-                    .text_size(small)
-                    .text_color(rgb(theme.muted))
-                    .child(fl!("automations-droplets-none-compatible")),
-            );
-        } else {
-            let active_color = theme.active;
-            for (idx, item) in matched.into_iter().enumerate() {
-                let path_ext = item.path.clone();
-                let trigger_ext = item.trigger.clone();
-                let path_int = item.path.clone();
-                let trigger_int = item.trigger.clone();
-                let machine_click = drag_machine.clone();
-                let item_click = item.clone();
-                list = list.child(
-                    div()
-                        .id(("droplet-drawer-item", idx))
-                        .debug_selector(move || format!("droplet-drawer-item-{idx}"))
-                        .px(px(10.))
-                        .py(px(7.))
-                        .rounded(px(corners::SMALL))
-                        .border_1()
-                        .border_color(rgb(if item.direct {
-                            theme.primary()
-                        } else {
-                            active_color
-                        }))
-                        .bg(rgb(theme.surface))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(active_color)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.clear_droplet_drag(cx);
-                            this.run_matched_automation(&machine_click, &item_click, cx);
-                        }))
-                        .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                            let items = this.external_paths_context(paths, cx);
-                            this.clear_droplet_drag(cx);
-                            this.drop_items_onto_script(
-                                &Machine::Local,
-                                &path_ext,
-                                Some(&trigger_ext),
-                                &items,
-                                cx,
-                            );
-                        }))
-                        .on_drop(cx.listener(move |this, dragged: &DraggedDroplet, _, cx| {
-                            this.clear_droplet_drag(cx);
-                            this.drop_items_onto_script(
-                                &dragged.machine,
-                                &path_int,
-                                Some(&trigger_int),
-                                &dragged.items,
-                                cx,
-                            );
-                        }))
-                        .drag_over::<ExternalPaths>(move |style, _, _, _| {
-                            style.bg(rgb(active_color))
-                        })
-                        .drag_over::<DraggedDroplet>(move |style, _, _, _| {
-                            style.bg(rgb(active_color))
-                        })
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(safe_text(&item.title, 60)),
-                                )
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(small)
-                                        .text_color(rgb(theme.muted))
-                                        .child(safe_text(&item.schedule, 60)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(corners::SMALL))
-                                .bg(rgb(theme.background))
-                                .text_size(small)
-                                .text_color(rgb(theme.primary()))
-                                .child(safe_text(&item.target_summary, 32)),
-                        ),
-                );
-            }
-        }
-
-        Some(
-            div()
-                .id("automations-droplet-drawer")
-                .debug_selector(|| "automations-droplet-drawer".into())
-                .occlude()
-                .absolute()
-                .top(px(top_inset))
-                .bottom_0()
-                .inset_s(px(rail_width))
-                .w(px(DRAWER_WIDTH))
-                .p(px(12.))
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .bg(self.fill().panel(theme.sidebar_background()))
-                .border_e(px(1.))
-                .border_color(rgb(theme.primary()))
-                .shadow_lg()
-                .on_drag_move(
-                    cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
-                        if let Some(drag) = &mut this.automations.droplet_drag {
-                            drag.at = Instant::now();
-                            cx.notify();
-                        }
-                    }),
-                )
-                .on_drag_move(
-                    cx.listener(|this, _: &DragMoveEvent<DraggedDroplet>, _, cx| {
-                        if let Some(drag) = &mut this.automations.droplet_drag {
-                            drag.at = Instant::now();
-                            cx.notify();
-                        }
-                    }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(theme.primary()))
-                                .child(fl!("automations-droplets-drawer-title")),
-                        )
-                        .child(
-                            div()
-                                .text_size(small)
-                                .text_color(rgb(theme.muted))
-                                .child(safe_text(&drag_label, 32)),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("droplet-drawer-scroll")
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .child(list),
-                ),
         )
     }
 

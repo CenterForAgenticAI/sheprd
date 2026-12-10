@@ -2,7 +2,10 @@
 //! `{timestamp, type, payload}`; `event_msg` often repeats `response_item`
 //! text, so messages are read from `response_item` only.
 use super::{Out, Parser, field, int, string, text_of};
-use crate::model::EventKind;
+use crate::{
+    model::EventKind,
+    usage::{Speed, Tokens},
+};
 use serde_json::Value;
 
 /// Context Codex adds to the first user message, not a person's prompt.
@@ -37,6 +40,7 @@ impl Parser {
                 if total.is_object() {
                     self.meta.tokens_in = int(total, "input_tokens");
                     self.meta.tokens_out = int(total, "output_tokens");
+                    self.codex_usage(total, out);
                 }
             }
             Some("response_item") => self.codex_item(payload, out),
@@ -98,5 +102,34 @@ impl Parser {
             }
             _ => {}
         }
+    }
+
+    /// The change in Codex's cumulative totals since its last report. Its
+    /// input counts cached input too; here input is only the uncached part.
+    fn codex_usage(&mut self, total: &Value, out: &mut Out<'_>) {
+        let cached = int(total, "cached_input_tokens");
+        let written = int(total, "cache_write_input_tokens");
+        let now = Tokens {
+            input: int(total, "input_tokens") - cached - written,
+            cache_write_5m: written,
+            cache_write_1h: 0,
+            cache_read: cached,
+            output: int(total, "output_tokens"),
+            reasoning: int(total, "reasoning_output_tokens"),
+        }
+        .clamped();
+        let before = self.codex_total.replace(now).unwrap_or_default();
+        // A total that went down restarted its count.
+        let change = |now: i64, before: i64| if now >= before { now - before } else { now };
+        let tokens = Tokens {
+            input: change(now.input, before.input),
+            cache_write_5m: change(now.cache_write_5m, before.cache_write_5m),
+            cache_write_1h: 0,
+            cache_read: change(now.cache_read, before.cache_read),
+            output: change(now.output, before.output),
+            reasoning: change(now.reasoning, before.reasoning),
+        };
+        let model = self.meta.model.clone();
+        out.used(model.as_deref(), Speed::Standard, tokens);
     }
 }

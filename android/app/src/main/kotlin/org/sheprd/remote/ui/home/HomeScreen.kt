@@ -57,6 +57,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,6 +71,10 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.SetSerializer
+import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.builtins.serializer
 import org.sheprd.model.AgentSort
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ComputerTags
@@ -80,17 +85,23 @@ import org.sheprd.model.RowText
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.sessionGroups
 import org.sheprd.remote.data.FleetController
-import org.sheprd.remote.ui.components.AnswerCard
+import org.sheprd.remote.ui.components.jsonSaver
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.FleetOfferCard
 import org.sheprd.remote.ui.components.OnboardingEmptyView
 import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.components.ScrollToTopFab
 import org.sheprd.remote.ui.components.shouldShowOfferCard
+import org.sheprd.remote.ui.design.AnswerCard
 
+@Serializable
 private sealed class AgentFilterScope {
     abstract val label: String
+
+    @Serializable
     data class Repo(val repoKey: String, override val label: String) : AgentFilterScope()
+
+    @Serializable
     data class Workspace(val device: String, val workspaceId: String, override val label: String) : AgentFilterScope()
 }
 
@@ -121,11 +132,16 @@ fun HomeScreen(
     val listState = rememberLazyListState()
     ScrollToTopEffect(trigger = scrollToTopTrigger, listState = listState)
 
-    var query by remember { mutableStateOf("") }
-    var selectedTag by remember { mutableStateOf<String?>(null) }
-    var selectedDevice by remember { mutableStateOf<String?>(null) }
-    var selectedScope by remember { mutableStateOf<AgentFilterScope?>(null) }
-    var collapsedSections by remember { mutableStateOf(setOf<String>()) }
+    // Saved, so search, filters and folded sections come back after a pushed screen or a rotation.
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedDevice by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedScope by rememberSaveable(stateSaver = jsonSaver(AgentFilterScope.serializer().nullable)) {
+        mutableStateOf<AgentFilterScope?>(null)
+    }
+    var collapsedSections by rememberSaveable(stateSaver = jsonSaver(SetSerializer(String.serializer()))) {
+        mutableStateOf(setOf<String>())
+    }
     var showSortMenu by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf<CloseRequest?>(null) }
     closing?.let { request ->
