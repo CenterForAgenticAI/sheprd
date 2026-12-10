@@ -3,6 +3,8 @@ package org.sheprd.remote.system
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -121,6 +123,25 @@ private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int): ByteAr
     return out.toByteArray()
 }
 
+/** [bitmap] turned as [raw]'s EXIF says, since the JPEG made from it carries no EXIF. */
+private fun uprighted(bitmap: Bitmap, raw: ByteArray): Bitmap {
+    val degrees = runCatching {
+        when (
+            ExifInterface(raw.inputStream())
+                .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        ) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+    }.getOrDefault(0f)
+    if (degrees == 0f) return bitmap
+    val turned = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees) }, true)
+    if (turned !== bitmap) bitmap.recycle()
+    return turned
+}
+
 /**
  * Decodes a shared content [Uri] safely with a 16 MiB input cap, header-only
  * dimension probing, and power-of-two `inSampleSize` downsampling before
@@ -163,15 +184,16 @@ internal suspend fun prepareSharedImage(context: Context, uri: Uri): SharedImage
             } else {
                 decoded
             }
+            val upright = uprighted(scaled, raw)
             var quality = 88
             var jpeg: ByteArray
             do {
                 val out = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                upright.compress(Bitmap.CompressFormat.JPEG, quality, out)
                 jpeg = out.toByteArray()
                 quality -= 12
             } while (jpeg.size > 3_200_000 && quality >= 40)
-            SharedImageItem(uri = uri, preview = scaled.asImageBitmap(), jpegBytes = jpeg)
+            SharedImageItem(uri = uri, preview = upright.asImageBitmap(), jpegBytes = jpeg)
         }.getOrNull()
     }
 

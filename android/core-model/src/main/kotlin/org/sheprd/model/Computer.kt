@@ -116,6 +116,23 @@ data class TextShortcut(
     /** The issue worktree prompt template riding in the list, which menus and lists hide. */
     val isReserved: Boolean get() = id == ISSUE_PROMPT_ID
 
+    /** What menus call it: its title, or the start of its text when it has none. */
+    val label: String
+        get() {
+            trigger.trim().let { if (it.isNotEmpty()) return it }
+            val line = expansion.trim().lineSequence().first()
+            if (line.codePointCount(0, line.length) <= MAX_LABEL) return line
+            return line.substring(0, line.offsetByCodePoints(0, MAX_LABEL)) + "…"
+        }
+
+    /** There is text to send, and a computer would keep all of it. */
+    val isUsable: Boolean
+        get() = bounded() != null && expansion.codePointCount(0, expansion.length) <= MAX_TEXT
+
+    /** [draft] with this shortcut's text added after what is already written. */
+    fun addedTo(draft: String): String =
+        if (draft.isEmpty() || draft.endsWith(' ') || draft.endsWith('\n')) draft + expansion else "$draft $expansion"
+
     companion object {
         /**
          * Reserved id of the editable first prompt for a worktree made from a GitHub issue.
@@ -127,6 +144,7 @@ data class TextShortcut(
         /** Used while no template is saved; placeholders as in `IssueWorktrees.issuePrompt`. */
         const val DEFAULT_ISSUE_PROMPT = "Work on GitHub issue #{number} in {repository}.\n{url}"
 
+        private const val MAX_LABEL = 40
         const val MAX_TITLE = 60
         const val MAX_TEXT = 4_000
         const val MAX_ID = 64
@@ -163,6 +181,9 @@ data class TextShortcuts(
 
     /** [ordered] without the reserved issue prompt, as menus and settings list them. */
     fun visible(): List<TextShortcut> = ordered().filterNot { it.isReserved }
+
+    /** The shortcuts the composer's menu offers. */
+    fun offered(): List<TextShortcut> = visible().filter { it.isUsable }
 
     /** The saved issue worktree prompt template, or the default when none is saved. */
     val issuePromptTemplate: String

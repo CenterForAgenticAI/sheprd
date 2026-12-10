@@ -85,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -102,6 +103,7 @@ import org.sheprd.model.PaneKey
 import org.sheprd.model.ScreenEffect
 import org.sheprd.model.SharedFileLink
 import org.sheprd.model.TerminalItem
+import org.sheprd.model.TextShortcut
 import org.sheprd.model.Tool
 import org.sheprd.model.ToolContent
 import org.sheprd.model.ToolStatus
@@ -274,13 +276,49 @@ fun ChatScreen(
 
     val dismissedNext = NextStepDismissals.of(key)
     val composerEmpty = draft.isBlank() && pickedImages.isEmpty()
+    val offeredShortcuts = remember(settings.shortcuts) { settings.shortcuts.offered() }
+
+    fun recordShortcutUse(id: String) {
+        scope.launch {
+            fleet.repository.updateSettings { s ->
+                s.copy(shortcuts = s.shortcuts.recordingUse(id, System.currentTimeMillis()))
+            }
+        }
+    }
+
+    // Sends the shortcut at once when nothing is drafted; otherwise adds it to the draft, so
+    // pictures and typed words go with it. Sent from the draft, so a failed send keeps it.
+    fun useShortcut(shortcut: TextShortcut) {
+        recordShortcutUse(shortcut.id)
+        if (composerEmpty) {
+            draft = shortcut.expansion
+            submit(shortcut.expansion.trim(), emptyList()) { draft = "" }
+        } else {
+            draft = shortcut.addedTo(draft)
+            composerFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
+
     val nextStep = remember(transcript, composerEmpty, dismissedNext) {
         NextStep.shown(transcript, composerEmpty = composerEmpty, dismissedEntry = dismissedNext)
     }
 
     val photoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4),
-    ) { uris -> if (uris.isNotEmpty()) pickedImages = uris }
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_CHAT_PICTURES),
+    ) { uris -> if (uris.isNotEmpty()) pickedImages = withPictures(pickedImages, uris) }
+
+    fun pastePhotos() {
+        sendError = null
+        scope.launch {
+            try {
+                val pasted = ClipboardPictures.paste(context, MAX_CHAT_PICTURES - pickedImages.size)
+                pickedImages = withPictures(pickedImages, pasted)
+            } catch (e: IOException) {
+                sendError = e.message
+            }
+        }
+    }
 
     // Split turns and parse Markdown blocks off the UI thread so streaming multi-MB transcripts
     // never block frames, and flatten into per-block LazyColumn items for silky 120Hz scrolling.
@@ -689,13 +727,7 @@ fun ChatScreen(
                         onDraftChange = { next ->
                             draft = if (next.endsWith(" ")) {
                                 val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
-                                if (matchedId != null) {
-                                    scope.launch {
-                                        fleet.repository.updateSettings { s ->
-                                            s.copy(shortcuts = s.shortcuts.recordingUse(matchedId, System.currentTimeMillis()))
-                                        }
-                                    }
-                                }
+                                if (matchedId != null) recordShortcutUse(matchedId)
                                 "$expanded "
                             } else {
                                 next
@@ -706,6 +738,10 @@ fun ChatScreen(
                         action = composerAction(answering = transcript?.answering == true, empty = composerEmpty),
                         canSend = !sending && !composerEmpty,
                         onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onPaste = ::pastePhotos,
+                        shortcuts = offeredShortcuts,
+                        shortcutsEnabled = !sending,
+                        onShortcut = ::useShortcut,
                         onClearImages = { pickedImages = emptyList() },
                         onSend = {
                             submit(draft.trim(), pickedImages) {

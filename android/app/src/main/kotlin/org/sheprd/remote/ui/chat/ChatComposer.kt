@@ -23,6 +23,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,10 +35,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.sheprd.model.TextShortcut
 import org.sheprd.remote.ui.theme.SheprdColors
 
 /** What the composer's trailing button does. */
@@ -63,6 +69,10 @@ internal fun ChatComposerCard(
     action: ComposerAction,
     canSend: Boolean,
     onAttach: () -> Unit,
+    onPaste: () -> Unit,
+    shortcuts: List<TextShortcut>,
+    shortcutsEnabled: Boolean,
+    onShortcut: (TextShortcut) -> Unit,
     onClearImages: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -98,7 +108,29 @@ internal fun ChatComposerCard(
             },
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            RoundButton(Icons.Default.Add, "Attach photos", onClick = onAttach)
+            var menuOpen by remember { mutableStateOf(false) }
+            var canPaste by remember { mutableStateOf(false) }
+            val context = LocalContext.current
+            val full = imageCount >= MAX_CHAT_PICTURES
+            Box {
+                RoundButton(Icons.Default.Add, "Add a picture or shortcut") {
+                    // Checked on each tap: the clipboard may change while another app is open.
+                    canPaste = ClipboardPictures.available(context)
+                    // A menu holding only the photo library goes straight to it.
+                    if (shortcuts.isEmpty() && !canPaste && !full) onAttach() else menuOpen = true
+                }
+                AttachMenu(
+                    expanded = menuOpen,
+                    canPaste = canPaste,
+                    picturesFull = full,
+                    shortcuts = shortcuts,
+                    shortcutsEnabled = shortcutsEnabled,
+                    onDismiss = { menuOpen = false },
+                    onPaste = onPaste,
+                    onPhotos = onAttach,
+                    onShortcut = onShortcut,
+                )
+            }
             // Weighted, so the fixed-size buttons are measured first and the
             // chip can never take the trailing button's width.
             Box(Modifier.weight(1f)) {
