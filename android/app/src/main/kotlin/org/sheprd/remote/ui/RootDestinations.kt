@@ -33,7 +33,8 @@ import org.sheprd.remote.ui.workspaces.WorkspacesScreen
 
 /**
  * The screen in front, as an agent driving this app reads it: null for one
- * no `control::phone::Screen` names, such as the voice sheet.
+ * no `control::phone::Screen` names, such as the voice sheet. The account
+ * sheet holds Settings, so it reads as Settings.
  */
 internal fun agentFront(
     tab: RootTab,
@@ -41,9 +42,11 @@ internal fun agentFront(
     detail: DetailRoute?,
     newWorkspace: Pair<String?, String?>?,
     voice: Boolean,
+    accountSheet: Boolean,
 ): AgentDriver.Front? = when {
     newWorkspace != null -> AgentDriver.Front(AgentScreen.NewWorkspace.toJson(), newWorkspace.first)
     voice -> null
+    accountSheet -> AgentDriver.Front(AgentScreen.Settings.toJson())
     else -> when (detail) {
         null -> when (tab) {
             RootTab.HOME -> AgentDriver.Front(AgentScreen.Home.toJson())
@@ -82,6 +85,8 @@ internal class TabRootActions(
     val onNewProject: (String) -> Unit,
     val onOpenGitHubSettings: () -> Unit,
     val onSettingsPageChange: (SettingsPage) -> Unit,
+    /** Leaves Settings where it lies over a tab; null where it is a tab itself. */
+    val onLeaveSettings: (() -> Unit)?,
 )
 
 @Composable
@@ -89,6 +94,7 @@ internal fun TabRootContent(
     tab: RootTab,
     scrollToTopTrigger: Int,
     settingsPage: SettingsPage,
+    settingsRoot: SettingsPage,
     fleet: FleetController,
     activity: FragmentActivity?,
     deploying: DeployingServerRow?,
@@ -135,7 +141,9 @@ internal fun TabRootContent(
             fleet = fleet,
             activity = activity,
             initialPage = settingsPage,
+            rootPage = settingsRoot,
             onPageChange = actions.onSettingsPageChange,
+            onBack = actions.onLeaveSettings,
             scrollToTopTrigger = scrollToTopTrigger,
             onOpenPair = actions.onOpenPair,
             onOpenDeployServer = actions.onOpenDeployServer,
@@ -163,6 +171,7 @@ internal fun DetailContent(
             onBack = onBack,
             onOpenWorkspace = { onPush(DetailRoute.Workspace(it)) },
             onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+            onOpenPullRequest = { onPush(DetailRoute.PullRequest(it)) },
         )
 
         is DetailRoute.Term -> TerminalScreen(

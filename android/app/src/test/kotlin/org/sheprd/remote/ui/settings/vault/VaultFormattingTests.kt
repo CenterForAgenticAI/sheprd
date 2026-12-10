@@ -24,6 +24,17 @@ class VaultFormattingTests {
     }
 
     @Test
+    fun saveKeepsARepositoryTypedButNotAdded() {
+        val scope = VaultScope(repositories = listOf("https://github.com/org/app"))
+        assertEquals(
+            listOf("https://github.com/org/app", "https://github.com/org/api"),
+            VaultFormatting.withPendingRepository(scope, "  https://github.com/org/api ").repositories,
+        )
+        assertEquals(scope, VaultFormatting.withPendingRepository(scope, "   "))
+        assertEquals(scope, VaultFormatting.withPendingRepository(scope, "https://github.com/org/app"))
+    }
+
+    @Test
     fun repositoryShortNames() {
         assertEquals("org/app", VaultFormatting.repositoryShortName("git@github.com:org/app.git"))
         assertEquals("org/app", VaultFormatting.repositoryShortName("https://github.com/org/app/"))

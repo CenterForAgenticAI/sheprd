@@ -49,8 +49,9 @@ fn activation_behind_a_slow_worktree_remove_keeps_the_endpoint(cx: &mut gpui::Te
         assert!(view.activation_deadline.unwrap() > Instant::now());
         assert!(!view.input_ready(), "the fence still holds input");
     });
-    // Only once Git answers does the queued activation reach the daemon, and
-    // from then on an unanswered activation is given up as before.
+    // Only once Git answers does the queued activation reach the daemon. A
+    // remote's own activation is then held until it is answered (#1037), and
+    // an answer that refuses it gives the endpoint up as before.
     server.respond(&remove);
     let ClientMessage::ClientShellEndpointRequest { request, .. } = server.receive() else {
         panic!("missing surface barrier");
@@ -63,7 +64,15 @@ fn activation_behind_a_slow_worktree_remove_keeps_the_endpoint(cx: &mut gpui::Te
         });
         view.activation_deadline = Some(Instant::now());
         view.poll_endpoints(cx);
-        assert_eq!(view.selected_endpoint, 0, "an unanswered activation");
+        assert_eq!(view.selected_endpoint, 1, "an activation still loading");
+        assert!(view.local_error.is_none());
+    });
+    // The fixture's empty result is not a surface acknowledgement.
+    server.respond(&barrier);
+    view.update(cx, |view, cx| {
+        project_until(view, cx, "refused activation", |view| {
+            view.selected_endpoint == 0
+        });
         assert!(view.local_error.is_some());
     });
 }

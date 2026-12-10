@@ -66,6 +66,7 @@ mod observed_status;
 mod observer_program;
 mod opencode;
 mod origin;
+mod origin_pull;
 mod overlay;
 mod pane_menu;
 mod pane_name;

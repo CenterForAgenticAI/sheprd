@@ -20,6 +20,9 @@ class ChatPullRequestTests {
         val empty = Transcript(agent = "Claude")
         assertEquals(9L, empty.pullRequests("https://github.com/o/r/pull/9").first?.number)
         assertEquals(false, empty.hasActivityPanel)
+        assertEquals(listOf(9L), empty.withPullRequest("https://github.com/o/r/pull/9").pullRequests.map { it.number })
+        assertEquals(transcript, transcript.withPullRequest("https://github.com/o/r/pull/2"))
+        assertEquals(empty, empty.withPullRequest(null))
     }
 
     @Test

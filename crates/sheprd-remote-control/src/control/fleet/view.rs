@@ -39,6 +39,11 @@ pub struct View {
     /// Sheprd leaves those to the daemon rather than syncing them over SSH.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tunneled: Vec<String>,
+    /// The members online as this computer's daemon knows, hex: itself,
+    /// those it keeps a session open with, and those its anchor says are
+    /// connected to it (`fleet::spread`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub online: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -132,6 +137,7 @@ impl View {
                 .collect(),
             hosted: None,
             tunneled: Vec::new(),
+            online: Vec::new(),
         }
     }
 }

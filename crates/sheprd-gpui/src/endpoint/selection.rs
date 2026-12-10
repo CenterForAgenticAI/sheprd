@@ -10,6 +10,7 @@ use std::time::Instant;
 
 impl SheprdWindow {
     pub(crate) fn select_endpoint(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        self.observe_nav_history(None, cx);
         if !self.switch_endpoint(id, cx) {
             return false;
         }
@@ -21,6 +22,7 @@ impl SheprdWindow {
             ));
             cx.notify();
         }
+        self.observe_nav_history(None, cx);
         true
     }
 

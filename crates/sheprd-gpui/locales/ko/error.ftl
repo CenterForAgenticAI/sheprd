@@ -12,6 +12,7 @@ error-cloud-host-unsupported = 클라우드 머신에서는 아직 쓸 수 없�
 error-code-file-unreadable = 이 파일이 없거나, 1MiB보다 크거나, UTF-8 글이 아닙니다
 error-connection-busy = 연결이 바쁩니다. 다시 시도하세요.
 error-connection-not-ready = 연결이 준비되지 않았습니다. 다시 시도하세요.
+error-creation-busy = 이 기기에서 아직 워크트리를 만드는 중입니다. 준비되면 다시 시도하세요.
 error-deletion-lookup = 체크아웃 찾기에 실패했습니다. 닫고 메뉴를 다시 여세요.
 error-detached-head = HEAD가 분리되어 있습니다. 먼저 브랜치를 체크아웃하세요.
 error-empty-tab-name = 탭 이름을 입력하세요.

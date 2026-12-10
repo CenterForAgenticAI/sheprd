@@ -1,6 +1,6 @@
 # Plan: Fleet v2, a fleet of any size
 
-**Phase 1 is built; the rest is design.** The fleet's signed log and its
+**Phases 1, 2, and 3 are built; the rest is design.** The fleet's signed log and its
 rules stay as `docs/relay-plan.md` (Fleet) describes them. What changes is
 how operations travel, who sees whom, how the log is kept private from
 relays, and the bounds.
@@ -10,7 +10,7 @@ relays, and the bounds.
 v1 carries the log from Sheprd's window over SSH. Every computer syncs every
 machine it reaches each time its heads move, so one change across 20
 computers costs up to 380 SSH commands, and nothing but removals spreads
-while Sheprd is closed. Bounds count members: 16 computers and 16 phones,
+while Sheprd is closed. Bounds counted members: 16 computers and 16 phones,
 because each member costs every host a relay dial key, an access-file entry,
 and a column in the grants table.
 
@@ -86,16 +86,80 @@ the dialer backs off and Sheprd's SSH worker keeps them current. Sheprd's
 worker leaves a member alone for an hour after its daemon synced it over the
 tunnel (`View::tunneled`).
 
-## Phase 2: one tunnel to the anchor, and presence
+## Phase 2: a session kept open to the anchor, and presence (built)
 
-Each member keeps its tunnel to the anchor open, and a warm one to standby
-1. The anchor holds a lease (30 s) its keepalives renew; when it lapses,
-standby 1 claims the next term, and members follow the highest term they
-reach. The anchor hands every member the roster of who is connected, their
-relays and addresses: unsigned, never in the log, shown as online in
-Devices and Settings > Fleet.
+`fleet::spread::follow`. A member keeps one session open to its anchor,
+with the purpose byte `follow` (`PURPOSE_FOLLOW`). Either side sends
+`Hello` when it opens, whenever its log moves (after the operations the
+other lacks), and every 10 minutes; a `Hello` naming less than this side
+holds is answered with what it lacks. `Ping` every 20 seconds keeps it
+open, and 60 seconds of silence ends it. While it is open, the member is
+never dialed for a change, and dials nothing either.
 
-## Phase 3: MLS, preference list, and bounds
+- **Tree, not consensus.** Every change crosses each open session once.
+  Members whose views of the anchor differ (one cannot reach it) follow
+  the next ranked instead, which follows the anchor in turn, so the
+  sessions form a tree a change floods.
+- **Standbys** are the next ranked computers. A member whose anchor goes
+  finds its session ended, fails to dial it, and follows the next ranked
+  within seconds; a peer that refuses the session (an older build) is
+  only synced by dialing, and not taken for gone.
+- **Presence.** The side dialed in to sends `Roster`, the members
+  connected to it, whenever one comes or goes. `View::online` is this
+  computer, the members it has a session with, and its anchor's roster.
+- **Bounds.** 1,024 sessions in, frames as in phase 1, a roster of 1,024.
+
+Not built: a warm second session to standby 1 and a lease with terms.
+Ranking and redialing take over within seconds without them; they wait
+for MLS, whose commits need one orderer at a time.
+
+## Phase 3: 32 computers, in a tree (built)
+
+- **32 computers.** `MAX_COMPUTERS` is 32: a plain host's access file
+  holds 32 members, and a host's 31 fleet dial keys leave room in a
+  relay's 64 for its own paired devices. Going further needs the relay
+  change of Phase 5.
+- **Older builds.** A build before this one refuses the 17th computer's
+  admission, and then everything signed after it. So `Hello` carries a
+  level (`exchange::LEVEL`, 1), the tree passes on what each computer said
+  (`Roster` down, `Below` up), and a daemon admits a computer past 16 only
+  once every other live computer said it runs level 1, and the joiner too
+  (`spread::room_for`): the joiner's build says its level beside the
+  bundle it hands over (`Answer::Bundle`, Bluetooth's `Joining`,
+  `Ask::Admit`, `fleet admit`), and one that says none is a build before
+  levels. Until then it names the computers to update. A
+  computer just admitted counts too, so past 16 they join one at a time,
+  each once the one before came online. A 17th computer is seated only
+  when its admitter had seen 16, so had checked them: two admitted at once
+  into a fleet of 15 keep the first only, as an older build does.
+- **Mixed builds still sync.** The level rides in `Hello` as one more
+  locator, which an older build looks up and does not find, and `Done`
+  keeps its shape; levelled `Roster` and `Below` go only to a side whose
+  `Hello` said level 1, an older one getting the ids-only roster it reads
+  and nothing up. Revocations reach every computer during a rollout.
+- **A tree, not a star.** A relay lets one route hold 32 sessions, so an
+  anchor followed by 31 computers would leave none for its own SSH. The
+  computers, ranked, form a tree laid out as a heap with at most 16 below
+  each (`exchange::parent`, `FANOUT`): the anchor holds 16 sessions, the
+  next one the following 16. The tree stands on the whole fleet, not on
+  what one computer reaches, so a computer that went moves only those
+  below it, to the nearest one above; each follows one ranked ahead, so no
+  two ever follow each other.
+- **Presence through the tree.** Each computer tells the one it follows
+  who is connected through it (`Below`), and is told everyone connected
+  (`Roster`). A member that reaches this computer stops being backed off
+  from at once, so the tree heals as soon as a computer is back.
+- **Passing on.** A computer handed a change from outside its place in the
+  tree passes it on, but only to members not connected to the tree.
+
+Measured (`fleet::tests::scale`, 32 daemons on one loopback relay, no
+Sheprd): 16 computers online in about 1.2 seconds; 16 more admitted one
+by one in about 5.5 seconds; all 32 online and in step about a second
+after the last joined; 10 changes signed at once on 10 computers reach
+all 32 in under a second with no tunnel dialed; at most 16 sessions open
+to any computer.
+
+## Phase 4: MLS, preference list, and Settings
 
 - The MLS group, ordered by the anchor, with external joins for devices
   offline a long time and its state passed through `sheprd-fleet-ffi` as an
@@ -104,13 +168,18 @@ Devices and Settings > Fleet.
   Anchor section: the anchor, its standbys, how many are connected, Choose
   the anchor (Automatic, a computer, a private relay), and a note on what a
   private relay adds.
-- The bounds above, behind a signed `Upgrade` that a computer issues only
-  once every live computer reports it understands it.
+- Phones' levels: a phone's replica on an older app refuses a 17th
+  computer like an older daemon does, and phones speak no tunnel session to
+  say what they run; until they do, an older phone app stops following the
+  fleet's log past 16 computers, failing closed, until it is updated.
 
-## Phase 4: relay mailbox and enrollment keys
+## Phase 5: relay mailbox, more computers, and enrollment keys
 
 - `fleet-mailbox` on relays that opt in: append, read from a cursor, a
   per-fleet byte budget, pruned to the latest uploaded checkpoint, access
   by a token derived from the MLS epoch.
+- Past 32 computers: one dial key per fleet on relays, derived from the
+  MLS epoch, grants as a deny list, and an agent access file that names a
+  fleet certificate rather than each member.
 - `Invite` enrollment keys for hosts.
 - Sheprd's SSH worker then only serves plain hosts and joining.
