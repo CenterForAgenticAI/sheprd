@@ -145,12 +145,13 @@ impl SettingsWindow {
     /// The service the editor shows.
     fn selected_review_service(&self) -> Option<&ServiceConfig> {
         let services = &self.config.reviews.services;
-        self.providers
-            .reviews
-            .selected
-            .as_deref()
-            .and_then(|id| services.iter().find(|s| s.id == id))
-            .or_else(|| services.first())
+        match self.providers.reviews.selected.as_deref() {
+            // A service just added is picked before the settings that hold
+            // it finish loading: show nothing until they do, rather than
+            // falling back to another one.
+            Some(id) => services.iter().find(|s| s.id == id),
+            None => services.first(),
+        }
     }
 
     pub(super) fn open_reviews_provider(&mut self, cx: &mut Context<Self>) {
