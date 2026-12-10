@@ -415,6 +415,14 @@ final class RemoteClient: Sendable {
         return try await send("GET", "/api/v2/usage/activity?\(Self.query(items))", bearer: bearer, timeout: 30)
     }
 
+    /// The person's own prompts, hours, and app counts over `range`, in
+    /// days that start at the phone's midnight. An older computer answers
+    /// 404.
+    func youSummary(_ range: YouSummary.Range, offsetMinutes: Int, bearer: String) async throws -> YouSummary {
+        let items = ["range": range.rawValue, "tz": String(offsetMinutes)]
+        return try await send("GET", "/api/v2/usage/you?\(Self.query(items))", bearer: bearer, timeout: 30)
+    }
+
     // MARK: Hosts
 
     /// The other hosts this computer may pair the phone with.

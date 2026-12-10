@@ -14,6 +14,7 @@ mod render;
 mod section;
 pub(crate) mod text;
 mod ui;
+pub(crate) mod you;
 
 #[cfg(test)]
 mod tests;

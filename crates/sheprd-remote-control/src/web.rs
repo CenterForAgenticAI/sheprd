@@ -43,6 +43,7 @@ mod update;
 mod uploads;
 pub(crate) mod usage;
 mod usage_activity;
+mod usage_you;
 mod workspace;
 
 pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
@@ -412,6 +413,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/usage", get(usage::get))
         .route("/api/v2/usage/activity", get(usage_activity::get))
         .route("/api/v2/usage/refresh", post(usage::refresh))
+        .route("/api/v2/usage/you", get(usage_you::get))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
             "/api/v2/workspaces/{workspace}/changes",
@@ -682,6 +684,8 @@ pub(crate) enum ApiError {
     Upload(#[from] uploads::Error),
     #[error(transparent)]
     UsageActivity(#[from] usage_activity::Error),
+    #[error(transparent)]
+    UsageYou(#[from] usage_you::Error),
     // keep-sorted end
 }
 
@@ -697,6 +701,7 @@ impl IntoResponse for ApiError {
             Self::Share(error) => error.status(),
             Self::Source(error) => error.status(),
             Self::UsageActivity(error) => error.status(),
+            Self::UsageYou(error) => error.status(),
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Auth(auth::Error::RateLimited | auth::Error::NearbyBusy) => {

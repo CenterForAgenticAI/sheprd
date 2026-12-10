@@ -2,7 +2,8 @@ import SheprdRemoteCore
 import SwiftUI
 
 /// Settings > Usage: what the agents on one computer spent over a range, by
-/// estimated cost or tokens, and every computer's plan limits under Limits.
+/// estimated cost or tokens, every computer's plan limits under Limits, and
+/// the person's own prompts and hours under You.
 /// Each computer is read on its own; a summary already read shows at once,
 /// and the last one stays, dimmed, while another is read.
 struct UsageScreen: View {
@@ -10,6 +11,7 @@ struct UsageScreen: View {
         case cost = "Cost"
         case tokens = "Tokens"
         case limits = "Limits"
+        case you = "You"
 
         var id: String { rawValue }
 
@@ -17,7 +19,7 @@ struct UsageScreen: View {
             switch self {
             case .cost: .cost
             case .tokens: .tokens
-            case .limits: nil
+            case .limits, .you: nil
             }
         }
     }
@@ -25,6 +27,8 @@ struct UsageScreen: View {
     @Environment(AppModel.self) private var model
     @State private var tab: Tab = Self.launchTab
     @State private var range: UsageSummary.Range = .month
+    /// The You page's range; it reaches a year, which Cost and Tokens don't.
+    @State private var youRange: YouSummary.Range = .month
     /// The picked computer; nil follows the first online one.
     @State private var device: String?
     /// The picked machine's host id; nil for all of them.
@@ -34,12 +38,16 @@ struct UsageScreen: View {
 
     private var store: UsageSummaryStore { UsageSummaryStore.shared }
     private var limits: ProviderUsageCache { ProviderUsageCache.shared }
+    private var you: YouSummaryStore { YouSummaryStore.shared }
 
     var body: some View {
         Group {
-            if tab == .limits {
+            switch tab {
+            case .limits:
                 ProvidersLimitsList { controls.padding(.bottom, 4) }
-            } else {
+            case .you:
+                UsageYouPage(computer: selectedComputer, range: youRange) { controls }
+            case .cost, .tokens:
                 summaryScroll
             }
         }
@@ -187,7 +195,13 @@ struct UsageScreen: View {
                 ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
-            if tab != .limits {
+            if tab == .you {
+                Picker("Range", selection: $youRange) {
+                    ForEach(YouSummary.Range.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                sourcePickers
+            } else if tab != .limits {
                 Picker("Range", selection: $range) {
                     ForEach(UsageSummary.Range.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -201,7 +215,8 @@ struct UsageScreen: View {
     @ViewBuilder
     private var sourcePickers: some View {
         let computers = model.shownComputers
-        let machines = selectedComputer.flatMap { store.machines[$0.device] } ?? displayed?.machines ?? []
+        // You counts the person, not a machine, so it has no machine filter.
+        let machines = tab == .you ? [] : selectedComputer.flatMap { store.machines[$0.device] } ?? displayed?.machines ?? []
         if computers.count > 1 || machines.count > 1 {
             HStack(spacing: 8) {
                 if computers.count > 1 {
@@ -287,8 +302,13 @@ struct UsageScreen: View {
         return shown.summary
     }
 
+    private var youKey: YouSummaryStore.Key? {
+        selectedComputer.map { YouSummaryStore.Key(device: $0.device, range: youRange) }
+    }
+
     private var busy: Bool {
         if tab == .limits { return limits.refreshing }
+        if tab == .you { return youKey.flatMap { you.entries[$0]?.loading } ?? false }
         return key.flatMap { store.entries[$0]?.loading } ?? false
     }
 
@@ -297,12 +317,16 @@ struct UsageScreen: View {
             await limits.loadAll(model: model, forceRefresh: true)
             return
         }
+        if tab == .you {
+            if let youKey { await you.load(youKey, model: model) }
+            return
+        }
         async let plans: Void = limits.loadAll(model: model, forceRefresh: false)
         if let key { await store.load(key, model: model) }
         await plans
     }
 
-    /// `-usageTab limits|cost|tokens` opens that view, for screenshots.
+    /// `-usageTab limits|cost|tokens|you` opens that view, for screenshots.
     private static var launchTab: Tab {
         #if DEBUG
         if let raw = UserDefaults.standard.string(forKey: "usageTab"),

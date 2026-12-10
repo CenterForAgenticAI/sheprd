@@ -78,6 +78,64 @@ the phone's offset from UTC. The daemon reads its computer's index read-only;
 without an index the summary is empty. Times are Unix milliseconds and costs
 are US dollars.
 
+## Your own use
+
+The Usage section's **You** page shows it, over 7, 30, 90 or 365 days:
+leverage, your hours and your agents', prompts, new worktrees and your
+streak, each against the span before. It also shows your hours and your
+agents' for each day, prompts by hour of the day, a square for every day
+over 90 and 365 days, your prompts and what the app counted, and the
+devices, agents, models, projects, and commands you used most. It reads
+again once a minute while it is open. The clicks and keys it shows include
+what the app counted since it last saved them.
+
+`sheprd-acp traces habits` summarizes your own use rather than the agents'
+tokens: prompts you sent, from which device, words, images, active days and
+streaks, prompts by hour, agents, models, projects, and new worktrees. It
+reads the same traces index, so every session the index holds already
+counts, back to its oldest prompt (`history_since`). Nothing needs a
+separate backfill.
+
+```sh
+sheprd-acp traces habits --range 365d
+sheprd-acp traces habits --range 30d --host HOST_ID --json
+```
+
+On the command line, `--range` is `7d`, `30d` (the default), `90d`, or
+`365d`. Days start at local midnight. The command counts only prompts a person typed. It skips
+what agents record as user messages without a person writing them: task
+notifications, slash commands and their output, a compacted conversation's
+summary, and automated reviews. A prompt sent from Sheprd is stored as
+several blocks: Sheprd's note, your text, any added context, and attached
+files. These count once, and the note says whether the prompt came from the
+desktop, the phone, or a terminal.
+
+`--json` prints the same summary the phones' You pages read from
+`GET /api/v2/usage/you?range=30d&tz=MINUTES`, where `tz` is the phone's
+offset from UTC in minutes. The daemon reads its computer's index
+read-only, and the app's counts from the same state directory. Without
+either the summary is empty. Times are Unix milliseconds, and project
+counts are agent milliseconds.
+
+The hours are estimates. Your time is the time since your previous prompt,
+at most 10 minutes per prompt. An agent's time is the sum of pauses between
+its events, each up to 10 minutes. A pause that ends at your next prompt
+doesn't count. Agent time adds up across sessions that run at once, and
+leverage is agent time divided by yours. A worktree counts on the day of
+its first indexed session, and sessions in a worktree's subdirectories
+count for the worktree.
+
+The app counts what no agent log holds: clicks, keystrokes, keystrokes that
+ran a shortcut, commands run from shortcuts, menus, or the palette, and how
+far the pointer moved inside Sheprd's windows. It keeps only counts, never
+which keys were pressed or where. It adds them to
+`$XDG_STATE_HOME/herdr/gpui/habits/counts.json` about once a minute and
+when it quits; on macOS and Linux that is
+`~/.local/state/herdr/gpui/habits/counts.json` unless `XDG_STATE_HOME` is
+set. The file is private and keeps at most 800 days. These counts start on
+the day the app first ran with them, given as `app.since`. Pointer travel
+assumes 100 points an inch.
+
 ## Native captures
 
 ```sh
@@ -87,6 +145,6 @@ HOME=$(mktemp -d) HERDR_TEST_USAGE_ONLY=1 \
   target/debug/sheprd --sidebar-test
 ```
 
-This saves the Cost page in dark and light themes, the Tokens page, and a
-narrow window, drawn from a made-up summary. It never reads a person's
-sessions.
+This saves the Cost page in dark and light themes, the Tokens page, a
+narrow window, and the You page (`you-*`) in the same themes and widths,
+drawn from made-up summaries. It never reads a person's sessions.

@@ -48,23 +48,26 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.UsageMetric
 import org.sheprd.model.UsageRange
 import org.sheprd.model.UsageSummary
+import org.sheprd.model.YouRange
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
 
-/** The Usage page's three views; Limits hosts the plan limits page. */
+/** The Usage page's views; Limits hosts the plan limits page and You your own habits. */
 enum class UsageView(val label: String, val metric: UsageMetric?) {
     COST("Cost", UsageMetric.COST),
     TOKENS("Tokens", UsageMetric.TOKENS),
     LIMITS("Limits", null),
+    YOU("You", null),
 }
 
-/** Cost and token activity per computer, with plan limits as the third view. */
+/** Cost and token activity per computer, plan limits, and your own prompting habits. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UsagePage(fleet: FleetController) {
     val state by fleet.state.collectAsState()
     var view by rememberSaveable { mutableStateOf(UsageView.COST) }
     var range by rememberSaveable { mutableStateOf(UsageRange.DEFAULT) }
+    var youRange by rememberSaveable { mutableStateOf(YouRange.DEFAULT) }
 
     Column(Modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -81,25 +84,40 @@ fun UsagePage(fleet: FleetController) {
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            UsageRange.entries.forEach { option ->
-                FilterChip(
-                    selected = range == option,
-                    onClick = { range = option },
-                    enabled = view != UsageView.LIMITS,
-                    label = { Text(option.label) },
-                )
+            if (view == UsageView.YOU) {
+                YouRange.entries.forEach { option ->
+                    FilterChip(
+                        selected = youRange == option,
+                        onClick = { youRange = option },
+                        label = { Text(option.label) },
+                    )
+                }
+            } else {
+                UsageRange.entries.forEach { option ->
+                    FilterChip(
+                        selected = range == option,
+                        onClick = { range = option },
+                        enabled = view != UsageView.LIMITS,
+                        label = { Text(option.label) },
+                    )
+                }
             }
         }
         val metric = view.metric
         Box(Modifier.weight(1f)) {
-            if (metric == null) {
-                LimitsView(fleet)
-            } else if (state.machines.isEmpty()) {
-                Column(Modifier.padding(16.dp)) {
-                    NoticeCard("Pair a computer to see its token usage and estimated cost.")
+            when {
+                view == UsageView.LIMITS -> LimitsView(fleet)
+                state.machines.isEmpty() -> Column(Modifier.padding(16.dp)) {
+                    NoticeCard(
+                        if (view == UsageView.YOU) {
+                            "Pair a computer to see how you work with your agents."
+                        } else {
+                            "Pair a computer to see its token usage and estimated cost."
+                        },
+                    )
                 }
-            } else {
-                UsageActivityContent(fleet = fleet, metric = metric, range = range)
+                view == UsageView.YOU || metric == null -> UsageYouContent(fleet = fleet, range = youRange)
+                else -> UsageActivityContent(fleet = fleet, metric = metric, range = range)
             }
         }
     }
@@ -263,7 +281,7 @@ private fun LazyListScope.activityItems(
 
 /** The computer picker, and the fleet machine filter inside that computer's summary. */
 @Composable
-private fun UsagePickers(
+internal fun UsagePickers(
     computers: List<Triple<String, String, Boolean>>,
     device: String,
     onDevice: (String) -> Unit,

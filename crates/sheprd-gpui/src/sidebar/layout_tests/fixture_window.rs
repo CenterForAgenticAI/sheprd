@@ -131,6 +131,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         devices_overview: Default::default(),
         machines: Default::default(),
         usage_activity: Default::default(),
+        usage_you: Default::default(),
         checkpoints: Default::default(),
         port_forwards: Default::default(),
         remote_browser: Vec::new(),

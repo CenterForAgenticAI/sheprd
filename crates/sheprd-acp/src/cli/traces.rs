@@ -13,10 +13,11 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
     let mut at = None;
     let mut host = None;
     let mut range = sheprd_traces::usage::summary::Range::default();
+    let mut span = sheprd_traces::habits::Range::default();
     while let Some(arg) = args.next() {
         match (action.as_str(), arg.to_str()) {
             (
-                "index" | "watch" | "list" | "activity" | "overlap" | "peers" | "usage",
+                "index" | "watch" | "list" | "activity" | "overlap" | "peers" | "usage" | "habits",
                 Some("--json"),
             ) => json = true,
             ("exchange", Some("--stream")) => stream = true,
@@ -25,10 +26,17 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
                 agent = Some(AgentKind::parse(&name).ok_or(Error::UnknownAgent(name))?);
             }
             ("list", Some("--limit")) => limit = number(args.next(), "--limit")?,
-            ("overlap" | "usage", Some("--host")) => host = Some(utf8(args.next(), "--host")?),
+            ("overlap" | "usage" | "habits", Some("--host")) => {
+                host = Some(utf8(args.next(), "--host")?)
+            }
             ("usage", Some("--range")) => {
                 let name = utf8(args.next(), "--range")?;
                 range = sheprd_traces::usage::summary::Range::parse(&name)
+                    .ok_or(Error::MissingValue("--range"))?;
+            }
+            ("habits", Some("--range")) => {
+                let name = utf8(args.next(), "--range")?;
+                span = sheprd_traces::habits::Range::parse(&name)
                     .ok_or(Error::MissingValue("--range"))?;
             }
             ("overlap", Some("--at")) => at = Some(number(args.next(), "--at")?),
@@ -51,6 +59,11 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
         },
         "activity" => Command::Activity { days, json },
         "usage" => Command::Usage { range, host, json },
+        "habits" => Command::Habits {
+            range: span,
+            host,
+            json,
+        },
         _ => return Err(Error::UnknownOption(action.into())),
     };
     Ok(Parsed::Traces(command))
