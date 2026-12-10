@@ -24,10 +24,11 @@ pub const VERSION: u32 = 1;
 /// `Change::RailPanelRemove`, `Command::UpsertRailPanel`, and
 /// `Command::RemoveRailPanel`, 11 is worktree-scoped right-sidebar panels:
 /// `Transcript::worktree_rail_panels`, `Change::WorktreeRailPanels`,
-/// `Command::UpsertWorktreeRailPanel`, and `Command::RemoveWorktreeRailPanel`.
+/// `Command::UpsertWorktreeRailPanel`, and `Command::RemoveWorktreeRailPanel`,
+/// 12 is `Command::Restart` and `restarts` on a failed status.
 /// A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 11;
+pub const REVISION: u32 = 12;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -234,6 +235,10 @@ pub enum Command {
     RemoveWorktreeRailPanel {
         id: String,
     },
+    /// Starts an agent that failed or exited again, continuing its session.
+    /// Send it only to a chat whose [`Status`](crate::Status) says it
+    /// `restarts` (revision 12).
+    Restart,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

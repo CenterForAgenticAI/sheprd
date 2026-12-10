@@ -10,18 +10,20 @@
 //! locks, ends waits on the agent, and lets "finished" notifications fire
 //! once.
 
-use super::listed::Listed;
+use super::{ChatMark, listed::Listed};
 use crate::{
     SheprdWindow,
     chat::{ChatInput, chats::ChatPane, drafts::Place},
     core_terminals::Host,
+    i18n::fl,
     session_model::Sessions,
 };
 use sheprd_backend::{TerminalId, TerminalInfo};
-use sheprd_chat_protocol::Standing;
+use sheprd_chat_protocol::{Standing, Transcript};
 use sheprd_client::protocol::{AgentStatus, ClientShellAgent, ClientShellSnapshot, ClientShellTab};
 use sheprd_session::{Keeper, session::most_pressing};
 use std::{
+    collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
 };
@@ -35,6 +37,63 @@ pub(crate) struct Reading {
     running: usize,
     /// The turn's status, whatever runs on after it.
     turn: AgentStatus,
+    /// What its chat says of itself, while this window is attached to one
+    /// that says.
+    said: Option<Said>,
+}
+
+/// What a chat says that a status has no word for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Said {
+    /// When its latest turn ended, in Unix milliseconds.
+    ended_ms: Option<u64>,
+    /// It asks a question, rather than for leave to run a tool.
+    question: bool,
+    standing: Standing,
+    /// When the turn running now began.
+    started_ms: Option<u64>,
+}
+
+impl Said {
+    fn of(transcript: &Transcript) -> Self {
+        let standing = transcript.standing();
+        Self {
+            // A running turn says its own time, and may be long.
+            ended_ms: (!standing.in_turn())
+                .then(|| transcript.last_turn_ended_ms())
+                .flatten(),
+            question: transcript
+                .permissions
+                .first()
+                .is_some_and(|asked| asked.question.is_some()),
+            standing,
+            started_ms: transcript.turn.map(|turn| turn.started_ms),
+        }
+    }
+}
+
+/// The word at the end of an agent's row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Word {
+    /// It only informs, and is drawn muted.
+    pub(crate) quiet: bool,
+    pub(crate) text: String,
+    /// It is a time, which names no state to a screen reader.
+    pub(crate) time: bool,
+}
+
+/// How long a turn has run, by the minute: the sidebar is cached, and a
+/// second hand would rebuild it every second.
+fn running_for(ms: u64) -> String {
+    match ms / 60_000 {
+        0 => fl!("sidebar-word-under-minute"),
+        minutes @ 1..60 => fl!("sidebar-word-minutes", count = minutes),
+        minutes => fl!(
+            "sidebar-word-hours",
+            hours = minutes / 60,
+            minutes = minutes % 60
+        ),
+    }
 }
 
 impl Reading {
@@ -42,6 +101,7 @@ impl Reading {
         Self {
             monitors: 0,
             running: 0,
+            said: None,
             turn: status,
         }
     }
@@ -53,14 +113,63 @@ impl Reading {
             return Self::reported(reported);
         };
         let transcript = chat.session.transcript();
+        // An observed agent's log does not say when it waits or ends.
+        let said = match chat.input() {
+            ChatInput::Composer => Some(Said::of(transcript)),
+            ChatInput::ReadOnly | ChatInput::Terminal => None,
+        };
         Self {
             monitors: crate::sidebar::monitors::running(transcript),
             running: transcript.still_running(),
-            // An observed agent's log does not say when it waits or ends.
-            turn: match chat.input() {
-                ChatInput::Composer => turn_status(reported, transcript.standing(), rest),
-                ChatInput::ReadOnly | ChatInput::Terminal => reported,
-            },
+            said,
+            turn: said.map_or(reported, |said| turn_status(reported, said.standing, rest)),
+        }
+    }
+
+    /// The mark to draw for `shown`, one of this reading's statuses, when
+    /// the status's own would say less.
+    fn mark_for(self, shown: AgentStatus) -> Option<ChatMark> {
+        match self.said.map(|said| said.standing) {
+            Some(Standing::Failed) => Some(ChatMark::Failed),
+            Some(Standing::Starting) if shown != AgentStatus::Working => Some(ChatMark::Starting),
+            _ => (shown == AgentStatus::Working && self.turn != AgentStatus::Working)
+                .then_some(ChatMark::Background),
+        }
+    }
+
+    pub(crate) fn row_mark(self) -> Option<ChatMark> {
+        self.mark_for(self.row())
+    }
+
+    /// What the agent's row says at its end, at `now_ms`: none without a
+    /// chat here that says, or with nothing to add to the mark.
+    pub(crate) fn word(self, now_ms: u64) -> Option<Word> {
+        let said = self.said?;
+        let word = |text: String| Word {
+            quiet: false,
+            text,
+            time: false,
+        };
+        let quiet = |text: String| Word {
+            quiet: true,
+            ..word(text)
+        };
+        let time = |word: Word| Word { time: true, ..word };
+        match said.standing {
+            Standing::Asking if said.question => Some(word(fl!("sidebar-word-question"))),
+            Standing::Asking => Some(word(fl!("sidebar-word-permission"))),
+            Standing::SignIn => Some(word(fl!("sidebar-word-sign-in"))),
+            Standing::Failed => Some(word(fl!("sidebar-word-failed"))),
+            Standing::Starting => Some(quiet(fl!("sidebar-word-starting"))),
+            Standing::Working => said
+                .started_ms
+                .map(|started| time(word(running_for(now_ms.saturating_sub(started))))),
+            Standing::Idle | Standing::Exited if self.running > 0 => {
+                Some(quiet(fl!("sidebar-word-running", count = self.running)))
+            }
+            Standing::Idle | Standing::Exited => said
+                .ended_ms
+                .map(|ended| time(quiet(crate::ago::text(now_ms.saturating_sub(ended) / 1000)))),
         }
     }
 
@@ -71,7 +180,7 @@ impl Reading {
     }
 
     /// For the agent's own row, whose unread dot says a turn finished.
-    fn row(self) -> AgentStatus {
+    pub(crate) fn row(self) -> AgentStatus {
         self.turn.while_running(self.running)
     }
 
@@ -138,15 +247,49 @@ fn rollup(
     if changed { top } else { reported }
 }
 
+/// The status of a tab holding `agents`, each given as the daemon reported
+/// it and as its chat reads, and the mark to draw for it.
+fn tab_status(
+    reported: AgentStatus,
+    agents: impl Iterator<Item = (AgentStatus, Reading)> + Clone,
+) -> (AgentStatus, Option<ChatMark>) {
+    let status = rollup(
+        reported,
+        agents.clone().map(|(told, reading)| (told, reading.tab())),
+    );
+    let marks = agents.map(|(_, reading)| (reading.tab(), reading.mark_for(reading.tab())));
+    (status, shared_mark(status, marks))
+}
+
+/// The mark of a tab or workspace showing `status`, from how each of its
+/// agents shows there: an agent's own when every agent in that status draws
+/// it, so a failed chat never hides a question, nor a shell left running an
+/// agent at work.
+fn shared_mark(
+    status: AgentStatus,
+    agents: impl IntoIterator<Item = (AgentStatus, Option<ChatMark>)>,
+) -> Option<ChatMark> {
+    let mut marks = agents
+        .into_iter()
+        .filter(|(shown, _)| *shown == status)
+        .map(|(_, mark)| mark);
+    let first = marks.next()??;
+    marks.all(|mark| mark.is_some()).then_some(first)
+}
+
 impl SheprdWindow {
-    /// The status `agent`'s row shows, of the host at `index`.
-    pub(crate) fn listed_status(&self, index: usize, agent: &Listed<'_>) -> AgentStatus {
+    /// What `agent` is doing, of the host at `index`.
+    pub(crate) fn listed_reading(&self, index: usize, agent: &Listed<'_>) -> Reading {
         Reading::of(
             self.listed_chat_pane(index, agent),
             agent.status(),
             rest(!agent.is_core(), agent.focused()),
         )
-        .row()
+    }
+
+    /// The status `agent`'s row shows, of the host at `index`.
+    pub(crate) fn listed_status(&self, index: usize, agent: &Listed<'_>) -> AgentStatus {
+        self.listed_reading(index, agent).row()
     }
 
     /// The chat pane of `agent`, while this window attaches to it.
@@ -182,36 +325,36 @@ impl SheprdWindow {
         )
     }
 
-    /// The status a Herdr 1 tab of the selected host shows.
+    /// The status a Herdr 1 tab of the selected host shows, and its mark.
     pub(crate) fn herdr_tab_status(
         &self,
         snapshot: &ClientShellSnapshot,
         tab: &ClientShellTab,
-    ) -> AgentStatus {
+    ) -> (AgentStatus, Option<ChatMark>) {
         let agents = snapshot
             .agents
             .iter()
             .filter(|agent| agent.tab_id == tab.tab_id)
             .map(|agent| {
                 let reading = self.herdr_reading(self.selected_endpoint, agent);
-                (agent.agent_status, reading.tab())
+                (agent.agent_status, reading)
             });
-        rollup(tab.agent_status, agents)
+        tab_status(tab.agent_status, agents)
     }
 
     /// The status a tab of `host`'s herdr-core shows, whose core reports
-    /// `reported` for its `terminals` together.
+    /// `reported` for its `terminals` together, and its mark.
     pub(crate) fn core_tab_status(
         &self,
         host: &Host,
         reported: AgentStatus,
         terminals: &[&TerminalId],
-    ) -> AgentStatus {
+    ) -> (AgentStatus, Option<ChatMark>) {
         let agents = terminals
             .iter()
             .filter_map(|terminal| self.core_terminals.reported(host, terminal))
-            .map(|info| (info.agent, self.core_reading(host, info).tab()));
-        rollup(reported, agents)
+            .map(|info| (info.agent, self.core_reading(host, info)));
+        tab_status(reported, agents)
     }
 
     /// [`Self::sessions`] as the window shows them: for looks only, as what
@@ -230,6 +373,7 @@ impl SheprdWindow {
             (Keeper::Herdr1, &mut sessions.herdr_1),
             (Keeper::App, &mut sessions.core),
         ];
+        let marks = &mut sessions.marks;
         for (keeper, slot) in slots {
             let Some(session) = slot else {
                 continue;
@@ -261,7 +405,7 @@ impl SheprdWindow {
                 .zip(&readings)
                 .all(|(agent, reading)| *reading == Reading::reported(agent.status));
             if !as_told {
-                show(Arc::make_mut(session), &readings);
+                show(Arc::make_mut(session), &readings, marks);
             }
         }
         sessions
@@ -269,17 +413,28 @@ impl SheprdWindow {
 
     /// What the attached chats say that a cached sidebar, tab strip, or
     /// hosted layout shows, as one number: one that stays the same needs no
-    /// redraw. Read on every poll, so it allocates nothing.
+    /// redraw. The times count by the unit their words do. Read on every
+    /// poll, so it allocates nothing.
     pub(crate) fn chat_marks_stamp(&self) -> u64 {
+        let now_ms = now_ms();
         self.chats
             .panes()
             .filter(|chat| chat.attached())
             .map(|chat| {
                 let transcript = chat.session.transcript();
+                let said = Said::of(transcript);
+                let minutes = |then: Option<u64>| then.map(|at| now_ms.saturating_sub(at) / 60_000);
                 let mut hasher = DefaultHasher::new();
                 (
                     &chat.target.pane_id,
-                    transcript.standing(),
+                    (said.standing, said.question),
+                    minutes(said.started_ms),
+                    // After an hour the word counts hours, then days.
+                    minutes(said.ended_ms).map(|minutes| match minutes {
+                        0..60 => (0, minutes),
+                        60..1440 => (1, minutes / 60),
+                        _ => (2, minutes / 1440),
+                    }),
                     transcript.still_running(),
                     crate::sidebar::monitors::running(transcript),
                 )
@@ -291,9 +446,21 @@ impl SheprdWindow {
     }
 }
 
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
 /// Puts the `readings` of `session`'s agents, in their order, on the agents,
-/// their tabs, and their workspaces.
-fn show(session: &mut sheprd_session::Session, readings: &[Reading]) {
+/// their tabs, and their workspaces, whose marks go to `marks` by id.
+fn show(
+    session: &mut sheprd_session::Session,
+    readings: &[Reading],
+    marks: &mut HashMap<String, ChatMark>,
+) {
     let agents = &session.agents;
     for workspace in &mut session.workspaces {
         let inside = || {
@@ -312,6 +479,16 @@ fn show(session: &mut sheprd_session::Session, readings: &[Reading]) {
                 tab.status,
                 agents.map(|(agent, reading)| (agent.status, reading.tab())),
             );
+        }
+        let mark = shared_mark(
+            status,
+            inside().map(|(_, reading)| {
+                let shown = reading.workspace();
+                (shown, reading.mark_for(shown))
+            }),
+        );
+        if let Some(mark) = mark {
+            marks.insert(workspace.id.clone(), mark);
         }
         workspace.status = status;
     }

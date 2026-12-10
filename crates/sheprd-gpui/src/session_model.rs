@@ -148,6 +148,9 @@ pub(crate) struct Sessions {
     /// installed is online by.
     pub(crate) core_answers: bool,
     pub(crate) herdr_1: Option<Arc<Session>>,
+    /// The workspaces whose chats say more than a status does, by id; filled
+    /// only as the window shows them (`SheprdWindow::shown_sessions`).
+    pub(crate) marks: HashMap<String, crate::sidebar::ChatMark>,
 }
 
 impl Sessions {
@@ -216,6 +219,18 @@ impl Sessions {
 
     pub(crate) fn workspace(&self, id: &str) -> Option<&Workspace> {
         self.workspaces().find(|workspace| workspace.id == id)
+    }
+
+    /// The mark `workspace`'s row draws while it shows `status`: none for the
+    /// head of a folded group, which shows another member's.
+    pub(crate) fn mark(
+        &self,
+        workspace: &Workspace,
+        status: sheprd_client::protocol::AgentStatus,
+    ) -> Option<crate::sidebar::ChatMark> {
+        (status == workspace.status)
+            .then(|| self.marks.get(&workspace.id).copied())
+            .flatten()
     }
 
     pub(crate) fn is_empty(&self) -> bool {

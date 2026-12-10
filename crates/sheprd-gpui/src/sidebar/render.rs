@@ -503,6 +503,7 @@ impl SheprdWindow {
                 } else {
                     workspace.status
                 };
+                let drawn = sessions.mark(workspace, shown_status);
                 let muted = silenced.workspace(&workspace.id);
                 let picked = self.space_selection.contains(&endpoint_id, &workspace.id);
                 let lines = if spaces_custom {
@@ -683,7 +684,7 @@ impl SheprdWindow {
                             closed_project,
                         ),
                     })),
-                    &row_cx,
+                    &row_cx.marked(drawn, false),
                 )
                 .selected(focused)
                 .highlighted(revealed || picked || (selected && menu_target == Some(id.as_str())))

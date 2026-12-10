@@ -58,6 +58,7 @@ fn only_running_monitors_of_a_live_agent_count() {
         },
         Status::Failed {
             message: "failed".into(),
+            restarts: false,
         },
     ] {
         assert_eq!(running(&transcript(status.clone(), &live)), 0, "{status:?}");

@@ -210,12 +210,19 @@ impl SheprdWindow {
         let place = (!nested).then(|| agent.place()).flatten();
         // Working while its chat still runs something after the turn; the
         // integration's own words name the status the daemon reported.
-        let shown = self.listed_status(index, &agent);
+        let reading = self.listed_reading(index, &agent);
+        let shown = reading.row();
+        let word = reading.word(crate::sidebar::agents::live::now_ms());
+        let quiet = word.as_ref().is_some_and(|word| word.quiet);
         let status = status_text(shown);
         let state = if shown == agent.status() {
             agent.state_label(&status)
         } else {
             std::borrow::Cow::Borrowed(status.as_str())
+        };
+        let state = match &word {
+            Some(word) if !word.time => std::borrow::Cow::Borrowed(word.text.as_str()),
+            _ => state,
         };
         let spoken = crate::sidebar::accessibility::agent_name(
             agent_name,
@@ -265,6 +272,7 @@ impl SheprdWindow {
         } else {
             row_cx
         };
+        let row_cx = &row_cx.marked(reading.row_mark(), quiet);
         Cell::new(
             rows,
             RowData::Agent(AgentRow {
@@ -279,7 +287,8 @@ impl SheprdWindow {
                     .sidebar_layout
                     .agents
                     .shows_status_text(agent.identity())
-                    .then_some(state),
+                    .then_some(state)
+                    .or_else(|| word.as_ref().map(|word| word.text.as_str().into())),
                 lines,
             }),
             row_cx,

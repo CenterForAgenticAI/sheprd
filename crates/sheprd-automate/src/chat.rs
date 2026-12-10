@@ -314,7 +314,7 @@ pub(crate) fn wait_ready_at(address: &Path, endpoint: &str, until: Until<'_>) ->
             Ok((mut stream, mut state)) => loop {
                 match &state.status {
                     Status::Idle => return Ok(state),
-                    Status::Failed { message } => {
+                    Status::Failed { message, .. } => {
                         return Err(Error::Failed {
                             message: message.clone(),
                         });
@@ -399,7 +399,7 @@ pub(crate) fn send_prompt_over(
         return Err(Error::ReadOnly);
     }
     match &state.status {
-        Status::Failed { message } => {
+        Status::Failed { message, .. } => {
             return Err(Error::Failed {
                 message: message.clone(),
             });
@@ -486,7 +486,7 @@ pub(crate) fn send_prompt_over(
                 change: Change::Status { status },
                 ..
             } => match status {
-                Status::Failed { message } => return Err(Error::Failed { message }),
+                Status::Failed { message, .. } => return Err(Error::Failed { message }),
                 Status::Exited { message, .. } => {
                     return Err(Error::Closed { reason: message });
                 }

@@ -2,12 +2,17 @@
 //! and what it asks of the person, that the reports to Herdr and every
 //! indicator share.
 
+use serde::{Deserialize, Serialize};
+
 use super::{Status, Transcript};
 
-/// What a chat is doing, or needs from the person.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+/// What a chat is doing, or needs from the person. Sent to phones by name,
+/// as a list row shows it.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Standing {
     /// The agent is starting or its session is being created.
+    #[default]
     Starting,
     /// Waiting for the next prompt.
     Idle,
@@ -37,6 +42,19 @@ impl Standing {
 }
 
 impl Transcript {
+    /// When the latest turn ended: `None` when none has, or the program that
+    /// ended it predates the time stamp, rather than an older turn's time.
+    pub fn last_turn_ended_ms(&self) -> Option<u64> {
+        self.entries
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.kind {
+                super::EntryKind::Turn(turn) => Some(turn.ended_ms),
+                _ => None,
+            })
+            .flatten()
+    }
+
     /// Where the chat stands. A running turn outweighs a sign-in prompt: the
     /// agent answers, so it has an account to answer with. The prompt outlasts
     /// the agent's process: many quit once refused for want of an account, and

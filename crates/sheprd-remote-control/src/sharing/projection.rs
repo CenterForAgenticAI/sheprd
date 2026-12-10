@@ -119,6 +119,7 @@ impl Projection {
                 Status::Working => Status::Working,
                 Status::Failed { .. } => Status::Failed {
                     message: String::new(),
+                    restarts: false,
                 },
                 Status::Exited { .. } => Status::Exited {
                     message: String::new(),
