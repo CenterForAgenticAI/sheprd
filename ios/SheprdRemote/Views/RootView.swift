@@ -21,6 +21,17 @@ struct RootView: View {
     @State private var account = AccountState()
 
     /// Where the window stands, for `countsMoves`.
+    /// What the avatar follows: the links, and the GitHub accounts the
+    /// computers offer, which change apart from them.
+    private struct AccountKey: Equatable {
+        var connections: [FleetSignals.MachineConnection]
+        var gitHub: [[Home.GitHubAccount]]
+    }
+
+    /// The tabs whose first screen is on screen, with nothing pushed over
+    /// it however it was opened, for the floating New Workspace.
+    @State private var rootsShown: Set<RootTab> = []
+
     private struct Place: Equatable {
         var tab: RootTab
         var home: [Route]
@@ -155,8 +166,11 @@ struct RootView: View {
         .overlay { PullRequestDemoRoot() }
         #endif
         .task { await account.follow() }
-        // A computer may offer its GitHub account once it connects.
-        .task(id: model.fleet.signals.connections) { await account.update(from: model.fleet) }
+        // A computer may offer its GitHub account once it connects, or
+        // start or stop offering one while connected.
+        .task(id: AccountKey(connections: model.fleet.signals.connections, gitHub: model.fleet.signals.gitHubAccounts)) {
+            await account.update(from: model.fleet)
+        }
         // Along the top edge on every screen; sheets carry their own.
         .overlay(alignment: .top) { SyncBar().ignoresSafeArea(edges: .top) }
         // The split view reports its own.
@@ -274,29 +288,31 @@ struct RootView: View {
         return TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: RootTab.home) {
                 NavigationStack(path: $homePath) {
-                    HomeTab(pairing: $window.pairing).makesRoomForConnectionToast().withRoutes()
+                    HomeTab(pairing: $window.pairing).tracksRoot(.home, in: $rootsShown).makesRoomForConnectionToast().withRoutes()
                 }
                 .environment(\.workspaceDestination, .pending)
                 .pushesRoutes(onto: $homePath)
                 // No tabs until there is something to show in them.
                 .slidesTabBar(hidden: !homePath.isEmpty || !showsTabs)
-                .connectionToast(pairing: $window.pairing, newWorkspace: floats && homePath.isEmpty)
+                .connectionToast(pairing: $window.pairing, newWorkspace: floats && rootsShown.contains(.home))
             }
             .badge(model.fleet.signals.waiting)
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
                 NavigationStack(path: $workspacesPath) {
-                    WorkspacesTab(query: $workspacesQuery).makesRoomForConnectionToast().withRoutes()
+                    WorkspacesTab(query: $workspacesQuery).tracksRoot(.workspaces, in: $rootsShown).makesRoomForConnectionToast().withRoutes()
                 }
                 .pushesRoutes(onto: $workspacesPath)
                 .slidesTabBar(hidden: !workspacesPath.isEmpty)
-                .connectionToast(pairing: $window.pairing, newWorkspace: floats && workspacesPath.isEmpty)
+                .connectionToast(pairing: $window.pairing, newWorkspace: floats && rootsShown.contains(.workspaces))
             }
             Tab("GitHub", image: "GitHubMark", value: RootTab.pullRequests) {
                 // A workspace opened from a pull request's menu goes on the
                 // path, with the tabs it opens in turn.
-                NavigationStack(path: $gitHubPath) { PullRequestsTab().makesRoomForConnectionToast().withRoutes() }
-                    .pushesRoutes(onto: $gitHubPath)
-                    .connectionToast(pairing: $window.pairing, newWorkspace: floats && gitHubPath.isEmpty)
+                NavigationStack(path: $gitHubPath) {
+                    PullRequestsTab().tracksRoot(.pullRequests, in: $rootsShown).makesRoomForConnectionToast().withRoutes()
+                }
+                .pushesRoutes(onto: $gitHubPath)
+                .connectionToast(pairing: $window.pairing, newWorkspace: floats && rootsShown.contains(.pullRequests))
             }
         }
         // The Workspaces tab's own New Workspace gives way to this one,
@@ -452,6 +468,14 @@ struct CreatingSheet: View {
 extension View {
     func withRoutes() -> some View {
         navigationDestination(for: Route.self) { $0.screen.makesRoomForConnectionToast() }
+    }
+
+    /// Notes in `shown` while this tab's first screen is on screen: a page
+    /// pushed over it, by path or by `navigationDestination(item:)`, makes
+    /// it disappear.
+    func tracksRoot(_ tab: RootTab, in shown: Binding<Set<RootTab>>) -> some View {
+        onAppear { shown.wrappedValue.insert(tab) }
+            .onDisappear { shown.wrappedValue.remove(tab) }
     }
 
     /// Slides a tab's bar in and out with its stack. The screens pushed on

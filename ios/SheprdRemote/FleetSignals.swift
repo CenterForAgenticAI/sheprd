@@ -45,6 +45,9 @@ final class FleetSignals {
 
     private(set) var waiting = 0
     private(set) var connections: [MachineConnection] = []
+    /// The GitHub accounts each computer offers (`github_hosts`), for the
+    /// avatar, which changes without the links changing.
+    private(set) var gitHubAccounts: [[Home.GitHubAccount]] = []
     private(set) var gitHubRepositories: [String] = []
     private(set) var filterWorkspaces: [FilterWorkspace] = []
 
@@ -66,6 +69,8 @@ final class FleetSignals {
             )
         }
         if connections != nextConnections { connections = nextConnections }
+        let nextAccounts = machines.map { $0.home?.githubHosts ?? [] }
+        if gitHubAccounts != nextAccounts { gitHubAccounts = nextAccounts }
 
         var repoSet = Set<String>()
         var nextWorkspaces: [FilterWorkspace] = []

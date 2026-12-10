@@ -70,13 +70,25 @@ public enum AccountSummary {
         return "Idle\(cpu)"
     }
 
+    /// An account's tightest plan limit, as the account sheet lists it.
+    public struct Limit: Equatable, Identifiable, Sendable {
+        /// The account, not only its provider: two computers can be signed
+        /// in to different accounts of one provider.
+        public let id: String
+        public let reading: ProviderReading
+        public let window: UsageWindow
+    }
+
     /// The `limit` accounts closest to their plan's limit, an account
     /// signed in on several computers counted once.
-    public static func tightest(_ snapshots: [ProviderUsage], at now: Date = .now, limit: Int = 2) -> [ProviderReading] {
+    public static func tightest(_ snapshots: [ProviderUsage], at now: Date = .now, limit: Int = 2) -> [Limit] {
         ProviderAccounts.merge(snapshots)
-            .map(\.reading)
-            .filter { $0.tightestWindow != nil }
-            .sorted { $0.urgency(at: now) > $1.urgency(at: now) }
+            .compactMap { account -> Limit? in
+                guard let window = account.reading.tightestWindow else { return nil }
+                let who = account.reading.email.map { "e:\($0.lowercased())" } ?? "c:\(account.computers.first ?? 0)"
+                return Limit(id: "\(account.reading.id)/\(who)", reading: account.reading, window: window)
+            }
+            .sorted { $0.reading.urgency(at: now) > $1.reading.urgency(at: now) }
             .prefix(limit)
             .map { $0 }
     }
