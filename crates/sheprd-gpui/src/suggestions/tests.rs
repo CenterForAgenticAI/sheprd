@@ -102,6 +102,17 @@ fn kinds_turned_off_are_dropped() {
 }
 
 #[test]
+fn an_earlier_days_spike_goes_once_the_day_changes() {
+    let now = SystemTime::now();
+    let mut store = Store::default();
+    store.offer(usage::suggestion(3., 0, now));
+    store.offer(open("a", now));
+    assert!(!store.retain_usage_day("usage-spike-0"), "still today");
+    assert!(store.retain_usage_day("usage-spike-86400000"));
+    assert_eq!(keys(&store, now), ["a"]);
+}
+
+#[test]
 fn a_spike_needs_a_usual_day_to_compare_with() {
     let week = [100_000, 0, 120_000, 80_000, 0, 100_000, 400_000];
     assert_eq!(usage::spike(&week, 2.), Some(4.));

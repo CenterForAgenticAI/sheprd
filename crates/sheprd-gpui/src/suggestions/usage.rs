@@ -40,11 +40,16 @@ fn daily_tokens(summary: &Summary) -> Vec<i64> {
         .collect()
 }
 
+/// The key of the spike on the day starting at `day`.
+fn key(day: i64) -> String {
+    format!("usage-spike-{day}")
+}
+
 /// The suggestion for a spike of `times` a usual day, on the day starting
 /// at `day` (Unix milliseconds), so dismissing it quiets that day only.
 pub(super) fn suggestion(times: f32, day: i64, now: SystemTime) -> Suggestion {
     Suggestion {
-        key: format!("usage-spike-{day}"),
+        key: key(day),
         kind: Kind::UsageSpike,
         title: fl!("suggestions-usage-title"),
         reason: fl!("suggestions-usage-reason", times = format!("{times:.1}")),
@@ -87,13 +92,18 @@ impl SheprdWindow {
                     return;
                 }
             };
-            let days = daily_tokens(&summary);
-            let (Some(times), Some(today)) = (spike(&days, ratio), summary.series.last()) else {
+            let Some(today) = summary.series.last().map(|point| point.start) else {
                 return;
             };
-            let offered = suggestion(times, today.start, SystemTime::now());
+            let offered = spike(&daily_tokens(&summary), ratio)
+                .map(|times| suggestion(times, today, SystemTime::now()));
             this.update(cx, |_, cx| {
-                if Store::update(cx, |store| store.offer(offered)) {
+                // An earlier day's spike no longer says anything about today.
+                let changed = Store::update(cx, |store| {
+                    let dropped = store.retain_usage_day(&key(today));
+                    offered.is_some_and(|offered| store.offer(offered)) || dropped
+                });
+                if changed {
                     cx.notify();
                 }
             })

@@ -248,6 +248,19 @@ impl Store {
         }
     }
 
+    /// Drops every usage spike but today's, whose key is `today`; true when
+    /// one went.
+    pub(crate) fn retain_usage_day(&mut self, today: &str) -> bool {
+        let before = self.items.len();
+        self.items
+            .retain(|item| item.kind != Kind::UsageSpike || item.key == today);
+        let dropped = self.items.len() != before;
+        if dropped {
+            self.changed();
+        }
+        dropped
+    }
+
     /// Records that the person is here at `now`. Returns how long they were
     /// gone when that is at least `away`.
     pub(crate) fn seen(&mut self, now: SystemTime, away: Option<Duration>) -> Option<Duration> {
