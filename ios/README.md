@@ -239,19 +239,36 @@ and Install hands the `itms-services` link to iOS.
 ## Over-the-air builds
 
 `just ios-ota` builds the app signed for the team's registered devices
-(Development signing with the Xcode account signed in on the Mac; no App
-Store Connect key or YubiKey) and runs `sheprd phone share` on the `.ipa`.
+(Development signing) and runs `sheprd phone share` on the `.ipa`.
 Tap the link in the chat, then Install: iOS fetches the app through a relay
 this computer listens on and installs it over the current copy, from any
 network. The relay must serve install links (`--install-links on`); the
 command prints why when none does, and the link's page, which also installs
 it from Safari, when one does. A link works for an hour after it is opened.
 
+- **Interactive Mac session:** with no headless signing files present,
+  `ios/tools/ota.sh` uses the Mac's login keychain and Xcode's signed-in
+  account (no App Store Connect key or YubiKey).
+- **Headless / SSH / agent sessions:** when the login keychain is locked,
+  `codesign` fails with `errSecInternalComponent`. Run `just ios-ota-key`
+  once on the Mac (tapping your YubiKey if `pass` asks) to restore the
+  Apple Development `.p12`, its passphrase, and the App Store Connect API
+  key into `~/.config/sheprd/ios-ota` (mode `700`/`600`; override with
+  `IOS_OTA_SIGNING_DIR` or `--force` to replace). Subsequent `just ios-ota`
+  runs import the `.p12` into a temporary unlocked keychain
+  (`ios/tools/signing.sh`), authenticate provisioning updates with the API
+  key, and clean up the temporary keychain on exit. Environment variables
+  (`IOS_SIGNING_P12_BASE64` / `IOS_SIGNING_P12_PATH`,
+  `IOS_SIGNING_P12_PASSWORD`, `ASC_KEY_P8` / `ASC_KEY_PATH`, `ASC_KEY_ID`,
+  `ASC_ISSUER_ID`) override the files on disk.
+
 Unlike every other relay session, the app crosses the relay readable: the
-relay, and anyone holding the link, can fetch it while it is open. A
-development build replaces a TestFlight one, gets push alerts through the
-sandbox, and needs Developer Mode on the phone; reinstall from TestFlight to
-go back.
+relay, and anyone holding the link, can fetch it while it is open. iOS does
+not let a development OTA overwrite a TestFlight copy directly: open the
+install page in Safari, delete Sheprd (paired computers stay in Keychain),
+then install; subsequent OTA builds replace each other in place. A
+development build gets push alerts through the sandbox and needs Developer
+Mode on the phone; delete it and reinstall from TestFlight to go back.
 
 ## Speaking voices and dictation
 
@@ -373,6 +390,15 @@ call with `FleetError.demo`, so nothing is sent; widgets, the badge, and
 Spotlight ignore them, and pairing a computer ends it. App Review uses it, as
 the app shows nothing without a computer. In the simulator, `-demo YES`
 starts it and `-demoChat PANE` opens one of its chats.
+
+### Ratings
+
+The app asks the App Store for its rating prompt when a regular user comes
+back to Home from a finished chat (`ReviewPrompt`, `ReviewAsker`). iOS decides
+whether it shows, at most three times a year, and never shows it in TestFlight,
+so the app does not ask there. Never put a question or a custom screen before
+it: App Review disallows them (guideline 5.6.1). Settings links to the review
+page and to a public GitHub form (`mobile_report.yml`).
 
 ## Pair
 

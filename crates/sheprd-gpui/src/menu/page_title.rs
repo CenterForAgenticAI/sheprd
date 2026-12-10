@@ -17,6 +17,7 @@ impl Page {
             | Self::Group
             | Self::Host
             | Self::Menu
+            | Self::NavigationHistory
             | Self::Pane
             | Self::SpaceAutomations
             | Self::Tab
@@ -84,6 +85,7 @@ impl Page {
             Self::Menu => fl!("menu-page-menu"),
             Self::MovePane => fl!("menu-page-move-pane"),
             Self::MoveTab => fl!("menu-page-move-tab"),
+            Self::NavigationHistory => fl!("menu-page-navigation-history"),
             Self::OpenCheckout => fl!("menu-page-open-checkout"),
             Self::OpenLink => fl!("menu-page-open-link"),
             Self::OverviewReply => fl!("overview-reply"),

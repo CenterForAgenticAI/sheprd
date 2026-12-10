@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="600" viewBox="0 0 1200 600">
+  <title>Sheprd for Android · Google Play closed beta</title>
+  <defs>
+    <clipPath id="icon"><rect x="72" y="57" width="54" height="54" rx="13"/></clipPath>
+    <clipPath id="phone-screen"><rect x="10" y="10" width="300" height="602" rx="40"/></clipPath>
+  </defs>
+  <rect width="1200" height="600" fill="#fbf6ee"/>
+  <g font-family="Helvetica Neue, Arial, sans-serif" fill="#23180f">
+    <image x="72" y="57" width="54" height="54" clip-path="url(#icon)" xlink:href="site/assets/paw.svg"/>
+    <text x="142" y="94" font-size="28" font-weight="600">Sheprd</text>
+    <text x="69" y="246" font-size="90" letter-spacing="-4" font-weight="700">Your agents,</text>
+    <text x="69" y="337" font-size="90" letter-spacing="-4" font-weight="700">in your pocket.</text>
+    <text x="74" y="404" font-size="29" fill="#5b4b3d">Sheprd for Android · Google Play beta</text>
+    <text x="74" y="536" font-size="23" font-weight="600" fill="#b04518">sheprd.org/android</text>
+  </g>
+  <g transform="translate(805 64) rotate(8 160 280)">
+    <rect x="8" y="13" width="320" height="622" rx="48" fill="#e3d5c2"/>
+    <rect width="320" height="622" rx="48" fill="#23180f"/>
+    <image x="10" y="10" width="300" height="667" clip-path="url(#phone-screen)" preserveAspectRatio="xMidYMin slice" xlink:href="site/assets/shots/android-home.webp"/>
+  </g>
+</svg>

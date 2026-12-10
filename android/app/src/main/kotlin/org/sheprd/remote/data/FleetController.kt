@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -37,6 +38,7 @@ import org.sheprd.github.PullRequestDetail
 import org.sheprd.github.PullRequestLists
 import org.sheprd.github.ReactionContent
 import org.sheprd.github.ReactionGroup
+import org.sheprd.model.AgentPicks
 import org.sheprd.model.ApiModels
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
@@ -108,6 +110,9 @@ class FleetController(
 
     private val _state = MutableStateFlow(FleetUiState())
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
+
+    /** Each chat's agent picks, sent in order, and the agent it switches to next. */
+    val agentPicks = AgentPicks(scope) { key, command -> sendChatCommand(key, command) }
 
     /** Each computer's latest address attempts, for its page. */
     val attempts = LinkAttempts()
@@ -493,9 +498,23 @@ class FleetController(
             val (client, bearer) = sessionFor(key.device)
             client.sendCommand(command, key.pane, bearer)
         }.getOrElse { it.message ?: "Command failed" }
-        if (error == null && command is ChatCommand.SetAgent) recordRecentAgent(command.agent)
+        if (error == null) {
+            when (command) {
+                is ChatCommand.SetAgent -> recordRecentAgent(command.agent)
+                is ChatCommand.SwitchAgentWhenIdle -> recordRecentAgent(command.agent)
+                else -> Unit
+            }
+        }
         return error
     }
+
+    /**
+     * Asks the agent to end one activity; returns why it could not, or null.
+     * Sent in the fleet's scope, so leaving the chat while its computer
+     * reconnects does not drop the request.
+     */
+    suspend fun stopActivity(key: PaneKey, callId: String): String? =
+        scope.async { sendChatCommand(key, ChatCommand.StopActivity(callId)) }.await()
 
     suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send prompts."
@@ -623,9 +642,12 @@ class FleetController(
         }
     }
 
+    private val readRequests = OrderedRequests(scope)
+
+    /** Marks [panes] read or unread, after any earlier such request to [device] has finished. */
     fun setRead(device: String, panes: List<String>, read: Boolean) {
         if (DemoData.owns(device) || panes.isEmpty()) return
-        scope.launch {
+        readRequests.launch(device) {
             runCatching {
                 val (client, bearer) = sessionFor(device)
                 client.setRead(read, panes, bearer)

@@ -42,7 +42,7 @@ fn the_device_picker_shows_only_messages_under_en_xa() {
 /// Shows the SSH form at `step`.
 fn show(view: &gpui::Entity<SheprdWindow>, cx: &mut VisualTestContext, step: Step) {
     view.update(cx, |view, cx| {
-        if let Some(setup) = &mut view.menu.device_setup {
+        if let Some(setup) = &mut view.menu.add.device_setup {
             setup.step = step;
         }
         cx.notify();
@@ -60,7 +60,7 @@ fn the_ssh_form_shows_only_messages_at_each_step_under_en_xa() {
         view.update_in(cx, |view, window, cx| {
             view.open_add_device(window, cx);
             // What this machine's network and SSH config hold is not drawn.
-            if let Some(setup) = &mut view.menu.device_setup {
+            if let Some(setup) = &mut view.menu.add.device_setup {
                 setup.discovery = None;
             }
         });
@@ -127,15 +127,16 @@ fn the_cloud_panes_show_only_messages_under_en_xa() {
         // Every provider's pane shares one message, so the first one shows
         // what the others would.
         for page in [Page::AddProvider, Page::AddCloud(CloudProvider::ALL[0])] {
+            // A fresh window each time, which shapes all of its text anew.
             view.update_in(cx, |view, window, cx| {
-                view.dismiss_menu(window, cx);
+                view.close_add_device(cx);
                 view.open_add_device(window, cx);
-                if let Some(setup) = &mut view.menu.device_setup {
+                if let Some(setup) = &mut view.menu.add.device_setup {
                     setup.discovery = None;
                 }
-                view.menu.page = Some(page);
+                view.menu.add.page = Some(page);
             });
-            draw(cx);
+            crate::menu::devices::add_device_test_window(&view, cx);
             assert_translated(&format!("{page:?}"), &recorder.take(), &data);
         }
     });

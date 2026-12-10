@@ -39,11 +39,11 @@ pub(super) fn serve(
         Err(response) => return incoming.respond(response),
     };
     // Another computer's link: this computer's remote control plays no
-    // part, as Add Device does not need it on.
+    // part, as Add Device does not need it on. Add Device has a window of
+    // its own, so a dialog in this one is no bar.
     if let RemoteOp::AddLink { link } = op {
-        return incoming.respond(in_free_window(&caller, cx, |view, window, cx| {
+        return incoming.respond(in_window(&caller, cx, |view, window, cx| {
             if view.open_pairing_link(&link.0, window, cx) {
-                view.menu.opened_without_user_gesture = true;
                 Response::done(
                     "Showing Add Device > Nearby Sheprd with the link; the user clicks Pair there",
                 )

@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use sheprd_chat_protocol::{Agent, EndpointId, restore, thread::ThreadId};
+use sheprd_chat_protocol::{Agent, EndpointId, PiProgram, restore, thread::ThreadId};
 
 use crate::{cli::AgentChoice, herdr::Target};
 
@@ -185,7 +185,19 @@ impl Keeper {
             session: session.to_owned(),
             socket: self.socket.clone(),
             thread: self.thread,
+            pi_program: self.pi_program(),
         }
+    }
+
+    /// The pi-family program this chat runs with, recorded so a restore
+    /// continues its session with the program the session belongs to. Only
+    /// a Pi chat records one, and only when its environment names a known
+    /// program.
+    fn pi_program(&self) -> Option<PiProgram> {
+        if self.agent != Agent::Pi {
+            return None;
+        }
+        crate::pi::selection_from(std::env::var_os(sheprd_chat_protocol::PI_PROGRAM_ENV).as_deref())
     }
 }
 

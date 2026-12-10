@@ -183,10 +183,10 @@ impl SheprdWindow {
         let scanner = Station::scan(cx);
         let link = link::input(self, cx);
         let fingerprint = fingerprint_input(self, cx);
-        let poll = cx.spawn_in(window, async move |this, cx| {
+        let poll = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
-                let alive = this.update_in(cx, |this, window, cx| this.poll_nearby(window, cx));
+                let alive = this.update(cx, |this, cx| this.poll_nearby(cx));
                 if !matches!(alive, Ok(true)) {
                     return;
                 }
@@ -197,7 +197,7 @@ impl SheprdWindow {
         let peers = self.nearby_peer_hosts();
         let known = self.nearby_known_local();
         let remote_searching = if cfg!(test) { 0 } else { peers.len() };
-        self.menu.nearby_setup = Some(NearbySetup {
+        self.menu.add.nearby_setup = Some(NearbySetup {
             discovery_id,
             attempt: next_attempt(),
             found: Vec::new(),
@@ -218,8 +218,7 @@ impl SheprdWindow {
         if !cfg!(test) && !peers.is_empty() {
             self.start_remote_host_discovery(discovery_id, peers, known, discovery_cancel, cx);
         }
-        window.focus(&self.menu.focus.clone(), cx);
-        self.menu.page = Some(Page::AddNearby);
+        self.show_add_device_focused(Page::AddNearby, window, cx);
     }
 
     /// Enabled remote hosts on this computer whose saved devices can be
@@ -310,7 +309,7 @@ impl SheprdWindow {
                     });
                 });
                 let alive = this.update(cx, |this, _| {
-                    if let Some(setup) = &mut this.menu.nearby_setup
+                    if let Some(setup) = &mut this.menu.add.nearby_setup
                         && setup.discovery_id == discovery_id
                     {
                         setup._remote_tasks.push(peer_task);
@@ -323,7 +322,7 @@ impl SheprdWindow {
                 }
             }
         });
-        if let Some(setup) = &mut self.menu.nearby_setup {
+        if let Some(setup) = &mut self.menu.add.nearby_setup {
             setup._remote_tasks.push(task);
         }
     }
@@ -337,7 +336,7 @@ impl SheprdWindow {
         candidates: Vec<hosts::DiscoveredHost>,
         cx: &mut Context<Self>,
     ) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
+        let Some(setup) = &mut self.menu.add.nearby_setup else {
             return;
         };
         if setup.discovery_id != discovery_id || setup.discovery_cancel.load(Ordering::Acquire) {
@@ -352,7 +351,7 @@ impl SheprdWindow {
     /// through its connected peer and shows its SSH host key fingerprints for
     /// explicit confirmation before any desktop keys or relay tokens are sent.
     pub(super) fn add_remote_host(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
+        let Some(setup) = &mut self.menu.add.nearby_setup else {
             return;
         };
         if setup.step != Step::Looking {
@@ -379,7 +378,7 @@ impl SheprdWindow {
         let task = cx.spawn(async move |this, cx| {
             let outcome = inspected.await;
             let _ = this.update(cx, |this, cx| {
-                let Some(setup) = &mut this.menu.nearby_setup else {
+                let Some(setup) = &mut this.menu.add.nearby_setup else {
                     return;
                 };
                 if setup.attempt != attempt {
@@ -402,7 +401,7 @@ impl SheprdWindow {
                 }
             });
         });
-        if let Some(setup) = &mut self.menu.nearby_setup {
+        if let Some(setup) = &mut self.menu.add.nearby_setup {
             setup._remote_tasks.push(task);
         }
         cx.notify();
@@ -413,8 +412,8 @@ impl SheprdWindow {
     /// add**. Enrolls this desktop without sending private relay tokens,
     /// validates the route-key-attested answer against the confirmed
     /// fingerprint, saves the pinned relay record, and probes over relays.
-    pub(super) fn confirm_remote_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
+    pub(super) fn confirm_remote_host(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = &mut self.menu.add.nearby_setup else {
             return;
         };
         let Step::ConfirmHostKey(pending) = &setup.step else {
@@ -455,10 +454,10 @@ impl SheprdWindow {
         let enrolled = cx.background_executor().spawn(async move {
             hosts::enroll_confirmed_via_peer(&pending, &confirmed, &relays, &cancel)
         });
-        let task = cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let outcome = enrolled.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let Some(setup) = &mut this.menu.nearby_setup else {
+            let _ = this.update(cx, |this, cx| {
+                let Some(setup) = &mut this.menu.add.nearby_setup else {
                     return;
                 };
                 if setup.attempt != attempt {
@@ -469,7 +468,7 @@ impl SheprdWindow {
                     Ok(saved) => {
                         let label = crate::notifications::safe_text(&saved.label, 64);
                         setup.step = Step::Saving(label.clone());
-                        this.save_nearby_with_retries(saved.target, label, None, true, window, cx);
+                        this.save_nearby_with_retries(saved.target, label, None, true, cx);
                     }
                     Err(message) => {
                         setup.step = Step::Looking;
@@ -479,15 +478,15 @@ impl SheprdWindow {
                 }
             });
         });
-        if let Some(setup) = &mut self.menu.nearby_setup {
+        if let Some(setup) = &mut self.menu.add.nearby_setup {
             setup._remote_tasks.push(task);
         }
         cx.notify();
     }
 
     /// Reads what the helper and the child said; whether to keep polling.
-    fn poll_nearby(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(setup) = &mut self.menu.nearby_setup else {
+    fn poll_nearby(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(setup) = &mut self.menu.add.nearby_setup else {
             return false;
         };
         let mut events = Vec::new();
@@ -507,7 +506,7 @@ impl SheprdWindow {
             self.nearby_event(event, cx);
         }
         for output in outputs {
-            self.nearby_output(output, window, cx);
+            self.nearby_output(output, cx);
         }
         if changed {
             cx.notify();
@@ -516,7 +515,7 @@ impl SheprdWindow {
     }
 
     fn nearby_event(&mut self, event: Event, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
+        let Some(setup) = &mut self.menu.add.nearby_setup else {
             return;
         };
         match event {
@@ -574,7 +573,7 @@ impl SheprdWindow {
     /// Starts `desktop-pair` for `found`, over Bluetooth or from `link`,
     /// and keeps it for the attempt under way.
     fn start_nearby_pairing(&mut self, found: Found, link: Option<String>, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
+        let Some(setup) = &mut self.menu.add.nearby_setup else {
             return;
         };
         let attempt = setup.attempt;
@@ -586,7 +585,7 @@ impl SheprdWindow {
         cx.spawn(async move |this, cx| {
             let started = started.await;
             let _ = this.update(cx, |this, cx| {
-                let Some(setup) = &mut this.menu.nearby_setup else {
+                let Some(setup) = &mut this.menu.add.nearby_setup else {
                     return;
                 };
                 if setup.attempt != attempt || setup.step != Step::Exchanging(found) {
@@ -608,8 +607,8 @@ impl SheprdWindow {
         .detach();
     }
 
-    fn nearby_output(&mut self, output: PairOutput, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
+    fn nearby_output(&mut self, output: PairOutput, cx: &mut Context<Self>) {
+        let Some(setup) = &mut self.menu.add.nearby_setup else {
             return;
         };
         match output {
@@ -635,7 +634,6 @@ impl SheprdWindow {
                         fleet,
                         pairing,
                     },
-                    window,
                     cx,
                 );
             }
@@ -686,7 +684,7 @@ impl SheprdWindow {
                 }
                 setup.pairing = None;
                 setup.step = Step::Saving(label.clone());
-                self.save_nearby(target, label, fleet, window, cx);
+                self.save_nearby(target, label, fleet, cx);
             }
             PairOutput::Failed { message } => {
                 setup.error = Some(fl!(
@@ -701,7 +699,7 @@ impl SheprdWindow {
     /// Picks a found computer: connects to it over Bluetooth, and the code
     /// exchange starts once it is ready.
     fn pair_nearby(&mut self, peripheral: &str, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
+        let Some(setup) = &mut self.menu.add.nearby_setup else {
             return;
         };
         if setup.step != Step::Looking {
@@ -724,7 +722,7 @@ impl SheprdWindow {
 
     /// Stops the pairing under way, if any, and goes back to the list.
     fn stop_nearby_pairing(&mut self, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
+        let Some(setup) = &mut self.menu.add.nearby_setup else {
             return;
         };
         if let Some(cancel) = setup.enroll_cancel.take() {
@@ -752,10 +750,9 @@ impl SheprdWindow {
         target: String,
         label: String,
         fleet: Option<ApprovedFleet>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.save_nearby_with_retries(target, label, fleet, false, window, cx);
+        self.save_nearby_with_retries(target, label, fleet, false, cx);
     }
 
     fn save_nearby_with_retries(
@@ -764,11 +761,11 @@ impl SheprdWindow {
         label: String,
         fleet: Option<ApprovedFleet>,
         retry_relay: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let attempt = self
             .menu
+            .add
             .nearby_setup
             .as_ref()
             .map_or(0, |setup| setup.attempt);
@@ -777,9 +774,9 @@ impl SheprdWindow {
         let saved = cx
             .background_executor()
             .spawn(async move { save(&saving, &label, tmux, retry_relay) });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let outcome = saved.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update(cx, |this, cx| {
                 // Paired: the fleet finishes over the SSH the pairing opened,
                 // whatever this page does next. The other computer already
                 // acted on its Allow, so a Herdr check or a device save that
@@ -788,18 +785,18 @@ impl SheprdWindow {
                     Some(fleet) => crate::fleet::bluetooth::paired(cx, target, fleet, attempt),
                     None => crate::fleet::Fleet::release_pairing(cx, attempt),
                 }
-                let Some(setup) = &mut this.menu.nearby_setup else {
+                let Some(setup) = &mut this.menu.add.nearby_setup else {
                     return;
                 };
                 if setup.attempt != attempt {
                     return;
                 }
                 match outcome {
-                    Outcome::Saved if this.menu.page != Some(Page::AddNearby) => {
-                        this.menu.nearby_setup = None;
+                    Outcome::Saved if this.menu.add.page != Some(Page::AddNearby) => {
+                        this.menu.add.nearby_setup = None;
                         cx.notify();
                     }
-                    Outcome::Saved => this.dismiss_menu(window, cx),
+                    Outcome::Saved => this.close_add_device(cx),
                     Outcome::Refused(message) => {
                         setup.step = Step::Looking;
                         setup.error = Some(message);
@@ -817,7 +814,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let composing = self.menu.nearby_setup.as_ref().is_some_and(|setup| {
+        let composing = self.menu.add.nearby_setup.as_ref().is_some_and(|setup| {
             setup.link.read(cx).is_composing() || setup.fingerprint.read(cx).is_composing()
         });
         if composing {
@@ -827,24 +824,26 @@ impl SheprdWindow {
             "enter"
                 if self
                     .menu
+                    .add
                     .nearby_setup
                     .as_ref()
                     .is_some_and(|setup| matches!(setup.step, Step::ConfirmHostKey(_))) =>
             {
-                self.confirm_remote_host(window, cx)
+                self.confirm_remote_host(cx)
             }
-            "enter" if !self.menu.opened_without_user_gesture => self.pair_from_link(cx),
+            "enter" if !self.menu.add.opened_without_user_gesture => self.pair_from_link(cx),
             "enter" => {}
             "escape" => {
                 let pairing = self
                     .menu
+                    .add
                     .nearby_setup
                     .as_ref()
                     .is_some_and(|setup| setup.step != Step::Looking);
                 if pairing {
                     self.stop_nearby_pairing(cx);
                 } else {
-                    self.dismiss_menu(window, cx);
+                    self.close_add_device(cx);
                 }
             }
             _ => return,

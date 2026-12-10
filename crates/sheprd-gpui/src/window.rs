@@ -31,6 +31,7 @@ pub(crate) use commands::run_window_command;
 pub(crate) use flash::Flash;
 pub(crate) use zen::slide_start;
 mod function_keys;
+pub(crate) mod history;
 pub(crate) mod host_regions;
 pub(crate) mod image_source;
 mod images;
@@ -359,6 +360,9 @@ pub(crate) struct SheprdWindow {
     /// The mod panel's width; see `crate::mods::panel`.
     pub(crate) mod_panel_width: crate::panel_resize::PanelWidth,
     pub(crate) mods: crate::mods::Mods,
+    /// Unified window-level Back/Forward trail across tabs, panes, workspaces,
+    /// hosts, Activity Bar sections, and Mod apps.
+    pub(crate) nav_history: history::Trail,
     /// The focus changes asked of the daemon, for the native GUI harness.
     #[cfg(feature = "integration-test")]
     pub(crate) navigations: smoke::Navigations,

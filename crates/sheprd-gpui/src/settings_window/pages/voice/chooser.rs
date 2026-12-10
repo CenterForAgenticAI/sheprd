@@ -188,7 +188,7 @@ impl SettingsWindow {
             Sheet::List(highlight) => {
                 panel.children(Provider::ALL.into_iter().enumerate().map(|(i, provider)| {
                     let icon = match provider {
-                        Provider::OpenAI => "codex",
+                        Provider::OpenAI | Provider::Custom => "codex",
                         Provider::ElevenLabs => "elevenlabs",
                         Provider::Deepgram => "deepgram",
                         Provider::OpenRouter => "openrouter",
@@ -223,6 +223,8 @@ impl SettingsWindow {
                             div().text_color(rgb(theme.subtext())).child(
                                 if provider == Provider::OpenRouter {
                                     fl!("settings-voice-sign-in-or-key")
+                                } else if provider.needs_address() {
+                                    fl!("settings-voice-key-and-address")
                                 } else {
                                     fl!("settings-voice-api-key")
                                 },

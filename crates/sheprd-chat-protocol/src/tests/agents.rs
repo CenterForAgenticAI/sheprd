@@ -16,3 +16,29 @@ fn names_round_trip_and_are_unique() {
     assert_eq!("nope".parse::<Agent>(), Err(UnknownAgent));
     assert!(Agent::names().contains("claude"));
 }
+
+#[test]
+fn pi_program_names_round_trip_and_are_unique() {
+    for program in PiProgram::ALL {
+        assert_eq!(PiProgram::from_name(program.name()), Some(*program));
+        assert!(!program.label().is_empty());
+    }
+    let mut names: Vec<_> = PiProgram::ALL
+        .iter()
+        .map(|program| program.name())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), PiProgram::ALL.len());
+    assert_eq!(PiProgram::from_name("nope"), None);
+    assert_eq!(PiProgram::default(), PiProgram::Pi);
+}
+
+#[test]
+fn pi_program_config_accepts_only_known_names() {
+    assert_eq!(
+        serde_json::from_str::<PiProgram>("\"pi-bolt\"").ok(),
+        Some(PiProgram::PiBolt)
+    );
+    assert!(serde_json::from_str::<PiProgram>("\"pig2\"").is_err());
+}

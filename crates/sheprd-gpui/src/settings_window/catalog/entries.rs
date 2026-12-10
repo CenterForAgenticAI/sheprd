@@ -540,6 +540,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-pi-program",
+        "settings-chat-pi-program",
+        "settings-chat-pi-program-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-launcher",
         "settings-chat-launcher",
         "settings-chat-launcher-description",

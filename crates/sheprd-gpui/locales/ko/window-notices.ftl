@@ -2,7 +2,7 @@
 window-notices-request-failed = { $operation }: { $error }
 window-notices-navigate = 이동
 window-notices-recent-panes-needs-surface = 최근 패인에는 더 새로운 Herdr 데몬이 필요합니다.
-window-notices-annotate-pages-unsupported = 페이지에 주석을 달려면 macOS나 Windows가 필요합니다
+window-notices-annotate-pages-unsupported = 페이지에 주석을 달려면 macOS, Windows, 또는 X11을 쓰는 Linux가 필요합니다
 window-notices-scrollback-needs-newer = 스크롤백을 열려면 더 새로운 Herdr 데몬이 필요합니다
 window-notices-clear-needs-newer = 패인 지우기에는 더 새로운 Herdr 데몬이 필요합니다.
 window-notices-move-tabs-needs-newer = 탭을 옮기려면 더 새로운 Herdr 데몬이 필요합니다.
@@ -34,3 +34,5 @@ window-notices-diagnostic-full = 전체 메시지
 window-notices-checkpoint-restored = { $branch }의 체크포인트를 복원했습니다
 window-notices-checkpoint-not-restored = 체크포인트를 복원하지 못했습니다: { $error }
 window-notices-checkpoint-not-restored-cause = 체크포인트를 복원하지 못했습니다: { $error }: { $cause }
+window-notices-auto-pulled-branch = 원격에서 { $branch }을(를) 가져왔습니다
+window-notices-auto-pulled-branches = 원격에서 브랜치 { $count }개를 가져왔습니다
