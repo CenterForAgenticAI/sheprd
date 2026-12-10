@@ -684,10 +684,10 @@ fun ChatScreen(
                 showActivityPanel = false
                 onOpenPullRequest(pull)
             },
-            // Sent in the chat's scope: closing the sheet while a computer reconnects must not drop the Stop.
+            // Awaited in the chat's scope, so a failure still shows once the sheet is closed.
             onStopActivity = { callId ->
                 scope.async {
-                    fleet.sendChatCommand(key, ChatCommand.StopActivity(callId)).also { error ->
+                    fleet.stopActivity(key, callId).also { error ->
                         if (error != null && !showActivityPanel) sendError = error
                     }
                 }.await()

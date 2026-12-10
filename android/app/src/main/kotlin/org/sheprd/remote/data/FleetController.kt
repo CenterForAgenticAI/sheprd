@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -496,6 +497,14 @@ class FleetController(
         if (error == null && command is ChatCommand.SetAgent) recordRecentAgent(command.agent)
         return error
     }
+
+    /**
+     * Asks the agent to end one activity; returns why it could not, or null.
+     * Sent in the fleet's scope, so leaving the chat while its computer
+     * reconnects does not drop the request.
+     */
+    suspend fun stopActivity(key: PaneKey, callId: String): String? =
+        scope.async { sendChatCommand(key, ChatCommand.StopActivity(callId)) }.await()
 
     suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send prompts."
