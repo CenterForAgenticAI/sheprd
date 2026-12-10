@@ -89,10 +89,11 @@ extension Transcript {
     }
 
     /// This transcript with the branch's own pull request, whose page is
-    /// `page`, beside the ones it lists, so counts include it; one that lists
-    /// none is left as it is.
+    /// `page`, beside any it lists, for an open panel to show and count. What
+    /// opens the panel reads the transcript as it came, so the pull request
+    /// alone is no reason to.
     public func withPullRequest(ownPage page: String?) -> Transcript {
-        guard !pullRequests.isEmpty, let own = pullRequests(ownPage: page).own,
+        guard let own = pullRequests(ownPage: page).own,
               !pullRequests.contains(where: { $0.isSame(as: own) })
         else { return self }
         var shown = self

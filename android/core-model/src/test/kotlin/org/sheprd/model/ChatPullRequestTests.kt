@@ -17,6 +17,9 @@ class ChatPullRequestTests {
         assertEquals(listOf(3L, 1L), mentioned.map { it.number })
         // The agent need not have touched it.
         assertEquals(9L, transcript.pullRequests("https://github.com/o/r/pull/9").first?.number)
+        val empty = Transcript(agent = "Claude")
+        assertEquals(9L, empty.pullRequests("https://github.com/o/r/pull/9").first?.number)
+        assertEquals(false, empty.hasActivityPanel)
     }
 
     @Test

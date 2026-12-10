@@ -818,9 +818,9 @@ private fun AgentActivityPanelSheet(
                 }
             }
 
-            if (transcript.pullRequests.isNotEmpty()) {
+            val (own, mentioned) = transcript.pullRequests(branchPullRequest)
+            if (own != null || mentioned.isNotEmpty()) {
                 item { Text("Pull Requests", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                val (own, mentioned) = transcript.pullRequests(branchPullRequest)
                 own?.let { item { Text("${it.repo}#${it.number}", style = MaterialTheme.typography.bodyMedium) } }
                 if (mentioned.isNotEmpty()) {
                     item { Text("Mentioned", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }

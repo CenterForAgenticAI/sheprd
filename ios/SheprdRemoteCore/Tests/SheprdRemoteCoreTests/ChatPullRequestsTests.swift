@@ -45,7 +45,11 @@ struct ChatPullRequestsTests {
         #expect(untouched.mentioned.count == 3)
         #expect(transcript.withPullRequest(ownPage: "https://github.com/o/r/pull/9").pullRequests.count == 4)
         #expect(transcript.withPullRequest(ownPage: "https://github.com/o/r/pull/2") == transcript)
-        #expect(!Transcript(agent: "Claude").withPullRequest(ownPage: "https://github.com/o/r/pull/9").hasActivityPanel)
+        // A panel open for something else shows it, though the agent listed none.
+        let empty = Transcript(agent: "Claude")
+        #expect(empty.withPullRequest(ownPage: "https://github.com/o/r/pull/9").pullRequests.map(\.number) == [9])
+        #expect(empty.withPullRequest(ownPage: nil) == empty)
+        #expect(!empty.hasActivityPanel)
         for page in [nil, "https://example.com/o/r/pull/2", "https://github.com/o/r/issues/2"] {
             let none = transcript.pullRequests(ownPage: page)
             #expect(none.own == nil)
