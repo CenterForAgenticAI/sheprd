@@ -129,6 +129,9 @@ pub struct Stamp {
     agent_read: Arc<crate::agent_read::Sets>,
     agent_sort: AgentSort,
     agents_list: bool,
+    /// What the attached chats show of their agents; see
+    /// `chat_marks_stamp`.
+    chat_marks: u64,
     /// The chats holding a draft, replaced only as one comes or goes.
     chat_drafts: Arc<crate::chat::drafts::Marks>,
     /// Revision of attached/resting chat transcripts for row preview text.
@@ -180,6 +183,7 @@ impl PartialEq for Stamp {
             && Arc::ptr_eq(&self.agent_read, &other.agent_read)
             && self.agent_sort == other.agent_sort
             && self.agents_list == other.agents_list
+            && self.chat_marks == other.chat_marks
             && Arc::ptr_eq(&self.chat_drafts, &other.chat_drafts)
             && self.chat_previews == other.chat_previews
             && self.terminal_previews == other.terminal_previews
@@ -220,6 +224,7 @@ fn panel_id(panel: ActivityPanel) -> &'static str {
     match panel {
         ActivityPanel::Automations => "automations",
         ActivityPanel::Issues => "issues",
+        ActivityPanel::Library => "library",
         ActivityPanel::Memory => "memory",
         ActivityPanel::Overview => "overview",
         ActivityPanel::Ports => "ports",
@@ -427,6 +432,7 @@ impl SheprdWindow {
             agent_sort: self.agent_sort,
             agents_list: self.hosted_agents_list(),
             chat_drafts: self.chat_drafts.clone(),
+            chat_marks: self.chat_marks_stamp(),
             chat_previews: if self.config.features.moonframe_layouts {
                 self.chats.preview_revision()
             } else {
@@ -665,6 +671,17 @@ impl SheprdWindow {
         let (workspaces, project_meta) = self.hosted_workspaces_and_meta(cx);
         let agents = self.hosted_agents(cx, &project_meta);
         let sidebar_pick = self.hosted_sidebar_pick();
+        // CI on the default branch for the Details pane's worktree, when it
+        // has that branch out; asking keeps it read.
+        let folder = workspaces
+            .iter()
+            .find(|row| row["focused"] == true)
+            .and_then(|row| row["local_folder"].as_str())
+            .filter(|_| self.config.features.moonframe_tools && self.details_position.visible());
+        let main_ci = self
+            .main_ci
+            .want(folder)
+            .map(crate::chat::main_ci::json_view);
         let theme = &self.theme;
         let mut main = json!({
                 "agents": agents,
@@ -705,6 +722,7 @@ impl SheprdWindow {
                 "status_bar_visible": self.status_bar_visible,
                 "usage": self.hosted_usage(),
                 "workspaces": workspaces,
+                "main_ci": main_ci,
                 "devices": self.hosted_devices(cx),
                 "device_picker": self.hosted_device_picker(),
                 "multi": self.endpoints.len() > 1,

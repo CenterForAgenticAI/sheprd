@@ -11,7 +11,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,19 +29,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.Terminal
@@ -52,18 +45,14 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -96,11 +86,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.sheprd.model.AgentActivityKind
+import org.sheprd.github.GitHubPullSummary
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
@@ -108,7 +99,6 @@ import org.sheprd.model.NextStep
 import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
 import org.sheprd.model.PaneKey
-import org.sheprd.model.PlanStatus
 import org.sheprd.model.ScreenEffect
 import org.sheprd.model.SharedFileLink
 import org.sheprd.model.TerminalItem
@@ -118,6 +108,7 @@ import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.JumpToLatestFab
@@ -132,6 +123,9 @@ private data class ChatScreenMeta(
     val workspace: Home.Workspace? = null,
     val activeMachine: Home.Machine? = null,
     val title: String = "",
+    val link: MachineLinkState? = null,
+    val computerName: String = "",
+    val linkDiagnostic: String? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -145,6 +139,7 @@ fun ChatScreen(
     onBack: () -> Unit,
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
+    onOpenPullRequest: (GitHubPullSummary) -> Unit,
 ) {
     // Scope observation strictly to this chat's metadata so unrelated workspace updates across
     // the fleet never recompose an open conversation.
@@ -153,12 +148,17 @@ fun ChatScreen(
             val foundItem = st.chatItems.firstOrNull { it.key == key }
             val foundTerm = st.terminalItems.firstOrNull { it.computer.device == key.device && it.agent?.pane == key.pane }
             val ws = foundItem?.workspace ?: foundTerm?.workspace
-            val machine = st.machines
-                .firstOrNull { it.computer.device == key.device }
-                ?.home
-                ?.liveTargetFor(key.pane, ws?.id)
+            val computer = st.machines.firstOrNull { it.computer.device == key.device }
+            val machine = computer?.home?.liveTargetFor(key.pane, ws?.id)
             val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
-            ChatScreenMeta(foundItem, foundTerm, ws, machine, resolvedTitle)
+            ChatScreenMeta(
+                foundItem, foundTerm, ws, machine, resolvedTitle,
+                // The raw link, not presentedStatus: a stale "needs update" must
+                // never hide that the computer went offline or unpaired.
+                link = computer?.status.takeUnless { st.demoMode },
+                computerName = computer?.computer?.name.orEmpty(),
+                linkDiagnostic = computer?.diagnostic,
+            )
         }.distinctUntilChanged()
     }
     val meta by metaFlow.collectAsState(initial = ChatScreenMeta(title = fallbackTitle))
@@ -185,6 +185,8 @@ fun ChatScreen(
     var promptsOnly by remember { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
+    // The agent picked while this chat's agent answered, switched to once that turn ends.
+    val nextAgents by fleet.agentPicks.next.collectAsState()
     var showActivityPanel by remember { mutableStateOf(false) }
     var showLiveMachine by remember { mutableStateOf(false) }
     var expandLiveMachine by remember { mutableStateOf(false) }
@@ -194,6 +196,12 @@ fun ChatScreen(
     }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
+    // A link tapped in a reply, in prose or on an action button: a shared file opens its sheet.
+    val openChatLink: (String) -> Unit = { url ->
+        val shared = SharedFileLink.parse(url)
+        if (shared != null) activeSharedFile = shared
+        else openWebLink(context, url, settings.linkOpening)
+    }
     var openedPicture by remember(key) { mutableStateOf<Long?>(null) }
     // Kept per pane outside this screen, so leaving the chat or rotating keeps the message.
     val draftText = remember(key) { ChatDrafts.text(key) }
@@ -301,12 +309,34 @@ fun ChatScreen(
         }
     }
 
+    // The latest prompt pins over the chat once scrolled above it; a title that only repeats
+    // its start merges the two into the session ribbon, as on iOS.
+    val latestPromptIndex = remember(flatItems) { flatItems.indexOfLast { it is ChatListItem.Prompt } }
+    val latestPrompt = (flatItems.getOrNull(latestPromptIndex) as? ChatListItem.Prompt)?.text
+    val promptAbove by remember(latestPromptIndex) {
+        derivedStateOf { latestPromptIndex >= 0 && listState.firstVisibleItemIndex > latestPromptIndex }
+    }
+    val ribbonLine = transcript?.let { tr ->
+        val modelName = tr.options.firstOrNull { it.category == OptionCategory.MODEL }?.let { opt ->
+            (opt.kind as? OptionKind.Select)?.let { sel -> sel.choices.firstOrNull { it.id == sel.current }?.name ?: sel.current }
+        }
+        val modeName = tr.modes?.let { m -> m.available.firstOrNull { it.id == m.current }?.name }
+        listOfNotNull(tr.agent, modelName, modeName).joinToString(" · ")
+    }
+    val promptVisible = !hideSessionRibbon && !promptsOnly && promptAbove && latestPrompt != null
+    val promptMerged = promptVisible && !ribbonLine.isNullOrEmpty() && latestPrompt?.let { ChatTitle.repeats(title, it) } == true
+    fun revealLatestPrompt() {
+        if (latestPromptIndex >= 0) scope.launch { listState.animateScrollToItem(latestPromptIndex) }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
             TopAppBar(
                 title = {
                     Column {
-                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        if (!promptMerged || workspace == null) {
+                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        }
                         if (workspace != null) {
                             Text(
                                 workspace.label,
@@ -364,11 +394,7 @@ fun ChatScreen(
 
             // Session subtitle ribbon ("Claude Opus · Default")
             transcript?.let { tr ->
-                val modelName = tr.options.firstOrNull { it.category == OptionCategory.MODEL }?.let { opt ->
-                    (opt.kind as? OptionKind.Select)?.let { sel -> sel.choices.firstOrNull { it.id == sel.current }?.name ?: sel.current }
-                }
-                val modeName = tr.modes?.let { m -> m.available.firstOrNull { it.id == m.current }?.name }
-                val ribbon = listOfNotNull(tr.agent, modelName, modeName).joinToString(" · ")
+                val ribbon = ribbonLine.orEmpty()
                 AnimatedVisibility(
                     visible = !hideSessionRibbon,
                     enter = expandVertically() + fadeIn(),
@@ -378,30 +404,50 @@ fun ChatScreen(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth().clickable { if (terminal == null) showSessionSheet = true },
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (tr.answering) WorkingOrbit(size = 11.dp)
-                            Text(ribbon, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (tr.runningActivities > 0) {
-                                Text("${tr.runningActivities} running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Column {
+                            AnimatedVisibility(
+                                visible = promptMerged,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut(),
+                            ) {
+                                latestPrompt?.let { prompt ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        shape = MaterialTheme.shapes.medium,
+                                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                                    ) {
+                                        PinnedPromptText(prompt, ::revealLatestPrompt, Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                                    }
+                                }
                             }
-                            if (favoriteKey != null) {
-                                IconButton(onClick = { toggleFavorite() }, modifier = Modifier.size(32.dp)) {
-                                    Icon(
-                                        if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
-                                        contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                                        tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (tr.answering) WorkingOrbit(size = 11.dp)
+                                Text(ribbon, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (tr.runningActivities > 0) {
+                                    Text("${tr.runningActivities} running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                if (favoriteKey != null) {
+                                    IconButton(onClick = { toggleFavorite() }, modifier = Modifier.size(32.dp)) {
+                                        Icon(
+                                            if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
+                                            contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                                            tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+
+            ChatLinkBanner(meta.link, meta.computerName.ifBlank { "this computer" }, meta.linkDiagnostic)
 
             // Live VM session preview card (zero frames fetched while collapsed)
             if (showLiveMachine && activeMachine != null) {
@@ -488,21 +534,19 @@ fun ChatScreen(
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 
-                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block) { url ->
-                                        val shared = SharedFileLink.parse(url)
-                                        if (shared != null) activeSharedFile = shared
-                                        else openWebLink(context, url, settings.linkOpening)
-                                    }
+                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block, openChatLink)
 
-                                    is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks) { url ->
-                                        val shared = SharedFileLink.parse(url)
-                                        if (shared != null) activeSharedFile = shared
-                                        else openWebLink(context, url, settings.linkOpening)
-                                    }
+                                    is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks, openChatLink)
 
-                                    is ChatListItem.InteractionRow -> AgentInteractionCard(row.interaction) { reply ->
-                                        scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) }
-                                    }
+                                    is ChatListItem.ButtonRow -> ActionButtonRow(row.buttons, openChatLink)
+
+                                    is ChatListItem.InteractionRow -> AgentInteractionCard(
+                                        interaction = row.interaction,
+                                        onQuickReply = { reply -> scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) } },
+                                        secretCard = { secret ->
+                                            SecretRequestCard(fleet, key, row.id, row.interaction, secret, activity, settings.requireBiometricLock)
+                                        },
+                                    )
 
                                     is ChatListItem.ReplayEffectRow -> {
                                         TextButton(onClick = { activeScreenEffect = row.effect }) {
@@ -562,6 +606,14 @@ fun ChatScreen(
                         }
                     }
                 }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = promptVisible && !promptMerged,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                    modifier = Modifier.align(Alignment.TopCenter),
+                ) {
+                    latestPrompt?.let { prompt -> PinnedPromptCard(prompt, ::revealLatestPrompt) }
+                }
                 if (transcript != null) {
                     JumpToLatestFab(
                         listState = listState,
@@ -612,19 +664,19 @@ fun ChatScreen(
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     val shownNext = nextStep?.takeUnless { sending }
                     if (shownNext != null) {
-                        NextStepPill(
-                            text = shownNext.text,
-                            onSend = {
+                        NextStepSuggestions(
+                            suggestions = shownNext.suggestions,
+                            onSend = { text ->
                                 if (settings.haptics) {
                                     view.performHapticFeedback(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
                                         else HapticFeedbackConstants.VIRTUAL_KEY,
                                     )
                                 }
-                                submit(shownNext.text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
+                                submit(text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
                             },
-                            onEdit = {
-                                draft = shownNext.text
+                            onEdit = { text ->
+                                draft = text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },
@@ -679,14 +731,32 @@ fun ChatScreen(
             onToggleFavorite = { toggleFavorite() },
             onDismiss = { showSessionSheet = false },
             onCommand = { cmd -> scope.launch { fleet.sendChatCommand(key, cmd) } },
+            nextAgent = nextAgents[key]?.waiting(transcript),
+            onPickAgent = { agent -> fleet.agentPicks.pick(key, agent, transcript) },
         )
     }
 
     if (showActivityPanel && transcript != null) {
-        AgentActivityPanelSheet(
+        val pullRequests by remember(fleet) {
+            fleet.state.map { it.pullRequests }.distinctUntilChanged()
+        }.collectAsState(initial = fleet.state.value.pullRequests)
+        AgentActivitySheet(
             transcript = transcript,
+            branchPullRequest = workspace?.pullRequest?.url,
+            pullRequests = pullRequests,
             onDismiss = { showActivityPanel = false },
-            onStopActivity = { callId -> scope.launch { fleet.sendChatCommand(key, ChatCommand.StopActivity(callId)) } },
+            onOpenPullRequest = { pull ->
+                showActivityPanel = false
+                onOpenPullRequest(pull)
+            },
+            // Awaited in the chat's scope, so a failure still shows once the sheet is closed.
+            onStopActivity = { callId ->
+                scope.async {
+                    fleet.stopActivity(key, callId).also { error ->
+                        if (error != null && !showActivityPanel) sendError = error
+                    }
+                }.await()
+            },
         )
     }
 
@@ -753,73 +823,6 @@ private fun ToolStepsCard(tools: List<Tool>) {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AgentActivityPanelSheet(
-    transcript: Transcript,
-    onDismiss: () -> Unit,
-    onStopActivity: (String) -> Unit,
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item { Text("Agent Activity", style = MaterialTheme.typography.titleLarge) }
-
-            val subagents = transcript.activityGroup(AgentActivityKind.SUBAGENT)
-            if (!subagents.isEmpty) {
-                item { Text("Sub-agents", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                items(subagents.running + subagents.ended, key = { it.callId }) { act ->
-                    ListItem(
-                        headlineContent = { Text(act.label) },
-                        supportingContent = { Text(act.detail ?: act.state.wire) },
-                        trailingContent = {
-                            if (act.isRunning && act.stoppable) {
-                                TextButton(onClick = { onStopActivity(act.callId) }) { Text("Stop") }
-                            }
-                        },
-                    )
-                }
-            }
-
-            if (transcript.plan.isNotEmpty()) {
-                item { Text("Plan", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                items(transcript.plan) { step ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(
-                            if (step.status == PlanStatus.COMPLETED) Icons.Default.CheckCircle else Icons.Default.Schedule,
-                            contentDescription = null,
-                            tint = if (step.status == PlanStatus.COMPLETED) SheprdColors.StatusDone else SheprdColors.StatusWorking,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(step.content, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-
-            val changed = transcript.changedFiles
-            if (changed.isNotEmpty()) {
-                item { Text("Changed Files (${changed.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                items(changed, key = { it.path }) { f ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(f.path, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-                    }
-                }
-            }
-
-            if (transcript.pullRequests.isNotEmpty()) {
-                item { Text("Pull Requests", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                items(transcript.pullRequests, key = { it.url }) { pr ->
-                    Text("${pr.repo}#${pr.number}", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

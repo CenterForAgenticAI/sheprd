@@ -50,7 +50,10 @@ pub(crate) mod layout_tests;
 pub(crate) mod native_tests;
 
 pub(crate) use {
-    activity::{Activity, ActivityPanel, BAR_WIDTH, BUTTON as BAR_BUTTON, ICON as BAR_ICON},
+    activity::{
+        Activity, ActivityPanel, BAR_WIDTH, BUTTON as BAR_BUTTON, ICON as BAR_ICON,
+        icon as activity_icon, label as activity_label,
+    },
     agents::{
         Indicators, agent_icon, agent_name, pane_name, state_label, status_indicator, status_text,
     },
@@ -83,7 +86,6 @@ pub(crate) use view::cached as cached_view;
 
 use agents::agents_sort;
 pub(crate) use agents::listed::{CoreAgent, CoreAgents, Listed, Target as AgentTarget};
-pub(crate) use agents::status_priority;
 use metrics::*;
 use row::{RowBadge, first_text};
 use workspaces::visible_workspace_entries;

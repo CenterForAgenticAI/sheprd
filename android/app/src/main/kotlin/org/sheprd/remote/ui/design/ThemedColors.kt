@@ -34,3 +34,23 @@ fun Home.PullRequest.Tone.token(): ThemedColor = when (this) {
     Home.PullRequest.Tone.WAITING -> Tokens.Tone.waiting
     Home.PullRequest.Tone.OTHER -> Tokens.Tone.other
 }
+
+/** An agent status's color for text (`Tokens.StatusInk`), at least 4.5:1. */
+fun Home.AgentStatus.ink(): ThemedColor = when (this) {
+    Home.AgentStatus.BLOCKED -> Tokens.StatusInk.blocked
+    Home.AgentStatus.WORKING -> Tokens.StatusInk.working
+    Home.AgentStatus.DONE -> Tokens.StatusInk.done
+    Home.AgentStatus.IDLE -> Tokens.StatusInk.idle
+    Home.AgentStatus.UNKNOWN -> Tokens.StatusInk.unknown
+}
+
+/** A pull request tone's color for text (`Tokens.ToneInk`), at least 4.5:1. */
+fun Home.PullRequest.Tone.ink(): ThemedColor = when (this) {
+    Home.PullRequest.Tone.ATTENTION -> Tokens.ToneInk.attention
+    Home.PullRequest.Tone.HELD -> Tokens.ToneInk.held
+    Home.PullRequest.Tone.MERGED -> Tokens.ToneInk.merged
+    Home.PullRequest.Tone.QUEUED -> Tokens.ToneInk.queued
+    Home.PullRequest.Tone.READY -> Tokens.ToneInk.ready
+    Home.PullRequest.Tone.WAITING -> Tokens.ToneInk.waiting
+    Home.PullRequest.Tone.OTHER -> Tokens.ToneInk.other
+}

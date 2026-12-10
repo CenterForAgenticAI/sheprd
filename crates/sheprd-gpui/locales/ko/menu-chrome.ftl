@@ -24,3 +24,4 @@ menu-chrome-install-title = Herdr를 설치해야 합니다
 menu-chrome-install-note = 먼저 Herdr를 설치한 뒤 터미널 > 다시 연결을 고르세요. 설치 버튼은 Herdr 웹사이트를 엽니다. 자동으로 설치하는 것은 없습니다.
 menu-chrome-install = 설치
 menu-chrome-dismiss = 닫기
+menu-chrome-confirm-shortcut = F6 ↵

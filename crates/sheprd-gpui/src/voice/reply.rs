@@ -572,19 +572,48 @@ mod tests {
             provider,
             voice: provider.default_voice().into(),
             key: secrecy::SecretString::from("key").into(),
+            address: None,
+            model: None,
         };
-        let (_, body, answer) = speech_request(&account(Provider::ElevenLabs), "Hi.");
+        let (_, body, answer) = speech_request(&account(Provider::ElevenLabs), "Hi.").unwrap();
         assert_eq!(body["model_id"], "eleven_flash_v2_5");
         assert_eq!(answer, Answer::Mp3);
-        let (_, body, answer) = speech_request(&account(Provider::OpenAI), "Hi.");
+        let (_, body, answer) = speech_request(&account(Provider::OpenAI), "Hi.").unwrap();
         assert_eq!(body["response_format"], "pcm");
         assert_eq!(answer, Answer::Pcm(24_000));
-        let (url, _, answer) = speech_request(&account(Provider::Deepgram), "Hi.");
+        let (url, _, answer) = speech_request(&account(Provider::Deepgram), "Hi.").unwrap();
         assert!(url.contains("encoding=linear16&container=none&sample_rate=24000"));
         assert_eq!(answer, Answer::Pcm(24_000));
-        let (url, _, answer) = speech_request(&account(Provider::Gemini), "Hi.");
+        let (url, _, answer) = speech_request(&account(Provider::Gemini), "Hi.").unwrap();
         assert!(url.ends_with(":streamGenerateContent?alt=sse"));
         assert_eq!(answer, Answer::Events);
+        // A service of the user's own: their address, OpenAI's path.
+        let custom = |address: Option<&str>, model: Option<&str>| Account {
+            provider: Provider::Custom,
+            voice: "alloy".into(),
+            key: secrecy::SecretString::from("").into(),
+            address: address.map(str::to_owned),
+            model: model.map(str::to_owned),
+        };
+        let (url, body, answer) =
+            speech_request(&custom(Some("http://localhost:8000/v1/"), None), "Hi.").unwrap();
+        assert_eq!(url, "http://localhost:8000/v1/audio/speech");
+        assert_eq!(body["model"], Provider::CUSTOM_MODEL);
+        // Not MP3: stricter servers answer only 'wav' or 'pcm'.
+        assert_eq!(body["response_format"], "wav");
+        // WAV, uncompressed: the read is capped for it, not for MP3.
+        assert_eq!(answer, Answer::Wav);
+        let named = speech_request(
+            &custom(Some("https://box.example/v1"), Some("kokoro")),
+            "Hi.",
+        )
+        .unwrap()
+        .1;
+        assert_eq!(named["model"], "kokoro");
+        assert!(matches!(
+            speech_request(&custom(None, None), "Hi."),
+            Err(crate::voice::Error::Invalid)
+        ));
     }
 
     #[test]

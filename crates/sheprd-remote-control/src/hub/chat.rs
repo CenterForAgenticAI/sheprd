@@ -453,6 +453,7 @@ impl Chat {
             version: VERSION,
             drafts: true,
             auth: true,
+            viewed: true,
         };
         if thread::Builder::new()
             .name("herdr-remote-chat-writer".into())
@@ -508,7 +509,7 @@ impl Chat {
                 self.publish(Event::Change { change, cursor }, all);
                 true
             }
-            ServerMessage::History { .. } => false,
+            ServerMessage::History { .. } | ServerMessage::Outline { .. } => false,
             ServerMessage::Ack { id, rejected } => {
                 if let Some(sender) = lock(&self.acks).remove(&id) {
                     let _ = sender.send(rejected);

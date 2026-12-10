@@ -31,6 +31,7 @@ pub(crate) use commands::run_window_command;
 pub(crate) use flash::Flash;
 pub(crate) use zen::slide_start;
 mod function_keys;
+pub(crate) mod history;
 pub(crate) mod host_regions;
 pub(crate) mod image_source;
 mod images;
@@ -328,6 +329,8 @@ pub(crate) struct SheprdWindow {
     /// Herdr's panes. Pointer motion, wheels, clicks, and focus changes are
     /// not typing.
     pub(crate) last_typed: Option<crate::chat::Typed>,
+    /// What chats sent, for the Library section and the chats' rails.
+    pub(crate) library: crate::library::State,
     /// The status line text the last link this window failed to follow
     /// left, so following the next one can clear it without touching an
     /// unrelated error.
@@ -342,6 +345,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
     /// The Usage section's Machines page, read while the section shows.
     pub(crate) machines: crate::usage::machines::Prepared,
+    /// Default-branch CI for local chats working on that branch.
+    pub(crate) main_ci: crate::chat::main_ci::MainCi,
     /// Draws the moving status marks the sidebar and the tab strip reserve
     /// room for; see `mark_layer`.
     pub(crate) mark_layer: Entity<crate::mark_layer::MarkLayer>,
@@ -360,6 +365,9 @@ pub(crate) struct SheprdWindow {
     /// The mod panel's width; see `crate::mods::panel`.
     pub(crate) mod_panel_width: crate::panel_resize::PanelWidth,
     pub(crate) mods: crate::mods::Mods,
+    /// Unified window-level Back/Forward trail across tabs, panes, workspaces,
+    /// hosts, Activity Bar sections, and Mod apps.
+    pub(crate) nav_history: history::Trail,
     /// The focus changes asked of the daemon, for the native GUI harness.
     #[cfg(feature = "integration-test")]
     pub(crate) navigations: smoke::Navigations,
@@ -526,6 +534,8 @@ pub(crate) struct SheprdWindow {
     /// Toasts sliding in and out of their corners.
     pub(crate) toast_motion: toasts::motion::ToastMotion,
     pub(crate) toasts_hidden: bool,
+    /// The welcome tour, while it shows over the window.
+    pub(crate) tour: crate::tour::Tour,
     /// Agent sessions on this computer, for the Traces section.
     pub(crate) traces: crate::traces::State,
     /// SSH tunnels to remote ports that listen on their host's loopback only.
@@ -534,6 +544,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) updater: updater::Updater,
     pub(crate) usage: crate::usage::Usage,
     pub(crate) usage_activity: crate::usage::activity::Activity,
+    pub(crate) usage_you: crate::usage::you::You,
     /// Whether the selected endpoint's refused handshake was announced. Reset
     /// once it has none, so a later refusal is announced again.
     pub(crate) version_notice_shown: bool,
@@ -774,6 +785,9 @@ impl SheprdWindow {
         self.poll_remote_work(window, cx);
         self.poll_chats(window, cx);
         self.poll_auto_rename_spaces(cx);
+        // The welcome tour comes before the other one-time offers, which
+        // wait while it shows.
+        self.tick_tour(window, cx);
         self.offer_app_rename(window, cx);
         self.offer_browser_skill(window, cx);
         self.poll_sessions(cx);
@@ -870,6 +884,9 @@ impl SheprdWindow {
             if self.usage_activity_shown() {
                 self.poll_usage_activity(cx);
             }
+            if self.usage_you_shown() {
+                self.poll_usage_you(cx);
+            }
         }
         self.poll_devices_overview(cx);
         self.poll_demo_journal(cx);
@@ -878,6 +895,7 @@ impl SheprdWindow {
         self.poll_security(cx);
         self.poll_traces(cx);
         self.poll_memory(cx);
+        self.poll_library(cx);
         self.poll_automations(cx);
         self.poll_remote_updates(window, cx);
         if self.update_system_load() {

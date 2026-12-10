@@ -73,6 +73,7 @@ private struct RouteWindow: View {
                 case let .worktrees(key)?: WorktreesScreen(key: key)
                 case let .changes(key)?: ChangesScreen(key: key)
                 case let .browser(key, title)?: ServedBrowserScreen(key: key, title: title)
+                case let .library(query)?: LibraryScreen(query: query)
                 case nil: ContentUnavailableView("Nothing to show", systemImage: "questionmark.bubble")
                 }
             }

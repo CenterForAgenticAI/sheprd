@@ -160,6 +160,44 @@ class VaultController(
         }
     }
 
+    /**
+     * Opens record [id] with one prompt for a delivery and returns its value, which the
+     * caller keeps only in memory. Throws [VaultAccessException] (including
+     * [VaultAccessException.Cancelled]), [VaultCryptoException], or [NoSuchElementException];
+     * a lost key also moves the vault to [VaultPhase.Invalidated].
+     */
+    suspend fun openForDelivery(id: String, authorizer: VaultAuthorizer): SecretValue = order.withLock {
+        val file = state.value.file
+        try {
+            keys.withKey(authorizer, VaultPurpose.DELIVER) { key -> VaultEdits.open(file, id, key) }
+        } catch (e: VaultAccessException.KeyInvalidated) {
+            mutableState.update { it.copy(phase = invalidated(it.file)) }
+            throw e
+        }
+    }
+
+    /**
+     * Adds [draft] as a new record with one prompt, for a value typed once and then
+     * delivered. Throws [VaultInvalidException] when it cannot be saved (a taken name, for
+     * one), and what [openForDelivery] throws.
+     */
+    suspend fun addDelivered(draft: VaultDraft, authorizer: VaultAuthorizer) {
+        val clean = draft.normalized()
+        order.withLock {
+            if (state.value.phase != VaultPhase.Ready) throw VaultAccessException.Unavailable("The vault is not set up on this phone.")
+            val problems = VaultRules.problems(clean, state.value.file, editingId = null)
+            if (problems.isNotEmpty()) throw VaultInvalidException(problems)
+            val next = try {
+                keys.withKey(authorizer, VaultPurpose.SAVE) { key -> VaultEdits.add(state.value.file, clean, key, clock()) }
+            } catch (e: VaultAccessException.KeyInvalidated) {
+                mutableState.update { it.copy(phase = invalidated(it.file)) }
+                throw e
+            }
+            withContext(io) { storage.save(next) }
+            mutableState.update { it.copy(file = next) }
+        }
+    }
+
     /** Deletes the vault and its key. Used after the key was invalidated, or to start over. */
     fun reset() {
         if (!begin(VaultBusy(VaultBusy.Action.RESETTING))) return

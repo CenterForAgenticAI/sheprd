@@ -13,6 +13,7 @@ pub mod file;
 mod keychain;
 #[cfg(target_os = "linux")]
 mod secret_service;
+pub mod writer;
 
 #[cfg(windows)]
 pub use credential_manager::Error as CredentialManagerError;

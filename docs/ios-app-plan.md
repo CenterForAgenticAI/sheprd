@@ -445,6 +445,14 @@ app learns the pane it should open:
   creation, which is kept ten minutes once it ends; a device runs at most
   four at once. The phone checks every half second. An older computer
   answers 404, and the phone waits on `POST /api/v2/workspaces` instead.
+- `PUT /api/v2/new/recent` takes what the New Workspace form just made a
+  workspace with, `{"folder", "project", "start", "opens", "agent",
+  "least_busy"}`, where `start` is `folder`, `new_branch`, `branch`, `pull`,
+  `issue`, or `checkout`. The computer stamps it `updated_ms` by its own
+  clock, keeps it, and carries it in `home` as `recent_workspace`, so the
+  form opens the same way on every phone: each takes the latest among its
+  computers. An older computer answers 404, and only the phone that made
+  the workspace remembers it.
 - `GET /api/v2/new/sources?cwd=` answers what a worktree of that offered
   folder's repository may start from: `{"branches": ["fix-1"],
   "checkouts": [{"path", "branch"?}], "repository": {"host", "owner",
@@ -795,7 +803,11 @@ field order:
   [suggested next message](rich-chat.md#suggested-next-message)
   (`::next Commit and open a PR`), and only under excerpt privacy, as that
   text. The phone offers it as an action that sends it to the chat as a
-  prompt; `body` never holds the `::next` line.
+  prompt; `body` never holds the `::next` line. `more` holds the reply's
+  other suggestions, at most two, in order; with any, the extension
+  registers a per-push category `finished.nexts.<digest>` with one action
+  per suggestion, titled with its text. `more` is left out when empty and
+  dropped before `next` when the payload does not fit.
 - The privacy setting decides what `body` quotes.
 - `body` is shortened, ending in `…`, until the whole payload fits 4 KB;
   `next`, then `pr`, are dropped before the push fails to fit.

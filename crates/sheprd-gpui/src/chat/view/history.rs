@@ -2,7 +2,7 @@
 //! thread, are currently loading, or were trimmed.
 
 use super::{
-    super::session::HistoryState,
+    super::{chats::HISTORY_PAGE_LIMIT, session::HistoryState},
     layout::{Row, Side, layout_for},
 };
 use crate::{SheprdWindow, i18n::fl};
@@ -17,6 +17,7 @@ impl SheprdWindow {
     ) -> Option<AnyElement> {
         let chat = self.chats.pane(pane_id)?;
         let state = chat.session.history_state();
+        let older = chat.session.older_prompts().count();
         if state == HistoryState::Complete {
             return None;
         }
@@ -24,7 +25,11 @@ impl SheprdWindow {
         let pane = pane_id.to_owned();
         let control: AnyElement = match state {
             HistoryState::Available => {
-                let label = fl!("chat-history-load");
+                let label = if older > 0 {
+                    fl!("chat-history-load-count", count = older)
+                } else {
+                    fl!("chat-history-load")
+                };
                 div()
                     .id("chat-history-load")
                     .debug_selector(|| "chat-history-load".into())
@@ -41,7 +46,7 @@ impl SheprdWindow {
                         cx.stop_propagation();
                         if let Some(chat) = this.chats.pane_mut(&pane) {
                             chat.glide.user_scrolled();
-                            chat.load_earlier_history();
+                            chat.load_earlier_history(HISTORY_PAGE_LIMIT);
                         }
                         cx.notify();
                     }))
@@ -49,7 +54,11 @@ impl SheprdWindow {
             }
             HistoryState::Loading(_) => div()
                 .debug_selector(|| "chat-history-loading".into())
-                .child(fl!("chat-history-loading"))
+                .child(if older > 0 {
+                    fl!("chat-history-loading-count", count = older)
+                } else {
+                    fl!("chat-history-loading")
+                })
                 .into_any_element(),
             HistoryState::Trimmed => div()
                 .debug_selector(|| "chat-history-trimmed".into())

@@ -1,4 +1,4 @@
-use crate::next_step::{MAX_NEXT_CHARS, next_line, offered};
+use crate::next_step::{MAX_NEXT_CHARS, collect, next_line, offered};
 
 #[test]
 fn a_next_line_holds_its_trimmed_suggestion() {
@@ -33,4 +33,16 @@ fn only_a_suggestion_of_one_to_the_most_characters_is_offered() {
     let most = "é".repeat(MAX_NEXT_CHARS);
     assert_eq!(offered(&most), Some(most.as_str()));
     assert_eq!(offered(&"é".repeat(MAX_NEXT_CHARS + 1)), None);
+}
+
+#[test]
+fn a_reply_offers_its_first_three_distinct_suggestions_in_order() {
+    assert_eq!(collect(["Commit"]), ["Commit"]);
+    assert_eq!(
+        collect(["Commit", "", "Run it", "Commit", "Port it", "Ship it"]),
+        ["Commit", "Run it", "Port it"]
+    );
+    let long = "x".repeat(MAX_NEXT_CHARS + 1);
+    assert_eq!(collect([long.as_str(), "Commit"]), ["Commit"]);
+    assert!(collect([]).is_empty());
 }

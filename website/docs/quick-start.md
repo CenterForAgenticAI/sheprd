@@ -18,6 +18,8 @@ The status dot in the status bar pulses amber while the local daemon starts and 
 
 Closing the window or quitting the app only detaches. Your terminals and agents keep running in the daemon, and Sheprd reopens the windows you had open, at the same size and position.
 
+The first launch also opens a short welcome tour, as does the first launch after updating from a version without it. Its chapters cover workspaces, chats, worktrees, pull requests, machines, the phone app, and customizing Sheprd, and **Show me** lights up the part of the window a chapter talks about. Skip it whenever you like. **Help › Take the Tour**, or **Take the Tour** in the command palette, brings it back.
+
 ## Open a project
 
 Each repository or folder you work in is a workspace in the sidebar.

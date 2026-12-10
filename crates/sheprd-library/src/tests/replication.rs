@@ -1,0 +1,132 @@
+use super::*;
+
+fn pull(to: &mut Library, route: &str, from: &Library) {
+    let more = sync::pull(to, route, 20, |replica, after| {
+        let mut page = from.export(replica, after)?;
+        page.host = Some(host(route));
+        sync::encode(&page)
+    })
+    .unwrap();
+    assert!(!more);
+}
+
+#[test]
+fn items_thumbnails_and_purges_travel_through_a_third_computer() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let [mut a, mut b, mut c] = [0, 1, 2].map(|index| open(dirs[index].path()));
+    let picture = png(64);
+    let id = a
+        .record(
+            &host("a"),
+            new(Kind::Media, 10, Content::Bytes(picture.clone())),
+        )
+        .unwrap();
+    pull(&mut b, "a", &a);
+    pull(&mut c, "b", &b);
+    let here = |library: &Library| library.listing(&Filter::default(), 9).unwrap().here;
+    assert_eq!((here(&a), here(&c)), (Some(host("a")), None));
+    let item = c.get(id).unwrap().unwrap();
+    assert_eq!(c.routes_to("b-id").unwrap(), ["b"]);
+    assert!(c.routes_to(&item.host.id).unwrap().is_empty());
+    assert_eq!(item.host, host("a"));
+    assert!(item.kept && c.thumb(id).unwrap().is_some());
+    assert!(matches!(c.file(id), Err(Error::OnHost { host }) if host == "a"));
+
+    // Only what the item's own computer said it is may be kept for it.
+    assert!(matches!(c.add_copy(id, b"else"), Err(Error::InvalidItem)));
+    c.add_copy(id, &picture).unwrap();
+    assert!(c.file(id).is_ok());
+
+    a.purge(11).unwrap();
+    pull(&mut b, "a", &a);
+    assert!(!b.get(id).unwrap().unwrap().kept);
+    // A cycle ends: nothing older comes back, and nothing changes again.
+    let settled = b.sequence().unwrap();
+    pull(&mut b, "c", &c);
+    pull(&mut b, "a", &a);
+    assert!(!b.get(id).unwrap().unwrap().kept);
+    assert_eq!(b.sequence().unwrap(), settled);
+    pull(&mut a, "b", &b);
+    assert!(a.get(id).unwrap().unwrap().host == host("a"));
+}
+
+#[test]
+fn many_items_take_several_pages_and_a_rebuilt_library_starts_over() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = open(from.path());
+    let mut b = open(to.path());
+    for number in 0..150 {
+        let url = format!("https://example.com/{number}");
+        a.record(&host("a"), link(&url, "t", number)).unwrap();
+    }
+    assert!(a.export(None, 0).unwrap().more);
+    pull(&mut b, "a", &a);
+    assert_eq!(b.counts(&Filter::default()).unwrap().link, 150);
+
+    let again = tempfile::tempdir().unwrap();
+    let mut rebuilt = open(again.path());
+    rebuilt
+        .record(&host("a"), link("https://example.com/new", "t", 900))
+        .unwrap();
+    pull(&mut b, "a", &rebuilt);
+    assert_eq!(b.counts(&Filter::default()).unwrap().link, 151);
+}
+
+#[test]
+fn items_that_name_paths_or_odd_addresses_are_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = open(dir.path());
+    a.record(&host("a"), link("https://example.com/", "t", 1))
+        .unwrap();
+    a.record(&host("a"), link("https://example.com/two", "t", 2))
+        .unwrap();
+    let page = a.export(None, 0).unwrap();
+    let left = |page: &sync::Page| sync::decode(&sync::encode(page).unwrap()).unwrap().items;
+    assert_eq!(left(&page).len(), 2);
+    let spoiled = |spoil: fn(&mut crate::Item)| {
+        let mut page = page.clone();
+        spoil(&mut page.items[0].item);
+        let items = left(&page);
+        // What comes with it still arrives.
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0], page.items[1]);
+    };
+    spoiled(|item| item.name = Some("../../.bashrc".into()));
+    spoiled(|item| item.sha = Some("../copy".into()));
+    spoiled(|item| item.url = Some("file:///etc/passwd".into()));
+    spoiled(|item| item.title = Some("x".repeat(5000)));
+    let newer = String::from_utf8(sync::encode(&page).unwrap()).unwrap();
+    let newer = newer.replacen("\"kind\":\"link\"", "\"kind\":\"hologram\"", 1);
+    assert_eq!(sync::decode(newer.as_bytes()).unwrap().items.len(), 1);
+    assert!(sync::decode(&vec![b' '; sync::MAX_BYTES + 1]).is_err());
+}
+
+#[test]
+fn a_name_with_a_backslash_reaches_other_computers() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut a, mut b) = (open(from.path()), open(to.path()));
+    let mut file = new(Kind::File, 1, Content::Bytes(b"x".to_vec()));
+    file.name = Some("a\\b.txt".into());
+    let id = a.record(&host("a"), file).unwrap();
+    pull(&mut b, "a", &a);
+    assert_eq!(b.get(id).unwrap().unwrap().name.as_deref(), Some("a-b.txt"));
+}
+
+#[test]
+fn a_library_made_again_is_still_the_newer_one() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let [mut a, mut b, mut again] = [0, 1, 2].map(|index| open(dirs[index].path()));
+    let page = |at| new(Kind::Mockup, at, Content::Bytes(b"<p>".to_vec()));
+    for at in 1..20 {
+        a.record(&host("a"), link("https://example.com/", "t", at))
+            .unwrap();
+    }
+    let id = a.record(&host("a"), page(30)).unwrap();
+    a.purge(31).unwrap();
+    pull(&mut b, "a", &a);
+    assert!(!b.get(id).unwrap().unwrap().kept);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    again.record(&host("a"), page(40)).unwrap();
+    pull(&mut b, "a", &again);
+    assert!(b.get(id).unwrap().unwrap().kept);
+}

@@ -831,6 +831,8 @@ pub struct IssueNode {
     updated_at: DateTime<Utc>,
     author: Option<Author>,
     #[serde(default)]
+    assignees: Vec<Author>,
+    #[serde(default)]
     labels: Vec<String>,
     user_notes_count: Option<u64>,
 }
@@ -865,7 +867,13 @@ impl Listed for IssueNode {
             labels: self.labels,
             parent_id: None,
             blocked_by: Vec::new(),
-            assignee: None,
+            assignee: (!self.assignees.is_empty()).then(|| {
+                self.assignees
+                    .into_iter()
+                    .map(|assignee| assignee.username)
+                    .collect::<Vec<_>>()
+                    .join(super::model::ASSIGNEE_SEPARATOR)
+            }),
             acceptance: None,
             priority: None,
             created_at: Some(self.created_at),

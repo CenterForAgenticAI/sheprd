@@ -1,5 +1,5 @@
 use crate::repo_items::branches::tests::*;
-use std::{os::unix::fs::PermissionsExt, sync::atomic::AtomicBool};
+use std::sync::atomic::AtomicBool;
 
 #[test]
 fn branches_come_from_the_supplied_host_and_require_its_repository_identity() {
@@ -7,7 +7,9 @@ fn branches_come_from_the_supplied_host_and_require_its_repository_identity() {
     let bin = home.path().join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let git = bin.join("git");
-    std::fs::write(
+    // Written from a child shell: a fixture this process held open for
+    // writing could be refused as busy when the host runs it.
+    crate::test_executable::write(
         &git,
         r#"#!/bin/sh
 case "$*" in
@@ -17,9 +19,9 @@ case "$*" in
 *) exit 1 ;;
 esac
 "#,
+        0o755,
     )
     .unwrap();
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut host =
         sheprd_remote::teleport::Host::new(&sheprd_client::ConnectTarget::Local).unwrap();
     host.env

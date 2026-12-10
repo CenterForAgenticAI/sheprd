@@ -6,8 +6,10 @@ fn open(cx: &mut gpui::TestAppContext) -> (Entity<SheprdWindow>, &mut VisualTest
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.simulate_resize(size(px(900.), px(700.)));
     cx.update(|window, cx| view.update(cx, |view, cx| view.open_add_device(window, cx)));
-    draw(cx);
-    (view, cx)
+    let add = crate::menu::devices::add_device_test_window(&view, cx);
+    add.simulate_resize(size(px(900.), px(700.)));
+    draw(add);
+    (view, add)
 }
 
 fn draw(cx: &mut VisualTestContext) {
@@ -16,13 +18,27 @@ fn draw(cx: &mut VisualTestContext) {
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
-    let target = cx.debug_bounds(selector).unwrap().center();
-    cx.simulate_click(target, Modifiers::default());
+    click_closing(cx, selector);
     draw(cx);
 }
 
+/// A click that closes the Add Device window, which leaves nothing to draw.
+fn click_closing(cx: &mut VisualTestContext, selector: &'static str) {
+    let target = cx.debug_bounds(selector).unwrap().center();
+    cx.simulate_click(target, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// The source Add Device shows, once its window closed too.
 fn page(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Option<Page> {
-    cx.update(|_, cx| view.read(cx).menu.page)
+    let page = cx.cx.read(|cx| view.read(cx).menu.add.page);
+    if page.is_none() {
+        let open = cx
+            .cx
+            .update(|cx| crate::menu::devices::add_device_window_open(view, cx));
+        assert!(!open, "the window closes with the dialog");
+    }
+    page
 }
 
 /// The Add provider tile for `provider`.
@@ -63,8 +79,8 @@ fn a_tile_opens_its_providers_settings(cx: &mut gpui::TestAppContext) {
         return;
     };
     click(cx, "add-device-source-catalog");
-    click(cx, tile_id(provider));
-    cx.update(|_, cx| {
+    click_closing(cx, tile_id(provider));
+    cx.cx.read(|cx| {
         let menu = &view.read(cx).menu;
         assert_eq!(menu.settings_opened, Some(provider));
         assert!(!menu.cloud_settings_opened);
@@ -81,10 +97,11 @@ fn open_settings_and_enter_open_cloud_devices(cx: &mut gpui::TestAppContext) {
         }
         click(cx, "add-device-source-catalog");
         match open_with {
-            "button" => click(cx, "add-provider-settings"),
+            "button" => click_closing(cx, "add-provider-settings"),
             _ => cx.simulate_keystrokes("enter"),
         }
-        cx.update(|_, cx| {
+        cx.run_until_parked();
+        cx.cx.read(|cx| {
             let menu = &view.read(cx).menu;
             assert!(menu.cloud_settings_opened, "{open_with}");
             assert_eq!(menu.settings_opened, None, "no provider's tab");
@@ -101,8 +118,10 @@ fn escape_closes_add_provider_without_settings(cx: &mut gpui::TestAppContext) {
     }
     click(cx, "add-device-source-catalog");
     cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
     assert_eq!(page(&view, cx), None);
-    cx.update(|_, cx| assert!(!view.read(cx).menu.cloud_settings_opened));
+    cx.cx
+        .read(|cx| assert!(!view.read(cx).menu.cloud_settings_opened));
 }
 
 #[gpui::test]
@@ -152,7 +171,7 @@ fn a_pane_the_rail_omits_marks_add_provider(cx: &mut gpui::TestAppContext) {
     };
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.menu.page = Some(Page::AddCloud(provider));
+            view.menu.add.page = Some(Page::AddCloud(provider));
             cx.notify();
         })
     });

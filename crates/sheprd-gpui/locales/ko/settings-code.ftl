@@ -31,3 +31,4 @@ settings-code-px0-placeholder = 자동, 또는 { $example }
 settings-code-px0-note = 주소를 비워 두면 탭을 열 때 로컬 워크벤치를 찾거나 설치된 px0을 시작합니다. 직접 실행하는 워크벤치에 붙으려면 주소를 정하세요.
 settings-code-px0-invalid = 자격 증명, 쿼리, 프래그먼트가 없는 루프백 HTTP 워크벤치 주소를 쓰세요.
 settings-code-px0-apply = px0 주소 적용
+settings-code-token-file = 토큰 파일: { $path }

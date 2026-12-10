@@ -1,27 +1,25 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// One-tap deployment of a full persistent Sheprd server + private relay on a
-/// beefy DigitalOcean droplet (up to the biggest SKUs), ready to manage from
-/// your phone within ~2 minutes.
-struct ServerDeployView: View {
-    private enum ScrollAnchor: Hashable {
-        case accountError
-        case deployProgress
-        case deployCompleted
-        case deployError
-    }
+/// A page the Deploy Server form's rows push.
+enum ServerDeployPage: Hashable {
+    case size
+    case region
+    case details
+    case agents
+    case token
+}
 
+/// Deploys Sheprd and a private relay on a DigitalOcean droplet: a short
+/// form whose rows each open a page, and the one next step (sign in, deploy,
+/// or open the server) always at the bottom with what it costs.
+struct ServerDeployView: View {
     @Environment(AppModel.self) private var appModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let overrideDeploy: ServerDeployModel?
-    @State private var showAllSizes = false
-    @State private var showOptions = false
-    @State private var showTokenFallback = false
+    @State private var path: [ServerDeployPage] = []
     @State private var confirmingDestroy: DropletSummary?
-    @State private var scrollTask: Task<Void, Never>?
 
     init(deploy: ServerDeployModel? = nil) {
         self.overrideDeploy = deploy
@@ -32,54 +30,30 @@ struct ServerDeployView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollViewReader { proxy in
-                Form {
-                    accountSection
-
-                    if let error = deploy.accountErrorMessage {
-                        errorSection(error, anchor: .accountError, accessibilityID: "server-deploy-account-error")
+                ServerDeployForm(deploy: deploy, confirmingDestroy: $confirmingDestroy)
+                    // Progress, success, and errors all show at the top.
+                    .onChange(of: deploy.isDeploying) { _, deploying in
+                        if deploying { scrollToTop(proxy) }
                     }
-
-                    powerSection
-                    regionSection
-                    optionsSection
-
-                    deployButtonSection
-
-                    if let step = deploy.activeStep {
-                        progressSection(step)
+                    .onChange(of: deploy.completedServerName) { _, name in
+                        if name != nil { scrollToTop(proxy) }
                     }
-
-                    if let readyName = deploy.completedServerName {
-                        completedSection(readyName)
+                    .onChange(of: deploy.deployErrorMessage) { _, error in
+                        if error != nil { scrollToTop(proxy) }
                     }
-
-                    if let error = deploy.deployErrorMessage {
-                        errorSection(error, anchor: .deployError, accessibilityID: "server-deploy-error")
+            }
+            .safeAreaBar(edge: .bottom) {
+                ServerDeployActionBar(
+                    deploy: deploy,
+                    useToken: { path.append(.token) },
+                    deployServer: { deploy.deploy(into: appModel) },
+                    openWorkspaces: {
+                        appModel.pendingTab = .workspaces
+                        dismiss()
                     }
-
-                    if !deploy.catalog.droplets.isEmpty {
-                        activeDropletsSection
-                    }
-
-                    if deploy.tokenSaved {
-                        signOutSection
-                    }
-                }
-                .onChange(of: deploy.isDeploying) { _, deploying in
-                    if deploying { scrollTo(.deployProgress, using: proxy) }
-                }
-                .onChange(of: deploy.completedServerName) { _, readyName in
-                    if readyName != nil { scrollTo(.deployCompleted, using: proxy) }
-                }
-                .onChange(of: deploy.deployErrorMessage) { _, error in
-                    if error != nil { scrollTo(.deployError, using: proxy) }
-                }
-                .onDisappear {
-                    scrollTask?.cancel()
-                    scrollTask = nil
-                }
+                )
             }
             .navigationTitle("Deploy Server")
             .navigationBarTitleDisplayMode(.inline)
@@ -88,482 +62,282 @@ struct ServerDeployView: View {
                     Button(deploy.isDeploying ? "Hide" : "Close") { dismiss() }
                 }
             }
-            .task { await deploy.loadSavedTokenAndCatalog() }
-            // However the sheet closes (Hide or a swipe), a running deploy
-            // continues where Workspaces lists it.
-            .onDisappear {
-                if deploy.isDeploying { appModel.pendingTab = .workspaces }
-            }
-            .sheet(isPresented: $showAllSizes) {
-                AllSizesSheet(
-                    sizes: deploy.availableSizes,
-                    selectedSlug: Bindable(deploy).selectedSizeSlug
-                )
-            }
-            .alert(
-                "Destroy droplet?",
-                isPresented: Binding(
-                    get: { confirmingDestroy != nil },
-                    set: { if !$0 { confirmingDestroy = nil } }
-                ),
-                presenting: confirmingDestroy
-            ) { droplet in
-                Button("Destroy", role: .destructive) {
-                    Task { await deploy.destroyDroplet(droplet) }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { droplet in
-                Text("Permanently destroys \(droplet.name) (\(droplet.sizeSlug)) on DigitalOcean and stops billing immediately.")
+            .navigationDestination(for: ServerDeployPage.self) { page in
+                destination(page)
             }
         }
-    }
-
-    private func scrollTo(_ anchor: ScrollAnchor, using proxy: ScrollViewProxy) {
-        scrollTask?.cancel()
-        scrollTask = Task { @MainActor in
-            // Let SwiftUI insert the status section under the Deploy button
-            // before scrolling it into view.
-            try? await Task.sleep(for: .milliseconds(50))
-            guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .snappy) {
-                proxy.scrollTo(anchor, anchor: .bottom)
+        .task { await deploy.loadSavedTokenAndCatalog() }
+        // A saved token is done with its page.
+        .onChange(of: deploy.tokenSaved) { _, saved in
+            if saved, path.last == .token { path.removeLast() }
+        }
+        // However the sheet closes (Hide or a swipe), a running deploy
+        // continues where Workspaces lists it.
+        .onDisappear {
+            if deploy.isDeploying { appModel.pendingTab = .workspaces }
+        }
+        .alert(
+            confirmingDestroy.map { "Destroy \($0.name)?" } ?? "",
+            isPresented: Binding(
+                get: { confirmingDestroy != nil },
+                set: { if !$0 { confirmingDestroy = nil } }
+            ),
+            presenting: confirmingDestroy
+        ) { droplet in
+            Button("Destroy \(droplet.name)", role: .destructive) {
+                Task { await deploy.destroyDroplet(droplet) }
             }
-        }
-    }
-
-    private var deployButtonSection: some View {
-        Section {
-            Button {
-                deploy.deploy(into: appModel)
-            } label: {
-                HStack {
-                    Spacer()
-                    Label(
-                        deploy.isDeploying ? "Deploying…" : "Deploy Sheprd Server",
-                        systemImage: "bolt.horizontal.circle.fill"
-                    )
-                    .font(.headline)
-                    Spacer()
-                }
-                .padding(.vertical, 4)
-            }
-            .accessibilityIdentifier("server-deploy-button")
-            .disabled(deploy.isDeploying || !deploy.hasAccount)
-            .listRowBackground(
-                (deploy.isDeploying || !deploy.hasAccount)
-                    ? Color.accentColor.opacity(0.35)
-                    : Color.accentColor
-            )
-            .foregroundStyle(.white)
-        } footer: {
-            Text("Deploys full Sheprd (herdr-core, sheprd-acp, remote control) plus your own private QUIC + WebSocket relay with automatic HTTPS and zero-touch encrypted pairing.")
-        }
-    }
-
-    private func completedSection(_ readyName: String) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("\(readyName) is live!", systemImage: "checkmark.circle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.green)
-                if let relay = deploy.completedRelayURL {
-                    Text("Paired over your private relay (\(relay)). Ready for chats and terminals.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Button("Done — Open Workspaces") {
-                    appModel.pendingTab = .workspaces
-                    dismiss()
-                }
-                    .buttonStyle(.borderedProminent)
-            }
-            .padding(.vertical, 4)
-            .id(ScrollAnchor.deployCompleted)
-            .accessibilityIdentifier("server-deploy-completed")
-        }
-    }
-
-    private func errorSection(_ error: String, anchor: ScrollAnchor, accessibilityID: String) -> some View {
-        Section {
-            Label(error, systemImage: "exclamationmark.triangle.fill")
-                .font(.footnote)
-                .foregroundStyle(.red)
-                .id(anchor)
-                .accessibilityIdentifier(accessibilityID)
-        }
-    }
-
-    private func progressSection(_ step: ServerDeployStep) -> some View {
-        Section("Deploying") {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(step.title).font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Text("\(deploy.elapsedSeconds)s")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                ProgressView(value: step.progress)
-                if case let .bootingAndInstalling(ip, relayURL, _) = step {
-                    Text("IP \(ip) · \(relayURL)").font(.caption).foregroundStyle(.secondary)
-                } else if case let .waitingForServer(ip, relayURL, _) = step {
-                    Text("IP \(ip) · \(relayURL)").font(.caption).foregroundStyle(.secondary)
-                }
-                if let status = step.bootstrapStatus, !status.steps.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(status.steps, id: \.id) { (item: BootstrapStep) in
-                            HStack(spacing: 8) {
-                                bootstrapStepIcon(item.state)
-                                Text(item.label)
-                                    .font(.caption)
-                                    .foregroundStyle(bootstrapStepColor(item.state))
-                            }
-                        }
-                    }
-                    .padding(.top, 2)
-                }
-                Button("Cancel Deploy", role: .destructive) {
-                    deploy.cancelDeploy()
-                }
-                .font(.footnote)
-            }
-            .padding(.vertical, 4)
-            .id(ScrollAnchor.deployProgress)
-            .accessibilityIdentifier("server-deploy-progress")
-        }
-    }
-
-    private func bootstrapStepColor(_ state: BootstrapStepState) -> Color {
-        switch state {
-        case .running: .primary
-        case .failed: .red
-        case .done, .pending, .unknown: .secondary
+            Button("Cancel", role: .cancel) {}
+        } message: { droplet in
+            Text("Permanently destroys \(droplet.sizeSlug) in \(droplet.region) on DigitalOcean and stops its billing.")
         }
     }
 
     @ViewBuilder
-    private func bootstrapStepIcon(_ state: BootstrapStepState) -> some View {
-        switch state {
-        case .done:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(.green)
-        case .running:
-            ProgressView()
-                .controlSize(.mini)
-                .frame(width: 14, height: 14)
-        case .failed:
-            Image(systemName: "xmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(.red)
-        case .pending, .unknown:
-            Image(systemName: "circle")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+    private func destination(_ page: ServerDeployPage) -> some View {
+        switch page {
+        case .size: ServerDeploySizePage(deploy: deploy, done: pop)
+        case .region: ServerDeployRegionPage(deploy: deploy, done: pop)
+        case .details: ServerDeployDetailsPage(deploy: deploy)
+        case .agents: ServerDeployAgentsPage(deploy: deploy)
+        case .token: ServerDeployTokenPage(deploy: deploy)
         }
     }
 
-    private var accountSection: some View {
-        Section {
-            if deploy.tokenSaved {
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundStyle(.green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(deploy.isSignedInWithOAuth ? "Signed in to DigitalOcean" : "API Token Saved")
-                            .font(.subheadline.weight(.semibold))
-                        Text("Saved in your iPhone Keychain.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if deploy.loadingCatalog {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button("Refresh") {
-                            Task { await deploy.refreshCatalog() }
-                        }
-                        .font(.subheadline)
-                        .disabled(deploy.isDeploying)
-                    }
-                }
-            } else {
-                Button {
-                    Task { await deploy.signInWithDigitalOcean() }
-                } label: {
-                    HStack {
-                        Spacer()
-                        if deploy.signingIn {
-                            ProgressView().controlSize(.small)
-                            Text("Signing in…").font(.headline)
-                        } else {
-                            Image(systemName: "person.badge.key.fill")
-                            Text("Sign in with DigitalOcean").font(.headline)
-                        }
-                        Spacer()
-                    }
-                    .padding(.vertical, 2)
-                }
-                .disabled(deploy.signingIn || deploy.isDeploying)
-            }
-
-            DisclosureGroup("Or use an API token", isExpanded: $showTokenFallback) {
-                SecureField("dop_v1_…", text: Bindable(deploy).token)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .disabled(deploy.isDeploying)
-                HStack {
-                    Button {
-                        Task { await deploy.saveTokenAndRefresh() }
-                    } label: {
-                        if deploy.loadingCatalog {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.small)
-                                Text("Loading sizes…")
-                            }
-                        } else {
-                            Text("Save & Load Sizes")
-                        }
-                    }
-                    .disabled(deploy.loadingCatalog || deploy.isDeploying || deploy.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    Spacer()
-
-                    Button("Get Token") { openURL(DigitalOceanConstants.tokensURL) }
-                }
-            }
-            .disabled(deploy.isDeploying)
-        } header: {
-            Text("DigitalOcean Account")
-        } footer: {
-            Text(deploy.tokenSaved
-                 ? "Ready to deploy with 1 tap. OAuth tokens refresh automatically."
-                 : "Signs in right inside Sheprd — no API tokens to copy or paste.")
-        }
+    private func pop() {
+        if !path.isEmpty { path.removeLast() }
     }
 
-    private var powerSection: some View {
-        Section {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                ForEach(ServerPreset.allCases) { preset in
-                    let isSelected = deploy.selectedSizeSlug == preset.slug
-                    Button {
-                        deploy.selectPreset(preset)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(preset.title).font(.subheadline.weight(.semibold))
-                            Text("\(preset.vcpus) vCPU · \(preset.memoryGB) GB")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text("~$\(preset.estMonthlyUSD)/mo")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(isSelected ? Color.accentColor.opacity(0.14) : Color(.secondarySystemGroupedBackground))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: isSelected ? 1.5 : 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(deploy.isDeploying)
-                }
-            }
-            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Selected: \(deploy.selectedSizeSlug)")
-                    .font(.subheadline.weight(.medium))
-                if let size = deploy.selectedSize {
-                    Text(size.displayLabel)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Button {
-                showAllSizes = true
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "square.grid.2x2")
-                        .font(.subheadline.weight(.semibold))
-                    Text("Browse All Sizes (\(deploy.availableSizes.count))")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .opacity(0.8)
-                }
-                .foregroundStyle(Color.accentColor)
-                .padding(.vertical, 4)
-            }
-            .accessibilityIdentifier("server-deploy-all-sizes")
-            .listRowBackground(Color.accentColor.opacity(0.14))
-            .disabled(deploy.isDeploying)
-        } header: {
-            Text("Server Size (up to biggest droplets)")
-        }
-    }
-
-    private var regionSection: some View {
-        Section("Region") {
-            Picker("Datacenter", selection: Binding(
-                get: { deploy.region },
-                set: { deploy.selectRegion($0) }
-            )) {
-                ForEach(deploy.catalog.regions) { region in
-                    Text("\(region.name) (\(region.slug))").tag(region.slug)
-                }
-            }
-            .disabled(deploy.isDeploying)
-        }
-    }
-
-    private var optionsSection: some View {
-        Section {
-            DisclosureGroup("Options (name, coding agents, domain)", isExpanded: $showOptions) {
-                TextField("Server name", text: Bindable(deploy).serverName)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .disabled(deploy.isDeploying)
-                TextField("Custom domain (optional)", text: Bindable(deploy).customDomain, prompt: Text(verbatim: "box.example.org"))
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .disabled(deploy.isDeploying)
-                Toggle("Add server's relay to Saved Relays", isOn: Bindable(deploy).addRelayToPhone)
-                    .disabled(deploy.isDeploying)
-                ForEach(CodingAgentChoice.allCases) { agent in
-                    Toggle("Install \(agent.label)", isOn: Binding(
-                        get: { deploy.selectedAgents.contains(agent) },
-                        set: { on in
-                            if on { deploy.selectedAgents.insert(agent) }
-                            else { deploy.selectedAgents.remove(agent) }
-                        }
-                    ))
-                    .disabled(deploy.isDeploying)
-                }
-            }
-        }
-    }
-
-    private var activeDropletsSection: some View {
-        Section {
-            ForEach(deploy.catalog.droplets) { droplet in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(droplet.name).font(.subheadline.weight(.medium))
-                        Text("\(droplet.sizeSlug) · \(droplet.vcpus) vCPU · \(droplet.memoryGB) GB · \(droplet.region)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if let ip = droplet.ipv4 {
-                            Text(ip).font(.caption2.monospaced()).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    if deploy.destroyingIDs.contains(droplet.id) {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button("Destroy", role: .destructive) {
-                            confirmingDestroy = droplet
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                }
-            }
-        } header: {
-            Text("Running Sheprd Servers")
-        } footer: {
-            Text("Destroy a server when you land to stop DigitalOcean hourly billing immediately.")
-        }
-    }
-
-    private var signOutSection: some View {
-        Section {
-            Button(role: .destructive) {
-                deploy.forgetToken()
-            } label: {
-                HStack {
-                    Spacer()
-                    Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-                        .font(.headline)
-                    Spacer()
-                }
-                .foregroundStyle(.white)
-                .padding(.vertical, 4)
-            }
-            .accessibilityIdentifier("server-deploy-sign-out")
-            .disabled(deploy.isDeploying)
-            .listRowBackground(
-                deploy.isDeploying
-                    ? Color.red.opacity(0.35)
-                    : Color.red
-            )
-            .tint(.white)
+    private func scrollToTop(_ proxy: ScrollViewProxy) {
+        withAnimation(reduceMotion ? nil : .snappy) {
+            proxy.scrollTo(ServerDeployForm.top, anchor: .top)
         }
     }
 }
 
-private struct AllSizesSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let sizes: [DropletSize]
-    @Binding var selectedSlug: String
-    @State private var query = ""
+/// What is deploying or went wrong, the choices, the servers already
+/// running, and the account.
+private struct ServerDeployForm: View {
+    static let top = "top"
 
-    private var filtered: [DropletSize] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return sizes }
-        return sizes.filter {
-            $0.slug.lowercased().contains(q)
-                || $0.tier.lowercased().contains(q)
-                || "\($0.vcpus) vcpu".contains(q)
-                || "\($0.memoryGB) gb".contains(q)
-        }
-    }
+    let deploy: ServerDeployModel
+    @Binding var confirmingDestroy: DropletSummary?
 
     var body: some View {
-        NavigationStack {
-            List(filtered) { size in
-                Button {
-                    selectedSlug = size.slug
-                    dismiss()
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(size.slug).font(.subheadline.weight(.semibold))
-                                Text(size.tier)
-                                    .font(.caption2)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.secondary.opacity(0.15), in: Capsule())
-                            }
-                            Text(size.displayLabel)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if selectedSlug == size.slug {
-                            Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                        }
-                    }
-                }
-                .foregroundStyle(.primary)
+        List {
+            Text("Sheprd and a private relay on DigitalOcean, ready in about 2 minutes.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: Tokens.Space.xl, bottom: 0, trailing: Tokens.Space.xl))
+                .id(Self.top)
+
+            ServerDeployStatus(deploy: deploy)
+
+            if !deploy.isDeploying {
+                serverSection
+                setupSection
             }
-            .searchable(text: $query, prompt: "Search vCPU, RAM, or slug")
-            .navigationTitle("All Droplet Sizes")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
+
+            ServerDeployRunningServers(deploy: deploy, confirmingDestroy: $confirmingDestroy)
+
+            if deploy.tokenSaved, !deploy.isDeploying {
+                ServerDeployAccount(deploy: deploy)
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+
+    private var serverSection: some View {
+        Section("Server") {
+            NavigationLink(value: ServerDeployPage.size) {
+                ServerDeployRow(
+                    title: deploy.selectedSize?.preset?.title ?? deploy.selectedSizeSlug,
+                    detail: deploy.selectedSize?.specs ?? "Not offered in \(deploy.regionName)",
+                    symbol: "cpu.fill",
+                    color: .indigo
+                )
+            }
+            .accessibilityIdentifier("server-deploy-all-sizes")
+            NavigationLink(value: ServerDeployPage.region) {
+                ServerDeployRow(
+                    title: deploy.regionName,
+                    detail: "Region \(deploy.region)",
+                    symbol: "globe.americas.fill",
+                    color: .blue
+                )
+            }
+            .accessibilityIdentifier("server-deploy-region")
+        }
+    }
+
+    private var setupSection: some View {
+        Section("Setup") {
+            NavigationLink(value: ServerDeployPage.details) {
+                ServerDeployRow(
+                    title: "Name and Domain",
+                    detail: [deploy.serverName, deploy.customDomain]
+                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " · ")
+                        .nonEmpty ?? "Named for you",
+                    symbol: "person.text.rectangle.fill",
+                    color: .orange
+                )
+            }
+            .accessibilityIdentifier("server-deploy-details")
+            NavigationLink(value: ServerDeployPage.agents) {
+                ServerDeployRow(
+                    title: "Coding Agents",
+                    detail: CodingAgentChoice.allCases
+                        .filter { deploy.selectedAgents.contains($0) }
+                        .map(\.label)
+                        .joined(separator: ", ")
+                        .nonEmpty ?? "None",
+                    symbol: "terminal.fill",
+                    color: .gray
+                )
+            }
+            .accessibilityIdentifier("server-deploy-agents")
+            Toggle(isOn: Bindable(deploy).addRelayToPhone) {
+                ServerDeployRow(
+                    title: "Save Its Relay",
+                    detail: "Adds it to your saved relays",
+                    symbol: "antenna.radiowaves.left.and.right",
+                    color: .teal
+                )
             }
         }
     }
+}
+
+/// A settings row that states its value: an icon tile, a title, and a
+/// footnote under it.
+struct ServerDeployRow: View {
+    let title: String
+    let detail: String
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+                Text(title)
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+        } icon: {
+            SettingsIcon(symbol: symbol, color: color)
+        }
+    }
+}
+
+/// The one thing to do next, always in reach: sign in, deploy, or open the
+/// server that is ready, under what it costs. Hidden while deploying, when
+/// the steps say what is happening and the toolbar hides the sheet.
+private struct ServerDeployActionBar: View {
+    let deploy: ServerDeployModel
+    let useToken: () -> Void
+    let deployServer: () -> Void
+    let openWorkspaces: () -> Void
+
+    var body: some View {
+        if !deploy.isDeploying {
+            VStack(spacing: Tokens.Space.m) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.l) {
+                        billing
+                        Spacer(minLength: 0)
+                        price
+                    }
+                    VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+                        price
+                        billing
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, Tokens.Space.xs)
+                buttons
+            }
+            .padding(.horizontal, Tokens.Space.xl)
+            .padding(.vertical, Tokens.Space.m)
+            // Pinned over the list, so at the largest text it would cover
+            // most of it: it stops growing at the first accessibility size.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        }
+    }
+
+    private var billing: some View {
+        Text("Billed by DigitalOcean until you destroy it")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var price: some View {
+        if let size = deploy.selectedSize {
+            Text(deploy.price(of: size))
+                .font(.headline.monospacedDigit())
+        }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        if !deploy.tokenSaved, deploy.signingIn {
+            wide {
+                Button {} label: {
+                    HStack(spacing: Tokens.Space.m) {
+                        ProgressView()
+                        Text("Signing In…")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonKind(.prominent)
+                .disabled(true)
+                Button("Cancel") { deploy.cancelSignIn() }
+                    .buttonKind(.quiet)
+                    .accessibilityIdentifier("server-deploy-cancel-sign-in")
+            }
+        } else if !deploy.tokenSaved {
+            wide {
+                Button {
+                    Task { await deploy.signInWithDigitalOcean() }
+                } label: {
+                    Text("Sign In with DigitalOcean").frame(maxWidth: .infinity)
+                }
+                .buttonKind(.prominent)
+                .accessibilityIdentifier("server-deploy-sign-in")
+                Button("Use an API Token", action: useToken)
+                    .buttonKind(.quiet)
+                    .accessibilityIdentifier("server-deploy-use-token")
+            }
+        } else if deploy.completedServerName != nil {
+            wide {
+                Button(action: openWorkspaces) {
+                    Text("Open Workspaces").frame(maxWidth: .infinity)
+                }
+                .buttonKind(.prominent)
+                .accessibilityIdentifier("server-deploy-open-workspaces")
+                Button("Deploy Another Server") { deploy.startAnother() }.buttonKind(.quiet)
+            }
+        } else {
+            wide {
+                Button(action: deployServer) {
+                    Label("Deploy Server", systemImage: "bolt.fill").frame(maxWidth: .infinity)
+                }
+                .buttonKind(.prominent)
+                .disabled(!deploy.canDeploy || deploy.selectedSize == nil)
+                .accessibilityIdentifier("server-deploy-button")
+            }
+        }
+    }
+
+    private func wide<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: Tokens.Space.xs) { content() }
+            .controlSize(.large)
+    }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
 }

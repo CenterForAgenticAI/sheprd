@@ -11,13 +11,19 @@
     connecting: ["Connecting", "Connecting to the host", "Opening an end-to-end encrypted WebSocket tunnel."],
     reconnecting: ["Reconnecting", "Reconnecting to the host", "Waiting for the shared session to resume."],
     live: ["Live", "", ""],
+    snapshot: ["Snapshot", "", ""],
     offline: ["Unavailable", "Host offline or link revoked", "Ask the owner to check the host and invitation."],
+    snapshot_gone: ["Unavailable", "Snapshot unavailable", "This snapshot has expired or was removed by the owner."],
     withdrawn: ["Unavailable", "Access ended", "The owner may have revoked the link or gone offline."],
     expired: ["Expired", "This invitation has expired", "Ask the owner for a new link."],
     ended: ["Ended", "Session ended", "The shared conversation has finished."],
     invalid: ["Unavailable", "Invitation unavailable", "Open the complete invitation link from the owner."],
     version: ["Unsupported", "Unsupported version", "This relay needs a viewer compatible with the invitation."]
   };
+
+  function looksStatic(text) {
+    return typeof text === "string" && text.startsWith("s.") && text.length === 45;
+  }
 
   const TOOL_LABELS = {
     read: "Read",
@@ -305,18 +311,117 @@
     flush(len);
   }
 
-  function renderCodeBlock(container, lang, codeText) {
+  function isMarkdownFence(lang) {
+    const token = (lang || "").trim().split(/\s+/)[0].toLowerCase();
+    return token === "markdown" || token === "md";
+  }
+
+  function renderCodeBlock(container, lang, codeText, opts = null) {
     const cleanLang = (lang || "").trim().slice(0, 32);
-    const isDiff = cleanLang === "diff" || cleanLang === "patch";
+    const langToken = cleanLang.split(/\s+/)[0].toLowerCase();
+    const isDiff = langToken === "diff" || langToken === "patch";
+    const depth = opts?.depth || 0;
+    const isMarkdown = depth === 0 && isMarkdownFence(cleanLang);
+
     const card = document.createElement("div");
     card.className = "my-2.5 rounded-xl bg-code border border-hairline overflow-hidden";
 
     const head = document.createElement("div");
-    head.className = "flex items-center justify-between gap-2 px-3 py-1.5 bg-code-head border-b border-hairline text-[11.5px] text-muted";
+    head.className =
+      "flex items-center justify-between gap-2 flex-wrap px-3 py-1.5 bg-code-head border-b border-hairline text-[11.5px] text-muted";
     const langEl = document.createElement("span");
     langEl.className = "font-mono uppercase tracking-wider text-[10.5px]";
     langEl.textContent = cleanLang || "code";
     head.appendChild(langEl);
+
+    if (isMarkdown) {
+      const blockIndex = opts?.blockCounter ? opts.blockCounter.count++ : 0;
+      const blockKey =
+        opts && opts.entryId !== undefined
+          ? `${opts.epoch ?? ""}:${opts.entryId}:${blockIndex}`
+          : null;
+      const sourceBlocks = opts?.markdownSourceBlocks || null;
+      let showingSource = Boolean(blockKey && sourceBlocks && sourceBlocks.has(blockKey));
+
+      card.dataset.markdownCard = "true";
+
+      const controls = document.createElement("div");
+      controls.className = "flex items-center gap-2 shrink-0";
+
+      const segment = document.createElement("div");
+      segment.className = "md-segment";
+      segment.setAttribute("role", "group");
+      segment.setAttribute("aria-label", "Markdown view");
+
+      const previewBtn = document.createElement("button");
+      previewBtn.type = "button";
+      previewBtn.className = "md-segment-btn";
+      previewBtn.textContent = "Preview";
+
+      const sourceBtn = document.createElement("button");
+      sourceBtn.type = "button";
+      sourceBtn.className = "md-segment-btn";
+      sourceBtn.textContent = "Source";
+
+      segment.appendChild(previewBtn);
+      segment.appendChild(sourceBtn);
+      controls.appendChild(segment);
+      controls.appendChild(copyButton(() => codeText, "Copy source", true));
+      head.appendChild(controls);
+      card.appendChild(head);
+
+      const previewPane = document.createElement("div");
+      previewPane.className = "prose-entry md-preview p-3.5 sm:p-4 bg-canvas text-[14px] leading-[1.6] text-ink";
+
+      const pre = document.createElement("pre");
+      pre.className = "m-0 p-3 overflow-x-auto thin-scroll text-[12.5px] leading-[1.55] text-ink";
+      const code = document.createElement("code");
+      pre.appendChild(code);
+
+      card.appendChild(previewPane);
+      card.appendChild(pre);
+
+      let previewBuilt = false;
+      let sourceBuilt = false;
+
+      function applyMode(showSource) {
+        showingSource = showSource;
+        card.dataset.view = showSource ? "source" : "preview";
+        previewBtn.setAttribute("aria-pressed", showSource ? "false" : "true");
+        sourceBtn.setAttribute("aria-pressed", showSource ? "true" : "false");
+        if (showSource) {
+          if (!sourceBuilt) {
+            code.textContent = codeText;
+            sourceBuilt = true;
+          }
+          previewPane.hidden = true;
+          pre.hidden = false;
+        } else {
+          if (!previewBuilt) {
+            renderMarkdown(previewPane, codeText, { depth: depth + 1 });
+            previewBuilt = true;
+          }
+          pre.hidden = true;
+          previewPane.hidden = false;
+        }
+        if (blockKey && sourceBlocks) {
+          if (showSource) sourceBlocks.add(blockKey);
+          else sourceBlocks.delete(blockKey);
+        }
+      }
+
+      previewBtn.addEventListener("click", () => {
+        if (showingSource) applyMode(false);
+      });
+      sourceBtn.addEventListener("click", () => {
+        if (!showingSource) applyMode(true);
+      });
+
+      applyMode(showingSource);
+      container.appendChild(card);
+      return;
+    }
+
     head.appendChild(copyButton(() => codeText, "Copy code", true));
     card.appendChild(head);
 
@@ -367,21 +472,36 @@
     return true;
   }
 
+  function matchListItem(line) {
+    const match = line.match(/^([ \t]*)(?:([-*+])|(\d+)\.)[ \t]+(.*)$/);
+    if (!match) return null;
+    let indent = 0;
+    for (let k = 0; k < match[1].length; k++) {
+      indent += match[1][k] === "\t" ? 2 : 1;
+    }
+    const ordered = match[3] !== undefined;
+    return {
+      indent,
+      type: ordered ? "ol" : "ul",
+      start: ordered ? Number.parseInt(match[3], 10) : 1,
+      text: match[4]
+    };
+  }
+
   function isSpecialBlock(lines, idx) {
     const line = lines[idx];
     return (
       matchFenceOpen(line) !== null ||
       /^(\*{3,}|-{3,}|_{3,})\s*$/.test(line.trim()) ||
-      /^(#{1,4})\s+(.+)$/.test(line) ||
+      /^(#{1,6})\s+(.+)$/.test(line) ||
       /^>\s?/.test(line) ||
-      /^\s*[-*+]\s+/.test(line) ||
-      /^\s*\d+\.\s+/.test(line) ||
+      matchListItem(line) !== null ||
       (line.includes("|") && idx + 1 < lines.length && isTableSeparator(lines[idx + 1]))
     );
   }
 
   // Safe block + inline Markdown renderer matching Sheprd's rich chat typography.
-  function renderMarkdown(container, rawText) {
+  function renderMarkdown(container, rawText, opts = null) {
     const text = (rawText || "").replace(/\r\n/g, "\n");
     const lines = text.split("\n");
     let i = 0;
@@ -399,7 +519,7 @@
           i += 1;
         }
         if (i < lines.length) i += 1;
-        renderCodeBlock(container, fence.lang, codeLines.join("\n"));
+        renderCodeBlock(container, fence.lang, codeLines.join("\n"), opts);
         continue;
       }
 
@@ -416,7 +536,7 @@
       }
 
       // Headings
-      const heading = line.match(/^(#{1,4})\s+(.+)$/);
+      const heading = line.match(/^(#{1,6})\s+(.+)$/);
       if (heading) {
         const level = Math.min(heading[1].length + 2, 5);
         const h = document.createElement(`h${level}`);
@@ -483,29 +603,85 @@
         continue;
       }
 
-      // Unordered list
-      if (/^\s*[-*+]\s+/.test(line)) {
-        const ul = document.createElement("ul");
-        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-          const li = document.createElement("li");
-          renderInline(li, lines[i].replace(/^\s*[-*+]\s+/, ""));
-          ul.appendChild(li);
-          i += 1;
+      // Lists (unordered & ordered, with bounded nesting and indented continuation lines)
+      const firstItem = matchListItem(line);
+      if (firstItem) {
+        const MAX_LIST_DEPTH = 6;
+        const makeList = item => {
+          const el = document.createElement(item.type);
+          if (item.type === "ol" && item.start !== 1 && item.start >= 0 && item.start <= 999999) {
+            el.start = item.start;
+          }
+          return el;
+        };
+        const root = makeList(firstItem);
+        const stack = [{ indent: firstItem.indent, type: firstItem.type, el: root, lastLi: null }];
+        while (i < lines.length) {
+          const item = matchListItem(lines[i]);
+          if (item) {
+            while (stack.length > 1 && item.indent < stack[stack.length - 1].indent) {
+              stack.pop();
+            }
+            const top = stack[stack.length - 1];
+            if (item.indent > top.indent && top.lastLi && stack.length < MAX_LIST_DEPTH) {
+              const nested = makeList(item);
+              top.lastLi.appendChild(nested);
+              stack.push({ indent: item.indent, type: item.type, el: nested, lastLi: null });
+            } else if (item.type !== top.type) {
+              if (stack.length === 1) break;
+              stack.pop();
+              const parent = stack[stack.length - 1];
+              if (parent.lastLi) {
+                const sibling = makeList(item);
+                parent.lastLi.appendChild(sibling);
+                stack.push({ indent: item.indent, type: item.type, el: sibling, lastLi: null });
+              } else {
+                break;
+              }
+            }
+            const li = document.createElement("li");
+            renderInline(li, item.text);
+            const cur = stack[stack.length - 1];
+            cur.el.appendChild(li);
+            cur.lastLi = li;
+            i += 1;
+            continue;
+          }
+          const curLine = lines[i];
+          if (
+            curLine.trim() &&
+            /^[ \t]+/.test(curLine) &&
+            !isSpecialBlock(lines, i)
+          ) {
+            const lead = curLine.match(/^[ \t]+/)[0];
+            let ind = 0;
+            for (let k = 0; k < lead.length; k++) ind += lead[k] === "\t" ? 2 : 1;
+            if (ind > stack[0].indent) {
+              while (stack.length > 1 && ind <= stack[stack.length - 1].indent) {
+                stack.pop();
+              }
+              const target = stack[stack.length - 1];
+              if (target.lastLi) {
+                const lastNode = target.lastLi.lastChild;
+                if (lastNode && (lastNode.tagName === "UL" || lastNode.tagName === "OL")) {
+                  const cont = document.createElement("p");
+                  renderInline(cont, curLine.trim());
+                  target.lastLi.appendChild(cont);
+                } else if (lastNode && lastNode.tagName === "P") {
+                  lastNode.append(document.createTextNode("\n"));
+                  renderInline(lastNode, curLine.trim());
+                } else {
+                  target.lastLi.append(document.createTextNode("\n"));
+                  renderInline(target.lastLi, curLine.trim());
+                }
+                i += 1;
+                continue;
+              }
+            }
+          }
+          break;
         }
-        container.appendChild(ul);
-        continue;
-      }
-
-      // Ordered list
-      if (/^\s*\d+\.\s+/.test(line)) {
-        const ol = document.createElement("ol");
-        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-          const li = document.createElement("li");
-          renderInline(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
-          ol.appendChild(li);
-          i += 1;
-        }
-        container.appendChild(ol);
+        container.appendChild(root);
         continue;
       }
 
@@ -531,6 +707,11 @@
       return min < 5 && rem ? `In ${min}m ${rem}s` : `In ${min} min`;
     }
     const hrs = Math.floor(min / 60);
+    if (hrs >= 24) {
+      const days = Math.floor(hrs / 24);
+      const remHrs = hrs % 24;
+      return remHrs ? `In ${days}d ${remHrs}h` : `In ${days}d`;
+    }
     const remMin = min % 60;
     return remMin ? `In ${hrs}h ${remMin}m` : `In ${hrs}h`;
   }
@@ -545,11 +726,14 @@
     let expiryTimer = null;
     let countdownTimer = null;
     let expiryMs = null;
+    let createdMs = null;
+    let isStatic = false;
     let currentState = "join";
     let pinnedToBottom = true;
     let lastAgent = "";
     const rendered = new Map();
     const expandedTools = new Set();
+    const markdownSourceBlocks = new Set();
 
     // Entries before the live window: ones that slid out of it and older
     // pages, oldest first. IDs only compare within one epoch.
@@ -634,7 +818,12 @@
       jumpText.textContent = "Jump to latest";
     }
     scroller.addEventListener("scroll", () => {
-      if (currentState !== "live" && currentState !== "ended" && currentState !== "reconnecting") {
+      if (
+        currentState !== "live" &&
+        currentState !== "snapshot" &&
+        currentState !== "ended" &&
+        currentState !== "reconnecting"
+      ) {
         jumpBtn.hidden = true;
         return;
       }
@@ -693,6 +882,7 @@
       conversationEl.replaceChildren();
       rendered.clear();
       expandedTools.clear();
+      markdownSourceBlocks.clear();
       byId("working-row").hidden = true;
       byId("history-wrap").hidden = true;
       byId("msg-count").textContent = "0 messages";
@@ -712,6 +902,11 @@
         wsDot.className = "relative inline-flex rounded-full h-2 w-2 bg-green";
         wsLabel.textContent = "Live updates";
         streamStatus.textContent = "WebSocket · Live";
+      } else if (name === "snapshot") {
+        wsPing.hidden = true;
+        wsDot.className = "relative inline-flex rounded-full h-2 w-2 bg-accent";
+        wsLabel.textContent = "Static snapshot";
+        streamStatus.textContent = "Static copy · Offline capable";
       } else if (name === "reconnecting") {
         wsPing.hidden = false;
         wsPing.className = "live-ping absolute inline-flex h-full w-full rounded-full bg-yellow opacity-75";
@@ -724,9 +919,9 @@
         wsLabel.textContent = "Session ended";
         streamStatus.textContent = "WebSocket · Session ended";
       } else if (name === "connecting") {
-        streamStatus.textContent = "WebSocket · Connecting";
+        streamStatus.textContent = isStatic ? "Static copy · Loading" : "WebSocket · Connecting";
       } else if (name === "join") {
-        streamStatus.textContent = "WebSocket · Standby";
+        streamStatus.textContent = isStatic ? "Static copy · Ready" : "WebSocket · Standby";
       } else {
         streamStatus.textContent = "Disconnected";
       }
@@ -775,17 +970,29 @@
     function state(name) {
       currentState = name;
       document.body.dataset.state = name;
-      const [badgeLabel, titleText, detailText] = STATES[name];
+      let [badgeLabel, titleText, detailText] = STATES[name];
+      if (isStatic && name === "join") {
+        badgeLabel = "Snapshot";
+        titleText = "Open this snapshot?";
+        detailText = "A saved, read-only copy of an agent conversation. Encrypted end-to-end; the owner's computer does not need to be online.";
+      } else if (isStatic && name === "connecting") {
+        badgeLabel = "Opening";
+        titleText = "Opening snapshot";
+        detailText = "Fetching and decrypting the saved conversation.";
+      }
       byId("badge").textContent = badgeLabel;
       byId("title").textContent = titleText;
       byId("detail").textContent = detailText;
       byId("notice-icon").replaceChildren(noticeIconFor(name));
       byId("join").hidden = name !== "join";
+      byId("join").textContent = isStatic ? "Open snapshot" : "Join session";
       byId("join-chips").hidden = name !== "join";
+      byId("join-mode-chip").textContent = isStatic ? "Static snapshot" : "Live updates";
 
       const hasTranscript = rendered.size > 0;
       const showTranscript =
         name === "live" ||
+        name === "snapshot" ||
         ((name === "reconnecting" || name === "ended") && hasTranscript);
 
       byId("notice").hidden = showTranscript;
@@ -794,33 +1001,47 @@
       byId("readonly-footer").hidden = !showTranscript;
 
       byId("scope-text").textContent =
-        name === "reconnecting"
-          ? "Reconnecting to host… Existing messages stay visible while re-establishing encryption."
-          : name === "ended"
-            ? "Session ended · The shared conversation has finished."
-            : "Private link · Only this conversation is shared";
+        name === "snapshot"
+          ? "Static snapshot · Saved copy of this conversation · No live updates"
+          : name === "reconnecting"
+            ? "Reconnecting to host… Existing messages stay visible while re-establishing encryption."
+            : name === "ended"
+              ? "Session ended · The shared conversation has finished."
+              : "Private link · Only this conversation is shared";
 
       byId("footer-note").textContent =
-        name === "ended"
-          ? "This shared session has ended · Read-only snapshot"
-          : "View-only access · Agent stays on the owner's machine";
+        name === "snapshot"
+          ? createdMs
+            ? `View-only snapshot · Captured ${new Date(createdMs).toLocaleString()}`
+            : "View-only snapshot · Saved conversation"
+          : name === "ended"
+            ? "This shared session has ended · Read-only snapshot"
+            : "View-only access · Agent stays on the owner's machine";
+
+      byId("about-text").textContent = isStatic
+        ? "A saved, read-only snapshot of an agent conversation. It stays available until it expires without needing the owner's machine online."
+        : "Follow the conversation live as it happens. The agent, files, and terminals remain on the owner's machine.";
 
       byId("connection").textContent =
-        name === "live"
-          ? "Encrypted"
-          : name === "join"
-            ? "Waiting to join"
-            : badgeLabel;
+        name === "snapshot"
+          ? "Encrypted snapshot"
+          : name === "live"
+            ? "Encrypted"
+            : name === "join"
+              ? isStatic
+                ? "Ready to open"
+                : "Waiting to join"
+              : badgeLabel;
 
       updateWsChrome(name);
 
       // Immediately purge any transcript data on terminal revocation/expiry/error states.
-      if (!["live", "reconnecting", "ended"].includes(name)) {
+      if (!["live", "snapshot", "reconnecting", "ended"].includes(name)) {
         clearConversation();
         lastAgent = "";
         updateAgentChrome("", "");
       }
-      if (["withdrawn", "offline", "invalid", "version"].includes(name)) {
+      if (["withdrawn", "offline", "snapshot_gone", "invalid", "version"].includes(name)) {
         byId("expiry").textContent = name === "withdrawn" ? "Revoked" : "Unavailable";
         byId("expiry-exact").hidden = true;
       } else if (name === "expired") {
@@ -829,11 +1050,13 @@
       if (name !== "live") {
         byId("working-row").hidden = true;
       }
-      // Keep the worker and expiry timer active while ended messages remain
-      // visible so link expiry or owner revocation still purges them immediately.
-      if (!["join", "connecting", "live", "reconnecting", "ended"].includes(name)) {
+      // Keep the expiry timer active while ended or static messages remain
+      // visible so link expiry still purges them immediately.
+      if (!["join", "connecting", "live", "snapshot", "reconnecting", "ended"].includes(name)) {
         stopWorker();
         clearTimers();
+      } else if (name === "snapshot") {
+        stopWorker();
       }
     }
 
@@ -998,7 +1221,13 @@
       } else {
         const prose = document.createElement("div");
         prose.className = "prose-entry text-[14.5px] leading-[1.6] text-ink";
-        renderMarkdown(prose, kind.text || "");
+        renderMarkdown(prose, kind.text || "", {
+          epoch: ctx.epoch,
+          entryId: entry.id,
+          blockCounter: { count: 0 },
+          markdownSourceBlocks,
+          depth: 0
+        });
         body.appendChild(prose);
 
         if (kind.type === "agent" && (kind.text || "").trim()) {
@@ -1017,6 +1246,18 @@
       const wrap = byId("history-wrap");
       const label = byId("history");
       const more = byId("history-more");
+      if (currentState === "snapshot") {
+        const text = !count
+          ? "No shared messages in this snapshot"
+          : truncated
+            ? "Showing the newest shared messages that fit this snapshot"
+            : "";
+        wrap.hidden = text === "";
+        label.hidden = text === "";
+        label.textContent = text;
+        more.hidden = true;
+        return;
+      }
       const canPage =
         pages && !olderFull && historyMore !== false && (truncated || older.length > 0);
       let text = "";
@@ -1089,6 +1330,7 @@
       if (epoch !== epochShown) {
         // A new connection or reset numbers entries afresh.
         resetHistory();
+        markdownSourceBlocks.clear();
         epochShown = epoch;
       }
       // Entries that slide out of the live window stay shown above it.
@@ -1113,6 +1355,12 @@
         if (!keepIds.has(id)) {
           item.el.remove();
           rendered.delete(id);
+          if (markdownSourceBlocks.size) {
+            const prefix = `${epochShown ?? ""}:${id}:`;
+            for (const key of markdownSourceBlocks) {
+              if (key.startsWith(prefix)) markdownSourceBlocks.delete(key);
+            }
+          }
         }
       }
 
@@ -1132,6 +1380,7 @@
           entryJson.set(entry, json);
         }
         const signature = JSON.stringify({
+          epoch: epochShown,
           entry: json,
           agent: agentName,
           speaker,
@@ -1150,6 +1399,7 @@
 
         mutated = true;
         const nextEl = buildEntryElement(entry, {
+          epoch: epochShown,
           agent: agentName,
           side: thisSide,
           speaker,
@@ -1193,6 +1443,8 @@
       worker = new Worker("worker.js", { type: "module" });
       worker.onerror = () => state("invalid");
       worker.onmessage = ({ data }) => {
+        if (data.created) createdMs = data.created;
+        if (data.staticSnapshot) isStatic = true;
         if (data.expiry) setExpiry(data.expiry);
         if (data.pages !== undefined) {
           pages = data.pages === true;
@@ -1201,6 +1453,12 @@
         }
         if (data.page !== undefined) receivePage(data.page, data.epoch);
         if (data.transcript) {
+          if (data.state === "snapshot") {
+            state("snapshot");
+            render(data.transcript, data.epoch);
+            scroller.scrollTop = 0;
+            return;
+          }
           if (data.state === "live" && currentState !== "live") {
             state("live");
           }
@@ -1224,7 +1482,9 @@
       stopWorker();
       clearTimers();
       expiryMs = null;
-      byId("expiry").textContent = "Available after joining";
+      createdMs = null;
+      isStatic = looksStatic(fragment);
+      byId("expiry").textContent = isStatic ? "Available after opening" : "Available after joining";
       byId("expiry-exact").hidden = true;
       state(fragment && fragment.length + landing.length < 8192 ? "join" : "invalid");
     }

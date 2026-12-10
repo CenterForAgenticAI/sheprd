@@ -38,7 +38,7 @@ impl SheprdWindow {
             index,
             endpoint,
             live,
-            &self.sessions(index),
+            &self.shown_sessions(index),
             self.endpoint_online(index),
         )
         .matches(query)
@@ -83,10 +83,10 @@ impl SheprdWindow {
         };
         let mut count = 0;
         let mut focused = None;
-        for (_, agent) in agents {
+        for (index, agent) in agents {
             // Configured `[sidebar_layout.agents]` rows apply here as in the
             // agents panel, gap included.
-            let Some(lines) = self.configured_agent_lines(&agent, row_cx.host) else {
+            let Some(lines) = self.configured_agent_lines(index, &agent, row_cx.host) else {
                 continue;
             };
             if selected && agent.focused() {

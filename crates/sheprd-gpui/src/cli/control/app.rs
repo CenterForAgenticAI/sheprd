@@ -45,6 +45,8 @@ pub enum UiCommand {
     AgentGroups,
     /// The coordinator group to show; none is every group.
     AgentGroup(Option<String>),
+    /// The welcome tour, at its first chapter or the one named.
+    Tour(Option<crate::tour::Chapter>),
 }
 
 pub(super) fn app(args: &mut Args) -> Result<AppCommand, CliError> {
@@ -95,13 +97,16 @@ fn size(text: std::ffi::OsString) -> Result<Size, CliError> {
 }
 
 /// The panel names `ui panel` takes, as its errors and help name them.
-const PANELS: &str =
-    "workspaces|overview|pull-requests|issues|tasks|security|automations|ports|usage|traces|memory";
+const PANELS: &str = "workspaces|overview|pull-requests|issues|tasks|security|automations|ports|usage|traces|memory|library";
+
+/// The chapter names `ui tour` takes, as its errors and help name them.
+const CHAPTERS: &str =
+    "welcome|workspaces|chats|worktrees|pull-requests|machines|phone|make-it-yours";
 
 pub(super) fn ui(args: &mut Args) -> Result<UiCommand, CliError> {
     let verb = args.verb().ok_or(CliError::MissingArgument {
         command: "ui",
-        what: "sidebar|statusbar|menubar|font-size|panel|agent-group|traces",
+        what: "sidebar|statusbar|menubar|font-size|panel|agent-group|traces|tour",
     })?;
     Ok(match verb.to_str() {
         Some("settings") => UiCommand::Settings(args.optional_text()?),
@@ -161,6 +166,13 @@ pub(super) fn ui(args: &mut Args) -> Result<UiCommand, CliError> {
                     .ok_or(CliError::InvalidValue(PANELS))?,
             )
         }
+        Some("tour") => UiCommand::Tour(
+            args.optional_text()?
+                .map(|name| {
+                    crate::tour::Chapter::parse(&name).ok_or(CliError::InvalidValue(CHAPTERS))
+                })
+                .transpose()?,
+        ),
         Some("agent-group") => match args.optional_text()? {
             None => UiCommand::AgentGroups,
             Some(name) if name == "all" => UiCommand::AgentGroup(None),
