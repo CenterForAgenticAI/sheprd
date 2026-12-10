@@ -21,6 +21,10 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
@@ -63,6 +67,21 @@ internal fun closedChats(before: List<DetailEntry>, after: List<DetailEntry>): L
     return chats(before) - chats(after).toSet()
 }
 
+/** Each time a computer that was online goes offline; reconnecting does not undo it. */
+internal fun Flow<MachineLinkState?>.losses(): Flow<Unit> = flow {
+    var online = false
+    collect { status ->
+        when (status) {
+            MachineLinkState.ONLINE -> online = true
+            MachineLinkState.OFFLINE -> {
+                if (online) emit(Unit)
+                online = false
+            }
+            else -> Unit
+        }
+    }
+}
+
 /** Nothing is open over Home. */
 internal val RootNavigation.restsOnHome: Boolean
     get() = tab == RootTab.HOME && entries.isEmpty() && !showPair && !showDeployServer && !showVoice &&
@@ -88,6 +107,21 @@ internal fun ReviewAsker(fleet: FleetController, activity: Activity?, nav: RootN
         if (!real) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             repository.updateReviewPrompt { it.used(LocalDate.now().toEpochDay()) }
+        }
+    }
+
+    // A drop while a chat is open counts even if its computer is back before the person
+    // leaves. Only in front: links also drop while the app sleeps.
+    val reading = nav.entries.mapNotNull { (it.route as? DetailRoute.Chat)?.key?.device }.toSet()
+    LaunchedEffect(lifecycle, reading, state.demoMode) {
+        if (state.demoMode) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            for (device in reading) launch {
+                fleet.state
+                    .map { fleet -> fleet.machines.firstOrNull { it.computer.device == device }?.presentedStatus }
+                    .losses()
+                    .collect { repository.updateReviewPrompt { it.hadTrouble(System.currentTimeMillis()) } }
+            }
         }
     }
 

@@ -1,5 +1,8 @@
 package org.sheprd.remote.ui
 
+import kotlinx.coroutines.flow.count
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -79,5 +82,17 @@ class ReviewAskerTests {
         assertEquals(ChatLeft.LOST, state.chatLeft(state.chatItems.first().key))
         val connecting = fleet(MachineLinkState.CONNECTING)
         assertEquals(ChatLeft.OTHER, connecting.chatLeft(connecting.chatItems.first().key))
+    }
+
+    @Test
+    fun `a drop counts even after the computer is back`() = runTest {
+        val online = MachineLinkState.ONLINE
+        val offline = MachineLinkState.OFFLINE
+        val connecting = MachineLinkState.CONNECTING
+        assertEquals(1, flowOf(online, connecting, offline, offline, connecting, online).losses().count())
+        assertEquals(2, flowOf(online, offline, online, offline).losses().count())
+        // Not yet reached since the app came to the front, or only reconnecting.
+        assertEquals(0, flowOf(offline, connecting, online).losses().count())
+        assertEquals(0, flowOf(online, connecting, online, null).losses().count())
     }
 }

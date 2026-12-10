@@ -47,6 +47,22 @@ private struct ReviewAsker: ViewModifier {
                 if !calm { asking?.cancel() }
             }
             .onChange(of: open) { before, after in left(before, for: after) }
+            // Counts even if the computer is back before the person leaves
+            // the chat. Only in front: links also close in the background.
+            .onChange(of: unreachable) { before, after in
+                guard scenePhase == .active, !after.isSubset(of: before) else { return }
+                ReviewPrompt.update { $0.hadTrouble() }
+            }
+    }
+
+    /// The open chats' computers that can't be reached.
+    private var unreachable: Set<String> {
+        guard !model.fleet.demo else { return [] }
+        let reading = Set(Self.chats(open).map(\.device))
+        return Set(model.fleet.signals.connections.compactMap { link -> String? in
+            guard reading.contains(link.id), case .offline = link.presentedStatus else { return nil }
+            return link.id
+        })
     }
 
     /// Counts the chats closed, then asks once Home has settled.
