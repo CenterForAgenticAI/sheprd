@@ -51,6 +51,13 @@ class AgentActivitySheetTests {
     }
 
     @Test
+    fun `the link opened is the pull request named, whatever address the chat sent`() {
+        val spoofed = ChatPullRequest(number = 7, repo = "Owner/Repo", url = "https://evil.example/pull/7")
+        assertEquals("https://github.com/Owner/Repo/pull/7", spoofed.summary(null)?.url)
+        assertNull(ChatPullRequest(number = 7, repo = "Owner/Repo?x=").summary(null))
+    }
+
+    @Test
     fun `merged by the agent wins over older lists`() {
         assertEquals(Home.PullRequest.Tone.MERGED, pull(ChatPullRequest.Action.MERGED).summary(lists)?.tone)
     }

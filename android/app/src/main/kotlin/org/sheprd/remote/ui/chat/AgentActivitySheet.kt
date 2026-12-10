@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.sheprd.github.GitHubPullSummary
+import org.sheprd.github.GitHubTextSanitizer
 import org.sheprd.github.PullRequestLists
 import org.sheprd.model.AgentActivity
 import org.sheprd.model.AgentActivityGroup
@@ -130,13 +131,16 @@ internal fun ChatPullRequest.listed(lists: PullRequestLists?): GitHubPullSummary
  * the phone's lists may predate it; else as those lists know it; else unknown.
  */
 internal fun ChatPullRequest.summary(lists: PullRequestLists?): GitHubPullSummary? {
-    val (owner, name) = ownerAndName ?: return null
+    val (rawOwner, rawName) = ownerAndName ?: return null
+    val owner = GitHubTextSanitizer.validName(rawOwner) ?: return null
+    val name = GitHubTextSanitizer.validName(rawName) ?: return null
     val known = listed(lists) ?: GitHubPullSummary(
         owner = owner,
         repo = name,
         number = number,
         title = "Pull request #$number",
-        url = url,
+        // Never the chat's own `url`, which could lead elsewhere than the name shown.
+        url = "https://github.com/$owner/$name/pull/$number",
         tone = Home.PullRequest.Tone.OTHER,
     )
     return if (ChatPullRequest.Action.MERGED in actions) known.copy(state = "MERGED", tone = Home.PullRequest.Tone.MERGED) else known
