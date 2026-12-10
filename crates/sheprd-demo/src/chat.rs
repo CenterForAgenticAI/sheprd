@@ -14,10 +14,10 @@ use crate::{
     script::{Changed, Line, Style},
 };
 use sheprd_chat_protocol::{
-    Change, ClientMessage, Command, CommandId, Cursor, Entry, EntryId, EntryKind, NoticeLevel,
-    Permission, PermissionId, PermissionKind, PermissionOption, PlanEntry, ServerMessage, Status,
-    Tokens, Tool, ToolContent, ToolKind, ToolStatus, Transcript, Turn, TurnEnd, TurnSummary,
-    VERSION,
+    Activity, ActivityKind, ActivityState, Change, ClientMessage, Command, CommandId, Cursor,
+    Entry, EntryId, EntryKind, NoticeLevel, Permission, PermissionId, PermissionKind,
+    PermissionOption, PlanEntry, ServerMessage, Status, Tokens, Tool, ToolContent, ToolKind,
+    ToolStatus, Transcript, Turn, TurnEnd, TurnSummary, VERSION,
 };
 use std::{
     collections::VecDeque,
@@ -58,6 +58,18 @@ pub(crate) enum Step {
     Say(&'static str),
     /// The plan the agent follows, as it stands now.
     Plan(Vec<(&'static str, sheprd_chat_protocol::PlanStatus)>),
+    /// A sub-agent or background shell starts, and runs until
+    /// [`Step::Finish`] names its `call` or the turn ends.
+    Spawn {
+        call: &'static str,
+        kind: ActivityKind,
+        label: &'static str,
+        detail: Option<&'static str>,
+    },
+    /// What [`Step::Spawn`] started as `call` ends well.
+    Finish { call: &'static str },
+    /// A change shown at once, such as a pull request or a side panel.
+    Show(Box<Change>),
 }
 
 /// A step under way.
@@ -440,7 +452,34 @@ impl Chat {
             Step::Plan(plan) => self.apply(Change::Plan {
                 plan: plan_entries(&plan),
             }),
-            Step::Ask { .. } => {}
+            Step::Show(change) => self.apply(*change),
+            Step::Ask { .. } | Step::Spawn { .. } | Step::Finish { .. } => {}
+        }
+    }
+
+    /// Ends the running activities `which` picks, with their cards.
+    fn finish(&mut self, which: impl Fn(&Activity) -> bool, state: ActivityState) {
+        let ended: Vec<_> = self
+            .transcript
+            .activities
+            .iter()
+            .filter(|activity| activity.is_running() && which(activity))
+            .cloned()
+            .collect();
+        for mut activity in ended {
+            let card = self.transcript.entries.iter().find(|entry| {
+                matches!(&entry.kind, EntryKind::Tool(tool) if tool.call_id == activity.call_id)
+            });
+            if let Some(mut entry) = card.cloned() {
+                if let EntryKind::Tool(tool) = &mut entry.kind {
+                    tool.status = ToolStatus::Completed;
+                }
+                self.apply(Change::Replace { entry });
+            }
+            activity.detail = None;
+            activity.finished_ms = Some(now_ms());
+            activity.state = state;
+            self.apply(Change::Activity { activity });
         }
     }
 
@@ -520,10 +559,42 @@ impl Chat {
             Step::Plan(plan) => self.apply(Change::Plan {
                 plan: plan_entries(&plan),
             }),
+            Step::Spawn {
+                call,
+                kind,
+                label,
+                detail,
+            } => {
+                let shown = if kind == ActivityKind::Subagent {
+                    ToolKind::Subagent
+                } else {
+                    ToolKind::Execute
+                };
+                let mut card = tool(0, shown, label, ToolStatus::InProgress, Vec::new());
+                call.clone_into(&mut card.call_id);
+                self.push(EntryKind::Tool(card));
+                self.apply(Change::Activity {
+                    activity: Activity {
+                        call_id: call.to_owned(),
+                        detail: detail.map(str::to_owned),
+                        finished_ms: None,
+                        kind,
+                        label: label.to_owned(),
+                        started_ms: now_ms(),
+                        state: ActivityState::Running,
+                        stoppable: false,
+                    },
+                });
+            }
+            Step::Finish { call } => {
+                self.finish(|activity| activity.call_id == call, ActivityState::Finished);
+            }
+            Step::Show(change) => self.apply(*change),
         }
     }
 
     fn end_turn(&mut self, end: TurnEnd) {
+        self.finish(|_| true, ActivityState::Killed);
         let ended = now_ms();
         let duration = if self.turn_started > 0 {
             ended.saturating_sub(self.turn_started)
@@ -772,4 +843,39 @@ pub(crate) fn listen(chat: Shared, socket: &std::path::Path) -> Result<(), crate
 #[cfg(not(unix))]
 pub(crate) fn listen(_chat: Shared, _socket: &std::path::Path) -> Result<(), crate::Error> {
     Err(crate::Error::Unsupported)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rate_limits_turn_fills_the_side_rail_and_leaves_nothing_running() {
+        let mut chat = Chat::new(
+            "demo-studio",
+            "t1",
+            Journal::default(),
+            Story::RateLimits,
+            true,
+        );
+        let mut most = 0;
+        for _ in 0..200 {
+            chat.tick();
+            let running = chat.transcript.activities.iter();
+            most = most.max(running.filter(|activity| activity.is_running()).count());
+            if chat.turn_started == 0 {
+                break;
+            }
+        }
+        assert_eq!(most, 3, "two sub-agents and a shell run at once");
+        assert_eq!(chat.turn_started, 0, "the turn ends");
+        let transcript = &chat.transcript;
+        assert_eq!(transcript.activities.len(), 3);
+        assert!(transcript.activities.iter().all(|one| !one.is_running()));
+        assert!(transcript.entries.iter().all(|entry| {
+            !matches!(&entry.kind, EntryKind::Tool(tool) if tool.status == ToolStatus::InProgress)
+        }));
+        assert_eq!(transcript.pull_requests.len(), 1);
+        assert_eq!(transcript.rail_panels.len(), 1);
+    }
 }
