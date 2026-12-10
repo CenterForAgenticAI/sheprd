@@ -28,6 +28,7 @@ impl SheprdWindow {
             (Page::Tokens, "tokens", fl!("usage-section-tokens")),
             (Page::Plans, "plans", fl!("usage-section-limits")),
             (Page::Machines, "machines", fl!("usage-section-machines")),
+            (Page::You, "you", fl!("usage-section-you")),
         ]
         .map(|(page, name, label)| {
             machines::segment(
@@ -42,6 +43,7 @@ impl SheprdWindow {
         });
         let machines_shown = view.page == Page::Machines;
         let activity_shown = self.usage_activity_shown();
+        let you_shown = self.usage_you_shown();
         let header = div()
             .debug_selector(|| "usage-section-header".into())
             .flex_none()
@@ -66,8 +68,11 @@ impl SheprdWindow {
             .when(activity_shown, |header| {
                 header.child(self.usage_activity_controls(&look, cx))
             })
+            .when(you_shown, |header| {
+                header.child(self.usage_you_controls(&look, cx))
+            })
             .when(
-                !machines_shown && (activity_shown || self.config.usage.show),
+                !machines_shown && (activity_shown || you_shown || self.config.usage.show),
                 |header| {
                     header.child(
                         div()
@@ -98,6 +103,7 @@ impl SheprdWindow {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.usage.refresh(Instant::now());
                                 this.refresh_usage_activity(cx);
+                                this.refresh_usage_you(cx);
                                 cx.notify();
                             })),
                     )
@@ -111,6 +117,8 @@ impl SheprdWindow {
         let mut body = div().p_5().flex().flex_col().gap_5();
         if activity_shown {
             body = body.child(self.usage_activity_body(&ui, cx));
+        } else if you_shown {
+            body = body.child(self.usage_you_body(cx));
         } else if machines_shown {
             let recording = self.config.record_capacity;
             body = body.child(machines::body(&look, &self.machines, recording));

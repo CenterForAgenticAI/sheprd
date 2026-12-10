@@ -1,6 +1,7 @@
-//! Sample turns for the native rich-chat preview fixture.
+//! The made-up transcript entries the chat preview shows: finished
+//! exchanges, and a turn of tool calls with their output.
 
-use sheprd_chat_protocol::{Entry, EntryId, EntryKind, Tool, ToolContent, ToolKind, ToolStatus};
+use sheprd_chat_protocol::{Entry, EntryId, EntryKind};
 
 /// Two finished exchanges before [`tool_entries`], for how a layout sets
 /// what is no longer current.
@@ -38,6 +39,7 @@ pub(super) fn earlier_turns() -> Vec<Entry> {
 /// A turn that runs commands, reads and edits files, and fails a test
 /// before it answers, for the way tool calls and their output read.
 pub(super) fn tool_entries() -> Vec<Entry> {
+    use sheprd_chat_protocol::{Tool, ToolContent, ToolKind, ToolStatus};
     let tool = |id, kind, status, title: &str, locations: &[&str], content| Entry {
         id: EntryId(id),
         kind: EntryKind::Tool(Tool {

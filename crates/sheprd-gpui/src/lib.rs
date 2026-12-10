@@ -92,6 +92,7 @@ mod github;
 mod greptile;
 mod group_menu;
 mod group_terminals;
+mod habits;
 mod herdr_settings;
 mod host_build;
 mod host_feed;

@@ -9,6 +9,8 @@ usage-section-cost = Cost
 usage-section-tokens = Tokens
 usage-section-limits = Limits
 usage-section-machines = Machines
+# Your own use of Sheprd: prompts, hours, streaks, clicks.
+usage-section-you = You
 usage-refresh = Refresh
 usage-updating = Updating…
 usage-off = Plan usage is off. Turn on Usage in Settings to read your agents' limits.

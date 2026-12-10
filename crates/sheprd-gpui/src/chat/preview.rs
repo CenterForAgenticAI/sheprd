@@ -40,12 +40,11 @@ mod questions;
 mod rail_panels;
 mod resume;
 mod running;
+mod samples;
 mod scroll;
 mod selection;
 mod states;
 mod steps;
-mod turns;
-use turns::{earlier_turns, tool_entries};
 
 const PANE: &str = "rich-chat-preview";
 const WAIT: Duration = Duration::from_secs(20);
@@ -550,7 +549,7 @@ fn install(
         transcript.entries = steps::tool_pane();
     }
     if options.case == "tools" {
-        transcript.entries = tool_entries();
+        transcript.entries = samples::tool_entries();
     }
     if options.case.starts_with("scroll-") {
         transcript.entries = scroll::entries(options.case == "scroll-diagrams");
@@ -581,10 +580,10 @@ fn install(
         states::apply(&options.case, &mut transcript, super::now_ms());
     }
     if options.case == "turns" {
-        transcript.entries = earlier_turns();
+        transcript.entries = samples::earlier_turns();
         transcript
             .entries
-            .extend(tool_entries().into_iter().map(|mut entry| {
+            .extend(samples::tool_entries().into_iter().map(|mut entry| {
                 entry.id = EntryId(entry.id.0 + 10);
                 entry
             }));
