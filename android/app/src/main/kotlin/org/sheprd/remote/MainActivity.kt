@@ -1,8 +1,10 @@
 package org.sheprd.remote
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,7 @@ import org.sheprd.model.PaneKey
 import org.sheprd.remote.system.LiveSyncService
 import org.sheprd.remote.ui.PendingDeepLink
 import org.sheprd.remote.ui.RootScreen
+import org.sheprd.remote.ui.design.LocalIsDarkTheme
 import org.sheprd.remote.ui.design.catalog.CatalogPage
 import org.sheprd.remote.ui.design.catalog.CatalogScreen
 import org.sheprd.remote.ui.theme.SheprdTheme
@@ -57,6 +60,12 @@ class MainActivity : FragmentActivity() {
                 appFont = settings.appFont,
                 textSize = settings.textSize,
             ) {
+                // The clock and icons follow the app's appearance, which may differ from the system's.
+                val dark = LocalIsDarkTheme.current
+                LaunchedEffect(dark) {
+                    val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+                    enableEdgeToEdge(statusBarStyle = bars)
+                }
                 Box(Modifier.fillMaxSize()) {
                     RootScreen(
                         fleet = app.fleet,

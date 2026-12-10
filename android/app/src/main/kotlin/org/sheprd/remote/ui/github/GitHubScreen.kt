@@ -2,13 +2,8 @@ package org.sheprd.remote.ui.github
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
@@ -21,9 +16,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,7 +26,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -51,8 +42,14 @@ import org.sheprd.github.PullRequestSort
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.ui.account.LocalTabChrome
+import org.sheprd.remote.ui.account.TabAccountButton
 import org.sheprd.remote.ui.components.jsonSaver
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.design.CompactSwitch
+import org.sheprd.remote.ui.design.SearchPill
+import org.sheprd.remote.ui.design.SearchPillButton
+import org.sheprd.remote.ui.design.TabHeader
 
 /** Which segment the GitHub tab shows: Pull Requests or Issues (mirrors iOS `GitHubTabSection`). */
 enum class GitHubTabSection(val wire: String, val label: String) {
@@ -121,75 +118,82 @@ fun GitHubScreen(
         }
     }
 
+    fun refresh() {
+        if (localSection == GitHubTabSection.PULL_REQUESTS) {
+            fleet.refreshPullRequests()
+        } else {
+            fleet.refreshIssues(issueFilter.effectiveStates, issueFilter.contributedOnly)
+        }
+    }
+    // The account takes its room on a phone, where pulling the list refreshes too.
+    val refreshInMenu = LocalTabChrome.current.floats
+
+    // Leads each list's filter chips, so the two share one row.
+    val sectionSwitch: @Composable () -> Unit = {
+        CompactSwitch(
+            labels = GitHubTabSection.entries.map { it.label },
+            selected = localSection.ordinal,
+            onSelect = { index ->
+                val section = GitHubTabSection.entries[index]
+                if (localSection != section) {
+                    localSection = section
+                    fleet.setGitHubSection(section.wire)
+                } else {
+                    listScrollTrigger++
+                }
+            },
+        )
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .height(48.dp)
-                .padding(horizontal = 4.dp),
-        ) {
-            Box(modifier = Modifier.align(Alignment.CenterStart)) {
-                IconButton(onClick = { showSortMenu = true }) {
-                    Icon(Icons.Rounded.SwapVert, contentDescription = "Sort")
-                }
-                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                    if (localSection == GitHubTabSection.PULL_REQUESTS) {
-                        PullRequestSort.entries.forEach { s ->
-                            DropdownMenuItem(
-                                text = { Text(s.label, fontWeight = if (s == prSort) FontWeight.Bold else null) },
-                                trailingIcon = if (s == prSort) {
-                                    { Icon(Icons.Default.Check, contentDescription = null) }
-                                } else null,
-                                onClick = { prSort = s; showSortMenu = false },
-                            )
-                        }
-                    } else {
-                        IssueSort.entries.forEach { s ->
-                            DropdownMenuItem(
-                                text = { Text(s.label, fontWeight = if (s == issueSort) FontWeight.Bold else null) },
-                                trailingIcon = if (s == issueSort) {
-                                    { Icon(Icons.Default.Check, contentDescription = null) }
-                                } else null,
-                                onClick = { issueSort = s; showSortMenu = false },
-                            )
-                        }
-                    }
-                }
-            }
-
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .width(176.dp),
+        TabHeader {
+            val pullRequests = localSection == GitHubTabSection.PULL_REQUESTS
+            SearchPill(
+                query = if (pullRequests) prQuery else issueQuery,
+                onQueryChange = { if (pullRequests) prQuery = it else issueQuery = it },
+                placeholder = if (pullRequests) "Search pull requests" else "Search issues",
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
             ) {
-                GitHubTabSection.entries.forEachIndexed { idx, section ->
-                    SegmentedButton(
-                        selected = localSection == section,
-                        onClick = {
-                            if (localSection != section) {
-                                localSection = section
-                                fleet.setGitHubSection(section.wire)
-                            } else {
-                                listScrollTrigger++
+                Box {
+                    SearchPillButton(onClick = { showSortMenu = true }) {
+                        Icon(Icons.Rounded.SwapVert, contentDescription = if (refreshInMenu) "Sort and refresh" else "Sort")
+                    }
+                    DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                        if (localSection == GitHubTabSection.PULL_REQUESTS) {
+                            PullRequestSort.entries.forEach { s ->
+                                DropdownMenuItem(
+                                    text = { Text(s.label, fontWeight = if (s == prSort) FontWeight.Bold else null) },
+                                    trailingIcon = if (s == prSort) {
+                                        { Icon(Icons.Default.Check, contentDescription = null) }
+                                    } else null,
+                                    onClick = { prSort = s; showSortMenu = false },
+                                )
                             }
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(idx, GitHubTabSection.entries.size),
-                        icon = {},
-                    ) {
-                        Text(section.label, maxLines = 1)
+                        } else {
+                            IssueSort.entries.forEach { s ->
+                                DropdownMenuItem(
+                                    text = { Text(s.label, fontWeight = if (s == issueSort) FontWeight.Bold else null) },
+                                    trailingIcon = if (s == issueSort) {
+                                        { Icon(Icons.Default.Check, contentDescription = null) }
+                                    } else null,
+                                    onClick = { issueSort = s; showSortMenu = false },
+                                )
+                            }
+                        }
+                        if (refreshInMenu) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Refresh") },
+                                leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                                onClick = { showSortMenu = false; refresh() },
+                            )
+                        }
                     }
                 }
-            }
-
-            Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
                 if (localSection == GitHubTabSection.ISSUES) {
                     Box {
                         val filtered = !issueFilter.isStandard
-                        IconButton(onClick = { showIssueFilterMenu = true }) {
+                        SearchPillButton(onClick = { showIssueFilterMenu = true }) {
                             Icon(
                                 Icons.Rounded.FilterList,
                                 contentDescription = if (filtered) "Filter issues, active" else "Filter issues",
@@ -273,18 +277,13 @@ fun GitHubScreen(
                         }
                     }
                 }
-                IconButton(
-                    onClick = {
-                        if (localSection == GitHubTabSection.PULL_REQUESTS) {
-                            fleet.refreshPullRequests()
-                        } else {
-                            fleet.refreshIssues(issueFilter.effectiveStates, issueFilter.contributedOnly)
-                        }
-                    },
-                ) {
+            }
+            if (!refreshInMenu) {
+                IconButton(onClick = ::refresh) {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                 }
             }
+            TabAccountButton()
         }
 
         when (localSection) {
@@ -292,7 +291,8 @@ fun GitHubScreen(
                 fleet = fleet,
                 scrollToTopTrigger = listScrollTrigger,
                 query = prQuery,
-                onQueryChange = { prQuery = it },
+                onClearQuery = { prQuery = "" },
+                sectionSwitch = sectionSwitch,
                 filter = prFilter,
                 onFilterChange = { prFilter = it },
                 sort = prSort,
@@ -306,7 +306,8 @@ fun GitHubScreen(
                 computers = computers,
                 scrollToTopTrigger = listScrollTrigger,
                 query = issueQuery,
-                onQueryChange = { issueQuery = it },
+                onClearQuery = { issueQuery = "" },
+                sectionSwitch = sectionSwitch,
                 filter = issueFilter,
                 onFilterChange = { issueFilter = it },
                 sort = issueSort,

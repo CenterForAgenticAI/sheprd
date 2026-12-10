@@ -44,6 +44,7 @@ fn recovery_requires_every_part_of_the_original_context() {
         session: "exact-session".to_owned(),
         socket: cwd.join("core.sock"),
         thread: None,
+        pi_program: None,
     };
     let env = std::collections::BTreeMap::from([
         (ENDPOINT_ENV, std::ffi::OsString::from(ID)),

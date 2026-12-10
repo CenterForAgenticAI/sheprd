@@ -24,6 +24,7 @@ error-config-invalid-theme-pair = 시스템을 따르는 테마는 두 쪽을 �
 error-config-invalid-theme-path = theme은 이름, 절대 경로, ~/ 경로 중 하나여야 합니다
 error-config-invalid-undo-close-seconds = undo_close_tab.seconds는 1에서 60 사이여야 합니다
 error-config-invalid-usage-table = usage는 TOML 표여야 합니다
+error-config-invalid-wizz-shake = chat.wizz_shake는 0에서 100 사이여야 합니다
 error-config-invalid-zen-font-size = zen.font_size는 8에서 48 논리 픽셀 사이의 유한한 값이어야 합니다
 error-config-invalid-zen-width = zen.width는 20~1000열이거나 "10%"~"100%" 비율이어야 합니다
 error-config-key-not-table = { $key }: 이 키의 일부가 표가 아닌 값을 담고 있습니다. 먼저 그 부분을 지우세요

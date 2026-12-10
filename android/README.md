@@ -5,7 +5,7 @@ Native Android client for Sheprd's remote control (`sheprd-remote-control`), bui
 ## Highlights (À la Android)
 
 - **Material 3 Expressive + Dynamic Color:** Adapts to the device wallpaper on Android 12+, supports Light / Dark / System appearance (terminals always stay dark), edge-to-edge drawing, and predictive back gestures.
-- **Adaptive Phone, Foldable & Tablet UI:** Material 3 `NavigationBar` on compact phones; `NavigationRail` + split List/Detail layout on foldables, tablets, and desktop windows (`>= 600dp`).
+- **Adaptive Phone, Foldable & Tablet UI:** a floating tab bar with a New Workspace button on compact phones, where Settings opens from the avatar in each tab's header; `NavigationRail` + split List/Detail layout on foldables, tablets, and desktop windows (`>= 600dp`).
 - **End-to-End Trust Model:** Pins each computer's self-signed CA certificate by SHA-256 (`PinnedTrustManager`), refuses cleartext HTTP and redirects, and keeps a hardware-backed EC P-256 `DeviceKey` in Android Keystore (StrongBox when available, TEE fallback).
 - **Relay & Post-Quantum Tunnel:** `Noise_IKpsk2_25519_ChaChaPoly_SHA256` + `ML-KEM-768` (FIPS 203) over Sheprd WebSocket relays with a local `127.0.0.1` loopback TLS proxy.
 - **Pairing:** CameraX + ZXing QR scanner, paste pairing link, LAN mDNS (`_herdr-remote._tcp.`) via `NsdManager`, and Bluetooth LE (`DD750B9A-9568-4FC3-B357-B7515AE46DED`) with SAS commitment verification.
@@ -97,12 +97,12 @@ To enable live FCM delivery in a release APK, place your Firebase `google-servic
 
 Once the keystore secrets are configured, CI signs both `Sheprd-android-<version>.apk` (sideloading) and `Sheprd-android-<version>.aab` (Google Play Console), verifies the APK signature with `apksigner`, prints the signing certificate's SHA-256 digest (for `sheprd-push-relay`'s `fcm/config.json` `signature_digests`), and attaches GitHub build provenance attestations.
 
-## Google Play Internal Testing
+## Google Play Internal & Closed Testing
 
-Every `main` push or manual dispatch of `.github/workflows/android.yml` on `main` uploads the signed `play` AAB to the **internal testing** track of `org.sheprd.remote`, so phones enrolled as internal testers get dev builds through Play auto-update and keep their data. `android/tools/play_upload.py` calls the Google Play Developer API with the standard library (the service-account JWT is signed by `openssl`); `android/tools/test_play_upload.py` tests it offline.
+Every `main` push or manual dispatch of `.github/workflows/android.yml` on `main` uploads the signed `play` AAB to the **internal testing** track of `org.sheprd.remote` and then promotes that exact `versionCode` to **Closed testing - Alpha** (`--track alpha`) so both internal and closed-testing phones get new builds through Play auto-update and keep their data. `android/tools/play_upload.py` calls the Google Play Developer API with the standard library (the service-account JWT is signed by `openssl`); `android/tools/test_play_upload.py` tests it offline.
 
-- **versionCode:** The Play bundle uses the workflow run number, the same value the GitHub prerelease's `.aab` carries, so codes only grow and each run's bundle is uploaded once. The upload runs in its own `play-internal` job on the exact `.aab` the prerelease published (checked against `SHA256SUMS`), so a Play failure never withholds the GitHub prerelease, and **Re-run failed jobs** retries only the upload. A retry reuses a bundle Play already holds, and the uploader never replaces a newer internal release with an older one.
-- **Production:** Promote a tested internal release in Play Console (**Internal testing → Promote release → Production**), or pick it with **Add from library** in a production release. Uploading the prerelease's `.aab` by hand again fails, because Play already has that versionCode.
+- **versionCode:** The Play bundle uses the workflow run number, the same value the GitHub prerelease's `.aab` carries, so codes only grow and each run's bundle is uploaded once. The internal upload runs in its own `play-internal` job on the exact `.aab` the prerelease published (checked against `SHA256SUMS`), and the closed-testing promotion runs after it in `play-alpha`, so a Play failure or review lock never withholds the GitHub prerelease or the internal track, and **Re-run failed jobs** retries only the failed Play step. A retry reuses a bundle Play already holds, and the uploader never replaces a newer track release with an older one.
+- **Production:** Promote a tested release in Play Console (**Closed testing - Alpha → Promote release → Production**), or pick it with **Add from library** in a production release. Uploading the prerelease's `.aab` by hand again fails, because Play already has that versionCode.
 - **Skipped runs:** Forks and pull requests never reach the `android` environment's secrets. When `PLAY_SERVICE_ACCOUNT_JSON` or the `ANDROID_KEYSTORE_*` secrets are missing, the step prints a notice and the run still succeeds. The `REQUEST_INSTALL_PACKAGES` policy check also runs on the uploaded bundle's manifest.
 
 One-time setup by hand:

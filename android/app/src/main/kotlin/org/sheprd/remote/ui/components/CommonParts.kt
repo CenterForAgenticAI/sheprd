@@ -43,15 +43,15 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.sheprd.model.LinkOpening
+import org.sheprd.model.ReplyLink
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.theme.SheprdColors
 import kotlin.math.abs
 
 /** Opens a web URL either in an Android Custom Tab or the system browser per Settings. */
 fun openWebLink(context: Context, url: String, opening: LinkOpening) {
+    if (!ReplyLink.isWeb(url)) return
     val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
-    val scheme = uri.scheme?.lowercase()
-    if (scheme != "http" && scheme != "https") return
     if (opening == LinkOpening.IN_APP) {
         runCatching {
             CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, uri)

@@ -52,37 +52,15 @@ impl SettingsWindow {
             .iter()
             .map(|choice| SharedString::from(label(choice, selectable, &system)))
             .collect();
-        let current = options.get(selected).cloned().unwrap_or_default();
-        let view = cx.entity().downgrade();
-        let (opener, picker, dismisser) = (view.clone(), view.clone(), view);
-        ui::row(
-            &self.theme,
+        self.dropdown_row(
+            cx,
+            FIELD,
             "general-language",
             fl!("settings-general-language"),
+            fl!("settings-general-language-description"),
+            options,
+            selected,
+            true,
         )
-        .description(fl!("settings-general-language-description"))
-        .control(ui::dropdown(
-            &self.theme,
-            FIELD.selector(),
-            current,
-            false,
-            !self.quitting && self.closing.is_none(),
-            self.dropdown.as_ref().filter(|open| open.field == FIELD),
-            move |window, cx| {
-                let options = options.clone();
-                let _ = opener.update(cx, |this, cx| {
-                    this.open_dropdown(FIELD, options, selected, window, cx)
-                });
-            },
-            move |index, window, cx| {
-                let _ = picker.update(cx, |this, cx| {
-                    this.pick_dropdown(FIELD, index, cx);
-                    window.focus(&this.focus, cx);
-                });
-            },
-            move |window, cx| {
-                let _ = dismisser.update(cx, |this, cx| this.close_dropdown(window, cx));
-            },
-        ))
     }
 }
