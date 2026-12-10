@@ -80,6 +80,7 @@ class LibraryFiles internal constructor(private val fleet: FleetController, priv
             if (item.purged) return@withLock LibraryFile.Purged
             if (DemoData.owns(item.host.id)) return@withLock demo(item, kept)
             var unreachable = false
+            var purged = false
             var refusal: String? = null
             val offline = fleet.state.value.machines.filter { it.status == MachineLinkState.OFFLINE }.mapTo(HashSet()) { it.computer.device }
             for (device in LibraryPlaces.sources(entry, library.places())) {
@@ -96,7 +97,8 @@ class LibraryFiles internal constructor(private val fleet: FleetController, priv
                     throw e
                 } catch (e: RemoteStatusException) {
                     when (e.statusCode) {
-                        410 -> return@withLock LibraryFile.Purged
+                        // A computer that read it earlier may still hold a copy.
+                        410 -> purged = true
                         404, 409 -> Unit
                         else -> refusal = e.message
                     }
@@ -107,6 +109,7 @@ class LibraryFiles internal constructor(private val fleet: FleetController, priv
             when {
                 refusal != null -> LibraryFile.Failed(refusal)
                 unreachable -> LibraryFile.Unreachable
+                purged -> LibraryFile.Purged
                 else -> LibraryFile.Elsewhere
             }
         }

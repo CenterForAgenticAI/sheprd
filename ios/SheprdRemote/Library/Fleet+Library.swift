@@ -79,6 +79,7 @@ extension Fleet {
         let id = item.id
         let filename = item.filename
         var failure: (any Error)?
+        var purged = false
         for device in devices {
             do {
                 return try await call(device) { client, token in
@@ -87,7 +88,8 @@ extension Fleet {
                     return try PreviewFile(temporary: url, filename: filename)
                 }
             } catch RemoteError.status(410, _) {
-                throw LibraryFileError.purged
+                // A computer that read it earlier may still hold a copy.
+                purged = true
             } catch RemoteError.status(404, _), RemoteError.status(409, _) {
                 // Another computer may hold it.
                 continue
@@ -96,7 +98,7 @@ extension Fleet {
                 failure = failure ?? error
             }
         }
-        throw failure ?? LibraryFileError.elsewhere(item.host.label)
+        throw failure ?? (purged ? LibraryFileError.purged : LibraryFileError.elsewhere(item.host.label))
     }
 
     /// Removes `device`'s copies of what was sent before `time`, or only

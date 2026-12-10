@@ -2,7 +2,7 @@ import Foundation
 
 /// An item of the merged Library, and where the phone can ask for it.
 public struct LibraryEntry: Hashable, Identifiable, Sendable {
-    public var item: LibraryItem
+    public var item: LibrarySentItem
     /// The paired computers, by device id, that listed it.
     public var sources: [String]
     /// The paired computer it was sent on, which said so itself.
@@ -14,7 +14,7 @@ public struct LibraryEntry: Hashable, Identifiable, Sendable {
 
     public var id: String { item.id }
 
-    public init(item: LibraryItem, sources: [String], owner: String? = nil, likelyOwner: String? = nil, others: Set<String> = []) {
+    public init(item: LibrarySentItem, sources: [String], owner: String? = nil, likelyOwner: String? = nil, others: Set<String> = []) {
         self.item = item
         self.sources = sources
         self.owner = owner
@@ -30,7 +30,7 @@ public struct LibraryEntry: Hashable, Identifiable, Sendable {
 /// more: its next page could belong above.
 public struct LibraryMerge: Equatable, Sendable {
     private struct Source: Equatable, Sendable {
-        var items: [LibraryItem]
+        var items: [LibrarySentItem]
         var end: LibraryPlace?
         var more: Bool
         /// Whether the next page can be asked for now.

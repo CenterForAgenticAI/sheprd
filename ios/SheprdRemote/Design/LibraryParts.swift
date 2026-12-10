@@ -152,7 +152,7 @@ struct LibraryPreview: View {
 /// What the Library's rows and viewer say of an item.
 enum LibraryWords {
     /// A link's address, a purged file's state, or the caption's details.
-    static func detail(_ item: LibraryItem) -> String? {
+    static func detail(_ item: LibrarySentItem) -> String? {
         if item.kind == .link {
             // Its name already says the address when nothing else names it.
             return item.address == item.label ? nil : item.address
@@ -165,12 +165,12 @@ enum LibraryWords {
     }
 
     /// The chat it was sent in, and where.
-    static func source(_ item: LibraryItem) -> String {
+    static func source(_ item: LibrarySentItem) -> String {
         [item.author == .user ? String(localized: "You") : nil, item.chat.isEmpty ? nil : item.chat, item.host.label]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
-    static func spoken(_ item: LibraryItem) -> String {
+    static func spoken(_ item: LibrarySentItem) -> String {
         [item.label, detail(item), source(item), item.date.formatted(date: .abbreviated, time: .shortened)]
             .compactMap { $0 }.joined(separator: ", ")
     }

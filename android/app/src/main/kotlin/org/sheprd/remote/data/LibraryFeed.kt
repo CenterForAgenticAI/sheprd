@@ -44,8 +44,8 @@ data class LibraryFeedState(
     val entries: List<LibraryEntry> by lazy(LazyThreadSafetyMode.PUBLICATION) { LibraryMerge.entries(shelves) }
     val hasMore: Boolean get() = LibraryMerge.hasMore(shelves)
 
-    /** Nothing to show yet, and an answer that may still bring something. */
-    val opening: Boolean get() = entries.isEmpty() && (asking.isNotEmpty() || shelves.isEmpty())
+    /** Nothing to show yet, and an answer that may still bring something: a page can hold only kinds this build cannot show. */
+    val opening: Boolean get() = entries.isEmpty() && (asking.isNotEmpty() || shelves.isEmpty() || hasMore)
 
     val unreachable: List<String> get() = shelves.filter { it.answer == LibraryAnswer.Unreachable }.map { it.name }
 

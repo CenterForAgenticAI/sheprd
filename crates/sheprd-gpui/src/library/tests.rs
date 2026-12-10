@@ -294,3 +294,34 @@ fn a_chat_is_looked_for_here_only_when_it_ran_here(cx: &mut TestAppContext) {
         assert!(view.library_chat(&item, cx).is_none());
     });
 }
+
+#[test]
+fn a_machine_reached_later_gets_a_route_though_no_item_changes() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let a = Library::open(&library(dirs[0].path())).unwrap();
+    let open = |index: usize| Library::open(&dirs[index].path().join("l/library.sqlite3")).unwrap();
+    let (mut b, mut mine) = (open(1), open(2));
+    let page = |from: &Library, host: &str| {
+        let mut page = from.export(None, 0).unwrap();
+        page.host = Some(Host {
+            id: host.into(),
+            label: host.into(),
+        });
+        page
+    };
+    b.import("ssh:a", page(&a, "a")).unwrap();
+    mine.import("ssh:b", page(&b, "b")).unwrap();
+    let (sequence, routes) = Default::default();
+    service::publish(&mine, &sequence, &routes).unwrap();
+    let before = sequence.load(std::sync::atomic::Ordering::Acquire);
+    assert_eq!(routes.lock().unwrap().len(), 1);
+    mine.import("ssh:a", page(&a, "a")).unwrap();
+    service::publish(&mine, &sequence, &routes).unwrap();
+    assert_eq!(sequence.load(std::sync::atomic::Ordering::Acquire), before);
+    assert!(
+        routes
+            .lock()
+            .unwrap()
+            .contains(&("ssh:a".into(), "a".into()))
+    );
+}

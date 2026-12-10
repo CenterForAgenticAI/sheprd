@@ -284,20 +284,28 @@ fn watch(
         if library.is_none() {
             library = Library::open_read_only(path).ok().flatten();
         }
-        if let Some(open) = &library {
-            match open.sequence() {
-                Ok(seen) if seen != sequence.load(Ordering::Acquire) => {
-                    if let Ok(reached) = open.routes() {
-                        *routes.lock().unwrap_or_else(PoisonError::into_inner) = reached;
-                    }
-                    sequence.store(seen, Ordering::Release);
-                }
-                Ok(_) => {}
-                Err(_) => library = None,
-            }
+        if let Some(open) = &library
+            && publish(open, sequence, routes).is_err()
+        {
+            library = None;
         }
         std::thread::sleep(TICK);
     }
+}
+
+/// Leaves what windows look at: the routes first, so a window that sees a
+/// change finds the machines it came from. They are read every time, as
+/// reaching a machine whose items had come through another changes its route
+/// alone, which no sequence shows.
+pub(super) fn publish(
+    library: &Library,
+    sequence: &AtomicI64,
+    routes: &Mutex<Vec<(String, String)>>,
+) -> sheprd_library::Result<()> {
+    let reached = library.routes()?;
+    *routes.lock().unwrap_or_else(PoisonError::into_inner) = reached;
+    sequence.store(library.sequence()?, Ordering::Release);
+    Ok(())
 }
 
 fn script(args: &str) -> String {

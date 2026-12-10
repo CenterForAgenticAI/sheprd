@@ -59,7 +59,8 @@ public struct LibraryPlace: Codable, Hashable, Sendable {
 }
 
 /// One thing sent or received in a chat (`GET /api/v2/library`).
-public struct LibraryItem: Codable, Hashable, Identifiable, Sendable {
+/// Not `LibraryItem`, which SwiftUI has one of.
+public struct LibrarySentItem: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var kind: LibraryKind
     public var author: Author
@@ -146,7 +147,7 @@ public struct LibraryItem: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-extension LibraryItem {
+extension LibrarySentItem {
     public var place: LibraryPlace { LibraryPlace(at: at, id: id) }
     public var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
 
@@ -290,7 +291,7 @@ public enum LibraryPurgeAge: Int, CaseIterable, Identifiable, Sendable {
 /// One computer's page of the Library. An item this app cannot read, as a
 /// newer computer may send, is left out; the rest still show.
 public struct LibraryListing: Codable, Hashable, Sendable {
-    public var items: [LibraryItem]
+    public var items: [LibrarySentItem]
     /// Whether older items match.
     public var more: Bool
     public var counts: LibraryCounts
@@ -303,7 +304,7 @@ public struct LibraryListing: Codable, Hashable, Sendable {
     public var end: LibraryPlace?
 
     public init(
-        items: [LibraryItem] = [], more: Bool = false, counts: LibraryCounts = LibraryCounts(),
+        items: [LibrarySentItem] = [], more: Bool = false, counts: LibraryCounts = LibraryCounts(),
         hosts: [LibraryHost] = [], repositories: [String] = [], here: LibraryHost? = nil
     ) {
         self.items = items
@@ -320,11 +321,11 @@ public struct LibraryListing: Codable, Hashable, Sendable {
     }
 
     private struct Row: Decodable {
-        var item: LibraryItem?
+        var item: LibrarySentItem?
         var place: LibraryPlace?
 
         init(from decoder: Decoder) throws {
-            item = try? LibraryItem(from: decoder)
+            item = try? LibrarySentItem(from: decoder)
             place = item?.place ?? (try? LibraryPlace(from: decoder))
         }
     }

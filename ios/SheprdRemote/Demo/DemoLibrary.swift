@@ -10,7 +10,7 @@ enum DemoLibrary {
     }
 
     /// A made-up forecast card, in colors its id picks.
-    static func picture(_ item: LibraryItem, side: CGFloat) -> UIImage {
+    static func picture(_ item: LibrarySentItem, side: CGFloat) -> UIImage {
         let hues: [CGFloat] = [0.58, 0.08, 0.76, 0.42]
         let hue = hues[item.id.utf8.reduce(0) { $0 + Int($1) } % hues.count]
         let size = CGSize(width: side, height: side * 1.2)
@@ -34,7 +34,7 @@ enum DemoLibrary {
     }
 
     /// The item's file, as a download from a computer gives it.
-    static func file(_ item: LibraryItem) throws -> PreviewFile {
+    static func file(_ item: LibrarySentItem) throws -> PreviewFile {
         guard item.kept else { throw LibraryFileError.purged }
         let content: Data? = switch item.kind {
         case .media: picture(item, side: 900).jpegData(compressionQuality: 0.85)

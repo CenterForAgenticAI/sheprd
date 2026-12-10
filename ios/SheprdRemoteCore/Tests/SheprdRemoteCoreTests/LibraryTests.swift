@@ -6,12 +6,12 @@ struct LibraryTests {
     private static func item(
         _ id: String, at: Int64, kind: LibraryKind = .media, url: String? = nil, kept: Bool = true, host: String = "h",
         version: Int64 = 0
-    ) -> LibraryItem {
-        LibraryItem(id: id, kind: kind, at: at, url: url, kept: kept, host: LibraryHost(id: host, label: host), version: version)
+    ) -> LibrarySentItem {
+        LibrarySentItem(id: id, kind: kind, at: at, url: url, kept: kept, host: LibraryHost(id: host, label: host), version: version)
     }
 
     private static func page(
-        _ items: [LibraryItem], more: Bool = false, hosts: [String] = ["h"], media: Int = 0, here: LibraryHost? = nil
+        _ items: [LibrarySentItem], more: Bool = false, hosts: [String] = ["h"], media: Int = 0, here: LibraryHost? = nil
     ) -> LibraryListing {
         LibraryListing(
             items: items, more: more, counts: LibraryCounts(media: media), hosts: hosts.map { LibraryHost(id: $0, label: $0) }, here: here
@@ -94,6 +94,19 @@ struct LibraryTests {
     }
 
     // MARK: Merging
+
+    @Test func aPageOfKindsItCannotShowStillLeadsToTheNext() throws {
+        let newer = Data("""
+        {"items": [{"id": "00000000-0000-0000-0000-00000000000B", "kind": "hologram", "author": "agent", "at": 9,
+                    "host": {"id": "h", "label": "studio"}}], "more": true}
+        """.utf8)
+        var merge = LibraryMerge()
+        merge.show(try JSONDecoder().decode(LibraryListing.self, from: newer), from: "one", live: true)
+        #expect(merge.entries.isEmpty)
+        let next = try #require(merge.next)
+        merge.append(Self.page([Self.item("a", at: 1)]), from: "one", after: next.after)
+        #expect(Self.ids(merge) == ["a"])
+    }
 
     @Test func anItemTwoComputersListShowsOnce() {
         var merge = LibraryMerge()
@@ -250,7 +263,7 @@ struct LibraryTests {
 
     @Test func twoComputersOfOneNameAreToldApart() {
         let item = { (id: String, at: Int64, host: String) in
-            LibraryItem(id: id, kind: .media, at: at, host: LibraryHost(id: host, label: "mac-mini"))
+            LibrarySentItem(id: id, kind: .media, at: at, host: LibraryHost(id: host, label: "mac-mini"))
         }
         let items = [item("c", 3, "z"), item("b", 2, "y"), item("a", 1, "x")]
         let computers = [(device: "one", name: "mac-mini"), (device: "two", name: "mac-mini")]

@@ -11,7 +11,7 @@ extension DemoData {
     public static func library(_ query: LibraryQuery, on device: String = studio.device, after place: LibraryPlace? = nil, limit: Int = 60, now: Date = .now) -> LibraryListing {
         let all = libraryItems(now: now)
         let words = query.trimmedWords.lowercased().split(separator: " ").map(String.init)
-        let matching = all.filter { (item: LibraryItem) -> Bool in
+        let matching = all.filter { (item: LibrarySentItem) -> Bool in
             let text = [item.title, item.detail, item.url, item.name, item.chat].compactMap { $0 }.joined(separator: " ").lowercased()
             return (query.author == nil || item.author == query.author)
                 && (query.host == nil || item.host.id == query.host)
@@ -38,7 +38,7 @@ extension DemoData {
 
     /// The bytes of a demo page or file; nil for its pictures, which the app
     /// draws, and for anything else.
-    public static func libraryText(_ item: LibraryItem) -> String? {
+    public static func libraryText(_ item: LibrarySentItem) -> String? {
         switch item.kind {
         case .mockup: demoPage(title: item.label)
         case .file: "time,temperature\n09:00,11\n12:00,16\n15:00,18\n18:00,14\n"
@@ -46,33 +46,33 @@ extension DemoData {
         }
     }
 
-    private static func libraryItems(now: Date) -> [LibraryItem] {
+    private static func libraryItems(now: Date) -> [LibrarySentItem] {
         let ago = { (hours: Double) in Int64(now.addingTimeInterval(-hours * 3600).timeIntervalSince1970 * 1000) }
         let id = { (number: Int) in "00000000-0000-4000-8000-0000000000\(number)" }
         return [
-            LibraryItem(id: id(31), kind: .media, at: ago(0.2), title: "Widget, refreshed", detail: "The new forecast after a background fetch",
+            LibrarySentItem(id: id(31), kind: .media, at: ago(0.2), title: "Widget, refreshed", detail: "The new forecast after a background fetch",
                         mime: "image/jpeg", size: 284_000, hasThumb: true, host: studioHost, agent: "claude",
                         chat: "Weather widget", pane: "c1", repository: "forecast"),
-            LibraryItem(id: id(30), kind: .link, at: ago(0.4), title: "Keeping a widget up to date",
+            LibrarySentItem(id: id(30), kind: .link, at: ago(0.4), title: "Keeping a widget up to date",
                         url: "https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date",
                         host: studioHost, agent: "claude", chat: "Weather widget", pane: "c1", repository: "forecast"),
-            LibraryItem(id: id(29), kind: .mockup, at: ago(1.1), title: "Chart legend, 3 directions", mime: "text/html", size: 1_200,
+            LibrarySentItem(id: id(29), kind: .mockup, at: ago(1.1), title: "Chart legend, 3 directions", mime: "text/html", size: 1_200,
                         host: studioHost, agent: "claude", chat: "Show the chart legend", pane: "c4", repository: "forecast"),
-            LibraryItem(id: id(28), kind: .media, author: .user, at: ago(2), title: "The legend covers the axis", mime: "image/jpeg",
+            LibrarySentItem(id: id(28), kind: .media, author: .user, at: ago(2), title: "The legend covers the axis", mime: "image/jpeg",
                         size: 412_000, hasThumb: true, host: studioHost, agent: "claude", chat: "Show the chart legend", pane: "c4", repository: "forecast"),
-            LibraryItem(id: id(27), kind: .file, at: ago(3), title: "Hourly temperatures", name: "forecast.csv", mime: "text/csv", size: 58,
+            LibrarySentItem(id: id(27), kind: .file, at: ago(3), title: "Hourly temperatures", name: "forecast.csv", mime: "text/csv", size: 58,
                         host: studioHost, agent: "claude", chat: "Ship the widget fix", pane: "c2", repository: "forecast"),
-            LibraryItem(id: id(26), kind: .media, at: ago(25), title: "Landing page hero", detail: "Shorter copy, one button", mime: "image/jpeg",
+            LibrarySentItem(id: id(26), kind: .media, at: ago(25), title: "Landing page hero", detail: "Shorter copy, one button", mime: "image/jpeg",
                         size: 367_000, hasThumb: true, host: laptopHost, agent: "codex", chat: "Landing page copy", pane: "c5", repository: "website"),
-            LibraryItem(id: id(25), kind: .link, at: ago(26), title: "Writing guidelines", url: "https://developer.apple.com/design/human-interface-guidelines/writing",
+            LibrarySentItem(id: id(25), kind: .link, at: ago(26), title: "Writing guidelines", url: "https://developer.apple.com/design/human-interface-guidelines/writing",
                         host: laptopHost, agent: "codex", chat: "Landing page copy", pane: "c5", repository: "website"),
-            LibraryItem(id: id(24), kind: .mockup, at: ago(27), title: "Landing page, two layouts", mime: "text/html", size: 1_200,
+            LibrarySentItem(id: id(24), kind: .mockup, at: ago(27), title: "Landing page, two layouts", mime: "text/html", size: 1_200,
                         host: laptopHost, agent: "codex", chat: "Landing page copy", pane: "c5", repository: "website"),
-            LibraryItem(id: id(23), kind: .link, at: ago(50), title: "Swift Charts", url: "https://developer.apple.com/documentation/charts",
+            LibrarySentItem(id: id(23), kind: .link, at: ago(50), title: "Swift Charts", url: "https://developer.apple.com/documentation/charts",
                         host: studioHost, agent: "claude", chat: "Chart colors", repository: "forecast"),
-            LibraryItem(id: id(22), kind: .media, at: ago(24 * 45), title: "First sketch", mime: "image/jpeg", size: 198_000, kept: false,
+            LibrarySentItem(id: id(22), kind: .media, at: ago(24 * 45), title: "First sketch", mime: "image/jpeg", size: 198_000, kept: false,
                         hasThumb: true, host: studioHost, agent: "claude", chat: "Chart colors", repository: "forecast"),
-            LibraryItem(id: id(21), kind: .file, at: ago(24 * 46), title: "Colors to compare", name: "palette.csv", mime: "text/csv", size: 58,
+            LibrarySentItem(id: id(21), kind: .file, at: ago(24 * 46), title: "Colors to compare", name: "palette.csv", mime: "text/csv", size: 58,
                         host: studioHost, agent: "claude", chat: "Chart colors", repository: "forecast"),
         ]
     }

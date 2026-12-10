@@ -155,6 +155,12 @@ struct LibraryScreen: View {
     private var empty: some View {
         if !feed.shows(query) || feed.reading {
             ProgressView("Reading the Library…")
+        } else if let page = feed.nextPage {
+            // The pages read held only kinds this version cannot show: the
+            // ones it can may lie further back.
+            ProgressView("Reading the Library…")
+                .id(page)
+                .task(id: page) { await feed.loadMore(fleet: model.fleet) }
         } else if feed.outdated {
             EmptyState(symbol: "arrow.down.circle", title: String(localized: "Update Sheprd"),
                        message: String(localized: "Your computers need a newer Sheprd to show their Library here."))

@@ -20,6 +20,7 @@ import org.sheprd.model.LibraryItem
 import org.sheprd.model.LibraryKind
 import org.sheprd.model.LibraryListing
 import org.sheprd.model.LibraryQuery
+import org.sheprd.model.LibraryShelf
 import org.sheprd.remote.net.RemoteStatusException
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -153,6 +154,16 @@ class LibraryFeedTests {
         assertEquals(listOf(Triple("mac", LibraryQuery(), LibraryCursor(8, "b"))), source.asked)
         assertEquals(listOf("a", "b", "c", "d"), feed.ids)
         assertFalse(feed.state.value.loadingMore || feed.state.value.hasMore)
+    }
+
+    @Test
+    fun `nothing is called empty while older pages may hold something`() {
+        val hidden = LibraryListing(emptyList(), more = true, end = LibraryCursor(9, "b"))
+        val shelf = LibraryShelf("mac", "mac", LibraryAnswer.Current, hidden)
+        assertTrue(LibraryFeedState(LibraryQuery(), listOf(shelf)).opening)
+        assertTrue(LibraryFeedState(LibraryQuery(), listOf(shelf)).hasMore)
+        val read = shelf.copy(listing = hidden.copy(more = false))
+        assertTrue(!LibraryFeedState(LibraryQuery(), listOf(read)).opening)
     }
 
     @Test

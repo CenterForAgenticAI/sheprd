@@ -50,7 +50,7 @@ final class LibraryFeedTests: XCTestCase {
 
     func testAnUnknownComputersPaneOpensNoOtherChat() {
         let model = demo()
-        let item = LibraryItem(id: "x", kind: .media, at: 1, host: LibraryHost(id: "elsewhere", label: "elsewhere"), chat: "Another chat", pane: "c1")
+        let item = LibrarySentItem(id: "x", kind: .media, at: 1, host: LibraryHost(id: "elsewhere", label: "elsewhere"), chat: "Another chat", pane: "c1")
         XCTAssertNil(model.fleet.libraryRoute(LibraryEntry(item: item, sources: [DemoData.studio.device])))
     }
 
