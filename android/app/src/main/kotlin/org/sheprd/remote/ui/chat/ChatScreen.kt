@@ -104,7 +104,6 @@ import org.sheprd.model.AgentActivityKind
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
-import org.sheprd.model.NextAgent
 import org.sheprd.model.NextStep
 import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
@@ -187,7 +186,7 @@ fun ChatScreen(
     var hideSessionRibbon by remember { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
     // The agent picked while this chat's agent answered, switched to once that turn ends.
-    var nextAgent by remember(key) { mutableStateOf<NextAgent?>(null) }
+    val nextAgents by fleet.agentPicks.next.collectAsState()
     var showActivityPanel by remember { mutableStateOf(false) }
     var showLiveMachine by remember { mutableStateOf(false) }
     var expandLiveMachine by remember { mutableStateOf(false) }
@@ -682,21 +681,8 @@ fun ChatScreen(
             onToggleFavorite = { toggleFavorite() },
             onDismiss = { showSessionSheet = false },
             onCommand = { cmd -> scope.launch { fleet.sendChatCommand(key, cmd) } },
-            nextAgent = nextAgent?.waiting(transcript),
-            onPickAgent = { agent ->
-                // While the agent answers, the switch waits for its turn to end;
-                // picking the running agent again cancels it.
-                val command = if (transcript.answering) {
-                    nextAgent = NextAgent.picking(agent, transcript)?.takeIf { agent != transcript.harnesses?.current }
-                    ChatCommand.SwitchAgentWhenIdle(agent)
-                } else {
-                    nextAgent = null
-                    ChatCommand.SetAgent(agent)
-                }
-                scope.launch {
-                    if (fleet.sendChatCommand(key, command) != null) nextAgent = null
-                }
-            },
+            nextAgent = nextAgents[key]?.waiting(transcript),
+            onPickAgent = { agent -> fleet.agentPicks.pick(key, agent, transcript) },
         )
     }
 

@@ -223,14 +223,15 @@ struct SessionSheet: View {
     /// Switches at once while the agent is idle, else once its turn ends;
     /// picking the running agent again cancels a scheduled switch.
     private func pickAgent(_ agent: String, in transcript: Transcript, idle: Bool) {
-        if idle {
-            model.nextAgents[key] = nil
-            send(.setAgent(agent))
-            return
-        }
-        model.nextAgents[key] = agent == transcript.harnesses?.current
+        let command: ChatCommand = idle ? .setAgent(agent) : .switchAgentWhenIdle(agent)
+        let next = idle || agent == transcript.harnesses?.current
             ? nil : NextAgent(picking: agent, in: transcript)
-        send(.switchAgentWhenIdle(agent))
+        // Queued now, in the order of the taps.
+        let sending = model.agentPicks.send(command, next: next, to: key, model: model)
+        Task {
+            problem = await sending.value
+            if problem == nil { model.recentAgent = agent }
+        }
     }
 
     /// An agent's name as Sheprd shows it (`sheprd_chat_protocol::Agent`).
@@ -440,13 +441,8 @@ struct SessionSheet: View {
         let save = model.pickStart(command, agent: store.transcript?.agent ?? "")
         Task {
             problem = await model.fleet.send(command, to: key)
-            if problem != nil, case .switchAgentWhenIdle = command { model.nextAgents[key] = nil }
             if problem == nil {
                 save?()
-                switch command {
-                case let .setAgent(agent), let .switchAgentWhenIdle(agent): model.recentAgent = agent
-                default: break
-                }
             }
         }
     }
