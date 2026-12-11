@@ -69,8 +69,8 @@ All values are points on iOS and dp on Android.
 - **Spacing:** 2, 4, 6, 8, 12, 16, 20, 24. Screen margins and card padding
   are 16; a row's leading inset is 20, leaving room for the status rail.
 - **Radius:** xs 8 (chips, keys), sm 12 (code, grouped lists), md 16 (cards,
-  bubbles), lg 22 (composer, banners, needs-you card), xl 28 (empty states,
-  sheets), and capsules for pills and toasts. A tile's radius is its size ×
+  bubbles), lg 22 (the iOS composer, banners, needs-you card), xl 28 (the Android
+  composer, empty states, sheets), and capsules for pills and toasts. A tile's radius is its size ×
   0.28.
 - **Icons:** no glyph is smaller than 13, except the glyph inside a status
   badge (11). Use 16 next to caption text, 20 in rows and buttons, 24 in
@@ -191,7 +191,8 @@ the same change.
 | `QuickTile` | One tap on something done often, two to a row in the account sheet. A toggle fills while on; its value line always says where it stands. |
 | `EmptyState` | Plain, no card: symbol, title, one sentence, up to two actions. |
 | `LibraryTile`, `LibraryCard`, `LibraryRow` | The Library: a kind with its count, a picture or page with its caption in grids and strips, and any item as a row with its chat, computer, and time. |
-| `NextStepPill`, `Composer` | The suggested next prompt and the message field with attach, mic, send, and stop. |
+| `NextStepPill` | The suggested next prompt. |
+| `Composer` | The message field, one row until the draft needs more. Attach leads; one trailing button is the mic while empty, stop while dictating or while the agent answers, and send once there are words or pictures, which show as 56 thumbnails above the draft. It grows upward with the buttons on the last line. Android (`ComposerBar`): one flat pill with a hairline outline and no shadow, 56 tall, holding 40 buttons (`Tokens.Size.composerButton`) in 48 targets. iOS: a glass field between glass buttons. Use it wherever someone writes to an agent; `FilledField` and `SearchField` are for forms and search. |
 
 ## Rules for new screens
 
