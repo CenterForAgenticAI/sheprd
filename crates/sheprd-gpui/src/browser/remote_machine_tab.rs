@@ -5,7 +5,10 @@ use super::{Location, Store, Tab, TabId};
 use crate::{
     SheprdWindow,
     i18n::fl,
-    machine::remote::watch::{self, Watch},
+    machine::{
+        picture,
+        remote::watch::{self, Watch},
+    },
     teleport::Host,
 };
 use gpui::{prelude::*, *};
@@ -23,6 +26,29 @@ struct Watches {
 }
 
 impl Global for Watches {}
+
+/// Drops what the tabs the app no longer has kept, and frees their pictures.
+/// A hidden tab has no frame loop, so closing one cannot rely on its loop.
+pub(super) fn forget_closed(cx: &mut App) {
+    let (Some(watches), Some(store)) = (cx.try_global::<Watches>(), cx.try_global::<Store>())
+    else {
+        return;
+    };
+    let closed: Vec<TabId> = watches
+        .watches
+        .keys()
+        .filter(|id| store.get(**id).is_none())
+        .copied()
+        .collect();
+    for id in closed {
+        let watches = cx.global_mut::<Watches>();
+        watches.areas.remove(&id);
+        watches.inputs.remove(&id);
+        if let Some(watch) = watches.watches.remove(&id) {
+            picture::release(watch.picture.into_textures(), cx);
+        }
+    }
+}
 
 /// What the frame loop does next.
 enum Step {
@@ -67,7 +93,7 @@ impl SheprdWindow {
             .or_insert_with(|| Watch::new(focus));
         watch.drawn = Instant::now();
         let start = !std::mem::replace(&mut watch.running, true);
-        let frame = watch.frame.clone();
+        let frame = watch.picture.current();
         let problem = watch.problem.clone();
         let slow = watch
             .took
@@ -175,13 +201,11 @@ impl SheprdWindow {
                         .try_global::<Store>()
                         .and_then(|store| store.get(id))
                         .is_some();
-                    let watches = cx.default_global::<Watches>();
                     if !exists {
-                        watches.watches.remove(&id);
-                        watches.areas.remove(&id);
-                        watches.inputs.remove(&id);
+                        forget_closed(cx);
                         return Step::Stop;
                     }
+                    let watches = cx.default_global::<Watches>();
                     let Some(watch) = watches.watches.get(&id) else {
                         return Step::Stop;
                     };
@@ -219,7 +243,8 @@ impl SheprdWindow {
                         let _ = this.update(cx, |_, cx| {
                             if let Some(watch) = cx.default_global::<Watches>().watches.get_mut(&id)
                             {
-                                watch.update(fetched, took);
+                                let retired = watch.update(fetched, took);
+                                picture::release(retired, cx);
                             }
                             cx.notify();
                         });

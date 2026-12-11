@@ -1,7 +1,7 @@
 //! What a machine is given: its CPUs, memory, and display. They take effect
 //! when it next boots, as a saved machine can only resume as it was saved.
 
-use super::{Error, Result};
+use super::{Error, MAX_DISPLAY_SIDE, Result};
 use serde::{Deserialize, Serialize};
 use sheprd_control_protocol::protocol::tabs::GuestOs;
 #[cfg(target_os = "linux")]
@@ -42,7 +42,6 @@ const DEFAULT_KVM_SLOT_MEMORY_GIB: u16 = 4;
 /// Upper safety ceiling for Linux KVM slot reporting.
 #[cfg(any(target_os = "linux", test))]
 const MAX_KVM_SLOTS: u32 = 32;
-const MAX_DISPLAY_SIDE: u16 = 8192;
 const MIN_DISPLAY_SIDE: u16 = 640;
 
 /// How large the guest's screen is.

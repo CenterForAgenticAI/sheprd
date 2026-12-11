@@ -15,10 +15,11 @@ use crate::{
         lend::{LendAnswer, LendCall, LendRequest, MAX_FRAME_WIDTH, MIN_FRAME_WIDTH},
         tabs::{MAX_MACHINE_TYPE_CHARS, TabOp},
     },
+    machine::picture::{self, LivePicture},
     teleport::Host,
 };
 use base64::Engine as _;
-use gpui::{FocusHandle, Image, ImageFormat};
+use gpui::{FocusHandle, RenderImage};
 use std::{
     sync::{Arc, atomic::AtomicBool},
     time::{Duration, Instant},
@@ -42,7 +43,7 @@ const OWNER: &str = "a person watching";
 
 /// What a watcher holds for its tab.
 pub(crate) struct Watch {
-    pub(crate) frame: Option<Arc<Image>>,
+    pub(crate) picture: LivePicture,
     /// The machine's screen in pixels, which clicks are in.
     pub(crate) screen: (u32, u32),
     hash: Option<String>,
@@ -60,7 +61,7 @@ pub(crate) struct Watch {
 impl Watch {
     pub(crate) fn new(focus: FocusHandle) -> Self {
         Self {
-            frame: None,
+            picture: LivePicture::default(),
             screen: (0, 0),
             hash: None,
             width: START_WIDTH,
@@ -81,8 +82,14 @@ impl Watch {
         }
     }
 
-    /// Takes what the lending computer answered after `took`.
-    pub(crate) fn update(&mut self, answer: Result<Fetched, String>, took: Duration) {
+    /// Takes what the lending computer answered after `took`. Returns the
+    /// texture no longer drawn, for [`picture::release`].
+    #[must_use = "pass it to `picture::release`, or its texture is never freed"]
+    pub(crate) fn update(
+        &mut self,
+        answer: Result<Fetched, String>,
+        took: Duration,
+    ) -> Option<Arc<RenderImage>> {
         self.took = Some(took);
         self.width = next_width(self.width, took);
         match answer {
@@ -90,11 +97,12 @@ impl Watch {
                 self.problem = None;
                 self.hash = Some(fetched.hash);
                 self.screen = fetched.screen;
-                if let Some(frame) = fetched.frame {
-                    self.frame = Some(frame);
-                }
+                fetched.frame.and_then(|frame| self.picture.show(frame))
             }
-            Err(problem) => self.problem = Some(problem),
+            Err(problem) => {
+                self.problem = Some(problem);
+                None
+            }
         }
     }
 }
@@ -147,7 +155,7 @@ impl Inputs {
 pub(crate) struct Fetched {
     hash: String,
     screen: (u32, u32),
-    frame: Option<Arc<Image>>,
+    frame: Option<Arc<RenderImage>>,
 }
 
 /// The width of the next frame after one that took `took`.
@@ -200,15 +208,12 @@ pub(crate) fn fetch(
     }
 }
 
-/// A JPEG from the other computer, checked before it is drawn.
-fn decode(jpeg: &str) -> Result<Arc<Image>, Error> {
+/// A JPEG from the other computer, decoded before it is drawn.
+fn decode(jpeg: &str) -> Result<Arc<RenderImage>, Error> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(jpeg)
         .map_err(Error::Base64)?;
-    image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Jpeg)
-        .into_dimensions()
-        .map_err(Error::Decode)?;
-    Ok(Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes)))
+    picture::decode(&bytes, image::ImageFormat::Jpeg).map_err(Error::Decode)
 }
 
 /// Sends a click, text, or a key from the person watching; the answer's
