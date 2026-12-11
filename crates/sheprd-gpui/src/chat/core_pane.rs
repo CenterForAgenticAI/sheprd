@@ -147,7 +147,14 @@ pub(super) fn spawn(
     }
 }
 
-fn remote_spawn(agent: Agent, endpoint: &EndpointId, extra: &BTreeMap<String, String>) -> Spawn {
+/// A chat the host's own `sheprd-acp` runs. With `brief`, it reads the copy
+/// the spawn's environment names ([`super::brief::FILE_ENV`]).
+fn remote_spawn(
+    agent: Agent,
+    brief: Option<&super::brief::Brief>,
+    endpoint: &EndpointId,
+    extra: &BTreeMap<String, String>,
+) -> Spawn {
     // The host's `sheprd-acp` may predate `--choose`, so a remote chat keeps
     // the agent it starts with.
     let mut request = spawn(
@@ -159,7 +166,10 @@ fn remote_spawn(agent: Agent, endpoint: &EndpointId, extra: &BTreeMap<String, St
     request.argv = vec![
         "/bin/sh".into(),
         "-c".into(),
-        super::remote_program_script(&agent.to_string()),
+        super::remote_interactive_program_script(&format!(
+            "{}{agent}",
+            brief.map_or_else(String::new, super::brief::Brief::remote_words)
+        )),
     ];
     request
 }
@@ -270,27 +280,87 @@ impl SheprdWindow {
             }
             let backend = crate::config::TerminalBackend::owner(id);
             let mut spawn = self.prepare_core_chat(agent, &local, carry)?;
-            spawn.cwd = self
-                .core_terminals
-                .reported(&local, id)
-                .and_then(|info| info.cwd.clone());
+            if self.chats.resume.is_none() {
+                spawn.cwd = self
+                    .core_terminals
+                    .reported(&local, id)
+                    .and_then(|info| info.cwd.clone());
+            }
             if !self.start_on_provider(purpose, spawn, None, Some(backend), cx) {
                 return Err(super::StartError::SlotBusy);
             }
             self.chats.last_started = Some(agent);
             return Ok(());
         }
-        let (host, info) = self
+        let routed = self
             .core_terminals
             .routed_chat_terminals()
             .find(|(host, info)| key_on(host, &info.id) == key)
-            .ok_or(super::StartError::NoWorkspace)?;
-        let tab = self
-            .core_terminals
-            .chat_tab_on(host, &info.id)
-            .ok_or(super::StartError::NoWorkspace)?;
-        let at = info.id.clone();
-        self.start_core_chat_at(agent, tab, at, carry, cx)
+            .map(|(host, info)| (host.clone(), info.id.clone()));
+        if let Some((host, at)) = routed {
+            let tab = self
+                .core_terminals
+                .chat_tab_on(&host, &at)
+                .ok_or(super::StartError::NoWorkspace)?;
+            return self.start_core_chat_at(agent, tab, at, carry, cx);
+        }
+        // A terminal in a background space (such as one just created by
+        // `sheprd space create`) lives in `Store` before its views are synced.
+        let found = cx.try_global::<crate::browser::Store>().and_then(|store| {
+            store.tabs().find_map(|tab| {
+                let Some(crate::browser::Location::CoreTerminal {
+                    panes,
+                    observe: false,
+                    ..
+                }) = &tab.location
+                else {
+                    return None;
+                };
+                let host = crate::core_terminals::Host::of(&tab.scope);
+                let terminal = panes
+                    .terminals()
+                    .into_iter()
+                    .find(|terminal| key_on(&host, terminal) == key)?
+                    .clone();
+                let kept_cwd = store
+                    .kept_workspaces(&tab.scope)
+                    .find(|ws| ws.id == tab.workspace_id && !ws.cwd.is_empty())
+                    .map(|ws| std::path::PathBuf::from(&ws.cwd));
+                Some((
+                    tab.scope.clone(),
+                    tab.workspace_id.clone(),
+                    host,
+                    terminal,
+                    kept_cwd,
+                ))
+            })
+        });
+        let Some((scope, workspace, host, terminal, kept_cwd)) = found else {
+            return Err(super::StartError::NoWorkspace);
+        };
+        if terminal.as_str().contains('/') {
+            return Err(super::StartError::NotLocal);
+        }
+        let backend = crate::config::TerminalBackend::owner(&terminal);
+        let mut spawn = self.prepare_core_chat(agent, &host, carry)?;
+        if self.chats.resume.is_none() {
+            spawn.cwd = self
+                .core_terminals
+                .reported(&host, &terminal)
+                .and_then(|info| info.cwd.clone())
+                .or(kept_cwd);
+        }
+        let purpose = Purpose::Tab {
+            scope,
+            workspace,
+            group: None,
+            focus: false,
+        };
+        if !self.start_on_provider(purpose, spawn, None, Some(backend), cx) {
+            return Err(super::StartError::SlotBusy);
+        }
+        self.chats.last_started = Some(agent);
+        Ok(())
     }
 
     fn start_core_chat_at(
@@ -313,18 +383,23 @@ impl SheprdWindow {
             .core_terminals
             .info(tab, &at)
             .and_then(|info| info.cwd.clone());
-        self.start_core_chat_tab(
-            agent,
-            Purpose::Tab {
-                scope,
-                workspace,
-                group: None,
-                focus: false,
-            },
-            cwd,
-            carry,
-            cx,
-        )
+        let backend = crate::config::TerminalBackend::owner(&at);
+        let purpose = Purpose::Tab {
+            scope,
+            workspace,
+            group: None,
+            focus: false,
+        };
+        let host = self.purpose_host(&purpose);
+        let mut spawn = self.prepare_core_chat(agent, &host, carry)?;
+        if self.chats.resume.is_none() {
+            spawn.cwd = cwd;
+        }
+        if !self.start_on_provider(purpose, spawn, None, Some(backend), cx) {
+            return Err(super::StartError::SlotBusy);
+        }
+        self.chats.last_started = Some(agent);
+        Ok(())
     }
 
     /// A kept workspace with no driven tab still starts its chat on its own
@@ -363,12 +438,36 @@ impl SheprdWindow {
         carry: Option<&Settings>,
         cx: &gpui::App,
     ) -> Result<(), super::StartError> {
+        self.start_core_chat_tab_tracked(agent, purpose, cwd, carry, cx)
+            .map(|_| ())
+    }
+
+    /// Starts a chat for `purpose` and returns the [`EndpointId`] the new
+    /// `sheprd-acp` process will advertise once it comes up.
+    pub(crate) fn start_core_chat_tab_tracked(
+        &mut self,
+        agent: Agent,
+        purpose: Purpose,
+        cwd: Option<std::path::PathBuf>,
+        carry: Option<&Settings>,
+        cx: &gpui::App,
+    ) -> Result<EndpointId, super::StartError> {
         let host = self.purpose_host(&purpose);
         let mut spawn = self.prepare_core_chat(agent, &host, carry)?;
-        spawn.cwd = cwd;
+        let endpoint = spawn
+            .labels
+            .get(TOKEN)
+            .and_then(|value| value.parse::<EndpointId>().ok())
+            .ok_or(super::StartError::NotConnected)?;
+        // A resumed session keeps the folder `prepare_core_chat` gave it.
+        if self.chats.resume.is_none() {
+            spawn.cwd = cwd;
+        }
+        if !self.start_core_program(purpose, spawn, cx) {
+            return Err(super::StartError::SlotBusy);
+        }
         self.chats.last_started = Some(agent);
-        self.start_core_program(purpose, spawn, cx);
-        Ok(())
+        Ok(endpoint)
     }
 
     pub(crate) fn prepare_core_chat(
@@ -394,10 +493,20 @@ impl SheprdWindow {
         let route = self
             .core_chat_route(host)
             .ok_or(super::StartError::NotLocal)?;
+        if let Some(brief) = &self.chats.brief {
+            let target = match host {
+                crate::core_terminals::Host::Local => Some(sheprd_client::ConnectTarget::Local),
+                crate::core_terminals::Host::Remote(scope) => self.saved_target(scope).cloned(),
+            }
+            .ok_or(super::StartError::NotConnected)?;
+            if !brief.readable_on(&target) {
+                return Err(super::StartError::BriefHost(target));
+            }
+        }
         let program = if route == Route::Local {
-            Some(self.chats.program.found()?.to_owned())
-        } else if self.chats.brief.is_some() {
-            return Err(super::StartError::BriefRemote);
+            Some(self.local_brief_program()?)
+        } else if self.chats.resume.is_some() {
+            return Err(super::StartError::ResumeRemote);
         } else {
             None
         };
@@ -407,12 +516,20 @@ impl SheprdWindow {
             .as_ref()
             .map_or_else(EndpointId::random, |brief| brief.endpoint.clone());
         let env = self.chat_env(carry);
+        let brief = self.chats.brief.as_ref();
         let mut spawn = match program.as_deref() {
-            Some(program) => spawn((agent, self.chats.program_choice), program, &endpoint, &env),
-            None => remote_spawn(agent, &endpoint, &env),
+            Some(program) => {
+                let mut spawn = spawn((agent, self.chats.program_choice), program, &endpoint, &env);
+                if let Some(brief) = brief {
+                    brief.insert_into(&mut spawn.argv);
+                }
+                spawn
+            }
+            None => remote_spawn(agent, brief, &endpoint, &env),
         };
-        if let Some(brief) = &self.chats.brief {
-            brief.insert_into(&mut spawn.argv);
+        if let Some(resume) = &self.chats.resume {
+            resume.insert_into(&mut spawn.argv);
+            spawn.cwd = Some(resume.cwd.clone());
         }
         Ok(spawn)
     }
@@ -467,8 +584,7 @@ impl SheprdWindow {
             .core_terminals
             .drives(tab)
             .then(|| self.chats.pane(&pane_id))
-            .flatten()
-            .filter(|chat| chat.available());
+            .flatten();
         let Some(chat) = chat else {
             return self.core_pane_menu_area(tab, terminal, view.clone(), cx);
         };
@@ -478,10 +594,16 @@ impl SheprdWindow {
             .bounds()
             .map(|bounds| bounds.size)
             .unwrap_or_default();
-        let overlay = if self.chats.raw(&pane_id) {
-            self.render_chat_switch(&pane_id, Place::Fill(size), cx)
+        let overlay = if chat.available() {
+            if self.chats.raw(&pane_id) {
+                self.render_chat_switch(&pane_id, Place::Fill(size), cx)
+            } else {
+                self.render_chat(chat, Place::Fill(size), cx)
+            }
+        } else if chat.loading() && !self.chats.raw(&pane_id) {
+            self.render_acp_chat_loading(chat, Place::Fill(size), cx)
         } else {
-            self.render_chat(chat, Place::Fill(size), cx)
+            return self.core_pane_menu_area(tab, terminal, view.clone(), cx);
         };
         div()
             .relative()

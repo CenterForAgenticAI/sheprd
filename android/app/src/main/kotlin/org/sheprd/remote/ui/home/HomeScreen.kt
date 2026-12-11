@@ -1,12 +1,11 @@
 package org.sheprd.remote.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,87 +14,127 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MarkChatUnread
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarOutline
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.FilterListOff
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.sheprd.model.AgentMessage
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.SetSerializer
+import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.builtins.serializer
 import org.sheprd.model.AgentSort
 import org.sheprd.model.ChatCommand
-import org.sheprd.model.ChatItem
-import org.sheprd.model.Home
+import org.sheprd.model.ComputerTags
 import org.sheprd.model.HomeRow
+import org.sheprd.model.LibraryEntry
+import org.sheprd.model.LibraryQuery
 import org.sheprd.model.PaneKey
 import org.sheprd.model.RowLines
-import org.sheprd.model.TerminalItem
+import org.sheprd.model.RowText
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.model.sessionGroups
 import org.sheprd.remote.data.FleetController
-import org.sheprd.remote.ui.components.AgentBadgeIcon
-import org.sheprd.remote.ui.components.AnswerCard
-import org.sheprd.remote.ui.components.PullRequestPill
-import org.sheprd.remote.ui.components.TagPill
-import org.sheprd.remote.ui.components.UnopenedPrPill
-import org.sheprd.remote.ui.components.relativeTimeLabel
-import org.sheprd.remote.ui.theme.SheprdColors
+import org.sheprd.remote.ui.account.LocalTabChrome
+import org.sheprd.remote.ui.account.TabAccountButton
+import org.sheprd.remote.ui.components.jsonSaver
+import org.sheprd.remote.ui.components.EmptyStateView
+import org.sheprd.remote.ui.components.FleetOfferCard
+import org.sheprd.remote.ui.components.OnboardingEmptyView
+import org.sheprd.remote.ui.components.ScrollToTopEffect
+import org.sheprd.remote.ui.components.ScrollToTopFab
+import org.sheprd.remote.ui.components.shouldShowOfferCard
+import org.sheprd.remote.ui.design.AnswerCard
+import org.sheprd.remote.ui.library.LibraryBrowse
+import org.sheprd.remote.ui.library.LibraryViewer
+import org.sheprd.remote.ui.library.libraryFound
+import org.sheprd.remote.ui.library.open
+import org.sheprd.remote.ui.library.rememberLibraryFound
+import org.sheprd.remote.ui.design.EdgeIndexStrip
+import org.sheprd.remote.ui.design.SearchPill
+import org.sheprd.remote.ui.design.TabHeader
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Serializable
+private sealed class AgentFilterScope {
+    abstract val label: String
+
+    @Serializable
+    data class Repo(val repoKey: String, override val label: String) : AgentFilterScope()
+
+    @Serializable
+    data class Workspace(val device: String, val workspaceId: String, override val label: String) : AgentFilterScope()
+}
+
+private data class RepoFilterChoice(
+    val key: String,
+    val label: String,
+    val workspaces: List<Triple<String, String, String>>, // (device, wsId, title)
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     fleet: FleetController,
     activity: FragmentActivity?,
+    scrollToTopTrigger: Int = 0,
     onOpenChat: (PaneKey, String) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
     onOpenWorkspace: (WorkspaceKey) -> Unit,
+    onOpenLibrary: (LibraryQuery) -> Unit,
     onOpenPair: () -> Unit,
+    onOpenDeployServer: () -> Unit,
     onOpenVoice: () -> Unit,
     onNewWorkspace: () -> Unit,
 ) {
@@ -103,36 +142,121 @@ fun HomeScreen(
     val settings by fleet.settings.collectAsState()
     val nearbyComputers by fleet.nearby.computers.collectAsState()
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    ScrollToTopEffect(trigger = scrollToTopTrigger, listState = listState)
 
-    var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
-    var selectedDevice by remember { mutableStateOf<String?>(null) }
+    // Saved, so search, filters and folded sections come back after a pushed screen or a rotation.
+    var query by rememberSaveable { mutableStateOf("") }
+    // Search is open from its first tap until it is closed: the Library shows before anything is typed.
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    fun closeSearch() {
+        focusManager.clearFocus()
+        query = ""
+        searching = false
+    }
+    BackHandler(enabled = searching) { closeSearch() }
+    val found = rememberLibraryFound(fleet, if (searching) query else "")
+    var openedItem by rememberSaveable(stateSaver = jsonSaver(LibraryEntry.serializer().nullable)) { mutableStateOf<LibraryEntry?>(null) }
+    openedItem?.let { entry ->
+        LibraryViewer(
+            entry,
+            found?.shown?.entries.orEmpty(),
+            fleet,
+            onOpenChat = { it.open(onOpenChat, onOpenTerm) },
+            onDismiss = { openedItem = null },
+        )
+    }
+    var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedDevice by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedScope by rememberSaveable(stateSaver = jsonSaver(AgentFilterScope.serializer().nullable)) {
+        mutableStateOf<AgentFilterScope?>(null)
+    }
+    var collapsedSections by rememberSaveable(stateSaver = jsonSaver(SetSerializer(String.serializer()))) {
+        mutableStateOf(setOf<String>())
+    }
     var showSortMenu by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf<CloseRequest?>(null) }
+    closing?.let { request ->
+        CloseAgentDialog(
+            request = request,
+            onConfirm = {
+                fleet.closeAgent(request.key, request.wholeTab)
+                closing = null
+            },
+            onDismiss = { closing = null },
+        )
+    }
+    var showFilterMenu by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
 
-    val filteredChats = remember(state.chatItems, selectedDevice, settings.unreadOnly, query) {
-        state.chatItems.filter { item ->
-            (selectedDevice == null || item.computer.device == selectedDevice) &&
-                (!settings.unreadOnly || item.unread) &&
-                (query.isBlank() ||
-                    query.trim().lowercase().let { q ->
-                        q in item.chat.title.lowercase() ||
-                            q in item.workspace.label.lowercase() ||
-                            q in item.computer.name.lowercase() ||
-                            q in (item.chat.summary?.lastText.orEmpty().lowercase())
-                    })
+    val allTags = remember(state.machines) { ComputerTags.all(state.machines.map { it.computer }) }
+    val repoChoices = remember(state.machines, selectedTag, selectedDevice) {
+        val map = linkedMapOf<String, MutableList<Triple<String, String, String>>>()
+        val labels = mutableMapOf<String, String>()
+        for (m in state.machines) {
+            if (selectedTag != null && selectedTag !in m.computer.tags) continue
+            if (selectedDevice != null && m.computer.device != selectedDevice) continue
+            for (group in m.home?.sessionGroups().orEmpty()) {
+                for (repo in group.repositories) {
+                    labels.putIfAbsent(repo.key, repo.label)
+                    val list = map.getOrPut(repo.key) { mutableListOf() }
+                    for (ws in repo.workspaces) {
+                        list.add(Triple(m.computer.device, ws.id, ws.label))
+                    }
+                }
+            }
+        }
+        map.entries.map { (k, wsList) -> RepoFilterChoice(k, labels[k] ?: k, wsList) }
+    }
+
+    val repoWorkspaceIds: Set<String>? = remember(state.machines, selectedScope) {
+        val repoScope = selectedScope as? AgentFilterScope.Repo ?: return@remember null
+        buildSet<String> {
+            for (m in state.machines) {
+                for (group in m.home?.sessionGroups().orEmpty()) {
+                    for (repo in group.repositories) {
+                        if (repo.key == repoScope.repoKey) {
+                            for (ws in repo.workspaces) add("${m.computer.device}/${ws.id}")
+                        }
+                    }
+                }
+            }
         }
     }
-    val filteredAgents = remember(state.agentTerminals, selectedDevice, settings.unreadOnly, query) {
-        state.agentTerminals.filter { item ->
-            (selectedDevice == null || item.computer.device == selectedDevice) &&
+
+    fun matchesFilters(device: String, tags: List<String>, workspaceId: String): Boolean {
+        if (selectedTag != null && selectedTag !in tags) return false
+        if (selectedDevice != null && device != selectedDevice) return false
+        return when (val s = selectedScope) {
+            null -> true
+            is AgentFilterScope.Repo -> "${device}/${workspaceId}" in (repoWorkspaceIds ?: emptySet())
+            is AgentFilterScope.Workspace -> device == s.device && workspaceId == s.workspaceId
+        }
+    }
+
+    val filteredChats = remember(state.chatItems, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query) {
+        val q = query.trim().lowercase()
+        state.chatItems.filter { item ->
+            matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
                 (!settings.unreadOnly || item.unread) &&
-                (query.isBlank() ||
-                    query.trim().lowercase().let { q ->
-                        q in item.title.lowercase() ||
-                            q in item.workspace.label.lowercase() ||
-                            q in item.computer.name.lowercase() ||
-                            q in (item.agent?.preview.orEmpty().lowercase())
-                    })
+                (q.isEmpty() ||
+                    q in item.chat.title.lowercase() ||
+                    q in item.workspace.label.lowercase() ||
+                    q in item.computer.name.lowercase() ||
+                    q in item.chat.summary?.lastText.orEmpty().lowercase())
+        }
+    }
+    val filteredAgents = remember(state.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query) {
+        val q = query.trim().lowercase()
+        state.agentTerminals.filter { item ->
+            matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
+                (!settings.unreadOnly || item.unread) &&
+                (q.isEmpty() ||
+                    q in item.title.lowercase() ||
+                    q in item.workspace.label.lowercase() ||
+                    q in item.computer.name.lowercase() ||
+                    q in item.agent?.preview.orEmpty().lowercase())
         }
     }
 
@@ -144,458 +268,518 @@ fun HomeScreen(
         state.chatItems.count { it.unread } + state.agentTerminals.count { it.unread }
     }
 
+    val hasActiveFilter = selectedTag != null || selectedDevice != null || selectedScope != null || settings.unreadOnly
+    val allCollapsed = sections.size > 1 && sections.all { "${settings.agentSort.name}/${it.id}" in collapsedSections }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                if (searching) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("Search chats, workspaces…") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        trailingIcon = {
-                            IconButton(onClick = { query = ""; searching = false }) {
-                                Icon(Icons.Default.Close, contentDescription = "Close search")
-                            }
-                        },
-                    )
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Sheprd", fontWeight = FontWeight.SemiBold)
-                        if (state.demoMode) {
-                            Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = MaterialTheme.shapes.small) {
-                                Text(
-                                    "Demo",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            actions = {
-                if (state.hasComputers && !searching) {
-                    IconButton(onClick = { searching = true }) {
-                        Icon(Icons.Default.Search, contentDescription = "Search")
-                    }
+        // Compact title-free action bar: search pill (with Sort/Filter; Collapse lives in the Sort menu), then Voice and the account (or Add, beside the rail)
+        TabHeader {
+            if (state.hasComputers) {
+                // Search pill holding the Sort and Filter menus (one row, like iOS .searchable)
+                SearchPill(
+                    query = query,
+                    onQueryChange = { query = it },
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    placeholder = if (searching) "Agents, media, links" else "Search",
+                    onFocused = { searching = true },
+                ) {
+                    // They act on the agents, which the Library takes the place of until something is typed.
+                    if (searching && query.isBlank()) return@SearchPill
+                    // Sort menu (iOS AgentSortMenu — distinct vertical arrows vs FilterList bars)
                     Box {
-                        IconButton(onClick = { showSortMenu = true }) {
-                            Icon(Icons.Default.Sort, contentDescription = "Sort")
+                        IconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Rounded.SwapVert, contentDescription = "Sort agents")
                         }
                         DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                             AgentSort.entries.forEach { sort ->
                                 DropdownMenuItem(
                                     text = { Text(sort.label, fontWeight = if (sort == settings.agentSort) FontWeight.Bold else null) },
+                                    trailingIcon = {
+                                        if (sort == settings.agentSort) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
                                     onClick = {
                                         showSortMenu = false
                                         scope.launch { fleet.repository.updateSettings { it.copy(agentSort = sort) } }
                                     },
                                 )
                             }
-                        }
-                    }
-                    IconButton(onClick = onOpenVoice) {
-                        Icon(Icons.Default.GraphicEq, contentDescription = "Talk to Sheprd")
-                    }
-                    IconButton(onClick = onNewWorkspace) {
-                        Icon(Icons.Default.Add, contentDescription = "New Workspace")
-                    }
-                } else if (!state.hasComputers) {
-                    IconButton(onClick = onOpenPair) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = "Pair computer")
-                    }
-                }
-            },
-        )
-
-        if (!state.hasComputers) {
-            EmptyOnboardingView(
-                nearbyCount = nearbyComputers.count { it.pairing },
-                onPair = onOpenPair,
-                onExploreDemo = { fleet.startDemo() },
-            )
-            return
-        }
-
-        // Filter chip bar (Material 3 expressive Android pattern)
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (state.demoMode) {
-                item {
-                    FilterChip(
-                        selected = true,
-                        onClick = onOpenPair,
-                        label = { Text("Pair real computer") },
-                        leadingIcon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
-                }
-            }
-            if (unreadCount > 0 || settings.unreadOnly) {
-                item {
-                    FilterChip(
-                        selected = settings.unreadOnly,
-                        onClick = {
-                            scope.launch { fleet.repository.updateSettings { it.copy(unreadOnly = !it.unreadOnly) } }
-                        },
-                        label = { Text(if (unreadCount > 0) "Unread ($unreadCount)" else "Unread") },
-                        leadingIcon = { Icon(Icons.Default.MarkChatUnread, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
-                }
-            }
-            if (state.machines.size > 1) {
-                item {
-                    FilterChip(
-                        selected = selectedDevice == null,
-                        onClick = { selectedDevice = null },
-                        label = { Text("All hosts") },
-                    )
-                }
-                items(state.machines, key = { it.computer.device }) { m ->
-                    FilterChip(
-                        selected = selectedDevice == m.computer.device,
-                        onClick = { selectedDevice = if (selectedDevice == m.computer.device) null else m.computer.device },
-                        label = { Text(m.computer.name) },
-                    )
-                }
-            }
-            item {
-                FilterChip(
-                    selected = false,
-                    onClick = { fleet.refreshAll() },
-                    label = { Text("Refresh") },
-                    leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                )
-            }
-        }
-
-        if (nearbyComputers.any { it.pairing }) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clickable(onClick = onOpenPair),
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Computer nearby ready to pair", style = MaterialTheme.typography.titleSmall)
-                        Text(nearbyComputers.first { it.pairing }.name, style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = onOpenPair) { Text("Pair") }
-                }
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (sections.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("No chats yet", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "Chats and terminal agents running in Sheprd on your computers appear here.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            FilledTonalButton(onClick = onNewWorkspace) {
-                                Icon(Icons.Default.Add, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("New Workspace")
-                            }
-                        }
-                    }
-                }
-            } else {
-                sections.forEach { section ->
-                    item(key = "header:${section.id}") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = section.title,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (section.id == "needs_you") SheprdColors.StatusBlocked else MaterialTheme.colorScheme.primary,
-                            )
-                            if (section.id == "needs_you" && unreadCount > 0) {
-                                TextButton(onClick = {
-                                    state.chatItems.filter { it.unread }.groupBy { it.computer.device }.forEach { (dev, list) ->
-                                        fleet.setRead(dev, list.map { it.chat.pane }, true)
-                                    }
-                                }) {
-                                    Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Mark read")
-                                }
-                            }
-                        }
-                    }
-
-                    items(section.items, key = { it.id }) { row ->
-                        when (row) {
-                            is HomeRow.Chat -> {
-                                val question = row.item.question
-                                if (question != null) {
-                                    AnswerCard(
-                                        item = row.item,
-                                        question = question,
-                                        activity = activity,
-                                        onOpenChat = { onOpenChat(row.item.key, row.item.chat.title) },
-                                        onAnswer = { opt ->
-                                            fleet.sendChatCommand(row.item.key, ChatCommand.Answer(question.id, opt.id))
-                                        },
-                                        onAnswerQuestion = { answers ->
-                                            fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
-                                        },
-                                    )
-                                } else {
-                                    ChatListCard(
-                                        item = row.item,
-                                        titleLines = RowLines.clamp(settings.titleLines),
-                                        detailLines = RowLines.clamp(settings.detailLines),
-                                        onClick = { onOpenChat(row.item.key, row.item.chat.title) },
-                                        onToggleFavorite = { fleet.setFavorite(row.item.key, !row.item.favorite) },
-                                        onSummarize = { fleet.summarizeChat(row.item.key) },
-                                        onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
-                                    )
-                                }
-                            }
-
-                            is HomeRow.AgentTerminal -> {
-                                AgentTerminalCard(
-                                    item = row.item,
-                                    titleLines = RowLines.clamp(settings.titleLines),
-                                    detailLines = RowLines.clamp(settings.detailLines),
+                            // Collapse/Expand lives here, not in the bar, so narrow phones keep room to search.
+                            if (sections.size > 1 && query.isEmpty()) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(if (allCollapsed) "Expand All Sections" else "Collapse All Sections") },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (allCollapsed) Icons.Default.UnfoldMore else Icons.Default.UnfoldLess,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
                                     onClick = {
-                                        val pane = row.item.paneId ?: return@AgentTerminalCard
-                                        val key = PaneKey(row.item.computer.device, pane)
-                                        if (row.item.opensAsChat) onOpenChat(key, row.item.title)
-                                        else onOpenTerm(key, row.item.title)
+                                        showSortMenu = false
+                                        val keys = sections.map { "${settings.agentSort.name}/${it.id}" }
+                                        collapsedSections = if (allCollapsed) collapsedSections - keys.toSet() else collapsedSections + keys
                                     },
                                 )
                             }
                         }
                     }
+
+                    // Filter menu (iOS AgentFilterMenu + UnreadMenu)
+                    Box {
+                        IconButton(onClick = { showFilterMenu = true }, modifier = Modifier.size(36.dp)) {
+                            Box {
+                                Icon(
+                                    Icons.Rounded.FilterList,
+                                    contentDescription = if (hasActiveFilter) "Filter agents (active)" else "Filter agents",
+                                    tint = if (hasActiveFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (hasActiveFilter) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                    )
+                                }
+                            }
+                        }
+                        DropdownMenu(expanded = showFilterMenu, onDismissRequest = { showFilterMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Show All Agents") },
+                                enabled = hasActiveFilter,
+                                leadingIcon = { Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showFilterMenu = false
+                                    selectedTag = null
+                                    selectedDevice = null
+                                    selectedScope = null
+                                    scope.launch { fleet.repository.updateSettings { it.copy(unreadOnly = false) } }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (unreadCount > 0) "Unread Only ($unreadCount)" else "Unread Only") },
+                                leadingIcon = { Icon(Icons.Default.MarkChatUnread, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                trailingIcon = {
+                                    if (settings.unreadOnly) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                onClick = {
+                                    showFilterMenu = false
+                                    scope.launch { fleet.repository.updateSettings { it.copy(unreadOnly = !it.unreadOnly) } }
+                                },
+                            )
+                            if (unreadCount > 0) {
+                                DropdownMenuItem(
+                                    text = { Text("Mark All Read") },
+                                    leadingIcon = { Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showFilterMenu = false
+                                        state.chatItems.filter { it.unread }.groupBy { it.computer.device }.forEach { (dev, list) ->
+                                            fleet.setRead(dev, list.map { it.chat.pane }, true)
+                                        }
+                                    },
+                                )
+                            }
+                            if (allTags.isNotEmpty()) {
+                                HorizontalDivider()
+                                allTags.forEach { tag ->
+                                    DropdownMenuItem(
+                                        text = { Text("Tag: $tag") },
+                                        trailingIcon = {
+                                            if (selectedTag == tag) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        onClick = {
+                                            showFilterMenu = false
+                                            selectedTag = if (selectedTag == tag) null else tag
+                                        },
+                                    )
+                                }
+                            }
+                            if (state.machines.size > 1) {
+                                HorizontalDivider()
+                                state.machines.forEach { m ->
+                                    DropdownMenuItem(
+                                        text = { Text(m.computer.name) },
+                                        leadingIcon = { Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        trailingIcon = {
+                                            if (selectedDevice == m.computer.device) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        onClick = {
+                                            showFilterMenu = false
+                                            selectedDevice = if (selectedDevice == m.computer.device) null else m.computer.device
+                                        },
+                                    )
+                                }
+                            }
+                            if (repoChoices.isNotEmpty()) {
+                                HorizontalDivider()
+                                repoChoices.take(12).forEach { repo ->
+                                    val chosen = (selectedScope as? AgentFilterScope.Repo)?.repoKey == repo.key
+                                    DropdownMenuItem(
+                                        text = { Text(repo.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        trailingIcon = {
+                                            if (chosen) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        onClick = {
+                                            showFilterMenu = false
+                                            selectedScope = if (chosen) null else AgentFilterScope.Repo(repo.key, repo.label)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (searching) {
+                    IconButton(onClick = ::closeSearch) {
+                        Icon(Icons.Default.Close, contentDescription = "Close search")
+                    }
+                } else {
+                    IconButton(onClick = onOpenVoice) {
+                        Icon(Icons.Default.GraphicEq, contentDescription = "Talk to Sheprd")
+                    }
+                    if (!LocalTabChrome.current.floats) {
+                        IconButton(onClick = onNewWorkspace) {
+                            Icon(Icons.Default.Add, contentDescription = "New Workspace")
+                        }
+                    }
+                }
+                if (!searching) TabAccountButton()
+            } else {
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onOpenPair) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = "Pair computer")
                 }
             }
-            item { Spacer(Modifier.height(72.dp)) }
         }
-    }
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ChatListCard(
-    item: ChatItem,
-    titleLines: Int,
-    detailLines: Int,
-    onClick: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onSummarize: () -> Unit,
-    onOpenWorkspace: () -> Unit,
-) {
-    val title = item.chat.title.trim().ifEmpty {
-        item.chat.summary?.firstPrompt?.trim().orEmpty().ifEmpty { item.chat.agent ?: "New chat" }
-    }
-    val detailText = when (val rs = item.chat.summary?.rowSummary) {
-        is Home.RowSummary.Ready -> "✨ ${rs.text}"
-        is Home.RowSummary.Pending -> "✨ Summarizing…"
-        is Home.RowSummary.Failed -> "⚠ ${rs.reason}"
-        else -> item.chat.summary?.lastText?.let { AgentMessage.rowLine(it) }
-            ?: if (item.working) "Working…" else "No messages yet"
-    }
+        if (!state.hasComputers) {
+            OnboardingEmptyView(
+                nearbyCount = nearbyComputers.count { it.pairing },
+                onPair = onOpenPair,
+                onDeployServer = onOpenDeployServer,
+                onExploreDemo = { fleet.startDemo() },
+            )
+            return
+        }
 
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box {
-                AgentBadgeIcon(agent = item.chat.agent, status = item.chat.status, asking = item.needsYou)
-                if (item.unread) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
+        if (searching && query.isBlank()) {
+            LibraryBrowse(fleet, onOpenLibrary, onOpenChat, onOpenTerm)
+            return
+        }
+
+        // The list's items above its sections, which the edge index counts past.
+        val showFilterChips = state.demoMode || unreadCount > 0 || hasActiveFilter || state.machines.size > 1
+        val showFleetOffer = query.isEmpty() && state.fleetStatus.shouldShowOfferCard(state.demoMode)
+        val showNearby = nearbyComputers.any { it.pairing }
+        val leadingItems = listOf(showFilterChips, showFleetOffer, showNearby).count { it }
+        val index = remember(sections, collapsedSections, leadingItems) {
+            HomeIndex(sections, { "${settings.agentSort.name}/${it.id}" in collapsedSections }, leadingItems)
+        }
+
+        val pullState = rememberPullToRefreshState()
+
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            state = pullState,
+            onRefresh = {
+                refreshing = true
+                fleet.refreshAll()
+                scope.launch {
+                    delay(650)
+                    refreshing = false
                 }
-            }
+            },
+            modifier = Modifier.fillMaxSize().clipToBounds(),
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val pull = if (refreshing) 1f else pullState.distanceFraction.coerceIn(0f, 1.25f)
+                        translationY = pull * 64.dp.toPx()
+                    },
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp + LocalTabChrome.current.bottomInset),
+            ) {
+                // Scrollable filter bar (Demo / Unread / Active scope / Hosts)
+                if (showFilterChips) {
+                    item(key = "home-filters", contentType = "filter_bar") {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        ) {
+                            if (state.demoMode) {
+                                item(key = "chip-demo") {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = onOpenPair,
+                                        label = { Text("Pair real computer") },
+                                        leadingIcon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    )
+                                }
+                            }
+                            if (unreadCount > 0 || settings.unreadOnly) {
+                                item(key = "chip-unread") {
+                                    FilterChip(
+                                        selected = settings.unreadOnly,
+                                        onClick = {
+                                            scope.launch { fleet.repository.updateSettings { it.copy(unreadOnly = !it.unreadOnly) } }
+                                        },
+                                        label = { Text(if (unreadCount > 0) "Unread ($unreadCount)" else "Unread") },
+                                        leadingIcon = { Icon(Icons.Default.MarkChatUnread, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    )
+                                }
+                            }
+                            selectedScope?.let { sc ->
+                                item(key = "chip-scope") {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = { selectedScope = null },
+                                        label = { Text(sc.label) },
+                                        leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(14.dp)) },
+                                    )
+                                }
+                            }
+                            selectedTag?.let { tag ->
+                                item(key = "chip-tag") {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = { selectedTag = null },
+                                        label = { Text(tag) },
+                                        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(14.dp)) },
+                                    )
+                                }
+                            }
+                            if (state.machines.size > 1) {
+                                items(state.machines, key = { "host:${it.computer.device}" }) { m ->
+                                    FilterChip(
+                                        selected = selectedDevice == m.computer.device,
+                                        onClick = { selectedDevice = if (selectedDevice == m.computer.device) null else m.computer.device },
+                                        label = { Text(m.computer.name) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = if (item.unread) FontWeight.Bold else FontWeight.Medium,
-                        ),
-                        maxLines = titleLines,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    val time = relativeTimeLabel(item.lastActivityMs)
-                    if (time.isNotEmpty()) {
-                        Text(
-                            text = time,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (item.unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                if (showFleetOffer) {
+                    item(key = "home-fleet-offer", contentType = "fleet_offer") {
+                        FleetOfferCard(
+                            status = state.fleetStatus,
+                            onJoin = { fleet.joinFleet() },
+                            onCancelJoin = { fleet.cancelFleetJoin() },
+                            onAddHosts = { fleet.linkFleetHosts() },
+                            onDismiss = { fleet.dismissFleetOffer() },
+                            modifier = Modifier.padding(bottom = 10.dp),
                         )
                     }
                 }
 
-                Text(
-                    text = "${item.computer.name} · ${item.workspace.label} · $detailText",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (item.unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = detailLines,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        item.workspace.pullRequest?.let { PullRequestPill(it) }
-                            ?: item.workspace.unopenedCommits?.takeIf { it > 0 }?.let { UnopenedPrPill(it) }
-                        item.workspace.rowLabels(item.chat.labels).forEach { TagPill(it) }
-                    }
-                    Row {
-                        IconButton(onClick = onSummarize, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = "Summarize", modifier = Modifier.size(16.dp))
+                if (showNearby) {
+                    item(key = "nearby-banner", contentType = "banner") {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).clickable(onClick = onOpenPair),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Computer nearby ready to pair", style = MaterialTheme.typography.titleSmall)
+                                    Text(nearbyComputers.first { it.pairing }.name, style = MaterialTheme.typography.bodySmall)
+                                }
+                                TextButton(onClick = onOpenPair) { Text("Pair") }
+                            }
                         }
-                        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(28.dp)) {
-                            Icon(
-                                if (item.favorite) Icons.Default.Star else Icons.Default.StarOutline,
-                                contentDescription = "Favorite",
-                                tint = if (item.favorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
+                    }
+                }
+
+                if (sections.isEmpty() && found?.any == true) {
+                    item(key = "home-no-agents", contentType = "no_agents") {
+                        Text(
+                            "No matching agents",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
+                        )
+                    }
+                } else if (sections.isEmpty()) {
+                    item(key = "home-empty", contentType = "empty") {
+                        val filtering = query.isNotBlank() || hasActiveFilter
+                        EmptyStateView(
+                            title = if (filtering) "No matching agents" else "No chats yet",
+                            subtitle = if (filtering) {
+                                "Try clearing your search or active filter to see all running chats and agents."
+                            } else {
+                                "Chats and terminal agents running in Sheprd on your paired computers appear here."
+                            },
+                            icon = if (filtering) Icons.Rounded.SearchOff else Icons.Rounded.ChatBubbleOutline,
+                            accent = if (filtering) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                            primaryActionLabel = if (filtering) "Show All Agents" else "New Workspace",
+                            primaryActionIcon = if (filtering) Icons.Rounded.FilterListOff else Icons.Rounded.Add,
+                            onPrimaryAction = if (filtering) {
+                                {
+                                    query = ""
+                                    selectedTag = null
+                                    selectedDevice = null
+                                    selectedScope = null
+                                    scope.launch { fleet.repository.updateSettings { it.copy(unreadOnly = false) } }
+                                    Unit
+                                }
+                            } else {
+                                onNewWorkspace
+                            },
+                            prominentPrimary = !filtering,
+                            compact = true,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    }
+                } else {
+                    sections.forEachIndexed { sectionIndex, section ->
+                        val sectionKey = "${settings.agentSort.name}/${section.id}"
+                        val isFolded = sectionKey in collapsedSections
+                        item(key = sectionHeaderKey(section), contentType = "section_header") {
+                            AgentSectionHeader(
+                                section = section,
+                                folded = isFolded,
+                                isFirst = sectionIndex == 0,
+                                onToggle = {
+                                    collapsedSections = if (isFolded) collapsedSections - sectionKey else collapsedSections + sectionKey
+                                },
                             )
                         }
+
+                        if (!isFolded) {
+                            val rows = section.items
+                            itemsIndexed(
+                                items = rows,
+                                key = { _, row -> row.id },
+                                contentType = { _, row ->
+                                    when (row) {
+                                        is HomeRow.Chat -> if (row.item.question != null) "answer_card" else "chat_card"
+                                        is HomeRow.AgentTerminal -> "agent_terminal_card"
+                                    }
+                                },
+                            ) { idx, row ->
+                                val placeVisibility = RowText.placeVisibility(
+                                    sort = settings.agentSort,
+                                    machineCount = state.machines.size,
+                                    filteredByDevice = selectedDevice != null,
+                                )
+                                val inStarred = section.id == "starred"
+                                val showsWorkspace = inStarred || placeVisibility.showsWorkspace
+                                val showsComputer = if (inStarred) {
+                                    selectedDevice == null && state.machines.size > 1
+                                } else {
+                                    placeVisibility.showsComputer
+                                }
+                                val prevRegular = idx > 0 && !(rows[idx - 1] is HomeRow.Chat && (rows[idx - 1] as HomeRow.Chat).item.question != null)
+                                val nextRegular = idx < rows.lastIndex && !(rows[idx + 1] is HomeRow.Chat && (rows[idx + 1] as HomeRow.Chat).item.question != null)
+                                val position = when {
+                                    !prevRegular && !nextRegular -> GroupRowPosition.SINGLE
+                                    !prevRegular -> GroupRowPosition.FIRST
+                                    !nextRegular -> GroupRowPosition.LAST
+                                    else -> GroupRowPosition.MIDDLE
+                                }
+                                when (row) {
+                                    is HomeRow.Chat -> {
+                                        val question = row.item.question
+                                        if (question != null) {
+                                            Box(modifier = Modifier.padding(vertical = 5.dp)) {
+                                                AnswerCard(
+                                                    item = row.item,
+                                                    question = question,
+                                                    activity = activity,
+                                                    onOpenChat = { onOpenChat(row.item.key, row.item.chat.title) },
+                                                    onAnswer = { opt ->
+                                                        fleet.sendChatCommand(row.item.key, ChatCommand.Answer(question.id, opt.id))
+                                                    },
+                                                    onAnswerQuestion = { answers ->
+                                                        fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
+                                                    },
+                                                    showsComputer = showsComputer,
+                                                )
+                                            }
+                                        } else {
+                                            ChatListCard(
+                                                item = row.item,
+                                                showsComputer = showsComputer,
+                                                showsWorkspace = showsWorkspace,
+                                                position = position,
+                                                titleLines = RowLines.clamp(settings.titleLines),
+                                                detailLines = RowLines.clamp(settings.detailLines),
+                                                onClick = { onOpenChat(row.item.key, row.item.chat.title) },
+                                                onToggleFavorite = { fleet.setFavorite(row.item.key, !row.item.favorite) },
+                                                onToggleRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), row.item.unread) },
+                                                onSummarize = { fleet.summarizeChat(row.item.key) },
+                                                onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
+                                                onRestart = { fleet.restartAgent(row.item.key) },
+                                                onAskClose = { closing = it },
+                                            )
+                                        }
+                                    }
+
+                                    is HomeRow.AgentTerminal -> {
+                                        val favPane = row.item.agent?.pane
+                                        AgentTerminalCard(
+                                            item = row.item,
+                                            showsComputer = showsComputer,
+                                            showsWorkspace = showsWorkspace,
+                                            position = position,
+                                            titleLines = RowLines.clamp(settings.titleLines),
+                                            detailLines = RowLines.clamp(settings.detailLines),
+                                            onClick = {
+                                                val pane = row.item.paneId ?: return@AgentTerminalCard
+                                                val key = PaneKey(row.item.computer.device, pane)
+                                                if (row.item.opensAsChat) onOpenChat(key, row.item.title)
+                                                else onOpenTerm(key, row.item.title)
+                                            },
+                                            onToggleFavorite = favPane?.let { pane ->
+                                                { fleet.setFavorite(PaneKey(row.item.computer.device, pane), !row.item.favorite) }
+                                            },
+                                            onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
+                                            onToggleRead = favPane?.let { pane ->
+                                                { fleet.setRead(row.item.computer.device, listOf(pane), row.item.unread) }
+                                            },
+                                            onAskClose = { closing = it },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+                found?.let { libraryFound(it, onOpenLibrary, onOpen = { entry -> openedItem = entry }) }
+                item(key = "home-spacer", contentType = "spacer") { Spacer(Modifier.height(72.dp)) }
             }
-        }
-    }
-}
-
-@Composable
-private fun AgentTerminalCard(
-    item: TerminalItem,
-    titleLines: Int,
-    detailLines: Int,
-    onClick: () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            AgentBadgeIcon(agent = item.agent?.name, status = item.agent?.status ?: Home.AgentStatus.UNKNOWN)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    item.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (item.unread) FontWeight.Bold else FontWeight.Medium),
-                    maxLines = titleLines,
-                    overflow = TextOverflow.Ellipsis,
+            if (index.isUseful) {
+                EdgeIndexStrip(
+                    parts = index.parts,
+                    label = index::labelOf,
+                    onJump = { target -> index.itemOf(target)?.let { item -> scope.launch { listState.scrollToItem(item) } } },
+                    haptics = settings.haptics,
+                    // Ends above the scroll-to-top button and the floating tab bar, with as much
+                    // room above, so the strip stays centered on the list.
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(vertical = 76.dp + LocalTabChrome.current.bottomInset),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        "${item.computer.name} · ${item.workspace.label}${item.agent?.preview?.let { " · $it" }.orEmpty()}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = detailLines,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-        }
-    }
-}
-
-@Composable
-private fun EmptyOnboardingView(
-    nearbyCount: Int,
-    onPair: () -> Unit,
-    onExploreDemo: () -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = MaterialTheme.shapes.extraLarge,
-            modifier = Modifier.size(72.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Computer, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(36.dp))
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-        Text("Control Sheprd from Android", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Pair with Sheprd on your Mac, Linux, or Windows computer to monitor agents, approve permissions, review diffs, and run terminals over end-to-end encrypted connections.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onPair, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text(if (nearbyCount > 0) "Pair Nearby Computer ($nearbyCount found)" else "Pair a Computer")
-        }
-        Spacer(Modifier.height(10.dp))
-        OutlinedCard(modifier = Modifier.fillMaxWidth().clickable(onClick = onExploreDemo)) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(Modifier.weight(1f)) {
-                    Text("Explore the Demo", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Try chats, live effects, permissions, diffs, PRs, and terminals with sample data.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            ScrollToTopFab(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 16.dp + LocalTabChrome.current.bottomInset),
+            )
         }
     }
 }

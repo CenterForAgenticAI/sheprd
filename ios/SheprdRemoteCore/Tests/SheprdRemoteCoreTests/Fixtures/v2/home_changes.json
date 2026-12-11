@@ -1,0 +1,51 @@
+{
+  "type": "home_changes",
+  "home": {
+    "api": 1,
+    "computer": "MacBook Pro",
+    "fingerprint": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+    "connected": true,
+    "waiting": 2,
+    "load": {
+      "cores": 10,
+      "cpu": 47,
+      "load5_tenths": 42,
+      "memory": 67,
+      "memory_bytes": 34359738368
+    },
+    "working": 2,
+    "version": "20261106.1",
+    "workspaces": [
+      {
+        "id": "w2",
+        "label": "moltis (renamed)",
+        "branch": null,
+        "cwd": "/moltis",
+        "session": "pilots",
+        "chats": [],
+        "terminals": []
+      }
+    ],
+    "tags": {
+      "tags": [
+        "work"
+      ],
+      "updated_ms": 1770000000000
+    },
+    "shortcuts_ms": 1770000000000,
+    "recent_workspace": {
+      "folder": "/work",
+      "project": "herdr",
+      "start": "new_branch",
+      "opens": "chat",
+      "agent": "codex",
+      "least_busy": false,
+      "updated_ms": 1770000000000
+    }
+  },
+  "order": [
+    "w1",
+    "w2",
+    "w3"
+  ]
+}

@@ -1,7 +1,7 @@
 //! Which sections of a chat's rail show. A section nobody clicked follows
-//! the work: what runs beside the conversation opens, and the plan and the
-//! changed files fold to a line while it does, so they keep their room in
-//! every chat with nothing running. A click decides for good.
+//! the work: the plan and what runs beside the conversation stay open, while
+//! changed files and pull requests fold to a line while work runs and open
+//! once it settles. A click decides for good.
 
 use crate::motion::Toggle;
 use std::time::Instant;
@@ -15,6 +15,12 @@ pub(crate) enum RailSection {
     Changed,
     PullRequests,
     Tasks,
+    Automations,
+    #[cfg(feature = "greptile")]
+    Greptile,
+    /// Last, so the other sections keep the indexes their ids are made of.
+    MainCi,
+    Shared,
 }
 
 /// How many sections there are, for the folds kept per section.
@@ -29,6 +35,11 @@ impl RailSection {
         Self::Changed,
         Self::PullRequests,
         Self::Tasks,
+        Self::Automations,
+        #[cfg(feature = "greptile")]
+        Self::Greptile,
+        Self::MainCi,
+        Self::Shared,
     ];
 
     pub(crate) const fn index(self) -> usize {
@@ -38,8 +49,17 @@ impl RailSection {
     /// Whether it shows on its own, with `busy` saying anything still runs.
     fn opens_by_itself(self, busy: bool) -> bool {
         match self {
-            Self::Subagents | Self::Shells | Self::Monitors | Self::Tasks => true,
-            Self::Plan | Self::Changed | Self::PullRequests => !busy,
+            Self::MainCi
+            | Self::Shared
+            | Self::Plan
+            | Self::Subagents
+            | Self::Shells
+            | Self::Monitors
+            | Self::Tasks
+            | Self::Automations => true,
+            #[cfg(feature = "greptile")]
+            Self::Greptile => true,
+            Self::Changed | Self::PullRequests => !busy,
         }
     }
 }

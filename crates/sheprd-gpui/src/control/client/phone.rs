@@ -13,17 +13,12 @@ use crate::{
 };
 use sheprd_remote_control::control::phone::{Command, Outcome, Phone, PhoneState, Refusal, Screen};
 
+mod links;
 mod luau;
 
 pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<Output> {
     let (ask, asked) = match command {
-        PhoneCommand::Share(path) => {
-            let url = sheprd_remote_control::app::shared_files::publish(
-                &crate::remote::state_dir()?,
-                &path,
-            )?;
-            return Output::data(&url, &serde_json::json!({"url": url}));
-        }
+        PhoneCommand::Share(path) => return share(&path),
         PhoneCommand::Luau {
             device,
             dir,
@@ -88,6 +83,50 @@ pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<O
             ),
             Asked::Show,
         ),
+        PhoneCommand::Paste { device, text } => {
+            let text = match text {
+                Some(text) => text,
+                None => piped_paste()?,
+            };
+            (
+                drive(
+                    device,
+                    Command::Paste {
+                        text,
+                        from: from(context),
+                    },
+                ),
+                Asked::Paste,
+            )
+        }
+        PhoneCommand::AddRelay {
+            device,
+            endpoint,
+            token_stdin,
+        } => {
+            let token = if token_stdin {
+                Some(super::remote::piped_token()?)
+            } else {
+                None
+            };
+            (
+                drive(
+                    device,
+                    Command::AddRelay {
+                        endpoint,
+                        token,
+                        from: from(context),
+                    },
+                ),
+                Asked::Relay,
+            )
+        }
+        PhoneCommand::Links { device, computer } => {
+            (drive(device, Command::Links { computer }), Asked::Links)
+        }
+        PhoneCommand::Retry { device, computer } => {
+            (drive(device, Command::Retry { computer }), Asked::Retry)
+        }
         PhoneCommand::Open { device, target } => {
             let command = open(target, context)?;
             (drive(device, command), Asked::Open)
@@ -97,6 +136,36 @@ pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<O
         Response::Phone { answer } => output(&answer, asked),
         response => Err(unexpected(response)),
     }
+}
+
+/// The text piped on standard input for `paste`, as it is. A terminal is
+/// refused: what is typed there would be shown on screen, and a command
+/// waiting on it would look stuck.
+fn piped_paste() -> crate::Result<String> {
+    use std::io::{IsTerminal as _, Read as _};
+    let invalid = |message: &str| crate::control::Error::Rejected {
+        code: ErrorCode::InvalidRequest,
+        message: message.into(),
+    };
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Err(invalid(
+            "Give the text, or pipe it in: phone paste reads standard input only from a pipe",
+        )
+        .into());
+    }
+    let limit = sheprd_remote_control::control::phone::MAX_PASTE_BYTES;
+    let mut bytes = Vec::new();
+    stdin
+        .lock()
+        .take(u64::try_from(limit).unwrap_or(u64::MAX) + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| invalid(&format!("Could not read standard input: {error}")))?;
+    let text = String::from_utf8(bytes).map_err(|_| invalid("The piped text is not UTF-8"))?;
+    if !sheprd_remote_control::control::phone::valid_paste(&text) {
+        return Err(invalid("The piped text must be 1 byte to 16 KiB, with no NUL").into());
+    }
+    Ok(text)
 }
 
 fn drive(device: Option<String>, command: Command) -> Ask {
@@ -152,6 +221,10 @@ pub(super) enum Asked {
     State,
     Open,
     Show,
+    Paste,
+    Relay,
+    Links,
+    Retry,
 }
 
 const NO_PHONE: &str = "No phone that lets agents open screens is connected: the Sheprd app must be open on it, with Let agents open screens on for this computer";
@@ -185,6 +258,7 @@ pub(super) fn output(answer: &Answer, asked: Asked) -> crate::Result<Output> {
         Outcome::Luau { .. } | Outcome::Snapshot { .. } => {
             Output::data(format!("Done on {}", phone.name), answer)
         }
+        Outcome::Links { links } => Output::data(links::text(phone, links), answer),
     }
 }
 
@@ -192,12 +266,15 @@ fn done(phone: &Phone, state: &PhoneState, asked: Asked) -> String {
     let name = &phone.name;
     match asked {
         Asked::Show => format!("Shown on {name}"),
+        Asked::Paste => format!("Copied to {name}'s clipboard"),
+        Asked::Relay => format!("Requested relay approval in Settings > Relays on {name}"),
+        Asked::Retry => format!("{name} is reconnecting; see phone links in a few seconds"),
         _ if state.locked => format!("{name} is locked"),
         Asked::Open => match &state.screen {
             Some(screen) => format!("{name} shows {}", label(screen)),
             None => format!("Opened on {name}"),
         },
-        Asked::State | Asked::Phones => match &state.screen {
+        Asked::State | Asked::Phones | Asked::Links => match &state.screen {
             Some(screen) => format!("{name} shows {}", label(screen)),
             None => format!("{name} shows another computer's screen, or a form"),
         },
@@ -208,9 +285,11 @@ fn refused(phone: &Phone, reason: Refusal) -> String {
     let name = &phone.name;
     match reason {
         Refusal::Locked => format!("{name} is locked; its person unlocks the app first"),
-        Refusal::NotFound => format!("{name} does not list that yet; try again in a moment"),
+        Refusal::NotFound => format!(
+            "{name} does not list that yet (a pane, workspace, or paired computer); try again in a moment"
+        ),
         Refusal::Off => format!("{name} no longer lets agents on this computer open screens"),
-        Refusal::Other => format!("{name} refused"),
+        Refusal::Other => format!("{name} refused; its app may be too old for this command"),
     }
 }
 
@@ -227,9 +306,53 @@ pub(super) fn label(screen: &Screen) -> String {
         Screen::Term { pane } => format!("terminal {pane}"),
         Screen::Workspace { workspace } => format!("workspace {workspace}"),
         Screen::Changes { workspace } => format!("the changes of workspace {workspace}"),
+        Screen::Computer { computer } => format!("the page of computer {computer}"),
     }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;
+
+/// `phone share`: the file's chat link; for an iOS (`.ipa`) or Android
+/// (`.apk`) app, also its install link, which the daemon opens on a relay
+/// that serves them. An app whose install link cannot open is still
+/// shared, with the reason.
+fn share(path: &std::path::Path) -> crate::Result<Output> {
+    use sheprd_remote_control::{app::shared_files, control};
+    let state = crate::remote::state_dir()?;
+    let url = shared_files::publish(&state, path)?;
+    let file = shared_files::link_key(&url)
+        .filter(|key| {
+            let lower = key.to_ascii_lowercase();
+            lower.ends_with(".ipa") || lower.ends_with(".apk")
+        })
+        .map(str::to_owned);
+    let Some(file) = file else {
+        return Output::data(&url, &serde_json::json!({"url": url}));
+    };
+    let request = control::Request::InstallLink { file };
+    match control::request(&control::address(&state), &request) {
+        Ok(control::Response::InstallLink(link)) => Output::data(
+            format!(
+                "{url}\nInstall {} {} over the air for an hour: {}",
+                link.title, link.version, link.page
+            ),
+            &serde_json::json!({"url": url, "install": link}),
+        ),
+        Ok(_) => Output::data(
+            format!("{url}\nNo install link: the remote control daemon is older than this command"),
+            &serde_json::json!({"url": url, "install_error": "the daemon is too old"}),
+        ),
+        Err(error) => {
+            let why = match error {
+                control::Error::Daemon { message, .. } => message,
+                other => other.to_string(),
+            };
+            Output::data(
+                format!("{url}\nNo install link: {why}"),
+                &serde_json::json!({"url": url, "install_error": why}),
+            )
+        }
+    }
+}

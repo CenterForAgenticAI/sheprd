@@ -15,6 +15,8 @@ use crate::{
 use sheprd_chat_protocol::{
     Author, EDIT_OMITTED, EntryId, EntryKind, MAX_QUESTION_ANSWERS, MAX_QUESTION_TEXT,
     QuestionAnswer, Tool, ToolContent, ToolKind, ToolStatus, Transcript,
+    directive::{self, Directive},
+    next_step::next_line,
 };
 use std::{
     borrow::Cow,
@@ -23,7 +25,9 @@ use std::{
     rc::Rc,
 };
 
+pub(crate) mod buttons;
 mod files;
+mod picture;
 pub(crate) mod tool;
 
 /// Lines of a tool call's text output shown under it.
@@ -201,6 +205,9 @@ pub(crate) enum Part {
     /// The pane effect an agent's message asks for, as a `::confetti` line
     /// does; it draws as the link that plays it again.
     Screen(super::effects::Screen),
+    /// A row of action buttons, from consecutive `::button[label](url)`
+    /// lines; the first is the primary one.
+    Buttons(Rc<[buttons::Button]>),
     /// A persistent interaction block (`:::modal`, `:::urgent`, `:::secret`,
     /// `:::progress`, `:::runbook`, `:::diff`, `:::spotlight`, `:::drop`, etc.).
     Interaction(Rc<crate::agent_interactions::ParsedInteraction>),
@@ -217,6 +224,11 @@ pub(crate) enum Part {
     Html {
         code: tool::Code,
     },
+    /// A `sheprd-luau` fence: a component running in the message, or its
+    /// source as code (`super::widgets::luau`).
+    Luau {
+        code: tool::Code,
+    },
     /// A picture on the agent's machine; herdr-acp adds it after the
     /// message, so the message only names it.
     Picture {
@@ -227,6 +239,7 @@ pub(crate) enum Part {
         id: VisualId,
         url: crate::browser::WebUrl,
         alt: String,
+        caption: Option<String>,
     },
 }
 
@@ -260,13 +273,16 @@ impl Body {
             .flat_map(|part| {
                 let (own, blocks): (_, &[super::rich::Block]) = match part {
                     Part::Remote { id, .. } => (Some(*id), &[]),
-                    Part::Html { code } | Part::Diagram { code, .. } => (Some(code.id), &[]),
+                    Part::Html { code } | Part::Luau { code } | Part::Diagram { code, .. } => {
+                        (Some(code.id), &[])
+                    }
                     Part::File { id, blocks, .. } => (Some(*id), &blocks[..]),
                     Part::Rich(blocks) | Part::Bubble(_, blocks) => (None, blocks),
                     Part::Text(_)
                     | Part::Widget(_)
                     | Part::Picture { .. }
                     | Part::Screen(_)
+                    | Part::Buttons(_)
                     | Part::Interaction(_)
                     | Part::Cue(_) => (None, &[]),
                 };
@@ -353,6 +369,15 @@ impl Prepared {
         })
     }
 
+    /// Whether the message part at `key` is a Luau component of `source`.
+    pub(crate) fn shows_luau(&self, (entry, part): super::widgets::Key, source: &str) -> bool {
+        self.bodies.get(&entry).is_some_and(|(_, body)| {
+            matches!(&**body, Body::Message(parts)
+                if matches!(parts.get(part), Some(Part::Luau { code })
+                    if &*code.source == source))
+        })
+    }
+
     pub(crate) fn changed(&self) -> &[DiffSummary] {
         &self.changed
     }
@@ -434,7 +459,7 @@ impl Prepared {
                                 block.request_visible(&self.visuals);
                             }
                         }
-                        Part::Html { code } | Part::Diagram { code, .. } => {
+                        Part::Html { code } | Part::Luau { code } | Part::Diagram { code, .. } => {
                             code.request_visible(&self.visuals)
                         }
                         _ => {}
@@ -531,6 +556,7 @@ impl Prepared {
         }
         self.pictures.clear();
         self.changed.clear();
+        let mut changed_index: HashMap<String, usize> = HashMap::new();
         for entry in &transcript.entries {
             let Some((_, body)) = self.bodies.get(&entry.id) else {
                 continue;
@@ -572,13 +598,13 @@ impl Prepared {
                 lines: None,
             });
             for diff in summary.diffs.iter().cloned().chain(unshown) {
-                match self
-                    .changed
-                    .iter_mut()
-                    .find(|known| known.path == diff.path)
-                {
-                    Some(known) => known.merge(diff.lines),
-                    None => self.changed.push(diff),
+                match changed_index.get(&diff.path).copied() {
+                    Some(index) => self.changed[index].merge(diff.lines),
+                    None => {
+                        let index = self.changed.len();
+                        changed_index.insert(diff.path.clone(), index);
+                        self.changed.push(diff);
+                    }
                 }
             }
         }
@@ -684,6 +710,7 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
     let mut lines = text.split_inclusive('\n');
     let (mut diagrams, mut pages, mut widgets, mut bubbles) = (0, 0, 0, 0);
     let mut screen = None;
+    let mut drawn = buttons::Drawn::default();
     while let Some(line) = lines.next() {
         let trimmed = line.trim_start();
         let indentation = &line[..line.len() - trimmed.len()];
@@ -692,63 +719,74 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
             continue;
         }
         if author == Author::Agent {
-            // Only the first pane effect plays; later ones are dropped too.
-            if let Some(effect) = super::effects::screen_line(line) {
-                screen = screen.or(Some(effect));
+            // A suggested next message is for a phone's button, never shown.
+            if next_line(line).is_some() {
                 continue;
             }
-            if let Some(cue) = crate::agent_interactions::parse::cue_line(line) {
-                flush(&mut markdown, &mut parts, visuals);
-                parts.push(Part::Cue(cue));
-                continue;
-            }
-            if let Some((directive, title)) = crate::agent_interactions::parse::opening(line) {
-                flush(&mut markdown, &mut parts, visuals);
-                let mut inner = String::new();
-                let mut code: Option<Fence<'_>> = None;
-                for line in lines.by_ref() {
-                    match &code {
-                        Some(fence) if fence.closes(line) => code = None,
-                        Some(_) => {}
-                        None if super::effects::bubble_closing(line) => break,
-                        None => code = Fence::open(line),
+            match drawn.line(line) {
+                Some(buttons::Line::Button(button)) => {
+                    if let Some(button) = buttons::join(&mut parts, &mut markdown, button) {
+                        flush(&mut markdown, &mut parts, visuals);
+                        parts.push(Part::Buttons(Rc::new([button])));
                     }
-                    inner.push_str(line);
+                    continue;
                 }
-                let parsed =
-                    crate::agent_interactions::parse::parse_block(directive, &title, &inner);
-                parts.push(Part::Interaction(Rc::new(parsed)));
-                continue;
+                Some(buttons::Line::Link(link)) => {
+                    markdown.push_str(&link);
+                    continue;
+                }
+                None => {}
             }
-            if let Some(effect) = super::effects::bubble_opening(line)
-                && bubbles < BUBBLES
-            {
-                flush(&mut markdown, &mut parts, visuals);
-                bubbles += 1;
-                // A bubble still streaming reaches the end of the message;
-                // a `:::` inside a code fence is the code's, not its end.
-                let mut inner = String::new();
-                let mut code: Option<Fence<'_>> = None;
-                for line in lines.by_ref() {
-                    match &code {
-                        Some(fence) if fence.closes(line) => code = None,
-                        Some(_) => {}
-                        None if super::effects::bubble_closing(line) => break,
-                        None => code = Fence::open(line),
+            match directive::line(line) {
+                // Only the first pane effect plays; later ones are dropped too.
+                Some(Directive::Screen(effect)) => {
+                    screen = screen.or(Some(effect));
+                    continue;
+                }
+                Some(Directive::Cue(name)) => {
+                    if let Some(cue) =
+                        sheprd_control_protocol::protocol::modal::CueKind::parse(name)
+                    {
+                        flush(&mut markdown, &mut parts, visuals);
+                        parts.push(Part::Cue(cue));
+                        continue;
                     }
-                    inner.push_str(line);
                 }
-                if !inner.trim().is_empty() {
-                    parts.push(match prose(&inner, visuals) {
-                        Part::Rich(blocks) => Part::Bubble(effect, blocks),
-                        // Too large to be rich: shown, but without its effect.
-                        text => text,
-                    });
+                Some(Directive::Interaction { kind, title }) => {
+                    flush(&mut markdown, &mut parts, visuals);
+                    let mut inner = String::new();
+                    let mut code: Option<Fence<'_>> = None;
+                    for line in lines.by_ref() {
+                        match &code {
+                            Some(fence) if fence.closes(line) => code = None,
+                            Some(_) => {}
+                            None if directive::closes(line) => break,
+                            None if next_line(line).is_some() => continue,
+                            None => code = Fence::open(line),
+                        }
+                        inner.push_str(line);
+                    }
+                    let parsed = crate::agent_interactions::parse::parse_block(kind, title, &inner);
+                    parts.push(Part::Interaction(Rc::new(parsed)));
+                    continue;
                 }
-                continue;
+                Some(Directive::Bubble(opening)) if bubbles < directive::MAX_BUBBLES => {
+                    flush(&mut markdown, &mut parts, visuals);
+                    bubbles += 1;
+                    let inner = super::effects::bubble_text(opening, &mut lines);
+                    if !inner.trim().is_empty() {
+                        parts.push(match prose(&inner, visuals) {
+                            Part::Rich(blocks) => Part::Bubble(opening.effect, blocks),
+                            // Too large to be rich: shown, but without its effect.
+                            text => text,
+                        });
+                    }
+                    continue;
+                }
+                _ => {}
             }
         }
-        if let Some(part) = picture(line) {
+        if let Some(part) = picture::parse(line) {
             flush(&mut markdown, &mut parts, visuals);
             parts.push(part);
             continue;
@@ -767,6 +805,11 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
             && widgets < WIDGETS
         {
             Embed::Widget
+        } else if author == Author::Agent
+            && info.eq_ignore_ascii_case(super::widgets::luau::FENCE)
+            && widgets < WIDGETS
+        {
+            Embed::Luau
         } else {
             Embed::Code
         };
@@ -785,6 +828,7 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
             Embed::Diagram => super::diagram::MAX_SOURCE,
             Embed::Page => MAX_PAGE,
             Embed::Widget => super::widgets::MAX_SOURCE,
+            Embed::Luau => super::widgets::luau::MAX_SOURCE,
             Embed::Code => MESSAGE.body,
         };
         if !closed || source.trim().is_empty() || source.len() > limit {
@@ -813,6 +857,13 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
                     }
                     None => markdown.push_str(&block),
                 }
+            }
+            Embed::Luau => {
+                flush(&mut markdown, &mut parts, visuals);
+                widgets += 1;
+                parts.push(Part::Luau {
+                    code: tool::Code::new("luau", source.into()),
+                });
             }
             Embed::Page => {
                 flush(&mut markdown, &mut parts, visuals);
@@ -846,58 +897,17 @@ enum Embed {
     Diagram,
     Page,
     Widget,
+    Luau,
 }
 
-/// Bubble effects per message; later openings stay text.
-const BUBBLES: usize = 8;
-
-/// Cards per message; excess cards remain readable source.
+/// Cards and Luau components per message; excess ones remain readable
+/// source.
 const WIDGETS: usize = 4;
 
 /// Pages per message; later HTML fences stay code.
 const PAGES: usize = 4;
 /// Bytes of an HTML fence shown as a page; a longer one stays code.
 pub(crate) const MAX_PAGE: usize = 256 * 1024;
-
-/// A line that is only a Markdown picture, `![alt](target)`: a web address
-/// to fetch on request, or a file herdr-acp shows after the message.
-fn picture(line: &str) -> Option<Part> {
-    let inner = line.trim().strip_prefix("![")?.strip_suffix(')')?;
-    let (alt, target) = inner.split_once("](")?;
-    if alt.contains(['[', ']']) || target.contains(['(', ')']) {
-        return None;
-    }
-    let target = target.trim();
-    let target = target
-        .strip_prefix('<')
-        .and_then(|inner| inner.strip_suffix('>'))
-        .unwrap_or_else(|| target.split_whitespace().next().unwrap_or(""));
-    let alt = crate::notifications::safe_text(alt.trim(), 200);
-    if target.is_empty() || target.starts_with("data:") {
-        return None;
-    }
-    if target.starts_with("http://") || target.starts_with("https://") {
-        let url = crate::browser::WebUrl::try_from(target).ok()?;
-        return Some(Part::Remote {
-            id: VisualId::of(url.as_str()),
-            url,
-            alt,
-        });
-    }
-    // herdr-acp reads a path or a file URL; any other scheme stays text. A
-    // Windows drive letter looks like a one-letter scheme.
-    let scheme = target.split_once(':').map(|(scheme, _)| scheme);
-    if scheme.is_some_and(|scheme| {
-        scheme.len() > 1
-            && scheme != "file"
-            && scheme
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || "+-.".contains(ch))
-    }) {
-        return None;
-    }
-    Some(Part::Picture { alt })
-}
 
 pub(crate) fn summarize(
     content: &[ToolContent],

@@ -2,14 +2,14 @@ use super::*;
 use crate::config::Layout;
 
 #[test]
-fn badge_preview_is_available_only_in_the_macos_qa_menu() {
+fn badge_preview_is_available_in_desktop_qa_menus() {
     let qa = qa_menu();
     for (label, enabled) in [("Enable badge", true), ("Disable badge preview", false)] {
         let action = qa.items.iter().find_map(|item| match item {
             MenuItem::Action { name, action, .. } if name.as_ref() == label => Some(action),
             _ => None,
         });
-        if cfg!(any(target_os = "macos", windows)) {
+        if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
             assert!(
                 action
                     .unwrap()
@@ -122,11 +122,43 @@ fn qa_menu_shows_only_with_its_feature_flag() {
             .map(|menu| menu.name.to_string())
             .collect()
     };
-    let mut expected = vec!["Sheprd", "File", "Edit", "View", "Terminal", "Window"];
+    let mut expected = vec![
+        "Sheprd", "File", "Edit", "View", "Terminal", "Window", "Help",
+    ];
     assert_eq!(names(&config), expected);
     config.features.qa_menu = true;
     expected.push("QA");
     assert_eq!(names(&config), expected);
+}
+
+#[test]
+fn help_and_dock_menus_offer_demo_presets() {
+    let menus = menus(&Config::default());
+    let help = menus
+        .iter()
+        .find(|menu| menu.name.as_ref() == "Help")
+        .unwrap();
+    for items in [&help.items, &dock_menu()] {
+        let submenu = items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Submenu(menu) if menu.name.as_ref() == "Try the Demo" => Some(menu),
+                _ => None,
+            })
+            .unwrap();
+        let presets: Vec<_> = submenu
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { action, .. } => Some(action),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(presets.len(), sheprd_demo::Preset::ALL.len());
+        for (action, preset) in presets.into_iter().zip(sheprd_demo::Preset::ALL) {
+            assert!(action.partial_eq(&crate::actions::TryDemo { preset }));
+        }
+    }
 }
 
 #[test]
@@ -352,6 +384,7 @@ fn macos_menus_carry_hide_and_minimize(cx: &mut gpui::TestAppContext) {
             "Keyboard Shortcuts",
             "Check for Updates...",
             "Update All Sheprd...",
+            "Set Up All Hosts...",
             "Hide Sheprd",
             "Hide Others",
             "Show All",
@@ -409,6 +442,7 @@ fn hide_and_minimize_are_macos_only() {
             "Keyboard Shortcuts",
             "Check for Updates...",
             "Update All Sheprd...",
+            "Set Up All Hosts...",
             "Quit Sheprd",
         ]
     );

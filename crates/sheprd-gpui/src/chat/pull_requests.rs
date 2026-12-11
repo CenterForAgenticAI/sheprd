@@ -2,7 +2,8 @@
 //! requests that chat's rail shows. The chat program gives its agent its
 //! own endpoint in [`sheprd_chat_protocol::AGENT_CHAT_ENV`], so the command reaches that chat
 //! directly over its attach socket, as a command-line client, with or
-//! without the app running. Nothing else is read or sent.
+//! without the app running. Nothing else is read or sent. The connection and
+//! acknowledgement are shared with [`super::notes`].
 
 mod error;
 
@@ -37,18 +38,30 @@ pub(crate) fn address(value: Option<&OsStr>) -> Result<PathBuf> {
     sheprd_chat_protocol::endpoint_address(&chat).ok_or(Error::NoEndpointDir)
 }
 
-/// The pull requests the chat lists, oldest first.
-pub(crate) fn list(chat: &Path) -> Result<Vec<PullRequest>> {
-    let (mut reader, _writer) = connect(chat)?;
+/// Reads the greeting's pane id (if any) and initial transcript snapshot.
+pub(super) fn read_snapshot(
+    reader: &mut impl Read,
+) -> Result<(Option<String>, sheprd_chat_protocol::Transcript)> {
     let deadline = Instant::now() + WAIT;
+    let mut pane = None;
     for _ in 0..MAX_MESSAGES {
-        match next(&mut reader, deadline)? {
-            ServerMessage::Snapshot { transcript, .. } => return Ok(transcript.pull_requests),
+        match next(reader, deadline)? {
+            ServerMessage::Welcome {
+                pane: welcome_pane, ..
+            } => pane = welcome_pane,
+            ServerMessage::Snapshot { transcript, .. } => return Ok((pane, *transcript)),
             ServerMessage::Bye { .. } => return Err(Error::Refused),
             _ => {}
         }
     }
     Err(Error::Timeout)
+}
+
+/// The pull requests the chat lists, oldest first.
+pub(crate) fn list(chat: &Path) -> Result<Vec<PullRequest>> {
+    let (mut reader, _writer) = connect(chat)?;
+    let (_, transcript) = read_snapshot(&mut reader)?;
+    Ok(transcript.pull_requests)
 }
 
 /// Adds the pull request at `url` to the chat's list; what it lists after.
@@ -64,16 +77,23 @@ pub(crate) fn add(chat: &Path, url: &str) -> Result<PullRequest> {
     };
     write_frame(&mut writer, &command)?;
     writer.flush()?;
+    acked(&mut reader, id)?;
+    Ok(pull)
+}
+
+/// Waits for the chat to acknowledge the command `id`: `Ok` once it took
+/// it, or the rejection it gave.
+pub(super) fn acked(reader: &mut impl Read, id: CommandId) -> Result<()> {
     let deadline = Instant::now() + WAIT;
     for _ in 0..MAX_MESSAGES {
-        match next(&mut reader, deadline)? {
+        match next(reader, deadline)? {
             ServerMessage::Ack {
                 id: acked,
                 rejected,
             } if acked == id => {
                 return match rejected {
                     Some(rejection) => Err(Error::Rejected(rejection)),
-                    None => Ok(pull),
+                    None => Ok(()),
                 };
             }
             ServerMessage::Bye { .. } => return Err(Error::Refused),
@@ -84,7 +104,7 @@ pub(crate) fn add(chat: &Path, url: &str) -> Result<PullRequest> {
 }
 
 /// Connects and greets the chat as a command-line client.
-fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
+pub(super) fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
     let connection = Connection::connect(chat, WAIT).map_err(Error::Connect)?;
     let (mut reader, writer, _closer) = connection.split()?;
     reader.set_timeout(Some(WAIT))?;
@@ -95,6 +115,8 @@ fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
         since: None,
         version: VERSION,
         drafts: false,
+        auth: false,
+        viewed: false,
     };
     write_frame(&mut writer, &hello)?;
     writer.flush()?;
@@ -102,7 +124,7 @@ fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
 }
 
 /// The chat's next message, before `deadline`.
-fn next(reader: &mut impl Read, deadline: Instant) -> Result<ServerMessage> {
+pub(super) fn next(reader: &mut impl Read, deadline: Instant) -> Result<ServerMessage> {
     if Instant::now() >= deadline {
         return Err(Error::Timeout);
     }
@@ -119,4 +141,4 @@ fn next(reader: &mut impl Read, deadline: Instant) -> Result<ServerMessage> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

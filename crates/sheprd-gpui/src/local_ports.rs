@@ -6,9 +6,11 @@
 //! shown (or a `sheprd ports all` asked recently), and signals processes
 //! when the user confirms. The UI thread only starts and drops the worker
 //! and takes its answers on later ticks. Only macOS and Linux are listed:
-//! Windows has neither `lsof` nor `ss`, nor SIGSTOP, and says so.
+//! Windows has no SIGSTOP, and says so.
 // i18n: migrated
 
+#[cfg(unix)]
+mod demo;
 mod error;
 mod filter;
 mod inspector;
@@ -276,16 +278,8 @@ pub(crate) enum Update {
 pub(crate) struct Worker {
     commands: mpsc::SyncSender<Command>,
     updates: mpsc::Receiver<Update>,
-    cancelled: Arc<AtomicBool>,
     /// Scan at the slower background pace: only the bar's count wants it.
     background: Arc<AtomicBool>,
-}
-
-impl Drop for Worker {
-    /// Abandons a scan in flight; the closed channel ends the loop.
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
-    }
 }
 
 #[cfg(unix)]
@@ -623,7 +617,6 @@ impl LocalPorts {
         let worker = Worker {
             commands,
             updates,
-            cancelled: Arc::new(AtomicBool::new(false)),
             background: Arc::new(AtomicBool::new(false)),
         };
         (

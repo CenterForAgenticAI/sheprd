@@ -28,7 +28,10 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
     /// lets it keep a view on screen from starting. A chat is always
     /// followed with its shared draft (`"drafts": true`): without it the
     /// computer turns each draft change into a `clients` one, which older
-    /// builds of this app, unable to read a draft, decode.
+    /// builds of this app, unable to read a draft, decode. Home is always
+    /// followed with `"changes": true`, so after the first `home` the
+    /// computer sends only what changed, which `LiveHome` reads back as
+    /// whole homes.
     case subscribe(LiveView, since: Cursor? = nil, size: TermSize? = nil, background: Bool = false)
     case unsubscribe(LiveView)
     /// Scrolls a terminal held at the phone's size, as a mouse wheel
@@ -40,7 +43,7 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
     /// What the app did with the `drive` numbered `id`.
     case driven(id: UInt64, outcome: AgentOutcome)
 
-    enum CodingKeys: String, CodingKey { case type, view, pane, since, size, lines, background, drafts, allowed, id, outcome, state, reason, report, upload }
+    enum CodingKeys: String, CodingKey { case type, view, pane, since, size, lines, background, drafts, auth, changes, allowed, id, outcome, state, reason, report, upload, links }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -52,7 +55,11 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
             try c.encodeIfPresent(since, forKey: .since)
             try c.encodeIfPresent(size, forKey: .size)
             if background { try c.encode(true, forKey: .background) }
-            if case .chat = subscribed { try c.encode(true, forKey: .drafts) }
+            if case .chat = subscribed {
+                try c.encode(true, forKey: .drafts)
+                try c.encode(true, forKey: .auth)
+            }
+            if case .home = subscribed { try c.encode(true, forKey: .changes) }
         case let .unsubscribe(unsubscribed):
             try c.encode("unsubscribe", forKey: .type)
             view = unsubscribed
@@ -81,6 +88,9 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
             case let .snapshot(upload):
                 try c.encode("snapshot", forKey: .outcome)
                 try c.encode(upload, forKey: .upload)
+            case let .links(links):
+                try c.encode("links", forKey: .outcome)
+                try c.encode(links, forKey: .links)
             }
             return
         }

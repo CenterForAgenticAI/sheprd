@@ -74,6 +74,8 @@ devices-overview-this-machine = this machine
 devices-overview-session = session { $name }
 devices-overview-ssh = ssh { $target }
 devices-overview-wsl = WSL · { $distro }
+# A made-up host of Sheprd's demo: $host is its name.
+devices-overview-demo = demo · { $host }
 
 # Choosing how the devices show, and the host map: this computer, each way
 # it reaches other devices, and those devices.

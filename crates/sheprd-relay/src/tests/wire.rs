@@ -5,8 +5,8 @@ use super::{public, signing_key};
 use crate::{
     RouteId,
     wire::{
-        MAX_DIAL_KEYS, MAX_MESSAGE, MAX_PAIRING_SECS, MAX_REQUEST, Malformed, Message, Parse,
-        Request, Status,
+        MAX_DIAL_KEYS, MAX_INVITATION, MAX_INVITATION_SECS, MAX_MESSAGE, MAX_PAIRING_SECS,
+        MAX_REQUEST, MAX_SMALL_MESSAGE, Malformed, Message, Parse, Request, Status,
     },
 };
 
@@ -86,7 +86,7 @@ fn dial_keys_round_trip_up_to_their_limit() {
             .encode()
             .unwrap()
             .len(),
-        MAX_MESSAGE
+        2 + 33 * MAX_DIAL_KEYS
     );
 }
 
@@ -114,11 +114,50 @@ fn a_pairing_key_carries_its_lifetime() {
 }
 
 #[test]
+fn an_invitation_carries_its_id_lifetime_and_sealed_bytes() {
+    let message = Message::Invitation {
+        id: [9; 16],
+        seconds: 600,
+        sealed: vec![7; 300],
+    };
+    let bytes = message.encode().unwrap();
+    assert_eq!(bytes.len(), 21 + 300);
+    assert_eq!(&bytes[..17], &[[0x22].as_slice(), &[9; 16]].concat());
+    assert_eq!(Message::parse(&bytes[..10]), Ok(Parse::Need(21)));
+    assert_eq!(Message::parse(&bytes[..21]), Ok(Parse::Need(321)));
+    assert_eq!(Message::parse(&bytes), Ok(Parse::Done(message, 321)));
+    let longest = Message::Invitation {
+        id: [9; 16],
+        seconds: MAX_INVITATION_SECS,
+        sealed: vec![7; MAX_INVITATION],
+    };
+    assert_eq!(longest.encode().unwrap().len(), MAX_SMALL_MESSAGE);
+    for (seconds, sealed, error) in [
+        (0, 1, Malformed::Lifetime),
+        (MAX_INVITATION_SECS + 1, 1, Malformed::Lifetime),
+        (60, 0, Malformed::Invitation),
+        (60, MAX_INVITATION + 1, Malformed::Invitation),
+    ] {
+        let message = Message::Invitation {
+            id: [9; 16],
+            seconds,
+            sealed: vec![7; sealed],
+        };
+        assert_eq!(message.encode(), Err(error));
+        let mut bytes = vec![0x22];
+        bytes.extend_from_slice(&[9; 16]);
+        bytes.extend_from_slice(&seconds.to_be_bytes());
+        bytes.extend_from_slice(&u16::try_from(sealed).unwrap().to_be_bytes());
+        assert_eq!(Message::parse(&bytes), Err(error));
+    }
+}
+
+#[test]
 fn unknown_kinds_are_refused() {
-    for kind in [0x00, 0x03, 0x10, 0xff] {
+    for kind in [0x00, 0x05, 0x10, 0xff] {
         assert_eq!(Request::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
-    for kind in [0x01, 0x02, 0x22] {
+    for kind in [0x01, 0x02, 0x24] {
         assert_eq!(Message::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
 }
@@ -132,4 +171,116 @@ fn statuses_round_trip_and_unknown_bytes_are_none() {
         );
     }
     assert_eq!(Status::from_byte(10), None);
+}
+
+#[test]
+fn a_card_carries_its_png_with_a_four_byte_length() {
+    use crate::wire::MAX_CARD;
+    let message = Message::Card {
+        id: [3; 16],
+        seconds: 60,
+        png: vec![8; 70_000],
+    };
+    let bytes = message.encode().unwrap();
+    assert_eq!(bytes.len(), 23 + 70_000);
+    assert_eq!(bytes[0], 0x23);
+    assert_eq!(&bytes[19..23], &70_000u32.to_be_bytes());
+    assert_eq!(Message::parse(&bytes[..23]), Ok(Parse::Need(70_023)));
+    assert_eq!(Message::parse(&bytes), Ok(Parse::Done(message, 70_023)));
+    let longest = Message::Card {
+        id: [3; 16],
+        seconds: 60,
+        png: vec![8; MAX_CARD],
+    };
+    assert_eq!(longest.encode().unwrap().len(), MAX_MESSAGE);
+    for (seconds, length, error) in [
+        (0, 1, Malformed::Lifetime),
+        (60, 0, Malformed::Card),
+        (60, MAX_CARD + 1, Malformed::Card),
+    ] {
+        let mut bytes = vec![0x23];
+        bytes.extend_from_slice(&[3; 16]);
+        bytes.extend_from_slice(&u16::try_from(seconds).unwrap().to_be_bytes());
+        bytes.extend_from_slice(&u32::try_from(length).unwrap().to_be_bytes());
+        assert_eq!(Message::parse(&bytes), Err(error));
+    }
+}
+
+#[test]
+fn static_publish_and_delete_requests_round_trip_and_enforce_bounds() {
+    use crate::wire::{MAX_CARD, MAX_STATIC_SHARE, MAX_STATIC_SHARE_SECS};
+
+    let publish = Request::PublishStatic {
+        id: [1; 16],
+        seconds: 86_400,
+        delete_hash: [2; 32],
+        payload_len: 12_345,
+        card_id: [3; 16],
+        card_len: 4_096,
+        token: b"secret-token".to_vec(),
+    };
+    let bytes = publish.encode().unwrap();
+    assert_eq!(bytes[0], 0x03);
+    assert!(bytes.len() <= MAX_REQUEST);
+    assert_eq!(Request::parse(&bytes[..10]), Ok(Parse::Need(78)));
+    assert_eq!(Request::parse(&bytes[..78]), Ok(Parse::Need(bytes.len())));
+    assert_eq!(
+        Request::parse(&bytes),
+        Ok(Parse::Done(publish, bytes.len()))
+    );
+
+    let bad_lifetime = Request::PublishStatic {
+        id: [1; 16],
+        seconds: MAX_STATIC_SHARE_SECS + 1,
+        delete_hash: [2; 32],
+        payload_len: 10,
+        card_id: [0; 16],
+        card_len: 0,
+        token: Vec::new(),
+    };
+    assert_eq!(bad_lifetime.encode(), Err(Malformed::Lifetime));
+
+    let bad_payload = Request::PublishStatic {
+        id: [1; 16],
+        seconds: 60,
+        delete_hash: [2; 32],
+        payload_len: (MAX_STATIC_SHARE as u32) + 1,
+        card_id: [0; 16],
+        card_len: 0,
+        token: Vec::new(),
+    };
+    assert_eq!(bad_payload.encode(), Err(Malformed::StaticShare));
+
+    let bad_card = Request::PublishStatic {
+        id: [1; 16],
+        seconds: 60,
+        delete_hash: [2; 32],
+        payload_len: 10,
+        card_id: [1; 16],
+        card_len: 0,
+        token: Vec::new(),
+    };
+    assert_eq!(bad_card.encode(), Err(Malformed::Card));
+
+    let oversized_card = Request::PublishStatic {
+        id: [1; 16],
+        seconds: 60,
+        delete_hash: [2; 32],
+        payload_len: 10,
+        card_id: [1; 16],
+        card_len: (MAX_CARD as u32) + 1,
+        token: Vec::new(),
+    };
+    assert_eq!(oversized_card.encode(), Err(Malformed::Card));
+
+    let delete = Request::DeleteStatic {
+        id: [4; 16],
+        delete_token: [5; 32],
+        token: b"secret-token".to_vec(),
+    };
+    let bytes = delete.encode().unwrap();
+    assert_eq!(bytes[0], 0x04);
+    assert!(bytes.len() <= MAX_REQUEST);
+    assert_eq!(Request::parse(&bytes[..10]), Ok(Parse::Need(50)));
+    assert_eq!(Request::parse(&bytes), Ok(Parse::Done(delete, bytes.len())));
 }

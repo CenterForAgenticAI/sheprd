@@ -17,6 +17,7 @@ impl Page {
             | Self::Group
             | Self::Host
             | Self::Menu
+            | Self::NavigationHistory
             | Self::Pane
             | Self::SpaceAutomations
             | Self::Tab
@@ -53,6 +54,7 @@ impl Page {
             Self::CreateCloud => fl!("menu-page-create-cloud-machines"),
             #[cfg(feature = "cloud")]
             Self::DestroyCloud => fl!("menu-page-destroy-cloud-devices"),
+            Self::DeviceRoute => fl!("menu-page-device-route"),
             Self::Devices => fl!("menu-page-devices"),
             Self::DeviceTags => fl!("device-tags-page"),
             Self::DeviceTheme => fl!("menu-page-device-theme"),
@@ -83,6 +85,7 @@ impl Page {
             Self::Menu => fl!("menu-page-menu"),
             Self::MovePane => fl!("menu-page-move-pane"),
             Self::MoveTab => fl!("menu-page-move-tab"),
+            Self::NavigationHistory => fl!("menu-page-navigation-history"),
             Self::OpenCheckout => fl!("menu-page-open-checkout"),
             Self::OpenLink => fl!("menu-page-open-link"),
             Self::OverviewReply => fl!("overview-reply"),
@@ -94,9 +97,9 @@ impl Page {
             Self::PrMerge => fl!("menu-page-merge-pull-request"),
             Self::PrQueue => fl!("menu-page-merge-queue"),
             Self::PrReview => fl!("menu-page-pull-request"),
-            Self::RemoteControl => fl!("menu-page-remote-control"),
             Self::RemoteDevices => fl!("menu-page-remote-control-phones"),
             Self::RemoteHostAsk => fl!("menu-page-pair-another-machine"),
+            Self::PurgeLibrary => fl!("menu-page-purge-library"),
             Self::RemoteUpdate => fl!("menu-page-update-remote-sheprd"),
             Self::RemoveDevice => fl!("menu-page-remove-device"),
             Self::RemoveMerged => fl!("menu-page-remove-merged"),

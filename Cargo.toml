@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/embed-resource", "crates/sheprd-*"]
-# Plain workspace builds omit the opt-in tmux adapter.
-default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-launcher", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs"]
+# Plain workspace builds omit opt-in adapters (tmux, rex).
+default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-greptile", "crates/sheprd-launcher", "crates/sheprd-library", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs"]
 resolver = "2"
 
 [workspace.package]
@@ -42,9 +42,9 @@ pulldown-cmark       = { default-features = false, features = ["html"], version 
 # The remote control pairing QR, drawn as quads; no image or SVG renderer.
 qrcode               = { default-features = false, version = "0.14.1" }
 # Native chat math: the engine exposes baseline metrics and bounds before rasterization.
-ratex-layout         = "=0.1.15"
+ratex-layout         = "=0.1.16"
 ratex-parser         = "=0.1.16"
-ratex-render         = { features = ["embed-fonts"], version = "=0.1.15" }
+ratex-render         = { features = ["embed-fonts"], version = "=0.1.16" }
 ratex-types          = "=0.1.16"
 # User-written link-handler patterns; already in the lockfile through other crates.
 regex                = "1.13"
@@ -65,6 +65,9 @@ font-kit             = { package = "zed-font-kit", version = "=0.14.1-zed" }
 libc                 = "0.2"
 # Safe macOS process birth/parent queries; second-resolution ps stamps can collide.
 libproc              = "0.15.0"
+# The Ports section's TCP listeners, read in process (libproc on macOS,
+# /proc on Linux) rather than by starting `lsof` or `ss` for every scan.
+listeners            = "0.6.1"
 # Fluent messages (docs/i18n.md): `sheprd-i18n` loads them through
 # i18n-embed's loader and negotiates the locale; `sheprd-gpui`'s build script
 # parses them to check `fl!` calls. i18n-embed 0.16 does not build without
@@ -99,6 +102,11 @@ gpui-component       = { default-features = false, version = "=0.9.1" }
 gix                  = { default-features = false, features = ["sha1"], version = "0.90" }
 # The web views behind browser tabs; `browser::page` lays them out in the window.
 wry                  = { package = "lb-wry", version = "=0.53.3" }
+# Linux X11 embedded WebKitGTK lifecycle and snapshots (forced to X11 backend and
+# pumped from GPUI's foreground loop); exact versions `lb-wry` already locks.
+gdk                  = "=0.18.2"
+gtk                  = "=0.18.2"
+webkit2gtk           = "=2.0.1"
 # Reports only by default; the daemon turns on the Luau engine.
 sheprd-automation     = { default-features = false, path = "crates/sheprd-automation" }
 sheprd-backend        = { path = "crates/sheprd-backend" }
@@ -109,13 +117,17 @@ sheprd-commands       = { path = "crates/sheprd-commands" }
 sheprd-control-protocol = { path = "crates/sheprd-control-protocol" }
 sheprd-core-client    = { path = "crates/sheprd-core-client" }
 sheprd-credentials    = { path = "crates/sheprd-credentials" }
+sheprd-demo           = { path = "crates/sheprd-demo" }
 sheprd-diagnostics    = { path = "crates/sheprd-diagnostics" }
 sheprd-github         = { path = "crates/sheprd-github" }
+sheprd-greptile       = { path = "crates/sheprd-greptile" }
 sheprd-i18n           = { path = "crates/sheprd-i18n" }
 sheprd-luau           = { path = "crates/sheprd-luau" }
 sheprd-mcp            = { path = "crates/sheprd-mcp" }
+sheprd-library        = { path = "crates/sheprd-library" }
 sheprd-memory         = { path = "crates/sheprd-memory" }
 sheprd-mods           = { path = "crates/sheprd-mods" }
+sheprd-notify         = { path = "crates/sheprd-notify" }
 sheprd-orchestrator   = { path = "crates/sheprd-orchestrator" }
 sheprd-protocol       = { path = "crates/sheprd-protocol" }
 sheprd-remote         = { default-features = false, path = "crates/sheprd-remote" }
@@ -124,6 +136,7 @@ sheprd-relay          = { default-features = false, path = "crates/sheprd-relay"
 sheprd-relay-agent    = { default-features = false, path = "crates/sheprd-relay-agent" }
 sheprd-relay-directory = { path = "crates/sheprd-relay-directory" }
 sheprd-remote-control         = { default-features = false, path = "crates/sheprd-remote-control" }
+sheprd-rex            = { path = "crates/sheprd-rex" }
 sheprd-session        = { path = "crates/sheprd-session" }
 sheprd-t3             = { path = "crates/sheprd-t3" }
 sheprd-terminal       = { path = "crates/sheprd-terminal" }
@@ -142,14 +155,12 @@ keepawake            = { default-features = false, version = "0.6.1" }
 image                = { default-features = false, features = ["gif", "jpeg", "png", "webp"], version = "0.25.10" }
 # The sandboxed Luau interpreter behind automation scripts, built from source.
 mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
-# The `moonframe` feature of `sheprd-gpui` lays out the window in Luau; pinned to
-# Moonframe 1.6.0.
-moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "bd9bd9e4f522caf0c41744e11a8098f77f04e12f" }
-# Mermaid and DOT fences in chat answers become diagrams, parsed, laid out and
-# drawn in the theme by Moonframe's diagram crate (`diagram` feature of
-# `sheprd-gpui`). Pinned on its own, newer than `moonframe` above: diagrams
-# came after Moonframe 1.6.0, and nothing else needs the newer Moonframe.
-moonframe-diagram    = { default-features = false, features = ["view"], git = "https://github.com/moonframehq/moonframe", rev = "b02238b563a07daae4ae4f66a01b75126782a7cd" }
+# The `moonframe` feature of `sheprd-gpui` lays out the window in Luau, and
+# `moonframe-diagram` renders Mermaid and DOT fences in chat answers; both
+# are pinned to the same Moonframe revision (includes `split-tree` & Cmd-drag
+# pane rearrangement from PR #362).
+moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e98b843982ebd146553b69c31e7b4ab72e12eb69" }
+moonframe-diagram    = { default-features = false, features = ["view"], git = "https://github.com/moonframehq/moonframe", rev = "e98b843982ebd146553b69c31e7b4ab72e12eb69" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own
@@ -161,8 +172,8 @@ objc                 = "0.2"
 # The Secret Service client GPUI's Linux platform links, with its async-io backend.
 oo7                  = { default-features = false, features = ["async-std", "native_crypto"], version = "0.6" }
 objc2                = "0.6.4"
-objc2-app-kit        = { default-features = false, features = ["NSAppearance", "NSApplication", "NSColor", "NSDockTile", "NSDragging", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSTextInputContext", "NSTrackingArea", "NSView", "NSWindow", "block2", "objc2-core-foundation", "std"], version = "0.3.2" }
-objc2-foundation     = { default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSBundle", "NSData", "NSError", "NSProcessInfo", "NSString", "NSURL", "std"], version = "0.3.2" }
+objc2-app-kit        = { default-features = false, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSColor", "NSDockTile", "NSDragging", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSTextInputContext", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation", "std"], version = "0.3.2" }
+objc2-foundation     = { default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSBundle", "NSData", "NSError", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "NSURL", "block2", "std"], version = "0.3.2" }
 # The WebKit snapshot behind page annotation screenshots and the popups pages
 # open, at the versions wry uses.
 block2               = "0.6.2"
@@ -172,7 +183,7 @@ objc2-web-kit        = { default-features = false, features = ["WKSnapshotConfig
 # Virtual machines shown in machine tabs, at the versions the other objc2 crates use.
 objc2-virtualization = { default-features = false, features = ["VZBootLoader", "VZDirectorySharingDeviceConfiguration", "VZDiskImageStorageDeviceAttachment", "VZEFIBootLoader", "VZEFIVariableStore", "VZEntropyDeviceConfiguration", "VZFileSerialPortAttachment", "VZGenericMachineIdentifier", "VZGenericPlatformConfiguration", "VZGraphicsDeviceConfiguration", "VZGraphicsDisplayConfiguration", "VZKeyboardConfiguration", "VZMACAddress", "VZMacAuxiliaryStorage", "VZMacGraphicsDeviceConfiguration", "VZMacGraphicsDisplayConfiguration", "VZMacHardwareModel", "VZMacKeyboardConfiguration", "VZMacMachineIdentifier", "VZMacOSBootLoader", "VZMacOSConfigurationRequirements", "VZMacOSInstaller", "VZMacOSRestoreImage", "VZMacPlatformConfiguration", "VZMacTrackpadConfiguration", "VZNATNetworkDeviceAttachment", "VZNetworkDeviceAttachment", "VZNetworkDeviceConfiguration", "VZPlatformConfiguration", "VZPointingDeviceConfiguration", "VZSerialPortAttachment", "VZSerialPortConfiguration", "VZSocketDevice", "VZSocketDeviceConfiguration", "VZStorageDeviceAttachment", "VZStorageDeviceConfiguration", "VZUSBKeyboardConfiguration", "VZUSBMassStorageDeviceConfiguration", "VZUSBScreenCoordinatePointingDeviceConfiguration", "VZVirtioBlockDeviceConfiguration", "VZVirtioConsoleDeviceSerialPortConfiguration", "VZVirtioEntropyDeviceConfiguration", "VZVirtioGraphicsDeviceConfiguration", "VZVirtioGraphicsScanoutConfiguration", "VZVirtioNetworkDeviceConfiguration", "VZVirtioSocketConnection", "VZVirtioSocketDevice", "VZVirtioSocketDeviceConfiguration", "VZVirtualMachine", "VZVirtualMachineConfiguration", "VZVirtualMachineDelegate", "VZVirtualMachineView", "block2", "objc2-app-kit", "std"], version = "0.3.2" }
 # Asks for Dock badge permission; the version GPUI's macOS platform already links.
-objc2-user-notifications ={ default-features = false, features = ["UNUserNotificationCenter", "block2", "std"], version = "0.3.2" }
+objc2-user-notifications ={ default-features = false, features = ["UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter", "block2", "std"], version = "0.3.2" }
 raw-window-handle    = "0.6"
 # sheprd-acp's in-pane chat view.
 ratatui              = { default-features = false, features = ["crossterm"], version = "0.30" }
@@ -204,6 +215,12 @@ sha1                 = "0.11.0"
 # jwt-simple and a second crypto stack; not ring, whose ECDH cannot take the
 # fixed key RFC 8291's test vector uses.
 aes-gcm              = { default-features = false, features = ["aes", "alloc"], version = "0.11" }
+# sheprd-tunnel: seals share invitations a relay holds but cannot read; the
+# same version snow already builds for Noise.
+chacha20poly1305     = { default-features = false, features = ["alloc"], version = "0.11" }
+# sheprd-remote-control: draws shared sessions' link-preview cards (SVG to
+# PNG) with the system's fonts; the version GPUI already builds.
+resvg                = { default-features = false, features = ["system-fonts", "text"], version = "0.46" }
 hkdf                 = "0.13"
 hmac                 = "0.13"
 ml-kem               = { default-features = false, version = "0.3.4" }
@@ -282,6 +299,9 @@ windows-sys          = { features = ["Win32_Foundation", "Win32_System_Pipes"], 
 # dependency, so it runs on the host.
 winresource          = "0.1.34"
 zbus                 = { default-features = false, version = "5.19" }
+# EWMH hints for the Linux floating HUD on X11/XWayland; the version GPUI's
+# Linux backend already links.
+x11rb                = { default-features = false, version = "=0.13.2" }
 x25519-dalek         = { default-features = false, features = ["static_secrets", "zeroize"], version = "3" }
 zeroize              = "=1.9.2"
 
@@ -290,6 +310,15 @@ zeroize              = "=1.9.2"
 # `CARGO_PROFILE_DEV_DEBUG=full` for a debugger session that needs locals.
 [profile.dev]
 debug = "line-tables-only"
+
+# Strip symbol tables from release executables so distributed packages and
+# updater archives stay comfortably below installed updaters' 256 MiB cap.
+[profile.release]
+strip = "symbols"
+
+# Apple strip can misalign host proc-macro dylibs during cross-compilation.
+[profile.release.build-override]
+strip = "none"
 
 [patch.crates-io]
 # GPUI still uses the 0.26 adapter; AccessKit #835 backported to it until GPUI

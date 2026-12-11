@@ -5,7 +5,7 @@
 
 use super::{
     drive::Seat,
-    home,
+    home, home_changes,
     model::{self, ChatSnapshot},
     wire::{ByeReason, ClientMessage, MAX_SCROLL_LINES, ServerMessage, Step, TermSize, View},
 };
@@ -213,7 +213,7 @@ fn handle(
     message: ClientMessage,
     outbound: &Outbound,
 ) -> Option<Refusal> {
-    let (view, since, size, background, drafts) = match message {
+    let (view, since, size, background, drafts, auth, changes) = match message {
         ClientMessage::Unsubscribe { view } => {
             tracing::debug!(?view, "a phone stopped following a view");
             views.stop(&view);
@@ -225,10 +225,12 @@ fn handle(
             size,
             background,
             drafts,
+            auth,
+            changes,
         } => {
             // Only a chat is followed in the background.
             let background = background && matches!(view, View::Chat { .. });
-            (view, since, size, background, drafts)
+            (view, since, size, background, drafts, auth, changes)
         }
         // `run` takes them before they get here.
         ClientMessage::AgentControl { .. } | ClientMessage::Driven { .. } => return None,
@@ -263,7 +265,8 @@ fn handle(
     match view.clone() {
         View::Home => {
             state.hub.wake_for_phone();
-            views.start(view, false, follow_home(state, device.clone(), out))
+            let home = follow_home(state, device.clone(), changes, out);
+            views.start(view, false, home)
         }
         View::Chat { pane } => {
             let link = layout.chat(&pane).and_then(|_| state.hub.chat(&pane));
@@ -297,7 +300,7 @@ fn handle(
                         }
                     },
                 };
-                follow_chat(state, link, since, drafts, out).await;
+                follow_chat(state, link, since, drafts, auth, out).await;
             });
         }
         View::Term { pane } => {
@@ -351,15 +354,19 @@ async fn access_lost(state: &Shared, token: &str, device: &DeviceId) -> ByeReaso
 
 /// Sends home now and after every burst of changes in any chat, the
 /// layout, or the pull requests; never twice the same, and never for
-/// streamed text or drafts alone.
-async fn follow_home(state: Shared, device: DeviceId, out: Outbound) {
+/// streamed text or drafts alone. With `changes`, each after the first
+/// carries only what changed ([`home_changes`]).
+async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbound) {
     let mut all = state.hub.subscribe_all();
     let mut layout = state.hub.watch_layout();
     let mut pull_requests = state.pull_requests.subscribe();
     let mut browser_tabs = state.browser_tabs.subscribe();
+    let mut machines = state.machines.subscribe();
+    let mut displays = state.displays.subscribe();
     let mut load = state.load.clone();
     let mut tags = state.tags.subscribe();
     let mut shortcuts = state.shortcuts.subscribe();
+    let mut recent_workspace = state.recent_workspace.subscribe();
     let mut labels = state.labels.subscribe();
     let mut favorites = state.favorites.subscribe();
     let mut opened = state.opened.changed();
@@ -370,9 +377,7 @@ async fn follow_home(state: Shared, device: DeviceId, out: Outbound) {
         state.lending.checkouts.want();
         let current = home(&state, &device);
         if sent.as_ref() != Some(&current) {
-            let message = ServerMessage::Home {
-                home: current.clone(),
-            };
+            let message = home_changes::message(sent.as_ref().filter(|_| changes), &current);
             if out.send(message).await.is_err() {
                 return;
             }
@@ -388,8 +393,11 @@ async fn follow_home(state: Shared, device: DeviceId, out: Outbound) {
                 changed = layout.changed() => if changed.is_err() { return } else { break },
                 changed = pull_requests.changed() => if changed.is_err() { return } else { break },
                 changed = browser_tabs.changed() => if changed.is_err() { return } else { break },
+                changed = machines.changed() => if changed.is_err() { return } else { break },
+                changed = displays.changed() => if changed.is_err() { return } else { break },
                 changed = tags.changed() => if changed.is_err() { return } else { break },
                 changed = shortcuts.changed() => if changed.is_err() { return } else { break },
+                changed = recent_workspace.changed() => if changed.is_err() { return } else { break },
                 changed = labels.changed() => if changed.is_err() { return } else { break },
                 changed = favorites.changed() => if changed.is_err() { return } else { break },
                 changed = opened.changed() => if changed.is_err() { return } else { break },
@@ -408,9 +416,12 @@ async fn follow_home(state: Shared, device: DeviceId, out: Outbound) {
 /// `event` as a phone reads it: one that does not read drafts gets the
 /// attached-client count in place of each, so its cursor moves on as the
 /// chat's does.
-fn for_phone(event: Event, drafts: bool, link: &Chat) -> Event {
+fn for_phone(event: Event, drafts: bool, auth: bool, link: &Chat) -> Event {
     match event {
-        Event::Change { change, cursor } if !drafts && matches!(*change, Change::Draft { .. }) => {
+        Event::Change { change, cursor }
+            if (!drafts && matches!(*change, Change::Draft { .. }))
+                || (!auth && matches!(*change, Change::Auth { .. })) =>
+        {
             let count = link.read(|transcript| transcript.clients);
             Event::Change {
                 change: Arc::new(Change::Clients { count }),
@@ -544,6 +555,7 @@ async fn follow_chat(
     link: Arc<Chat>,
     since: Option<Cursor>,
     drafts: bool,
+    auth: bool,
     out: Outbound,
 ) {
     let pane = link.pane.clone();
@@ -567,7 +579,7 @@ async fn follow_chat(
         let mut batch = Batch::default();
         tokio::select! {
             event = events.recv() => match event {
-                Ok(event) => batch.take(for_phone(event, drafts, &link), &mut held),
+                Ok(event) => batch.take(for_phone(event, drafts, auth, &link), &mut held),
                 Err(_) => {
                     let _ = out.send(reload).await;
                     return;
@@ -593,7 +605,7 @@ async fn follow_chat(
             tokio::select! {
                 () = &mut gather => break,
                 event = events.recv() => match event {
-                    Ok(event) => batch.take(for_phone(event, drafts, &link), &mut held),
+                    Ok(event) => batch.take(for_phone(event, drafts, auth, &link), &mut held),
                     Err(_) => {
                         let _ = out.send(reload).await;
                         return;

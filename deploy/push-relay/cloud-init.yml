@@ -46,28 +46,43 @@ write_files:
           return 1
         fi
       }
-      # Whether DIR holds every secret, for the APNs environment this relay
+      # Whether DIR holds every secret, for the push environment this relay
       # serves. One relay serves one environment, and clients reach each by
-      # its own name, so a key for the other one here is a mistake. The
-      # config is one app, or a list of apps that must all agree; the APNs
-      # keys they name are left to the relay's own --check.
+      # its own name, so a config for the other one here is a mistake. Each
+      # provider (APNs and/or FCM) is one app or a list of apps that must all
+      # agree; the keys and service accounts they name are left to the relay's
+      # own --check.
       check_secrets() {
-        for file in apns/config.json relay-key.pem credential-secret; do
+        for file in relay-key.pem credential-secret; do
           if [ ! -f "$1/$file" ]; then
             echo "sheprd-push-relay: no $1/$file; copy the secrets with deploy/push-relay/install-secrets.sh" >&2
             return 1
           fi
         done
-        sandbox=$(jq -r 'if has("apps")
-          then [.apps[] | .sandbox // false] | unique | if length == 1 then .[0] else "mixed" end
-          else .sandbox // false end' "$1/apns/config.json") || return 1
-        case $environment:$sandbox in
-          production:false | sandbox:true) ;;
-          *)
-            echo "sheprd-push-relay: $1/apns/config.json is for the other APNs environment, and this relay serves $environment" >&2
+        providers=0
+        for provider in apns fcm; do
+          config="$1/$provider/config.json"
+          [ -f "$config" ] || continue
+          providers=$((providers + 1))
+          if [ "$provider" = fcm ] && [ ! -f "$1/fcm/attestation-roots.pem" ]; then
+            echo "sheprd-push-relay: no $1/fcm/attestation-roots.pem; copy the secrets with deploy/push-relay/install-secrets.sh" >&2
             return 1
-            ;;
-        esac
+          fi
+          sandbox=$(jq -r 'if has("apps")
+            then [.apps[] | .sandbox // false] | unique | if length == 1 then .[0] else "mixed" end
+            else .sandbox // false end' "$config") || return 1
+          case $environment:$sandbox in
+            production:false | sandbox:true) ;;
+            *)
+              echo "sheprd-push-relay: $config is for the other push environment, and this relay serves $environment" >&2
+              return 1
+              ;;
+          esac
+        done
+        if [ "$providers" -eq 0 ]; then
+          echo "sheprd-push-relay: no $1/apns/config.json or $1/fcm/config.json; copy the secrets with deploy/push-relay/install-secrets.sh" >&2
+          return 1
+        fi
       }
       # New secrets, a tar on stdin from install-secrets.sh, into secrets.new.
       stage_secrets() {
@@ -104,7 +119,7 @@ write_files:
         stage_secrets
         check_secrets secrets.new || refuse_new
       else
-        mkdir -p secrets/apns
+        mkdir -p secrets
         check_secrets secrets || exit 1
       fi
       mkdir -p data

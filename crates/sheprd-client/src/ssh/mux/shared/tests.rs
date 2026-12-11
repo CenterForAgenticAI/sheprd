@@ -441,7 +441,11 @@ fn a_stale_or_missing_control_socket_evicts_and_replaces_the_master() {
     ) {
         assert!(socket_alive(&sock));
         drop(listener);
-        assert!(!socket_alive(&sock));
+        // macOS has no SOCK_CLOEXEC, so std marks the listener close-on-exec
+        // only after socket(). A fake master that another test spawns in that
+        // window inherits the listener and keeps it accepting until it exits;
+        // wait for that copy to close rather than asserting at once.
+        wait_until(|| !socket_alive(&sock));
     }
 }
 
@@ -822,3 +826,5 @@ fn master_launch_skips_user_master_check_when_config_has_no_control_path() {
     assert_eq!(fixture.starts(), 1);
     drop(channel);
 }
+
+mod sign_ins;

@@ -357,6 +357,7 @@ impl SheprdWindow {
                     sheprd_backend::Spawn::default(),
                     cx,
                 );
+                self.flash_herdr_app_refused(cx);
             }
             (Action::Zoom | Action::Unzoom, Target::Pane { terminal, .. }) => {
                 if let Some(shown) = self.core_terminals.tabs.get_mut(&tab) {
@@ -391,7 +392,13 @@ impl SheprdWindow {
                 && self
                     .core_terminals
                     .reported(&shown.host, terminal)
-                    .is_some_and(|info| sheprd_core_client::convert::movable(info).is_ok())
+                    .is_some_and(|info| {
+                        if terminal.is_tmux() {
+                            sheprd_core_client::convert::movable_in_tmux(info).is_ok()
+                        } else {
+                            sheprd_core_client::convert::movable(info).is_ok()
+                        }
+                    })
         };
         if agent(&shown.active) {
             return Some(shown.active.clone());
@@ -736,6 +743,12 @@ impl SheprdWindow {
                     })),
             );
         }
-        body
+        let backend = (self.menu.page == Some(Page::CoreMenu))
+            .then(|| match &menu.target {
+                Target::Tab(tab) => self.core_tab_backend(*tab, None, cx),
+                Target::Pane { tab, terminal } => self.core_tab_backend(*tab, Some(terminal), cx),
+            })
+            .flatten();
+        body.children(backend.map(|backend| self.render_menu_backend(backend)))
     }
 }

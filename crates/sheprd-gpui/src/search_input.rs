@@ -338,9 +338,10 @@ impl SearchInput {
                 "c" | "x" => {
                     let selection = self.edit.selection();
                     if !selection.is_empty() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            self.edit.text[selection].into(),
-                        ));
+                        crate::window::clipboard::write::write_item(
+                            ClipboardItem::new_string(self.edit.text[selection].into()),
+                            cx,
+                        );
                         if key == "x" {
                             self.replace_text_in_range(None, "", window, cx);
                         }

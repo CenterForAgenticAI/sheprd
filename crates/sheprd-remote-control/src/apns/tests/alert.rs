@@ -78,6 +78,7 @@ pub(super) fn question() -> Notification {
         clear: false,
         event: EventId::fixed(EVENT),
         kind: Kind::Question,
+        next: Vec::new(),
         pane: "w1:p2".to_owned(),
         permission: Some(Permission {
             guest: None,
@@ -97,6 +98,7 @@ pub(super) fn question() -> Notification {
         pr: None,
         tag: "chat-w1:p2".to_owned(),
         title: "Claude needs an answer".to_owned(),
+        transcript: false,
         urgency: Urgency::High,
         wizz: false,
     }
@@ -200,6 +202,20 @@ fn a_terminal_agent_asks_as_urgently_as_a_chat_without_buttons() {
         let opened = json(&open(payload["sealed"].as_str().unwrap()));
         assert_eq!(opened["kind"], wire);
         assert!(opened.get("permission").is_none());
+        assert!(opened.get("transcript").is_none());
+
+        let observable = Notification {
+            transcript: true,
+            ..notification
+        };
+        let sent = self::push(
+            Sealed::new(&observable, COMPUTER.to_owned(), 1),
+            &observable.tag,
+            fixed_seal,
+        )
+        .unwrap();
+        let opened = json(&open(json(&sent.body)["sealed"].as_str().unwrap()));
+        assert_eq!(opened["transcript"], true);
     }
 }
 

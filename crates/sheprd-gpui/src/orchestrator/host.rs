@@ -155,7 +155,7 @@ impl SheprdWindow {
         id
     }
 
-    pub(super) fn orchestrator_view(&self, id: ViewId) -> Option<&Entity<OrchestratorView>> {
+    pub(crate) fn orchestrator_view(&self, id: ViewId) -> Option<&Entity<OrchestratorView>> {
         self.orchestrators
             .get(&id)
             .map(|orchestrator| &orchestrator.view)
@@ -376,9 +376,11 @@ impl SheprdWindow {
                     }
                 }
             }
-            Event::Dispatch { request, endpoint } => {
-                self.dispatch_elsewhere(id, *request, &endpoint, cx)
-            }
+            Event::Dispatch {
+                repo_key,
+                request,
+                endpoint,
+            } => self.dispatch_elsewhere(id, &repo_key, *request, &endpoint, cx),
             Event::OpenRun {
                 endpoint, pane_id, ..
             } => {
@@ -458,6 +460,9 @@ impl SheprdWindow {
                 }
                 cx.notify();
             }
+            Event::OpenTextShortcuts => {
+                crate::settings_window::open_text_shortcuts(cx.entity().downgrade(), cx);
+            }
         }
     }
 
@@ -477,7 +482,7 @@ impl SheprdWindow {
         Some(super::view::Chats {
             program: program.clone(),
             choice: self.chats.program_choice,
-            env: self.config.chat.env.clone(),
+            env: self.app_chat_env(),
             agents: self
                 .config
                 .chat
@@ -491,6 +496,7 @@ impl SheprdWindow {
     fn dispatch_elsewhere(
         &mut self,
         id: ViewId,
+        repo_key: &str,
         mut request: super::DispatchRequest,
         endpoint: &str,
         cx: &mut Context<Self>,
@@ -500,7 +506,7 @@ impl SheprdWindow {
             .orchestrator_view(id)
             .is_some_and(|view| view.read(cx).target() != Some(shown))
         {
-            self.tell_orchestrator(id, super::Error::HostNotShown, cx);
+            self.tell_orchestrator_dispatch_error(id, repo_key, super::Error::HostNotShown, cx);
             return;
         }
         let set_up = self
@@ -525,13 +531,15 @@ impl SheprdWindow {
                 ))
             });
         let Some((label, elsewhere)) = set_up else {
-            self.tell_orchestrator(id, super::Error::HostCannotTake, cx);
+            self.tell_orchestrator_dispatch_error(id, repo_key, super::Error::HostCannotTake, cx);
             return;
         };
         crate::dispatch::History::update(cx, |history| history.record(&label, endpoint));
         request.elsewhere = Some(elsewhere);
         if let Some(view) = self.orchestrator_view(id).cloned() {
-            view.update(cx, |view, _| view.dispatch_elsewhere(request));
+            view.update(cx, |view, cx| {
+                view.dispatch_elsewhere(repo_key, request, cx)
+            });
         }
     }
 
@@ -646,6 +654,21 @@ impl SheprdWindow {
     fn tell_orchestrator(&self, id: ViewId, error: super::Error, cx: &mut Context<Self>) {
         if let Some(view) = self.orchestrator_view(id).cloned() {
             view.update(cx, |view, cx| view.report(error, cx));
+        }
+    }
+
+    /// Settles a pending remote dispatch on `repo_key` that could not be set up.
+    fn tell_orchestrator_dispatch_error(
+        &self,
+        id: ViewId,
+        repo_key: &str,
+        error: super::Error,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = self.orchestrator_view(id).cloned() {
+            view.update(cx, |view, cx| {
+                view.report_dispatch_error(repo_key, error, cx)
+            });
         }
     }
 }

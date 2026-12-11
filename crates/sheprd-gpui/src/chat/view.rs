@@ -6,26 +6,37 @@
 
 mod activity;
 mod automations;
+mod buttons;
+pub(crate) use automations::chat_cwd;
 mod composer;
 mod copy;
 pub(crate) mod diagram;
 mod disclosure;
+mod display;
 mod earlier;
 mod effects;
 mod embeds;
 mod entries;
 mod files;
 pub(super) mod guest;
+mod history;
 mod jump;
 mod layout;
 mod loading;
+mod luau;
+mod machine;
+mod next_steps;
+#[cfg(feature = "integration-test")]
+pub(super) use machine::seed_preview as seed_machine_preview;
 mod pane_menu;
 mod panels;
 mod pinned;
 mod poll;
-mod rail;
+pub(crate) mod rail;
+mod resume;
 mod rich;
 pub(crate) mod running;
+mod scrollbar;
 pub(crate) mod selection;
 mod sent;
 mod settings;
@@ -35,7 +46,7 @@ mod summary;
 mod text;
 mod tool_pane;
 mod uploads;
-pub(super) mod viewer;
+pub(crate) mod viewer;
 mod widgets;
 mod working;
 
@@ -203,7 +214,7 @@ impl SheprdWindow {
         &self,
         surface: Option<&PaneSurfaceFrame>,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<crate::terminal::GridOverlay> {
         let Some(surface) = surface.filter(|surface| surface.popup.is_none()) else {
             return Vec::new();
         };
@@ -223,19 +234,21 @@ impl SheprdWindow {
                 }
                 let bounds = pane_bounds(pane.inner_rect, self.cell_width, cell_height);
                 if self.chats.raw(&pane.pane_id) {
-                    return vec![self.render_chat_switch(&pane.pane_id, Place::At(bounds), cx)];
+                    return vec![crate::terminal::GridOverlay::top_bar(
+                        bounds,
+                        pane.inner_rect.y == 0,
+                        self.render_chat_switch(&pane.pane_id, Place::At(bounds), cx),
+                    )];
                 }
                 if let Some(layout) = self.chat_terminal_layout(pane, surface) {
                     let mut views = Vec::with_capacity(2);
                     if layout.conversation.height > 0 {
-                        views.push(self.render_chat(
-                            chat,
-                            Place::At(pane_bounds(
-                                layout.conversation,
-                                self.cell_width,
-                                cell_height,
-                            )),
-                            cx,
+                        let conv_bounds =
+                            pane_bounds(layout.conversation, self.cell_width, cell_height);
+                        views.push(crate::terminal::GridOverlay::fill(
+                            conv_bounds,
+                            layout.conversation.y == 0,
+                            self.render_chat(chat, Place::At(conv_bounds), cx),
                         ));
                     }
                     if layout.divider.height > 0 {
@@ -243,7 +256,11 @@ impl SheprdWindow {
                     }
                     return views;
                 }
-                vec![self.render_chat(chat, Place::At(bounds), cx)]
+                vec![crate::terminal::GridOverlay::fill(
+                    bounds,
+                    pane.inner_rect.y == 0,
+                    self.render_chat(chat, Place::At(bounds), cx),
+                )]
             })
             .collect()
     }
@@ -259,11 +276,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         let pane = pane_id.to_owned();
         let row = match place {
-            Place::At(bounds) => div()
-                .absolute()
-                .left(bounds.origin.x)
-                .top(bounds.origin.y)
-                .w(bounds.size.width),
+            Place::At(_) => div().w_full(),
             Place::Fill(_) => div().absolute().top_0().left_0().right_0(),
         };
         row.flex()
@@ -311,7 +324,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bounds = place.bounds();
-        let rail_shows = Self::chat_rail_shows(chat, bounds);
+        let rail_shows = self.chat_rail_shows(chat, bounds);
         let theme = &self.theme;
         let pane_id = chat.target.pane_id.clone();
         chat.text_geometry.begin_frame();
@@ -320,7 +333,7 @@ impl SheprdWindow {
             self.render_chat_empty(chat).into_any_element()
         } else {
             let pane_id = pane_id.clone();
-            list(
+            let entries = list(
                 chat.list.clone(),
                 cx.processor(move |this, index: usize, window, cx| {
                     let entry = this.render_chat_entry(&pane_id, index, cx);
@@ -330,10 +343,8 @@ impl SheprdWindow {
             )
             .flex_1()
             .min_h_0()
-            // Margins rather than padding: the list leaves its padding out
-            // of the end it reports, which would stop the glide short.
-            .my(px(8.))
-            .into_any_element()
+            .into_any_element();
+            self.chat_scroll_area(chat, entries, cx).into_any_element()
         };
         let focus_pane = pane_id.clone();
         let key_pane = pane_id.clone();
@@ -351,14 +362,9 @@ impl SheprdWindow {
                     .filter(|_| chat.input() == ChatInput::ReadOnly),
                 |view, focus| view.track_focus(focus),
             )
-            .absolute()
             .map(|view| match place {
-                Place::At(bounds) => view
-                    .left(bounds.origin.x)
-                    .top(bounds.origin.y)
-                    .w(bounds.size.width)
-                    .h(bounds.size.height),
-                Place::Fill(_) => view.inset_0(),
+                Place::At(_) => view.relative().size_full(),
+                Place::Fill(_) => view.absolute().inset_0(),
             })
             .occlude()
             .overflow_hidden()
@@ -378,7 +384,7 @@ impl SheprdWindow {
             })
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                 match place {
-                    Place::At(_) => this.drop_terminal_files(paths, window, cx),
+                    Place::At(_) => this.drop_chat_files(&drop_pane, paths, window, cx),
                     // A herdr-core pane's chat is not in Herdr's surface, so
                     // its files go straight to it.
                     Place::Fill(_) => {
@@ -447,14 +453,17 @@ impl SheprdWindow {
             .children(self.chat_ground())
             .children(self.chat_pages_check(chat))
             .child(self.render_chat_header(chat, rail::fits(bounds), cx))
+            .children(self.render_chat_machine_panel(chat, cx))
+            .children(self.render_chat_display_panel(chat, cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when_some(Self::chat_wizz_shake(chat, cx), |view, (dx, dy)| {
-                        view.relative().left(px(dx)).top(px(dy))
-                    })
+                    .when_some(
+                        Self::chat_wizz_shake(chat, self.config.chat.wizz_shake, cx),
+                        |view, (dx, dy)| view.relative().left(px(dx)).top(px(dy)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -649,22 +658,18 @@ impl SheprdWindow {
     /// The check that asks for another frame when this chat's pages moved
     /// into or out of view; see [`super::page`].
     fn chat_pages_check(&self, chat: &ChatPane) -> Option<AnyElement> {
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            if chat.pages.is_empty() {
-                return None;
-            }
-            let ids = chat.pages.iter().map(|page| page.id).collect();
-            Some(
-                self.chat_pages_settle(ids, self.chats.presented.clone(), super::page::PAGE_HEIGHT)
-                    .into_any_element(),
-            )
+        if chat.pages.is_empty() {
+            return None;
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = chat;
-            None
-        }
+        let pages = chat
+            .pages
+            .iter()
+            .map(|page| (page.id, page.height))
+            .collect();
+        Some(
+            self.chat_pages_settle(pages, self.chats.presented.clone())
+                .into_any_element(),
+        )
     }
 
     /// The terminal's background where no page shows, for the window's
@@ -706,9 +711,13 @@ impl SheprdWindow {
         if let Some(pane) = self.chats.pane_mut(pane_id)
             && pane.menu.is_some()
         {
+            let closing_shortcuts = pane.menu == Some(super::chats::Menu::Shortcuts);
             pane.menu = None;
             pane.menu_search = None;
             pane.shortcuts.set(false, crate::motion::now(), false);
+            if closing_shortcuts {
+                self.flush_chat_shortcut_uses(pane_id, cx);
+            }
             cx.notify();
         }
     }
@@ -767,16 +776,49 @@ impl SheprdWindow {
                 .child(fl!("chat-watching", count = transcript.clients))
         });
         let reconnecting = (!chat.attached()).then(|| {
-            div()
-                .flex_none()
-                .text_color(rgb(hues.yellow))
-                .child(fl!("chat-reconnecting"))
+            if chat.syncing() {
+                let spin_id = ElementId::Name(format!("chat-syncing-spin-{pane_id}").into());
+                div()
+                    .debug_selector(|| "chat-syncing".into())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_color(rgb(theme.subtext()))
+                    .child(
+                        svg()
+                            .path("icons/refresh.svg")
+                            .size(px(11.))
+                            .flex_none()
+                            .text_color(rgb(theme.subtext()))
+                            .with_animation(
+                                spin_id,
+                                Animation::new(crate::motion::duration(
+                                    std::time::Duration::from_millis(900),
+                                ))
+                                .repeat(),
+                                |icon, delta| {
+                                    icon.with_transformation(Transformation::rotate(percentage(
+                                        delta,
+                                    )))
+                                },
+                            ),
+                    )
+                    .child(fl!("chat-syncing"))
+            } else {
+                div()
+                    .debug_selector(|| "chat-reconnecting".into())
+                    .flex_none()
+                    .text_color(rgb(hues.yellow))
+                    .child(fl!("chat-reconnecting"))
+            }
         });
         let share = chat.attached().then(|| {
             let target = chat.target.clone();
             let share_key = crate::remote::share_pane_key(&target);
             let agent = chat.session.agent().to_owned();
             let sharing = crate::remote::Supervisor::is_pane_shared(&share_key, cx);
+            let viewers = crate::remote::Supervisor::pane_viewers(&share_key, cx).unwrap_or(0);
             let ink = if sharing {
                 crate::menu::accent(theme)
             } else {
@@ -791,10 +833,10 @@ impl SheprdWindow {
                         .size(px(12.))
                         .text_color(ink),
                 )
-                .child(if sharing {
-                    fl!("chat-sharing")
-                } else {
-                    fl!("chat-share")
+                .child(match (sharing, viewers) {
+                    (true, 0) => fl!("chat-sharing"),
+                    (true, count) => fl!("chat-sharing-watching", count = count),
+                    (false, _) => fl!("chat-share"),
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
@@ -832,7 +874,9 @@ impl SheprdWindow {
                 }))
         };
         let message = match status {
-            Status::Failed { message } | Status::Exited { message, .. } if !message.is_empty() => {
+            Status::Failed { message, .. } | Status::Exited { message, .. }
+                if !message.is_empty() =>
+            {
                 Some(crate::notifications::safe_text(message, 400))
             }
             _ => None,
@@ -861,7 +905,7 @@ impl SheprdWindow {
                     .items_center()
                     .gap(px(8.))
                     .px(px(12.))
-                    .h(px(38.))
+                    .h(px(32.))
                     .child(
                         svg()
                             .flex_none()
@@ -897,6 +941,8 @@ impl SheprdWindow {
                     .children(reconnecting)
                     .children(watching)
                     .children(usage)
+                    .children(self.render_chat_machine_control(chat, cx))
+                    .children(self.render_chat_display_control(chat, cx))
                     .children(share)
                     .child(self.render_chat_sent_toggle(chat, cx))
                     .child(layout)

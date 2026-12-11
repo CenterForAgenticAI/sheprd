@@ -25,6 +25,18 @@ pub(crate) enum Request {
         timeout_ms: u64,
     },
     Screenshot,
+    Frame {
+        width: u32,
+        quality: u8,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+    },
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Stream {
+        width: u32,
+        quality: u8,
+        max_fps: u8,
+    },
     Click {
         x: u32,
         y: u32,
@@ -107,18 +119,62 @@ pub(super) struct Picture {
     pub(super) height: u32,
 }
 
+#[derive(Deserialize)]
+pub(super) struct FrameReply {
+    pub(super) hash: String,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    #[serde(default)]
+    pub(super) jpeg: Option<String>,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Deserialize)]
+pub(in crate::machine) struct StreamReply {
+    #[serde(default)]
+    pub(in crate::machine) stream: bool,
+    pub(in crate::machine) width: u32,
+    pub(in crate::machine) height: u32,
+}
+
 /// Nothing beyond `ok`.
 #[derive(Debug, Deserialize)]
 pub(super) struct Done {}
 
-/// Sends `request` and reads its reply.
-pub(super) fn exchange(mut stream: impl Read + Write, request: &Request) -> Result<Vec<u8>> {
-    let body = serde_json::to_vec(request).map_err(Error::Reply)?;
+/// Sends `request` (with an optional authentication token for TCP transports)
+/// and reads its reply.
+pub(super) fn exchange_with_auth(
+    mut stream: impl Read + Write,
+    request: &Request,
+    auth: Option<&str>,
+) -> Result<Vec<u8>> {
+    let body = match auth {
+        Some(token) => {
+            let mut value = serde_json::to_value(request).map_err(Error::Reply)?;
+            if let Some(map) = value.as_object_mut() {
+                map.insert(
+                    "auth".to_owned(),
+                    serde_json::Value::String(token.to_owned()),
+                );
+            }
+            serde_json::to_vec(&value).map_err(Error::Reply)?
+        }
+        None => serde_json::to_vec(request).map_err(Error::Reply)?,
+    };
     let length = u32::try_from(body.len()).map_err(|_| Error::TooLarge(body.len()))?;
     stream.write_all(&length.to_be_bytes()).map_err(Error::Io)?;
     stream.write_all(&body).map_err(Error::Io)?;
     stream.flush().map_err(Error::Io)?;
     read_reply(stream)
+}
+
+/// Sends `request` and reads its reply.
+#[cfg(any(test, target_os = "macos"))]
+pub(in crate::machine) fn exchange(
+    stream: impl Read + Write,
+    request: &Request,
+) -> Result<Vec<u8>> {
+    exchange_with_auth(stream, request, None)
 }
 
 pub(super) fn read_reply(mut stream: impl Read) -> Result<Vec<u8>> {
@@ -134,7 +190,7 @@ pub(super) fn read_reply(mut stream: impl Read) -> Result<Vec<u8>> {
 }
 
 /// The reply in `body`, or the agent's refusal.
-pub(super) fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
+pub(in crate::machine) fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
     let envelope: Envelope = serde_json::from_slice(body).map_err(Error::Reply)?;
     if !envelope.ok {
         return Err(Error::Refused {

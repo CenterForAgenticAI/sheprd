@@ -2,9 +2,9 @@
 //! waiting for their parents, and the state they compute.
 
 use super::{
-    Admit, Body, Bundle, Error, FleetId, MAX_CHECKPOINTS_PER_SIGNER, MAX_MEMBERSHIP_OPS, MAX_OPS,
-    MAX_PARENTS, MAX_PENDING, MAX_REMOVALS, MAX_REMOVALS_PER_SIGNER, MAX_SKEW_MS, MemberId, Op,
-    OpId, PENDING_TTL_MS, Result, State, Unsigned,
+    Admit, Body, Bundle, Error, FleetId, HostId, MAX_CHECKPOINTS_PER_SIGNER, MAX_MEMBERSHIP_OPS,
+    MAX_OPS, MAX_PARENTS, MAX_PENDING, MAX_REMOVALS, MAX_REMOVALS_PER_SIGNER, MAX_SKEW_MS,
+    MemberId, Op, OpId, PENDING_TTL_MS, Result, State, Unsigned,
     body::RawSignature,
     fold::fold,
     graph::{Bits, Graph},
@@ -26,21 +26,35 @@ pub enum Inserted {
 /// The fleet log.
 #[derive(Clone, Debug)]
 pub struct Log {
-    fleet: FleetId,
+    pub(super) fleet: FleetId,
     /// The checkpoint the log was pruned to, which every kept operation
     /// descends from, and the state it names.
-    root: Option<Op>,
-    base: State,
+    pub(super) root: Option<Op>,
+    pub(super) base: State,
     /// The checkpoint signer's sequence number in the state `root` names:
     /// `base` counts the checkpoint itself, the state it names does not.
     root_seq: u64,
-    ops: BTreeMap<OpId, Op>,
+    /// Verified phone-signed `Body::Link` proofs matching `root`'s committed
+    /// state, kept until `root` itself is replaced.
+    pub(super) root_links: BTreeMap<(MemberId, HostId), Op>,
+    /// Verified member-signed `Body::Rotate` proofs matching `root`'s
+    /// committed state, kept until `root` itself is replaced.
+    pub(super) root_rotations: BTreeMap<MemberId, Op>,
+    /// Verified `Body::HostRemove` / `Body::Remove { also_hosts }` proofs
+    /// retained for hosts still live in `root`'s committed state, kept until
+    /// `root` itself is replaced.
+    pub(super) root_host_removals: BTreeMap<HostId, Op>,
+    /// Compressed 33-byte SEC1 verifying keys for tombstoned signers of
+    /// [`Self::root_host_removals`], so retained host-removal proofs stay
+    /// verifiable after their signer is removed from `root`'s state.
+    pub(super) root_host_removal_keys: BTreeMap<MemberId, [u8; 33]>,
+    pub(super) ops: BTreeMap<OpId, Op>,
     /// Operations waiting for parents, with when each arrived.
     /// Keyed by signature as well as id, which does not cover it: a copy
     /// with a damaged signature cannot stand in for the genuine one.
     pending: BTreeMap<(OpId, RawSignature), (Op, u64)>,
-    state: State,
-    heads: Vec<OpId>,
+    pub(super) state: State,
+    pub(super) heads: Vec<OpId>,
     /// Operations whose check passed, which never changes.
     checked: HashSet<OpId>,
     /// Operations just added whose signature `forged` checked, while they
@@ -59,6 +73,10 @@ impl Log {
             root: None,
             base: State::default(),
             root_seq: 0,
+            root_links: BTreeMap::new(),
+            root_rotations: BTreeMap::new(),
+            root_host_removals: BTreeMap::new(),
+            root_host_removal_keys: BTreeMap::new(),
             ops: BTreeMap::from([(found.id(), found)]),
             pending: BTreeMap::new(),
             state: State::default(),
@@ -101,6 +119,10 @@ impl Log {
         Ok(Self {
             fleet: checkpoint.unsigned().fleet,
             root_seq,
+            root_links: BTreeMap::new(),
+            root_rotations: BTreeMap::new(),
+            root_host_removals: BTreeMap::new(),
+            root_host_removal_keys: BTreeMap::new(),
             heads: vec![checkpoint.id()],
             root: Some(checkpoint),
             state: base.clone(),
@@ -179,6 +201,50 @@ impl Log {
             .filter(|position| !known.contains(*position))
             .map(|position| graph.order[position])
             .collect()
+    }
+
+    /// Up to `limit` operation ids representing what this log holds, for a
+    /// peer's [`Self::missing_for`]: its current heads first, followed by
+    /// exponentially spaced earlier operations in graph order down to the
+    /// oldest held operation (and checkpoint root, if any). Sending these
+    /// lets a peer whose heads have diverged find a recent common ancestor in
+    /// one round trip rather than restarting from operation 0.
+    #[must_use]
+    pub fn sync_locators(&self, limit: usize) -> Vec<OpId> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let mut locators = Vec::with_capacity(limit.min(self.ops.len() + 1));
+        let mut seen = HashSet::new();
+        let mut push = |id: OpId| -> bool {
+            if locators.len() < limit && seen.insert(id) {
+                locators.push(id);
+            }
+            locators.len() < limit
+        };
+        for &head in &self.heads {
+            if !push(head) {
+                break;
+            }
+        }
+        if let Ok(graph) = self.graph()
+            && !graph.order.is_empty()
+        {
+            let last = graph.order.len() - 1;
+            let mut step = 1usize;
+            loop {
+                let index = last.saturating_sub(step);
+                if !push(graph.order[index].id()) || index == 0 {
+                    break;
+                }
+                step = step.saturating_mul(2);
+            }
+            let _ = push(graph.order[0].id());
+        }
+        if let Some(root) = &self.root {
+            let _ = push(root.id());
+        }
+        locators
     }
 
     /// Removals waiting for their parents whose signature already checks
@@ -321,7 +387,7 @@ impl Log {
                 return Err(Error::Invalid);
             }
             copy.ops.insert(id, op);
-            if let Some(error) = copy.settle(&[id], true)?.remove(&id) {
+            if let Some(error) = copy.settle(&[id], true)?.0.remove(&id) {
                 return Err(error);
             }
             drafted.push(unsigned);
@@ -391,6 +457,18 @@ impl Log {
     /// folding once. Says what each came to; one refused never stops the
     /// rest, though its descendants are refused with it.
     pub fn insert_all(&mut self, ops: Vec<Op>, now_ms: u64) -> Vec<(OpId, Result<Inserted>)> {
+        self.insert_all_checked(ops, now_ms).0
+    }
+
+    /// Like [`Log::insert_all`], also returning how many refused operations
+    /// passed signature verification and were rejected solely by log capacity
+    /// bounds (`over_caps` -> [`Error::Full`]), never forgeries or unverified
+    /// pending-pool evictions.
+    pub fn insert_all_checked(
+        &mut self,
+        ops: Vec<Op>,
+        now_ms: u64,
+    ) -> (Vec<(OpId, Result<Inserted>)>, usize) {
         let mut results = Vec::with_capacity(ops.len());
         let mut fresh = Vec::new();
         for op in ops {
@@ -424,20 +502,33 @@ impl Log {
             }
         }
         self.bound();
-        let refused = match self.settle(&added, false) {
-            Ok(refused) => refused,
-            Err(error) => {
-                // The log cannot take these at all (full): put it back as
-                // it was.
-                for id in &added {
-                    self.ops.remove(id);
+        let (refused, cap_refused) = if added.is_empty() {
+            (BTreeMap::new(), HashSet::new())
+        } else {
+            match self.settle(&added, false) {
+                Ok(settled) => settled,
+                Err(error) => {
+                    // The log cannot take these at all (full): put it back as
+                    // it was.
+                    for id in &added {
+                        self.ops.remove(id);
+                    }
+                    (
+                        added.iter().map(|id| (*id, error.clone())).collect(),
+                        HashSet::new(),
+                    )
                 }
-                added.iter().map(|id| (*id, error.clone())).collect()
             }
         };
+        let mut capacity_refused = 0;
         for id in fresh {
             let result = match refused.get(&id) {
-                Some(error) => Err(error.clone()),
+                Some(error) => {
+                    if cap_refused.contains(&id) {
+                        capacity_refused += 1;
+                    }
+                    Err(error.clone())
+                }
                 None if self.ops.contains_key(&id) => Ok(Inserted::Applied),
                 None if self.waiting(&id) => Ok(Inserted::Pending),
                 // Dropped to keep the pool for missing parents bounded.
@@ -445,7 +536,7 @@ impl Log {
             };
             results.push((id, result));
         }
-        results
+        (results, capacity_refused)
     }
 
     /// Every removal in effect among the operations held, with every
@@ -511,6 +602,7 @@ impl Log {
         }
         let folder = self.folder(&graph)?;
         let mut base = fold(&folder, &graph.ancestors[position], &self.base);
+        let pre_root = base.clone();
         let root_seq = counted(&mut base, graph.order[position]);
         let dropped: Vec<OpId> = graph.ancestors[position]
             .iter()
@@ -518,12 +610,18 @@ impl Log {
             .collect();
         drop(folder);
         drop(graph);
+        let (root_links, root_rotations, root_host_removals, root_host_removal_keys) =
+            self.collect_pruned_proofs(&pre_root, &dropped);
         for ancestor in dropped {
             self.ops.remove(&ancestor);
         }
         self.root = self.ops.remove(id);
         self.base = base;
         self.root_seq = root_seq;
+        self.root_links = root_links;
+        self.root_rotations = root_rotations;
+        self.root_host_removals = root_host_removals;
+        self.root_host_removal_keys = root_host_removal_keys;
         self.recompute()
     }
 
@@ -631,10 +729,16 @@ impl Log {
     }
 
     /// Checks the operations just `added`, removes those refused and their
-    /// descendants, and folds. Says why each was refused.
+    /// descendants, and folds. Says why each was refused, and which of those
+    /// passed signature verification and were refused solely due to capacity
+    /// bounds (`over_caps`) or orphaned by such a capacity refusal.
     /// With `presumed`, their signatures are taken as checked: only for
     /// [`Log::drafts`], on a copy that is dropped.
-    fn settle(&mut self, added: &[OpId], presumed: bool) -> Result<BTreeMap<OpId, Error>> {
+    fn settle(
+        &mut self,
+        added: &[OpId],
+        presumed: bool,
+    ) -> Result<(BTreeMap<OpId, Error>, HashSet<OpId>)> {
         let mut refused = if presumed {
             BTreeMap::new()
         } else {
@@ -647,8 +751,9 @@ impl Log {
             .collect();
         self.orphans(added, &mut refused);
         let over = self.over_caps(added, &refused);
+        let mut cap_refused: HashSet<OpId> = over.keys().copied().collect();
         refused.extend(over);
-        self.orphans(added, &mut refused);
+        cap_refused.extend(self.orphans(added, &mut refused));
         for id in refused.keys() {
             self.ops.remove(id);
         }
@@ -684,7 +789,7 @@ impl Log {
         self.checked = self.ops.keys().copied().collect();
         self.signed.clear();
         self.recompute()?;
-        Ok(refused)
+        Ok((refused, cap_refused))
     }
 
     /// The operations just `added` that no key of the member they name
@@ -778,8 +883,9 @@ impl Log {
     }
 
     /// Adds to `refused` every operation just `added` that builds on one
-    /// refused: it is refused with it.
-    fn orphans(&self, added: &[OpId], refused: &mut BTreeMap<OpId, Error>) {
+    /// refused: it is refused with it. Returns the newly added orphan ids.
+    fn orphans(&self, added: &[OpId], refused: &mut BTreeMap<OpId, Error>) -> Vec<OpId> {
+        let mut added_orphans = Vec::new();
         loop {
             let orphans: Vec<OpId> = added
                 .iter()
@@ -794,8 +900,9 @@ impl Log {
                 .copied()
                 .collect();
             if orphans.is_empty() {
-                return;
+                return added_orphans;
             }
+            added_orphans.extend_from_slice(&orphans);
             refused.extend(orphans.into_iter().map(|id| (id, Error::ParentMissing)));
         }
     }
@@ -817,11 +924,11 @@ impl Log {
         Ok(())
     }
 
-    fn graph(&self) -> Result<Graph<'_>> {
+    pub(super) fn graph(&self) -> Result<Graph<'_>> {
         Graph::new(&self.ops, self.root.as_ref().map(Op::id))
     }
 
-    fn folder<'g, 'a>(&'g self, graph: &'g Graph<'a>) -> Result<Folder<'g, 'a>> {
+    pub(super) fn folder<'g, 'a>(&'g self, graph: &'g Graph<'a>) -> Result<Folder<'g, 'a>> {
         Folder::new(graph, &self.base, self.fleet, &self.checked, &self.signed)
     }
 }

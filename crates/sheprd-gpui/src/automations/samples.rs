@@ -57,11 +57,29 @@ fn localized(sample: &Sample) -> LocalizedSample {
             schedule: fl!("automations-sample-triage-issues-schedule"),
             description: fl!("automations-sample-triage-issues-description"),
         },
+        "spare-quota-issues" => LocalizedSample {
+            name: fl!("automations-sample-spare-quota-issues-name"),
+            category: fl!("automations-sample-spare-quota-issues-category"),
+            schedule: fl!("automations-sample-spare-quota-issues-schedule"),
+            description: fl!("automations-sample-spare-quota-issues-description"),
+        },
         "nightly-ci" => LocalizedSample {
             name: fl!("automations-sample-nightly-ci-name"),
             category: fl!("automations-sample-nightly-ci-category"),
             schedule: fl!("automations-sample-nightly-ci-schedule"),
             description: fl!("automations-sample-nightly-ci-description"),
+        },
+        "security-check" => LocalizedSample {
+            name: fl!("automations-sample-security-check-name"),
+            category: fl!("automations-sample-security-check-category"),
+            schedule: fl!("automations-sample-security-check-schedule"),
+            description: fl!("automations-sample-security-check-description"),
+        },
+        "local-review" => LocalizedSample {
+            name: fl!("automations-sample-local-review-name"),
+            category: fl!("automations-sample-local-review-category"),
+            schedule: fl!("automations-sample-local-review-schedule"),
+            description: fl!("automations-sample-local-review-description"),
         },
         _ => LocalizedSample {
             name: sample.name.to_owned(),

@@ -10,15 +10,19 @@ async fn admitted() -> (Node, Node, Apply) {
     let (a, b) = (Node::new(http, 1).await, Node::new(http, 2).await);
     assert_eq!(a.ask(Ask::Found), Answer::Done);
     let fleet = a.view().fleet;
-    let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-    }) else {
+    })
+    else {
         panic!("no bundle");
     };
     a.ask(Ask::Admit {
         bundle,
         signature,
         method: crate::control::fleet::Method::Ssh,
+        level: crate::control::fleet::exchange::LEVEL,
     });
     let apply = Apply {
         fleet: Some(fleet),

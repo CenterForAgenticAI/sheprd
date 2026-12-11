@@ -9,49 +9,88 @@
 //! A machine outlives its tab: closing the tab leaves it running, which the
 //! status bar shows. Quitting the app saves it, and it resumes when next shown.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod agent;
-mod backend;
+pub(crate) mod backend;
 pub(crate) mod borrow;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod configuration;
 mod error;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod guide;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod image;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod install;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod known;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod lend;
+pub(crate) mod live;
 pub(crate) mod metadata;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod quit;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod readiness;
 pub(crate) mod remote;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod settings;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod settings_request;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod store;
-#[cfg(target_os = "macos")]
+pub(crate) mod stream;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod vm;
 
 pub use error::{Error, Result};
+#[cfg(target_os = "linux")]
+pub(crate) use {
+    store::{EMPTY_DISK_BYTES, attach_custom_iso, custom_config_path, eject_custom_iso},
+    vm::{custom_unbootable_hint, display_session},
+};
+
+/// Applies `[machine]` settings at startup and keeps them updated on config reload.
+#[cfg(target_os = "linux")]
+pub(crate) fn install_config(config: &crate::config::MachineConfig, cx: &mut gpui::App) {
+    settings::set_max_active(config.max_active);
+    crate::config::watch::follow(
+        cx,
+        "machine",
+        |config| config.machine,
+        |_, machine| settings::set_max_active(machine.max_active),
+    )
+    .detach();
+}
+
+/// Gracefully shuts down running virtual machines before quitting the app.
+///
+/// On Linux, intercepts quit before `cx.quit()` so KVM guests receive a full
+/// ACPI shutdown grace period instead of being cut short by GPUI's ~200 ms
+/// `on_app_quit` timeout. On macOS, AppKit's `applicationShouldTerminate:`
+/// already holds termination, so this delegates directly to `cx.quit()`.
+pub(crate) fn request_quit(cx: &mut gpui::App) {
+    #[cfg(target_os = "linux")]
+    {
+        quit::request_quit(cx);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        cx.quit();
+    }
+}
 #[cfg(target_os = "macos")]
+pub(crate) use vm::{release, view};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use {
     settings::{Display, Limits, Patch, Settings},
     store::{
         Listing, discard_state, drain_settings, list, queue_settings, queued_settings,
-        resolve_name, update_settings,
+        resolve_name, update_settings_with_guest,
     },
     vm::{
-        Status, capacity, check_capacity, check_capacity_in, delete, release, running, save_image,
-        shut_down, start, status, suspend, view,
+        Status, capacity, check_capacity, check_capacity_in, delete, guest_os, running, save_image,
+        shut_down, start, status, suspend,
     },
 };
 

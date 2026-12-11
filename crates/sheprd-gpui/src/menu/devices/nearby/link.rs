@@ -34,24 +34,39 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.device_setup_unavailable().is_some() || !self.open_menu(window, cx) {
+        if self.device_setup_unavailable().is_some() {
             return false;
         }
-        self.open_device_setup(window, cx);
+        // Another main window's Add Device takes the link: one draft.
+        if let Some(owner) = self.add_device_elsewhere(cx) {
+            if self.menu.page.is_some() {
+                self.dismiss_menu(window, cx);
+            }
+            let link = link.to_owned();
+            owner.defer(cx, move |view, window, cx| {
+                view.open_pairing_link(&link, window, cx);
+            });
+            return true;
+        }
+        if self.menu.add.page.is_none() {
+            self.open_device_setup(window, cx);
+        }
         self.open_source(crate::menu::devices::rail::Source::Nearby, window, cx);
-        let Some(setup) = &self.menu.nearby_setup else {
+        let Some(setup) = &self.menu.add.nearby_setup else {
             return false;
         };
         let input = setup.link.clone();
         input.update(cx, |input, cx| input.set_text_at(link, link.len(), cx));
-        window.focus(&input.read(cx).focus.clone(), cx);
+        // A script opened it: pairing waits for a deliberate confirmation.
+        self.menu.add.opened_without_user_gesture = true;
+        self.focus_add_device(&input.read(cx).focus.clone(), window, cx);
         cx.notify();
         true
     }
 
     /// Pairs with the computer the pasted link names, when it is one.
     pub(super) fn pair_from_link(&mut self, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
+        let Some(setup) = &mut self.menu.add.nearby_setup else {
             return;
         };
         if setup.step != Step::Looking {
@@ -119,6 +134,9 @@ impl SheprdWindow {
                             .bg(rgb(theme.active))
                             .cursor_pointer()
                             .child(fl!("devices-nearby-link-pair"))
+                            .when(self.menu.add.opened_without_user_gesture, |button| {
+                                self.add_device_confirmation(button)
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.pair_from_link(cx);

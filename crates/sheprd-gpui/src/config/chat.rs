@@ -5,14 +5,18 @@
 //! agents = ["pi"] # offer only these installed agents locally; left out, all of them
 //! auto_accept = false # opt in to allow permission requests in attached chats
 //! auto_convert = false
+//! auto_rename_spaces = false
 //! glide = true
 //! launcher = "plus"
 //! layout = "cards"
 //! max_width = 800 # logical pixels; 0 uses the full available width
+//! rail_starts_open = true # false keeps the right-hand pane closed until opened
+//! pi_program = "pi" # the pi-family program a Pi chat starts: "pi", "pi-bolt", or "pig"
 //! code_line_numbers = false
 //! code_stripes = false
-//! render_html = "default" # "always", "never", or "default"
+//! render_html = "always" # "always", "never", or "default" (a card)
 //! wrap_code = false
+//! wizz_shake = 30 # percent; 0 holds the chat still when an agent asks for attention
 //! long_paste_as_file = true
 //! long_paste_chars = 800
 //! long_paste_lines = 11
@@ -37,12 +41,20 @@
 //! scrolls smoothly to a streaming reply's new text; off, the default, the
 //! view jumps to it as each chunk lands.
 //!
+//! `pi_program` picks which pi-family program a Pi chat starts: `pi` itself,
+//! Pi-Bolt, or pig. The choice rides in each chat's environment, and a chat
+//! falls back to the other programs when one is not installed.
+//!
 //! The code keys set how every code block starts out; each block's own
 //! buttons still change that block alone. `wrap_code` wraps long lines,
 //! `code_line_numbers` numbers them, and `code_stripes` alternates their
 //! background. `render_html` picks how an agent's HTML fence starts:
-//! `default` as a card that loads the page on a click, `always` with the
-//! page loaded, `never` as code.
+//! `always` with the page loaded, `default` as a card that loads the page
+//! on a click, `never` as code.
+//!
+//! `wizz_shake` sets how far a chat shakes when an agent's reply asks for
+//! attention with `::wizz`, as a percentage of the widest shake. Zero keeps
+//! the chat still; its dimming, and a paired phone's buzz, still come.
 //!
 //! The long-text keys each set a [`LongText`] rule, which a text meets with
 //! at least its characters or at least its lines. `long_paste_*` attaches
@@ -52,6 +64,7 @@
 mod agents;
 mod html;
 mod launcher;
+mod rail;
 
 use std::collections::BTreeMap;
 
@@ -61,6 +74,8 @@ pub use agents::ChatAgents;
 pub(crate) use agents::{host_key, route_host_key};
 pub use html::HtmlRender;
 pub use launcher::ChatLauncher;
+pub use rail::ChatRailMode;
+pub use sheprd_chat_protocol::PiProgram;
 
 /// Variables kept, and the bytes their names and values take together, so
 /// a `tab.create` request stays small.
@@ -72,8 +87,15 @@ pub(crate) const MAX_WIDTH_RANGE: std::ops::RangeInclusive<u16> = 320..=4_000;
 /// The characters and lines a [`LongText`] rule may ask for.
 pub(crate) const LONG_TEXT_CHARS: std::ops::RangeInclusive<u32> = 1..=99_999;
 pub(crate) const LONG_TEXT_LINES: std::ops::RangeInclusive<u32> = 1..=999;
+/// The strongest wizz shake, in percent; a larger value is refused.
+pub(crate) const MAX_WIZZ_SHAKE: u8 = 100;
+/// A nudge that reads at a glance without throwing the text around.
+pub(crate) const DEFAULT_WIZZ_SHAKE: u8 = 30;
 /// Names the app sets itself, which the table may not replace.
-const RESERVED: [&str; 1] = [crate::chat::PROGRAM_ENV];
+const RESERVED: [&str; 2] = [
+    crate::chat::PROGRAM_ENV,
+    sheprd_chat_protocol::PI_PROGRAM_ENV,
+];
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -88,6 +110,9 @@ pub struct ChatConfig {
     pub auto_accept: bool,
     /// Newly started terminal agents move into chats once settled.
     pub auto_convert: bool,
+    /// Automatically rename unnamed spaces in the background after an agent round trip
+    /// (waiting up to 3 round trips when context is not yet sufficient).
+    pub auto_rename_spaces: bool,
     /// Code blocks number their lines unless a block's own button says otherwise.
     pub code_line_numbers: bool,
     /// Code blocks alternate their lines' background.
@@ -105,8 +130,15 @@ pub struct ChatConfig {
     pub max_width: u16,
     /// Explicit transcript sidecars. Never starts or replaces the pane's agent.
     pub mirrors: Vec<TranscriptMirror>,
+    /// Which pi-family program a Pi chat starts; `pi`, Pi-Bolt, or pig.
+    pub pi_program: PiProgram,
     /// Show the floating always-on-top Dynamic Progress Pill during long agent runs.
     pub progress_pill: bool,
+    /// What draws the right-hand pane beside a native ACP chat (`"luau"`, `"classic"`, or a mod name).
+    pub rail: ChatRailMode,
+    /// Whether a chat's right-hand pane starts open; false keeps it closed
+    /// until its header button opens it.
+    pub rail_starts_open: bool,
     /// Show running Codex/Claude conversations over their existing terminal.
     /// Discovery is opt-in and never starts or resumes an agent.
     pub render_existing: bool,
@@ -114,6 +146,9 @@ pub struct ChatConfig {
     pub render_html: HtmlRender,
     /// Code blocks wrap long lines unless a block's own button says otherwise.
     pub wrap_code: bool,
+    /// How far a `::wizz` shakes the chat, in percent of the widest shake.
+    #[serde(deserialize_with = "deserialize_wizz_shake")]
+    pub wizz_shake: u8,
     /// A long paste attaches as a `.txt` file; see [`Self::long_paste`].
     pub long_paste_as_file: bool,
     #[serde(deserialize_with = "deserialize_long_chars")]
@@ -154,6 +189,7 @@ impl Default for ChatConfig {
             host_agents: BTreeMap::new(),
             auto_accept: false,
             auto_convert: false,
+            auto_rename_spaces: false,
             code_line_numbers: false,
             code_stripes: false,
             env: BTreeMap::new(),
@@ -164,10 +200,14 @@ impl Default for ChatConfig {
             layout: ChatLayoutMode::default(),
             max_width: DEFAULT_MAX_WIDTH,
             mirrors: Vec::new(),
+            pi_program: PiProgram::default(),
             progress_pill: true,
+            rail: ChatRailMode::default(),
+            rail_starts_open: true,
             render_existing: false,
             render_html: HtmlRender::default(),
             wrap_code: false,
+            wizz_shake: DEFAULT_WIZZ_SHAKE,
             long_paste_as_file: true,
             long_paste_chars: 800,
             long_paste_lines: 11,
@@ -248,6 +288,22 @@ pub(super) fn check_max_width(width: u16) -> crate::Result<()> {
         Ok(())
     } else {
         Err(super::Error::InvalidChatWidth.into())
+    }
+}
+
+fn deserialize_wizz_shake<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u8, D::Error> {
+    let shake = u8::try_from(u64::deserialize(deserializer)?).unwrap_or(u8::MAX);
+    check_wizz_shake(shake).map_err(serde::de::Error::custom)?;
+    Ok(shake)
+}
+
+pub(super) fn check_wizz_shake(shake: u8) -> crate::Result<()> {
+    if shake <= MAX_WIZZ_SHAKE {
+        Ok(())
+    } else {
+        Err(super::Error::InvalidWizzShake.into())
     }
 }
 

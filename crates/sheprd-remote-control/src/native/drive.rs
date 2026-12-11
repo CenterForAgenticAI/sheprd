@@ -242,6 +242,13 @@ fn resolve(state: &State, command: Command) -> Result<Drive, Answer> {
         }
         Command::Luau { .. } => return Err(Answer::Invalid),
         Command::Snapshot => return Ok(Drive::Snapshot),
+        Command::Links { computer } if computer.as_deref().is_none_or(phone::valid_id) => {
+            return Ok(Drive::Links { computer });
+        }
+        Command::Retry { computer } if computer.as_deref().is_none_or(phone::valid_id) => {
+            return Ok(Drive::Retry { computer });
+        }
+        Command::Links { .. } | Command::Retry { .. } => return Err(Answer::Invalid),
         Command::Show { text, from } if phone::valid_text(&text) => {
             return Ok(Drive::Show {
                 text,
@@ -249,6 +256,30 @@ fn resolve(state: &State, command: Command) -> Result<Drive, Answer> {
             });
         }
         Command::Show { .. } => return Err(Answer::Invalid),
+        Command::Paste { text, from } if phone::valid_paste(&text) => {
+            return Ok(Drive::Paste {
+                text,
+                from: from.and_then(|pane| pane_screen(state, &layout, pane)),
+            });
+        }
+        Command::Paste { .. } => return Err(Answer::Invalid),
+        Command::AddRelay {
+            endpoint,
+            token,
+            from,
+        } => {
+            let endpoint = sheprd_relay::Endpoint::parse(&endpoint).map_err(|_| Answer::Invalid)?;
+            let token = token.or_else(|| state.relay.as_ref()?.token(&endpoint));
+            // A token goes to a relay only over TLS, as the computers send it.
+            if token.is_some() && !endpoint.is_secure() {
+                return Err(Answer::Invalid);
+            }
+            return Ok(Drive::RequestRelay {
+                endpoint: endpoint.to_string(),
+                token,
+                from: from.and_then(|pane| pane_screen(state, &layout, pane)),
+            });
+        }
         Command::OpenPane { pane } if !phone::valid_id(&pane) => return Err(Answer::Invalid),
         Command::OpenPane { pane } => match pane_screen(state, &layout, pane) {
             Some(screen) => screen,
@@ -268,7 +299,9 @@ fn resolve(state: &State, command: Command) -> Result<Drive, Answer> {
         | Screen::PullRequests
         | Screen::Settings
         | Screen::SettingsPage { .. }
-        | Screen::NewWorkspace => true,
+        | Screen::NewWorkspace
+        // Another computer's page: the phone knows its computers.
+        | Screen::Computer { .. } => true,
     };
     if !there {
         return Err(Answer::NotFound);

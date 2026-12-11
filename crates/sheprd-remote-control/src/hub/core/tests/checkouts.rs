@@ -128,3 +128,19 @@ fn a_full_cache_keeps_its_fresh_readings() {
     checkouts.fill(&mut one, later);
     assert_eq!(checkouts.cached.len(), 1);
 }
+
+#[test]
+fn tmux_workspaces_get_their_checkout_but_its_unlisted_chats_do_not() {
+    let (_dir, main, _linked) = repository();
+    let mut layout = Layout {
+        workspaces: vec![
+            workspace("space-1", &main),
+            workspace(layout::TMUX_UNLISTED, &main),
+        ],
+        ..Layout::default()
+    };
+    Checkouts::default().fill(&mut layout, Instant::now());
+    assert_eq!(layout.workspaces[0].branch.as_deref(), Some("main"));
+    assert!(layout.workspaces[0].worktree.is_some());
+    assert!(layout.workspaces[1].worktree.is_none());
+}

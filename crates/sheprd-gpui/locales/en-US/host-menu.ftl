@@ -2,11 +2,20 @@
 # rename, remove, forward a port, and the terminal theme.
 
 host-menu-rename = Rename…
+host-menu-route = Connection…
 # A switch: the device uses the keys its Herdr server binds.
 host-menu-mute = Mute notifications
-# A switch: the device stays listed, but nothing connects to it until it is
-# switched off again. Its own Herdr keeps running.
+# Tooltip on the header power switch while the device is active.
 host-menu-pause = Pause device
+# Tooltip on the header power switch while the device is paused.
+host-menu-resume = Resume device
+# Subtitle under the device name in the sheet header while paused.
+host-menu-paused-subtitle = Paused · not connected
+# Badge on the Connection row while the device is paused.
+host-menu-paused-badge = Paused
+# A switch on Local's menu: pauses every saved remote device (leaving this
+# computer connected), or resumes them all when all are already paused.
+host-menu-pause-others = Pause all but local
 host-menu-server-keybindings = Use server keybindings
 host-menu-forward-port = Forward port…
 host-menu-theme = Terminal theme…
@@ -96,3 +105,22 @@ host-menu-theme-same-as-app = Same as app
 host-menu-theme-current = Current
 host-menu-theme-hover-hint = Only this device's terminal changes. Hover to preview; Enter or click to save.
 host-menu-theme-select-hint = Only this device's terminal changes; select the device to preview it.
+
+# Transport route picker and latency labels for SSH hosts.
+host-menu-header-route = { $route } · { $target }
+host-menu-header-route-session = { $route } · { $target } · { $session }
+host-menu-route-title = Connection · { $device }
+host-menu-route-auto = Auto (fastest)
+host-menu-route-using = Using { $route }
+host-menu-route-active = Active
+host-menu-route-recheck = Re-check
+host-menu-route-probing = Probing…
+host-menu-route-offline = Offline
+host-menu-route-unknown = —
+host-menu-route-kind-lan = Local
+host-menu-route-kind-tailscale = Tailscale
+host-menu-route-kind-ssh = SSH
+host-menu-route-kind-relay = Relay
+host-menu-route-kind-relay-region = Relay ({ $region })
+host-menu-route-ping = { $ms } ms
+host-menu-route-badge-ping = { $route } · { $ms } ms

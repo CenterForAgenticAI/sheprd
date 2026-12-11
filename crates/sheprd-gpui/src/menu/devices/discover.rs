@@ -310,6 +310,37 @@ fn run_source(source: Source, sender: SyncSender<Event>) {
     let _ = sender.send(Event::Done(source, result));
 }
 
+/// Online Tailscale SSH peers as `(name, target)` pairs for automatic route
+/// discovery. Blocks on local `tailscale status --json`: call off the UI thread.
+pub(crate) fn tailscale_route_peers() -> Vec<(String, String)> {
+    tailscale::peers()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|candidate| (candidate.name, candidate.target))
+        .collect()
+}
+
+/// Local network `_ssh._tcp` peers discovered over Bonjour within `duration`
+/// as `(name, target)` pairs. Skips immediately when Local Network permission
+/// is denied rather than prompting or waiting. Blocks: call off the UI thread.
+pub(crate) fn bonjour_route_peers(duration: Duration) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let _ = bonjour::browse(
+        duration,
+        Duration::ZERO,
+        |_| false,
+        |candidate| {
+            if found.len() < MAX_SUGGESTIONS {
+                found.push((candidate.name, candidate.target));
+                true
+            } else {
+                false
+            }
+        },
+    );
+    found
+}
+
 impl SheprdWindow {
     /// Start a search for the open Add Device form, replacing any earlier one.
     pub(super) fn start_device_discovery(&mut self, cx: &mut Context<Self>) {
@@ -317,7 +348,7 @@ impl SheprdWindow {
     }
 
     pub(super) fn start_device_discovery_with(&mut self, run: Runner, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.device_setup else {
+        let Some(setup) = &mut self.menu.add.device_setup else {
             return;
         };
         let (sender, events) = mpsc::sync_channel(CHANNEL);
@@ -335,6 +366,7 @@ impl SheprdWindow {
                 let searching = this.update(cx, |this, cx| {
                     let searching = this
                         .menu
+                        .add
                         .device_setup
                         .as_mut()
                         .and_then(|setup| setup.discovery.as_mut())

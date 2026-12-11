@@ -9,6 +9,8 @@ Engineering guidance for agents working in this repository. Read this alongside
 - Preserve user and other agents' changes. Never revert unrelated edits.
 - Prefer existing standard traits and generics over unnecessarily concrete APIs.
 - Protect protocol compatibility, bounded resource use, and UI responsiveness.
+- Every user action shows visible feedback within 50 ms, and never later than 200 ms, on desktop and iOS.
+  Work that can last over a second shows its steps or progress. Follow the [UI feedback rules](docs/engineering-guide.md#ui-feedback).
 - Add regression tests for changed behavior and report what was actually verified.
 - Never modify or patch Herdr itself. It is owned by an unrelated external team;
   sibling Herdr checkouts are read-only references. Propose an upstream PR only
@@ -43,6 +45,7 @@ Read the linked sections for the change you are making.
 - For Rust changes, follow the [Rust conventions](docs/engineering-guide.md#rust-conventions) and [dependency rules](docs/engineering-guide.md#dependencies-and-features). Preserve typed errors and their sources. Avoid production `unwrap()` and `expect()`.
 - When editing registries, shared structs, error enums, or resolving lockfile conflicts, follow the [parallel PR guidance](docs/engineering-guide.md#parallel-pull-requests).
 - For native UI work, follow the [GPUI rules](docs/engineering-guide.md#gpui-rules) on threading, rendering, input, activity, and motion. Keep blocking work off the UI thread.
+- For iOS or Android screens, build from the [mobile design system](docs/mobile-design-system.md): its tokens, shared components, and each app's Design Catalog, on both platforms. Use an existing component and tokens rather than one-off styling. Before adding a new component, show the person a mockup and get their confirmation; then add it on both platforms, to both catalogs, and to the [component list](docs/mobile-design-system.md#components) in the same change.
 - For daemon, socket, or terminal changes, follow the [protocol and safety rules](docs/engineering-guide.md#protocol-and-safety). Treat terminal output as untrusted and preserve users' running sessions.
 - When a feature exposes app state or actions that scripts could use, add its command, tests, help, and docs in the same change. Follow the [CLI contract](docs/engineering-guide.md#command-line).
 
@@ -50,7 +53,7 @@ Read the linked sections for the change you are making.
 
 Run relevant quick checks expected to take under 10 seconds each, including compilation. Leave longer checks to CI unless requested or needed to investigate a failure. For docs, review commands, paths, and links and run `git diff --check`.
 
-Follow the [verification guidance](docs/engineering-guide.md#verification) for test placement, native UI checks, platform coverage, and PR labels. Before running [opt-in tests](docs/engineering-guide.md#opt-in-tests), check their sandbox and cleanup requirements. Live tests must use an explicitly selected daemon binary.
+Follow the [verification guidance](docs/engineering-guide.md#verification) for test placement, native UI checks, platform coverage, and PR labels. Before running [opt-in tests](docs/engineering-guide.md#opt-in-tests), check their sandbox and cleanup requirements. Live tests must use an explicitly selected daemon binary. To build and send an over-the-air mobile build of this worktree to a paired phone, run `just ios-ota` (see [ios/README.md](ios/README.md#over-the-air-builds)) or `just android-ota` (see [android/README.md](android/README.md#over-the-air-builds)) and post the returned link in chat as an action button (e.g., `::button[Install with OTA](RETURNED_URL)` on its own line).
 
 ## Changelog
 

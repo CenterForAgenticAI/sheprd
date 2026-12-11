@@ -230,3 +230,292 @@ fn the_sources_json_matches_the_fixture() {
         },
     );
 }
+
+#[tokio::test]
+async fn a_background_creation_is_checked_at_once_then_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, app, _) = with_folders(dir.path());
+    let (_, token) = signed_in(&state, 7);
+    // Refused while the form is still open, as the waiting route is.
+    let request = authorized(
+        post(
+            "/api/v2/creations",
+            json!({"cwd": app, "agent": "claude", "branch": "a..b"}),
+        ),
+        &token,
+    );
+    let (status, _, answer) = send(&state, request).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    // Accepted at once, it then fails at the hub, which has no Herdr here.
+    let request = authorized(
+        post(
+            "/api/v2/creations",
+            json!({"cwd": app, "agent": "claude", "branch": "feat/x"}),
+        ),
+        &token,
+    );
+    let (status, _, answer) = send(&state, request).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    let accepted: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(accepted["step"], "checking_out");
+    let path = format!("/api/v2/creations/{}", accepted["id"].as_str().unwrap());
+    let mut last = serde_json::Value::Null;
+    for _ in 0..200 {
+        let request = Request::get(&path).body(Body::empty()).unwrap();
+        let (status, _, body) = send(&state, authorized(request, &token)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        last = serde_json::from_str(&body).unwrap();
+        if last["step"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(last["step"], "failed", "{last}");
+    assert!(
+        last["error"]
+            .as_str()
+            .is_some_and(|error| !error.is_empty())
+    );
+    // Another phone does not see it.
+    let (_, other) = signed_in(&state, 8);
+    let request = Request::get(&path).body(Body::empty()).unwrap();
+    let (status, _, _) = send(&state, authorized(request, &other)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn the_creation_status_json_matches_the_fixture() {
+    use crate::native::create::creations::{Status, Step};
+    fixtures::check(
+        "creation_status",
+        &[
+            Status {
+                step: Step::CheckingOut,
+                elapsed_ms: 4_200,
+                created: None,
+                error: None,
+            },
+            Status {
+                step: Step::Done,
+                elapsed_ms: 9_100,
+                created: Some(CreatedWorkspace {
+                    pane: Some("p7".into()),
+                    prompted: true,
+                    started: true,
+                    workspace: "w3".into(),
+                }),
+                error: None,
+            },
+            Status {
+                step: Step::Failed,
+                elapsed_ms: 1_300,
+                created: None,
+                error: Some("that branch is checked out elsewhere".into()),
+            },
+        ],
+    );
+}
+
+#[tokio::test]
+async fn pre_creation_uploads_are_stored_and_checked_on_creation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, app, _) = with_folders(dir.path());
+    let (_, token) = signed_in(&state, 7);
+    // Requires auth.
+    let unauth = Request::post("/api/v2/uploads")
+        .body(Body::from(vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a,
+        ]))
+        .unwrap();
+    let (status, _, _) = send(&state, unauth).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Rejects non-image bytes.
+    let bad = authorized(
+        Request::post("/api/v2/uploads")
+            .body(Body::from("not an image"))
+            .unwrap(),
+        &token,
+    );
+    let (status, _, _) = send(&state, bad).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Accepts PNG header bytes and returns an opaque upload id.
+    let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+    let upload = authorized(
+        Request::post("/api/v2/uploads")
+            .body(Body::from(png))
+            .unwrap(),
+        &token,
+    );
+    let (status, _, body) = send(&state, upload).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Unknown upload id is rejected before creating a workspace.
+    let missing = authorized(
+        post(
+            "/api/v2/creations",
+            json!({"cwd": app, "agent": "claude", "branch": "feat/img", "attachments": ["nope"]}),
+        ),
+        &token,
+    );
+    let (status, _, _) = send(&state, missing).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Valid upload id passes validation and starts background creation.
+    let ok = authorized(
+        post(
+            "/api/v2/creations",
+            json!({
+                "cwd": app,
+                "agent": "claude",
+                "branch": "feat/img",
+                "prompt": "Fix this button",
+                "attachments": [id],
+                "start": {"model": "opus", "thought_level": "high"}
+            }),
+        ),
+        &token,
+    );
+    let (status, _, answer) = send(&state, ok).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+}
+
+#[test]
+fn new_options_carries_models_thought_levels_and_modes_from_inventory() {
+    use sheprd_chat_protocol::{
+        Agent, AgentInfo, Choice, ConfigOption, HostAgents, OptionCategory, OptionKind,
+        OptionValue, Setting, Settings,
+    };
+    let info = AgentInfo {
+        agent: Agent::Claude,
+        modes: None,
+        options: vec![
+            ConfigOption {
+                category: OptionCategory::Model,
+                description: None,
+                id: "model".into(),
+                kind: OptionKind::Select {
+                    choices: vec![
+                        Choice {
+                            description: Some("Fast".into()),
+                            group: None,
+                            id: "sonnet".into(),
+                            name: "Sonnet".into(),
+                        },
+                        Choice {
+                            description: Some("Deep".into()),
+                            group: None,
+                            id: "opus".into(),
+                            name: "Opus".into(),
+                        },
+                    ],
+                    current: "sonnet".into(),
+                },
+                name: "Model".into(),
+            },
+            ConfigOption {
+                category: OptionCategory::ThoughtLevel,
+                description: None,
+                id: "effort".into(),
+                kind: OptionKind::Select {
+                    choices: vec![Choice {
+                        description: None,
+                        group: None,
+                        id: "high".into(),
+                        name: "High".into(),
+                    }],
+                    current: "high".into(),
+                },
+                name: "Effort".into(),
+            },
+        ],
+        picked: Some(Settings {
+            agent: "claude".into(),
+            auto_accept: false,
+            mode: None,
+            options: vec![Setting {
+                id: "model".into(),
+                value: OptionValue::Choice { id: "opus".into() },
+            }],
+        }),
+    };
+    let options = NewOptions::from_inventory(
+        &HostAgents { agents: vec![info] },
+        crate::web::Folders {
+            home: None,
+            recent: Vec::new(),
+            roots: Vec::new(),
+        },
+    );
+    assert_eq!(options.agents.len(), 1);
+    let claude = &options.agents[0];
+    assert_eq!(claude.id, "claude");
+    assert_eq!(claude.model_option.as_deref(), Some("model"));
+    assert_eq!(claude.default_model.as_deref(), Some("opus"));
+    assert_eq!(claude.models.len(), 2);
+    assert_eq!(claude.thought_option.as_deref(), Some("effort"));
+    assert_eq!(claude.default_thought.as_deref(), Some("high"));
+    assert_eq!(claude.thought_levels.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn large_inventory_drains_pipe_without_deadlock() {
+    use sheprd_chat_protocol::{
+        Agent, AgentInfo, Choice, ConfigOption, HostAgents, OptionCategory, OptionKind,
+    };
+    use std::os::unix::fs::PermissionsExt as _;
+
+    // Build a >128 KiB JSON inventory (larger than the 64 KiB OS pipe buffer).
+    let long_desc = "x".repeat(4096);
+    let choices: Vec<Choice> = (0..40)
+        .map(|i| Choice {
+            description: Some(long_desc.clone()),
+            group: None,
+            id: format!("model-{i}"),
+            name: format!("Model {i}"),
+        })
+        .collect();
+    let inventory = HostAgents {
+        agents: vec![AgentInfo {
+            agent: Agent::Claude,
+            modes: None,
+            options: vec![ConfigOption {
+                category: OptionCategory::Model,
+                description: None,
+                id: "model".into(),
+                kind: OptionKind::Select {
+                    choices,
+                    current: "model-0".into(),
+                },
+                name: "Model".into(),
+            }],
+            picked: None,
+        }],
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let payload_path = dir.path().join("agents.json");
+    let json = serde_json::to_vec(&inventory).unwrap();
+    assert!(json.len() > 128 * 1024);
+    std::fs::write(&payload_path, &json).unwrap();
+
+    let script = dir.path().join("fake-acp.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ncat '{}'\n", payload_path.display()),
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&script).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&script, perms).unwrap();
+
+    let loaded = super::super::create::list_inventory(&script, Duration::from_secs(2))
+        .expect("large inventory should drain without hitting pipe deadlock");
+    assert_eq!(loaded.agents.len(), 1);
+    assert_eq!(loaded.agents[0].agent, Agent::Claude);
+}

@@ -3,7 +3,9 @@
 //! requests to the daemon and report what came back.
 
 // i18n: migrated
+mod creations;
 mod dispatch;
+mod herdr_request;
 mod kept;
 mod kept_request;
 mod kept_worktrees;
@@ -20,6 +22,7 @@ mod shared_notice;
 mod source;
 mod target;
 
+pub(crate) use creations::SpaceCreationClaim;
 pub(crate) use kept_request::{
     Answer as KeptAnswer, Created as KeptCreated, NotMade as KeptNotMade,
 };
@@ -32,6 +35,7 @@ pub(super) use source::{Source, known_worktree};
 
 use super::{Page, WorkspaceAction, WorkspaceMenuAction, state::Deletion};
 use crate::{SheprdWindow, dialog_input::DialogInput, i18n::fl};
+pub(crate) use creations::Creations;
 use gpui::{prelude::*, *};
 use popover::Label;
 use sheprd_client::{
@@ -848,6 +852,7 @@ impl SheprdWindow {
             ));
             self.menu.error = result.err().map(|error| error.to_string());
         }
+        window.focus(&self.menu.focus, cx);
         cx.notify();
     }
 

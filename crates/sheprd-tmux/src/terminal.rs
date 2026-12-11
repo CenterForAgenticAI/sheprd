@@ -1,9 +1,10 @@
 use super::{
-    Error, HostCommand, Result, Tmux,
+    AgentReport, Error, HostCommand, Result, Tmux,
     control::{self, Message},
 };
 use sheprd_backend::{
-    ClientPaneInputEvent, History, HistoryAnswer, Role, Size, SurfaceUpdate, TerminalId,
+    AgentStatus, ClientPaneInputEvent, History, HistoryAnswer, ProgramState, ProgramStatus, Role,
+    Size, SurfaceUpdate, TerminalId,
 };
 use sheprd_terminal::{Emulator, Surface};
 use std::{
@@ -11,7 +12,10 @@ use std::{
     fmt::Write as _,
     io::{BufReader, Write},
     process::{Child, Stdio},
-    sync::mpsc::{self, Receiver, SyncSender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, SyncSender},
+    },
     time::Duration,
 };
 
@@ -35,11 +39,24 @@ pub struct TmuxTerminal {
     _client: Option<Client>,
     commands: SyncSender<Command>,
     output: Receiver<Message>,
+    wake: Option<SyncSender<Message>>,
     emulator: Emulator,
     surface: Surface,
     role: Role,
     ended: bool,
     pending_exit: Option<sheprd_backend::Exit>,
+    /// The server this client attached, by its PID, and the session, asked
+    /// whether the session ended when the client closes; none in tests.
+    session: Option<Attached>,
+    /// Last OSC 7501 summary published to `SHEPRD_TMUX_REPORT` for this pane,
+    /// used to avoid redundant `tmux set-environment` calls.
+    last_published_status: Option<(AgentStatus, String, Option<String>)>,
+}
+
+struct Attached {
+    tmux: Tmux,
+    id: TerminalId,
+    server: u32,
 }
 
 pub(super) enum Command {
@@ -75,32 +92,62 @@ impl TmuxTerminal {
             "-p",
             "-t",
             &format!("{target}:"),
-            "#{pane_id}",
+            "#{pane_id}|#{pid}",
         ]);
         let response = tmux.run(cmd)?;
-        if response.iter().all(u8::is_ascii_whitespace) {
+        let response = std::str::from_utf8(&response).map_err(|_| Error::Invalid)?;
+        let (pane, server) = response.trim().split_once('|').unwrap_or_default();
+        if pane.is_empty() {
             return Err(Error::MissingPane);
         }
-        let mut facts = std::str::from_utf8(&response)
-            .map_err(|_| Error::Invalid)?
-            .split_whitespace();
-        let pane = facts
-            .next()
+        let pane = Some(pane)
             .filter(|p| {
                 p.strip_prefix('%')
                     .is_some_and(|n| n.parse::<u32>().is_ok())
             })
             .ok_or(Error::Invalid)?
             .to_owned();
-        let emulator = Emulator::new(size, tmux.scrollback);
+        let server = server.parse::<u32>().map_err(|_| Error::Invalid)?;
+        let emulator = match role {
+            Role::Active => Emulator::new(size, tmux.scrollback).answering_status(),
+            Role::Observer => Emulator::new(size, tmux.scrollback),
+        };
         let history_limit = tmux.scrollback.min(100_000);
         let mut cmd = tmux.command();
         cmd.args(["-C", "attach-session", "-t", &target]);
         if role == Role::Observer {
             cmd.args(["-f", "ignore-size,read-only"]);
         }
-        tmux.with_command(cmd, true, |cmd| {
+        let mut terminal = tmux.with_command(cmd, true, |cmd| {
             Self::control(cmd, pane, emulator, history_limit, size, role)
+        })?;
+        terminal.session = Some(Attached {
+            tmux: tmux.clone(),
+            id: id.clone(),
+            server,
+        });
+        Ok(terminal)
+    }
+
+    /// Whether the session this client attached has ended, rather than its
+    /// server having stopped under it. Only the very server it attached,
+    /// answering without that session, proves the end: another pane or the
+    /// phone service may already have started a new server on the socket,
+    /// which never had it. A stopped server is a loss that a new attach may
+    /// recover, and so is any doubt.
+    fn session_ended(&self) -> bool {
+        let Some(attached) = &self.session else {
+            return true;
+        };
+        let mut cmd = attached.tmux.command();
+        // One answer from one server: its PID and every session it has.
+        cmd.args(["display-message", "-p", "#{pid} #{S:#{session_name} }"]);
+        attached.tmux.run(cmd).is_ok_and(|answer| {
+            ended_on(
+                &String::from_utf8_lossy(&answer),
+                attached.server,
+                &attached.id,
+            )
         })
     }
 
@@ -152,6 +199,7 @@ impl TmuxTerminal {
             "refresh-client -B 'sheprd-exit::#{{pane_dead}}/#{{pane_dead_status}}'"
         )?;
         let (send, output) = mpsc::sync_channel(16);
+        let wake = send.clone();
         let (ready, attached) = mpsc::sync_channel(1);
         let read_pane = pane.clone();
         std::thread::Builder::new()
@@ -187,11 +235,14 @@ impl TmuxTerminal {
             _client: Some(client),
             commands,
             output,
+            wake: Some(wake),
             emulator,
             surface: Surface::default(),
             role,
             ended: false,
             pending_exit: None,
+            session: None,
+            last_published_status: None,
         };
         sheprd_backend::Terminal::resize(&mut terminal, size)?;
         Ok(terminal)
@@ -207,11 +258,14 @@ impl TmuxTerminal {
             _client: None,
             commands,
             output,
-            emulator: Emulator::new(size, 100),
+            wake: None,
+            emulator: Emulator::new(size, 100).answering_status(),
             surface: Surface::default(),
             role: Role::Active,
             ended: false,
             pending_exit: None,
+            session: None,
+            last_published_status: None,
         }
     }
 
@@ -225,11 +279,21 @@ impl TmuxTerminal {
                 Ok(Message::Bytes(bytes)) => self.emulator.feed(&bytes),
                 Ok(Message::Resize(size)) => self.emulator.resize(size),
                 Ok(Message::Exit(exit)) => {
-                    self.pending_exit = Some(exit);
-                    self.ended = true;
+                    self.end(exit);
+                    break;
+                }
+                Ok(Message::Closed { server_gone }) => {
+                    let ended = !server_gone && self.session_ended();
+                    // A stopping server waits for every client to leave.
+                    self._client = None;
+                    if !ended {
+                        return Err(Error::ServerStopped);
+                    }
+                    self.end(sheprd_backend::Exit::default());
                     break;
                 }
                 Ok(Message::Failed(error)) => return Err(error),
+                Ok(Message::Wake) => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Error::Invalid),
             }
@@ -243,6 +307,15 @@ impl TmuxTerminal {
             };
         }
         Ok(())
+    }
+
+    /// Reports `exit` and lets the client go: an ended view reads no more,
+    /// and a client left attached would keep a stopping server alive, so
+    /// it could not be started again for a recovery.
+    fn end(&mut self, exit: sheprd_backend::Exit) {
+        self.pending_exit = Some(exit);
+        self.ended = true;
+        self._client = None;
     }
 
     fn command(&mut self, mut cmd: Command) -> Result<()> {
@@ -262,6 +335,71 @@ impl TmuxTerminal {
                     self.drain_output(Duration::from_millis(5))?;
                 }
             }
+        }
+    }
+
+    fn publish_osc_status(&mut self, status: &ProgramStatus) {
+        if self.role != Role::Active || status.id.is_some() {
+            return;
+        }
+        // `sheprd-acp` publishes its own richer AgentReport (including pid and
+        // chat endpoint), so do not overwrite it with an OSC-only summary.
+        if status
+            .app
+            .as_deref()
+            .is_some_and(super::agent::is_acp_program)
+        {
+            return;
+        }
+        let Some(attached) = &self.session else {
+            return;
+        };
+        if status.state == ProgramState::Clear {
+            self.last_published_status = None;
+            // Clear any saved OSC report or stale dead `sheprd-acp` report,
+            // even after detaching and reattaching, while never deleting a
+            // report owned by a live `sheprd-acp` foreground process.
+            if attached
+                .tmux
+                .read_saved_report(&attached.id)
+                .ok()
+                .flatten()
+                .is_some_and(|saved| !saved.is_active_acp())
+            {
+                let _ = attached.tmux.report(&attached.id, None);
+            }
+            return;
+        }
+        let summary = (
+            status.state.to_agent_status(),
+            status.app.clone().unwrap_or_default(),
+            status.title.clone(),
+        );
+        if self.last_published_status.as_ref() == Some(&summary) {
+            return;
+        }
+        // Never clobber an active `sheprd-acp` report owned by a live
+        // foreground `sheprd-acp` process, while still replacing a stale
+        // report left behind if `sheprd-acp` was killed without cleanup.
+        if attached
+            .tmux
+            .read_saved_report(&attached.id)
+            .ok()
+            .flatten()
+            .is_some_and(|saved| saved.is_active_acp())
+        {
+            self.last_published_status = None;
+            return;
+        }
+        let report = AgentReport {
+            pid: 0,
+            status: summary.0,
+            display: summary.1.clone(),
+            title: summary.2.clone(),
+            endpoint: None,
+        };
+        if attached.tmux.report(&attached.id, Some(&report)).is_ok() {
+            self.last_published_status = Some(summary);
         }
     }
 
@@ -303,7 +441,20 @@ impl sheprd_backend::Terminal for TmuxTerminal {
 
     fn next(&mut self, timeout: Duration) -> Result<Vec<SurfaceUpdate>> {
         self.drain_output(self.surface.timeout(timeout))?;
+        if self.role == Role::Active {
+            let replies = self.emulator.take_replies();
+            if !replies.is_empty() {
+                let _ = self.keys(replies);
+            }
+        }
         let mut updates = self.surface.updates(&mut self.emulator, self.ended);
+        let latest_root_status = updates.iter().rev().find_map(|update| match update {
+            SurfaceUpdate::ProgramStatus(status) if status.id.is_none() => Some(status.clone()),
+            _ => None,
+        });
+        if let Some(status) = latest_root_status {
+            self.publish_osc_status(&status);
+        }
         if let Some(exit) = self.pending_exit.take() {
             updates.push(SurfaceUpdate::Ended(exit));
         }
@@ -313,4 +464,19 @@ impl sheprd_backend::Terminal for TmuxTerminal {
     fn history(&mut self, request: &History) -> Result<HistoryAnswer> {
         Ok(self.emulator.history(request)?)
     }
+
+    fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        let wake = self.wake.clone()?;
+        Some(Arc::new(move || {
+            let _ = wake.try_send(Message::Wake);
+        }))
+    }
+}
+
+/// Whether `answer`, a server's PID followed by its session names, proves
+/// that server `server` no longer has session `id`.
+pub(super) fn ended_on(answer: &str, server: u32, id: &TerminalId) -> bool {
+    let mut words = answer.split_whitespace();
+    words.next().and_then(|pid| pid.parse::<u32>().ok()) == Some(server)
+        && words.all(|name| name != id.as_str())
 }

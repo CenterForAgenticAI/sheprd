@@ -174,6 +174,22 @@ impl Store {
         true
     }
 
+    /// Forgets the retained projects named by scope and sidebar id, saving
+    /// once; how many went. Only the reopen entries go, never a folder.
+    pub(crate) fn forget_closed_projects(&mut self, named: &[(Scope, String)]) -> usize {
+        let before = self.closed_projects.len();
+        self.closed_projects.retain(|project| {
+            !named
+                .iter()
+                .any(|(scope, id)| project.scope == scope.as_str() && project.id == *id)
+        });
+        let forgotten = before - self.closed_projects.len();
+        if forgotten > 0 {
+            self.persist_closed_projects();
+        }
+        forgotten
+    }
+
     /// Forgets the retained project of a folder and keeps the close in
     /// flight from remembering it again: an explicit close leaves no row.
     pub(crate) fn suppress_project_close(
@@ -189,6 +205,38 @@ impl Store {
         self.suppressed
             .push_back((scope.as_str().to_owned(), boot.to_owned(), id.to_owned()));
         self.forget_closed_project_path(scope, cwd);
+    }
+
+    /// The folder and repository key (Git's common directory) of each of
+    /// `scope`'s retained linked worktrees, which merged cleanup or `herdr
+    /// worktree remove` may delete after their row is kept.
+    pub(crate) fn closed_linked_worktree_paths(&self, scope: &Scope) -> Vec<(String, String)> {
+        self.closed_projects(scope)
+            .filter_map(|project| {
+                let tree = project.worktree.as_ref().filter(|tree| tree.linked)?;
+                Some((project.cwd.clone(), tree.key.clone()))
+            })
+            .collect()
+    }
+
+    /// Forgets `scope`'s retained linked worktrees whose folder is one of
+    /// `removed`: a row for a checkout that no longer exists cannot reopen.
+    pub(crate) fn forget_removed_closed_worktrees(
+        &mut self,
+        scope: &Scope,
+        removed: &[String],
+    ) -> bool {
+        let before = self.closed_projects.len();
+        self.closed_projects.retain(|project| {
+            project.scope != scope.as_str()
+                || !project.worktree.as_ref().is_some_and(|tree| tree.linked)
+                || !removed.contains(&project.cwd)
+        });
+        let changed = self.closed_projects.len() != before;
+        if changed {
+            self.persist_closed_projects();
+        }
+        changed
     }
 
     pub(super) fn forget_closed_project_path(&mut self, scope: &Scope, cwd: &str) {
@@ -208,5 +256,22 @@ impl Store {
                 projects: self.closed_projects.clone(),
             });
         }
+    }
+}
+
+impl ClosedProject {
+    /// Whether this project belongs to the repository at `repo`, an
+    /// absolute path naming its Git directory, the main checkout holding
+    /// that `.git` directory, or this project's own folder.
+    pub(crate) fn in_repository(&self, repo: &Path) -> bool {
+        if Path::new(&self.cwd) == repo {
+            return true;
+        }
+        let Some(tree) = &self.worktree else {
+            return false;
+        };
+        let key = Path::new(&tree.key);
+        key == repo
+            || (key.file_name().is_some_and(|name| name == ".git") && key.parent() == Some(repo))
     }
 }

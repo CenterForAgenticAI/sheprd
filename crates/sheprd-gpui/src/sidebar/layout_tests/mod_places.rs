@@ -9,6 +9,7 @@ fn text(text: &str) -> Node {
         size: Size::Normal,
         weight: Weight::Normal,
         truncate: false,
+        strike: false,
     })
 }
 
@@ -180,6 +181,10 @@ fn sidebar_mods_never_take_the_lists_height(cx: &mut gpui::TestAppContext) {
             let tree = Node::Column(Container {
                 gap: Gap::Small,
                 align: sheprd_mods::Align::Stretch,
+                id: None,
+                action: None,
+                expanded: None,
+                aria_label: None,
                 children: lines.collect(),
             });
             view.mods.insert_drawn(
@@ -215,6 +220,7 @@ fn status_mods_never_push_out_the_apps_controls(cx: &mut gpui::TestAppContext) {
                 Some(text(&label)),
             );
         }
+        view.config.status_bar.theme = crate::config::status_bar::Button::Label;
         view
     });
     cx.update(|window, cx| full_draw(window, cx).clear(cx));

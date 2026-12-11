@@ -30,7 +30,10 @@ fn member_view(fleet: &str) -> View {
         equivocating: Vec::new(),
         suspended: Vec::new(),
         pending: 0,
+        tunneled: Vec::new(),
+        online: Vec::new(),
         heads: Vec::new(),
+        locators: Vec::new(),
         hosted: None,
     }
 }
@@ -125,16 +128,12 @@ fn allowing_with_the_switch_ticked_admits_the_computer_to_this_fleet(cx: &mut Te
         Fleet::install(cx);
         Fleet::set_view(cx, Some(member_view(OURS)));
     });
-    open(&view, cx);
     wait(cx);
     draw(cx);
     assert!(cx.debug_bounds("remote-pair-computer-fleet").is_some());
     let shown = cx.update(|_, cx| {
         let view = view.read(cx);
-        line(
-            view.menu.remote_pairing.as_ref().unwrap().pairing.phase(),
-            cx,
-        )
+        line(view.dialog.pairing.phase(), cx)
     });
     assert_eq!(shown, Some(Line::Add { fleet: OURS.into() }));
     let allow = cx.debug_bounds("remote-pair-allow").unwrap().center();
@@ -158,12 +157,11 @@ fn unticked_daemon(_: &Path, request: &Request) -> Result<Response, control::Err
 #[gpui::test]
 fn unticking_the_switch_pairs_only(cx: &mut TestAppContext) {
     UNTICKED_LOG.lock().unwrap().clear();
-    let (view, cx) = window(cx, true, unticked_daemon);
+    let (_view, cx) = window(cx, true, unticked_daemon);
     cx.update(|_, cx| {
         Fleet::install(cx);
         Fleet::set_view(cx, Some(member_view(OURS)));
     });
-    open(&view, cx);
     wait(cx);
     draw(cx);
     let switch = cx
@@ -193,12 +191,11 @@ fn other_daemon(_: &Path, request: &Request) -> Result<Response, control::Error>
 #[gpui::test]
 fn a_computer_in_another_fleet_is_told_and_pairs_only(cx: &mut TestAppContext) {
     OTHER_LOG.lock().unwrap().clear();
-    let (view, cx) = window(cx, true, other_daemon);
+    let (_view, cx) = window(cx, true, other_daemon);
     cx.update(|_, cx| {
         Fleet::install(cx);
         Fleet::set_view(cx, Some(member_view(OURS)));
     });
-    open(&view, cx);
     wait(cx);
     draw(cx);
     assert!(cx.debug_bounds("remote-pair-computer-fleet").is_none());

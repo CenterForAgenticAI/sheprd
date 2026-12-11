@@ -95,6 +95,19 @@ fn a_nearby_code_shows_while_the_qr_waits_for_the_claim() {
         pairing.phase(),
         Phase::Showing { nearby_code: Some(code), .. } if code == "906492"
     ));
+    // Once a nearby device holds the code, poll faster so hosts and Allow appear promptly.
+    assert!(
+        pairing
+            .next(now + POLL + Duration::from_millis(100))
+            .is_none()
+    );
+    let faster = pairing.next(now + POLL + NEARBY_POLL).unwrap();
+    assert_eq!(
+        faster.request,
+        Request::Pairing {
+            id: PairingId("p1".into())
+        }
+    );
 }
 
 #[test]

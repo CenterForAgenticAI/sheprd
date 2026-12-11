@@ -13,6 +13,7 @@ fn delivery(pane: &str, pending: Option<Arc<()>>) -> Delivery {
         until: Instant::now() + HOLD,
         pending,
         copies: None,
+        revealed: None,
     }
 }
 

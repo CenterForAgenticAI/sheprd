@@ -1,11 +1,14 @@
 //! Delivering notes the user wrote to the agent they are about, whether they
 //! annotate a page the agent showed or review the changes it made. A batch
 //! goes one way only: to the agent when it waits in `browser feedback
-//! --wait`, otherwise pasted into its pane once it is idle, and kept for
-//! `browser feedback` when its pane is gone or must not be typed into.
-//! Until a pane or `browser feedback` takes a tab's batch, the tab can
-//! withdraw it. Nothing joins a running turn: the daemon offers this client
-//! no method to prompt an agent mid-run, only the pane input it types into.
+//! --wait`, to a Sheprd chat as its next prompt, typed into a herdr-core
+//! agent through its core, otherwise pasted into its pane once it is idle
+//! and in view, and kept for `browser feedback` when its pane is gone or
+//! must not be typed into. Until a pane or `browser
+//! feedback` takes a tab's batch, the tab can withdraw it. Nothing joins a
+//! running turn: a chat queues the prompt behind it, and the daemon offers
+//! this client no method to prompt a terminal agent mid-run, only the pane
+//! input it types into.
 // i18n: migrated
 use crate::i18n::fl;
 use crate::{
@@ -120,6 +123,10 @@ impl PendingSend {
             .queue
             .iter()
             .any(|delivery| carries(delivery.pending.as_ref(), &self.live))
+            || deliveries
+                .typing
+                .iter()
+                .any(|typing| typing.waiting() && typing.carries(&self.live))
         {
             Some(Queued::UntilIdle)
         } else if feedback.is_some_and(|feedback| feedback.holds(&self.live)) {
@@ -141,7 +148,15 @@ impl PendingSend {
         deliveries
             .queue
             .retain(|delivery| !carries(delivery.pending.as_ref(), &self.live));
+        // A batch still waiting for a herdr-core agent is taken back,
+        // unless it went to the core meanwhile.
+        let typed_back = deliveries
+            .typing
+            .iter_mut()
+            .filter(|typing| typing.carries(&self.live))
+            .any(core::Typing::withdraw);
         let withdrawn = deliveries.queue.len() < queued
+            || typed_back
             || feedback.is_some_and(|feedback| feedback.withdraw(&self.live));
         withdrawn.then_some(self.last)
     }
@@ -216,6 +231,8 @@ struct Delivery {
     until: Instant,
     pending: Option<Arc<()>>,
     copies: Option<Copies>,
+    /// When the pane was asked into view, for a paste that waits for it.
+    revealed: Option<Instant>,
 }
 
 /// The window's notes still waiting for their agents, and the agent that
@@ -224,6 +241,9 @@ struct Delivery {
 pub(crate) struct Deliveries {
     queue: Vec<Delivery>,
     reveal: Option<reveal::Reveal>,
+    /// Batches on their way into herdr-core agents.
+    typing: Vec<core::Typing>,
+    next_typing: u64,
 }
 
 impl Deliveries {
@@ -242,6 +262,24 @@ pub(crate) fn agent<'a>(
         .agents
         .iter()
         .find(|agent| agent.pane_id == pane_id)
+}
+
+/// Whether Herdr 1 takes this client's input for `pane_id`: the pane is in
+/// the tab the client shows, which is not zoomed on another pane (Herdr's
+/// `shell_client_views_pane`). A snapshot that names no tab, as an older
+/// daemon's may, is trusted to show it.
+fn views(snapshot: &ClientShellSnapshot, pane_id: &str) -> bool {
+    let Some(pane) = snapshot.panes.iter().find(|pane| pane.pane_id == pane_id) else {
+        return false;
+    };
+    let Some(focused) = snapshot.focused_tab_id.as_deref() else {
+        return true;
+    };
+    let zoomed = snapshot
+        .tabs
+        .iter()
+        .any(|tab| tab.tab_id == pane.tab_id && tab.zoomed);
+    focused == pane.tab_id && (!zoomed || snapshot.focused_pane_id.as_deref() == Some(pane_id))
 }
 
 /// Which of a list's notes Send delivers, given whether each was sent: the
@@ -368,6 +406,24 @@ impl SheprdWindow {
                 Flash::success(fl!("agent-notes-sent-waiting")),
                 Delivered::Agent,
             )
+        } else if self.prompt_chat(&target, &text) {
+            drop(pending);
+            (Flash::success(fl!("agent-notes-sent")), Delivered::Agent)
+        } else if let Some((agent, backend)) = self.core_agent(&target).and_then(|agent| {
+            let backend = self.core_backend(&agent)?;
+            Some((agent, backend))
+        }) {
+            self.type_core_notes(
+                backend,
+                agent,
+                crate::browser::Batch { target, text },
+                pending,
+                cx,
+            );
+            (
+                Flash::success(fl!("agent-notes-will-send")),
+                Delivered::Agent,
+            )
         } else if let Some((snapshot, found)) =
             shown.and_then(|snapshot| Some((snapshot, agent(snapshot, &target.pane_id)?)))
         {
@@ -385,6 +441,7 @@ impl SheprdWindow {
                 until: Instant::now() + HOLD,
                 pending,
                 copies,
+                revealed: None,
             });
             let flash = if busy {
                 Flash::success(fl!("agent-notes-will-send"))
@@ -412,6 +469,43 @@ impl SheprdWindow {
         };
         self.show_flash(flash, cx);
         delivered
+    }
+
+    /// Sends notes to the Sheprd chat in the target pane as its next prompt,
+    /// as its composer would: a running turn queues them, and no paste
+    /// depends on what Herdr sees in the chat's terminal. `false` when this
+    /// window has no such chat there, including one that only observes an
+    /// agent's own terminal, which is typed into as before.
+    fn prompt_chat(&mut self, target: &FeedbackKey, text: &str) -> bool {
+        use crate::chat::Surface;
+        use sheprd_chat_protocol::{Command, MAX_PROMPT_SIZE};
+        if text.len() > MAX_PROMPT_SIZE {
+            return false;
+        }
+        let herdr = crate::browser::scope(&self.endpoints[self.selected_endpoint]) == target.scope;
+        let core = self.core_pane_scope(&target.pane_id).as_ref() == Some(&target.scope);
+        let Some(chat) = self.chats.pane_mut(&target.pane_id) else {
+            return false;
+        };
+        let ours = match chat.target.surface {
+            Surface::Herdr => herdr,
+            Surface::Core(_) | Surface::RemoteCore { .. } => core,
+        };
+        if !ours || chat.target.existing.is_some() {
+            return false;
+        }
+        let origin = Some(chat.target.origin());
+        match chat.send(Command::Prompt {
+            attachments: Vec::new(),
+            origin,
+            text: text.to_owned(),
+        }) {
+            Ok(_) => true,
+            Err(error) => {
+                tracing::warn!(%error, "Could not send notes to the chat");
+                false
+            }
+        }
     }
 
     /// Delivers notes written in `origin`'s session to the agent in `pane`
@@ -511,6 +605,7 @@ impl SheprdWindow {
 
     /// Pastes held notes into agents that became idle. Runs every tick.
     pub(crate) fn poll_deliveries(&mut self, cx: &mut Context<Self>) {
+        self.poll_typing(cx);
         if self.deliveries.queue.is_empty() {
             return;
         }
@@ -519,6 +614,12 @@ impl SheprdWindow {
         let queued = deliveries.len();
         let mut copied = Vec::new();
         let mut stale = false;
+        // One pane is brought into view at a time: the window keeps one
+        // reveal, so a second would replace the first.
+        let mut revealing = deliveries
+            .iter()
+            .find(|delivery| delivery.revealed.is_some_and(|at| now < at + reveal::WAIT))
+            .map(|delivery| delivery.target.pane_id.clone());
         for delivery in deliveries {
             // Feedback is keyed by daemon, not session: once the session the
             // batch was written in is gone, its pane ID may name another
@@ -575,6 +676,43 @@ impl SheprdWindow {
                 }
                 continue;
             }
+            // Herdr 1 drops, without an error, input for a pane this client
+            // does not view, so a paste there would be lost and only the
+            // reveal after it would show the pane: the next Send would work.
+            // The pane comes into view first, and the paste waits for it.
+            if present.is_some_and(|snapshot| !views(snapshot, &delivery.target.pane_id)) {
+                let pane = &delivery.target.pane_id;
+                let turn = revealing.as_ref().is_none_or(|revealed| revealed == pane);
+                match delivery.revealed {
+                    // Another pane is coming into view: this one waits its
+                    // turn, as long as it would wait for a busy agent.
+                    None if !turn && now < delivery.until => self.deliveries.queue.push(delivery),
+                    None if turn => {
+                        if revealing.is_none() {
+                            self.request_reveal(delivery.origin.clone(), pane);
+                            revealing = Some(pane.clone());
+                        }
+                        let mut delivery = delivery;
+                        delivery.revealed = Some(now);
+                        self.deliveries.queue.push(delivery);
+                    }
+                    Some(at) if now < at + reveal::WAIT => self.deliveries.queue.push(delivery),
+                    None | Some(_) => {
+                        let (flash, delivered) = keep_for_feedback(
+                            crate::browser::Batch {
+                                target: delivery.target,
+                                text: delivery.text,
+                            },
+                            delivery.pending,
+                            Kept::Unreachable,
+                            cx,
+                        );
+                        collect_copy(&mut copied, delivery.copies, delivered.copy());
+                        self.show_flash(flash, cx);
+                    }
+                }
+                continue;
+            }
             let group = delivery.copies.clone();
             collect_copy(&mut copied, group, self.paste_into_pane(delivery, cx));
         }
@@ -584,7 +722,7 @@ impl SheprdWindow {
                 .filter_map(Copies::text)
                 .collect::<Vec<_>>()
                 .join("\n");
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
         }
         if stale {
             self.show_flash(Flash::warning(fl!("agent-notes-daemon-not-selected")), cx);
@@ -654,6 +792,7 @@ impl SheprdWindow {
     }
 }
 
+mod core;
 mod reveal;
 #[cfg(test)]
 mod tests;

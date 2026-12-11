@@ -50,23 +50,17 @@ jobs:
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
     name: Workflow Security
-    # Members' runs use our own Linux VMs when CI_LINUX_ARM_RUNNER names
-    # them, as the checks job does: every other job waits for this one, and
-    # hosted runners are shared with every repository of the account.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_LINUX_ARM_RUNNER || '"ubuntu-latest"') }}
+    # Runs on hosted Ubuntu so this ~10s audit never waits behind 14-minute
+    # Rust builds on the small self-hosted Linux VM pool.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Shares the runner's checkout with the build jobs: keep target/.
-          clean: ${{ runner.environment != 'self-hosted' }}
           persist-credentials: false
-      - name: Clean the self-hosted checkout but its build
-        if: runner.environment == 'self-hosted'
-        run: bash scripts/ci-clean-self-hosted.sh
-      - uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           advanced-security: false
           online-audits: false
@@ -93,24 +87,18 @@ jobs:
       windows: ${{ steps.scope.outputs.windows }}
       windows_native: ${{ steps.changes.outputs.windows_native }}
       windows_package: ${{ steps.changes.outputs.windows_package }}
-    # Members' runs use our own Linux VMs when CI_LINUX_ARM_RUNNER names
-    # them, as the checks job does: every other job waits for this one, and
-    # hosted runners are shared with every repository of the account.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_LINUX_ARM_RUNNER || '"ubuntu-24.04"') }}
+    # Runs on hosted Ubuntu so this ~10s gate never stalls every downstream
+    # job behind 14-minute Rust builds on the small self-hosted Linux VM pool.
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Shares the runner's checkout with the build jobs: keep target/.
-          clean: ${{ runner.environment != 'self-hosted' }}
           # The range being checked is history the default shallow clone lacks.
           fetch-depth: 0
           persist-credentials: false
-      - name: Clean the self-hosted checkout but its build
-        if: runner.environment == 'self-hosted'
-        run: bash scripts/ci-clean-self-hosted.sh
       - name: Check every commit subject the changelog will publish
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -139,6 +127,10 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/tests/test_ci_clean_self_hosted.py
+      - name: Test the self-hosted runners' job hook
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/tests/test_ci_runner_job_hook.py
       - name: Detect build and test inputs
         id: changes
         env:
@@ -265,11 +257,11 @@ jobs:
         with:
           key: checks-${{ matrix.features }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Hosted ARM64 Linux runners have 16 GB RAM; building and linking the
-      # all-features workspace tests with GNU ld at full parallelism OOM-kills
-      # the VM. Use lld and bound Cargo to 2 jobs instead.
-      - name: Bound Cargo memory on hosted ARM64 all-features builds
-        if: runner.environment != 'self-hosted' && matrix.runner == 'ubuntu-24.04-arm' && matrix.features == 'all'
+      # ARM64 Linux runners (both hosted 16 GB VMs and self-hosted runners
+      # running default/all legs concurrently) can OOM when GNU ld links the
+      # workspace test targets in parallel. Use lld and bound Cargo jobs.
+      - name: Bound Cargo memory on ARM64 Linux builds
+        if: matrix.runner == 'ubuntu-24.04-arm'
         run: |
           if ! command -v ld.lld >/dev/null 2>&1; then
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true update
@@ -297,6 +289,13 @@ jobs:
         run: |
           python3 scripts/test_check_i18n.py
           python3 scripts/check-i18n.py
+      - name: Check mobile design tokens
+        if: matrix.features == 'default'
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 scripts/test_mobile_tokens.py
+          python3 scripts/mobile-tokens.py --check
       - name: Test mockup feedback receiver
         if: matrix.features == 'default'
         run: python3 .claude/skills/gpui-mockup/scripts/test_wait.py
@@ -498,7 +497,7 @@ jobs:
           key: windows-package
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build optimized Windows executables
-        run: cargo build --locked --release -p sheprd-gpui -p sheprd-launcher -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-nearby --target "$TARGET"
+        run: cargo build --locked --release -p sheprd-gpui -p sheprd-launcher -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-nearby --target "$TARGET"
       - name: Smoke-test the optimized executable as the release does
         run: python scripts/release/smoke-cli.py "target/$TARGET/release/sheprd.exe"
       # The package requires the pinned herdr-core beside the app, as the
@@ -533,10 +532,9 @@ jobs:
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
     name: Website and docs
     needs: commits
-    # Members' runs use our own Linux VMs when CI_LINUX_ARM_RUNNER names
-    # them, as the checks job does: every other job waits for this one, and
-    # hosted runners are shared with every repository of the account.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_LINUX_ARM_RUNNER || '"ubuntu-24.04"') }}
+    # Runs on hosted Ubuntu: Python-only check that needs no target/ cache and
+    # should not contend with Rust builds on the self-hosted Linux VM pool.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -545,12 +543,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Shares the runner's checkout with the build jobs: keep target/.
-          clean: ${{ runner.environment != 'self-hosted' }}
           persist-credentials: false
-      - name: Clean the self-hosted checkout but its build
-        if: runner.environment == 'self-hosted'
-        run: bash scripts/ci-clean-self-hosted.sh
       - name: Check the docs site
         run: |
           python3 -m venv "$RUNNER_TEMP/docs-venv"
@@ -573,10 +566,9 @@ jobs:
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
-    # Members' runs use our own Linux VMs when CI_LINUX_ARM_RUNNER names
-    # them, as the checks job does: every other job waits for this one, and
-    # hosted runners are shared with every repository of the account.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_LINUX_ARM_RUNNER || '"ubuntu-24.04"') }}
+    # Runs on hosted Ubuntu so this ~2s rollup gate finishes immediately once
+    # builds complete instead of re-queuing on the self-hosted Linux VM pool.
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:

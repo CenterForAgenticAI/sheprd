@@ -10,7 +10,7 @@ use {
     futures_lite::future::or,
     moonframe::{
         Data, Handle, HostView, Moonframe, Native, ViewInit,
-        gpui_kit::{prelude::*, *},
+        gpui_kit::{component::window_paddings, prelude::*, *},
     },
     serde_json::Value,
     std::{
@@ -24,6 +24,7 @@ use {
 
 mod budget;
 mod details;
+mod layouts;
 mod native_region;
 mod theme;
 
@@ -132,6 +133,7 @@ impl Native for Bridge {
 #[derive(Clone)]
 struct Feeds {
     details_scope: details::Scope,
+    device_load: Feed,
     load: Feed,
     main: Feed,
     theme: Feed,
@@ -140,6 +142,7 @@ struct Feeds {
 /// What each of [`Feeds`] last took.
 #[derive(Default)]
 struct Published {
+    device_load: Option<Value>,
     load: Option<Value>,
     main: Option<Value>,
     theme: Option<Value>,
@@ -159,10 +162,13 @@ impl Feeds {
         if let Ok(mut current) = self.details_scope.lock() {
             *current = scope.map(str::to_owned);
         }
+        let device_load = self
+            .device_load
+            .offer(&mut last.device_load, state.device_load);
         let load = self.load.offer(&mut last.load, state.load);
         let main = self.main.offer(&mut last.main, state.main);
         let theme = self.theme.offer(&mut last.theme, state.theme);
-        load && main && theme
+        device_load && load && main && theme
     }
 }
 
@@ -253,9 +259,36 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| project_group_action(message))
         .or_else(|| flag("fold_all").map(Action::FoldAll))
         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))
+        .or_else(|| flag("toggle_merge_hosts").map(|_| Action::ToggleMergeHosts))
+        .or_else(|| flag("three_pane").map(Action::SetThreePane))
+        .or_else(|| {
+            text("reveal_workspace").map(|workspace| Action::RevealWorkspace {
+                endpoint: endpoint.clone(),
+                workspace: Some(workspace),
+            })
+        })
+        .or_else(|| {
+            flag("clear_reveal_workspace").map(|_| Action::RevealWorkspace {
+                endpoint: None,
+                workspace: None,
+            })
+        })
         .or_else(|| flag("open_build_pr").map(|_| Action::OpenBuildPullRequest))
+        .or_else(|| main_ci(message))
         .or_else(|| text("usage").map(Action::Usage))
         .or_else(|| flag("usage_refresh").map(|_| Action::UsageRefresh))
+}
+
+/// A click in the Details pane's CI block: `open_main_ci = true` opens the
+/// branch's runs, and with `check = n` (from 1, as Luau counts) that check.
+fn main_ci(message: &Data) -> Option<Action> {
+    message.get("open_main_ci").and_then(Data::as_bool)?;
+    let check = match message.get("check").and_then(Data::as_f64) {
+        Some(n) if n >= 1.0 && n.fract() == 0.0 => Some(n as usize - 1),
+        Some(_) => return None,
+        None => None,
+    };
+    Some(Action::OpenMainCi(check))
 }
 
 /// A drag of the sidebar's edge: `pointer = { sidebar_width = true }` sends
@@ -310,6 +343,12 @@ struct Shared {
     actions: Receiver<Action>,
     feeds: Feeds,
     host: Option<Host>,
+    /// True once the shell mounted a dedicated `region "host"` anchor so
+    /// sizes, overlays, and state publishing stay alive even when a
+    /// full-canvas layout zooms away `region "body"`.
+    host_region: bool,
+    /// Ensures `take_actions` and `publish_state` are spawned once per window.
+    services_started: bool,
     startup: Option<Startup>,
     /// Told the window changed, or a provider started.
     wake: Sender<()>,
@@ -385,8 +424,10 @@ pub(crate) fn run() -> ExitCode {
     // One is enough: a wake only says to look.
     let (wake, woken) = bounded(1);
     let details = details::Details::default();
+    let layouts = layouts::Layouts::default();
     let feeds = Feeds {
         details_scope: details.scope.clone(),
+        device_load: Feed::new(wake.clone()),
         load: Feed::new(wake.clone()),
         main: Feed::new(wake.clone()),
         theme: Feed::new(wake.clone()),
@@ -395,11 +436,17 @@ pub(crate) fn run() -> ExitCode {
         actions,
         feed: feeds.main.clone(),
     };
-    let (load, theme) = (feeds.load.clone(), feeds.theme.clone());
+    let (device_load, load, theme) = (
+        feeds.device_load.clone(),
+        feeds.load.clone(),
+        feeds.theme.clone(),
+    );
     let shared = Rc::new(RefCell::new(Shared {
         actions: received,
         feeds,
         host: None,
+        host_region: false,
+        services_started: false,
         startup: Some(startup),
         wake,
         woken,
@@ -433,6 +480,8 @@ pub(crate) fn run() -> ExitCode {
         .log_layer(crate::embed::log_layer())
         .native("sheprd", move || bridge.clone())
         .native("sheprd_details", move || details.clone())
+        .native("sheprd_device_load", move || device_load.clone())
+        .native("sheprd_layouts", move || layouts.clone())
         .native("sheprd_load", move || load.clone())
         .native("sheprd_theme", move || theme.clone())
         .view("sheprd", move |init: &ViewInit, window, cx| {
@@ -447,12 +496,12 @@ const TERMINAL_CONTEXT: &str = "Terminal";
 
 /// One region of the main window, where Luau placed it.
 struct SheprdRegion {
-    /// Over the whole window, for the main region; see `render`.
+    /// Over the whole window, for the host/main region; see `render`.
     overlay: Option<AnyView>,
     /// The main region's watch on the keyboard; see `keep_terminal_focus`.
     _focus: Vec<Subscription>,
     _sizes: Option<Subscription>,
-    view: AnyView,
+    view: Option<AnyView>,
 }
 
 impl SheprdRegion {
@@ -464,6 +513,7 @@ impl SheprdRegion {
     ) -> Self {
         let host = host(shared, window, cx);
         let name = init.props().get("region").and_then(Data::as_str);
+        let is_host_anchor = name == Some("host");
         let region = match name {
             Some("activity") => Some(Region::ActivityBar),
             Some("activity_editor") => Some(Region::ActivityBarWithEditor),
@@ -474,22 +524,51 @@ impl SheprdRegion {
             Some("devices") => Some(Region::Devices),
             Some("full_header") => Some(Region::FullHeader),
             Some("header") => Some(Region::Header),
+            Some("menu_bar") => Some(Region::MenuBar),
             Some("sidebar") => Some(Region::Sidebar),
             Some("sidebar_title") => Some(Region::SidebarTitle),
             Some("status") => Some(Region::StatusBar),
             Some("titlebar") => Some(Region::TitleBar),
             _ => None,
         };
-        let view = match region {
-            Some(region) => host.region(region, cx),
-            None => host.layout_main(name == Some("body"), cx),
+        let is_main = !is_host_anchor && region.is_none();
+        if is_host_anchor {
+            shared.borrow_mut().host_region = true;
+        }
+        // Start state publishing and action handling once per window, regardless
+        // of which region mounts first (e.g. launching directly into a
+        // full-canvas layout where `region "body"` is zoomed away).
+        let should_start_services = {
+            let mut s = shared.borrow_mut();
+            if s.services_started {
+                false
+            } else {
+                s.services_started = true;
+                true
+            }
+        };
+        if should_start_services {
+            let s = shared.borrow();
+            take_actions(host.clone(), s.actions.clone(), window, cx);
+            publish_state(host.clone(), s.feeds.clone(), s.woken.clone(), window, cx);
+            let _ = s.wake.try_send(());
+        }
+        let view = if is_host_anchor {
+            None
+        } else {
+            Some(match region {
+                Some(region) => host.region(region, cx),
+                None => host.layout_main(name == Some("body"), cx),
+            })
         };
         #[cfg(feature = "integration-test")]
-        if region.is_none() {
-            drive(&view, window, cx);
+        if let Some(view) = view.as_ref().filter(|_| is_main) {
+            drive(view, window, cx);
         }
-        // The main region tells the layout what size the others want.
-        let sizes = region.is_none().then(|| {
+        // Attach shell size reporting and the window-wide overlay on `region "host"`,
+        // or fall back to `region "body"` / `"main"` for custom layouts without it.
+        let owns_shell_hooks = is_host_anchor || (is_main && !shared.borrow().host_region);
+        let sizes = owns_shell_hooks.then(|| {
             let messenger = init.messenger();
             let mut last = None;
             let mut report = move |sizes: Sizes| {
@@ -500,8 +579,11 @@ impl SheprdRegion {
                         ("devices", f64::from(sizes.devices).into()),
                         ("full_header", sizes.full_header.into()),
                         ("header", f64::from(sizes.header).into()),
+                        ("header_right", f64::from(sizes.header_right).into()),
+                        ("header_top", f64::from(sizes.header_top).into()),
                         ("height", f64::from(sizes.height).into()),
                         ("left", f64::from(sizes.left).into()),
+                        ("menu_bar", f64::from(sizes.menu_bar).into()),
                         ("sidebar_region", sizes.sidebar_region.into()),
                         ("zen", sizes.zen.into()),
                         ("sidebar_title", f64::from(sizes.sidebar_title).into()),
@@ -517,23 +599,12 @@ impl SheprdRegion {
                 report(sizes);
             })
         });
-        let overlay = region.is_none().then(|| host.region(Region::Overlay, cx));
-        let focus = match region {
-            None => keep_terminal_focus(host.focus_handle(cx), window, cx),
-            Some(_) => Vec::new(),
+        let overlay = owns_shell_hooks.then(|| host.region(Region::Overlay, cx));
+        let focus = if is_main {
+            keep_terminal_focus(host.clone(), window, cx)
+        } else {
+            Vec::new()
         };
-        if region.is_none() {
-            let shared = shared.borrow();
-            take_actions(host.clone(), shared.actions.clone(), window, cx);
-            publish_state(
-                host.clone(),
-                shared.feeds.clone(),
-                shared.woken.clone(),
-                window,
-                cx,
-            );
-            let _ = shared.wake.try_send(());
-        }
         Self {
             overlay,
             _focus: focus,
@@ -550,37 +621,46 @@ impl SheprdRegion {
 /// would leave typing going nowhere until the terminal is clicked. A field
 /// in the layout, or one of Sheprd's own, has a focus of its own that does
 /// not contain the terminals, and keeps the keyboard.
-fn keep_terminal_focus(
-    terminal: FocusHandle,
+fn keep_terminal_focus<V: 'static>(
+    host: Host,
     window: &mut Window,
-    cx: &mut Context<SheprdRegion>,
+    cx: &mut Context<V>,
 ) -> Vec<Subscription> {
-    reclaim_focus(terminal.clone(), window, cx);
-    let (out, lost, active) = (terminal.clone(), terminal.clone(), terminal);
+    let terminal = host.focus_handle(cx);
+    let menu = host.menu_focus_handle(cx);
+    reclaim_focus(&host, window, cx);
+    let (terminal_out, menu_out, lost, active) = (host.clone(), host.clone(), host.clone(), host);
     vec![
-        cx.on_focus_out(&out.clone(), window, move |_, _, window, cx| {
-            reclaim_focus(out.clone(), window, cx);
+        cx.on_focus_out(&terminal, window, move |_, _, window, cx| {
+            reclaim_focus(&terminal_out, window, cx);
+        }),
+        cx.on_focus_out(&menu, window, move |_, _, window, cx| {
+            reclaim_focus(&menu_out, window, cx);
         }),
         cx.on_focus_lost(window, move |_, window, cx| {
-            reclaim_focus(lost.clone(), window, cx);
+            reclaim_focus(&lost, window, cx);
         }),
         cx.observe_window_activation(window, move |_, window, cx| {
             if window.is_window_active() {
-                reclaim_focus(active.clone(), window, cx);
+                reclaim_focus(&active, window, cx);
             }
         }),
     ]
 }
 
-/// Once the focus settles, gives it to `terminal` if it rests on nothing or
-/// on something containing it.
-fn reclaim_focus(terminal: FocusHandle, window: &mut Window, cx: &mut Context<SheprdRegion>) {
+/// Once the focus settles, gives it to the open menu or `terminal` if it
+/// rests on nothing or on something containing it.
+fn reclaim_focus<V: 'static>(host: &Host, window: &mut Window, cx: &mut Context<V>) {
+    let host = host.clone();
     window.defer(cx, move |window, cx| {
-        let idle = window
-            .focused(cx)
-            .is_none_or(|focused| focused != terminal && focused.contains(&terminal, window));
+        let terminal = host.focus_handle(cx);
+        let target = host.idle_focus_handle(cx);
+        let idle = window.focused(cx).is_none_or(|focused| {
+            focused != target
+                && (focused.contains(&terminal, window) || focused.contains(&target, window))
+        });
         if idle {
-            window.focus(&terminal, cx);
+            window.focus(&target, cx);
         }
     });
 }
@@ -683,26 +763,51 @@ fn terminal_keys() -> [KeyBinding; 2] {
 
 impl HostView for SheprdRegion {}
 
+/// The visible window frame inside any client-side shadow margin.
+///
+/// On Linux compositors without server-side decorations (such as GNOME
+/// Wayland), Moonframe's `WindowBorder` pads untiled edges with a transparent
+/// shadow band. Anchoring the window overlay to this frame keeps Edge Light,
+/// toasts, menus, and backdrops flush with the visible window instead of
+/// floating in the shadow margin.
+fn overlay_bounds(window: &Window) -> Bounds<Pixels> {
+    overlay_bounds_for(window.viewport_size(), window_paddings(window))
+}
+
+fn overlay_bounds_for(viewport: Size<Pixels>, paddings: Edges<Pixels>) -> Bounds<Pixels> {
+    let width = (viewport.width - paddings.left - paddings.right).max(px(0.));
+    let height = (viewport.height - paddings.top - paddings.bottom).max(px(0.));
+    Bounds::new(point(paddings.left, paddings.top), size(width, height))
+}
+
+fn anchored_overlay(bounds: Bounds<Pixels>, overlay: impl IntoElement) -> Deferred {
+    deferred(
+        anchored()
+            .position_mode(AnchoredPositionMode::Window)
+            .position(bounds.origin)
+            .child(
+                div()
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
+                    .child(overlay),
+            ),
+    )
+}
 impl Render for SheprdRegion {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // Menus and toasts use window coordinates and cover every region. They
         // are painted here rather than placed by Luau: they are not part of the
         // layout, and as an element they would cover it for Inspect.
-        let overlay = self.overlay.clone().map(|overlay| {
-            let size = window.viewport_size();
-            deferred(
-                anchored()
-                    .position_mode(AnchoredPositionMode::Window)
-                    .position(point(px(0.), px(0.)))
-                    .child(div().w(size.width).h(size.height).child(overlay)),
-            )
-        });
+        let overlay = self
+            .overlay
+            .clone()
+            .map(|overlay| anchored_overlay(overlay_bounds(window), overlay));
         // `Terminal` keeps Moonframe's Escape off: it belongs to the terminal.
         native_region::NativeRegion(
             div()
                 .key_context(TERMINAL_CONTEXT)
                 .size_full()
-                .child(self.view.clone())
+                .children(self.view.clone())
                 .children(overlay)
                 .into_any_element(),
         )

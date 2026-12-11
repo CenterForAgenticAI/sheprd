@@ -76,6 +76,9 @@ pub(crate) struct View {
 pub(crate) struct Summary {
     pub(crate) connected: bool,
     pub(crate) status: sheprd_chat_protocol::Status,
+    /// Where the chat stands, which says what `status` cannot: that it asks,
+    /// or needs the person to sign in.
+    pub(crate) standing: sheprd_chat_protocol::Standing,
     /// The oldest question waiting for an answer.
     pub(crate) question: Option<sheprd_chat_protocol::Permission>,
     pub(crate) questions: usize,
@@ -91,20 +94,10 @@ pub(crate) struct Summary {
     pub(crate) last_turn_ended_ms: Option<u64>,
     pub(crate) agent: String,
     pub(crate) usage_percent: Option<u8>,
-}
-
-/// When the latest turn ended: `None` when none has, or the program that
-/// ended it predates the time stamp, rather than an older turn's time.
-pub(crate) fn last_turn_ended_ms(transcript: &Transcript) -> Option<u64> {
-    transcript
-        .entries
-        .iter()
-        .rev()
-        .find_map(|entry| match &entry.kind {
-            sheprd_chat_protocol::EntryKind::Turn(turn) => Some(turn.ended_ms),
-            _ => None,
-        })
-        .flatten()
+    /// Work the agent started that runs on past its turn, such as a
+    /// background shell ([`Transcript::still_running`]): a row keeps its
+    /// working mark until it ends.
+    pub(crate) running: usize,
 }
 
 /// The start of the first prompt in `transcript` that says anything, on
@@ -335,6 +328,7 @@ impl Chat {
         let transcript = &state.transcript;
         Summary {
             connected: state.connected,
+            standing: transcript.standing(),
             status: transcript.status.clone(),
             question: transcript.permissions.first().cloned(),
             questions: transcript.permissions.len(),
@@ -343,18 +337,22 @@ impl Chat {
                 .iter()
                 .rev()
                 .find_map(|entry| match &entry.kind {
-                    sheprd_chat_protocol::EntryKind::Agent { text } => Some(excerpt(text, 140)),
+                    sheprd_chat_protocol::EntryKind::Agent { text } => Some(excerpt(
+                        &crate::push::directives::without_next_steps(text),
+                        140,
+                    )),
                     _ => None,
                 }),
             first_prompt: first_prompt(transcript),
             row_summary: lock(&self.row_summary).clone(),
             turn_started_ms: transcript.turn.map(|turn| turn.started_ms),
-            last_turn_ended_ms: last_turn_ended_ms(transcript),
+            last_turn_ended_ms: transcript.last_turn_ended_ms(),
             agent: transcript.agent.clone(),
             usage_percent: transcript
                 .usage
                 .as_ref()
                 .map(sheprd_chat_protocol::Usage::percent),
+            running: transcript.still_running(),
         }
     }
 
@@ -434,6 +432,7 @@ impl Chat {
         // A close that came while connecting is seen here.
         if self.closed.load(Ordering::SeqCst) {
             closer.close();
+            *lock(&self.closer) = None;
             return;
         }
         let (sender, queued) = mpsc::sync_channel(MAX_COMMANDS);
@@ -443,6 +442,8 @@ impl Chat {
             since,
             version: VERSION,
             drafts: true,
+            auth: true,
+            viewed: true,
         };
         if thread::Builder::new()
             .name("herdr-remote-chat-writer".into())
@@ -450,6 +451,7 @@ impl Chat {
             .is_err()
         {
             closer.close();
+            *lock(&self.closer) = None;
             return;
         }
         *lock(&self.writer) = Some(sender);
@@ -461,6 +463,7 @@ impl Chat {
         }
         *lock(&self.writer) = None;
         closer.close();
+        *lock(&self.closer) = None;
         // Commands in flight end with the connection.
         lock(&self.acks).clear();
     }
@@ -496,6 +499,7 @@ impl Chat {
                 self.publish(Event::Change { change, cursor }, all);
                 true
             }
+            ServerMessage::History { .. } | ServerMessage::Outline { .. } => false,
             ServerMessage::Ack { id, rejected } => {
                 if let Some(sender) = lock(&self.acks).remove(&id) {
                     let _ = sender.send(rejected);

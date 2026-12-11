@@ -18,6 +18,7 @@ tmux = ["dep:sheprd-tmux"]
 server = [
     "dep:aes-gcm",
     "dep:axum",
+    "dep:flate2",
     "dep:futures-lite",
     "dep:getrandom",
     "dep:gix",
@@ -26,6 +27,7 @@ server = [
     "dep:hyper",
     "dep:hyper-util",
     "dep:if-addrs",
+    "dep:listeners",
     "dep:maud",
     "dep:mdns-sd",
     "dep:sheprd-backend",
@@ -34,11 +36,15 @@ server = [
     "dep:pulldown-cmark",
     "dep:quinn",
     "dep:rcgen",
+    "dep:resvg",
     "dep:rustls",
     "dep:sheprd-apns",
     "sheprd-relay/client",
     "dep:sheprd-terminal",
     "dep:sheprd-tunnel",
+    "dep:sheprd-library",
+    "dep:sheprd-traces",
+    "dep:sheprd-usage",
     "dep:socket2",
     "dep:sysinfo",
     "dep:time",
@@ -83,7 +89,7 @@ sha2.workspace                 = true
 # The pairing dialog's QR code, drawn by Sheprd.
 qrcode.workspace              = true
 # The macOS user ID the LaunchAgent loads under, and the server's host name.
-rustix                        = { features = ["system"], workspace = true }
+rustix                        = { features = ["process", "system"], workspace = true }
 serde.workspace               = true
 serde_json.workspace          = true
 # `enroll` replaces a host's Sheprd settings whole, as Sheprd does.
@@ -99,6 +105,8 @@ uuid.workspace                = true
 
 aes-gcm        = { optional = true, workspace = true }
 axum           = { optional = true, workspace = true }
+# Live socket messages to a phone that asks for them compressed.
+flate2         = { optional = true, workspace = true }
 futures-lite   = { optional = true, workspace = true }
 getrandom      = { optional = true, workspace = true }
 gix            = { optional = true, workspace = true }
@@ -118,6 +126,7 @@ pulldown-cmark = { optional = true, workspace = true }
 # The relay connection a desktop's claim and `relay-connect` dial over.
 quinn          = { optional = true, workspace = true }
 rcgen          = { optional = true, workspace = true }
+resvg          = { optional = true, workspace = true }
 rustls         = { optional = true, workspace = true }
 sheprd-backend = { optional = true, workspace = true }
 sheprd-core-client.workspace = true
@@ -125,9 +134,14 @@ sheprd-session = { optional = true, workspace = true }
 sheprd-terminal = { optional = true, workspace = true }
 sheprd-tmux = { optional = true, workspace = true }
 sheprd-tunnel  = { features = ["tokio"], optional = true, workspace = true }
+sheprd-library = { optional = true, workspace = true }
+sheprd-traces  = { features = ["card"], optional = true, workspace = true }
+sheprd-usage   = { optional = true, workspace = true }
 socket2        = { optional = true, workspace = true }
 # This computer's CPU and memory, shown above its workspaces on a phone.
 sysinfo        = { optional = true, workspace = true }
+# Who holds the HTTPS port when it is taken (`server::port`).
+listeners      = { optional = true, workspace = true }
 time           = { optional = true, workspace = true }
 # `relay-connect` carries SSH between its stdio and the tunnel.
 tokio          = { features = ["fs", "io-std", "io-util"], optional = true, workspace = true }

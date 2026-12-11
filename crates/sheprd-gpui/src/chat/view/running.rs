@@ -156,7 +156,11 @@ impl SheprdWindow {
                     }))
             })
             .when(idle, |words| {
-                words.child(super::working::pulse(theme.primary(), &look))
+                words.child(super::working::pulse(
+                    "chat-running-pulse",
+                    theme.primary(),
+                    &look,
+                ))
             })
             .when(!idle, |words| {
                 words.child(div().text_color(rgb(theme.muted)).child("\u{b7}"))

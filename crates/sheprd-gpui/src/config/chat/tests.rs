@@ -225,6 +225,44 @@ fn the_layout_is_read_and_saved_by_name() {
 }
 
 #[test]
+fn the_pi_program_is_read_and_saved_by_name() {
+    let config = crate::config::Config::parse("[chat]\npi_program = \"pi-bolt\"").unwrap();
+    assert_eq!(config.chat.pi_program, PiProgram::PiBolt);
+    assert!(crate::config::Config::parse("[chat]\npi_program = \"pig2\"").is_err());
+    assert_eq!(
+        crate::config::Config::parse("").unwrap().chat.pi_program,
+        PiProgram::Pi
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config-gpui.local.toml");
+    std::fs::write(&path, "[chat.env]\nGH_HOST = \"ghe.example\"\n").unwrap();
+    for &program in PiProgram::ALL {
+        crate::config::Config::save_preference_path(
+            crate::config::preferences::Preference::ChatPiProgram(program),
+            &path,
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let config = crate::config::Config::parse(&text).unwrap();
+        assert_eq!(config.chat.pi_program, program);
+        assert_eq!(config.chat.env.get("GH_HOST").unwrap(), "ghe.example");
+    }
+}
+
+#[test]
+fn the_pi_program_variable_is_reserved_from_the_chat_env() {
+    let env = BTreeMap::from([(
+        sheprd_chat_protocol::PI_PROGRAM_ENV.to_owned(),
+        "pi-bolt".to_owned(),
+    )]);
+    assert!(matches!(
+        check_env(&env),
+        Err(crate::chat::Error::EnvironmentName { .. })
+    ));
+}
+
+#[test]
 fn chats_jump_to_new_output_unless_glide_is_on() {
     assert!(!crate::config::Config::parse("").unwrap().chat.glide);
     let dir = tempfile::tempdir().unwrap();
@@ -245,6 +283,7 @@ fn chats_jump_to_new_output_unless_glide_is_on() {
 
 mod agents;
 mod auto_accept;
+mod auto_rename_spaces;
 mod code;
 mod launcher;
 
@@ -286,6 +325,30 @@ fn message_effects_default_on_and_the_switch_persists() {
     Config::edit_key_at(&path, &daemon, key, None).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(Config::parse(&saved).unwrap().chat.message_effects);
+}
+
+#[test]
+fn wizz_shake_defaults_to_a_nudge_and_refuses_more_than_full() {
+    use crate::config::{Config, preferences::Preference};
+    assert_eq!(
+        Config::parse("").unwrap().chat.wizz_shake,
+        DEFAULT_WIZZ_SHAKE
+    );
+    for shake in [0, 55, MAX_WIZZ_SHAKE] {
+        let text = format!("[chat]\nwizz_shake = {shake}");
+        assert_eq!(Config::parse(&text).unwrap().chat.wizz_shake, shake);
+    }
+    for text in ["101", "300", "-1", "\"strong\""] {
+        assert!(Config::parse(&format!("[chat]\nwizz_shake = {text}")).is_err());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config-gpui.local.toml");
+    Config::save_preference_path(Preference::ChatWizzShake(0), &path).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(Config::parse(&saved).unwrap().chat.wizz_shake, 0);
+    assert!(Config::save_preference_path(Preference::ChatWizzShake(101), &path).is_err());
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(Config::parse(&saved).unwrap().chat.wizz_shake, 0);
 }
 
 #[test]

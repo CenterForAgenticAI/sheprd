@@ -24,6 +24,9 @@ const OUTPUT_LIMIT: usize = 16 * 1024;
 /// Call only after the user explicitly chose this host's GitHub CLI sign-in.
 /// The credential stays in memory; callers must never forward it to a client.
 pub fn token() -> Result<SecretString> {
+    if crate::transport::installed() {
+        return Err(crate::Error::Authentication);
+    }
     let mut command = sheprd_client::new_command("gh");
     // An app opened from the Dock or a desktop launcher has a minimal PATH.
     sheprd_client::login_env::apply(&mut command);
@@ -37,6 +40,9 @@ pub fn token() -> Result<SecretString> {
 /// never one taken from a remote URL unread. The credential stays in memory
 /// and is never logged.
 pub fn token_for(host: &str) -> Result<SecretString> {
+    if crate::transport::installed() {
+        return Err(crate::Error::Authentication);
+    }
     let mut command = sheprd_client::new_command("gh");
     sheprd_client::login_env::apply(&mut command);
     command
@@ -107,6 +113,7 @@ pub(super) fn process_error(error: crate::Error) -> crate::Error {
 }
 
 mod error;
+pub mod host;
 #[cfg(test)]
 mod tests;
 

@@ -6,8 +6,7 @@ fn values<'a>(log_tails: &'a [Option<String>], run_ids: &'a [Option<String>]) ->
         time: "03:00",
         log_tails,
         run_ids,
-        pr: None,
-        space: None,
+        ..Values::default()
     }
 }
 
@@ -61,7 +60,10 @@ fn resolving_a_call_fills_every_field() {
             worktree: Some("fix-{date}".to_owned()),
             base: None,
             space: None,
+            cwd: None,
             wait: false,
+            reuse: false,
+            read_only: false,
         },
         check: true,
         timeout: None,
@@ -77,7 +79,10 @@ fn resolving_a_call_fills_every_field() {
             worktree: Some("fix-2026-10-22".to_owned()),
             base: None,
             space: None,
+            cwd: None,
             wait: false,
+            reuse: false,
+            read_only: false,
         }
     );
     assert!(resolved.env.is_empty());

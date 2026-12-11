@@ -169,29 +169,53 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         crate::code_server::Launcher::install(cx);
         crate::code_server::Hosts::install(cx);
         crate::px0::Launcher::install(cx);
-        // Nor do they install or ask the remote control service.
-        crate::remote::Supervisor::install(cx);
-        // Machines added over Bluetooth are reached through their relays.
-        crate::remote::nearby::desktop::install(cx);
+        // Nor do they, or the demo, install or ask the remote control
+        // service, or reach other machines.
+        let demo = crate::demo::active();
+        if !demo {
+            crate::remote::Supervisor::install(cx);
+            // Machines added over Bluetooth are reached through their relays.
+            crate::remote::nearby::desktop::install(cx);
+        }
         crate::device_tags::DeviceTags::install(cx);
+        crate::remote::host_pull_requests::HostPullRequests::install(cx);
         crate::agent_favorites::AgentFavorites::install(cx);
         crate::agent_read::AgentRead::install(cx);
-        crate::relay_sharing::RelaySharing::install(cx);
-        crate::fleet::Fleet::install(cx);
+        if !demo {
+            crate::relay_sharing::RelaySharing::install(cx);
+            crate::fleet::Fleet::install(cx);
+        }
         // Nor do they read the user's agent sessions.
         crate::traces::service::Service::install(cx);
+        // Nor do they, or the demo, count the person's clicks and keys.
+        if !demo {
+            crate::habits::install(cx);
+        }
+        crate::library::service::Service::install(cx);
         crate::text_shortcuts::Store::install(cx);
         #[cfg(feature = "cloud")]
-        crate::cloud::install_idle_checks(cx);
+        if !demo {
+            crate::cloud::install_idle_checks(cx);
+        }
         // Nor do they follow the user's saved SSH host choices.
         let ssh = cx.global::<InitialAppearance>().config.ssh.clone();
         crate::config::ssh_hosts::install(&ssh, cx);
+        #[cfg(target_os = "linux")]
+        {
+            let machine = cx.global::<InitialAppearance>().config.machine.clone();
+            crate::machine::install_config(&machine, cx);
+        }
     }
     let language = cx.global::<InitialAppearance>().config.language.clone();
     crate::i18n::install(&language, cx);
     app_icon::install();
     #[cfg(target_os = "macos")]
     crate::accessibility::window_focus::install();
+    let still_motion = cx.global::<InitialAppearance>().config.power.still_motion;
+    crate::motion::set_power_policy(still_motion, cx);
+    crate::motion::follow_system(cx);
+    crate::contrast::follow_system(cx);
+    crate::config::follow_system_accent(cx);
     crate::caffeine::install(cx);
     let start_keep_awake = personal
         && cx
@@ -205,13 +229,26 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         });
     }
     crate::endpoint::watch_network();
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     crate::app_badge::install(cx);
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| crate::machine::request_quit(cx));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &ShowLogs, cx| log_window::open(cx));
+    cx.on_action(|action: &crate::actions::TryDemo, cx| {
+        crate::demo::ui::try_demo(action.preset, cx);
+    });
+    cx.on_action(|_: &crate::actions::ResetDemo, cx| crate::demo::ui::reset(cx));
+    cx.on_action(|_: &crate::actions::ExitDemo, cx| cx.quit());
+    // The demo's phone daemon is the demo app's own child: it ends with it.
+    if crate::demo::active() {
+        cx.on_app_quit(|_| {
+            crate::demo::phone::stop();
+            async {}
+        })
+        .detach();
+    }
     cx.on_action(|action: &crate::actions::TogglePseudoLocale, cx| {
         crate::i18n::toggle_pseudo(action.pseudo, cx);
     });
@@ -288,6 +325,10 @@ pub(crate) fn open_additional_window_then(
 /// the Moonframe build's included, must run them first: the app starts
 /// `current_exe()` with these arguments and waits for its answer.
 pub(crate) fn run_helpers(args: &mut Vec<std::ffi::OsString>) -> Option<std::process::ExitCode> {
+    // `sheprd-notify` posts as the app through this while no window runs.
+    if let Some(exit) = crate::window::system_notifications::run_post_helper(args) {
+        return Some(exit);
+    }
     #[cfg(target_os = "macos")]
     if let Some(exit) = crate::window::run_clipboard_helper(args) {
         return Some(exit);
@@ -331,6 +372,10 @@ pub(crate) fn run() -> std::process::ExitCode {
     if let Some(exit) = run_helpers(&mut args) {
         return exit;
     }
+    // Before anything reads the environment the demo app replaces.
+    if let Some(exit) = crate::demo::enter(&mut args) {
+        return exit;
+    }
     // A build with the `moonframe` feature opens the Luau window on a plain
     // launch, when the user chose Moonframe; everything else stays
     // the app's own.
@@ -341,6 +386,8 @@ pub(crate) fn run() -> std::process::ExitCode {
         if args.is_empty() {
             crate::restart_manager::register();
         }
+        #[cfg(target_os = "macos")]
+        crate::metal_latency::install();
         return crate::luau_window::run();
     }
     // A control command asked for JSON gets its usage errors as JSON too.
@@ -381,11 +428,12 @@ pub(crate) fn run() -> std::process::ExitCode {
             }
         }
     }
-    // On Windows a plain second launch, from the Start menu or the launcher,
-    // brings the running app forward rather than starting another beside it
-    // that could not take the control pipe. A link it could not hand over
-    // starts the app with that link instead.
-    #[cfg(windows)]
+    // On Windows and Linux a plain second launch, from the Start menu or
+    // desktop launcher, brings the running app forward rather than starting
+    // another beside it that could not take the control socket or saved-tab
+    // lock. A link it could not hand over starts the app with that link
+    // instead.
+    #[cfg(any(windows, target_os = "linux"))]
     if pending_link.is_none()
         && let Some(exit) = focus_running(&mode, &target, crate::control::send_focus)
     {
@@ -415,6 +463,10 @@ pub(crate) fn run() -> std::process::ExitCode {
         );
         println!(
             // i18n: data
+            "  --demo              Open a demo with made-up projects and agents; touches nothing of yours"
+        );
+        println!(
+            // i18n: data
             "  browser open URL    Show URL in a browser tab of the running app (see browser --help)"
         );
         // i18n: data
@@ -425,7 +477,7 @@ pub(crate) fn run() -> std::process::ExitCode {
         #[cfg(feature = "integration-test")]
         println!(
             // i18n: data
-            "  --integration-test  Run native GUI checks (requires explicit --socket)\n  --sidebar-test      Run native sidebar fixtures without connecting to a daemon\n  --performance-test  Measure native dense-terminal hover/scroll without a daemon (macOS)"
+            "  --integration-test  Run native GUI checks (requires explicit --socket)\n  --sidebar-test      Run native sidebar fixtures without connecting to a daemon\n  --performance-test  Measure native dense-terminal hover/scroll without a daemon"
         );
         #[cfg(feature = "mockup")]
         println!(
@@ -492,6 +544,10 @@ pub(crate) fn run() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
+    #[cfg(target_os = "macos")]
+    crate::metal_latency::install();
+    #[cfg(target_os = "linux")]
+    crate::browser::linux::init();
     crate::composition::application(appearance.dark.config.backdrop.translucent())
         .with_assets(icons::Icons)
         .run(move |cx| {
@@ -508,12 +564,13 @@ pub(crate) fn run() -> std::process::ExitCode {
                     if performance_test {
                         std::process::exit(1);
                     }
-                    cx.quit();
+                    crate::machine::request_quit(cx);
                 }
             })
             .detach();
-            // Native test modes and CLI invocations never start an updater worker.
-            let updater = if mode == LaunchMode::Normal {
+            // Native test modes, CLI invocations, and the demo never start
+            // an updater worker.
+            let updater = if mode == LaunchMode::Normal && !crate::demo::active() {
                 let updates = cx.global::<InitialAppearance>().config.updates;
                 let mut updater = updater::Updater::start(updates.channel);
                 updater.set_auto_update(updates.auto_update);
@@ -580,7 +637,7 @@ pub(crate) fn run() -> std::process::ExitCode {
 /// status once it has. `None` starts the app: none answers, or the one that
 /// does could not come forward (another version, or a hung window), and a
 /// second app beats leaving the click with nothing to show.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn focus_running(
     mode: &cli::LaunchMode,
     target: &ConnectTarget,

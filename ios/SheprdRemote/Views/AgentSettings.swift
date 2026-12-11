@@ -15,6 +15,7 @@ struct AgentSettingsDestination: View {
         case .github: GitHubSettingsView()
         case .notifications: NotificationSettingsView()
         case .privacy: PrivacySettingsView()
+        case .providers: UsageScreen()
         case .relays: RelaysView()
         case .sounds: SoundsSettingsView()
         case .terminalKeys: TerminalKeysView()

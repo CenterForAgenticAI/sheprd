@@ -1,14 +1,49 @@
 //! The state mods read, built from what the window already holds: each
-//! listed host's sessions, Herdr 1's and on this computer Herdr 2's. Usage and the pull request are not offered yet,
-//! so those topics read as empty.
+//! listed host's sessions, Herdr 1's and the app's over Herdr 2 and tmux,
+//! each workspace with its keeper and each tab and agent with its backend.
+//! Usage and the pull request are not offered yet, so those topics read as
+//! empty.
 
-use crate::{SheprdWindow, state::ConnectionStatus};
+use crate::browser::{Location, Store};
+use crate::{
+    SheprdWindow,
+    chat::{
+        chats::ChatPane,
+        rail_folds::RailSection,
+        view::rail::{
+            activity::{Group, elapsed, running_detail},
+            short_path,
+        },
+    },
+    i18n::fl,
+    notifications::safe_text,
+    pull_request::Tone as PrTone,
+    state::ConnectionStatus,
+};
+use gpui::{App, Window};
+use sheprd_backend::TerminalId;
+use sheprd_chat_protocol::{Activity, ActivityState, PlanStatus};
 use sheprd_client::protocol::AgentStatus as WireStatus;
-use sheprd_mods::{Agent, AgentStatus, Focus, Host, State, Tab, Workspace};
+use sheprd_mods::{
+    Agent, AgentStatus, Backend, Chat, ChatActivity, ChatActivityState, ChatChangedFile,
+    ChatLabels, ChatPlanItem, ChatPlanStatus, ChatPullRequest, Focus, Host, Keeper, State, Tab,
+    Workspace,
+};
+#[cfg(feature = "greptile")]
+use sheprd_mods::{ChatGreptile, ChatGreptileFinding};
+use sheprd_session::Keeper as SessionKeeper;
+
+const RAIL_ROWS: usize = 24;
+
+/// Maximum items copied into each list of [`sheprd_mods::Chat`], matching the
+/// `sheprd-mods` table cap so huge agent plans or diffs stay bounded on the UI
+/// thread.
+pub(crate) const MAX_CHAT_ITEMS: usize = 512;
 
 impl SheprdWindow {
-    pub(crate) fn mods_state(&self) -> State {
+    pub(crate) fn mods_state(&self, window: &Window, cx: &App) -> State {
         let mut state = State::default();
+        let store = cx.try_global::<Store>();
         // A kept workspace's tabs are the app's: the one shown is the
         // active group's.
         let kept_tab = self
@@ -32,7 +67,7 @@ impl SheprdWindow {
                 name: endpoint.label.clone(),
                 connected: matches!(live.status, ConnectionStatus::Connected),
             });
-            // Herdr 1's workspaces, then those the app keeps for Herdr 2.
+            // Herdr 1's workspaces, then those the app keeps for Herdr 2 and tmux.
             let sessions = self.sessions(index);
             let selected = index == self.selected_endpoint;
             // The selected host's front is the window's; another host's is
@@ -45,32 +80,42 @@ impl SheprdWindow {
                     .as_ref()
                     .and_then(|session| session.focused.clone())
             };
-            for workspace in sessions.workspaces() {
-                let in_front = front.as_deref() == Some(workspace.id.as_str());
-                let shown = in_front.then_some(kept_tab.as_deref()).flatten();
-                state.workspaces.push(Workspace {
-                    id: workspace.id.clone(),
-                    host: endpoint.id.clone(),
-                    name: workspace.label.clone(),
-                    focused: in_front,
-                    tabs: workspace
-                        .tabs
-                        .iter()
-                        .map(|tab| Tab {
-                            id: tab.id.clone(),
-                            name: tab.label.clone(),
-                            focused: tab.focused || shown == Some(tab.id.as_str()),
-                        })
-                        .collect(),
-                });
+            for (keeper, session) in sessions.keyed() {
+                for workspace in &session.workspaces {
+                    let in_front = front.as_deref() == Some(workspace.id.as_str());
+                    let shown = in_front.then_some(kept_tab.as_deref()).flatten();
+                    state.workspaces.push(Workspace {
+                        id: workspace.id.clone(),
+                        host: endpoint.id.clone(),
+                        name: workspace.label.clone(),
+                        focused: in_front,
+                        keeper: match keeper {
+                            SessionKeeper::Herdr1 => Keeper::Herdr,
+                            SessionKeeper::App => Keeper::Sheprd,
+                        },
+                        tabs: workspace
+                            .tabs
+                            .iter()
+                            .map(|tab| Tab {
+                                id: tab.id.clone(),
+                                name: tab.label.clone(),
+                                focused: tab.focused || shown == Some(tab.id.as_str()),
+                                backend: tab_backend(store, keeper, &tab.id),
+                            })
+                            .collect(),
+                    });
+                }
+                state
+                    .agents
+                    .extend(session.agents.iter().map(|agent| Agent {
+                        id: agent.pane.clone(),
+                        host: endpoint.id.clone(),
+                        workspace: agent.workspace.clone(),
+                        name: agent.name.clone(),
+                        status: status(agent.status),
+                        backend: pane_backend(keeper, &agent.pane),
+                    }));
             }
-            state.agents.extend(sessions.agents().map(|agent| Agent {
-                id: agent.pane.clone(),
-                host: endpoint.id.clone(),
-                workspace: agent.workspace.clone(),
-                name: agent.name.clone(),
-                status: status(agent.status),
-            }));
             if selected {
                 let workspace = front.as_deref().and_then(|id| sessions.workspace(id));
                 // A kept workspace's tabs are the app's; Herdr 1 names its own.
@@ -92,7 +137,382 @@ impl SheprdWindow {
                 });
             }
         }
+        if let Some(chat) = self
+            .focused_chat_pane_id(window, cx)
+            .as_deref()
+            .and_then(|pane_id| self.chats.pane(pane_id))
+            .filter(|chat| chat.available())
+        {
+            state.chat = Some(self.chat_mod_state(chat, crate::chat::now_ms(), cx));
+        }
         state
+    }
+
+    /// The focused pane ID when the focused pane is an available chat.
+    /// Checks herdr-core focus first, then Herdr 1's snapshot, and returns
+    /// `None` when the user is viewing a non-chat pane.
+    pub(crate) fn focused_chat_pane_id(&self, window: &Window, cx: &App) -> Option<String> {
+        let pane_id = self.focused_core_key(window, cx).or_else(|| {
+            self.live
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.focused_pane_id.clone())
+        })?;
+        self.chats
+            .pane(&pane_id)
+            .is_some_and(ChatPane::available)
+            .then_some(pane_id)
+    }
+
+    /// Builds the read-only [`sheprd_mods::Chat`] snapshot for one chat pane.
+    pub(crate) fn chat_mod_state(&self, chat: &ChatPane, now_ms: u64, cx: &App) -> Chat {
+        let transcript = chat.session.transcript();
+        let convert_group = |section: RailSection| -> (Vec<ChatActivity>, String, String, String) {
+            let group = Group::of(transcript, section);
+            let summary = group.summary();
+            let ended_count = group.ended.len();
+            let ended_label = fl!("chat-rail-ended", count = ended_count);
+            let more_label = more_label(ended_count);
+            let items = group
+                .running
+                .into_iter()
+                .chain(group.ended)
+                .take(MAX_CHAT_ITEMS)
+                .map(|item| chat_activity(item, transcript, now_ms))
+                .collect();
+            (items, summary, ended_label, more_label)
+        };
+        let (subagents, subagents_summary, subagents_ended, subagents_more) =
+            convert_group(RailSection::Subagents);
+        let (shells, shells_summary, shells_ended, shells_more) =
+            convert_group(RailSection::Shells);
+        let (monitors, monitors_summary, monitors_ended, monitors_more) =
+            convert_group(RailSection::Monitors);
+        let (tasks, tasks_summary, tasks_ended, tasks_more) = convert_group(RailSection::Tasks);
+        let changed_count = chat.prepared.changed().len();
+        let plan_count = transcript.plan.len();
+        // The checkout's own shows beside what the agent lists, but is not
+        // alone a reason to open the rail.
+        let own = self
+            .chat_own_pull_request(chat)
+            .filter(|_| chat.rail_state.pinned_open || self.chat_rail_has_content(chat));
+        let mentioned = transcript.mentioned_pull_requests(own.as_ref());
+        let pulls: Vec<_> = own
+            .iter()
+            .map(|pull| (pull, false))
+            .chain(mentioned.map(|pull| (pull, true)))
+            .collect();
+        let pr_count = pulls.len();
+        Chat {
+            pane: chat.target.pane_id.clone(),
+            busy: transcript.running().total() > 0,
+            read_only: transcript.read_only,
+            plan: transcript
+                .plan
+                .iter()
+                .take(MAX_CHAT_ITEMS)
+                .map(|step| ChatPlanItem {
+                    content: safe_text(&step.content, 300),
+                    status: match step.status {
+                        PlanStatus::Pending => ChatPlanStatus::Pending,
+                        PlanStatus::InProgress => ChatPlanStatus::InProgress,
+                        PlanStatus::Completed => ChatPlanStatus::Completed,
+                    },
+                })
+                .collect(),
+            subagents,
+            shells,
+            monitors,
+            tasks,
+            changed: chat
+                .prepared
+                .changed()
+                .iter()
+                .take(MAX_CHAT_ITEMS)
+                .map(|diff| ChatChangedFile {
+                    path: diff.path.clone(),
+                    short_path: safe_text(short_path(&diff.path), 200),
+                    added: diff.lines.map(|lines| lines.added),
+                    removed: diff.lines.map(|lines| lines.removed),
+                })
+                .collect(),
+            pull_requests: pulls
+                .into_iter()
+                .take(MAX_CHAT_ITEMS)
+                .map(|(pull, mentioned)| {
+                    let known = self.chat_pull_request_known(pull, cx);
+                    let title = known.title.unwrap_or_else(|| pull.repo.clone());
+                    ChatPullRequest {
+                        number: pull.number,
+                        title: safe_text(&title, 200),
+                        repo: safe_text(&pull.repo, 200),
+                        url: pull.url.clone(),
+                        mentioned,
+                        tone: if mentioned {
+                            Some("muted".to_owned()) // i18n: data
+                        } else {
+                            known.tone.map(pr_tone_name)
+                        },
+                    }
+                })
+                .collect(),
+            greptile: self.chat_greptile_mod_state(chat),
+            main_ci: self.chat_main_ci(chat).map(crate::chat::main_ci::mod_view),
+            labels: ChatLabels {
+                plan: fl!("chat-rail-plan"),
+                pull_requests: fl!("chat-rail-pull-requests"),
+                mentioned: fl!("chat-rail-mentioned"),
+                subagents: fl!("chat-rail-subagents"),
+                shells: fl!("chat-rail-shells"),
+                monitors: fl!("chat-rail-monitors"),
+                tasks: fl!("chat-rail-tasks"),
+                changed: fl!("chat-rail-changed"),
+                working: fl!("chat-rail-status-working"),
+                running: fl!("chat-rail-status-running"),
+                watching: fl!("chat-rail-status-watching"),
+                done: fl!("chat-rail-status-done"),
+                failed: fl!("chat-running-failed"),
+                stopped: fl!("chat-running-stopped"),
+                subagents_summary,
+                shells_summary,
+                monitors_summary,
+                tasks_summary,
+                subagents_ended,
+                shells_ended,
+                monitors_ended,
+                tasks_ended,
+                plan_more: more_label(plan_count),
+                pull_requests_more: more_label(pr_count),
+                subagents_more,
+                shells_more,
+                monitors_more,
+                tasks_more,
+                changed_more: more_label(changed_count),
+                greptile_issues: fl!("greptile-rail-issues"),
+                greptile_open_count: self.chat_greptile_open_label(chat),
+                greptile_footer: self.chat_greptile_footer_label(chat),
+                greptile_refresh: fl!("greptile-rail-refresh"),
+                greptile_trigger: fl!("greptile-rail-trigger"),
+                greptile_triggering: fl!("greptile-rail-triggering"),
+                greptile_more: self.chat_greptile_more_label(chat),
+            },
+        }
+    }
+
+    #[cfg(feature = "greptile")]
+    fn chat_greptile_open_label(&self, chat: &ChatPane) -> String {
+        let insights = self.chat_greptile_insights(chat);
+        if self.greptile.needs_sign_in() && insights.is_none_or(|i| i.total_open() == 0) {
+            return fl!("greptile-rail-sign-in-again");
+        }
+        let Some(insights) = insights else {
+            return String::new();
+        };
+        let total = insights.total_open();
+        if total == 0 && insights.incomplete {
+            return fl!("greptile-rail-incomplete");
+        }
+        if total == 0
+            && let Some(score) = insights.best_confidence()
+        {
+            return fl!("greptile-rail-confidence", score = score);
+        }
+        fl!("greptile-rail-open-count", count = total)
+    }
+
+    #[cfg(not(feature = "greptile"))]
+    fn chat_greptile_open_label(&self, _chat: &ChatPane) -> String {
+        String::new()
+    }
+
+    #[cfg(feature = "greptile")]
+    fn chat_greptile_footer_label(&self, chat: &ChatPane) -> String {
+        let Some((key, targets)) = self.chat_greptile_scope(chat) else {
+            return String::new();
+        };
+        let insights = self.greptile.get(&key);
+        // The pull request Review queues, never another one's cached review.
+        let primary_pr = targets.first().map(|t| t.pr_number);
+        [
+            insights
+                .and_then(|i| i.best_confidence())
+                .map(|score| fl!("greptile-rail-confidence", score = score)),
+            primary_pr.map(|number| fl!("greptile-rail-pr", number = number)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+
+    #[cfg(not(feature = "greptile"))]
+    fn chat_greptile_footer_label(&self, _chat: &ChatPane) -> String {
+        String::new()
+    }
+
+    #[cfg(feature = "greptile")]
+    fn chat_greptile_more_label(&self, chat: &ChatPane) -> String {
+        let Some(insights) = self.chat_greptile_insights(chat) else {
+            return String::new();
+        };
+        let total = insights.total_open();
+        if total > RAIL_ROWS {
+            fl!("greptile-rail-more", count = total - RAIL_ROWS)
+        } else {
+            String::new()
+        }
+    }
+
+    #[cfg(not(feature = "greptile"))]
+    fn chat_greptile_more_label(&self, _chat: &ChatPane) -> String {
+        String::new()
+    }
+
+    #[cfg(feature = "greptile")]
+    fn chat_greptile_mod_state(&self, chat: &ChatPane) -> Option<ChatGreptile> {
+        let (key, targets) = self.chat_greptile_scope(chat)?;
+        let insights = self.greptile.get(&key);
+        let has_content = insights.is_some_and(sheprd_greptile::ChatInsights::has_content);
+        // The pull request Review queues, never another one's cached review.
+        let primary_pr = targets.first().map(|t| t.pr_number);
+        if !has_content && !(self.greptile.is_signed_in() && primary_pr.is_some()) {
+            return None;
+        }
+        let triggering = self.greptile.is_triggering(&key);
+        let map_finding = |finding: &sheprd_greptile::Finding| -> ChatGreptileFinding {
+            let tone = match finding.severity {
+                sheprd_greptile::Severity::P0 => "danger",
+                sheprd_greptile::Severity::P1 => "warning",
+                sheprd_greptile::Severity::P2 => "accent",
+                sheprd_greptile::Severity::Info => "muted",
+            };
+            ChatGreptileFinding {
+                id: finding.id.clone(),
+                title: safe_text(&finding.title, 200),
+                severity: finding.severity.badge().to_owned(),
+                tone: tone.to_owned(),
+                location: finding
+                    .location()
+                    .map(|loc| safe_text(short_path(&loc), 120)),
+                rule: finding.rule.as_deref().map(|r| safe_text(r, 48)),
+                url: finding.url.clone(),
+                is_security: finding.is_security(),
+            }
+        };
+        let findings = insights
+            .map(|i| {
+                crate::greptile::unified_findings(i)
+                    .into_iter()
+                    .take(MAX_CHAT_ITEMS)
+                    .map(map_finding)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(ChatGreptile {
+            confidence_score: insights.and_then(|i| i.best_confidence()),
+            pr_number: primary_pr,
+            triggering,
+            incomplete: insights.is_some_and(|i| i.incomplete),
+            findings,
+            review_findings: insights
+                .map(|i| {
+                    i.review_findings
+                        .iter()
+                        .take(MAX_CHAT_ITEMS)
+                        .map(map_finding)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            security_findings: insights
+                .map(|i| {
+                    i.security_findings
+                        .iter()
+                        .take(MAX_CHAT_ITEMS)
+                        .map(map_finding)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+    }
+
+    #[cfg(not(feature = "greptile"))]
+    fn chat_greptile_mod_state(&self, _chat: &ChatPane) -> Option<sheprd_mods::ChatGreptile> {
+        None
+    }
+}
+
+fn more_label(count: usize) -> String {
+    if count > RAIL_ROWS {
+        fl!("chat-more", count = count - RAIL_ROWS)
+    } else {
+        String::new()
+    }
+}
+
+fn chat_activity(
+    activity: &Activity,
+    transcript: &sheprd_chat_protocol::Transcript,
+    now_ms: u64,
+) -> ChatActivity {
+    let label = safe_text(&activity.label, 200);
+    let stop_label = fl!("chat-rail-stop", what = label.as_str());
+    ChatActivity {
+        call_id: activity.call_id.clone(),
+        label,
+        detail: activity
+            .is_running()
+            .then(|| running_detail(activity, transcript))
+            .flatten(),
+        state: match activity.state {
+            ActivityState::Running => ChatActivityState::Running,
+            ActivityState::Finished => ChatActivityState::Finished,
+            ActivityState::Failed => ChatActivityState::Failed,
+            ActivityState::Killed => ChatActivityState::Killed,
+        },
+        elapsed: elapsed(activity, now_ms),
+        stoppable: activity.stoppable,
+        stop_label,
+    }
+}
+
+fn pr_tone_name(tone: PrTone) -> String {
+    match tone {
+        PrTone::Ready => "success",
+        PrTone::Merged => "accent",
+        PrTone::Waiting | PrTone::Queued | PrTone::Held => "warning",
+        PrTone::Attention => "attention",
+        PrTone::Muted => "muted",
+    }
+    .to_owned()
+}
+
+/// What runs a tab's terminals: Herdr 1 for its own tabs; for the app's,
+/// tmux when its saved panes are tmux's, else herdr-core. Read from the
+/// saved tab, so a workspace this window has not opened yet reads right.
+pub(super) fn tab_backend(store: Option<&Store>, keeper: SessionKeeper, tab: &str) -> Backend {
+    let runs_tmux = || {
+        let number: u64 = tab.parse().ok()?;
+        let saved = store?.tabs().find(|saved| saved.id.number() == number)?;
+        match saved.location.as_ref()? {
+            Location::CoreTerminal { panes, .. } => {
+                Some(panes.terminals().into_iter().any(TerminalId::is_tmux))
+            }
+            _ => None,
+        }
+    };
+    match keeper {
+        SessionKeeper::Herdr1 => Backend::Herdr,
+        SessionKeeper::App if runs_tmux() == Some(true) => Backend::Tmux,
+        SessionKeeper::App => Backend::Core,
+    }
+}
+
+/// What runs an agent's pane: an app-kept agent's pane is its terminal.
+pub(super) fn pane_backend(keeper: SessionKeeper, pane: &str) -> Backend {
+    match keeper {
+        SessionKeeper::Herdr1 => Backend::Herdr,
+        SessionKeeper::App if TerminalId::new(pane).is_ok_and(|id| id.is_tmux()) => Backend::Tmux,
+        SessionKeeper::App => Backend::Core,
     }
 }
 

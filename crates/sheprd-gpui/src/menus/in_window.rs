@@ -116,6 +116,12 @@ impl SheprdWindow {
         super::IN_WINDOW && self.menu_bar_visible
     }
 
+    /// Whether the main view itself draws the in-window menu bar, rather than
+    /// a host's top-level `Region::MenuBar`.
+    pub(crate) fn show_body_menu_bar(&self, zen: bool) -> bool {
+        super::IN_WINDOW && !zen && !self.hosted_menu_bar
+    }
+
     pub(crate) fn application_menu_shortcut(
         &mut self,
         event: &KeyDownEvent,

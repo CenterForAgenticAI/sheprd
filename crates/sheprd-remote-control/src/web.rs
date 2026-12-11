@@ -9,6 +9,7 @@
 //! this computer's own origins, and the origins of apps its paired devices
 //! use, learned when the desktop approved them.
 
+pub(crate) mod agents;
 mod api;
 mod assets;
 pub(crate) mod attention;
@@ -20,14 +21,18 @@ mod hosts;
 mod indicators;
 mod kept;
 pub(crate) mod labels;
+pub(crate) mod library;
+mod load_history;
 mod log;
 mod nearby;
 mod origins;
 mod pace;
 pub(crate) mod prompt;
 mod read;
+mod recent_workspace;
 mod relay;
 mod render;
+mod share;
 mod shared_files;
 mod shortcuts;
 mod show;
@@ -38,6 +43,10 @@ pub(crate) mod test_push;
 mod typed;
 mod update;
 mod uploads;
+pub(crate) mod usage;
+mod usage_activity;
+mod usage_you;
+mod vault;
 mod workspace;
 
 pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
@@ -47,6 +56,7 @@ pub(crate) use indicators::{Indicators, Look};
 pub(crate) use log::report_limit;
 pub(crate) use origins::Origins;
 pub(crate) use pace::Typed;
+pub(crate) use recent_workspace::RecentWorkspaces;
 pub(crate) use render::{Folders, now_ms};
 pub(crate) use shortcuts::Shortcuts;
 pub(crate) use stream::Connected;
@@ -68,7 +78,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, get, post},
+    routing::{any, get, post, put},
 };
 use serde_json::json;
 use std::{
@@ -83,6 +93,8 @@ const BODY_LIMIT: usize = 320 * 1024;
 
 /// What every request reads.
 pub(crate) struct State {
+    /// Host-side ACP coding agent installer and headless sign-in coordinator.
+    pub(crate) agents: agents::Manager,
     /// How APNs pushes for the iOS companion leave: through the push relay,
     /// or not at all.
     pub(crate) apns: crate::apns::Delivery,
@@ -93,14 +105,21 @@ pub(crate) struct State {
     pub(crate) authority: Option<Authority>,
     /// Phones' questions about workspaces, waiting for Sheprd.
     pub(crate) changes: crate::native::changes::Mailbox,
+    /// New workspaces phones asked for in the background.
+    pub(crate) creations: crate::native::Creations,
     pub(crate) computer: String,
     /// Streams open per device.
     pub(crate) connected: Mutex<HashMap<DeviceId, usize>>,
+    /// True when serving a demo profile; seals off real Git, host commands,
+    /// and loopback proxies.
+    pub(crate) demo: bool,
     /// Phones agents may drive, and drives waiting for them.
     pub(crate) drivers: crate::native::drive::Drivers,
     /// This computer's favorite agents, which its phones and desktops share.
     pub(crate) favorites: Favorites,
     pub(crate) labels: labels::Labels,
+    /// The library of what chats sent (`sheprd_library`).
+    pub(crate) library: Option<std::path::PathBuf>,
     pub(crate) fingerprint: String,
     /// The fleet, when its key could be read or made.
     pub(crate) fleet: Option<Arc<crate::fleet::Fleet>>,
@@ -113,6 +132,8 @@ pub(crate) struct State {
     pub(crate) live_activities: crate::app::config::ActivityDetail,
     /// This computer's CPU and memory, as `load` last read them.
     pub(crate) load: tokio::sync::watch::Receiver<Option<crate::load::Load>>,
+    /// This computer's busy peaks over the last 90 days.
+    pub(crate) load_history: Arc<crate::load::history::Store>,
     /// The status marks the lists draw, as Sheprd last sent them.
     pub(crate) look: Look,
     pub(crate) names: RwLock<Names>,
@@ -122,6 +143,9 @@ pub(crate) struct State {
     /// What phones have looked at, for the badge.
     pub(crate) opened: attention::Opened,
     pub(crate) port: u16,
+    /// Who holds `port` while this daemon serves through its relays alone
+    /// (`crate::server::port`).
+    pub(crate) port_held: crate::server::port::Held,
     /// What each terminal agent last said, for its row.
     pub(crate) previews: crate::native::previews::Previews,
     pub(crate) privacy: Privacy,
@@ -130,6 +154,14 @@ pub(crate) struct State {
     /// The desktop's browser tabs, as Sheprd last sent them.
     pub(crate) browser_tabs:
         tokio::sync::watch::Sender<Arc<crate::control::browser_tabs::BrowserTabs>>,
+    /// Active virtual machine sessions, as Sheprd last sent them.
+    pub(crate) machines: tokio::sync::watch::Sender<Arc<crate::control::machines::MachineSessions>>,
+    /// Phones' on-demand live VM frame asks, waiting for Sheprd.
+    pub(crate) machine_frames: crate::native::machines::Mailbox,
+    /// Active remote host displays & Android devices, as Sheprd last sent them.
+    pub(crate) displays: tokio::sync::watch::Sender<Arc<crate::control::displays::DisplaySessions>>,
+    /// Phones' on-demand live display frame asks, waiting for Sheprd.
+    pub(crate) display_frames: crate::native::displays::Mailbox,
     pub(crate) push: Option<Sender>,
     /// How the last APNs push of each kind went.
     pub(crate) pushes: crate::apns::Ledger,
@@ -143,6 +175,8 @@ pub(crate) struct State {
     /// Host-side read-only session sharing coordinator; starts no routes until
     /// the owner confirms creating a share.
     pub(crate) sharing: Option<Arc<crate::sharing::service::Service>>,
+    /// What the last workspace a phone made here was made with.
+    pub(crate) recent_workspace: RecentWorkspaces,
     /// This computer's text shortcuts, which its phones and desktops share.
     pub(crate) shortcuts: Shortcuts,
     /// This computer's tags, which its phones and desktops share.
@@ -152,6 +186,10 @@ pub(crate) struct State {
     /// Where the app's updater stands, and a phone's request to run it.
     pub(crate) updates: Mutex<update::Relay>,
     pub(crate) uploads: Uploads,
+    /// Connected LLM providers and plan usage snapshots for phones.
+    pub(crate) usage: usage::Store,
+    /// Agents' secret requests, and what phones answered them with.
+    pub(crate) vault: crate::vault::Vault,
 }
 
 impl State {
@@ -257,6 +295,11 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/push/key", get(api::push_key))
         .route("/api/relay", get(relay::info).post(relay::enroll))
         .route(
+            "/api/relay/shared",
+            // 16 relays, each with a token of up to 255 bytes.
+            put(relay::share).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route(
             "/api/apns",
             // 32 activities, each a token or a relay handle of up to 2 KiB.
             post(api::register_apns).layer(DefaultBodyLimit::max(96 * 1024)),
@@ -282,12 +325,34 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/term/{pane}/action", post(terminal::action))
         .route("/api/term/{pane}/rename", post(terminal::rename))
         .route("/api/stream", get(stream::stream))
+        .route("/api/v2/agents", get(agents::list))
+        .route(
+            "/api/v2/agents/{agent}/install",
+            post(agents::start_install),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/start",
+            post(agents::auth_start).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/submit",
+            post(agents::auth_submit).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/cancel",
+            post(agents::auth_cancel),
+        )
         .route("/api/v2/chat/{pane}", get(crate::native::get_chat))
         .route(
             "/api/v2/chat/{pane}/summarize",
             post(crate::native::summarize),
         )
         .route("/api/v2/chat/{pane}/title", post(crate::native::title))
+        .route(
+            "/api/v2/chat/{pane}/share",
+            get(share::overview).post(share::create),
+        )
+        .route("/api/v2/chat/{pane}/share/preview", post(share::preview))
         .route("/api/v2/chat/{pane}/show", post(show::show))
         .route("/api/v2/fleet", get(fleet::status))
         .route(
@@ -301,7 +366,16 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/pair/voice", post(api::pair_voice))
         .route("/api/v2/github/token", get(crate::native::github::token))
         .route("/api/v2/files/{key}", get(shared_files::download))
+        .route("/api/v2/files/{key}/install", get(shared_files::install))
         .route("/api/v2/home", get(crate::native::get_home))
+        .route(
+            "/api/v2/machines/{name}/frame",
+            get(crate::native::machines::frame),
+        )
+        .route(
+            "/api/v2/displays/{id}/frame",
+            get(crate::native::displays::frame),
+        )
         .route(
             "/api/v2/browser/{tab}/page",
             any(crate::native::browser_page::page),
@@ -322,11 +396,20 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/hosts/{host}/pair", post(hosts::pair))
         .route("/api/v2/favorites", post(favorites::post))
         .route("/api/v2/read", post(read::post))
+        .route("/api/v2/creations", post(crate::native::start_creation))
+        .route("/api/v2/creations/{id}", get(crate::native::creation))
+        .route("/api/v2/library", get(library::list))
+        .route("/api/v2/library/purge", post(library::purge))
+        .route("/api/v2/library/{id}/file", get(library::file))
+        .route("/api/v2/library/{id}/thumb", get(library::thumb))
         .route("/api/v2/live", get(crate::native::live))
+        .route("/api/v2/load/history", get(load_history::get))
         .route("/api/v2/new", get(crate::native::new_options))
+        .route("/api/v2/new/recent", put(recent_workspace::put))
         .route("/api/v2/new/sources", get(crate::native::new_sources))
         .route("/api/v2/projects", post(crate::native::create_project))
         .route("/api/v2/search", get(crate::native::search))
+        .route("/api/v2/shares/{share}/stop", post(share::stop))
         .route(
             "/api/v2/shortcuts",
             get(shortcuts::get)
@@ -336,8 +419,27 @@ pub(crate) fn router(state: Shared) -> Router {
                 )),
         )
         .route("/api/v2/tags", get(tags::get).put(tags::put))
+        .route(
+            "/api/v2/uploads",
+            post(api::upload_image).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
+        )
         .route("/api/v2/term/{pane}/convert", post(crate::native::convert))
         .route("/api/v2/update", get(update::status).post(update::request))
+        .route("/api/v2/usage", get(usage::get))
+        .route("/api/v2/usage/activity", get(usage_activity::get))
+        .route("/api/v2/usage/refresh", post(usage::refresh))
+        .route("/api/v2/usage/you", get(usage_you::get))
+        .route("/api/v2/usage/you/card", get(usage_you::card))
+        .route(
+            "/api/v2/vault/deliver",
+            post(vault::deliver).layer(DefaultBodyLimit::max(crate::control::vault::MAX_BODY)),
+        )
+        .route("/api/v2/vault/held", get(vault::held))
+        .route(
+            "/api/v2/vault/remove",
+            post(vault::remove).layer(DefaultBodyLimit::max(crate::control::vault::MAX_BODY)),
+        )
+        .route("/api/v2/vault/requests", get(vault::requests))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
             "/api/v2/workspaces/{workspace}/changes",
@@ -415,7 +517,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-             img-src 'self' data:; connect-src 'self' https:; frame-ancestors 'none'; \
+             img-src 'self' data: blob:; connect-src 'self' https:; frame-ancestors 'none'; \
              base-uri 'none'; form-action 'self'; object-src 'none'",
         ),
     );
@@ -567,6 +669,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Agent(#[from] crate::hub::row_summary::Error),
     #[error(transparent)]
+    Agents(#[from] agents::Error),
+    #[error(transparent)]
     App(#[from] crate::app::Error),
     #[error(transparent)]
     Auth(#[from] auth::Error),
@@ -582,6 +686,8 @@ pub(crate) enum ApiError {
     Hub(#[from] crate::hub::Error),
     #[error("{0}")]
     Invalid(&'static str),
+    #[error(transparent)]
+    Library(#[from] library::Error),
     #[error("notifications are not available")]
     NoPush,
     #[error("not found")]
@@ -590,6 +696,10 @@ pub(crate) enum ApiError {
     Project(#[from] crate::native::project::Error),
     #[error(transparent)]
     Push(#[from] crate::push::Error),
+    #[error(transparent)]
+    Share(#[from] share::Error),
+    #[error(transparent)]
+    SharedRelays(#[from] crate::relay::shared::Error),
     #[error(transparent)]
     Source(#[from] crate::native::SourceError),
     #[error("too many connections from this device")]
@@ -600,6 +710,12 @@ pub(crate) enum ApiError {
     Update(#[from] update::Error),
     #[error(transparent)]
     Upload(#[from] uploads::Error),
+    #[error(transparent)]
+    UsageActivity(#[from] usage_activity::Error),
+    #[error(transparent)]
+    UsageYou(#[from] usage_you::Error),
+    #[error(transparent)]
+    Vault(#[from] crate::vault::Error),
     // keep-sorted end
 }
 
@@ -608,10 +724,15 @@ impl IntoResponse for ApiError {
         let status = match &self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Agent(error) => error.status(),
+            Self::Agents(error) => error.status(),
             Self::Changes(error) => error.status(),
             Self::GitHub(error) => error.status(),
+            Self::Library(error) => error.status(),
             Self::Project(error) => error.status(),
+            Self::Share(error) => error.status(),
             Self::Source(error) => error.status(),
+            Self::UsageActivity(error) => error.status(),
+            Self::UsageYou(error) => error.status(),
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Auth(auth::Error::RateLimited | auth::Error::NearbyBusy) => {
@@ -649,7 +770,12 @@ impl IntoResponse for ApiError {
             Self::Fleet(error) => fleet_status(error),
             Self::Update(update::Error::AppClosed) => StatusCode::CONFLICT,
             Self::App(crate::app::Error::Favorites(_)) => StatusCode::BAD_REQUEST,
-            Self::App(_) | Self::Upload(uploads::Error::Write(_)) => {
+            // An offer this computer cannot keep, such as a bad address or
+            // too many sources, is the phone's to change.
+            Self::SharedRelays(crate::relay::shared::Error::Offer(_)) => StatusCode::BAD_REQUEST,
+            Self::SharedRelays(crate::relay::shared::Error::Revoked) => StatusCode::UNAUTHORIZED,
+            Self::SharedRelays(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::App(_) | Self::Upload(uploads::Error::Write(_)) | Self::Vault(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
             Self::Auth(_) | Self::Folder | Self::Invalid(_) | Self::Push(_) | Self::Upload(_) => {

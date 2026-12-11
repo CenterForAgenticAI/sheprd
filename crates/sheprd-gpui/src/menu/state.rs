@@ -11,10 +11,11 @@ use crate::i18n::fl;
 use gpui::{App, Bounds, Entity, FocusHandle, Pixels, Point, ScrollHandle, Subscription};
 use sheprd_client::protocol::ClientShellSnapshot;
 
-/// What an open menu covers, as its last frame laid it out. Windows pages
-/// draw above GPUI and would hide it, so the ones it covers hide instead.
-/// Tests and native checks read it too, to find the menu in the window.
-#[cfg(any(windows, test, feature = "integration-test"))]
+/// What an open menu covers, as its last frame laid it out. Embedded pages on
+/// Windows and Linux draw above GPUI and would hide it, so the ones it covers
+/// hide instead. Tests and native checks read it too, to find the menu in the
+/// window.
+#[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Cover {
     /// Not laid out yet.
@@ -26,7 +27,7 @@ pub(crate) enum Cover {
     Panel(Bounds<Pixels>),
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(not(target_os = "macos"), test))]
 impl Cover {
     /// Whether a page drawn at `page` would hide this menu. Before the menu
     /// is laid out nothing is, so pages keep showing for that one frame.
@@ -40,7 +41,7 @@ impl Cover {
 
     /// This cover if it was measured for `open`, the page open now; one
     /// measured for another page is stale until this one is laid out.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn settled(self, measured_for: Option<Page>, open: Option<Page>) -> Self {
         if measured_for == open {
             self
@@ -56,10 +57,12 @@ pub(crate) struct MenuState {
     pub(crate) application_bar: crate::menus::in_window::Geometry,
     /// How the open popup, or the dimming a closed dialog left, moves.
     pub(crate) appear: super::appear::Appear,
-    /// Written by the menu's layout, read when presenting Windows pages.
-    #[cfg(any(windows, test, feature = "integration-test"))]
+    /// Written by the menu's layout, read when presenting Windows/Linux pages.
+    #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
     pub(crate) cover: std::rc::Rc<std::cell::Cell<Cover>>,
-    pub(super) device_setup: Option<super::devices::Setup>,
+    /// Add Device, drawn in its own window. Other menus leave it alone, so
+    /// the main window stays usable while a device is being added.
+    pub(super) add: super::devices::AddDevice,
     /// The provider whose Settings tab Add Device last asked for. Unit tests
     /// record it rather than open a Settings window, which reads the disk.
     #[cfg(all(test, feature = "cloud"))]
@@ -67,9 +70,6 @@ pub(crate) struct MenuState {
     /// Whether Add provider asked for Settings > Cloud devices itself.
     #[cfg(all(test, feature = "cloud"))]
     pub(super) cloud_settings_opened: bool,
-    pub(super) wsl_setup: Option<super::devices::WslSetup>,
-    /// Add Device's Nearby Sheprd, scanning while it lives.
-    pub(super) nearby_setup: Option<super::devices::NearbySetup>,
     /// The saved distribution the removal confirmation names.
     pub(super) wsl_remove: Option<String>,
     pub(super) session_edit: Option<super::sessions::Edit>,
@@ -111,10 +111,8 @@ pub(crate) struct MenuState {
     #[cfg(feature = "cloud")]
     pub(super) cloud_destroy:
         Option<crate::cloud::batch::Pending<Vec<crate::cloud::batch::Target>>>,
-    #[cfg(feature = "coder")]
-    pub(super) coder: Option<super::devices::coder::Wizard>,
-    /// The open pairing dialog. Dropping it cancels its pairing.
-    pub(crate) remote_pairing: Option<crate::remote::PairingDialog>,
+    /// The question about purging old library copies.
+    pub(crate) library_purge: Option<crate::library::Purge>,
     /// The device the revoke question is about.
     pub(crate) remote_revoke: Option<crate::remote::Revoke>,
     /// A phone's request for another machine, waiting for the user.
@@ -124,7 +122,7 @@ pub(crate) struct MenuState {
     /// Whether to borrow another computer's virtual Mac. Dropping it
     /// unanswered declines.
     pub(crate) machine_borrow: Option<crate::machine::borrow::Ask>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) machine_settings_request: Option<crate::machine::settings_request::Request>,
     pub(super) devices_scroll: ScrollHandle,
     /// The picker line to scroll into view once the list has been laid out:
@@ -137,6 +135,11 @@ pub(crate) struct MenuState {
     /// Ignore repeated right presses until the opening gesture is released.
     pub(crate) opening_right_click: bool,
     pub focus: FocusHandle,
+    /// F6 moves here when the visible confirmation needs explicit focus.
+    pub(super) confirm_focus: FocusHandle,
+    /// A command or background event opened this menu. Keep its confirmation guard
+    /// across page transitions until the menu is reset.
+    pub(crate) opened_without_user_gesture: bool,
     pub(super) selected: Option<usize>,
     pub(super) workspace_selected: Option<WorkspaceMenuAction>,
     pub(super) git_selected: Option<git::Row>,
@@ -147,9 +150,6 @@ pub(crate) struct MenuState {
     pub(super) merge_target: Option<crate::pr_actions::Target>,
     /// What the merge queue confirmation adds or takes out.
     pub(super) queue_change: Option<sheprd_control_protocol::protocol::hosts::QueueOp>,
-    /// A command opened the Git popup or merge/queue dialog, which confirms only
-    /// by a click: an Enter typed for a terminal must not land on it.
-    pub(super) asked_by_command: bool,
     /// The checkout and restack the restack dialog was opened for: a focus
     /// or lookup that moved since must be reviewed again.
     pub(super) restack: Option<(crate::pull_request::Input, super::git_restack::Restack)>,
@@ -183,6 +183,7 @@ pub(crate) struct MenuState {
     pub(crate) core: Option<crate::core_terminals::menu::CoreMenu>,
     pub(crate) tab: Option<crate::tab_menu::TabMenu>,
     pub(crate) group: Option<crate::group_menu::GroupMenu>,
+    pub(crate) history: Option<crate::window::history::HistoryMenu>,
     pub(crate) host: Option<super::devices::HostMenu>,
     pub(crate) pane: Option<crate::pane_menu::PaneMenu>,
     /// The new worktree dialog's tabs and the GitHub listing behind them.
@@ -214,6 +215,8 @@ pub(crate) struct MenuState {
     pub(super) github_token: Option<Entity<crate::search_input::SearchInput>>,
     /// The form of the GitHub Enterprise Server account being added.
     pub(super) github_server: Option<github::EnterpriseForm>,
+    /// A saved SSH device's GitHub CLI being signed in from here.
+    pub(super) github_host_login: Option<github::HostLogin>,
     /// Logins this window already toasted as waiting on GitHub App approval.
     pub(super) github_toasted: std::collections::HashSet<String>,
     /// The GitLab page's instances, fields, and work under way.
@@ -399,15 +402,13 @@ impl MenuState {
             application: None,
             application_bar: Default::default(),
             appear: Default::default(),
-            #[cfg(any(windows, test, feature = "integration-test"))]
+            #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
             cover: Default::default(),
-            device_setup: None,
+            add: super::devices::AddDevice::new(cx),
             #[cfg(all(test, feature = "cloud"))]
             settings_opened: None,
             #[cfg(all(test, feature = "cloud"))]
             cloud_settings_opened: false,
-            wsl_setup: None,
-            nearby_setup: None,
             wsl_remove: None,
             session_edit: None,
             hosted_picker: false,
@@ -426,14 +427,12 @@ impl MenuState {
             cloud_create: None,
             #[cfg(feature = "cloud")]
             cloud_destroy: None,
-            #[cfg(feature = "coder")]
-            coder: None,
-            remote_pairing: None,
+            library_purge: None,
             remote_revoke: None,
             remote_host_ask: None,
             remote_share: None,
             machine_borrow: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             machine_settings_request: None,
             devices_scroll: ScrollHandle::new(),
             devices_reveal: std::cell::Cell::new(None),
@@ -442,6 +441,8 @@ impl MenuState {
             anchor: Point::default(),
             opening_right_click: false,
             focus: cx.focus_handle(),
+            confirm_focus: cx.focus_handle(),
+            opened_without_user_gesture: false,
             selected: None,
             workspace_selected: None,
             git_selected: None,
@@ -449,7 +450,6 @@ impl MenuState {
             merge_method: None,
             merge_target: None,
             queue_change: None,
-            asked_by_command: false,
             restack: None,
             target: None,
             input: None,
@@ -487,6 +487,7 @@ impl MenuState {
             github_adding: None,
             github_token: None,
             github_server: None,
+            github_host_login: None,
             github_toasted: Default::default(),
             gitlab: Default::default(),
             azure: Default::default(),
@@ -499,6 +500,7 @@ impl MenuState {
             tab: None,
             core: None,
             group: None,
+            history: None,
             host: None,
             pane: None,
             worktree: None,
@@ -514,11 +516,8 @@ impl MenuState {
 
     pub fn reset(&mut self) {
         self.application = None;
-        #[cfg(any(windows, test, feature = "integration-test"))]
+        #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
         self.cover.set(Cover::Unknown);
-        self.device_setup = None;
-        self.wsl_setup = None;
-        self.nearby_setup = None;
         self.wsl_remove = None;
         self.session_edit = None;
         self.hosted_picker = false;
@@ -534,11 +533,7 @@ impl MenuState {
             self.cloud_create = None;
             self.cloud_destroy = None;
         }
-        #[cfg(feature = "coder")]
-        {
-            self.coder = None;
-        }
-        self.remote_pairing = None;
+        self.library_purge = None;
         self.remote_revoke = None;
         self.remote_host_ask = None;
         self.remote_share = None;
@@ -553,6 +548,7 @@ impl MenuState {
         self.tab = None;
         self.core = None;
         self.group = None;
+        self.history = None;
         self.host = None;
         self.pane = None;
         self.github_selected = None;
@@ -569,6 +565,9 @@ impl MenuState {
         self.github_adding = None;
         self.github_token = None;
         self.github_server = None;
+        // Closing the menu ends a device's GitHub CLI sign-in, as its page
+        // would: dropping it ends `gh` there.
+        self.github_host_login = None;
         // Closing the menu stops a GitLab connection, as it does GitHub's.
         self.gitlab.connecting = None;
         self.gitlab.form = false;
@@ -584,10 +583,10 @@ impl MenuState {
         self.workspace_selected = None;
         self.git_selected = None;
         self.git_create_target = None;
+        self.opened_without_user_gesture = false;
         self.merge_method = None;
         self.merge_target = None;
         self.queue_change = None;
-        self.asked_by_command = false;
         self.restack = None;
         self.target = None;
         self.input = None;
@@ -605,6 +604,11 @@ impl MenuState {
         self.landing = None;
         self.pr.clear();
         self.pr_connection = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_checkout_path(&self) -> Option<&std::path::Path> {
+        self.open_checkout.as_deref()
     }
 }
 

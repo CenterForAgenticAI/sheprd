@@ -14,12 +14,12 @@ pub use window::{Widened, Window};
 use crate::{
     broker,
     bucket::Outcome,
-    hub::{Accepted, Hub, Registration},
+    hub::{Accepted, Hub, Registration, invitations::Reading},
     metrics::{Kind, Listen, Offense, Refused},
     splice::{Peer, splice},
     wire::{
-        self, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, MAX_MESSAGE, MAX_REQUEST, Message, Parse,
-        Request, Status,
+        self, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, MAX_MESSAGE, MAX_REQUEST, MAX_SMALL_MESSAGE,
+        Message, Parse, Request, Status,
     },
 };
 use quinn::{Connection, Endpoint, RecvStream, SendStream, ServerConfig, TransportConfig, VarInt};
@@ -29,6 +29,10 @@ use tokio::{sync::broadcast::error::RecvError, time::timeout};
 
 /// How long a new stream has to send its request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long reading a static snapshot's sealed bytes (and optional card) may take.
+const STATIC_READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// PNG file header validated on uploaded static link-preview cards.
+const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 pub use crate::pin::client_transport;
 use crate::pin::{IDLE, MAX_STREAMS};
 
@@ -226,7 +230,135 @@ async fn stream(
                 Err(status) => reply_and_end(&mut send, status).await,
             }
         }
+        Request::PublishStatic {
+            id,
+            seconds,
+            delete_hash,
+            payload_len,
+            card_id,
+            card_len,
+            token,
+        } => {
+            publish_static(
+                (send, recv),
+                hub,
+                address,
+                id,
+                seconds,
+                delete_hash,
+                payload_len,
+                card_id,
+                card_len,
+                &token,
+            )
+            .await;
+        }
+        Request::DeleteStatic {
+            id,
+            delete_token,
+            token,
+        } => {
+            let status = broker::delete_static(&hub, address, &token, &id, &delete_token);
+            reply_and_end(&mut send, status).await;
+        }
     }
+}
+
+/// Releases a [`Reading`] reservation whenever a static upload finishes or
+/// cancels.
+struct ReadingGuard {
+    reading: Arc<Reading>,
+    bytes: usize,
+}
+
+impl Drop for ReadingGuard {
+    fn drop(&mut self) {
+        self.reading.release(self.bytes);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn publish_static(
+    (mut send, mut recv): (SendStream, RecvStream),
+    hub: Arc<Hub>,
+    address: std::net::IpAddr,
+    id: wire::InvitationId,
+    seconds: u32,
+    delete_hash: [u8; 32],
+    payload_len: u32,
+    card_id: wire::InvitationId,
+    card_len: u32,
+    token: &[u8],
+) {
+    let payload_size = match usize::try_from(payload_len) {
+        Ok(size) => size,
+        Err(_) => return reply_and_end(&mut send, Status::Malformed).await,
+    };
+    let card_size = match usize::try_from(card_len) {
+        Ok(size) => size,
+        Err(_) => return reply_and_end(&mut send, Status::Malformed).await,
+    };
+    let opt_card_id = (card_size > 0).then_some(card_id);
+    let reservation = match broker::check_publish_static(
+        &hub,
+        address,
+        token,
+        id,
+        seconds,
+        payload_size,
+        opt_card_id,
+        card_size,
+    ) {
+        Ok(reservation) => reservation,
+        Err(status) => return reply_and_end(&mut send, status).await,
+    };
+    let total = payload_size.saturating_add(card_size);
+    let reading = hub.large_messages();
+    if !reading.hold(total) {
+        return reply_and_end(&mut send, Status::Busy).await;
+    }
+    let _guard = ReadingGuard {
+        reading,
+        bytes: total,
+    };
+    // Header accepted: tell the publisher to send the sealed payload (and card).
+    if !reply(&mut send, Status::Ok).await {
+        return;
+    }
+    let read_body = async {
+        let mut payload = vec![0u8; payload_size];
+        recv.read_exact(&mut payload).await?;
+        let card = if card_size > 0 {
+            let mut png = vec![0u8; card_size];
+            recv.read_exact(&mut png).await?;
+            Some((card_id, png))
+        } else {
+            None
+        };
+        Ok::<_, quinn::ReadExactError>((payload, card))
+    };
+    let (payload, card) = match timeout(STATIC_READ_TIMEOUT, read_body).await {
+        Ok(Ok(body)) => body,
+        Ok(Err(_)) => return,
+        Err(_) => {
+            hub.offend(address, Offense::Probe);
+            return reply_and_end(&mut send, Status::Timeout).await;
+        }
+    };
+    if let Some((_, ref png)) = card
+        && !png.starts_with(PNG_MAGIC)
+    {
+        hub.offend(address, Offense::Malformed);
+        return reply_and_end(&mut send, Status::Malformed).await;
+    }
+    let stored = reservation.commit(
+        payload,
+        card,
+        delete_hash,
+        Duration::from_secs(u64::from(seconds)),
+    );
+    let status = if stored { Status::Ok } else { Status::TooMany };
+    reply_and_end(&mut send, status).await;
 }
 
 /// The bytes this connection's proofs sign over.
@@ -267,27 +399,86 @@ async fn read_request(recv: &mut RecvStream) -> Result<Request, Unread> {
 /// What a listener's stream has sent so far, kept across the listen loop's
 /// turns: a message cut off when a dial arrives is finished on the next
 /// turn, never dropped, so the stream cannot fall out of step.
+///
+/// A message past [`MAX_SMALL_MESSAGE`] (a card) is read only within the
+/// budget all listeners share, held from its header to its last byte.
 #[derive(Debug, Default)]
 pub(crate) struct Messages {
     bytes: Vec<u8>,
+    budget: Option<Arc<Reading>>,
+    held: usize,
 }
 
 impl Messages {
+    /// Messages read within `budget`. Without one, as in tests, a large
+    /// message is refused.
+    pub(crate) fn within(budget: Arc<Reading>) -> Self {
+        Self {
+            bytes: Vec::new(),
+            budget: Some(budget),
+            held: 0,
+        }
+    }
+
     /// Adds `chunk`, then takes every whole message now buffered. `None`
-    /// when the bytes are not messages, or more than one could hold.
+    /// when the bytes are not messages, more than one could hold, or a
+    /// large one finds the shared budget spent.
     pub(crate) fn take(&mut self, chunk: &[u8]) -> Option<Vec<Message>> {
-        self.bytes.extend_from_slice(chunk);
         let mut messages = Vec::new();
+        let mut chunk = chunk;
         loop {
-            match Message::parse(&self.bytes).ok()? {
+            // Never buffer past what the message being read needs, so a
+            // large message's reservation bounds what is held.
+            let wanted = match Message::parse(&self.bytes).ok()? {
                 Parse::Done(message, used) => {
                     self.bytes.drain(..used);
+                    // Give a large message's memory back before its share
+                    // of the budget: a kept buffer would sit outside it.
+                    if self.bytes.capacity() > MAX_SMALL_MESSAGE {
+                        self.bytes.shrink_to(MAX_SMALL_MESSAGE);
+                    }
+                    self.release();
                     messages.push(message);
+                    continue;
                 }
-                Parse::Need(total) if total <= MAX_MESSAGE => return Some(messages),
+                Parse::Need(total) if total <= MAX_MESSAGE => total,
                 Parse::Need(_) => return None,
+            };
+            if wanted > MAX_SMALL_MESSAGE && self.held < wanted {
+                let more = wanted - self.held;
+                if !self.budget.as_ref().is_some_and(|budget| budget.hold(more)) {
+                    return None;
+                }
+                self.held = wanted;
+                // Exactly what was held, never doubled by growth.
+                self.bytes.reserve_exact(wanted - self.bytes.len());
             }
+            if chunk.is_empty() {
+                return Some(messages);
+            }
+            let take = (wanted - self.bytes.len()).min(chunk.len());
+            self.bytes.extend_from_slice(&chunk[..take]);
+            chunk = &chunk[take..];
         }
+    }
+
+    /// The bytes the buffer holds allocated, for the server's tests.
+    #[cfg(all(test, feature = "server"))]
+    pub(crate) fn capacity(&self) -> usize {
+        self.bytes.capacity()
+    }
+
+    fn release(&mut self) {
+        if let Some(budget) = &self.budget {
+            budget.release(self.held);
+        }
+        self.held = 0;
+    }
+}
+
+impl Drop for Messages {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 
@@ -314,7 +505,7 @@ async fn listen(
     if !reply(&mut send, Status::Ok).await {
         return;
     }
-    let mut messages = Messages::default();
+    let mut messages = Messages::within(hub.large_messages());
     loop {
         tokio::select! {
             incoming = registration.incoming.recv() => {

@@ -160,6 +160,7 @@ async fn finish(
                     bundle: joining.bundle,
                     signature: joining.signature,
                     method: Method::Bluetooth,
+                    level: joining.level,
                 },
             )
             .await?;
@@ -188,34 +189,40 @@ async fn take_over(
     fleet: &str,
 ) -> Result<(), Error> {
     let mut ours = Vec::new();
+    let mut locators = Vec::new();
+    let mut pulled = sync::PageFrontier::default();
     for _ in 0..flows::MAX_PARTS {
         let ask = Apply {
             fleet: Some(fleet.to_owned()),
-            heads: ours,
+            heads: pulled.heads(&ours, &locators),
             ..Apply::default()
         };
         let remote = target.clone();
         let part = executor
             .spawn(async move { remote::apply(&remote, &ask, &AtomicBool::new(false)) })
             .await?;
-        if part.ops.is_empty() {
+        if part.ops.is_empty() && part.checkpoint.is_none() {
             return Ok(());
         }
         let more = part.more;
-        ours = flows::applied(
+        pulled.record_checkpoint(part.checkpoint.as_deref());
+        pulled.record_encoded(&part.ops);
+        let kept = flows::applied(
             client,
             Apply {
                 fleet: Some(fleet.to_owned()),
                 heads: part.heads,
                 ops: part.ops,
+                checkpoint: part.checkpoint,
                 ..Apply::default()
             },
         )
-        .await?
-        .heads;
+        .await?;
         if !more {
             return Ok(());
         }
+        ours = kept.heads;
+        locators = kept.locators;
     }
     Err(Error::TooLarge)
 }

@@ -131,10 +131,12 @@ enum Command {
     Act(Action),
     /// An action finished: read the database again, and sync when it changed
     /// a source. `repaired` is a source it fixed, read again without waiting
-    /// out its last failure's backoff.
+    /// out its last failure's backoff. `refresh_branches` reads local branches
+    /// again so a retry sees a branch a failed or finished dispatch left.
     Acted {
         resync: bool,
         repaired: Option<SourceKey>,
+        refresh_branches: bool,
     },
     /// Look up a pull request's status, checks, and merge state by number.
     LoadPullRequest(u64),
@@ -171,6 +173,8 @@ pub struct PullRequestLookup {
 #[derive(Clone, Debug)]
 pub struct Notice {
     pub outcome: std::result::Result<crate::actions::Done, Arc<Error>>,
+    /// Whether this notice settles a pending [`Action::Dispatch`].
+    pub dispatch: bool,
 }
 
 /// How one source is doing.
@@ -230,11 +234,15 @@ pub struct Snapshot {
     /// as the last sync of its source read them. Never stored.
     pub pr_status: Arc<HashMap<(String, u64), PrStatus>>,
     /// The name a forge other than GitHub shows for the reader, as it names
-    /// authors, once a sync has read it: Azure DevOps's display name.
+    /// authors, once a sync has read it: Azure DevOps's display name, or
+    /// the GitLab username its token signs in as.
     pub viewer: Option<String>,
-    /// The canonical keys of the Azure DevOps pull requests the reader
-    /// created, matched by identity id for Mine. Never stored.
+    /// The canonical keys of the Azure DevOps pull requests and work items
+    /// the reader created, matched by identity id for Mine. Never stored.
     pub authored: Arc<HashSet<String>>,
+    /// The canonical keys of the Azure DevOps work items assigned to the
+    /// reader, matched by identity id. Never stored.
+    pub assigned: Arc<HashSet<String>>,
     /// An Azure DevOps organization's projects and repositories, which a
     /// remote worker of its reader's pull requests reads to browse.
     pub catalog: Option<Arc<azure::organization::Catalog>>,
@@ -291,6 +299,7 @@ impl Service {
             resume: HashMap::new(),
             azure_token: None,
             gitlab_token: None,
+            gitlab_viewer_read: false,
             cooldown: None,
             visible: visible.clone(),
             checks: HashMap::new(),
@@ -397,6 +406,9 @@ struct Worker {
     /// and a refusal look again, so a new `glab auth login` or a renewed
     /// connected account is picked up without reopening the view.
     gitlab_token: Option<(String, Option<gitlab::account::Found>)>,
+    /// Whether GitLab was asked whom that token signs in as, the reader
+    /// the Issues scopes match: once per token looked up.
+    gitlab_viewer_read: bool,
     /// The Azure DevOps token, once looked up, and the organization it is
     /// for; Refresh and a refusal look again, so a new `az login` or a token
     /// saved in the account menu is picked up without reopening the view.
@@ -463,15 +475,25 @@ impl Worker {
                     }
                     self.publish();
                 }
-                Ok(Command::Acted { resync, repaired }) => {
+                Ok(Command::Acted {
+                    resync,
+                    repaired,
+                    refresh_branches,
+                }) => {
                     if let Some(key) = repaired {
                         self.repaired(&key);
+                    }
+                    if refresh_branches {
+                        self.branches_fresh = false;
                     }
                     if resync {
                         let token = self.request.token.clone();
                         self.sync(token.as_ref());
                     } else {
-                        self.reload_if_changed();
+                        let branches_changed = refresh_branches && self.refresh_branches();
+                        if !self.reload_if_changed() && branches_changed {
+                            self.publish();
+                        }
                     }
                 }
                 Err(RecvTimeoutError::Timeout) if Instant::now() >= next_sync => {
@@ -516,8 +538,9 @@ impl Worker {
 
     /// Starts `action` on a thread of its own, at most [`MAX_ACTIONS`] at once.
     fn act(&mut self, action: Action) {
+        let is_dispatch = matches!(action, Action::Dispatch(_));
         let Some(site) = self.site.clone() else {
-            self.notice(Err(Arc::new(Error::NotARepository)));
+            self.notice(Err(Arc::new(Error::NotARepository)), is_dispatch);
             return;
         };
         if self.snapshot.access != Some(Access::ReadWrite) {
@@ -525,15 +548,18 @@ impl Worker {
                 Some(Access::ReadOnly { found }) => found,
                 _ => 0,
             };
-            self.notice(Err(Arc::new(Error::NewerSchema {
-                found,
-                known: super::SCHEMA_VERSION,
-            })));
+            self.notice(
+                Err(Arc::new(Error::NewerSchema {
+                    found,
+                    known: super::SCHEMA_VERSION,
+                })),
+                is_dispatch,
+            );
             return;
         }
         if self.actions.fetch_add(1, Ordering::SeqCst) >= MAX_ACTIONS {
             self.actions.fetch_sub(1, Ordering::SeqCst);
-            self.notice(Err(Arc::new(Error::Busy)));
+            self.notice(Err(Arc::new(Error::Busy)), is_dispatch);
             return;
         }
         let resync = action.changes_items();
@@ -560,10 +586,15 @@ impl Worker {
                 &notices,
                 Notice {
                     outcome: outcome.map_err(Arc::new),
+                    dispatch: is_dispatch,
                 },
             );
             actions.fetch_sub(1, Ordering::SeqCst);
-            let _ = commands.try_send(Command::Acted { resync, repaired });
+            let _ = commands.try_send(Command::Acted {
+                resync,
+                repaired,
+                refresh_branches: is_dispatch,
+            });
             // A chat reads its prompt from its brief and is no terminal
             // agent to type it to again.
             if let (Some(run), Action::Dispatch(request)) = (started, &action)
@@ -575,17 +606,19 @@ impl Worker {
                     &notices,
                     Notice {
                         outcome: Err(Arc::new(error)),
+                        dispatch: false,
                     },
                 );
                 let _ = commands.try_send(Command::Acted {
                     resync: false,
                     repaired: None,
+                    refresh_branches: false,
                 });
             }
         });
         if let Err(error) = spawned {
             self.actions.fetch_sub(1, Ordering::SeqCst);
-            self.notice(Err(Arc::new(Error::Worker(error))));
+            self.notice(Err(Arc::new(Error::Worker(error))), is_dispatch);
         }
     }
 
@@ -621,8 +654,12 @@ impl Worker {
         self.publish();
     }
 
-    fn notice(&self, outcome: std::result::Result<crate::actions::Done, Arc<Error>>) {
-        push(&self.notices, Notice { outcome });
+    fn notice(
+        &self,
+        outcome: std::result::Result<crate::actions::Done, Arc<Error>>,
+        dispatch: bool,
+    ) {
+        push(&self.notices, Notice { outcome, dispatch });
     }
 
     fn cancelled(&self) -> bool {
@@ -832,9 +869,9 @@ impl Worker {
         Ok(())
     }
 
-    fn reload_if_changed(&mut self) {
+    fn reload_if_changed(&mut self) -> bool {
         let Some(store) = &self.store else {
-            return;
+            return false;
         };
         let changed = match store.data_version() {
             Ok(version) => Some(version) != self.data_version,
@@ -846,6 +883,7 @@ impl Worker {
             }
             self.publish();
         }
+        changed
     }
 }
 

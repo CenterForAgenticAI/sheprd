@@ -12,6 +12,7 @@ use crate::{
     graphics::{Found, Graphics, Placed},
     listener::Listener,
     modes::Modes,
+    osc::{Action as OscAction, OscState},
     scan::{Run, Scanner},
 };
 use alacritty_terminal::{
@@ -24,13 +25,25 @@ use alacritty_terminal::{
     },
     vte::ansi::{CursorShape, CursorStyle, Processor, Timeout},
 };
-use sheprd_backend::ScrollMetrics;
+use sheprd_backend::{
+    ProgramStatus, PromptMark, ResumeReport, ScrollMetrics, TerminalNotification, TerminalProgress,
+    WorkingDirectory,
+};
 use sheprd_protocol::{ClientPaneInputEvent, FrameData, SurfaceGraphicsScene};
-use std::{fmt, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fmt,
+    time::Duration,
+};
+
+/// Upper bound on distinct OSC 7501 `id` records queued before `take_events()`.
+const MAX_PENDING_STATUS_RECORDS: usize = 64;
+/// Upper bound on OSC 133 prompt boundaries queued before `take_events()`.
+const MAX_PENDING_PROMPTS: usize = 64;
 
 /// Something the program did that is not on screen. Taking events coalesces
-/// them: at most one title change, one clipboard write, and one bell count
-/// per take.
+/// them: at most one title change, one clipboard write, one bell count, and
+/// the latest of each OSC extension update per take.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// The bell rang `count` times.
@@ -39,6 +52,18 @@ pub enum Event {
     /// [`crate::MAX_CLIPBOARD_BYTES`]. Reading the clipboard is never
     /// allowed.
     Clipboard(String),
+    /// The shell reported its current working directory (OSC 7).
+    Cwd(WorkingDirectory),
+    /// The program sent a bounded notification (OSC 9 / OSC 777).
+    Notification(TerminalNotification),
+    /// The program reported its execution status (OSC 7501).
+    ProgramStatus(ProgramStatus),
+    /// The program reported progress (OSC 9;4).
+    Progress(TerminalProgress),
+    /// The shell emitted a semantic prompt boundary (OSC 133).
+    Prompt(PromptMark),
+    /// An authenticated OSC 7577 resume update or clear.
+    Resume(ResumeReport),
     /// The title changed; `None` is a reset to the default.
     Title(Option<String>),
 }
@@ -105,10 +130,18 @@ impl Dimensions for Dims {
 pub struct Emulator {
     bells: u32,
     clipboard: Option<String>,
+    cwd: Option<WorkingDirectory>,
+    cwd_changed: bool,
     damage: Tracker,
     graphics: Graphics,
     listener: Listener,
+    notification: Option<TerminalNotification>,
+    osc: OscState,
     processor: Processor<SyncPending>,
+    program_statuses: BTreeMap<Option<String>, ProgramStatus>,
+    progress: Option<TerminalProgress>,
+    prompts: VecDeque<PromptMark>,
+    resume: Option<ResumeReport>,
     /// Counts changes to the text, which history coordinates hold for.
     revision: u64,
     scanner: Scanner,
@@ -139,10 +172,18 @@ impl Emulator {
         Self {
             bells: 0,
             clipboard: None,
+            cwd: None,
+            cwd_changed: false,
             damage: Tracker::default(),
             graphics: Graphics::default(),
             listener,
+            notification: None,
+            osc: OscState::default(),
             processor: Processor::new(),
+            program_statuses: BTreeMap::new(),
+            progress: None,
+            prompts: VecDeque::new(),
+            resume: None,
             revision: 0,
             scanner: Scanner::default(),
             scrollback_lines,
@@ -161,9 +202,17 @@ impl Emulator {
             return;
         }
         let Self {
+            cwd,
+            cwd_changed,
             damage,
             graphics,
+            notification,
+            osc,
             processor,
+            program_statuses,
+            progress,
+            prompts,
+            resume,
             scanner,
             tear,
             term,
@@ -200,6 +249,43 @@ impl Emulator {
                 }
                 if synchronized {
                     processor.advance(term, b"\x1b[?2026h");
+                }
+            }
+            Run::Osc {
+                payload,
+                bel,
+                wire_len,
+            } => {
+                if let Some(action) = osc.parse(payload, bel, wire_len) {
+                    match action {
+                        OscAction::Cwd(path) => {
+                            if cwd.as_ref() != Some(&path) {
+                                *cwd = Some(path);
+                                *cwd_changed = true;
+                            }
+                        }
+                        OscAction::Notification(note) => *notification = Some(note),
+                        OscAction::ProgramStatus(status) => {
+                            let key = status.id.clone();
+                            // Always keep the root record (`None`); cap distinct
+                            // child record IDs to bound memory under hostile output.
+                            if key.is_none()
+                                || program_statuses.contains_key(&key)
+                                || program_statuses.len() < MAX_PENDING_STATUS_RECORDS
+                            {
+                                program_statuses.insert(key, status);
+                            }
+                        }
+                        OscAction::Progress(prog) => *progress = Some(prog),
+                        OscAction::Prompt(mark) => {
+                            if prompts.len() >= MAX_PENDING_PROMPTS {
+                                prompts.pop_front();
+                            }
+                            prompts.push_back(mark);
+                        }
+                        OscAction::Resume(report) => *resume = Some(report),
+                        OscAction::StatusQuery { .. } => {}
+                    }
                 }
             }
         });
@@ -315,6 +401,40 @@ impl Emulator {
         self
     }
 
+    /// An emulator for the viewer that drives its terminal, which answers
+    /// the program's kitty graphics commands, its `a=q` support checks
+    /// first: herdr-core hands those to that viewer and waits for it.
+    pub fn answering_graphics(mut self) -> Self {
+        self.graphics.answer();
+        self
+    }
+
+    /// Answers OSC 7501 (`ESC ] 7501 ; ? ST|BEL`) capability queries through
+    /// [`Self::take_replies`], for backends that do not answer them on the
+    /// daemon side.
+    pub fn answering_status(mut self) -> Self {
+        self.osc.answer_status();
+        self
+    }
+
+    /// Configures the per-pane `OSC7577_TOKEN` secret used to authenticate
+    /// OSC 7577 program resume reports. Without one, OSC 7577 is ignored.
+    pub fn with_resume_token(mut self, token: impl Into<String>) -> Self {
+        self.osc.set_resume_token(token.into());
+        self
+    }
+
+    /// The bytes to write back to the program for its kitty graphics commands
+    /// and OSC 7501 capability queries since the last take, in order; empty
+    /// unless [`Self::answering_graphics`] or [`Self::answering_status`].
+    pub fn take_replies(&mut self) -> Vec<u8> {
+        let mut out = self.graphics.take_replies().concat();
+        for reply in self.osc.take_replies() {
+            out.extend_from_slice(&reply);
+        }
+        out
+    }
+
     /// The cell size in pixels programs are told, which sizes an image
     /// placed without a size in cells.
     pub fn set_cell_pixels(&mut self, width: u32, height: u32) {
@@ -387,6 +507,26 @@ impl Emulator {
         let count = std::mem::take(&mut self.bells);
         if count > 0 {
             events.push(Event::Bell { count });
+        }
+        if std::mem::take(&mut self.cwd_changed)
+            && let Some(path) = self.cwd.clone()
+        {
+            events.push(Event::Cwd(path));
+        }
+        if let Some(note) = self.notification.take() {
+            events.push(Event::Notification(note));
+        }
+        for (_, status) in std::mem::take(&mut self.program_statuses) {
+            events.push(Event::ProgramStatus(status));
+        }
+        if let Some(progress) = self.progress.take() {
+            events.push(Event::Progress(progress));
+        }
+        for mark in self.prompts.drain(..) {
+            events.push(Event::Prompt(mark));
+        }
+        if let Some(resume) = self.resume.take() {
+            events.push(Event::Resume(resume));
         }
         events
     }

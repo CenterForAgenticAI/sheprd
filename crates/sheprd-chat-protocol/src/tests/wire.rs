@@ -10,6 +10,8 @@ fn messages_use_stable_tagged_json() {
         since: None,
         version: VERSION,
         drafts: false,
+        auth: false,
+        viewed: false,
     };
     assert_eq!(
         serde_json::to_value(&hello).unwrap(),
@@ -97,6 +99,7 @@ fn a_snapshot_round_trips_every_entry_kind() {
     transcript.permissions = vec![permission(1)];
     transcript.status = Status::Failed {
         message: "boom".to_owned(),
+        restarts: false,
     };
     let message = ServerMessage::Snapshot {
         cursor: Cursor {
@@ -128,4 +131,45 @@ fn a_tool_start_is_optional_either_way() {
     };
     let sent = serde_json::to_value(&tool).unwrap();
     assert_eq!(serde_json::from_value::<Tool>(sent).unwrap(), tool);
+}
+
+#[test]
+fn load_history_command_and_history_page_round_trip() {
+    let id = CommandId::random();
+    let request = ClientMessage::Command {
+        command: Command::LoadHistory {
+            before: EntryId(42),
+            limit: 100,
+        },
+        id,
+    };
+    let encoded = encode_frame(&request).unwrap();
+    assert_eq!(
+        read_frame::<_, ClientMessage>(&mut encoded.as_slice()).unwrap(),
+        Some(request)
+    );
+
+    let default_limit: Command =
+        serde_json::from_value(json!({"command": "load_history", "before": 7})).unwrap();
+    assert_eq!(
+        default_limit,
+        Command::LoadHistory {
+            before: EntryId(7),
+            limit: 0,
+        }
+    );
+
+    let reply = ServerMessage::History {
+        id,
+        entries: vec![user(1, "hello"), agent(2, "world")],
+        has_more: true,
+        trimmed: false,
+    };
+    let value = serde_json::to_value(&reply).unwrap();
+    assert!(value.get("trimmed").is_none());
+    let encoded = encode_frame(&reply).unwrap();
+    assert_eq!(
+        read_frame::<_, ServerMessage>(&mut encoded.as_slice()).unwrap(),
+        Some(reply)
+    );
 }

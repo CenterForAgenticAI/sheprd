@@ -12,34 +12,35 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.OpenInNew
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FilterListOff
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -48,47 +49,71 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.sheprd.github.GitHubPullSummary
 import org.sheprd.github.PullRequestDetail
 import org.sheprd.github.PullRequestFilter
+import org.sheprd.github.PullRequestLists
 import org.sheprd.github.PullRequestSort
 import org.sheprd.model.Home
+import org.sheprd.remote.R
 import org.sheprd.remote.data.FleetController
-import org.sheprd.remote.ui.components.PullRequestPill
-import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.account.LocalTabChrome
+import org.sheprd.remote.ui.components.EmptyStateView
+import org.sheprd.remote.ui.components.ScrollToTopEffect
+import org.sheprd.remote.ui.components.ScrollToTopFab
+import org.sheprd.remote.ui.design.PullRequestPill
 import org.sheprd.remote.ui.theme.SheprdColors
+
+@Immutable
+private data class PullRequestsSlice(
+    val pullRequests: PullRequestLists? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val onlineCount: Int = 0,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PullRequestsScreen(
+internal fun PullRequestsListContent(
     fleet: FleetController,
+    scrollToTopTrigger: Int = 0,
+    query: String,
+    onClearQuery: () -> Unit,
+    /** Picks pull requests or issues, ahead of the filter chips. */
+    sectionSwitch: @Composable () -> Unit,
+    filter: PullRequestFilter,
+    onFilterChange: (PullRequestFilter) -> Unit,
+    sort: PullRequestSort,
+    onSelectPr: (GitHubPullSummary) -> Unit,
+    onStartSignIn: () -> Unit,
     onOpenGitHubSettings: () -> Unit,
 ) {
-    val state by fleet.state.collectAsState()
-    val settings by fleet.settings.collectAsState()
-    val context = LocalContext.current
+    val listState = rememberLazyListState()
+    ScrollToTopEffect(trigger = scrollToTopTrigger, listState = listState)
+    val state by remember(fleet) {
+        fleet.state
+            .map { st ->
+                PullRequestsSlice(
+                    pullRequests = st.pullRequests,
+                    loading = st.pullRequestsLoading,
+                    error = st.pullRequestsError,
+                    onlineCount = st.machines.count { it.status == MachineLinkState.ONLINE },
+                )
+            }
+            .distinctUntilChanged()
+    }.collectAsState(initial = PullRequestsSlice())
+    val leaseIssue by fleet.githubAuth.lastLeaseIssue.collectAsState()
 
-    var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf(PullRequestFilter()) }
-    var sort by remember { mutableStateOf(PullRequestSort.UPDATED) }
-    var showSortMenu by remember { mutableStateOf(false) }
-    var selectedPr by remember { mutableStateOf<GitHubPullSummary?>(null) }
-
-    LaunchedEffect(Unit) { fleet.refreshPullRequests() }
-
-    selectedPr?.let { pr ->
-        PullRequestDetailView(
-            fleet = fleet,
-            pr = pr,
-            onBack = { selectedPr = null },
-            onOpenBrowser = { openWebLink(context, pr.url, settings.linkOpening) },
-        )
-        return
+    LaunchedEffect(state.onlineCount) {
+        if (state.pullRequests == null) fleet.refreshPullRequests(force = false)
     }
 
     val shown = remember(state.pullRequests, filter, query, sort) {
@@ -96,120 +121,157 @@ fun PullRequestsScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Pull Requests", fontWeight = FontWeight.SemiBold) },
-            actions = {
-                Box {
-                    IconButton(onClick = { showSortMenu = true }) { Icon(Icons.Default.Sort, contentDescription = "Sort") }
-                    DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                        PullRequestSort.entries.forEach { s ->
-                            DropdownMenuItem(
-                                text = { Text(s.label, fontWeight = if (s == sort) FontWeight.Bold else null) },
-                                onClick = { sort = s; showSortMenu = false },
-                            )
-                        }
-                    }
-                }
-                IconButton(onClick = { fleet.refreshPullRequests() }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh")
-                }
-            },
-        )
-
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Title, repository, author, branch") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            singleLine = true,
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            item {
-                FilterChip(
-                    selected = filter.onlyFailing,
-                    onClick = { filter = filter.copy(onlyFailing = !filter.onlyFailing) },
-                    label = { Text("Needs attention") },
-                )
-            }
-            item {
-                FilterChip(
-                    selected = !filter.includeDrafts,
-                    onClick = { filter = filter.copy(includeDrafts = !filter.includeDrafts) },
-                    label = { Text("Hide drafts") },
-                )
-            }
-            val owners = state.pullRequests?.owners.orEmpty()
-            items(owners) { owner ->
-                FilterChip(
-                    selected = filter.owner == owner,
-                    onClick = { filter = filter.copy(owner = if (filter.owner == owner) null else owner) },
-                    label = { Text(owner) },
-                )
+            sectionSwitch()
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 8.dp, end = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "pr-filter-attention") {
+                    FilterChip(
+                        selected = filter.onlyFailing,
+                        onClick = { onFilterChange(filter.copy(onlyFailing = !filter.onlyFailing)) },
+                        label = { Text("Needs attention") },
+                    )
+                }
+                item(key = "pr-filter-drafts") {
+                    FilterChip(
+                        selected = !filter.includeDrafts,
+                        onClick = { onFilterChange(filter.copy(includeDrafts = !filter.includeDrafts)) },
+                        label = { Text("Hide drafts") },
+                    )
+                }
+                val owners = state.pullRequests?.owners.orEmpty()
+                items(owners, key = { "pr-owner:$it" }) { owner ->
+                    FilterChip(
+                        selected = filter.owner == owner,
+                        onClick = { onFilterChange(filter.copy(owner = if (filter.owner == owner) null else owner)) },
+                        label = { Text(owner) },
+                    )
+                }
             }
         }
 
         when {
-            state.pullRequestsLoading && shown == null -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            state.loading && shown == null -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("Loading pull requests…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            shown == null && state.error != null -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    EmptyStateView(
+                        title = "GitHub could not be read",
+                        subtitle = state.error ?: "Check your connection and try again.",
+                        icon = Icons.Rounded.ErrorOutline,
+                        accent = MaterialTheme.colorScheme.error,
+                        primaryActionLabel = "Try Again",
+                        primaryActionIcon = Icons.Rounded.Refresh,
+                        onPrimaryAction = { fleet.refreshPullRequests() },
+                        secondaryActionLabel = "Sign In with GitHub",
+                        onSecondaryAction = onStartSignIn,
+                    )
+                }
             }
 
             shown == null -> {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("Connect GitHub", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Sign in with GitHub or enable token leasing on a paired computer to view your open pull requests and review requests here.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    EmptyStateView(
+                        title = "Sign in to GitHub",
+                        subtitle = "Connect with a quick one-time code to browse open pull requests, reviews, and checks directly on this phone.",
+                        painter = painterResource(R.drawable.ic_github_mark),
+                        accent = MaterialTheme.colorScheme.primary,
+                        footnote = leaseIssue,
+                        primaryActionLabel = "Sign In with GitHub",
+                        primaryActionIcon = Icons.Rounded.Key,
+                        onPrimaryAction = onStartSignIn,
+                        secondaryActionLabel = "GitHub Settings",
+                        onSecondaryAction = onOpenGitHubSettings,
                     )
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onOpenGitHubSettings) { Text("GitHub Settings") }
                 }
             }
 
             else -> {
-                LazyColumn(
+                PullToRefreshBox(
+                    isRefreshing = state.loading,
+                    onRefresh = { fleet.refreshPullRequests() },
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (state.pullRequestsError != null) {
-                        item {
-                            Text(
-                                "GitHub could not be refreshed: ${state.pullRequestsError}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + LocalTabChrome.current.bottomInset),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (state.error != null) {
+                            item(key = "pr-err", contentType = "pr_error") {
+                                Text(
+                                    "GitHub could not be refreshed: ${state.error}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
-                    }
-                    if (shown.reviewRequested.isNotEmpty()) {
-                        item { Text("Review requested (${shown.reviewRequested.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                        items(shown.reviewRequested, key = { "req:${it.id}" }) { pr ->
-                            PullRequestRowCard(pr, showAuthor = true) { selectedPr = pr }
+                        if (shown.reviewRequested.isNotEmpty()) {
+                            item(key = "pr-req-hdr", contentType = "pr_header") {
+                                Text("Review requested (${shown.reviewRequested.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            }
+                            items(shown.reviewRequested, key = { "req:${it.id}" }, contentType = { "pr_card" }) { pr ->
+                                PullRequestRowCard(pr, showAuthor = true) { onSelectPr(pr) }
+                            }
                         }
-                    }
-                    if (shown.mine.isNotEmpty()) {
-                        item { Text("Mine (${shown.mine.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                        items(shown.mine, key = { "mine:${it.id}" }) { pr ->
-                            PullRequestRowCard(pr, showAuthor = false) { selectedPr = pr }
+                        if (shown.mine.isNotEmpty()) {
+                            item(key = "pr-mine-hdr", contentType = "pr_header") {
+                                Text("Mine (${shown.mine.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            }
+                            items(shown.mine, key = { "mine:${it.id}" }, contentType = { "pr_card" }) { pr ->
+                                PullRequestRowCard(pr, showAuthor = false) { onSelectPr(pr) }
+                            }
                         }
-                    }
-                    if (shown.mine.isEmpty() && shown.reviewRequested.isEmpty()) {
-                        item {
-                            Text("No matching pull requests.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 24.dp))
+                        if (shown.mine.isEmpty() && shown.reviewRequested.isEmpty()) {
+                            item(key = "pr-empty", contentType = "pr_empty") {
+                                val filtering = query.isNotBlank() || filter.active
+                                EmptyStateView(
+                                    title = if (filtering) "No matching pull requests" else "All clear",
+                                    subtitle = if (filtering) {
+                                        "No open pull requests match your current search or filters."
+                                    } else {
+                                        "You have no open pull requests or pending review requests right now."
+                                    },
+                                    icon = if (filtering) Icons.Rounded.SearchOff else Icons.AutoMirrored.Rounded.MergeType,
+                                    accent = if (filtering) MaterialTheme.colorScheme.secondary else SheprdColors.PrReady,
+                                    primaryActionLabel = if (filtering) "Clear Filters" else null,
+                                    primaryActionIcon = if (filtering) Icons.Rounded.FilterListOff else null,
+                                    onPrimaryAction = if (filtering) {
+                                        {
+                                            onClearQuery()
+                                            onFilterChange(PullRequestFilter())
+                                        }
+                                    } else null,
+                                    prominentPrimary = false,
+                                    compact = true,
+                                )
+                            }
                         }
+                        item(key = "pr-spacer", contentType = "spacer") { Spacer(Modifier.height(64.dp)) }
                     }
-                    item { Spacer(Modifier.height(64.dp)) }
+                    ScrollToTopFab(
+                        listState = listState,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 16.dp + LocalTabChrome.current.bottomInset),
+                    )
                 }
             }
         }
@@ -256,7 +318,7 @@ private fun PullRequestRowCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PullRequestDetailView(
+internal fun PullRequestDetailView(
     fleet: FleetController,
     pr: GitHubPullSummary,
     onBack: () -> Unit,
@@ -274,12 +336,14 @@ private fun PullRequestDetailView(
         loading = false
     }
 
+    // A chat may know only the number, so the title and state shown are the loaded ones once they arrive.
+    val shown = detail?.summary ?: pr
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("#${pr.number} · ${pr.repo}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
             actions = {
-                IconButton(onClick = onOpenBrowser) { Icon(Icons.Default.OpenInNew, contentDescription = "Open on GitHub") }
+                IconButton(onClick = onOpenBrowser) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open on GitHub") }
             },
         )
         LazyColumn(
@@ -288,11 +352,11 @@ private fun PullRequestDetailView(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Text(pr.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(shown.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PullRequestPill(Home.PullRequest(pr.number, pr.url, pr.tone))
-                    Text("${pr.fullRepo} · ${pr.branch}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    PullRequestPill(Home.PullRequest(shown.number, shown.url, shown.tone))
+                    Text(listOf(shown.fullRepo, shown.branch).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if (loading) {

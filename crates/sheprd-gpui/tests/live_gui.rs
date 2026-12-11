@@ -59,6 +59,12 @@ fn native_window_close() {
 }
 
 #[test]
+#[ignore = "requires active native desktop; isolated host route fixtures, no daemon"]
+fn native_host_routes() {
+    native_fixture(Fixture::HostRoutes);
+}
+
+#[test]
 #[ignore = "requires active native desktop; isolated GitHub quota fixtures, no daemon"]
 fn native_github_quota() {
     native_fixture(Fixture::GitHubQuota);
@@ -78,6 +84,14 @@ fn native_memory() {
     let (status, log) = run_fixture(&Fixture::Memory).expect("native Memory timed out");
     assert!(status.success(), "native Memory failed: {status}");
     assert!(log.contains("MEMORY native PASS"), "{log}");
+}
+
+#[test]
+#[ignore = "requires active native desktop; the welcome tour over the sidebar fixture, no daemon"]
+fn native_tour() {
+    let (status, log) = run_fixture(&Fixture::Tour).expect("native tour timed out");
+    assert!(status.success(), "native tour failed: {status}");
+    assert!(log.contains("TOUR native PASS"), "{log}");
 }
 
 #[cfg(target_os = "linux")]
@@ -180,9 +194,11 @@ fn native_input_shutdown(field: &'static str) {
 enum Fixture {
     #[cfg(target_os = "macos")]
     WindowClose,
+    HostRoutes,
     GitHubQuota,
     Traces,
     Memory,
+    Tour,
     Sidebar,
     #[cfg(target_os = "linux")]
     ApplicationMenus,
@@ -246,6 +262,7 @@ fn native_fixture(fixture: Fixture) {
     }
     assert!(status.success(), "native sidebar failed: {status}");
     assert!(log.contains(match fixture {
+        Fixture::HostRoutes => "HOST ROUTES native PASS",
         Fixture::GitHubQuota => "GITHUB QUOTA native PASS",
         #[cfg(target_os = "linux")]
         Fixture::ApplicationMenus => "APPLICATION MENUS native PASS",
@@ -268,6 +285,9 @@ fn run_fixture(fixture: &Fixture) -> Option<(ExitStatus, String)> {
     if let Some(path) = std::env::var_os("HERDR_TEST_SETTINGS_CAPTURE") {
         command.env("HERDR_TEST_SETTINGS_CAPTURE", path);
     }
+    if let Some(path) = std::env::var_os("HERDR_TEST_HOST_ROUTES_CAPTURE") {
+        command.env("HERDR_TEST_HOST_ROUTES_CAPTURE", path);
+    }
     if let Some(path) = std::env::var_os("HERDR_TEST_GITHUB_CAPTURE") {
         command.env("HERDR_TEST_GITHUB_CAPTURE", path);
     }
@@ -277,10 +297,16 @@ fn run_fixture(fixture: &Fixture) -> Option<(ExitStatus, String)> {
     if let Some(path) = std::env::var_os("HERDR_TEST_MEMORY_CAPTURE") {
         command.env("HERDR_TEST_MEMORY_CAPTURE", path);
     }
+    if let Some(path) = std::env::var_os("HERDR_TEST_TOUR_CAPTURE") {
+        command.env("HERDR_TEST_TOUR_CAPTURE", path);
+    }
     match fixture {
         #[cfg(target_os = "macos")]
         Fixture::WindowClose => {
             command.env("HERDR_TEST_WINDOW_CLOSE", "1");
+        }
+        Fixture::HostRoutes => {
+            command.env("HERDR_TEST_HOST_ROUTES_ONLY", "1");
         }
         Fixture::GitHubQuota => {
             command.env("HERDR_TEST_GITHUB_QUOTA_ONLY", "1");
@@ -290,6 +316,9 @@ fn run_fixture(fixture: &Fixture) -> Option<(ExitStatus, String)> {
         }
         Fixture::Memory => {
             command.env("HERDR_TEST_MEMORY_ONLY", "1");
+        }
+        Fixture::Tour => {
+            command.env("HERDR_TEST_TOUR_ONLY", "1");
         }
         Fixture::Sidebar => {}
         #[cfg(target_os = "linux")]

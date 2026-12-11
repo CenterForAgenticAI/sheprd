@@ -17,7 +17,7 @@ pub(crate) use crate::cli::control::Placement;
 use crate::window::main_window::MainWindow;
 #[cfg(all(test, feature = "mcp"))]
 pub(crate) use client::relay;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) use client::send_focus;
 #[cfg(feature = "mockup")]
 pub(crate) use client::send_notes;
@@ -42,7 +42,6 @@ pub(crate) use sheprd_control_protocol::protocol;
 use sheprd_control_protocol::socket;
 use std::path::{Path, PathBuf};
 
-#[cfg(any(target_os = "macos", windows))]
 /// The command that reloads a caller's pages, for the notes prompt.
 pub(crate) fn reload_command() -> String {
     static COMMAND: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -160,7 +159,7 @@ pub(crate) fn origin<'a>(
     }
 }
 
-fn main_windows(cx: &App) -> Vec<MainWindow> {
+pub(crate) fn main_windows(cx: &App) -> Vec<MainWindow> {
     let active = cx.active_window();
     let mut windows = MainWindow::all(cx);
     // The frontmost window wins a workspace that several windows show.

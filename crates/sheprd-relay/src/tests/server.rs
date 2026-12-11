@@ -13,6 +13,7 @@ mod guard;
 mod handshake;
 mod history;
 mod identity;
+mod install;
 mod keys;
 mod legitimate_load;
 mod lockout;
@@ -30,6 +31,7 @@ mod relay;
 mod review;
 mod review2;
 mod shared_address;
+mod snapshots;
 mod status_ids;
 #[cfg(feature = "client")]
 mod through;

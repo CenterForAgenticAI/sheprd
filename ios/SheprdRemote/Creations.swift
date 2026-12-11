@@ -1,0 +1,251 @@
+import Foundation
+import SheprdRemoteCore
+import SwiftUI
+
+/// A new workspace its computer is making in the background
+/// (`POST /api/v2/creations`): the form closes as soon as the computer
+/// accepts it, and `CreationToast` follows each step until it opens.
+struct PendingCreation: Identifiable, Equatable {
+    enum Outcome: Equatable {
+        /// Made, but the person moved on meanwhile: it waits for a tap.
+        case ready(Created)
+        case failed(String)
+    }
+
+    let id = UUID()
+    let device: String
+    /// The computer's id for it.
+    let remote: String
+    let request: NewWorkspaceRequest
+    /// The tab the chat or terminal opens as.
+    let tabTitle: String
+    /// What the toast calls it: the workspace's name, else its branch or
+    /// folder.
+    let name: String
+    let started: Date
+    /// `AppModel.navigations` when the form closed: the workspace opens by
+    /// itself only if the person has not moved since.
+    let navigations: Int
+    /// What the form was created with, remembered once it is made.
+    let choices: RecentWorkspace.Made?
+    var step: CreationStep
+    /// The computer has not answered the last few checks.
+    var waiting = false
+    var outcome: Outcome?
+    /// The person closed its toast while it was being made: it is followed
+    /// to the end only to remember its choices.
+    var closed = false
+}
+
+extension AppModel {
+    /// How often a creation is checked on.
+    static let creationPoll: Duration = .milliseconds(500)
+    /// Checks in a row that may go unanswered before the toast gives up.
+    static let creationMisses = 120
+    /// How long a made workspace the person moved away from stays offered.
+    static let creationReadyFor: Duration = .seconds(30)
+
+    /// What the last workspace was made with, from this phone or another:
+    /// the New Workspace form opens with it. One still being made counts
+    /// here, so the next can be asked for at once; if it fails, the one
+    /// before it stands.
+    var recentWorkspace: RecentWorkspace.Made? {
+        creations.last { $0.outcome == nil && $0.choices != nil && $0.started > ownRecentAsked }?.choices
+            ?? RecentWorkspace.latest(local: ownRecentWorkspace, homes: fleet.machines.map { ($0.id, $0.home) })
+    }
+
+    /// Keeps what a workspace was just made with, and tells its computer, whose
+    /// home tells the person's other phones. One too old to answers 404,
+    /// and this phone alone remembers. `asked` is when Create was tapped:
+    /// of several made at once, the last asked for stands.
+    func remember(_ made: RecentWorkspace.Made, asked: Date) {
+        guard asked > ownRecentAsked else { return }
+        ownRecentAsked = asked
+        var made = made
+        made.workspace.updatedMs = UInt64(max(Date.now.timeIntervalSince1970, 0) * 1000)
+        ownRecentWorkspace = made
+        Task { [made] in
+            guard let kept = try? await fleet.call(made.device, { client, token in
+                try await client.madeWorkspace(made.workspace, bearer: token)
+            }), ownRecentWorkspace == made else { return }
+            // By the computer's clock, as the other phones read it.
+            ownRecentWorkspace?.workspace.updatedMs = kept.updatedMs
+        }
+    }
+
+    /// Asks `device` to make `request` in the background. False when the
+    /// computer is too old to, and the caller waits for it instead.
+    /// `choices` are remembered once it is made.
+    func startCreation(_ request: NewWorkspaceRequest, device: String, tabTitle: String, choices: RecentWorkspace.Made? = nil) async throws -> Bool {
+        let accepted: CreationAccepted
+        do {
+            accepted = try await fleet.call(device) { client, token in
+                try await client.startCreation(request, bearer: token)
+            }
+        } catch RemoteError.status(404, _) {
+            return false
+        }
+        if request.opens != .shell, !request.agent.isEmpty {
+            recentAgent = request.agent
+        }
+        let candidates: [String?] = [request.title, request.branch, URL(fileURLWithPath: request.cwd).lastPathComponent]
+        let named = candidates
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? "workspace"
+        let item = PendingCreation(
+            device: device, remote: accepted.id, request: request, tabTitle: tabTitle,
+            name: named, started: .now, navigations: navigations, choices: choices, step: accepted.step
+        )
+        creations.append(item)
+        Task {
+            await follow(item.id)
+            // Closed, its outcome has nowhere to show.
+            if creations.contains(where: { $0.id == item.id && $0.closed }) { dismissCreation(item.id) }
+        }
+        return true
+    }
+
+    /// Opens a made workspace, or tries a failed one again.
+    func act(on id: PendingCreation.ID) {
+        guard let item = creations.first(where: { $0.id == id }) else { return }
+        switch item.outcome {
+        case let .ready(created):
+            dismissCreation(id)
+            open(created, of: item, settled: true)
+        case .failed:
+            dismissCreation(id)
+            Task {
+                do {
+                    if try await !startCreation(item.request, device: item.device, tabTitle: item.tabTitle, choices: item.choices) {
+                        notice = "This computer's Sheprd is too old to create workspaces in the background. Update it, or create the workspace again."
+                    }
+                } catch {
+                    notice = error.localizedDescription
+                }
+            }
+        case nil:
+            break
+        }
+    }
+
+    /// Closes its toast. The computer still makes one that is under way.
+    func closeCreation(_ id: PendingCreation.ID) {
+        guard let item = creations.first(where: { $0.id == id }) else { return }
+        if item.outcome == nil, item.choices != nil {
+            update(id) { $0.closed = true }
+        } else {
+            dismissCreation(id)
+        }
+    }
+
+    func dismissCreation(_ id: PendingCreation.ID) {
+        creations.removeAll { $0.id == id }
+    }
+
+    private func follow(_ id: PendingCreation.ID) async {
+        var misses = 0
+        while let item = creations.first(where: { $0.id == id }), item.outcome == nil {
+            try? await Task.sleep(for: Self.creationPoll)
+            let status: CreationStatus
+            do {
+                status = try await fleet.call(item.device) { client, token in
+                    try await client.creation(item.remote, bearer: token)
+                }
+                misses = 0
+            } catch RemoteError.status(404, _) {
+                update(id) {
+                    $0.outcome = .failed("The computer lost track of this workspace, perhaps by restarting. Look for it in Workspaces.")
+                }
+                return
+            } catch {
+                misses += 1
+                let lost = misses >= Self.creationMisses
+                update(id) {
+                    $0.waiting = true
+                    if lost { $0.outcome = .failed("The computer stopped answering. Look for the workspace in Workspaces once it is back.") }
+                }
+                if lost { return }
+                continue
+            }
+            if status.step == .done, let created = status.created {
+                finish(id, created)
+                return
+            }
+            switch status.step {
+            case .done, .failed:
+                update(id) { $0.outcome = .failed(status.error ?? "The workspace could not be created.") }
+                return
+            default:
+                update(id) {
+                    $0.step = status.step
+                    $0.waiting = false
+                }
+            }
+        }
+    }
+
+    private func update(_ id: PendingCreation.ID, _ change: (inout PendingCreation) -> Void) {
+        guard let index = creations.firstIndex(where: { $0.id == id }) else { return }
+        change(&creations[index])
+    }
+
+    /// Opens it at once when the person is still where they asked from;
+    /// otherwise the toast offers it for a while.
+    private func finish(_ id: PendingCreation.ID, _ created: Created) {
+        guard let item = creations.first(where: { $0.id == id }) else { return }
+        if let choices = item.choices { remember(choices, asked: item.started) }
+        guard !item.closed else { return dismissCreation(id) }
+        if navigations == item.navigations {
+            dismissCreation(id)
+            open(created, of: item)
+            return
+        }
+        // Not opened now: an unsent prompt still waits in its composer,
+        // and the person still hears what did not go.
+        if item.request.opens != .shell {
+            recentAgent = item.request.agent
+            settle(created, prompt: item.request.prompt, start: item.request.start, device: item.device)
+        }
+        update(id) { $0.outcome = .ready(created) }
+        Task {
+            try? await Task.sleep(for: Self.creationReadyFor)
+            dismissCreation(id)
+        }
+    }
+
+    /// Opens it now that it is made. `settled` when `finish` already kept
+    /// its prompt and said what did not go.
+    private func open(_ created: Created, of item: PendingCreation, settled: Bool = false) {
+        if item.request.opens == .shell {
+            if let pane = created.pane {
+                pendingRoute = .term(PaneKey(device: item.device, pane: pane), title: item.request.title ?? item.tabTitle)
+            }
+            return
+        }
+        if settled {
+            if let pane = created.pane {
+                pendingRoute = .chat(PaneKey(device: item.device, pane: pane), title: item.tabTitle)
+            }
+            return
+        }
+        recentAgent = item.request.agent
+        opened(created, prompt: item.request.prompt, start: item.request.start, device: item.device, title: item.tabTitle)
+    }
+}
+
+extension View {
+    /// Counts each change of `place`, where the window stands, in
+    /// `AppModel.navigations`.
+    func countsMoves(_ place: some Equatable) -> some View {
+        modifier(CountsMoves(place: place))
+    }
+}
+
+private struct CountsMoves<Place: Equatable>: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let place: Place
+
+    func body(content: Content) -> some View {
+        content.onChange(of: place) { model.navigations += 1 }
+    }
+}

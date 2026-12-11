@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod action_buttons;
 mod activity;
 mod agent_advice;
 mod agent_picker;
@@ -22,6 +23,7 @@ mod agent_row_rescroll;
 mod attachments;
 mod auto_accept_config;
 mod auto_convert_typing;
+mod auto_rename_spaces;
 mod automations;
 mod carry;
 mod chats;
@@ -43,11 +45,14 @@ mod effects;
 mod embeds;
 mod empty;
 mod en_xa;
+mod fast_attach;
 mod feature;
 mod file_links;
+mod focus_landing;
 mod glide;
 mod guests;
 mod handoffs;
+mod history_pagination;
 mod ia;
 mod imessage;
 mod jump;
@@ -55,12 +60,16 @@ mod layouts;
 mod link;
 mod list;
 mod loading;
+mod luau;
 mod menus;
+mod next_steps;
 mod notices;
 mod observed_status;
 mod observer_program;
 mod opencode;
 mod origin;
+mod origin_pull;
+mod outline;
 mod overlay;
 mod pane_menu;
 mod pane_name;
@@ -72,18 +81,23 @@ mod questions;
 mod rail;
 mod rail_pull_requests;
 mod rail_resize;
+mod rail_shared;
 mod recall;
 mod relocale;
 mod restore;
+mod resume_picker;
 mod running;
+mod scrollbar;
 mod selection;
 mod sent_notes;
 mod session;
 mod shared_drafts;
 mod shortcuts;
+mod space_title;
 mod start;
 mod start_background;
 mod start_brief;
+mod start_resume;
 mod stop;
 mod streaming;
 mod subagents;
@@ -93,8 +107,10 @@ mod tool_glance;
 mod tool_indent;
 mod tool_pane;
 mod tool_pane_groups;
+mod tool_pane_live_fold;
 mod tool_pane_narrow;
 mod tool_previews;
+mod top_gap;
 mod turns;
 mod typography;
 mod uploads;
@@ -113,10 +129,15 @@ mod zoom;
 const WAIT: Duration = Duration::from_secs(5);
 
 /// Where a prompt typed in a chat on this machine says it comes from.
-const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin::new(
-    sheprd_chat_protocol::Device::Desktop,
-    sheprd_chat_protocol::Via::Local,
-);
+/// The chat shows the agent's `::next` suggestions as chips, so it says so.
+const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin {
+    device: sheprd_chat_protocol::Device::Desktop,
+    via: sheprd_chat_protocol::Via::Local,
+    phone: None,
+    guest: None,
+    spoken: false,
+    suggests: true,
+};
 
 fn epoch(n: u128) -> uuid::Uuid {
     uuid::Uuid::from_u128(n)
@@ -295,6 +316,8 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         since,
         version: VERSION,
         drafts: false,
+        auth: false,
+        viewed: false,
     }
 }
 

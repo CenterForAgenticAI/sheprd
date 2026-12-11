@@ -14,17 +14,20 @@ mod agent_read;
 mod agent_skill;
 mod ago;
 mod app;
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 mod app_badge;
 mod app_icon;
 mod app_rename;
+mod auto_pull;
 mod automations;
+mod aux_window;
 mod avatars;
 mod backdrop;
 mod bell;
 mod browser;
 mod bundled;
 mod caffeine;
+mod capacity;
 mod caption;
 mod caret;
 mod changes_panel;
@@ -65,26 +68,35 @@ mod control;
 mod copy_mode;
 mod core_terminals;
 mod daemon;
+mod demo;
 mod device_tags;
 mod devices_overview;
 mod dialog_input;
 mod direction;
 mod dispatch;
+mod display;
 mod dropdown;
 mod editor;
 pub mod embed;
 mod endpoint;
 mod error;
 mod fan_out;
+#[cfg(any(target_os = "linux", test))]
+mod file_manager;
 mod find;
 mod fleet;
 mod font_picker;
 mod fonts;
 mod github;
+#[cfg(feature = "greptile")]
+mod greptile;
 mod group_menu;
 mod group_terminals;
+mod habits;
 mod herdr_settings;
 mod host_build;
+mod host_feed;
+mod host_setup;
 mod i18n;
 mod icon_font_notice;
 mod icons;
@@ -93,9 +105,10 @@ mod integrations;
 #[cfg(windows)]
 mod jump_list;
 mod keymap;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod launch_at_login;
 mod lenient;
+mod library;
 mod link;
 mod link_handlers;
 mod links;
@@ -115,6 +128,8 @@ mod memory;
 mod menu;
 mod menus;
 mod merged_cleanup;
+#[cfg(target_os = "macos")]
+mod metal_latency;
 #[cfg(feature = "mockup")]
 mod mockup;
 mod mods;
@@ -165,7 +180,10 @@ mod shared_checkout;
 mod sidebar;
 mod smooth_scroll;
 mod sound;
+mod space_backend;
 mod space_origin;
+mod space_progress;
+mod stagger;
 mod state;
 mod state_file;
 mod storage_warning;
@@ -183,12 +201,14 @@ mod text_shortcuts;
 mod theme_picker;
 mod titlebar;
 mod toggles;
+mod tour;
 mod traces;
 mod truncate;
 mod update_panel;
 mod upload_chips;
 mod usage;
 mod voice;
+mod wake;
 mod window;
 mod window_state;
 mod windows_host;
@@ -254,8 +274,9 @@ use sheprd_remote::sprites;
 
 pub(crate) use {
     actions::{
-        CheckForUpdates, Hide, HideOthers, Minimize, PlaySound, Quit, RunCommand, ShowAll,
-        ShowHerdrNotDetected, ShowLogs, ShowUpdatePreview, UpdateAllSheprd, ZoomWindow, bind_keys,
+        CheckForUpdates, Hide, HideOthers, Minimize, PlaySound, Quit, RunCommand, SetUpAllHosts,
+        ShowAll, ShowHerdrNotDetected, ShowLogs, ShowUpdatePreview, UpdateAllSheprd, ZoomWindow,
+        bind_keys,
     },
     app::open_additional_window,
     constants::{APP_VERSION, RELEASE_BUILD, TAB_HEIGHT, TAB_WIDTH, WINDOW_TITLE},

@@ -8,9 +8,13 @@ mod browsers;
 pub(crate) mod changes;
 mod convert;
 mod create;
+pub(crate) mod displays;
 pub(crate) mod drive;
+pub(crate) mod frames;
 pub(crate) mod github;
+mod home_changes;
 mod live;
+pub(crate) mod machines;
 mod model;
 pub(crate) mod previews;
 pub(crate) mod project;
@@ -20,8 +24,10 @@ mod title;
 mod wire;
 
 pub(crate) use convert::convert;
+pub(crate) use create::creations::{Creations, start as start_creation, status as creation};
 pub(crate) use create::{
-    SourceError, create_workspace, new_options, new_sources, new_terminal, start_chat,
+    SourceError, create_workspace, installed_agents, new_options, new_sources, new_terminal,
+    start_chat,
 };
 pub(crate) use project::create_project;
 pub(crate) use search::search;
@@ -36,12 +42,13 @@ use crate::{
 use axum::{
     Json,
     extract::{
-        Path, State,
+        Path, Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::HeaderMap,
     response::Response,
 };
+use frames::{Encoding, LiveQuery};
 use model::{ChatSnapshot, Home, Sources};
 use secrecy::SecretString;
 use std::{
@@ -113,6 +120,9 @@ fn home(state: &Shared, device: &DeviceId) -> Home {
     });
     home.preview_terminals(&state.previews.current());
     home.list_browsers(&state.browser_tabs.borrow(), &layout.boot);
+    home.list_machines(&state.machines.borrow(), &layout.boot);
+    home.list_displays(&state.displays.borrow(), &layout.boot);
+    home.recent_workspace = Some(state.recent_workspace.current()).filter(|made| made.is_usable());
     home.github = Some(state.github.enabled());
     home.github_hosts = github::lent_hosts(state, device);
     home
@@ -150,11 +160,13 @@ pub(crate) async fn get_chat(
 }
 
 /// `GET /api/v2/live`: upgrades to the socket, unless the device holds
-/// [`MAX_STREAMS`] open already.
+/// [`MAX_STREAMS`] open already. `?compress=deflate` takes its messages
+/// compressed ([`frames`]).
 pub(crate) async fn live(
     State(state): State<Shared>,
     Device(device): Device,
     headers: HeaderMap,
+    Query(query): Query<LiveQuery>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let open = state.connected().get(&device).copied().unwrap_or(0);
@@ -166,7 +178,7 @@ pub(crate) async fn live(
     Ok(upgrade
         .max_message_size(MAX_INBOUND)
         .max_frame_size(MAX_INBOUND)
-        .on_upgrade(move |socket| serve(socket, state, device, token)))
+        .on_upgrade(move |socket| serve(socket, query.encoding(), state, device, token)))
 }
 
 /// Carries messages between the socket and the session until either ends:
@@ -174,7 +186,13 @@ pub(crate) async fn live(
 /// says `bye`, or the phone stays quiet past [`QUIET_LIMIT`] or takes no
 /// bytes for its [`write_limit`]. Logs how it ended and how long the phone
 /// had been quiet.
-async fn serve(mut socket: WebSocket, state: Shared, device: DeviceId, token: SecretString) {
+async fn serve(
+    mut socket: WebSocket,
+    mut encoding: Encoding,
+    state: Shared,
+    device: DeviceId,
+    token: SecretString,
+) {
     let _connected = Connected::new(state.clone(), device.clone());
     let (to_phone, mut outbound) = mpsc::channel(OUTBOUND_QUEUE);
     let (inbound, from_phone) = mpsc::channel(INBOUND_QUEUE);
@@ -189,7 +207,7 @@ async fn serve(mut socket: WebSocket, state: Shared, device: DeviceId, token: Se
                 let Some(message) = message else { break Ending::SessionEnded };
                 let bye = matches!(message, ServerMessage::Bye { .. });
                 let writing = Instant::now();
-                if let Some(ending) = send(&mut socket, &message).await {
+                if let Some(ending) = send(&mut socket, &mut encoding, &message).await {
                     break ending;
                 }
                 heard = not_counting(heard, writing.elapsed(), Instant::now());
@@ -213,7 +231,7 @@ async fn serve(mut socket: WebSocket, state: Shared, device: DeviceId, token: Se
                         if let Some(message) = reply {
                             let error = ServerMessage::Error { message: message.to_owned(), view: None };
                             let writing = Instant::now();
-                            if let Some(ending) = send(&mut socket, &error).await {
+                            if let Some(ending) = send(&mut socket, &mut encoding, &error).await {
                                 break ending;
                             }
                             heard = not_counting(heard, writing.elapsed(), Instant::now());
@@ -274,16 +292,28 @@ fn too_quiet(quiet: Duration) -> bool {
     quiet > QUIET_LIMIT
 }
 
-/// Sends `message`; how the socket ends when it cannot.
-async fn send(socket: &mut WebSocket, message: &ServerMessage) -> Option<Ending> {
-    let Ok(text) = serde_json::to_string(message) else {
+/// Sends `message` in `encoding`; how the socket ends when it cannot.
+async fn send(
+    socket: &mut WebSocket,
+    encoding: &mut Encoding,
+    message: &ServerMessage,
+) -> Option<Ending> {
+    let Ok(json) = serde_json::to_string(message) else {
         return Some(Ending::SendFailed);
     };
-    bounded(
-        write_limit(text.len()),
-        socket.send(Message::Text(text.into())),
-    )
-    .await
+    let frame = match encoding.frame(message, json) {
+        Ok(frame) => frame,
+        Err(error) => {
+            tracing::warn!(%error, "a live message could not be compressed");
+            return Some(Ending::SendFailed);
+        }
+    };
+    let bytes = match &frame {
+        Message::Text(text) => text.len(),
+        Message::Binary(bytes) => bytes.len(),
+        Message::Ping(_) | Message::Pong(_) | Message::Close(_) => 0,
+    };
+    bounded(write_limit(bytes), socket.send(frame)).await
 }
 
 /// How long a write of `bytes` may take: [`WRITE_LIMIT`], and the time to

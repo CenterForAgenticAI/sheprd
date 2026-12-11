@@ -41,7 +41,7 @@ pub(super) fn remote(command: RemoteCommand, context: &Context) -> crate::Result
 
 /// The listen token piped on standard input. A terminal is refused: what
 /// is typed there would be shown on screen.
-fn piped_token() -> crate::Result<sheprd_remote_control::control::relays::ListenToken> {
+pub(super) fn piped_token() -> crate::Result<sheprd_remote_control::control::relays::ListenToken> {
     let stdin = std::io::stdin();
     if stdin.is_terminal() {
         return Err(crate::control::listen_token::Error::Terminal.into());
@@ -151,20 +151,42 @@ pub(super) fn output(reply: &Reply) -> crate::Result<Output> {
             let lines: Vec<String> = shares
                 .iter()
                 .map(|share| {
+                    let tools = if share.include_tools {
+                        "tools on"
+                    } else {
+                        "tools off"
+                    };
+                    let card = match share.card {
+                        sheprd_remote_control::control::sharing::ShareCard::None => "",
+                        sheprd_remote_control::control::sharing::ShareCard::Activity => {
+                            " · activity card"
+                        }
+                        sheprd_remote_control::control::sharing::ShareCard::Transcript => {
+                            " · transcript card"
+                        }
+                    };
+                    if share.mode == sheprd_remote_control::control::sharing::ShareMode::Static {
+                        return format!(
+                            "{}  pane={}  snapshot · {}{} · {}",
+                            share.share, share.pane, tools, card, share.relay
+                        );
+                    }
                     let history = match share.history {
                         sheprd_remote_control::control::sharing::ShareHistory::FromNow => {
                             "from now"
                         }
                         sheprd_remote_control::control::sharing::ShareHistory::All => "all",
                     };
-                    let tools = if share.include_tools {
-                        "tools on"
-                    } else {
-                        "tools off"
-                    };
                     format!(
-                        "{}  pane={}  {} · {} · {} grant(s) · {}",
-                        share.share, share.pane, history, tools, share.grants, share.relay
+                        "{}  pane={}  {} · {}{} · {} grant(s) · {} watching · {}",
+                        share.share,
+                        share.pane,
+                        history,
+                        tools,
+                        card,
+                        share.grants,
+                        share.viewers,
+                        share.relay
                     )
                 })
                 .collect();
@@ -192,6 +214,12 @@ fn status_text(enabled: bool, status: Option<&Status>, error: Option<&str>) -> S
         ),
         format!("Chats: {}", status.chats),
     ];
+    if let Some(holder) = &status.port_held_by {
+        lines.push(format!(
+            "Port {} is held by {holder}: phones reach this computer through its relays until it frees",
+            status.port
+        ));
+    }
     if !status.herdr {
         lines.push("Herdr is not running on this computer".to_owned());
     }

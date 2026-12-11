@@ -7,7 +7,7 @@
 use super::super::{
     chats::ChatPane,
     effects::{
-        Bubble, Playing, Pose, Screen,
+        Bubble, Look as _, Playing, Pose, Poses as _, Screen,
         scene::{self, BRIGHTS, GOLDS, Hue, Mark, Rect, Words},
     },
     rich::Block,
@@ -207,10 +207,10 @@ impl SheprdWindow {
             .child(fl!("chat-effects-replay", effect = label))
     }
 
-    /// How far a wizz playing in the chat shakes it now, if one plays and
-    /// motion is not reduced.
-    pub(super) fn chat_wizz_shake(chat: &ChatPane, cx: &App) -> Option<(f32, f32)> {
-        if cx.reduce_motion() {
+    /// How far a wizz playing in the chat shakes it now, if one plays, motion
+    /// is not reduced, and `[chat] wizz_shake` (a percentage) is not zero.
+    pub(super) fn chat_wizz_shake(chat: &ChatPane, percent: u8, cx: &App) -> Option<(f32, f32)> {
+        if cx.reduce_motion() || percent == 0 {
             return None;
         }
         let now = motion::now();
@@ -219,7 +219,11 @@ impl SheprdWindow {
             return None;
         }
         let t = playing.elapsed(now)?;
-        Some(scene::wizz_shake(t, playing.effect.length().as_secs_f32()))
+        Some(scene::wizz_shake(
+            t,
+            playing.effect.length().as_secs_f32(),
+            f32::from(percent) / 100.,
+        ))
     }
 
     /// The pane effect playing over the chat, if one is and motion is not

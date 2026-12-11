@@ -137,6 +137,29 @@ impl Endpoint {
         self.http("v1/info")
     }
 
+    /// An install link's page ([`crate::install`]): `secret` is its 32
+    /// bytes, base64url, and `query` the app's ([`crate::install::App::query`]).
+    #[must_use]
+    pub fn install(&self, route: &RouteId, secret: &str, query: &str) -> Url {
+        let mut url = self.http(&format!("install/{route}/{secret}"));
+        url.set_query(Some(query));
+        url
+    }
+
+    /// The manifest an install link's page points iOS at.
+    #[must_use]
+    pub fn install_manifest(&self, route: &RouteId, secret: &str, query: &str) -> Url {
+        let mut url = self.http(&format!("install/{route}/{secret}/manifest.plist"));
+        url.set_query(Some(query));
+        url
+    }
+
+    /// The package an Android install link's page points the browser at.
+    #[must_use]
+    pub fn install_apk(&self, route: &RouteId, secret: &str) -> Url {
+        self.http(&format!("install/{route}/{secret}/app.apk"))
+    }
+
     /// The listener's control socket.
     #[must_use]
     pub fn listen(&self) -> Url {
@@ -286,9 +309,25 @@ impl<'de> Deserialize<'de> for Endpoint {
 /// saving it, and learn how to reach it over QUIC.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Info {
+    /// This relay holds shared sessions' sealed invitations
+    /// ([`crate::wire::Message::Invitation`]), so their links can be short.
+    #[serde(default)]
+    pub invitations: bool,
+    /// This relay holds shared sessions' link-preview cards
+    /// ([`crate::wire::Message::Card`]) and names them to link previewers.
+    #[serde(default)]
+    pub cards: bool,
+    /// This relay serves install links, which install an iOS app a
+    /// computer shares over the air ([`crate::install`]).
+    #[serde(default)]
+    pub install_links: bool,
     /// This relay serves the same-origin v0 browser guest.
     #[serde(default)]
     pub share_viewer: bool,
+    /// Longest lifetime (in seconds) this relay holds encrypted static session
+    /// snapshots, when enabled (`None` when disabled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_share_max_secs: Option<u32>,
     /// Whether listeners must present the operator's token. Dialers never
     /// need one.
     pub listen_token: bool,

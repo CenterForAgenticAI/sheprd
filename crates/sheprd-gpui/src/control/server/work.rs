@@ -1,5 +1,5 @@
-//! `notes`, `worktree`, `checkpoint restore`, `scripts`, `teleport`, and
-//! `fan-out`.
+//! `notes`, `progress`, `worktree`, `space list`, `space close`, `space closed`, `checkpoint restore`,
+//! `scripts`, `teleport`, and `fan-out`.
 //!
 //! Every command acts on the caller's checkout: the workspace of the caller's
 //! pane on the caller's daemon, else the workspace the window focuses. A
@@ -7,15 +7,21 @@
 //! branch, never by workspace ID, which does not survive a daemon restart.
 //! Flows that change things for real only open the app's own dialog, already
 //! pointed at that checkout; the user confirms them there.
+mod close;
+mod closed;
 mod flows;
 mod mute;
 mod notes;
+mod progress;
 mod remote;
+mod spaces;
 #[cfg(test)]
 mod tests;
 mod worktrees;
 
 pub(super) use flows::bring_forward;
+pub(crate) use remote::Served as RemoteServed;
+pub(crate) use worktrees::Creating as RemoteCreation;
 
 use super::{Watches, in_free_window, in_window, not_found, socket, target};
 use crate::{
@@ -53,9 +59,53 @@ pub(super) fn serve(
         super::tabs::finished::close_finished_local(caller, ids, dry_run, incoming, watches, cx);
         return;
     }
+    if let WorkOp::SpaceCreate {
+        cwd,
+        label,
+        backend,
+        focus,
+    } = op
+    {
+        spaces::create(
+            caller,
+            spaces::CreateArgs {
+                cwd,
+                label,
+                backend,
+                focus,
+            },
+            incoming,
+            watches,
+            cx,
+        );
+        return;
+    }
+    if let WorkOp::SpaceClose {
+        ids,
+        force,
+        dry_run,
+    } = op
+    {
+        incoming.respond(close::close(&caller, &ids, force, dry_run, cx));
+        return;
+    }
+    let ask = match op {
+        WorkOp::ClosedList { filter } => closed::Ask::List(filter),
+        WorkOp::ClosedForget(forget) => closed::Ask::Forget(forget),
+        op => return serve_now(caller, op, incoming, cx),
+    };
+    closed::serve(caller, ask, incoming, watches, cx);
+}
+
+/// Requests answered at once, without parking.
+fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut App) {
     let response = match op {
         WorkOp::Tabs {}
         | WorkOp::CloseFinishedTabs { .. }
+        | WorkOp::ClosedList { .. }
+        | WorkOp::ClosedForget(_)
+        | WorkOp::SpaceCreate { .. }
+        | WorkOp::SpaceClose { .. }
         | WorkOp::KeptCreate { yes: true, .. } => unreachable!(),
         WorkOp::ProjectGroups {} => in_window(&caller, cx, |view, _, cx| {
             let found = match find(view, &caller) {
@@ -92,6 +142,9 @@ pub(super) fn serve(
             )
         }),
         WorkOp::KeptList {} => in_window(&caller, cx, |view, _, _| worktrees::list(view, &caller)),
+        WorkOp::SpaceList {} => {
+            in_window(&caller, cx, |view, _, cx| close::list(view, &caller, cx))
+        }
         WorkOp::KeptCreate {
             branch,
             backend,
@@ -118,6 +171,12 @@ pub(super) fn serve(
         WorkOp::MuteStatus => in_window(&caller, cx, |view, _, cx| mute::status(view, &caller, cx)),
         WorkOp::Mute { muted } => in_window(&caller, cx, |view, _, cx| {
             mute::set(view, &caller, muted, cx)
+        }),
+        WorkOp::ProgressStatus => in_window(&caller, cx, |view, _, cx| {
+            progress::status(view, &caller, cx)
+        }),
+        WorkOp::SetProgress { progress } => in_window(&caller, cx, |view, _, cx| {
+            progress::set(view, &caller, progress, cx)
         }),
         WorkOp::Restore { id } => in_free_window(&caller, cx, |view, window, cx| {
             flows::restore(view, &caller, id, window, cx)

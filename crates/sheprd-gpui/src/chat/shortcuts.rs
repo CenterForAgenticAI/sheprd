@@ -19,6 +19,8 @@ pub(crate) const SLASH_SHORTCUTS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Completion<'a> {
     Shortcut(&'a TextShortcut),
+    /// Sheprd's own `/resume`, which opens its picker.
+    Resume,
     Command(&'a SlashCommand),
 }
 
@@ -26,8 +28,10 @@ pub(crate) enum Completion<'a> {
 /// can end first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Chosen {
-    /// A shortcut's text.
-    Shortcut(String),
+    /// A shortcut's id and text.
+    Shortcut { id: String, text: String },
+    /// The `/resume` picker.
+    Resume,
     /// A command's name.
     Command(String),
 }
@@ -35,19 +39,26 @@ pub(crate) enum Chosen {
 impl Completion<'_> {
     pub(crate) fn chosen(&self) -> Chosen {
         match self {
-            Self::Shortcut(shortcut) => Chosen::Shortcut(shortcut.text.clone()),
+            Self::Shortcut(shortcut) => Chosen::Shortcut {
+                id: shortcut.id.clone(),
+                text: shortcut.text.clone(),
+            },
+            Self::Resume => Chosen::Resume,
             Self::Command(command) => Chosen::Command(command.name.clone()),
         }
     }
 }
 
-/// What the slash list offers for `text`: the person's shortcuts whose
-/// label or text holds what follows the slash, then the agent's commands
-/// that name completes to.
+/// What the slash list offers for `text`: the person's shortcuts (never a
+/// reserved one) whose label or text holds what follows the slash, then the agent's commands
+/// that name completes to, less any `/resume` of its own, then `/resume`
+/// when this window can `resume` a session and its name completes. It comes
+/// last so Tab still completes the agent's own command, as before it.
 pub(crate) fn completions<'a>(
     shortcuts: &'a [TextShortcut],
     transcript: &'a Transcript,
     text: &str,
+    resume: bool,
 ) -> Vec<Completion<'a>> {
     let typed = text
         .strip_prefix('/')
@@ -55,27 +66,31 @@ pub(crate) fn completions<'a>(
     let Some(typed) = typed else {
         return Vec::new();
     };
+    let resume = resume && super::resume::offered(text);
     shortcuts
         .iter()
-        .filter(|shortcut| text_shortcuts::matches(shortcut, typed))
+        .filter(|shortcut| !shortcut.is_reserved() && text_shortcuts::matches(shortcut, typed))
         .take(SLASH_SHORTCUTS)
         .map(Completion::Shortcut)
         .chain(
             assist::completions(transcript, text)
                 .into_iter()
+                .filter(move |command| !resume || command.name != super::resume::COMMAND)
                 .map(Completion::Command),
         )
+        .chain(resume.then_some(Completion::Resume))
         .collect()
 }
 
-/// The shortcuts the popover lists for `query`, in the person's order.
+/// The shortcuts the popover lists for `query`, most used first, never a
+/// reserved one.
 pub(crate) fn found<'a>(
     shortcuts: &'a [TextShortcut],
     query: &'a str,
 ) -> impl Iterator<Item = &'a TextShortcut> + 'a {
     shortcuts
         .iter()
-        .filter(move |shortcut| text_shortcuts::matches(shortcut, query))
+        .filter(move |shortcut| !shortcut.is_reserved() && text_shortcuts::matches(shortcut, query))
 }
 
 /// Where a shortcut was chosen.
@@ -99,10 +114,12 @@ pub(crate) fn applied(draft: &str, alone: bool, text: &str) -> (String, bool) {
 }
 
 impl SheprdWindow {
-    /// Uses `text`, a shortcut's, in the chat over `pane_id`.
+    /// Uses the shortcut (`id`, `text`) in the chat over `pane_id` and records
+    /// its use so most-used shortcuts stay at the top.
     pub(super) fn use_chat_shortcut(
         &mut self,
         pane_id: &str,
+        id: &str,
         text: &str,
         picked: Picked,
         window: &mut Window,
@@ -127,11 +144,92 @@ impl SheprdWindow {
         input.update(cx, |input, cx| input.set_text_at(&next, next.len(), cx));
         if send {
             self.submit_chat_prompt(pane_id, &input, cx);
+        } else if let Some(pane) = self.chats.pane_mut(pane_id) {
+            pane.send = pane.send_button(&next);
         }
+        Store::record_use(cx, id);
         let focus = input.read(cx).focus.clone();
         window.focus(&focus, cx);
         self.redraw_terminal(cx);
         cx.notify();
+    }
+
+    /// Appends the shortcut (`id`, `text`) to the composer with a trailing
+    /// newline without sending so more shortcuts can follow before sending.
+    /// From the shortcuts popover, the popover stays open and defers recording
+    /// use until it closes so MostUsed sorting does not reorder rows mid-pick.
+    pub(super) fn stage_chat_shortcut(
+        &mut self,
+        pane_id: &str,
+        id: &str,
+        text: &str,
+        picked: Picked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
+        if pane.input() != ChatInput::Composer {
+            return;
+        }
+        pane.completion = 0;
+        let Some(input) = pane.composer.clone() else {
+            return;
+        };
+        let keep_popover = picked == Picked::Button && pane.menu == Some(Menu::Shortcuts);
+        let draft = match picked {
+            Picked::Slash => "",
+            Picked::Button => input.read(cx).text(),
+        };
+        let next = text_shortcuts::drafted_line(draft, text);
+        input.update(cx, |input, cx| input.set_text_at(&next, next.len(), cx));
+        if let Some(pane) = self.chats.pane_mut(pane_id) {
+            pane.send = pane.send_button(&next);
+            if keep_popover {
+                pane.pending_shortcut_uses.push(id.to_owned());
+            }
+        }
+        if !keep_popover {
+            Store::record_use(cx, id);
+            let focus = input.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        }
+        self.redraw_terminal(cx);
+        cx.notify();
+    }
+
+    /// Records any shortcut uses deferred while the shortcuts popover stayed
+    /// open for multi-selection.
+    pub(super) fn flush_chat_shortcut_uses(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
+        if pane.pending_shortcut_uses.is_empty() {
+            return;
+        }
+        let used = std::mem::take(&mut pane.pending_shortcut_uses);
+        Store::record_uses(cx, &used);
+    }
+
+    /// Cmd/Ctrl+Enter in the popover's search: stages the first match into the
+    /// draft with a trailing newline while keeping the popover open.
+    pub(super) fn stage_first_chat_shortcut(
+        &mut self,
+        pane_id: &str,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let list = Store::current(cx);
+        let Some((id, text)) = found(&list.shortcuts, query)
+            .next()
+            .map(|shortcut| (shortcut.id.clone(), shortcut.text.clone()))
+        else {
+            return false;
+        };
+        self.stage_chat_shortcut(pane_id, &id, &text, Picked::Button, window, cx);
+        true
     }
 
     /// Opens or closes the shortcuts' popover over the composer.
@@ -153,12 +251,12 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         let list = Store::current(cx);
-        let text = found(&list.shortcuts, query)
+        let picked = found(&list.shortcuts, query)
             .next()
-            .map(|shortcut| shortcut.text.clone());
+            .map(|shortcut| (shortcut.id.clone(), shortcut.text.clone()));
         self.toggle_chat_shortcuts(pane_id, window, cx);
-        if let Some(text) = text {
-            self.use_chat_shortcut(pane_id, &text, Picked::Button, window, cx);
+        if let Some((id, text)) = picked {
+            self.use_chat_shortcut(pane_id, &id, &text, Picked::Button, window, cx);
         }
     }
 

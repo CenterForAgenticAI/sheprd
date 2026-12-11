@@ -89,10 +89,18 @@ object RelayProof {
     }
 
     fun proofName(endpointUrl: String): String {
-        val uri = URI(endpointUrl)
-        val host = uri.host?.lowercase().orEmpty()
+        val trimmed = endpointUrl.trim()
+        val withScheme = if ("://" in trimmed) trimmed else "https://$trimmed"
+        val uri = URI(withScheme)
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val secure = scheme == "https" || scheme == "wss"
+        val defaultPort = if (secure) 443 else 80
+        val rawHost = uri.host?.lowercase().orEmpty()
+        val host = if (":" in rawHost && !rawHost.startsWith("[")) "[$rawHost]" else rawHost
         val port = uri.port
-        return if (port != -1 && port != 443) "$host:$port" else host
+        val authority = if (port != -1 && port != defaultPort) "$host:$port" else host
+        val prefix = uri.rawPath.orEmpty().trimEnd('/')
+        return authority + prefix
     }
 
     @Serializable

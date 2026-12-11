@@ -49,7 +49,8 @@ link_plugins = []
 # more. Terminal output always keeps its program's colors.
 contrast = "standard"
 # The app's own accent (the current tab, selected rows): "theme" takes it from
-# the theme, "system" from Windows Settings > Personalization > Colors.
+# the theme, "system" from Windows Settings > Personalization > Colors or
+# Linux's Freedesktop Settings portal (org.freedesktop.appearance accent-color).
 # Other platforms keep the theme's. Terminal colors never change with it.
 accent = "theme"
 # The language of the app's own text: "system" follows the OS's preferred
@@ -73,6 +74,13 @@ confirm_close_workspace = true
 # checkout has no uncommitted or untracked files and sits at the merged head
 # commit. The focused workspace asks first. The branch is kept.
 remove_merged_worktrees = false
+# Periodically fetch remotes and fast-forward the main branch and all other
+# local branches with a configured upstream in open local repositories. Only
+# fast-forwards clean, idle worktrees (and non-checked-out local branches);
+# dirty checkouts, diverged branches, and workspaces with a busy agent are left
+# alone. Applies commits pushed by anyone with write access to those remotes
+# without asking. Also under Settings > General.
+auto_pull = false
 # Show the Agents section below Spaces in the sidebar.
 show_agents = true
 # Show the Agents title row, with the sort toggle on its right. Hidden, the
@@ -112,6 +120,11 @@ show_device_icons = true
 # on its sidebar row. Connected remote hosts are read over SSH every couple of
 # seconds; false stops all sampling. Also under Settings > Status bar.
 show_system_load = true
+# Keep 90 days of each connected host's half-hourly CPU and memory busy peaks
+# for the Usage section's Machines page (state directory, capacity.json).
+# Unset, it follows show_system_load. true keeps hosts sampled even with
+# show_system_load off; false stops recording, and what is recorded stays.
+# record_capacity = true
 # GPU and video memory, from nvidia-smi, the amdgpu driver, or ioreg on a Mac.
 # show_gpu_load shows the selected host's in the status bar (Settings > Status
 # bar); show_sidebar_gpu_load shows each host's on a sidebar line under its
@@ -237,6 +250,12 @@ color = "auto"
 width = 5
 trail = 16
 
+[power]
+# When working spinners, pulses and the edge light stand still, as under the
+# system's Reduce Motion, to save power: "auto" on battery or in macOS Low
+# Power Mode, "always", or "never".
+still_motion = "auto"
+
 [palette]
 # Two short Shift taps open the unified palette in the focused GUI window.
 # Cmd-Shift-P opens All; Cmd-P starts on Navigation. Ordinary Shift typing and
@@ -249,18 +268,21 @@ double_shift = true
 project_roots = []
 # Example override: project_roots = ["~/Code", "$HOME/Projects"]
 
-# Inherit shared [ui.toast] delivery, delay_seconds, and herdr.position.
-# Only delivery = "herdr" enables in-app toasts; "off", "terminal", and "system"
-# do not. QA previews bypass delivery policy. In config-gpui.local.toml, each
-# explicit key overrides the shared setting independently, including false.
+# Agent notifications are Sheprd's own; Herdr's shared [ui.toast] delivery is
+# not read. QA previews bypass delivery policy. The sheprd-notify service
+# reads this table too, while Sheprd is closed.
 # [notifications]
-# enabled = false
+# system posts OS notifications, app shows in-app toasts, off shows neither.
+# delivery = "system"
+# With system delivery, keep posting while Sheprd is closed (sheprd-notify).
+# when_closed = true
 # Inclusive 0..3600. Custom notifications are immediate.
 # delay_seconds = 1
-# top-left, top-right, bottom-left, bottom-right. Explicit wire corners win.
+# Where in-app toasts appear: top-left, top-right, bottom-left, bottom-right.
+# Explicit wire corners win.
 # position = "bottom-right"
-# GUI-only: false posts no "finished" toasts or OS notifications. "Needs
-# attention" and custom notifications (herdr notification show) still appear.
+# false posts no "finished" toasts or OS notifications. "Needs attention" and
+# custom notifications (herdr notification show) still appear.
 # finished = true
 
 # The "copied to clipboard" flash shown after a terminal selection is copied.
@@ -511,6 +533,10 @@ show_agent_tab_names = false
 # of its number, cut after 28 columns. A tab you named keeps its name, and a
 # tab without an agent or a title keeps its number.
 agent_title = false
+# Draw the focused pane's terminal backend (Herdr 1, Herdr 2, tmux, or T3 Code
+# for a T3 Code chat) over the lower-right corner of its tab. Right-clicking a
+# tab names it either way.
+backend = false
 
 [tabs]
 # Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
@@ -596,14 +622,26 @@ size = 12
 [chat]
 # Play bubble and screen effects in agent replies. Settings > Chat edits this.
 message_effects = true
+# How far a chat shakes when an agent's reply asks for attention with
+# ::wizz, in percent of the widest shake (0-100). 0 keeps the chat still.
+# Settings > Chat edits this.
+# wizz_shake = 30
 # Opt in to auto-accept permission requests when writable chats attach (default off).
 # Applied once per session in this window; later manual toggles win. Read-only chats are skipped.
 # auto_accept = false
+# Automatically rename unnamed spaces in the background after an agent turn once
+# there is enough context (retrying up to 3 round trips if the agent replies NONE).
+# Customize the prompt in ~/.config/sheprd/chat-prompts/space-name.md. Settings > Chat edits this.
+# auto_rename_spaces = false
 # layout = "timeline"
 # Maximum reading-column width in logical pixels: 320–4000, or 0 for full width.
 # Settings > General offers a width slider and Full-width chat switch.
 # Command line: sheprd config set chat.max_width 0
 # max_width = 800
+#
+# Open the right-hand pane beside each new chat when it has something to show.
+# false keeps it closed until you click the panel button in the chat's header.
+# rail_starts_open = true
 #
 # Scroll smoothly to a streaming reply's new text, rather than jumping to it
 # as each chunk lands. Settings > General edits this while ACP chats are on.
@@ -880,6 +918,9 @@ message_effects = true
 # "detailed" draws a disk meter with the share and free space; "compact" drops
 # the meter.
 # disk_detail = "detailed"
+# Whether paired phones have your device tags ("Tags synced · 2 phones"),
+# once something is tagged and a phone is paired.
+# device_tags = true
 # The cup that keeps the machine awake; it stays while holding, so it can stop.
 # keep_awake = true
 # What the cup keeps awake: "display" holds the display and the system, so the
@@ -890,9 +931,14 @@ message_effects = true
 # Start an indefinite keep-awake hold automatically when Sheprd launches.
 # keep_awake_on_launch = false
 # Buttons: "label" for icon and name, "icon" for the icon alone, or "hidden".
-# theme = "label"
-# shortcuts = "label"
+# theme = "hidden"
+# shortcuts = "hidden"
 # report_issue = "label"
+# When the items no longer fit on one row: "shelf" moves the least important
+# ones (Report issue first, then Shortcuts, Theme, ...) behind a "+N" button
+# whose shelf lists them by group; "shrink" keeps them all, shrinking labels
+# and clipping the rest.
+# overflow = "shelf"
 
 # Mods: sandboxed Luau folders in <config>/sheprd/gpui-mods that add status
 # bar items, sidebar sections, and palette commands (docs/mods.md).
@@ -952,6 +998,10 @@ message_effects = true
 # classic window (the default). Read when Sheprd starts. On macOS,
 # holding Option as Sheprd starts opens the other window once.
 # moonframe_window = false
+#
+# Show the guided welcome tour on first run and add Take the Tour to the Help
+# menu and command palette. Off by default in beta; also under Settings > Labs.
+# onboarding_tour = false
 #
 # Open a space's menu when the pointer rests on its sidebar row, without a
 # right click. Moving the pointer anywhere but into that menu closes it again.

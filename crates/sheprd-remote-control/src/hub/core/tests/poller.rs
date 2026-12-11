@@ -101,8 +101,10 @@ fn saved_tabs_are_read_again_only_when_the_file_changes() {
     assert!(project(&mut poller, "first"));
     write_tab(&path, "second", at);
     assert!(project(&mut poller, "first"));
-    write_tab(&path, "second", at + Duration::from_secs(1));
+    poller.invalidate_saved();
     assert!(project(&mut poller, "second"));
+    write_tab(&path, "third", at + Duration::from_secs(1));
+    assert!(project(&mut poller, "third"));
 }
 
 #[test]

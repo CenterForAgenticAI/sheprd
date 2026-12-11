@@ -27,6 +27,8 @@ pub(crate) enum Failed {
     Command(std::io::Error),
     /// The device is this computer, which has the bundled core.
     Local,
+    /// The device is one of the demo's, whose core is made up.
+    Demo,
 }
 
 impl Localize for Failed {
@@ -37,6 +39,7 @@ impl Localize for Failed {
             #[cfg(feature = "cloud")]
             Self::Command(error) => error.to_string(),
             Self::Local => fl!("core-terminals-install-local"),
+            Self::Demo => fl!("core-terminals-install-demo"),
         }
     }
 }
@@ -44,14 +47,18 @@ impl Localize for Failed {
 /// Blocking: installs the pinned core on `target` unless it has one.
 fn install(target: &ConnectTarget) -> Result<Outcome, Failed> {
     // The install runs to its end; its idle bound stops a stalled one.
-    let stop = AtomicBool::new(false);
+    install_until(target, &AtomicBool::new(false))
+}
+
+/// Blocking: [`install`], stopped once `stop` is set.
+pub(crate) fn install_until(target: &ConnectTarget, stop: &AtomicBool) -> Result<Outcome, Failed> {
     match target {
         ConnectTarget::Ssh { target, .. } => {
-            core_install::install(Target::Host(ScriptHost::Ssh(target, SshLane::Bulk)), &stop)
+            core_install::install(Target::Host(ScriptHost::Ssh(target, SshLane::Bulk)), stop)
                 .map_err(Failed::Install)
         }
         ConnectTarget::Wsl { distro, .. } => {
-            core_install::install(Target::Host(ScriptHost::Wsl(distro)), &stop)
+            core_install::install(Target::Host(ScriptHost::Wsl(distro)), stop)
                 .map_err(Failed::Install)
         }
         #[cfg(feature = "cloud")]
@@ -60,14 +67,15 @@ fn install(target: &ConnectTarget) -> Result<Outcome, Failed> {
             account,
             id,
             ..
-        } => sheprd_remote::cloud::with_command(*provider, account, id, &stop, |command| {
-            core_install::install(Target::Command(command), &stop)
+        } => sheprd_remote::cloud::with_command(*provider, account, id, stop, |command| {
+            core_install::install(Target::Command(command), stop)
         })
         .map_err(Failed::Command)?
         .map_err(Failed::Install),
         ConnectTarget::Local | ConnectTarget::Session { .. } | ConnectTarget::Socket(_) => {
             Err(Failed::Local)
         }
+        ConnectTarget::Demo { .. } => Err(Failed::Demo),
     }
 }
 
@@ -150,7 +158,7 @@ impl SheprdWindow {
     /// host the window could not reach is dialed anew; a connected core
     /// keeps its views and their history. A terminal asked for meanwhile
     /// keeps its place and waits for the new attempt.
-    fn core_installed(&mut self, host: &Host) {
+    pub(crate) fn core_installed(&mut self, host: &Host) {
         let terminals = &mut self.core_terminals;
         if terminals.backend_of(host).is_some() {
             return;

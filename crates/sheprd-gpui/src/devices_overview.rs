@@ -252,7 +252,7 @@ impl SheprdWindow {
                     index,
                     endpoint,
                     live,
-                    &self.sessions(index),
+                    &self.shown_sessions(index),
                     self.endpoint_online(index),
                 )
             })

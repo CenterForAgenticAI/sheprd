@@ -5,6 +5,8 @@ use sheprd_remote_control::control::fleet::{Kind, MemberView, View};
 
 fn member_view() -> View {
     View {
+        tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "f".repeat(64),
         me: "me".into(),
         members: vec![MemberView {
@@ -19,6 +21,7 @@ fn member_view() -> View {
         suspended: Vec::new(),
         pending: 0,
         heads: vec!["h1".into()],
+        locators: Vec::new(),
         hosted: None,
     }
 }
@@ -33,20 +36,22 @@ fn add_device_approves_fleet_merge_only_when_checked_and_verified(cx: &mut gpui:
             // Live fleet member: "Add to your fleet" starts unchecked by default
             // so adding an arbitrary SSH host never silently merges it.
             view.open_add_device(window, cx);
-            assert!(!view.menu.device_setup.as_ref().unwrap().add_to_fleet);
+            assert!(!view.menu.add.device_setup.as_ref().unwrap().add_to_fleet);
 
             // Saving without ticking the box leaves the host unapproved.
             let request = setup::Request::new("colleague@laptop", "Colleague", "").unwrap();
-            view.menu.device_setup.as_mut().unwrap().step = Step::Saving(request, HostProbe::Core);
+            view.menu.add.device_setup.as_mut().unwrap().step =
+                Step::Saving(request, HostProbe::Core);
             view.device_save_succeeded(setup::SaveOutcome::Ready, cx);
             assert!(!Fleet::has_merge_approval(cx, "colleague@laptop"));
 
             // Ticking the box with strict host keys approves merging on save.
             view.open_add_device(window, cx);
             view.toggle_fleet_choice(cx);
-            assert!(view.menu.device_setup.as_ref().unwrap().add_to_fleet);
+            assert!(view.menu.add.device_setup.as_ref().unwrap().add_to_fleet);
             let request = setup::Request::new("deploy@build-01", "Build", "").unwrap();
-            view.menu.device_setup.as_mut().unwrap().step = Step::Saving(request, HostProbe::Core);
+            view.menu.add.device_setup.as_mut().unwrap().step =
+                Step::Saving(request, HostProbe::Core);
             view.device_save_succeeded(setup::SaveOutcome::Ready, cx);
             assert!(Fleet::has_merge_approval(cx, "deploy@build-01"));
 
@@ -56,13 +61,14 @@ fn add_device_approves_fleet_merge_only_when_checked_and_verified(cx: &mut gpui:
             view.toggle_fleet_choice(cx);
             view.toggle_host_key_choice(cx);
             assert_eq!(
-                view.menu.device_setup.as_ref().unwrap().host_keys,
+                view.menu.add.device_setup.as_ref().unwrap().host_keys,
                 HostKeys::Skip
             );
             let request = setup::Request::new("dev.box.coder", "Coder", "")
                 .unwrap()
                 .with_host_keys(HostKeys::Skip);
-            view.menu.device_setup.as_mut().unwrap().step = Step::Saving(request, HostProbe::Core);
+            view.menu.add.device_setup.as_mut().unwrap().step =
+                Step::Saving(request, HostProbe::Core);
             view.device_save_succeeded(setup::SaveOutcome::Ready, cx);
             assert!(!Fleet::has_merge_approval(cx, "dev.box.coder"));
         });

@@ -15,10 +15,23 @@ pub const VERSION: u32 = 1;
 /// `Change::PullRequest`, 4 is `Change::Brief`, 5 is threads:
 /// `Change::Thread`, `Transcript::thread`, and `EntryKind::Handoff`, 6 is
 /// guests: `Permission::guest`, `EntryKind::User::guest`, and
-/// `Queued::guest`, 7 is drafts: `Change::Draft` and `Transcript::draft`. A
-/// program sends a client of an earlier revision only what that client can
-/// decode; it names a guest's words in their text.
-pub const REVISION: u32 = 7;
+/// `Queued::guest`, 7 is drafts: `Change::Draft` and `Transcript::draft`,
+/// 8 is history pagination: `Command::LoadHistory` and
+/// `ServerMessage::History`, 9 is interactive agent sign-in: `Change::Auth`,
+/// `Transcript::auth`, `Command::StartAuth`, `Command::SubmitAuthCode`, and
+/// `Command::CancelAuth`, 10 is agent-authored right-sidebar panels:
+/// `Transcript::rail_panels`, `Change::RailPanelUpsert`,
+/// `Change::RailPanelRemove`, `Command::UpsertRailPanel`, and
+/// `Command::RemoveRailPanel`, 11 is worktree-scoped right-sidebar panels:
+/// `Transcript::worktree_rail_panels`, `Change::WorktreeRailPanels`,
+/// `Command::UpsertWorktreeRailPanel`, and `Command::RemoveWorktreeRailPanel`,
+/// 12 is `PullRequestAction::Viewed`: pull requests the agent only read,
+/// 13 is the conversation's outline: `Command::LoadOutline` and
+/// `ServerMessage::Outline`, 14 is `Command::Restart` and `restarts` on a
+/// failed status.
+/// A program sends a client of an earlier revision
+/// only what that client can decode; it names a guest's words in their text.
+pub const REVISION: u32 = 14;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -86,6 +99,15 @@ pub enum ClientMessage {
         /// remote control daemon reads them for the phones that ask.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         drafts: bool,
+        /// Interactive agent authentication prompts (`Change::Auth` and
+        /// `Transcript::auth`) are sent to this client whatever its revision:
+        /// the remote control daemon reads them for phones that ask.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auth: bool,
+        /// Pull requests the agent only read are sent to this client whatever
+        /// its revision: the remote control daemon shows them on phones.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        viewed: bool,
     },
     Command {
         command: Command,
@@ -162,6 +184,16 @@ pub enum Command {
     SetAgent {
         agent: Agent,
     },
+    /// Switches the chat to another built-in agent, optionally scheduling the
+    /// switch for when the current turn ends (`when_idle`) and/or selecting
+    /// `model` (by id or display name) once the session is ready.
+    SwitchAgent {
+        agent: Agent,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        when_idle: bool,
+    },
     /// Lists a pull request the agent worked on, by its GitHub address, as
     /// `sheprd chat pr add` asks for one changed without `gh`.
     AddPullRequest {
@@ -174,6 +206,52 @@ pub enum Command {
         text: String,
         editor: crate::EditorId,
     },
+    /// Requests a page of older entries strictly before `before` from the
+    /// chat's kept on-disk thread (revision 8).
+    LoadHistory {
+        before: crate::EntryId,
+        /// Maximum entries requested; 0 asks for the server's default page size.
+        #[serde(default)]
+        limit: u32,
+    },
+    /// Requests every prompt strictly before `before` in the chat's kept
+    /// on-disk thread, one line each, without loading its entries
+    /// (revision 13).
+    LoadOutline {
+        before: crate::EntryId,
+    },
+    /// Starts an interactive agent sign-in flow (revision 9).
+    StartAuth {
+        method_id: String,
+    },
+    /// Submits an authorization code, callback URL, or API key to an in-flight
+    /// agent sign-in flow (revision 9).
+    SubmitAuthCode {
+        value: String,
+    },
+    /// Cancels an in-flight agent sign-in flow (revision 9).
+    CancelAuth,
+    /// Adds or replaces an agent-authored panel in the chat right sidebar (revision 10).
+    UpsertRailPanel {
+        panel: Box<crate::RailPanel>,
+    },
+    /// Removes an agent-authored panel from the chat right sidebar by id (revision 10).
+    RemoveRailPanel {
+        id: String,
+    },
+    /// Adds or replaces a worktree-scoped panel shared across every chat in the
+    /// same worktree (revision 11).
+    UpsertWorktreeRailPanel {
+        panel: Box<crate::WorktreeRailPanel>,
+    },
+    /// Removes a worktree-scoped panel by id (revision 11).
+    RemoveWorktreeRailPanel {
+        id: String,
+    },
+    /// Starts an agent that failed or exited again, continuing its session.
+    /// Send it only to a chat whose [`Status`](crate::Status) says it
+    /// `restarts` (revision 14).
+    Restart,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -194,6 +272,31 @@ pub enum ServerMessage {
     },
     /// One change, which brings the client to `cursor`.
     Change { change: Change, cursor: Cursor },
+    /// Older entries loaded from the chat's kept thread, sent only to the
+    /// client that requested them (revision 8).
+    History {
+        /// The command that requested this page.
+        id: CommandId,
+        /// Entries strictly older than the requested boundary, oldest first.
+        entries: Vec<crate::Entry>,
+        /// Whether entries older than those returned remain on disk.
+        has_more: bool,
+        /// Whether entries before what remains on disk were trimmed from the
+        /// thread file itself.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        trimmed: bool,
+    },
+    /// The prompts before the entries the client holds, sent only to the
+    /// client that requested them (revision 13).
+    Outline {
+        /// The command that requested it.
+        id: CommandId,
+        /// Oldest first.
+        turns: Vec<crate::OutlineTurn>,
+        /// What is missing between the first two.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gap: Option<crate::OutlineGap>,
+    },
     /// The outcome of one command.
     Ack {
         id: CommandId,
@@ -251,6 +354,10 @@ pub enum Rejection {
     InvalidPullRequest,
     #[error("the chat already lists {} pull requests", crate::MAX_PULL_REQUESTS)]
     TooManyPullRequests,
+    #[error("the rail panel is malformed or exceeds size and component limits")]
+    InvalidRailPanel,
+    #[error("the chat already keeps {} rail panels", crate::MAX_RAIL_PANELS)]
+    TooManyRailPanels,
     /// The person declined the guest's prompt.
     #[error("the person declined the guest's prompt")]
     Denied,

@@ -80,10 +80,60 @@ pub(super) struct MockupWindow {
     overall: Entity<SearchInput>,
     feedback: Option<PathBuf>,
     send_notes: feedback::SendNotes,
-    /// Whether a send is running; sends wait for it.
+    /// Whether a send is running. The button shows it and takes no click
+    /// meanwhile, so a second send never races the first.
     sending: bool,
+    /// How the last send went, for the button and the status line.
+    outcome: Option<Outcome>,
     status: SharedString,
     focus: FocusHandle,
+}
+
+/// How the last send went, as the window shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    /// The agent has the notes, or will once it is idle.
+    Sent,
+    /// Kept or saved for the agent to fetch, or not confirmed: the status
+    /// line says which and why.
+    Held,
+    /// Not sent anywhere.
+    Failed,
+}
+
+impl Outcome {
+    fn of(sent: &crate::Result<feedback::Sent>) -> Self {
+        match sent {
+            Ok(feedback::Sent::Agent) => Self::Sent,
+            Ok(_) => Self::Held,
+            Err(_) => Self::Failed,
+        }
+    }
+
+    /// The status line's color: green, yellow, or red.
+    fn color(self, theme: &Theme) -> u32 {
+        theme.ink(
+            theme.palette[match self {
+                Self::Sent => 2,
+                Self::Held => 3,
+                Self::Failed => 1,
+            }],
+        )
+    }
+}
+
+/// The send button's least width, enough for each of its labels at the
+/// default size, so it does not move as its label changes.
+const SEND_WIDTH: f32 = 112.;
+
+/// What the send button says: what it is doing, or what a click does. How
+/// the last send went is the status line's, in its color.
+pub(super) fn send_label(sending: bool, outcome: Option<Outcome>) -> &'static str {
+    match (sending, outcome) {
+        (true, _) => "Sending...",
+        (false, None) => "Send to agent",
+        (false, Some(_)) => "Send again",
+    }
 }
 
 fn letter(index: usize) -> char {
@@ -178,6 +228,7 @@ impl MockupWindow {
             feedback,
             send_notes,
             sending: false,
+            outcome: None,
             focus,
         }
     }
@@ -255,6 +306,7 @@ impl MockupWindow {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
+                this.outcome = Some(Outcome::of(&sent));
                 this.status = match sent {
                     // The skill reads this line to know where the notes went.
                     Ok(sent) => {
@@ -515,30 +567,31 @@ impl Render for MockupWindow {
                     .border_color(rgb(theme.active))
                     .bg(rgb(theme.surface))
                     .child(div().flex_1().min_w_0().child(self.overall.clone()))
-                    .child(
-                        button(
-                            "send",
-                            if self.sending {
-                                "Sending..."
-                            } else {
-                                "Send to agent"
-                            },
-                            true,
-                            &theme,
-                        )
-                        .debug_selector(|| "mockup-send".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
-                    )
+                    // The status and the button keep their place whatever
+                    // they say, so a second click lands where the first did.
                     .child(
                         div()
+                            .debug_selector(|| "mockup-status".into())
                             .flex_none()
-                            .max_w(px(360.))
+                            .w(px(360.))
                             .truncate()
-                            .text_color(rgb(theme.muted))
+                            .text_color(rgb(self
+                                .outcome
+                                .filter(|_| !self.sending)
+                                .map_or(theme.muted, |outcome| outcome.color(&theme))))
                             .child(self.status.clone()),
+                    )
+                    .child(
+                        button("send", send_label(self.sending, self.outcome), true, &theme)
+                            .debug_selector(|| "mockup-send".into())
+                            .min_w(px(SEND_WIDTH))
+                            .flex()
+                            .justify_center()
+                            .when(self.sending, |el| el.cursor_default().opacity(0.6))
+                            .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
                     ),
             );
-        crate::titlebar::frame(window, theme.active, root)
+        crate::titlebar::frame(window, theme.active, false, root)
     }
 }
 

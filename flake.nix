@@ -82,7 +82,11 @@
             lib.importTOML ./Cargo.lock
           ).package;
           moonframeRev = lib.last (lib.splitString "#" moonframePackage.source);
-          moonframeHash = "sha256-MF0ZAOKvEMjs/vEmQhjD/CxMMcKO/IZRIUCCqrVwjmE=";
+          moonframeHashRev = "e98b843982ebd146553b69c31e7b4ab72e12eb69";
+          moonframeHash =
+            assert lib.assertMsg (moonframeRev == moonframeHashRev)
+              "flake.nix moonframeHash is for ${moonframeHashRev}, but Cargo.lock pins ${moonframeRev}";
+            "sha256-qdMsKwS1bHjH57kbea1IvqCRWyrRiqmhvFfLBATWjPI=";
           moonframeSrc = pkgs.fetchgit {
             url = "https://github.com/moonframehq/moonframe";
             rev = moonframeRev;
@@ -110,17 +114,15 @@
               ./scripts/release/herdr-core.json
               # The Linux guest agent a virtual machine seed installs is compiled in.
               ./linux/sheprd-machine-agent/agent.py
+              ./linux/sheprd-machine-agent/stream.py
               ./linux/sheprd-machine-agent/wayland.py
             ];
           };
           cargoLock = {
             lockFile = ./Cargo.lock;
-            # All Moonframe crates share this pinned Git checkout, including
-            # when the optional feature is off and Cargo only vendors it.
+            # All Moonframe crates (including moonframe-diagram) share this
+            # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
-            # moonframe-diagram is pinned to its own, newer Moonframe commit in
-            # Cargo.toml, so that checkout needs a hash of its own.
-            outputHashes."moonframe-diagram-1.8.0" = "sha256-RMJwCtqyK3tItWgq2VCVf9jOdsxOi/yGu3DLcg0MEHk=";
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };
@@ -138,8 +140,9 @@
           '';
           # The app starts chats with the sheprd-acp beside its executable,
           # runs the sheprd-remote-control beside it as a user service, runs
-          # automations in the sheprd-automate there, and starts sheprd-nearby
-          # for nearby pairing and presence over Bluetooth.
+          # automations in the sheprd-automate there, posts notifications
+          # while it is closed through the sheprd-notify there, and starts
+          # sheprd-nearby for nearby pairing and presence over Bluetooth.
           cargoBuildFlags = [
             "-p"
             "sheprd-gpui"
@@ -149,6 +152,8 @@
             "sheprd-remote-control"
             "-p"
             "sheprd-automate"
+            "-p"
+            "sheprd-notify"
           ]
           ++ lib.optionals isLinux [
             "-p"
@@ -174,8 +179,11 @@
               pkgs.alsa-lib
               pkgs.fontconfig
               pkgs.freetype
+              pkgs.gtk3
+              pkgs.libsoup_3
               pkgs.libxkbcommon
               pkgs.libxcb
+              pkgs.webkitgtk_4_1
             ]
             ++ runtimeLibraries
             ++ lib.optionals isDarwin [
@@ -196,7 +204,7 @@
                 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
                 # Relocate compiled executables into the macOS app bundle
-                for bin in sheprd sheprd-acp sheprd-remote-control sheprd-automate; do
+                for bin in sheprd sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify; do
                   mv "$out/bin/$bin" "$app/Contents/MacOS/$bin"
                 done
                 install -Dm755 ${nearby}/bin/sheprd-nearby "$app/Contents/MacOS/sheprd-nearby"
@@ -224,7 +232,7 @@
 
                 # Expose binaries on PATH via symlinks pointing into the bundle
                 mkdir -p $out/bin
-                for executable in sheprd sheprd-acp sheprd-remote-control sheprd-automate sheprd-nearby; do
+                for executable in sheprd sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby; do
                   ln -s "$app/Contents/MacOS/$executable" "$out/bin/$executable"
                 done
                 ln -s "$app/Contents/MacOS/sheprd" "$out/bin/herdr-gpui"

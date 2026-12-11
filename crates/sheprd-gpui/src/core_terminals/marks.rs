@@ -41,7 +41,11 @@ impl SheprdWindow {
             return None;
         };
         let host = Host::of(&tab.scope);
-        let status = self.core_terminals.tab_status(&host, panes);
+        let (status, drawn) = self.core_tab_status(
+            &host,
+            self.core_terminals.tab_status(&host, panes),
+            &panes.terminals(),
+        );
         // The window's own layout, when it shows the tab, is newer than what
         // was saved.
         let shown = self.core_terminals.tabs.get(&tab.id);
@@ -52,6 +56,7 @@ impl SheprdWindow {
         };
         let mark = (status != AgentStatus::Unknown).then(|| Mark::Herdr {
             status,
+            mark: drawn,
             agent: self.core_agent_icon(&host, active, &panes.terminals()),
         });
         Some(CoreFace {

@@ -31,6 +31,7 @@ fn the_shipped_example_works() {
             workspace: "w".into(),
             name: "claude".into(),
             status: AgentStatus::Blocked,
+            backend: sheprd_mods::Backend::Herdr,
         }],
         ..State::default()
     };
@@ -109,10 +110,12 @@ fn the_shipped_workspace_section_works() {
             host: "local".into(),
             name: "api".into(),
             focused: true,
+            keeper: sheprd_mods::Keeper::Herdr,
             tabs: vec![Tab {
                 id: "t1".into(),
                 name: "server".into(),
                 focused: true,
+                backend: sheprd_mods::Backend::Herdr,
             }],
         }],
         agents: vec![Agent {
@@ -121,6 +124,7 @@ fn the_shipped_workspace_section_works() {
             workspace: "w1".into(),
             name: "claude".into(),
             status: AgentStatus::Working,
+            backend: sheprd_mods::Backend::Herdr,
         }],
         focus: Some(Focus {
             host: "local".into(),
@@ -139,4 +143,258 @@ fn the_shipped_workspace_section_works() {
         panic!("expected the agents");
     };
     assert_eq!(agents.items.len(), 1);
+}
+
+/// The bundled chat rail draws TODO progress, PRs, sub-agents, shells,
+/// monitors, tasks, and changed files, and folds sections via `update`.
+#[test]
+fn the_shipped_chat_rail_works() {
+    use sheprd_mods::{
+        Chat, ChatActivity, ChatActivityState, ChatChangedFile, ChatPlanItem, ChatPlanStatus,
+        ChatPullRequest,
+    };
+    let sources = crate::mods::chat_rail::bundled_sources().unwrap();
+    assert_eq!(sources.manifest.places, [sheprd_mods::Place::ChatRail]);
+    let now = SystemTime::now();
+    let mut module = Mod::load(&sources, crate::mods::chat_rail::rail_limits(), now).unwrap();
+
+    assert_eq!(module.view(&State::default(), now).unwrap(), None);
+    let empty_chat = State {
+        chat: Some(Chat::default()),
+        ..State::default()
+    };
+    assert_eq!(module.view(&empty_chat, now).unwrap(), None);
+
+    let full = State {
+        chat: Some(Chat {
+            pane: "w1:p1".into(),
+            busy: true,
+            read_only: false,
+            plan: vec![
+                ChatPlanItem {
+                    content: "Show the right pane".into(),
+                    status: ChatPlanStatus::Completed,
+                },
+                ChatPlanItem {
+                    content: "Wire real data".into(),
+                    status: ChatPlanStatus::InProgress,
+                },
+            ],
+            subagents: vec![ChatActivity {
+                call_id: "sub-1".into(),
+                label: "explore: find panel code".into(),
+                detail: Some("reading rail.rs".into()),
+                state: ChatActivityState::Running,
+                elapsed: "4s".into(),
+                stoppable: true,
+                stop_label: "Stop explore".into(),
+            }],
+            shells: vec![ChatActivity {
+                call_id: "sh-1".into(),
+                label: "cargo test -p sheprd-mods".into(),
+                detail: None,
+                state: ChatActivityState::Finished,
+                elapsed: "2s".into(),
+                stoppable: false,
+                stop_label: "Stop cargo".into(),
+            }],
+            monitors: Vec::new(),
+            tasks: Vec::new(),
+            changed: vec![ChatChangedFile {
+                path: "crates/sheprd-gpui/src/mods/chat_rail.rs".into(),
+                short_path: "mods/chat_rail.rs".into(),
+                added: Some(42),
+                removed: Some(3),
+            }],
+            pull_requests: vec![ChatPullRequest {
+                number: 123,
+                title: "Luau chat rail".into(),
+                repo: "sheprd".into(),
+                url: "https://github.com/sheprd-labs/sheprd/pull/123".into(),
+                tone: Some("accent".into()),
+                mentioned: false,
+            }],
+            greptile: None,
+            main_ci: None,
+            labels: sheprd_mods::ChatLabels {
+                plan: "計画".into(),
+                pull_requests: "プルリクエスト".into(),
+                ..sheprd_mods::ChatLabels::default()
+            },
+        }),
+        ..State::default()
+    };
+    let Some(Node::Column(root)) = module.view(&full, now).unwrap() else {
+        panic!("expected a root column");
+    };
+    assert!(
+        root.children
+            .iter()
+            .any(|node| matches!(node, Node::Divider))
+    );
+
+    // Pull requests leads the rail and auto-folds while busy; the first click
+    // must unfold it immediately and expose localized aria_label and expanded
+    // state for screen readers.
+    let Node::Column(pr_col) = &root.children[0] else {
+        panic!("expected pull requests section first");
+    };
+    assert_eq!(pr_col.children.len(), 1, "folded while busy");
+    let Node::Row(pr_header) = &pr_col.children[0] else {
+        panic!("expected pull requests header row");
+    };
+    assert_eq!(pr_header.expanded, Some(false));
+    assert_eq!(pr_header.aria_label.as_deref(), Some("プルリクエスト"));
+    let Some(sheprd_mods::Action::Message(toggle_msg)) = pr_header.action.clone() else {
+        panic!("expected toggle message");
+    };
+    module.update(&toggle_msg, now).unwrap();
+    let Some(Node::Column(unfolded_root)) = module.view(&full, now).unwrap() else {
+        panic!("expected unfolded root");
+    };
+    let Node::Column(pr_col_open) = &unfolded_root.children[0] else {
+        panic!("expected pull requests section first");
+    };
+    assert_eq!(pr_col_open.children.len(), 2, "unfolded on first click");
+    let Node::Row(pr_header_open) = &pr_col_open.children[0] else {
+        panic!("expected open header");
+    };
+    assert_eq!(pr_header_open.expanded, Some(true));
+}
+
+#[test]
+fn the_shipped_chat_rail_renders_greptile_and_security_sections() {
+    use sheprd_mods::{Chat, ChatGreptile, ChatGreptileFinding};
+    let sources = crate::mods::chat_rail::bundled_sources().unwrap();
+    let now = SystemTime::now();
+    let mut module = Mod::load(&sources, crate::mods::chat_rail::rail_limits(), now).unwrap();
+
+    let sec = ChatGreptileFinding {
+        id: "sec-1".into(),
+        title: "SQL injection in query builder".into(),
+        severity: "P0".into(),
+        tone: "danger".into(),
+        location: Some("db/query.rs:108".into()),
+        rule: Some("CWE-89".into()),
+        url: Some("https://app.greptile.com/security/sec-1".into()),
+        is_security: true,
+    };
+    let rev = ChatGreptileFinding {
+        id: "rev-1".into(),
+        title: "Missing nil check on session".into(),
+        severity: "P1".into(),
+        tone: "warning".into(),
+        location: Some("auth/middleware.rs:42".into()),
+        rule: None,
+        url: None,
+        is_security: false,
+    };
+
+    let state = State {
+        chat: Some(Chat {
+            pane: "w1:p2".into(),
+            busy: false,
+            greptile: Some(ChatGreptile {
+                confidence_score: Some(4),
+                pr_number: Some(17),
+                triggering: false,
+                incomplete: false,
+                findings: vec![sec.clone(), rev.clone()],
+                security_findings: vec![sec],
+                review_findings: vec![rev],
+            }),
+            ..Chat::default()
+        }),
+        ..State::default()
+    };
+
+    let Some(Node::Column(root)) = module.view(&state, now).unwrap() else {
+        panic!("expected root column for Greptile chat rail");
+    };
+    // Variant D Dense Severity Feed: one unified Greptile Issues section.
+    assert_eq!(root.children.len(), 1);
+    let Node::Column(issues_col) = &root.children[0] else {
+        panic!("expected unified Greptile Issues section");
+    };
+    assert_eq!(
+        issues_col.children.len(),
+        2,
+        "header + dense severity feed body"
+    );
+    let Node::Column(body) = &issues_col.children[1] else {
+        panic!("expected body column");
+    };
+    // 2 findings + hairline divider + compact confidence/PR + Refresh footer.
+    assert_eq!(body.children.len(), 4);
+    assert!(matches!(
+        &body.children[0],
+        Node::Column(col) if col.action == Some(sheprd_mods::Action::ChatDraftGreptile("sec-1".into()))
+    ));
+    assert!(matches!(body.children[2], Node::Divider));
+    let Node::Row(footer) = &body.children[3] else {
+        panic!("expected footer row");
+    };
+    assert!(footer.children.iter().any(|child| matches!(
+        child,
+        Node::Button(b)
+            if b.id.as_deref() == Some("chat-rail-greptile-trigger")
+                && b.action == sheprd_mods::Action::ChatTriggerGreptile
+    )));
+    assert!(matches!(
+        footer.children.last(),
+        Some(Node::Button(b))
+            if b.id.as_deref() == Some("chat-rail-greptile-refresh")
+                && b.action == sheprd_mods::Action::ChatRefreshGreptile
+    ));
+}
+
+#[test]
+fn the_shipped_chat_rail_leads_with_default_branch_ci() {
+    use sheprd_github::pull_request::{Outcome, branch_fixture};
+    use sheprd_mods::Chat;
+    let sources = crate::mods::chat_rail::bundled_sources().unwrap();
+    let now = SystemTime::now();
+    let mut module = Mod::load(&sources, crate::mods::chat_rail::rail_limits(), now).unwrap();
+    let checks = branch_fixture(
+        "main",
+        &[
+            ("build", Outcome::Passed),
+            ("test", Outcome::Pending),
+            ("lint", Outcome::Failed),
+        ],
+    );
+    let ci = crate::chat::main_ci::mod_view(&checks);
+    // Failures first, then what runs; passed checks stay in the summary.
+    let names: Vec<_> = ci.checks.iter().map(|check| check.name.as_str()).collect();
+    assert_eq!(names, ["lint", "test"]);
+    assert_eq!(ci.tone, "danger");
+    let state = State {
+        chat: Some(Chat {
+            pane: "w1:p2".into(),
+            main_ci: Some(ci),
+            ..Chat::default()
+        }),
+        ..State::default()
+    };
+    let Some(Node::Column(root)) = module.view(&state, now).unwrap() else {
+        panic!("expected root column");
+    };
+    let Node::Column(section) = &root.children[0] else {
+        panic!("expected the CI section first");
+    };
+    let Node::Row(header) = &section.children[0] else {
+        panic!("expected the CI header");
+    };
+    assert_eq!(header.id.as_deref(), Some("chat-rail-section-main-ci"));
+    let Node::Column(body) = &section.children[1] else {
+        panic!("expected the CI body");
+    };
+    // The commit row and the two checks that need a look.
+    assert_eq!(body.children.len(), 3);
+    assert!(matches!(
+        &body.children[0],
+        Node::Row(row) if row.action == Some(sheprd_mods::Action::OpenUrl(
+            "https://github.com/acme/app/actions?query=branch%3Amain".into()
+        ))
+    ));
 }

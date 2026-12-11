@@ -6,6 +6,7 @@ use super::{
     *,
 };
 use crate::{
+    Platform,
     credential::LIFETIME_S,
     relay::{AttestRequest, Reply, RevokeRequest},
     shared::{Groups, MAX_CARDS},
@@ -207,8 +208,9 @@ async fn one_group_id_in_two_apps_makes_two_cards() {
 #[test]
 fn one_app_filling_its_cards_leaves_the_others_theirs() {
     let groups = Groups::default();
-    let first = Some(AppId::of(APP_ID));
-    let second = Some(AppId::of(SECOND_APP));
+    let first = (Platform::Apns, AppId::of(APP_ID));
+    let second = (Platform::Apns, AppId::of(SECOND_APP));
+    let android = (Platform::Fcm, AppId::of("org.sheprd.remote"));
     for index in 0..MAX_CARDS {
         assert!(
             groups
@@ -226,7 +228,10 @@ fn one_app_filling_its_cards_leaves_the_others_theirs() {
         "its own cards still answer"
     );
     assert!(groups.entry(second, &fresh, NOW_S).is_some());
-    assert!(groups.entry(None, &fresh, NOW_S).is_some(), "nor is FCM's");
+    assert!(
+        groups.entry(android, &fresh, NOW_S).is_some(),
+        "nor is FCM's"
+    );
     // The same group id in two apps is two cards.
     let (a, b) = (
         groups.entry(first, &format!("{:032x}", 1), NOW_S).unwrap(),

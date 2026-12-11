@@ -16,6 +16,8 @@ fn view(admitted: usize) -> View {
     let mut members = vec![member("me".into(), None), member("bad".into(), Some("me"))];
     members.extend((0..admitted).map(|index| member(format!("m{index:02}"), Some("bad"))));
     View {
+        tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "f".repeat(64),
         me: "me".into(),
         members,
@@ -28,6 +30,7 @@ fn view(admitted: usize) -> View {
             grants: Vec::new(),
             relays: Vec::new(),
             target: None,
+            ssh_host_keys: Vec::new(),
             rev: 1,
             held: false,
             flagged: false,
@@ -37,6 +40,7 @@ fn view(admitted: usize) -> View {
         suspended: Vec::new(),
         pending: 0,
         heads: Vec::new(),
+        locators: Vec::new(),
         hosted: None,
     }
 }

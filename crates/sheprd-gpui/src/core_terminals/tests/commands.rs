@@ -21,13 +21,13 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use sheprd_backend::{Role, TerminalId};
 use std::{cell::RefCell, rc::Rc};
 
-pub(super) fn id(name: &str) -> TerminalId {
+pub(crate) fn id(name: &str) -> TerminalId {
     TerminalId::new(name).unwrap()
 }
 
 /// A window whose workspace has one herdr-core tab split into `names`, the
 /// first pane holding the keyboard.
-pub(super) fn window_with_split<'a>(
+pub(crate) fn window_with_split<'a>(
     cx: &'a mut TestAppContext,
     names: &[&str],
 ) -> (Entity<SheprdWindow>, &'a mut VisualTestContext, TabId) {
@@ -67,6 +67,32 @@ pub(super) fn window_with_split<'a>(
     (view, cx, tab)
 }
 
+#[gpui::test]
+fn escape_cancels_lifted_sidebar_tab_before_focused_core_terminal_receives_it(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx, tab) = window_with_split(cx, &["t1"]);
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(800.)));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.snapshot = None;
+            view.live.missing_installation = true;
+            view.refresh_core_session(cx);
+            assert!(Store::update(cx, |store| store
+                .move_to_workspace(tab, crate::core_terminals::WORKSPACE)));
+            view.show_core_pane(tab, &id("t1"), window, cx);
+            view.test_lift_nested_tab();
+            cx.notify();
+        });
+        crate::sidebar::layout_tests::full_draw(window, cx).clear(cx);
+        assert!(view.read(cx).core_terminals.focused(window, cx));
+    });
+    assert!(view.read_with(cx, |view, _| view.sidebar_nested_tab_reorder.lifted()));
+    cx.simulate_keystrokes("escape");
+    assert!(!view.read_with(cx, |view, _| view.sidebar_nested_tab_reorder.armed()));
+    cx.update(|window, cx| assert!(view.read(cx).core_terminals.focused(window, cx)));
+}
+
 pub(super) fn flash(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_, cx| {
         view.read(cx)
@@ -76,7 +102,7 @@ pub(super) fn flash(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> 
     })
 }
 
-pub(super) fn run(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, command: Command) {
+pub(crate) fn run(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, command: Command) {
     cx.update(|window, cx| view.update(cx, |view, cx| view.command(command, window, cx)));
 }
 

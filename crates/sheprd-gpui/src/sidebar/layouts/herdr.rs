@@ -7,7 +7,7 @@ use super::super::{
     agents::agent_labels,
     cell::{AgentRow, RowContext, RowLayout, RowState, WorkspaceRow},
     line_height,
-    row::{RowIcon, RowKind, RowTree},
+    row::{RowIcon, RowKind, RowTree, Trailing},
     scaled,
 };
 use gpui::{prelude::*, *};
@@ -32,6 +32,11 @@ impl RowLayout for Herdr {
             row.lines.len().max(badge_lines).max(1)
         };
         let (branch, status, upstream) = (row.branch().unwrap_or(""), row.status(), row.upstream());
+        // A reported label takes the branch's line while the work runs.
+        let progress = row.progress;
+        let detail = progress
+            .and_then(|progress| progress.label.as_deref())
+            .unwrap_or(branch);
         let WorkspaceRow {
             label,
             tree,
@@ -43,6 +48,7 @@ impl RowLayout for Herdr {
             closed,
             dormant,
             lines,
+            monitors,
             ..
         } = row;
         let arrow = fold.map(|fold| {
@@ -54,12 +60,13 @@ impl RowLayout for Herdr {
         super::super::row::row(
             label,
             &[(label, true)],
-            branch,
+            detail,
             RowKind::Workspace,
             status,
             cx.indicators,
             removing,
             closed,
+            monitors,
             dormant,
             state,
             tree,
@@ -68,7 +75,7 @@ impl RowLayout for Herdr {
             arrow,
             badge,
             upstream,
-            None,
+            progress.map(Trailing::Progress),
             &lines,
             cx,
         )
@@ -90,6 +97,7 @@ impl RowLayout for Herdr {
             cx.indicators,
             false,
             false,
+            0,
             false,
             state,
             RowTree::None,
@@ -98,7 +106,7 @@ impl RowLayout for Herdr {
             None,
             None,
             None,
-            agent.status_text.as_deref(),
+            agent.status_text.as_deref().map(Trailing::Status),
             &agent.lines,
             cx,
         )

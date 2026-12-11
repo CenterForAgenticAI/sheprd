@@ -81,7 +81,13 @@ pub fn router<G: Gateway, S: Store>(
 ) -> Router {
     let board = dashboard.map(|account| {
         let metrics = Arc::clone(relay.metrics());
-        dashboard::router(metrics, relay.environment(), source, account)
+        dashboard::router(
+            metrics,
+            relay.environment(),
+            relay.platforms(),
+            source,
+            account,
+        )
     });
     let state = Arc::new(Shared { relay, source });
     let android_attest = Router::new()

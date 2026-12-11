@@ -471,10 +471,10 @@ impl SheprdWindow {
                 )
             })
             .child(rows);
-        // On Windows pages sit above everything GPUI draws, so the menu says
-        // what its panel covers. Tests and native checks read it to find the
-        // menu.
-        #[cfg(any(windows, test, feature = "integration-test"))]
+        // On Windows and Linux pages sit above everything GPUI draws, so the
+        // menu says what its panel covers. Tests and native checks read it to
+        // find the menu.
+        #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
         let panel = {
             let cover = self.menu.cover.clone();
             panel.child(

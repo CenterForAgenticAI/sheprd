@@ -70,7 +70,13 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         let mut asked = ask(cx, theirs);
-        let Some(attempt) = self.menu.nearby_setup.as_ref().map(|setup| setup.attempt) else {
+        let Some(attempt) = self
+            .menu
+            .add
+            .nearby_setup
+            .as_ref()
+            .map(|setup| setup.attempt)
+        else {
             return;
         };
         // One fleet change at a time: a join or invitation from Settings,
@@ -80,7 +86,7 @@ impl SheprdWindow {
             Fleet::pairing_done(cx, Some(Error::Busy.to_string()));
             asked = Ask::Nothing;
         }
-        let Some(setup) = &self.menu.nearby_setup else {
+        let Some(setup) = &self.menu.add.nearby_setup else {
             return;
         };
         match asked {
@@ -117,7 +123,7 @@ impl SheprdWindow {
     ) {
         // Cancelled, failed, or another computer picked meanwhile: the
         // child that waited for this is gone, and so is its hold.
-        let current = self.menu.nearby_setup.as_ref().is_some_and(|setup| {
+        let current = self.menu.add.nearby_setup.as_ref().is_some_and(|setup| {
             setup.attempt == attempt && matches!(setup.step, Step::Code { .. })
         });
         if !current {
@@ -133,7 +139,7 @@ impl SheprdWindow {
                 None
             }
         };
-        if let Some(setup) = &self.menu.nearby_setup {
+        if let Some(setup) = &self.menu.add.nearby_setup {
             claim(setup, fleet);
         }
         cx.notify();

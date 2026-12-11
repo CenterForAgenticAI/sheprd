@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent
 use ratatui::text::Line;
 use sheprd_chat_protocol::{
     Attachment, ByeReason, Change, Command, Cursor, Device, EntryId, MAX_ATTACHMENTS, Origin,
-    Rejection, ServerMessage, Status, Transcript, Via,
+    Rejection, ServerMessage, Standing, Status, Transcript, Via,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -205,6 +205,7 @@ impl View {
                 self.cursor = Some(cursor);
                 self.invalidate(&change);
             }
+            ServerMessage::History { .. } | ServerMessage::Outline { .. } => {}
             ServerMessage::Ack { rejected, .. } => {
                 self.flash = rejected.map(|rejected: Rejection| rejected.to_string());
             }
@@ -495,15 +496,47 @@ impl View {
 
 /// The program status this view reports to the terminal (OSC 7501).
 pub(crate) fn program_status(transcript: &Transcript) -> &'static str {
-    if transcript.is_blocked() {
-        return "blocked:kind=permission";
+    match transcript.standing() {
+        Standing::Asking
+            if transcript
+                .permissions
+                .first()
+                .is_some_and(|permission| permission.question.is_some()) =>
+        {
+            "blocked:kind=question"
+        }
+        Standing::Asking => "blocked:kind=permission",
+        Standing::SignIn => "blocked:kind=auth",
+        Standing::Starting | Standing::Working => "working",
+        Standing::Idle => "idle",
+        Standing::Failed => "error",
+        Standing::Exited => "done",
     }
-    match transcript.status {
-        Status::Starting | Status::Working => "working",
-        Status::Idle => "idle",
-        Status::Failed { .. } => "error",
-        Status::Exited { .. } => "done",
-    }
+}
+
+/// The terminal title this view reports (OSC 2): the latest prompt sent to the
+/// agent, or the agent's display name before any prompt.
+pub(crate) fn terminal_title(transcript: &Transcript) -> Option<String> {
+    let prompt = transcript
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.kind {
+            sheprd_chat_protocol::EntryKind::User { text, files, .. } => {
+                let body = assist::typed(text, *files);
+                let source = if body.trim().is_empty() {
+                    text.as_str()
+                } else {
+                    body
+                };
+                crate::herdr::naming::title(source).map(|title| crate::herdr::naming::label(&title))
+            }
+            _ => None,
+        });
+    prompt.or_else(|| {
+        crate::herdr::naming::title(&transcript.agent)
+            .map(|title| crate::herdr::naming::label(&title))
+    })
 }
 
 #[cfg(test)]

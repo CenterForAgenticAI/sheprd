@@ -38,16 +38,23 @@ extension EnvironmentValues {
 /// index on its edge, as Contacts has.
 struct WorkspacesTab: View {
     @Environment(AppModel.self) private var model
+    @Environment(WindowState.self) private var window: WindowState?
+    @Environment(\.stackPush) private var stackPush
+    /// A phone's tabs put New Workspace under the thumb instead.
+    @Environment(\.newWorkspaceInBar) private var newWorkspaceInBar
+    @Environment(\.searchInTab) private var searchInTab
     /// Shared with the iPad sidebar's Chats tab, so one search follows
     /// the person across both.
     @Binding var query: String
+    /// A workspace opened by tapping a row in the UIKit table, where the
+    /// stack takes no routes (the iPad's sidebar).
+    @State private var openedWorkspace: WorkspaceKey?
     /// The computer whose page is open from its header menu.
     @State private var details: String?
     @State private var forgetting: Computer?
-
-    /// Workspaces open at once before the list needs its index: about a
-    /// screenful on a phone.
-    private static let indexedFrom = 12
+    /// What the table shows, as the toolbar needs it: updated only when a
+    /// value changes so live fleet reports never rebuild this view tree.
+    @State private var summary = WorkspacesSummary()
 
     var body: some View {
         Group {
@@ -55,22 +62,29 @@ struct WorkspacesTab: View {
         }
         // The rows' pull request badges; the lists have a tab of their own.
         .gitHubRefresh(showsLists: false)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Workspaces, chats, terminals")
-        // No title, as Home and Settings have none; the search names it.
+        // A phone searches in its Search tab instead.
+        .searchable($query, prompt: "Workspaces, chats, terminals", when: searchInTab)
+        // No title, as Home and Settings have none.
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
         .navigationDestination(item: $details) { ComputerScreen(device: $0).makesRoomForConnectionToast() }
+        .onChange(of: model.pendingComputer, initial: true) { _, device in
+            guard let device else { return }
+            details = device
+            model.pendingComputer = nil
+        }
         .forgetConfirmation($forgetting)
         #if DEBUG
         .task { if UserDefaults.standard.bool(forKey: "openComputer") { details = model.computers.first?.device } }
         #endif
         .toolbar {
-            if query.isEmpty, !ComputerTags.all(in: model.shownComputers).isEmpty || model.shownComputers.count > 1 {
+            if query.isEmpty, summary.showsTagFilter {
                 ToolbarItem(placement: .topBarLeading) { TagFilterMenu() }
             }
-            if query.isEmpty, machines.count > 1 {
+            if query.isEmpty, summary.machineIDs.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
-                    let shown = machines.map(\.id)
+                    let shown = summary.machineIDs
                     let folded = model.collapsed.computers.allCollapsed(shown)
                     Button(
                         folded ? "Expand All" : "Collapse All",
@@ -80,162 +94,79 @@ struct WorkspacesTab: View {
                     }
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
-                    .disabled(model.fleet.machines.isEmpty)
+            if newWorkspaceInBar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
+                        .disabled(!summary.hasMachines)
+                }
             }
+            AccountToolbarItem()
         }
     }
+
+    @State private var deployingServer = false
 
     private var list: some View {
-        List {
-            ForEach(machines) { machine in
-                let collapsed = model.collapsed.computers.contains(machine.id)
-                Section {
-                    if !collapsed { HostRows(computer: machine.computer) }
-                } header: {
-                    MachineHeader(machine: machine, collapsed: collapsed, toggle: {
-                        withAnimation(.snappy) { model.collapsed.computers.toggle(machine.id) }
-                    }) {
-                        MachineActions(machine: machine, details: { details = machine.id }, forget: { forgetting = machine.computer })
-                    }
-                    .contextMenu {
-                        MachineActions(machine: machine, details: { details = machine.id }, forget: { forgetting = machine.computer })
-                    }
-                }
-                .sectionIndexLabel(model.displayName(machine.computer).first.map { String($0).uppercased() })
-                ForEach(collapsed ? [] : machine.home?.sessionGroups ?? []) { group in
-                    if let name = group.name {
-                        Section {} header: { SessionHeader(name: name) }
-                            .sectionIndexLabel("•")
-                    }
-                    ForEach(group.repositories) { repository in
-                        Section {
-                            ForEach(repository.workspaces) { workspace in
-                                NavigationLink(value: WorkspaceKey(device: machine.id, workspace: workspace.id)) {
-                                    WorkspaceRow(workspace: workspace, repositoryLabel: repository.label)
-                                }
-                            }
-                        } header: {
-                            RepositoryHeader(repository: repository, device: machine.id)
-                        }
-                        // A dot, as repositories repeat across computers: the
-                        // letters say where each computer starts.
-                        .sectionIndexLabel("•")
-                    }
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(14)
-        .listSectionIndexVisibility(openWorkspaces >= Self.indexedFrom ? .visible : .hidden)
-        .refreshable { model.fleet.networkChanged() }
+        WorkspacesTable(
+            model: model,
+            summary: summary,
+            actions: WorkspacesListController.Actions(
+                openWorkspace: { key in
+                    if let stackPush { stackPush.push(.workspace(key)) } else { openedWorkspace = key }
+                },
+                openDetails: { details = $0 },
+                forget: { forgetting = $0 },
+                pairAgain: { window?.pairing = true },
+                openServerDeploy: { deployingServer = true },
+                dismissFailedDeploy: { model.serverDeploy.dismissFailedDeploy() }
+            )
+        )
+        .equatable()
+        .ignoresSafeArea()
         .nearbyBanner()
         .overlay {
-            if model.shownComputers.isEmpty {
-                ContentUnavailableView("No computers yet", systemImage: "desktopcomputer",
-                                       description: Text("Install Sheprd on your computer from [sheprd.org](https://sheprd.org), then pair it from Home to see its workspaces here."))
+            if summary.isEmpty {
+                ContentUnavailableView {
+                    Label("No computers yet", systemImage: "desktopcomputer")
+                } description: {
+                    Text("Deploy a Sheprd server on DigitalOcean right from your phone, or pair an existing computer from Home.")
+                } actions: {
+                    Button {
+                        deployingServer = true
+                    } label: {
+                        Label("Deploy a Sheprd Server", systemImage: "bolt.horizontal.circle.fill")
+                    }
+                    .buttonStyle(.glassProminent)
+                }
             }
         }
-    }
-
-    /// The computers the filter leaves.
-    private var machines: [Fleet.Machine] {
-        let shown = model.tagFilter.shown(among: model.shownComputers)
-        return model.fleet.machines.filter { shown.contains($0.computer.device) }
-    }
-
-    private var openWorkspaces: Int {
-        machines
-            .filter { !model.collapsed.computers.contains($0.id) }
-            .reduce(0) { $0 + ($1.home?.workspaces.count ?? 0) }
+        .sheet(isPresented: $deployingServer) {
+            ServerDeployView()
+        }
     }
 }
 
-/// A computer above its repositories: its name, whether it is connected,
-/// and its CPU and memory. A tap on it collapses
-/// or opens the computer; collapsed, it says what it holds, and its status
-/// still says when an agent needs you.
-private struct MachineHeader<Actions: View>: View {
-    @Environment(AppModel.self) private var model
-    var machine: Fleet.Machine
-    var collapsed: Bool
-    var toggle: () -> Void
-    @ViewBuilder var actions: Actions
+/// Workspaces' UIKit list (`WorkspacesListController`) in SwiftUI.
+/// `Equatable` keeps SwiftUI from updating the controller on unrelated
+/// parent redraws; the controller follows the model itself via `ModelFollower`.
+private struct WorkspacesTable: UIViewControllerRepresentable, Equatable {
+    let model: AppModel
+    let summary: WorkspacesSummary
+    let actions: WorkspacesListController.Actions
 
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            summary
-                .contentShape(.rect)
-                .onTapGesture(perform: toggle)
-            // Beside the tap, not inside it: a tap here would do both.
-            Menu { actions } label: {
-                Image(systemName: "ellipsis.circle").font(.title3)
-            }
-            .foregroundStyle(.primary)
-            .accessibilityLabel("\(model.displayName(machine.computer)) actions")
-        }
-        .textCase(nil)
-        .padding(.vertical, 4)
+    nonisolated static func == (lhs: WorkspacesTable, rhs: WorkspacesTable) -> Bool { true }
+
+    func makeUIViewController(context: Context) -> WorkspacesListController {
+        let controller = WorkspacesListController(model: model)
+        controller.summary = summary
+        controller.actions = actions
+        controller.loadViewIfNeeded()
+        return controller
     }
 
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                // The header's tap is for touch; this is what VoiceOver finds.
-                Button(action: toggle) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(collapsed ? 0 : 90))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(collapsed ? "Expand" : "Collapse") \(model.displayName(machine.computer))")
-                Image(systemName: machine.computer.via == nil ? "laptopcomputer" : "server.rack")
-                // No "via NAME" here: the phone reaches a host directly, not
-                // through the computer that added it, and the caption cut
-                // every host's name short. Settings > Computers says it.
-                Text(model.displayName(machine.computer)).font(.headline).lineLimit(1)
-                Spacer()
-                MachineStatus(machine: machine)
-            }
-            .foregroundStyle(.primary)
-            HStack(spacing: 12) {
-                if let load = machine.home?.load {
-                    LoadGauge(label: "CPU", percent: load.cpu)
-                    LoadGauge(label: "MEM", percent: load.memory)
-                }
-                if collapsed, let held {
-                    Spacer(minLength: 0)
-                    Text(held).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            if !machine.computer.tags.isEmpty {
-                PillFlow {
-                    ForEach(machine.computer.tags, id: \.self) { TagPill(tag: $0) }
-                }
-            }
-        }
-    }
-
-    private var held: String? {
-        guard let count = machine.home?.workspaces.count, count > 0 else { return nil }
-        return count == 1 ? "1 workspace" : "\(count) workspaces"
-    }
-}
-
-/// A Herdr session above its repositories, when the computer runs more
-/// than one.
-private struct SessionHeader: View {
-    var name: String
-
-    var body: some View {
-        Label(name, systemImage: "rectangle.stack")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .textCase(nil)
-            .lineLimit(1)
-            .accessibilityLabel("Herdr session \(name)")
+    func updateUIViewController(_ controller: WorkspacesListController, context: Context) {
+        controller.summary = summary
+        controller.actions = actions
     }
 }
 
@@ -294,53 +225,6 @@ struct LoadGauge: View {
     }
 }
 
-/// A repository's name over its workspaces, with a button for another
-/// worktree of it, in the same Herdr session.
-private struct RepositoryHeader: View {
-    @Environment(AppModel.self) private var model
-    var repository: Repository
-    var device: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            RepositoryAvatar(label: repository.label)
-            Text(repository.label).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-            Spacer()
-            if let own = repository.ownCheckout {
-                Button {
-                    model.creating = .workspace(device: device, folder: own.cwd, session: own.session)
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .accessibilityLabel("New worktree of \(repository.label)")
-            }
-        }
-        .textCase(nil)
-    }
-}
-
-/// A repository's initial on a tile, in a color its name picks.
-struct RepositoryAvatar: View {
-    var label: String
-    var size: CGFloat = 20
-
-    private static let tints: [Color] = [.green, .orange, .blue, .purple, .pink, .teal, .indigo, .brown]
-
-    /// The color `label` picks, here and on tag pills.
-    static func tint(_ label: String) -> Color {
-        tints[label.unicodeScalars.reduce(0) { $0 &+ Int($1.value) } % tints.count]
-    }
-
-    var body: some View {
-        Text(label.first.map { String($0).uppercased() } ?? "?")
-            .font(.system(size: size * 0.55, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Self.tint(label).gradient, in: .rect(cornerRadius: size * 0.3))
-            .accessibilityHidden(true)
-    }
-}
-
 /// A workspace in its repository's section: the checkout's branch, or the
 /// worktree's name, its agents, and its pull request.
 struct WorkspaceRow: View {
@@ -384,39 +268,16 @@ struct WorkspaceRow: View {
     }
 }
 
-/// A workspace's most pressing agent, as the desktop's sidebar marks it:
-/// in its colors (`Home.AgentStatus.color`): a dot when it needs you or
-/// finished, an orbit while it works, a ring when idle.
-struct WorkspaceMark: View {
-    var workspace: Home.Workspace
-
-    var body: some View {
-        Group {
-            if workspace.asking {
-                Circle().fill(Home.AgentStatus.blocked.color).accessibilityLabel("Needs you")
-            } else {
-                switch workspace.status {
-                case .blocked:
-                    Circle().fill(Home.AgentStatus.blocked.color).accessibilityLabel("Needs you")
-                case .working:
-                    WorkingOrbit()
-                case .done:
-                    Circle().fill(Home.AgentStatus.done.color).accessibilityLabel("Done")
-                case .idle:
-                    Circle().strokeBorder(Home.AgentStatus.idle.color, lineWidth: 1.5).accessibilityLabel("Idle")
-                case .unknown, nil:
-                    Circle().strokeBorder(.tertiary, lineWidth: 1.5).accessibilityHidden(true)
-                }
-            }
-        }
-        .frame(width: 10, height: 10)
-    }
-}
-
 /// What a workspace's row says of its pull request: the one it has, or that
 /// its commits still need one.
 struct WorkspacePullRequestBadge: View {
     var workspace: Home.Workspace
+
+    /// Whether this workspace has a pull request or unopened-commits badge to draw.
+    @MainActor
+    static func shows(for workspace: Home.Workspace) -> Bool {
+        GitHubDirect.shared.badge(for: workspace) != nil || workspace.unopenedCommits != nil
+    }
 
     var body: some View {
         // GitHub's own answer when the phone read it, else the computer's.
@@ -425,120 +286,5 @@ struct WorkspacePullRequestBadge: View {
         } else if let commits = workspace.unopenedCommits {
             UnopenedPill(commits: commits)
         }
-    }
-}
-
-/// Commits on a branch with no pull request yet, in the number's place and
-/// the color Sheprd's sidebar gives it.
-struct UnopenedPill: View {
-    var commits: Int
-
-    var body: some View {
-        Text(verbatim: "+PR")
-            .font(.caption.weight(.semibold).monospacedDigit())
-            .foregroundStyle(.yellow)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Color.yellow.opacity(0.15), in: .capsule)
-            .accessibilityLabel(commits == 1 ? "1 commit, no pull request" : "\(commits) commits, no pull request")
-    }
-}
-
-/// Uncommitted changes in a checkout: the pencil in a yellow square that
-/// Sheprd's sidebar draws.
-struct UncommittedMark: View {
-    var size: CGFloat = 20
-
-    var body: some View {
-        Image(systemName: "pencil").font(.system(size: size * 0.55, weight: .semibold))
-            .foregroundStyle(.yellow)
-            .frame(width: size, height: size)
-            .background(Color.yellow.opacity(0.15), in: .rect(cornerRadius: size * 0.28))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.28).strokeBorder(Color.yellow.opacity(0.55), lineWidth: 1))
-            .accessibilityLabel("Uncommitted changes")
-    }
-}
-
-/// A pull request's number, colored as Sheprd colors its state.
-struct PullRequestPill: View {
-    var pullRequest: Home.PullRequest
-
-    var body: some View {
-        let color = pullRequest.tone.color
-        Text(verbatim: "#\(pullRequest.number)")
-            .font(.caption.weight(.semibold).monospacedDigit())
-            .foregroundStyle(color)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(color.opacity(0.15), in: .capsule)
-            .accessibilityLabel("Pull request \(pullRequest.number), \(pullRequest.tone.label)")
-    }
-}
-
-extension Home.PullRequest.Tone {
-    var color: Color {
-        switch self {
-        case .attention: .red
-        case .held: .orange
-        case .merged: .purple
-        case .queued: .brown
-        case .ready: .green
-        case .waiting: .yellow
-        case .other: .secondary
-        }
-    }
-
-    /// The state as an icon; `label` says it to VoiceOver.
-    var symbol: String {
-        switch self {
-        case .attention: "xmark.circle.fill"
-        case .held: "exclamationmark.triangle.fill"
-        case .merged: "arrow.triangle.merge"
-        case .queued: "hourglass.circle.fill"
-        case .ready: "checkmark.circle.fill"
-        case .waiting: "clock.fill"
-        case .other: "pencil.circle.fill"
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .attention: "needs attention"
-        case .held: "blocked or behind"
-        case .merged: "merged"
-        case .queued: "queued to merge"
-        case .ready: "ready to merge"
-        case .waiting: "checks or review pending"
-        case .other: "draft"
-        }
-    }
-}
-
-/// What a computer's header menu and long press offer.
-private struct MachineActions: View {
-    @Environment(AppModel.self) private var model
-    @Environment(WindowState.self) private var window: WindowState?
-    var machine: Fleet.Machine
-    var details: () -> Void
-    var forget: () -> Void
-
-    var body: some View {
-        let computer = machine.computer
-        if case .online = machine.status {
-            Button("New Chat…", systemImage: "bubble.left.and.text.bubble.right") {
-                model.creating = .loose(device: machine.id)
-            }
-            Button("New Project…", systemImage: "folder.badge.plus") {
-                model.creating = .project(device: machine.id)
-            }
-        }
-        Toggle("Hold Alerts at the Desk", systemImage: "bell.badge", isOn: Binding(
-            get: { computer.presence },
-            set: { model.setPresence($0, for: computer) }
-        ))
-        Button("Computer Details", systemImage: "info.circle", action: details)
-        if machine.status == .revoked {
-            Button("Pair Again", systemImage: "arrow.triangle.2.circlepath") { window?.pairing = true }
-        }
-        Divider()
-        Button("Forget \(model.displayName(computer))…", systemImage: "trash", role: .destructive, action: forget)
     }
 }

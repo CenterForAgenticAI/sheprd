@@ -6,12 +6,14 @@ use super::{
     registry,
 };
 
+mod activity;
 mod en_xa;
 mod example_config;
 mod footer_fit;
 mod hosted;
 mod icons;
 mod keychain_grants;
+mod machines;
 mod report_messages;
 mod section;
 mod status_bar_room;

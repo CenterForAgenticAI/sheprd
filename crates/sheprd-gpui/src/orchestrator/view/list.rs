@@ -7,6 +7,7 @@ use super::{
     look::{BLUE, CYAN, GREEN, Look, MAGENTA, RED, YELLOW, age, agent_icon},
     pr_cells::{checks_count, checks_dot, review_dot, review_text, row_tone, standing_word},
     rows::{Heading, ItemRow, Line, Next, Tab},
+    scope::Scope,
     tasks::status_label,
 };
 use crate::{
@@ -346,7 +347,12 @@ impl OrchestratorView {
         let filtered = !self.projects.is_empty()
             || (self.tab != Tab::Tasks && !self.backends.is_empty())
             || match self.tab {
-                Tab::Issues | Tab::Tasks => self.active_filters() > 0,
+                // A scope narrows only while the others hold something.
+                Tab::Issues => {
+                    self.active_filters() > 0
+                        || (self.scope() != Scope::Everyone && self.scope_counts.last() > Some(&0))
+                }
+                Tab::Tasks => self.active_filters() > 0,
                 Tab::PullRequests => self.yours.any() || self.filters.has_run,
             };
         if self.repos.is_empty() {
@@ -393,6 +399,11 @@ impl OrchestratorView {
             Empty::Filtered if tasks => (
                 "icons/search.svg",
                 fl!("orchestrator-no-tasks-filtered"),
+                None,
+            ),
+            Empty::Filtered if issues && self.scope() == Scope::Assigned => (
+                "icons/check.svg",
+                fl!("orchestrator-scope-assigned-none"),
                 None,
             ),
             Empty::Filtered if issues => (
@@ -516,6 +527,15 @@ impl OrchestratorView {
         let selected = self.selected.as_deref() == Some(key.as_str());
         let open = self.detail.as_ref().is_some_and(|detail| detail.key == key);
         let hover = theme.surface;
+        let drag = self
+            .item_automation_context(&key)
+            .map(
+                |(machine, ctx_item, label)| crate::automations::DraggedDroplet {
+                    machine,
+                    label,
+                    items: vec![ctx_item],
+                },
+            );
         div()
             .id(id)
             .role(Role::ListItem)
@@ -540,6 +560,13 @@ impl OrchestratorView {
             // keys moved to, with no page, wears the hover's quiet tint.
             .when(open, |el| el.bg(rgb(theme.primary_wash())))
             .when(selected && !open, |el| el.bg(rgb(hover)))
+            .when_some(drag, |el, drag| {
+                el.on_drag(drag, |drag, _, _, cx| {
+                    cx.new(|_| {
+                        crate::automations::droplets::DropletDragChip::new(drag.label.clone())
+                    })
+                })
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {

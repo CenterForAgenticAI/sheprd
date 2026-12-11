@@ -131,7 +131,6 @@ fn every_focus_changing_command_fences_immediate_input_until_ack_and_surface(
         (Command::WorkspacePicker, Method::WorkspaceFocus),
         (Command::Palette, Method::CommandInvoke),
         (Command::Workspace, Method::WorkspaceClose),
-        (Command::Workspace, Method::WorktreeCreate),
         (Command::Workspace, Method::WorktreeOpen),
         (Command::Workspace, Method::WorktreeRemove),
     ]
@@ -164,10 +163,7 @@ fn every_focus_changing_command_fences_immediate_input_until_ack_and_surface(
                     view.open_tab_close(id, window, cx);
                 } else if matches!(
                     method,
-                    Method::WorkspaceClose
-                        | Method::WorktreeCreate
-                        | Method::WorktreeOpen
-                        | Method::WorktreeRemove
+                    Method::WorkspaceClose | Method::WorktreeOpen | Method::WorktreeRemove
                 ) {
                     crate::menu::workspace_tests::submit_focus_change(view, method, window, cx);
                 } else {
@@ -204,8 +200,11 @@ fn every_focus_changing_command_fences_immediate_input_until_ack_and_surface(
                         let hidden = usize::from(!view.live.supports_pane_clear)
                             + usize::from(!view.live.supports_edit_scrollback)
                             + usize::from(!crate::menus::IN_WINDOW)
-                            // Open and New Virtual Mac show only on macOS.
-                            + 2 * usize::from(!cfg!(target_os = "macos"));
+                            // Open and New Virtual Machine show on macOS and Linux.
+                            + 2 * usize::from(!cfg!(any(target_os = "macos", target_os = "linux")))
+                            // Try the Demo shows outside demo; Demo Journal shows inside demo.
+                            + 1
+                            + usize::from(!view.config.features.onboarding_tour);
                         for _ in 0..crate::controls::COMMANDS.len() - 2 - hidden {
                             view.palette_key(&key("down"), window, cx);
                         }

@@ -114,6 +114,15 @@ one agent stays on. A chat started by name, as `sheprd chat new codex` does,
 still starts. The phone's agent menu comes from the chat's own program and is
 not narrowed.
 
+A Pi chat starts the pi-family program picked in **Settings > Chat > Pi
+program** (`chat.pi_program`, default `pi`): pi itself, Pi-Bolt, or pig,
+builds of pi under their own names that speak its protocol. A chat falls back
+to the other installed programs when the picked one is missing:
+
+```sh
+sheprd config set chat.pi_program pi-bolt
+```
+
 ## Chats in Herdr 2 panes
 
 In a Herdr 2 (herdr-core) tab, starting a chat from the tab strip's launcher
@@ -128,6 +137,39 @@ after a restart and appears in every window that shows the pane.
 `sheprd-acp` reports its status to herdr-core with OSC 7501, so the pane's
 activity dot behaves as it does in Herdr.
 
+### Status marks
+
+`Transcript::standing` in `sheprd-chat-protocol` is the one reading of where a
+chat stands. `sheprd-acp` reports it, and the window's marks show it:
+
+- **Reports.** A permission request, a question, a sign-in, and a failed
+  session all reach Herdr 1 as `blocked`; a chat still starting is `idle`, so
+  its start is not announced as a finished turn. An agent that exited is `idle`
+  too, unless it quit signed out: signing in is what starts it again. A report Herdr does not take
+  is sent again every two seconds until it does.
+- **Marks.** While the window is attached to a chat, its agent row, tab,
+  workspace, and Overview row show the chat's own standing
+  (`sidebar/agents/live.rs`). The daemon's status stands for agents with no
+  chat here, for observed agents, and for whether a finished turn was seen.
+- **Work past the turn.** A background shell or sub-agent keeps an idle
+  agent's row, tab, and workspace on the working mark. A finished turn not yet
+  seen stays `done` on the tab and workspace, and in the Overview a finished
+  turn counts as finished whatever still runs.
+
+- **Detail.** A chat's agent row ends with a word: how long its turn has run
+  (by the minute, as the sidebar is cached), Question, Permission, Sign in,
+  Failed, Starting, how much still runs past the turn, or how long ago it
+  answered. A failed chat, one starting, and one with only background work
+  draw marks of their own in every status set. A tab or workspace draws one
+  only when it holds for each of its agents in that status, so a failure never
+  hides a question.
+- **Restart.** A failed status says whether the agent `restarts`; then
+  `Command::Restart` starts it again in its own session. The phone apps offer
+  it on the chat's row.
+
+Sounds, notifications, the app badge, lock release, waits, and the order of
+the agents list follow the reported status, never the marks.
+
 The window attaches to this computer's core and cores on saved SSH, cloud,
 and WSL hosts. The host's own ACP opens its endpoint through the existing
 authenticated transport; identical terminal IDs on different hosts keep
@@ -137,6 +179,31 @@ its forwarding label does not identify a saved authenticated chat route.
 Mirror tabs only watch, so they show the terminal rather than a chat.
 A `sheprd-acp` started by hand in a Herdr 2 pane has no label, so it also
 keeps its terminal view.
+
+## Resuming an earlier session
+
+Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…**
+from the palette with a chat focused, to list the earlier agent sessions of
+the chat's project: its folder's Git repository and every worktree of it.
+The list comes from this computer's traces index, newest first, with each
+session's title, agent, branch, message count, and age; type to filter it by
+title, branch, agent, folder, or id. Enter or a click continues the session
+in a new chat tab beside this one, running `sheprd-acp --resume` in the
+session's own folder, so the current chat keeps running.
+
+A session a chat already runs is marked **Open**, and picking it shows that
+chat, in this window or another, rather than starting a second one on the same
+session; a chat just started for a session holds it until it shows. Claude
+and Codex sessions are listed: the traces index reads only their histories
+(and Pi's, which a chat cannot show yet). The project's sessions are read
+from the whole index, however many newer sessions other projects have.
+Only sessions on this computer are listed, so a chat on an SSH host or
+another machine's Herdr 2 does not offer it.
+
+```sh
+sheprd chat resume [--pane ID] [--cwd PATH | --all]   # list
+sheprd chat resume [--pane ID] SESSION                # continue one
+```
 
 ## Moving a terminal agent into a chat
 
@@ -167,8 +234,22 @@ restart the agent. Without it the move is refused and the agent keeps running.
 
 Sheprd Remote on a phone offers the same move as **Move Agent into Chat** in a
 terminal tab's menu, for agents on the computer it is paired with, and opens
-the chat once it is up. In a Herdr 2 terminal it moves Claude Code, through
-the same herdr-core path as the desktop (`sheprd_core_client::convert`).
+the chat once it is up. In a Herdr 2 terminal it moves the same agents
+through the same herdr-core path as the desktop (`sheprd_core_client::convert`),
+and in a tmux terminal it moves Claude Code through `sheprd_tmux::Tmux::convert`.
+
+Herdr 2 and tmux need proof of the session that this agent process runs; Sheprd
+never takes the newest session. Herdr 2 reads what Sheprd's session integration
+records (`sheprd-acp session-install codex`, `copilot`, or `opencode`; see
+[agent session evidence](agent-session-evidence.md)), or, for Claude, Claude's
+own `~/.claude/sessions/<pid>.json`, checked against the process's start time.
+tmux reports no agent status or session, so its move requires three things:
+the agent must be the job in front of the pane's own shell, keep the same PID
+and start time throughout, and have a Claude record that names its session and
+says `idle`. Codex, Copilot and OpenCode keep no turn status a tmux pane can
+read, so they are refused there before anything is touched. On an SSH, cloud,
+or WSL host, the host's own `sheprd-acp session-convert TERMINAL AGENT` makes
+the move there.
 
 The tab's menu offers the row for an agent that can move, on a host chats reach,
 and shows a refusal in the menu. In a tab with several such agents it moves the
@@ -185,8 +266,10 @@ no more keys are sent.
 
 Limitations:
 
-- Herdr 1 panes only, on this machine or an SSH host, and not on Windows. A
-  Herdr 2 pane reports no agent session.
+- Not on Windows. Herdr 1 panes move on this machine or an SSH host. Herdr 2
+  and tmux panes also move on saved cloud and WSL hosts. In tmux, only Claude
+  Code moves. **Open new agents as chats** reacts to Herdr 1's agent reports
+  only.
 - Permissions follow the chat's own settings. Claude's flags, including
   `--dangerously-skip-permissions`, carry over; other agents start with their
   default model and permissions, which the composer can change.
@@ -234,6 +317,29 @@ change. It is off by default.
   other's claims.
 - A tool that must keep an agent in its terminal can mark the pane:
   `herdr pane report-metadata PANE --source ID --token sheprd_terminal=keep`.
+
+### Automatically renaming spaces
+
+Turn on **Automatically rename spaces** in Settings > Chat, or run
+`sheprd config set chat.auto_rename_spaces true`, to rename an unnamed space in
+the background once an attached agent chat completes a round trip with enough
+context. It is off by default.
+
+- Naming runs a standalone background Claude process (`sheprd_client::one_shot::ask_stdin`)
+  over a bounded excerpt of the space's chat transcripts. Nothing is sent to
+  the ACP agent or its conversation.
+- If the first round trip does not yet have enough context (for example, a brief
+  greeting or setup message), the background agent replies `NONE` and Sheprd
+  waits for the next completed round trip to try again, up to 3 attempts total.
+- Spaces that already have a custom name, spaces that already had completed
+  round trips when first observed, and spaces renamed manually while the
+  background request is in flight are left alone.
+- The prompt template is customizable just like the other chat prompts: place a
+  file at `~/.config/sheprd/chat-prompts/space-name.md` (migrated from
+  `~/.config/herdr/chat-prompts/` when present) using `{{ context }}` for the
+  session excerpt. The built-in prompt lives in
+  `crates/sheprd-chat-protocol/prompts/space-name.md`; an empty file restores
+  the built-in prompt.
 - Agents move one at a time, so ten started together move one after another.
 - The moved agent runs as a chat, which Herdr reports as an `acp` agent with
   the original agent's display name. A tool that later finds the pane's agent
@@ -243,12 +349,26 @@ change. It is off by default.
 
 ## Chats after a reboot
 
-On a tmux-enabled build, opening a saved driving pane after its host reboots
-restarts the chat helper under the original terminal ID and endpoint. The
+On a tmux-enabled build, opening a saved driving pane after its host reboots,
+or after the tmux server that ran it stopped, restarts the chat helper under
+the original terminal ID and endpoint. Each recovery record's first line
+stamps the host boot and, when written inside the pane, that tmux server's
+PID: on the same boot, a record reopens only once that PID is no longer this
+user's process. Sheprd's server keeps running with no sessions
+(`exit-empty off`), so a view whose control client reports a bare `%exit`
+asks the server: only the server it attached (by PID) answering without the
+session ended the chat, while a stopped server, or a new one started on the
+socket since, is a loss the view's next attach recovers. Claiming a record stamps the boot
+alone, so a helper that fails to resume is not started again until the chat
+reopens its session. The reopened helper holds `restore/tmux/<pane>.lock`,
+which the previous helper held for its whole life, and waits up to 10 s for
+the agent recorded in `<pane>.agent` (PID and OS birth token) and its process
+group to end; otherwise it refuses and starts no agent. A chat whose agent
+could not be recorded keeps no record. The
 helper asks the provider to load the exact recorded conversation. Native
 Codex and Claude read history from their session logs. ACP adapters can replay
 history through `session/load`. A provider that cannot load the saved session
-reports the failure. Closing a chat clears its continuation record. If the tmux-enabled remote service starts before the desktop, it resumes the recorded chats so paired clients can reconnect. Other shells wait for an owning desktop view.
+reports the failure. Closing a chat clears its continuation record. The tmux-enabled remote service resumes the recorded chats when it starts and every 30 seconds after, so paired clients can reconnect with the desktop closed. Other shells wait for an owning desktop view.
 
 For managed chats, Sheprd also keeps a private conversation checkpoint in
 `conversations` beside the restore directory. When a provider successfully
@@ -457,7 +577,9 @@ composer shows that meter in its header, when the pane is wide enough.
 
 During a turn, the tool activity pane above the composer shows up to five rows.
 Its header counts the turn's calls and how many are running, waiting, failed,
-and done. By default, **Timeline** shows calls in the order they started; scroll
+and done. Click the tool count to collapse or expand the list.
+The chat keeps this choice for later turns in the same session.
+By default, **Timeline** shows calls in the order they started; scroll
 up to read earlier calls and click **Latest** to follow new calls again.
 **By tool** groups calls by kind, and commands by the program they
 run (`git`, `cargo`, `bun`), so an agent that runs everything through one shell
@@ -466,7 +588,7 @@ a command that starts with `cd DIR &&` shows the folder as a tag before what
 ran there. A group keeps pending, running, failed and stopped states visible even
 when a newer call succeeds. Expand the group to inspect individual calls.
 A running call shows how long it has run.
-Screen readers can expand and collapse both groups and completed-turn summaries.
+Screen readers can expand and collapse the list and its groups.
 At the end of the turn, click the tool-call count beneath the
 reply to reopen the pane. Selecting a call opens its original card at its place
 in the conversation. Permission requests stay beside the composer.
@@ -528,9 +650,10 @@ the **Plan** section; an assistant's Markdown checklist does not. Child tasks
 remain separate from the parent's plan. Sheprd does not enable agent tools
 or change OpenCode configuration automatically.
 
-**Pull requests** lists each pull request the agent created, pushed to,
-commented on, reviewed, merged, or closed in this chat, newest first; a click
-opens it in Sheprd's Pull requests section when that lists it, else on GitHub.
+**Pull requests** shows the pull request of the branch the chat's workspace has
+out and, muted under **Mentioned**, every other one the agent worked on or read
+in this chat, newest first; a click opens it in Sheprd's Pull requests section
+when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
@@ -542,6 +665,12 @@ overrides that for as long as the chat is open.
 Drag the rail's left edge to resize it, up to half the chat's width; a
 double-click on the edge goes back to the default. Every chat in the window
 shares the width, and it is kept with the window's other panel widths.
+
+By default the rail renders with Sheprd's bundled Luau layout (with a **TODO**
+progress bar, tinted status badges, and section dividers). Switch between
+**Session (Luau)**, **Classic**, or your own `places = ["chat_rail"]` mod from
+**Settings > Chat > Chat right pane** or `[chat] rail` in `config-gpui.toml`
+(see [Mods](mods.md#a-chat-right-pane-mod)).
 
 When the rail is hidden or the pane is too narrow for it, click the row above
 the composer for a table instead: what each one is, how long it has run or ran,
@@ -578,7 +707,15 @@ long_message_lines = 12      # 1–999
 
 Write normal Markdown and TeX in user and agent messages. Rich chat supports
 headings, lists, links, aligned tables with horizontal scrolling, Mermaid and
-Graphviz diagrams, attached images, and explicitly loaded remote pictures. Conversation prose uses
+Graphviz diagrams, attached images, and explicitly loaded remote pictures.
+A Markdown image's alt text and optional quoted title
+(`![Variant A · glass pill](/path/a.png "Matches the viewer's buttons")`) render
+as a caption over the image in the conversation and in the full-screen viewer,
+so agents do not need to bake labels into screenshots or mockups. Hovering an
+image or opening it full screen offers **Copy** (pasteboard, `Cmd/Ctrl+C` in the
+viewer) and **Download** (`Cmd/Ctrl+S` in the viewer); local file attachment
+cards offer **Download** and **Copy** alongside **Open** and **Show in
+Finder**/**Show in Folder**. Conversation prose uses
 the UI font (the terminal font in **Terminal** layout), at the terminal's
 configured font size with the same zoom controls. Inline code and code fences
 use the terminal font. Code blocks
@@ -611,15 +748,30 @@ source is selectable text while **Source** shows it. With **Chat diagrams**
 (`[features] chat_diagrams`) off, no fence is parsed and each stays a code
 block; turning it back on prepares every open chat's messages again.
 
-An agent's `html` block starts as a card with **Show page**, unless
-**HTML blocks** (`chat.render_html`) says otherwise: `always` loads its page
-without a click, `never` shows its code, and `default` keeps the card. Every
-HTML block keeps a switch: **Show code** on its card or page, and
-**Render webpage** (**Open in browser** on Linux) on its code. `always` loads
+An agent's `html` block runs as a live page in its message, so a mockup or
+demo can be hovered, clicked, and typed in where the agent wrote it. **HTML
+blocks** (`chat.render_html`) picks how it starts: `always` (the default) loads
+its page without a click, `default` (**On click** in Settings) shows a card
+with **Show page**, and `never` shows its code. Every HTML block keeps a
+switch: **Show code** on its card or page, and **Render webpage** (**Open in
+browser** where pages cannot show in the window) on its code. `always` loads
 each block's page once; one you hide, or the oldest closed for a fifth, stays a
-card. Linux cannot show pages inside the window, so there `always` keeps the
-card rather than opening a browser for every block. A choice made with a
-block's own button lasts until the app quits.
+card. Linux under Wayland cannot show pages inside the window, so there
+`always` keeps the card rather than opening a browser for every block. A choice made with a block's own button lasts until
+the app quits.
+
+A page that loads by itself has no network: a content security policy keeps
+it to inline code, `data:` and `blob:` URLs, and the `/.herdr/` kit, and it
+cannot navigate away from its own page, so it reaches no host nobody chose.
+**Show page** and **Render webpage** load a page with network, as a local
+browser tab gets. A live page starts 420 points tall, then fits its content between 96 and 900
+points and scrolls past that. A script Sheprd adds reports the height. When
+the page calls `herdr.send(summary, data)`, for example to report the variant
+the person picked, **Add result to message** appears on the page's bar, a
+newer result replacing an older one. Clicking it puts the result in the chat's
+message box below anything already typed, for the person to review and send.
+A page cannot type into the message box or prompt the agent by itself, and
+frames it embeds from the web cannot send at all.
 
 ```sh
 sheprd config set chat.wrap_code true
@@ -658,12 +810,15 @@ Image pixels, embedded webviews and widget controls are separate surfaces, not
 selectable conversation text.
 
 Text shortcuts are prompts you send often, such as asking the agent to carry
-on. Type `/` in the composer to see them first, above the agent's own slash
-commands, matched against what follows the slash by label or text; **Tab** or a
-click takes the selected one. The shortcuts button beside **+** opens them in a
-popover with a search field, where **Enter** takes the first match. Either way a
-shortcut sends at once when nothing else is drafted, as on the phone, and
-otherwise joins the end of the draft. Add, edit, reorder and delete them in
+on. Pinned shortcuts always stay at the top; the rest are ordered automatically
+with the most used first by default, or manually in your own order, across
+desktop and mobile. Type `/` in the composer to see them first, above the
+agent's own slash commands, matched against what follows the slash by label or
+text; **Tab** or a click takes the selected one. The shortcuts button beside
+**+** opens them in a popover with a search field, where **Enter** takes the
+first match. Either way a shortcut sends at once when nothing else is drafted,
+as on the phone, and otherwise joins the end of the draft. Add, pin, choose
+**Most used** or **Manual** order, reorder, edit, and delete them in
 Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of the popover;
 `sheprd chat shortcuts` lists them. They are one list: each computer's
 `sheprd-remote-control` keeps a copy for its phones, and Sheprd reads this
@@ -674,7 +829,8 @@ of them. A host without the program is skipped.
 Automations can run on a chat too. When the chat's host has an approved
 automation whose trigger runs `for_each = "pr"` (see
 [Automations](automations.md)), an automations button shows beside the
-shortcuts button. Its popover names the chat's pull request, switches between
+shortcuts button. Its popover names the chat's pull request, the last the
+agent worked on rather than only read, switches between
 **This chat's PR** and **All open PRs**, and lists those automations, each
 with **Run**. **This chat's PR** runs the trigger once, for the pull request of
 the agent in this pane (`sheprd-automate run-now SCRIPT --trigger NAME --pane
@@ -723,6 +879,44 @@ selected values to the composer for review; `mode: "send"` uses the normal
 prompt flow. Rendering or editing a native card cannot run code, submit a
 prompt or answer a permission request. Existing CLI sessions and read-only mirrors cannot submit widget actions.
 
+A closed `sheprd-luau` fence in an agent message runs a Luau component in place:
+a mod's main chunk, `herdr.mod { init, update, view }`, drawn with the
+[mod elements](mods.md) (rows, text, buttons, toggles, meters, and the rest).
+A button's or toggle's `msg` goes to the component's `update`, and
+`herdr.timer` allows at most one pending timer per component (cleared on
+error). `herdr.send(summary, data)` returned from `update` after a click puts
+one result per click in the chat's message box for the person to send (with
+data over 8 KB as JSON left out); one returned after a timer is dropped.
+A component runs in the mods' sandbox under tighter budgets than
+user-installed mods (100,000 interrupt checks and 2 MiB of memory per call,
+and at most 120 elements), on one shared thread, and sees no app state;
+`herdr.run` does nothing there. A message holds at most four cards and
+components together, and a component's source is at most 32 KB. A component
+that fails shows its error and **Run again**. At most 16 run at once across
+the app: starting another pauses the oldest, which **Run again** starts over.
+**Show code** switches a component to its source, and **Run component**
+switches it back. A plain `luau` fence stays code.
+
+```sheprd-luau
+local ui = require("@herdr/ui")
+return herdr.mod {
+  init = function() return { pick = "A" } end,
+  update = function(state, msg)
+    if msg == "send" then return state, { herdr.send("Picked " .. state.pick) } end
+    state.pick = msg
+    return state
+  end,
+  view = function(state)
+    return ui.row { gap = "small",
+      ui.text("Variant " .. state.pick),
+      ui.button { label = "A", msg = "A" },
+      ui.button { label = "B", msg = "B" },
+      ui.button { label = "Use it", msg = "send", tone = "accent" },
+    }
+  end,
+}
+```
+
 ### Text size and effects
 
 An agent can set words larger or smaller within a line, and play an effect as
@@ -748,7 +942,13 @@ All 214 tests pass.
 - `:::slam`, `:::loud`, `:::gentle`, and `:::ink`, closed by `:::`, play on the
   Markdown between them. Invisible ink (`ink`) hides its text under moving
   specks until the pointer is over it. A message holds at most eight; one
-  still streaming reaches the end of the message.
+  still streaming reaches the end of the message. Agents do not always write
+  the fences on lines of their own, so two slips still play: a second effect
+  name picks the effect (`:::slam loud` is `:::loud`), and the text and its
+  closing `:::` may share the opening's line
+  (`:::loud Rotate the key. :::`) or end the text's last line
+  (`Rotate the key. :::`). The `:::` needs a space before it there, so
+  `2:::` stays text.
 - A line `::balloons`, `::celebration`, `::confetti`, `::echo`,
   `::fireworks`, `::lasers`, `::love`, `::spotlight`, or `::zap` plays over
   the chat's own pane for three to five seconds. In `zap`, the message's first
@@ -757,7 +957,9 @@ All 214 tests pass.
   the terminals, tabs, or sidebar, and never take the pointer. A message plays its first; another
   arriving while one plays is dropped, not queued.
 - A line `::wizz` asks for the person's attention, as MSN Messenger's nudge
-  did: the chat shakes for a second and, on a phone, buzzes. A turn whose
+  did: the chat shakes for a second and, on a phone, buzzes. How far the
+  desktop chat shakes is `[chat] wizz_shake`, a percentage from 0 (still) to
+  100, 30 by default, also in **Settings > Chat > Wizz shake**. A turn whose
   last reply holds it sends a time-sensitive push that plays the same buzz,
   whatever the push privacy, so a locked phone buzzes too. The excerpt a
   push shows leaves every directive line out and reads as plain text,
@@ -768,7 +970,17 @@ directives as text, though its size spans still apply. Each effect plays once,
 as its message arrives: a transcript loaded, reopened, or received again after
 reconnecting shows each message at rest, with a **Replay** link under it. With
 the system's reduce motion setting on, nothing moves, and invisible ink still
-hides until hovered. The agent learns the syntax from the note Sheprd sends
+hides until hovered.
+
+Every reader of a reply reads a directive line the same way: the desktop
+chat, terminal views, and push excerpts through
+`sheprd_chat_protocol::directive`, and the iPhone and iPad app
+(`Chat/Effects/ChatDirective.swift`) and Android app (`ChatDirective.kt`)
+through ports of it. All of them run the cases in
+`ios/SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/chat_directives.json`,
+so a change to the syntax starts there.
+
+The agent learns the syntax from the note Sheprd sends
 with the first prompt on a desktop (`desktop.md` and `remote.md` in
 `crates/sheprd-acp/prompts`) and in the iPhone and iPad app (`phone-app.md`).
 
@@ -825,6 +1037,81 @@ The catalog is application-specific, not an A2UI implementation or MCP Apps
 host. Embedded HTML pages use the platform webview; see the
 [Linux browser plan](linux-browser-plan.md). Rich chat does not provide hosted
 ChatGPT services such as account history, voice/video chat or hosted tools.
+
+### Suggested next message
+
+When a reply ends a turn and the person's next message is obvious, such as
+committing finished work, the agent may end it with a hidden line suggesting
+that message. When two or three are each likely, it gives each on its own
+line, the likeliest first:
+
+```markdown
+Tests pass and the branch is pushed.
+::next Commit and open a PR
+::next Run it 50 times to confirm
+::next Apply the fix to iOS too
+```
+
+The iPhone and iPad app and the Android app show them above the composer:
+one suggestion as a single button, several as a card with one row each, the
+first one emphasised. Tapping a row sends it as a prompt; long-pressing puts
+it in the composer to edit; ✕ dismisses them all. The desktop chat shows them
+as chips above an empty composer: a click sends one, Option-click puts it in
+the composer, and ✕ dismisses them. Every client hides the lines: the
+desktop chat, the terminal chat view, the phone web app, voice reading, a
+list row's excerpt, and a push's text. The rule for a line
+(`sheprd_chat_protocol::next_step`) is shared by every Rust reader:
+
+- It sits outside a code fence, indented by three spaces at most and no tab,
+  and is `::next`, then at least one space or tab, then the suggestion,
+  trimmed. A bare `::next` suggests nothing but is still hidden.
+- Inside a bubble effect or an interaction block, the same rule holds.
+- A reply offers its suggestions in the order written, exact repeats
+  dropped, three at most; the first is the main one. One longer than 200
+  characters is dropped, not cut, and its line is still hidden.
+
+A client that shows the suggestions sets `suggests` in each prompt's origin,
+and only then does the agent's note ask for the lines ([What the agent is
+told](#what-the-agent-is-told)). A finished turn's push carries this turn's
+main suggestion as `next` and the others as `more`, under excerpt privacy
+only, which the phone offers as notification actions ([iOS app
+plan](ios-app-plan.md#notifications-exactly)). `more` is dropped before
+`next` when the push does not fit. Android shows at most three buttons on a
+notification, so the other suggestions take whatever buttons the main
+suggestion, Reply, and Open PR leave.
+
+### Action buttons
+
+When a reply hands the person something to open, such as an over-the-air
+install, a pull request, or a preview, the agent may offer it as a button,
+one per line:
+
+```markdown
+The Android build is ready.
+::button[Install with OTA](https://example.com/ota/abc)
+::button[Open the PR](https://github.com/o/r/pull/1)
+```
+
+The desktop chat, the iPhone and iPad app, the Android app, and the phone
+web app draw these as pill buttons. Consecutive button lines, blank lines between them allowed,
+make one wrapping row whose first button is the primary one. A tap opens the
+link exactly as the same link in prose would, under the same rules for
+`sheprd://` links, shared files, and install links. The rule for a line
+(`sheprd_chat_protocol::action_button`) is shared by every Rust reader, and
+the apps mirror it:
+
+- It sits outside a code fence, indented by three spaces at most and no
+  tab, and is `::button[label](url)` with nothing after it but spaces.
+- The label is 1 to 40 characters without brackets; the destination has no
+  spaces or parentheses and is at most 2,048 bytes. Any other line shows as
+  written.
+- A reply draws at most 8 buttons; later button lines show as links.
+- A destination the client would not open from prose shows as a link, not a
+  button: the web app opens only `http(s)` and `mailto:`.
+
+Where buttons cannot be drawn, a line still reads well: the terminal chat
+view shows `▸` and a link, and a push or a list row's excerpt and voice
+reading use its label.
 
 ## Voice mode
 
@@ -901,6 +1188,14 @@ logs included, marks the message as spoken and its answer as read aloud. The
 iPhone and iPad app's voice mode and the desktop's ([Voice mode](#voice-mode))
 set it and read the answer aloud as it streams in; both mark such a prompt
 **Spoken** in the conversation.
+A prompt from a client that shows a [suggested next
+message](#suggested-next-message) as a button carries `suggests` in its
+origin, which the remote control daemon also keeps from the phone's claimed
+origin. Its note then holds `suggest.md`, before any `spoken.md`, asking the
+agent for a `::next` line when the next message is obvious. It goes with
+every such message, since the person may switch to a client without the
+button at any message. An older client omits the field and its agent is
+never asked.
 The transcript shows only the person's words, and keeps what went ahead of
 them in the user entry's optional `note`: the note and, on a live prompt, a
 handed-over conversation; on a replay or a restored log, the note alone. The
@@ -984,9 +1279,17 @@ privacy permits. Give each brief a distinct task name on its first line.
 Tapping the card opens the chat or terminal it shows. A pending question
 takes priority on a shared card.
 
-A brief is not yet sent to a chat on an SSH host or another machine's
-Herdr 2: the file is on this machine, so `chat new` refuses with exit 8
-rather than starting the chat without it.
+A chat on an SSH, cloud, or WSL host, whether in Herdr 1, Herdr 2, or tmux,
+reads a copy of the brief on that host. Before the chat starts, `chat new`
+asks the host's `sheprd-acp` whether it takes briefs, then copies the file
+into a private temporary folder there, the way files dropped on a remote chat
+are copied. A WSL distribution reads this machine's file directly. The tab's
+`SHEPRD_BRIEF_FILE`, or the Herdr 2 or tmux terminal's environment, names the copy,
+and the host's program deletes it once read; the local file goes as soon as
+the copy arrives. When the host's program predates briefs, or the copy fails,
+`chat new` exits 8 and starts nothing. A copy no chat reads, because the
+start failed or the request gave up, is removed. The empty private folder the copy
+leaves stays in the host's temporary folder until the OS clears it.
 
 ## Existing CLI sessions
 

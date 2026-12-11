@@ -74,6 +74,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
                     links,
                     selection: &selection,
                     size: view.chat_text_size(),
+                    message: view.chat_text_size(),
                     cx,
                 };
                 (
@@ -99,6 +100,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
                 Source::Math {
                     source: "x".into(),
                     mode: crate::chat::rich::MathMode::Inline,
+                    scale: Scale::ONE,
                 },
             );
             // Both source fallbacks and finished transparent textures need
@@ -115,11 +117,12 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
                             width: 1.,
                             height: 1.,
                             baseline: Some(1.),
+                            encoded: None,
                         };
                         assert!(visuals.finish(job.id, job.ticket, Ok(Output::Image(drawn))));
                     }
                 }
-                for inline in [false, true] {
+                for inline in [None, Some(Scale::ONE)] {
                     let mut panel =
                         view.rich_math(math, "x", &visuals, inline, view.chat_text_size(), cx);
                     assert_eq!(
@@ -152,7 +155,14 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
                 ink,
                 "other layouts retain theme ink"
             );
-            let mut math = view.rich_math(math, "x", &visuals, true, view.chat_text_size(), cx);
+            let mut math = view.rich_math(
+                math,
+                "x",
+                &visuals,
+                Some(Scale::ONE),
+                view.chat_text_size(),
+                cx,
+            );
             assert!(
                 math.style().background.is_none(),
                 "other layouts need no panel"

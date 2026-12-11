@@ -75,6 +75,8 @@ def context(event, fork=False, association="OWNER", full="true", labels=LABELS, 
 
 def runs_on(job, values, runner=HOSTED):
     text = re.search(r"^    runs-on: (.+)$", JOBS[job], re.M)[1]
+    if not text.startswith("${{"):
+        return text
     return evaluate(text, {**values, "matrix.runner": runner})
 
 
@@ -141,19 +143,17 @@ class MacosRunners(unittest.TestCase):
                          json.loads(LINUX_LABELS))
         self.assertEqual(runs_on("checks", context("push", linux="")), json.loads(LABELS))
 
-    def test_the_jobs_every_run_waits_for_follow_the_same_rule(self):
-        # Hosted runners are shared with the whole account: a members' run
-        # must not wait for one before reaching our machines.
+    def test_lightweight_jobs_stay_on_hosted_ubuntu(self):
+        # Short metadata and gate jobs stay on GitHub-hosted Ubuntu so they
+        # never queue behind 14-minute Rust builds on the small tart-linux pool.
         for job in ("zizmor", "commits", "website", "checks-passed"):
             with self.subTest(job=job):
-                self.assertEqual(runs_on(job, context("pull_request")), json.loads(LINUX_LABELS))
-                self.assertEqual(runs_on(job, context("push")), json.loads(LINUX_LABELS))
-                for values in (context("pull_request", fork=True), context("pull_request", association="NONE"),
+                for values in (context("pull_request"), context("push"),
+                               context("pull_request", fork=True),
+                               context("pull_request", association="NONE"),
                                context("push", linux="")):
-                    self.assertTrue(runs_on(job, values).startswith("ubuntu-"))
-                if job != "checks-passed":
-                    self.assertIn("clean: ${{ runner.environment != 'self-hosted' }}", JOBS[job])
-                    self.assertIn("run: bash scripts/ci-clean-self-hosted.sh", JOBS[job])
+                    self.assertEqual(runs_on(job, values), "ubuntu-24.04")
+                self.assertNotIn("ci-clean-self-hosted.sh", JOBS[job])
 
     def test_x86_linux_never_moves(self):
         self.assertEqual(runs_on("checks", context("push"), "ubuntu-24.04"), "ubuntu-24.04")

@@ -19,7 +19,7 @@ struct SheprdRemoteApp: App {
                 .modifier(Appearance())
                 .browsesLinks(othersToSystem: true)
                 .onOpenURL { model.open($0) }
-                .onChange(of: model.fleet.waiting, initial: true) { _, _ in
+                .onChange(of: model.fleet.signals.waiting, initial: true) { _, _ in
                     // While the app is in front, the badge follows the live
                     // counts; pushes set it otherwise, from the same counts.
                     if phase == .active { UNUserNotificationCenter.current().setBadgeCount(model.fleet.recordBadge()) }
@@ -33,7 +33,9 @@ struct SheprdRemoteApp: App {
                         // Registering is idempotent: a computer that lost
                         // or never got this phone's tokens has them again.
                         Task { await model.tokens.sync() }
+                        Task { await model.privateRelays.shareAll() }
                     case .background:
+                        model.agents.relayRequest = nil
                         model.fleet.deactivate()
                         model.nearby.stop()
                     default: break
@@ -71,6 +73,7 @@ private struct RouteWindow: View {
                 case let .worktrees(key)?: WorktreesScreen(key: key)
                 case let .changes(key)?: ChangesScreen(key: key)
                 case let .browser(key, title)?: ServedBrowserScreen(key: key, title: title)
+                case let .library(query)?: LibraryScreen(query: query)
                 case nil: ContentUnavailableView("Nothing to show", systemImage: "questionmark.bubble")
                 }
             }

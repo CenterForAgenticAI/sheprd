@@ -75,6 +75,8 @@ impl SheprdWindow {
     pub(super) fn forget_closed_workspaces(&mut self, cx: &mut Context<Self>) {
         let mut disappeared_endpoints = Vec::new();
         let mut archiving_reconciles = Vec::new();
+        let mut first_seen_local = Vec::new();
+        let mut local_changed = false;
         for (index, endpoint) in self.endpoints.iter().enumerate() {
             let is_selected = index == self.selected_endpoint;
             let live = if is_selected {
@@ -109,6 +111,15 @@ impl SheprdWindow {
                     front: current_front,
                 },
             );
+            let local = super::closed_project_prune::is_local_daemon(endpoint);
+            if previous.is_none() && local {
+                // Rows kept from earlier sessions whose checkout was removed
+                // since, by Herdr or by hand.
+                first_seen_local.push(scope.clone());
+            } else if local {
+                // A checkout removed in a terminal while the app runs.
+                local_changed = true;
+            }
             let Some(SeenEndpoint {
                 session: seen,
                 snapshot: seen_snapshot,
@@ -140,8 +151,7 @@ impl SheprdWindow {
                 .cloned()
                 .collect();
             if !disappeared.is_empty() {
-                let retain_projects = endpoint.id == crate::endpoint::LOCAL
-                    && !endpoint.connection.target.is_remote();
+                let retain_projects = local;
                 let fallback_herdr = snapshot
                     .focused_workspace_id
                     .as_deref()
@@ -170,6 +180,12 @@ impl SheprdWindow {
         self.browser
             .workspaces
             .retain(|scope, _| scopes.contains(scope));
+        for scope in &first_seen_local {
+            self.prune_removed_closed_projects(scope, cx);
+        }
+        if local_changed {
+            self.recheck_removed_closed_projects(cx);
+        }
 
         for (scope, snapshot, seen_snapshot) in archiving_reconciles {
             let current_workspaces: HashSet<&str> = snapshot
@@ -502,15 +518,35 @@ impl SheprdWindow {
                 }
             });
         }
-        if retain_projects && closed.iter().any(|workspace| !workspace.tabs.is_empty()) {
+        // A workspace the app closed or removed on purpose (its menu, the
+        // delete dialog, merged cleanup, a phone) leaves no row behind, the
+        // same as an explicit close from the sidebar menu. The close mark is
+        // cleared below, so the decision is recorded as a suppression every
+        // window sharing this daemon honours, not only the first to see it.
+        let now = Instant::now();
+        let (explicit, retained): (Vec<_>, Vec<_>) = closed
+            .iter()
+            .filter(|workspace| retain_projects && !workspace.tabs.is_empty())
+            .partition(|workspace| {
+                store(cx).is_some_and(|store| {
+                    store.is_explicitly_closing_herdr_workspace(scope, &workspace.id, now)
+                })
+            });
+        if !explicit.is_empty() {
+            Store::update(cx, |store| {
+                for workspace in &explicit {
+                    store.suppress_project_close(scope, boot, &workspace.id, &workspace.cwd);
+                }
+            });
+        }
+        if !retained.is_empty() {
             let pr_view = self
                 .endpoints
                 .iter()
                 .position(|host| crate::browser::scope(host) == *scope)
                 .and_then(|index| self.endpoint_pr_view(index));
-            let remembered: Vec<_> = closed
-                .iter()
-                .filter(|workspace| !workspace.tabs.is_empty())
+            let remembered: Vec<_> = retained
+                .into_iter()
                 .map(|workspace| {
                     let pr = pr_view
                         .as_ref()
@@ -524,6 +560,9 @@ impl SheprdWindow {
                     store.remember_closed_project(scope, boot, workspace, pr);
                 }
             });
+            // A checkout removed outside the app, such as with `herdr
+            // worktree remove`, is gone by the time its workspace closes.
+            self.prune_removed_closed_projects(scope, cx);
             changed = true;
         }
         if store(cx).is_some_and(|store| store.has_workspaces(scope, &closed_ids)) {

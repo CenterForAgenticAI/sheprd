@@ -12,9 +12,8 @@ fn daemon(_: &Path, request: &Request) -> Result<Response, control::Error> {
 }
 
 #[gpui::test]
-fn choosing_an_address_updates_the_qr_and_the_dialog_still_closes(cx: &mut TestAppContext) {
+fn choosing_an_address_updates_the_qr_and_the_window_still_closes(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, daemon);
-    open(&view, cx);
     cx.run_until_parked();
     view.update(cx, |view, cx| view.set_other_addresses(true, cx));
     draw(cx);
@@ -35,24 +34,16 @@ fn choosing_an_address_updates_the_qr_and_the_dialog_still_closes(cx: &mut TestA
     );
     assert_eq!(*qr, Qr::encode(&selected.url).unwrap());
     draw(cx);
-    let close = cx.debug_bounds("remote-pair-x").unwrap().center();
-    cx.simulate_click(close, Modifiers::default());
+    let released = released(view);
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    view.read_with(cx, |view, _| assert!(view.menu.remote_pairing.is_none()));
+    assert!(released());
 }
 
 #[gpui::test]
 fn a_cli_address_is_used_when_the_offer_arrives(cx: &mut TestAppContext) {
-    let (view, cx) = window(cx, true, daemon);
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            assert!(view.open_remote_pairing_at(
-                Some("https://100.64.0.3:7443".into()),
-                window,
-                cx
-            ));
-        })
-    });
+    let address = Some("https://100.64.0.3:7443".into());
+    let (view, cx) = window_with(cx, on(), daemon, address);
     cx.run_until_parked();
     let Phase::Showing { offer, .. } = phase(&view, cx) else {
         panic!("not showing");
@@ -63,11 +54,10 @@ fn a_cli_address_is_used_when_the_offer_arrives(cx: &mut TestAppContext) {
 #[gpui::test]
 fn many_addresses_scroll_without_squeezing_the_rows(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, daemon);
-    open(&view, cx);
     cx.run_until_parked();
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            let pairing = &mut view.menu.remote_pairing.as_mut().unwrap().pairing;
+            let pairing = &mut view.dialog.pairing;
             pairing.restart();
             let now = Instant::now();
             let ticket = pairing.next(now).unwrap();

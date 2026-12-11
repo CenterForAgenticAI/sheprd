@@ -32,9 +32,13 @@ pub struct Options {
     pub chat_dir: Option<PathBuf>,
     /// The desktop endpoint, when explicitly passed by its service plan.
     pub core_endpoint: crate::core_target::CoreTarget,
+    /// Seal off host commands, real Git actions, SSH, and GitHub sign-ins.
+    pub demo: bool,
     /// How long a device may stay away before it is forgotten; `None`
     /// keeps it until revoked.
     pub device_idle: Option<Duration>,
+    /// Stop once the process that started the daemon is gone (Unix).
+    pub exit_with_parent: bool,
     /// Explicit permission to read this machine's GitHub CLI credential.
     pub github_cli: bool,
     /// GitHub Enterprise Server hosts besides those `gh` is signed in to,
@@ -45,6 +49,9 @@ pub struct Options {
     /// environment may lack the shell's `XDG_CONFIG_HOME`.
     pub herdr_socket: Option<PathBuf>,
     pub live_activities: ActivityDetail,
+    /// The name paired phones show for this computer; its host name when
+    /// none is given.
+    pub name: Option<String>,
     pub port: u16,
     pub privacy: Privacy,
     /// Whether APNs pushes go through the Sheprd push relay, the only way
@@ -123,6 +130,16 @@ pub enum Invocation {
     /// Prints the running daemon's push status as JSON, or nothing when
     /// none answers (`app::push_status`).
     PushStatus {
+        state_dir: Option<PathBuf>,
+    },
+    /// Prints the pull request badges the running daemon shows as JSON, or
+    /// nothing when none answers (`app::pull_requests`).
+    PullRequests {
+        state_dir: Option<PathBuf>,
+    },
+    /// Prints the running daemon's public identity and relay details as JSON
+    /// (`app::relay_info`).
+    RelayInfo {
         state_dir: Option<PathBuf>,
     },
     /// Runs one session-sharing action against this computer's daemon, reading
@@ -238,6 +255,9 @@ pub enum FleetAction {
     /// (`control::fleet::sync::Admission`) and admits it: the person who
     /// asked reaches this account over SSH, which proves they control it.
     Admit,
+    /// Signs a checkpoint covering the current fleet log and prunes superseded
+    /// history.
+    Checkpoint,
 }
 
 pub const USAGE: &str = "\
@@ -245,7 +265,9 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control revoke --device ID [--state-dir DIR]
        sheprd-remote-control relay-enroll [--state-dir DIR] < REQUEST.json
+       sheprd-remote-control relay-info [--state-dir DIR]
        sheprd-remote-control push-status [--state-dir DIR]
+       sheprd-remote-control pull-requests [--state-dir DIR]
        sheprd-remote-control share [--state-dir DIR] < REQUEST.json
        sheprd-remote-control presence --device ID --near|--away [--state-dir DIR]
        sheprd-remote-control labels [list|add TAG|rename OLD NEW|remove TAG] [--worktree] [--pane ID | --workspace ID] [--json]
@@ -260,6 +282,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control fleet scrub [--state-dir DIR]
        sheprd-remote-control fleet status [--state-dir DIR]
        sheprd-remote-control fleet admit [--state-dir DIR] < ADMISSION.json
+       sheprd-remote-control fleet checkpoint [--state-dir DIR]
        sheprd-remote-control desktop-pair --name NAME [--link] [--state-dir DIR]
        sheprd-remote-control desktop-keys [--state-dir DIR]
        sheprd-remote-control desktop-save [--state-dir DIR] < ENROLLED.json
@@ -273,6 +296,12 @@ starts it when Remote control is on.
 Options:
   --state-dir DIR          Where keys, devices, and certificates live (required)
   --port N                 HTTPS port (default 7443)
+  --name NAME              The name paired phones show for this computer
+                           (default: its host name)
+  --exit-with-parent       Stop once the process that started the daemon is
+                           gone (Unix), as an app's own child should
+  --demo                   Demo mode: never run host commands, clone or change
+                           Git repositories, or touch SSH or GitHub sign-ins
   --bind all|ADDRESS       Listen on every interface (default) or one address
   --cert FILE --key FILE   Use this certificate chain and key instead of the
                            daemon's own certificate authority
@@ -323,6 +352,10 @@ push-status prints how the daemon running here sends iPhone pushes, as
 JSON (its mode, and how the last alert and Live Activity push went), so
 Sheprd on another computer can show it; it prints nothing when no daemon
 answers.
+pull-requests prints the pull request badges the daemon running here
+shows phones, as JSON, so Sheprd on another computer shows this computer's
+workspaces' pull requests as read with this computer's own accounts; it
+prints nothing when no daemon answers.
 presence --near marks a phone near Sheprd on another computer, so the
 daemon here holds its alerts too until presence --away, or until two
 minutes pass without another --near; Sheprd there runs it over SSH.
@@ -365,6 +398,18 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         Some("push-status") => {
             return parse_host(true, args).map(|invocation| match invocation {
                 Invocation::Enroll { state_dir } => Invocation::PushStatus { state_dir },
+                other => other,
+            });
+        }
+        Some("pull-requests") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::PullRequests { state_dir },
+                other => other,
+            });
+        }
+        Some("relay-info") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::RelayInfo { state_dir },
                 other => other,
             });
         }
@@ -470,6 +515,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
     let mut github_hosts = Vec::new();
     let mut push_relay = true;
     let mut relays = Vec::new();
+    let mut computer = None;
+    let mut demo = false;
+    let mut exit_with_parent = false;
     while let Some(arg) = args.next() {
         let name = arg.to_str().unwrap_or_default().to_owned();
         let mut value = |option: &'static str| args.next().ok_or(ParseError::Missing(option));
@@ -480,6 +528,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         };
         match name.as_str() {
             "--state-dir" => state_dir = Some(PathBuf::from(value("--state-dir")?)),
+            "--name" => computer = Some(text(value("--name")?, "--name")?),
+            "--demo" => demo = true,
+            "--exit-with-parent" => exit_with_parent = true,
             "--port" => {
                 port = text(value("--port")?, "--port")?
                     .parse()
@@ -613,11 +664,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         certificate,
         chat_dir,
         core_endpoint,
+        demo,
         device_idle: (idle_days != 0).then(|| Duration::from_secs(idle_days * 24 * 60 * 60)),
+        exit_with_parent,
         github_cli,
         github_hosts,
         herdr_socket,
         live_activities,
+        name: computer,
         port,
         privacy,
         push_relay,
@@ -752,13 +806,13 @@ fn parse_desktop(
     })
 }
 
-/// `fleet apply|bundle|intro|scrub|status|admit [--fleet ID] [--auto] [--state-dir DIR]`.
+/// `fleet apply|bundle|checkpoint|intro|scrub|status|admit [--fleet ID] [--auto] [--state-dir DIR]`.
 fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, ParseError> {
     let verb = args
         .next()
         .and_then(|verb| verb.to_str().map(str::to_owned))
         .ok_or(ParseError::Missing(
-            "apply, bundle, intro, scrub, status, or admit",
+            "apply, bundle, checkpoint, intro, scrub, status, or admit",
         ))?;
     let (mut state_dir, mut fleet, mut auto) = (None, None, false);
     while let Some(arg) = args.next() {
@@ -791,6 +845,7 @@ fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, P
         "scrub" if fleet.is_none() && !auto => FleetAction::Scrub,
         "status" if fleet.is_none() && !auto => FleetAction::Status,
         "admit" if fleet.is_none() && !auto => FleetAction::Admit,
+        "checkpoint" if fleet.is_none() && !auto => FleetAction::Checkpoint,
         "bundle" => FleetAction::Bundle {
             fleet: fleet.ok_or(ParseError::Missing("--fleet"))?,
             auto,

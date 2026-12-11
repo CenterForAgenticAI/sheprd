@@ -18,6 +18,8 @@ mod actions;
 mod chat_runs;
 mod clean;
 mod dialog;
+pub(crate) mod dispatch;
+pub(crate) mod droplets;
 mod error;
 mod fetch;
 mod format;
@@ -30,23 +32,27 @@ mod notify;
 mod page;
 mod samples;
 mod section;
+mod sync;
 mod timeline;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) use actions::Action;
-pub(crate) use chat_runs::{
-    ChatAutomation, Mark, Outcome, Scope as ChatScope, offered_for_spaces, strip as chat_strip,
-};
 #[cfg(test)]
-pub(crate) use chat_runs::{ChatRun, tests as chat_fixtures};
+pub(crate) use chat_runs::tests as chat_fixtures;
+pub(crate) use chat_runs::{
+    ChatAutomation, ChatRun, Mark, Outcome, Scope as ChatScope, automate_pane, belongs, last_run,
+    machine_of, strip as chat_strip,
+};
 pub(crate) use dialog::Dialog;
+pub(crate) use dispatch::{ContextItem, MatchedAutomation, match_automations};
+pub(crate) use droplets::{DraggedDroplet, DropletDrag};
 pub use error::Error;
-pub(crate) use format::bytes;
+pub(crate) use format::{bytes, now as unix_now, until as format_until};
 pub(crate) use hosts::{Machine, Wanted};
 pub(crate) use logs::{LogSource, LogSources};
-pub(crate) use model::Look;
+pub(crate) use model::{Look, find_run, run_look};
 
 use crate::{SheprdWindow, sidebar::ActivityPanel, teleport::Host};
 use gpui::{prelude::*, *};
@@ -263,6 +269,10 @@ pub(crate) struct Automations {
     pub(crate) dialog: Option<Dialog>,
     /// What each chat's automations button chose and started.
     pub(crate) chats: chat_runs::ChatRuns,
+    /// Active drag state for the Activity-Bar Pop-Out Droplet Drawer.
+    pub(crate) droplet_drag: Option<DropletDrag>,
+    /// `(machine, filename, hash)` triples already auto-synced this session.
+    pub(super) synced_personal: std::collections::HashSet<(Machine, String, String)>,
     /// Whether the section was on screen at the last tick, to read again
     /// what is not read on the timer when it comes back.
     shown: bool,
@@ -418,8 +428,8 @@ impl Automations {
         notices
     }
 
-    /// Installs a status for tests outside the module, as a read would.
-    #[cfg(test)]
+    /// Installs a status for tests and preview fixtures outside the module, as a read would.
+    #[cfg(any(test, feature = "integration-test"))]
     pub(crate) fn install_for_test(&mut self, wanted: Wanted, read: Read) {
         let machine = wanted.machine.clone();
         if self.host(&machine).is_none() {
@@ -503,12 +513,13 @@ impl SheprdWindow {
             .automations
             .hosts
             .iter()
-            .filter(|host| host.due(now, every))
+            .filter(|host| host.due(now, crate::stagger::period(&host.machine, every)))
             .map(|host| host.machine.clone())
             .collect();
         for machine in due {
             self.read_automation_host(&machine, cx);
         }
+        self.maybe_auto_sync_personal(cx);
         self.poll_chat_automation_runs(cx);
     }
 
@@ -572,7 +583,7 @@ impl SheprdWindow {
             .automations
             .host(machine)
             .and_then(HostState::status)
-            .and_then(|status| model::find_run(status, run));
+            .and_then(|status| find_run(status, run));
         let detail = match self.automations.runs.get(&(machine.clone(), run)) {
             Some(Loaded::Read(detail)) => Some(&detail.run),
             _ => None,

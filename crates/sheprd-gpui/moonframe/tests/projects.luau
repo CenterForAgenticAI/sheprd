@@ -3,14 +3,17 @@ local desktop = {
 	sidebar_title_height = 32, details_visible = true, moonframe_tools = true,
 	workspaces = { { id = "web", endpoint = "local", focused = true, local_folder = "/projects", label = "Web", project_group = "tools" } },
 	devices = { { selected = true, project_groups = { { id = "tools", name = "Tools", color = "#998877" } } } },
-	agents = { { pane = "agent", workspace = "web", endpoint = "local", name = "Builder", status = "working" } },
+	agents = {
+		{ pane = "agent", workspace = "web", endpoint = "local", name = "Builder", status = "working" },
+		{ pane = "agent-2", workspace = "web", endpoint = "local", name = "Antigravity", title = "Improve details panel", activity = "Editing details/main.luau", status = "working", focused = true },
+	},
 }
 table.insert(desktop.workspaces, { id = "linked", endpoint = "local", label = "Feature", linked = true, project_key = "/repo" })
 local app = {
 	sheprd = desktop,
 	sheprd_details = { scope = "/projects", repos = { "/projects/web", "/projects/api" }, directory = "",
 		files = { {name = "src", relative = "src", dir = true} },
-		git = { path = "/projects/web", branch = "main", changes = { { path = "notes.md", status = "M", counts = {"2","1"} } }, commits = {"abc123 Update notes"} } },
+		git = { path = "/projects/web", branch = "main", changes = { { path = "notes.md", status = "M", counts = {"2","1"} } }, log = { { sha = "abc123", short = "abc123", parents = {}, author = "Ada", subject = "Update notes" } } } },
 }
 local function has(node, value)
 	if type(node) ~= "table" then return false end
@@ -42,13 +45,26 @@ return mod {
 		local pane = details.init(nil)
 		assert(has(details.view(pane, app), "notes.md"))
 		details.update(pane, {tab = "files"})
-		assert(has(details.view(pane, app), "▸ src"))
+		assert(has(details.view(pane, app), "src"))
 		details.update(pane, {tab = "agents"})
-		assert(has(details.view(pane, app), "Builder"))
+		local agents_view = details.view(pane, app)
+		assert(has(agents_view, "Builder"))
+		assert(has(agents_view, "Improve details panel"))
+		assert(has(agents_view, "Editing details/main.luau"))
+		assert(not has(agents_view, "Antigravity"))
 		app.sheprd_details.scope = "/other"
 		details.update(pane, {tab = "git"})
 		assert(not has(details.view(pane, app), "notes.md"))
 		app.sheprd_details.scope = "/projects"
-		return ui.row { tree, details.view(pane, app) }
+		-- CI on the default branch shows its verdict and the failed check.
+		assert(not has(details.view(pane, app), "CI on main"))
+		desktop.main_ci = {
+			title = "CI on main", summary = "1 failed", tone = "danger", branch = "main",
+			headline = "Merge pull request #7", short_oid = "0123456",
+			checks = { { name = "lint", tone = "danger", url = "https://github.com/acme/app/actions/runs/1" } },
+		}
+		local with_ci = details.view(pane, app)
+		assert(has(with_ci, "CI on main") and has(with_ci, "1 failed") and has(with_ci, "lint"))
+		return ui.row { tree, with_ci }
 	end,
 }

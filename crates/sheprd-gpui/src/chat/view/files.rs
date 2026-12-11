@@ -76,7 +76,7 @@ impl SheprdWindow {
         div()
             .debug_selector(|| "chat-file-card".into())
             .min_w_0()
-            .w(px(440.))
+            .w(px(500.))
             .max_w_full()
             .self_start()
             .p(px(12.))
@@ -99,6 +99,10 @@ impl SheprdWindow {
                     .child(if local {
                         let reveal_links = links.clone();
                         let reveal_destination = destination.clone();
+                        let download_links = links.clone();
+                        let download_destination = destination.clone();
+                        let copy_links = links.clone();
+                        let copy_destination = destination.clone();
                         div()
                             .flex()
                             .flex_wrap()
@@ -123,6 +127,28 @@ impl SheprdWindow {
                                         reveal_links.reveal_attachment(&reveal_destination, cx);
                                     }),
                             )
+                            .child(
+                                self.chat_file_icon_button(
+                                    "chat-file-download",
+                                    "icons/download.svg",
+                                    fl!("chat-file-download"),
+                                )
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    download_links.download_attachment(&download_destination, cx);
+                                }),
+                            )
+                            .child(
+                                self.chat_file_icon_button(
+                                    "chat-file-copy",
+                                    "icons/copy.svg",
+                                    fl!("chat-file-copy"),
+                                )
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    copy_links.copy_attachment(&copy_destination, cx);
+                                }),
+                            )
                             .into_any_element()
                     } else {
                         div()
@@ -138,6 +164,22 @@ impl SheprdWindow {
 
     /// A small pill on a local file card.
     fn chat_file_button(&self, id: &'static str, label: String) -> Stateful<Div> {
+        self.chat_file_pill(id).child(label)
+    }
+
+    /// A small pill with a leading icon on a local file card.
+    fn chat_file_icon_button(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        label: String,
+    ) -> Stateful<Div> {
+        self.chat_file_pill(id)
+            .child(crate::icons::icon(icon, 11., self.theme.subtext()))
+            .child(label)
+    }
+
+    fn chat_file_pill(&self, id: &'static str) -> Stateful<Div> {
         div()
             .id(id)
             .debug_selector(move || id.into())
@@ -159,7 +201,6 @@ impl SheprdWindow {
             })
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(label)
     }
 
     /// No I/O here. The worker resolves symlinks and checks the final file.
@@ -168,7 +209,7 @@ impl SheprdWindow {
         pane_id: &str,
         destination: &str,
     ) -> Option<FileLink> {
-        if !cfg!(target_os = "macos")
+        if !cfg!(any(target_os = "macos", target_os = "linux"))
             || self.selected_is_remote()
             || !self
                 .chats

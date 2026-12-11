@@ -61,6 +61,26 @@ def artwork(source, shape="circle", worktree=False, badge=False):
     return ET.tostring(icon, encoding="unicode") + "\n"
 
 
+def ember_artwork(source):
+    """Full-bleed macOS dark appearance. Icon Composer supplies the tile mask."""
+    icon = ET.fromstring(source)
+    icon.find(f"{SVG}desc").text = "Orange paw on a charcoal gradient."
+    defs = icon.find(f"{SVG}defs")
+    background = defs.find(f"{SVG}linearGradient")
+    ember = ET.SubElement(defs, f"{SVG}linearGradient", id="ember", gradientUnits="userSpaceOnUse",
+                         x1="38", y1="21", x2="58", y2="79")
+    for stop in list(background):
+        background.remove(stop)
+    for offset, charcoal, orange in (
+        ("0", "#363534", "#ffb77d"), ("0.5", "#272727", "#f39a5a"), ("1", "#171819", "#e57b40"),
+    ):
+        ET.SubElement(background, f"{SVG}stop", offset=offset, **{"stop-color": charcoal})
+        ET.SubElement(ember, f"{SVG}stop", offset=offset, **{"stop-color": orange})
+    icon.find(f"{SVG}g").set("fill", "url(#ember)")
+    ET.indent(icon, space="  ")
+    return ET.tostring(icon, encoding="unicode") + "\n"
+
+
 def main():
     source = (ASSETS / "sheprd-avatar.svg").read_text()
     variants = {
@@ -75,6 +95,8 @@ def main():
     for name, options in variants.items():
         (ASSETS / name).write_text(artwork(source, *options))
         print(f"Generated assets/icons/{name}")
+    (ASSETS / "sheprd-ember.svg").write_text(ember_artwork(source))
+    print("Generated assets/icons/sheprd-ember.svg")
 
 
 if __name__ == "__main__":

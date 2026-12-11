@@ -101,3 +101,103 @@ fn a_checkout_link_uses_a_window_connected_to_this_computer(cx: &mut TestAppCont
     call.caller.window = Some(detached.window_id().as_u64());
     cx.update(|cx| assert_eq!(code(&serve(call, cx)), Some(ErrorCode::Busy)));
 }
+
+#[gpui::test]
+fn opening_an_unopened_checkout_asks_for_confirmation_first(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().join("repo");
+    std::fs::create_dir_all(checkout.join(".git")).unwrap();
+    let expected_path = std::fs::canonicalize(&checkout).unwrap();
+    #[cfg(windows)]
+    let expected_path = {
+        let text = expected_path.to_string_lossy();
+        text.strip_prefix(r"\\?\")
+            .map(std::path::PathBuf::from)
+            .unwrap_or(expected_path)
+    };
+    let handle = cx.add_window(fixture_window);
+    handle
+        .update(cx, |view, _, _| {
+            view.live.status = crate::state::ConnectionStatus::Connected;
+        })
+        .unwrap();
+    let url = Link::Open {
+        path: expected_path.clone(),
+    }
+    .to_url();
+    let response = cx.update(|cx| serve(link(&url), cx));
+    assert!(matches!(response, Response::Done { .. }), "{response:?}");
+    cx.run_until_parked();
+    handle
+        .update(cx, |view, _, _| {
+            assert_eq!(view.menu.page, Some(crate::menu::Page::OpenCheckout));
+            assert_eq!(
+                view.menu.open_checkout_path(),
+                Some(expected_path.as_path())
+            );
+            assert!(view.local_error.is_none(), "{:?}", view.local_error);
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn opening_a_non_checkout_folder_complains_without_opening_a_dialog(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = dir.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let path = std::fs::canonicalize(&plain).unwrap();
+    #[cfg(windows)]
+    let path = {
+        let text = path.to_string_lossy();
+        text.strip_prefix(r"\\?\")
+            .map(std::path::PathBuf::from)
+            .unwrap_or(path)
+    };
+    let handle = cx.add_window(fixture_window);
+    handle
+        .update(cx, |view, _, _| {
+            view.live.status = crate::state::ConnectionStatus::Connected;
+        })
+        .unwrap();
+    let url = Link::Open { path }.to_url();
+    let response = cx.update(|cx| serve(link(&url), cx));
+    assert!(matches!(response, Response::Done { .. }), "{response:?}");
+    cx.run_until_parked();
+    handle
+        .update(cx, |view, _, _| {
+            assert_eq!(view.menu.page, None);
+            assert!(view.local_error.is_some());
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn link_requests_round_trip_over_the_control_socket(cx: &mut TestAppContext) {
+    use crate::control::protocol::Request;
+    use sheprd_control_protocol::socket;
+
+    cx.add_window(fixture_window);
+    let address = socket::test_address();
+    let server = socket::Server::bind(&address.path).unwrap();
+
+    // Valid link reaches `links::serve` and returns `Done`.
+    let path = address.path.clone();
+    let caller = std::thread::spawn(move || {
+        socket::call(&path, &Request::Link(link("sheprd://device?id=local")))
+    });
+    let incoming = server.next().unwrap();
+    let mut state = crate::control::server::State::default();
+    cx.update(|cx| crate::control::server::serve(incoming, &mut state, cx));
+    let response = caller.join().unwrap().unwrap();
+    assert!(matches!(response, Response::Done { .. }), "{response:?}");
+
+    // Untrusted/malformed link over the socket is rejected as InvalidRequest.
+    let path = address.path.clone();
+    let bad_caller = std::thread::spawn(move || {
+        socket::call(&path, &Request::Link(link("sheprd://open?path=..%2Fetc")))
+    });
+    let incoming = server.next().unwrap();
+    cx.update(|cx| crate::control::server::serve(incoming, &mut state, cx));
+    let bad_response = bad_caller.join().unwrap().unwrap();
+    assert_eq!(code(&bad_response), Some(ErrorCode::InvalidRequest));
+}

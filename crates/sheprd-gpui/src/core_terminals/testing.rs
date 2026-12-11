@@ -20,7 +20,19 @@ impl CoreTerminals {
         observe: bool,
         infos: Vec<TerminalInfo>,
     ) {
-        let mut shown = TabPanes::new(Host::Local, panes, observe);
+        self.show_on_for_test(tab, Host::Local, panes, observe, infos);
+    }
+
+    /// Shows `panes` as `tab` belonging to `host` (local or remote).
+    pub(crate) fn show_on_for_test(
+        &mut self,
+        tab: TabId,
+        host: Host,
+        panes: Panes,
+        observe: bool,
+        infos: Vec<TerminalInfo>,
+    ) {
+        let mut shown = TabPanes::new(host, panes, observe);
         for info in infos {
             self.infos.insert(info);
         }
@@ -56,6 +68,12 @@ impl CoreTerminals {
         if let Some(infos) = self.infos_of_mut(host) {
             infos.set_tmux_available_for_test(available);
         }
+    }
+
+    /// Leaves queued spawns in `wanted` instead of launching real backend
+    /// processes (such as local tmux) during unit tests.
+    pub(crate) fn pause_spawns_for_test(&mut self) {
+        self.pause_spawns = true;
     }
 
     /// Drives one inventory poll cycle for tests.

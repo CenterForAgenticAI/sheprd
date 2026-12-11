@@ -4,6 +4,8 @@
 
 pub(crate) mod audio;
 pub(crate) mod error;
+#[cfg(target_os = "linux")]
+mod hud_linux;
 pub(crate) mod hud_window;
 pub(crate) mod parse;
 pub(crate) mod render_window;
@@ -13,7 +15,7 @@ mod window_bridge;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use parse::{BlockDirective, ParsedInteraction, Payload};
+pub(crate) use parse::{BlockDirective, Defaults, ParsedInteraction, Payload};
 
 use crate::window::main_window::MainWindow;
 use gpui::{App, AppContext, Context, Entity, Global, WindowId};
@@ -187,7 +189,7 @@ impl ActiveInteraction {
         };
         ModalSummary {
             id: self.id.clone(),
-            kind: self.parsed.directive.kind_name().to_owned(),
+            kind: self.parsed.directive.name().to_owned(),
             scope: self.parsed.scope,
             title: self.parsed.title.clone(),
             source: Some(format!("{} · {}", self.agent_label, self.workspace_label)),

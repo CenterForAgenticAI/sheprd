@@ -15,6 +15,7 @@ fn status() -> Status {
         address_details: Default::default(),
         version: "20261022.1".into(),
         port: 7443,
+        port_held_by: None,
         addresses: vec![
             "https://192.168.1.20:7443".into(),
             "https://100.64.0.3:7443".into(),
@@ -28,6 +29,7 @@ fn status() -> Status {
         relays: Default::default(),
         github_asks: 0,
         voice_asks: 0,
+        shares: Default::default(),
     }
 }
 
@@ -57,6 +59,24 @@ fn status_prints_where_it_serves_and_who_is_connected() {
         output.json["status"]["addresses"][1],
         "https://100.64.0.3:7443"
     );
+}
+
+#[test]
+fn status_names_who_holds_the_port_while_it_serves_through_relays() {
+    let held = Status {
+        port_held_by: Some("PID 74093 (python3)".into()),
+        ..status()
+    };
+    let output = remote::output(&Reply::Status {
+        enabled: true,
+        status: Some(Box::new(held)),
+        error: None,
+    })
+    .unwrap();
+    assert!(output.text.contains(
+        "Port 7443 is held by PID 74093 (python3): phones reach this computer through its relays until it frees"
+    ));
+    assert_eq!(output.json["status"]["port_held_by"], "PID 74093 (python3)");
 }
 
 #[test]
@@ -149,4 +169,51 @@ fn devices_print_one_line_each_or_exit_4_when_there_are_none() {
     .unwrap();
     assert_eq!(none.status, exit::NOTHING);
     assert_eq!(none.text, "No paired devices");
+}
+
+#[test]
+fn shares_distinguish_live_sessions_from_static_snapshots() {
+    use sheprd_remote_control::control::sharing::{
+        ShareCard, ShareHistory, ShareMode, ShareSummary,
+    };
+    let live_id = uuid::Uuid::from_u128(1);
+    let static_id = uuid::Uuid::from_u128(2);
+    let out = remote::output(&Reply::Shares {
+        shares: vec![
+            ShareSummary {
+                share: live_id,
+                pane: "w1:p1".into(),
+                mode: ShareMode::Live,
+                history: ShareHistory::FromNow,
+                include_tools: false,
+                created_ms: 1_000,
+                expires_ms: 3_601_000,
+                grants: 1,
+                relay: "https://public.relay.test".into(),
+                card: ShareCard::None,
+                viewers: 2,
+            },
+            ShareSummary {
+                share: static_id,
+                pane: "w1:p2".into(),
+                mode: ShareMode::Static,
+                history: ShareHistory::All,
+                include_tools: true,
+                created_ms: 1_000,
+                expires_ms: 86_401_000,
+                grants: 0,
+                relay: "https://private.relay.test".into(),
+                card: ShareCard::Transcript,
+                viewers: 0,
+            },
+        ],
+    })
+    .unwrap();
+    let lines: Vec<&str> = out.text.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains("from now · tools off · 1 grant(s) · 2 watching"));
+    assert!(
+        lines[1].contains("snapshot · tools on · transcript card · https://private.relay.test")
+    );
+    assert!(!lines[1].contains("watching"));
 }

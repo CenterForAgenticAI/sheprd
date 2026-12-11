@@ -2,7 +2,7 @@ import SheprdRemoteCore
 import SwiftUI
 
 /// A row of an agent list: a chat, or an agent in a terminal tab.
-enum HomeRow: Identifiable {
+enum HomeRow: Identifiable, Equatable {
     case chat(ChatItem)
     case agent(TerminalItem)
 
@@ -61,6 +61,13 @@ enum HomeRow: Identifiable {
 /// does.
 struct AgentSortMenu: View {
     @Binding var sort: AgentSort
+    /// Folding every section, when the list has several.
+    var folding: Folding?
+
+    struct Folding {
+        var folded: Bool
+        var toggle: () -> Void
+    }
 
     var body: some View {
         Menu {
@@ -71,6 +78,15 @@ struct AgentSortMenu: View {
                     case .recent: Label("Recent", systemImage: "clock").tag(sort)
                     case .workspace: Label("Workspace", systemImage: "square.stack.3d.up").tag(sort)
                     }
+                }
+            }
+            if let folding {
+                Section {
+                    Button(
+                        folding.folded ? "Expand All" : "Collapse All",
+                        systemImage: folding.folded ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+                        action: folding.toggle
+                    )
                 }
             }
         } label: {

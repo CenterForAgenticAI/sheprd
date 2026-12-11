@@ -41,6 +41,7 @@ pub(crate) struct ConnectionBridge {
     /// Scrollback answers, fenced with the connection like the main inbox.
     pub scrollback: Arc<Mutex<crate::scrollback::Inbox>>,
     sound_cancel: Arc<AtomicBool>,
+    notifier: Option<crate::wake::WakeSender>,
 }
 
 /// One integration operation, independent of the modal dialog response slot.
@@ -147,7 +148,16 @@ impl ConnectionBridge {
             links: Arc::default(),
             retired: Mutex::default(),
             scrollback: Arc::default(),
+            notifier: None,
         }
+    }
+
+    pub(crate) fn set_notifier(&mut self, notifier: crate::wake::WakeSender) {
+        self.notifier = Some(notifier);
+    }
+
+    pub(crate) fn notifier(&self) -> Option<crate::wake::WakeSender> {
+        self.notifier.clone()
     }
 
     fn reset(&mut self, status: ConnectionStatus, active: bool) {
@@ -201,7 +211,8 @@ impl ConnectionBridge {
         let target = self.target.clone();
         let startup_inbox = self.inbox.clone();
         let local_daemon_pid = self.local_daemon_pid.clone();
-        let start_local = self.start_local_herdr;
+        // The demo never starts Herdr 1, so its absence is final there.
+        let start_local = self.start_local_herdr && !crate::demo::active();
         let result =
             connect_with_connector(target, options, surface_active, move |target, stop| {
                 #[cfg(feature = "cloud")]
@@ -248,8 +259,10 @@ impl ConnectionBridge {
                     };
                     tracing::debug!(category, error_kind = ?error.kind(), raw_os_error = ?error.raw_os_error(), "Connection bridge connector failed");
                 }
-                let join_only_absent = !start_local && matches!(target, ConnectTarget::Local | ConnectTarget::Session { development: false, .. })
-                    && result.as_ref().is_err_and(|error| matches!(error.kind(),std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused));
+                // A demo host has no Herdr 1, ever.
+                let join_only_absent = matches!(target, ConnectTarget::Demo { .. })
+                    || (!start_local && matches!(target, ConnectTarget::Local | ConnectTarget::Session { development: false, .. })
+                        && result.as_ref().is_err_and(|error| matches!(error.kind(),std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)));
                 if (result.as_ref().is_err_and(crate::daemon::is_missing_installation) || join_only_absent)
                     && let Ok(mut state) = startup_inbox.lock()
                     && (state.status == ConnectionStatus::StartingDaemon || join_only_absent)
@@ -267,6 +280,7 @@ impl ConnectionBridge {
                 let integrations = self.integrations.clone();
                 let links = self.links.clone();
                 let scrollback = self.scrollback.clone();
+                let notifier = self.notifier.clone();
                 // Drain ordered events even while GPUI is busy; retain only coherent state.
                 spawn(Box::new(move || {
                     while let Ok(event) = client.events.recv() {
@@ -287,13 +301,19 @@ impl ConnectionBridge {
                             Ok(mut links) => links.apply(event),
                             Err(_) => Some(event),
                         });
-                        if let Ok(mut state) = inbox.lock() {
+                        let woke = if let Ok(mut state) = inbox.lock() {
                             match event {
                                 Some(event) => state.apply(event),
                                 // A link answer changes nothing the live state
                                 // holds, but the window polls only when it is dirty.
                                 None => state.dirty = true,
                             }
+                            state.dirty
+                        } else {
+                            false
+                        };
+                        if woke && let Some(notifier) = &notifier {
+                            notifier.wake();
                         }
                     }
                     drained.store(true, Ordering::Release);
@@ -426,9 +446,10 @@ impl ConnectionBridge {
         Ok(id)
     }
 
-    /// [`Self::request_dialog`] for a `worktree.create` whose chosen landing
-    /// also waits on the answer, registered in both slots under one lock so
-    /// even an immediate answer reaches the landing.
+    /// [`Self::request_dialog`] for a request a background worktree or space
+    /// creation waits on, in the creation's own slot, which no dialog takes.
+    /// Callers coordinate single-flight access per host through
+    /// [`crate::menu::Creations::waiting_on`].
     pub(crate) fn request_creation(
         &self,
         boot_id: &str,
@@ -444,8 +465,7 @@ impl ConnectionBridge {
             .as_ref()
             .ok_or(crate::Error::NotConnected)?
             .request(boot_id, method, params)?;
-        state.dialog_response = Some((id.clone(), None));
-        state.landing_response = Some((id.clone(), None));
+        state.creation_response = Some((id.clone(), None));
         Ok(id)
     }
 

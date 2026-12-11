@@ -5,11 +5,13 @@ use sheprd_client::protocol::AgentStatus;
 
 mod activity_fixture;
 mod agent_name;
+mod changed_homes;
 mod chat_backend;
 mod chat_title;
 mod create;
 mod create_start;
 mod create_title;
+mod deflate_fixture;
 mod fixtures;
 mod hosts;
 mod installed_agents;
@@ -18,6 +20,7 @@ mod installed_agents_path;
 mod labels;
 #[cfg(unix)]
 mod live_chat;
+mod load_history_fixture;
 mod messages;
 mod pane_job;
 mod pictures;

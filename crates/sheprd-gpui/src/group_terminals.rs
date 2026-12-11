@@ -288,6 +288,9 @@ impl SheprdWindow {
                 None if terminals.retry.iter().any(|(waiting, _)| waiting == group) => {}
                 None => {
                     let mut connection = ConnectionBridge::new(target.clone());
+                    if let Some(wake) = self.catalog.surface_wake() {
+                        connection.set_notifier(wake);
+                    }
                     connection.start_local_herdr = starts_herdr;
                     connection.reconnect(self.options, false, true);
                     terminals.parked.push(Parked {

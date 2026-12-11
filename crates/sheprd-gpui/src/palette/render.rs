@@ -1,6 +1,6 @@
 //! The palette paints prepared entries; input and daemon operations live elsewhere.
 
-use super::{Action, AgentFilter, Filter, Palette, preview};
+use super::{Action, Filter, Palette, deck, preview};
 use crate::direction::Logical;
 use crate::{SheprdWindow, i18n::fl};
 use gpui::{prelude::*, *};
@@ -22,8 +22,14 @@ pub(super) fn search_font(ui: &crate::config::FontConfig) -> crate::config::Font
 
 impl SheprdWindow {
     /// The query is the palette's focus, as in Raycast: a large frameless
-    /// field spans the top, with the filters and count quieter beneath it.
-    fn palette_header(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    /// field spans the top, with the mode tabs, count, and Command Deck
+    /// quick-filter chip strip directly beneath it.
+    fn palette_header(
+        &self,
+        palette: &Palette,
+        counts: deck::DeckCounts,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = &self.theme;
         div()
             .flex_none()
@@ -40,6 +46,8 @@ impl SheprdWindow {
                     .px(px(14.))
                     .pt(px(8.))
                     .pb(px(6.))
+                    .border_b_1()
+                    .border_color(rgb(theme.active))
                     .row()
                     .items_center()
                     .gap(px(12.))
@@ -81,117 +89,12 @@ impl SheprdWindow {
                         total = palette.entries.len(),
                     ))),
             )
+            .when(palette.filter == Filter::All, |header| {
+                header.child(self.palette_deck_chips(palette, counts, cx))
+            })
             .when(palette.filter == Filter::Navigation, |header| {
-                header.child(
-                    div()
-                        .px(px(14.))
-                        .child(self.palette_agent_filters(palette, cx)),
-                )
+                header.child(self.palette_navigation_chips(palette, cx))
             })
-    }
-
-    /// Go To's status chips; Alt with the chip's navigator letter picks one
-    /// from the keyboard.
-    fn palette_agent_filters(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
-        let theme = &self.theme;
-        div()
-            .row()
-            .flex_wrap()
-            .gap(px(6.))
-            .pt(px(6.))
-            .text_color(rgb(theme.muted))
-            .children(AgentFilter::ALL.into_iter().map(|filter| {
-                div()
-                    .id(("palette-agent-filter", filter as usize))
-                    .debug_selector(move || format!("palette-agent-filter-{}", filter.name()))
-                    .px_2()
-                    .py_1()
-                    .rounded(px(crate::config::corners::CONTROL))
-                    .cursor_pointer()
-                    .when(filter == palette.agent_filter, |chip| {
-                        chip.bg(rgb(theme.active)).text_color(rgb(theme.foreground))
-                    })
-                    .hover(|chip| chip.bg(rgb(theme.active)))
-                    .child(filter.label())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.set_palette_agent_filter(filter, cx);
-                        if let Some(palette) = &this.menu.palette {
-                            let focus = palette.search.read(cx).focus.clone();
-                            window.focus(&focus, cx);
-                        }
-                    }))
-            }))
-    }
-
-    fn palette_row(
-        &self,
-        palette: &Palette,
-        index: usize,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let hit = &palette.filtered[index];
-        let entry = &palette.entries[hit.index];
-        // Ranked results need not keep entry order, so only an empty query nests.
-        let depth = if palette.query.trim().is_empty() {
-            hit.depth
-        } else {
-            0
-        };
-        let action = entry.action.clone();
-        // Matched characters were found while ranking; painting only styles them.
-        let matched = HighlightStyle {
-            color: Some(rgb(self.theme.primary()).into()),
-            font_weight: Some(FontWeight::BOLD),
-            ..Default::default()
-        };
-        let styled = |text: &SharedString, ranges: &[std::ops::Range<usize>]| {
-            StyledText::new(text.clone())
-                .with_highlights(ranges.iter().map(|range| (range.clone(), matched)))
-        };
-        div()
-            .id(index)
-            .debug_selector(move || format!("palette-row-{index}"))
-            .w_full()
-            .h(px(self.config.ui.line_height() * 2. + 20.))
-            .px(px(16.))
-            .row()
-            .items_center()
-            .gap(px(12.))
-            .cursor_pointer()
-            .when(index == palette.selected, |row| {
-                row.bg(rgb(self.theme.active))
-            })
-            .hover(|s| s.bg(rgb(self.theme.active)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .ps(px(16. * depth as f32))
-                    .child(
-                        div()
-                            .truncate()
-                            .child(styled(&entry.label, &hit.highlights.label)),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_color(rgb(self.theme.muted))
-                            .child(styled(&entry.detail, &hit.highlights.detail)),
-                    ),
-            )
-            .when(!entry.badge.is_empty(), |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .text_color(rgb(self.theme.muted))
-                        .child(entry.badge.clone()),
-                )
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.activate_palette(action.clone(), window, cx)
-            }))
     }
 
     /// Whether Go To shows its preview: it is toggled on, and the window has
@@ -322,12 +225,13 @@ impl SheprdWindow {
         };
         let theme = &self.theme;
         let previews = self.palette_previews(viewport);
+        let counts = deck::counts(&palette.entries);
         div()
             .flex()
             .flex_col()
             .size_full()
             .min_h_0()
-            .child(self.palette_header(palette, cx))
+            .child(self.palette_header(palette, counts, cx))
             .when(palette.loading_projects, |panel| {
                 panel.child(
                     div()
@@ -396,7 +300,7 @@ impl SheprdWindow {
                                         return Vec::new();
                                     };
                                     range
-                                        .map(|index| this.palette_row(palette, index, cx))
+                                        .map(|index| this.palette_deck_row(palette, index, cx))
                                         .collect()
                                 }),
                             )
@@ -409,22 +313,6 @@ impl SheprdWindow {
                         body.child(self.render_palette_preview(palette))
                     }),
             )
-            .child(
-                div()
-                    .debug_selector(|| "palette-status".into())
-                    .flex_none()
-                    .px(px(16.))
-                    .py(px(10.))
-                    .border_t_1()
-                    .border_color(rgb(theme.active))
-                    .text_color(rgb(theme.muted))
-                    .child(if palette.busy() {
-                        fl!("palette-opening-project")
-                    } else if palette.filter == Filter::Navigation {
-                        fl!("palette-go-to-hints")
-                    } else {
-                        fl!("palette-hints")
-                    }),
-            )
+            .child(self.palette_footer(palette, counts))
     }
 }

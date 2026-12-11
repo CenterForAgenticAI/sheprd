@@ -33,6 +33,10 @@ fn every_step_has_its_sentence() {
                     step,
                     source: json(),
                 },
+                Error::Tmux {
+                    step,
+                    source: "server exited".into(),
+                },
             ]
         })
         .collect();
@@ -53,6 +57,10 @@ fn every_variant_has_a_message() {
         Error::SourceMoved,
         Error::OutsideCheckout { path: path() },
         Error::CoreMissing { host: host() },
+        Error::ArgumentsJoined {
+            program: "python".into(),
+            host: host(),
+        },
         Error::DestinationDirectoryMissing { path: path() },
         Error::OutsideHome { path: path() },
         Error::SessionAgentWorking,
@@ -70,6 +78,11 @@ fn every_variant_has_a_message() {
             panes: 17,
             most: 16,
         },
+        Error::TmuxHandoffUnavailable {
+            agent: "letta",
+            host: host(),
+        },
+        Error::TmuxMissing { host: host() },
         Error::SessionWorkspaceLeftBehind {
             workspace_id: "w-12".into(),
             cause: Box::new(Error::PaneGone),

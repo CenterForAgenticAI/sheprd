@@ -5,10 +5,20 @@ use super::{
         layout,
         tokens::{ResolvedToken, TextRole, TokenKind},
     },
-    dot,
+    count_colors, dot,
 };
 use crate::config::{FontConfig, LayoutMode, Theme, TokenStyle};
 use sheprd_client::protocol::AgentStatus;
+
+#[core::prelude::v1::test]
+fn change_count_colors_stay_inked_instead_of_muted() {
+    let theme = Theme::default();
+    let (additions, deletions) = count_colors(&theme);
+    assert_eq!(additions, theme.ink(theme.palette[2]));
+    assert_eq!(deletions, theme.ink(theme.palette[1]));
+    assert_ne!(additions, theme.muted);
+    assert_ne!(deletions, theme.muted);
+}
 
 #[core::prelude::v1::test]
 fn the_slot_dot_follows_a_configured_leading_state_icon() {

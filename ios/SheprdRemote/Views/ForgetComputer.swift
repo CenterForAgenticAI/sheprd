@@ -41,27 +41,18 @@ enum ForgetCopy {
     }
 }
 
-/// Home's first section: a card for each computer that unpaired this
-/// phone, to forget it or pair again. Rows of the list, so any number of
-/// them scroll with the chats. The connection toast says the same on
-/// other screens.
-struct UnpairedCards: View {
+/// A computer that unpaired this phone, as a card heading Home: forget
+/// it or pair again. Home lists one per such computer as rows of its list,
+/// so any number of them scroll with the chats; the list asks before
+/// forgetting (`forget`). The connection toast says the same on other
+/// screens.
+struct UnpairedCard: View {
     @Environment(AppModel.self) private var model
     @Environment(WindowState.self) private var window: WindowState?
-    @State private var forgetting: Computer?
+    let computer: Computer
+    var forget: (Computer) -> Void
 
-    var body: some View {
-        let revoked = model.fleet.machines.filter { $0.status == .revoked }.map(\.computer)
-        Section {
-            ForEach(revoked) { computer in
-                card(computer)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
-        }
-        .forgetConfirmation($forgetting)
-    }
+    var body: some View { card(computer) }
 
     private func card(_ computer: Computer) -> some View {
         let device = UIDevice.current.model
@@ -71,7 +62,7 @@ struct UnpairedCards: View {
             Text("Sheprd there removed this \(device), so its chats stop updating here.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
-                Button("Forget", role: .destructive) { forgetting = computer }
+                Button("Forget", role: .destructive) { forget(computer) }
                     .buttonStyle(.glass).tint(.red)
                 Button("Pair Again") { window?.pairing = true }
                     .buttonStyle(.glassProminent)

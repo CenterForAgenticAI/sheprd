@@ -305,6 +305,8 @@ impl SheprdWindow {
                 let muted = silenced
                     .get(&endpoint_index)
                     .is_some_and(|silenced| silenced.host() || silenced.workspace(&workspace.id));
+                let drawn = sessions.marks.get(&id).copied();
+                let progress = super::progress::of(cx, &endpoint_id, &id).map(|p| p.state);
                 let marks = div()
                     .row()
                     .items_center()
@@ -350,7 +352,16 @@ impl SheprdWindow {
                         format!("rail-dot-{key}"),
                         columns.dot,
                         columns.height,
-                        indicator(workspace.status, font, indicators),
+                        // Reported progress rings the dot, reaching into the gap beside it.
+                        progress.map_or_else(
+                            || indicator(workspace.status, font, indicators.marked(drawn)),
+                            |state| {
+                                let ring = (columns.dot + columns.gap).min(columns.height);
+                                let dot =
+                                    indicator(workspace.status, font, indicators.marked(drawn));
+                                super::progress::ringed(&key, state, ring, dot, theme)
+                            },
+                        ),
                     ));
                 if position > 0 && !indented {
                     spaces = spaces.child(
@@ -383,7 +394,11 @@ impl SheprdWindow {
                             workspace_label(workspace, indented),
                             repository::name(workspace)
                                 .filter(|name| *name != workspace_label(workspace, indented)),
-                            muted_word(status_word(workspace.status), muted).as_deref(),
+                            super::progress::worded(
+                                muted_word(status_word(workspace.status), muted),
+                                progress,
+                            )
+                            .as_deref(),
                         )),
                     )
                     .on_mouse_down(
@@ -425,6 +440,8 @@ impl SheprdWindow {
             Vec::new()
         };
         for (index, agent) in panel {
+            let reading = self.listed_reading(index, &agent);
+            let shown = reading.row();
             let Some(endpoint) = self.endpoints.get(index) else {
                 continue;
             };
@@ -499,7 +516,7 @@ impl SheprdWindow {
                     format!("rail-dot-{key}"),
                     columns.dot,
                     columns.height,
-                    indicator(agent.status(), font, indicators),
+                    indicator(shown, font, indicators.marked(reading.row_mark())),
                 ));
             agents = agents.child(
                 aligned_row(
@@ -521,7 +538,7 @@ impl SheprdWindow {
                     host,
                     agent.name(),
                     place.as_deref(),
-                    agent_status_word(&agent).as_deref(),
+                    agent_status_word(&agent, shown).as_deref(),
                 )))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_listed_agent(&navigate_endpoint, &target, window, cx);
@@ -888,8 +905,13 @@ fn status_word(status: AgentStatus) -> Option<String> {
 }
 
 /// An agent's status word: its integration's state label when it set one.
-fn agent_status_word(agent: &super::Listed<'_>) -> Option<String> {
-    let fallback = status_word(agent.status()).unwrap_or_default();
+/// Its labels name the status the daemon reported, so one `shown` from its
+/// chat instead has its own word.
+fn agent_status_word(agent: &super::Listed<'_>, shown: AgentStatus) -> Option<String> {
+    let fallback = status_word(shown).unwrap_or_default();
+    if shown != agent.status() {
+        return (!fallback.is_empty()).then_some(fallback);
+    }
     let word = agent.state_label(&fallback).into_owned();
     (!word.is_empty()).then_some(word)
 }

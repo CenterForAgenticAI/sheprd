@@ -16,6 +16,14 @@ remote-share-permissions-label = Access
 remote-share-view-only = View only
 remote-share-view-only-detail = Guests can read permitted messages. No prompts, approvals, files, or terminals.
 
+remote-share-mode-label = Sharing mode
+remote-share-mode-live = Live
+remote-share-mode-static = Snapshot
+remote-share-mode-live-note = Streams live while this computer stays online.
+remote-share-mode-static-note = Uploads an encrypted copy to the relay. Stays viewable until it expires, even when this computer is off.
+remote-share-mode-static-probing = Checking how long this relay keeps snapshots…
+remote-share-mode-static-unsupported = This relay does not keep static snapshots. Pick another relay or share live.
+
 remote-share-history-label = Conversation history
 remote-share-history-from-now = From this point
 remote-share-history-all = Entire conversation
@@ -25,10 +33,35 @@ remote-share-tools-off = Excluded
 remote-share-tools-on = Include tool text
 remote-share-tools-note = File paths, diffs, images, and terminal handles always stay excluded.
 
+remote-share-card-label = Link preview
+remote-share-card-none = No image
+remote-share-card-activity = Activity
+remote-share-card-transcript = Transcript
+remote-share-card-loading = Drawing the link preview…
+remote-share-card-unsupported = This host can't draw link previews yet.
+remote-share-card-note = Shown wherever the link is posted. Anyone with the link can see this image, and sites like X keep a copy.
+remote-share-card-from-now = Shared from this point, so the image shows no earlier messages.
+remote-share-card-created = Link preview: { $card }
+remote-share-card-relay-unsupported = This relay can't show link previews, so the link has no image.
+
 remote-share-expiry-label = Link expires in
 remote-share-expiry-15m = 15 min
-remote-share-expiry-30m = 30 min
 remote-share-expiry-1h = 1 hour
+remote-share-expiry-6h = 6 hours
+remote-share-expiry-12h = 12 hours
+remote-share-expiry-custom = Custom
+remote-share-expiry-minutes = { $minutes } min
+remote-share-expiry-hours = { $hours ->
+    [one] 1 hour
+   *[other] { $hours } hours
+}
+remote-share-expiry-hours-minutes = { $hours } h { $minutes } min
+remote-share-expiry-days = { $days ->
+    [one] 1 day
+   *[other] { $days } days
+}
+remote-share-expiry-hint = You can stop sharing earlier at any time.
+remote-share-expiry-static-hint = This relay keeps snapshots for up to { $max }. You can delete it earlier while online.
 
 remote-share-relay-label = Relay
 remote-share-relay-none = No relay listening. Configure a relay in Settings > Remote control to create a link.
@@ -48,14 +81,21 @@ remote-share-preview-role-tool = Tool
 
 remote-share-create = Create invitation link
 remote-share-creating = Creating link…
+remote-share-create-static = Create snapshot link
+remote-share-creating-static = Uploading snapshot…
 remote-share-created-label = One-time invitation link
+remote-share-created-static-label = Static snapshot link
 remote-share-created-note = Anyone with this link can view this session until it expires.
+remote-share-created-static-note = Anyone with this link can view this snapshot until it expires, even when this computer is off.
 remote-share-copy = Copy link
 remote-share-copied = Copied
 
 remote-share-active-title = Active shares for this chat
 remote-share-active-row = { $history } · { $tools } · { $relay }
+remote-share-active-row-card = { $history } · { $tools } · { $card } · { $relay }
+remote-share-active-snapshot = Snapshot
 remote-share-stop = Stop sharing
+remote-share-delete = Delete
 remote-share-stopping = Stopping…
 remote-share-close = Close
 remote-share-retry = Retry

@@ -103,6 +103,7 @@ fn catalog_has_all_native_commands_and_gpui_shortcuts() {
         (ToggleMenuBar, &[]),
         (ToggleModPanel, &[]),
         (ToggleAllHosts, &[]),
+        (TogglePauseRemoteHosts, &[]),
         (FocusNextRegion, &["cmd-f6"]),
         (FocusPreviousRegion, &["cmd-shift-f6"]),
         (ToggleZenMode, &["ctrl-cmd-z"]),
@@ -114,6 +115,7 @@ fn catalog_has_all_native_commands_and_gpui_shortcuts() {
         (NewTmuxTerminal, &[]),
         (MirrorCorePane, &[]),
         (ConvertToChat, &[]),
+        (ResumeChat, &[]),
         (IncreaseFontSize, &["cmd-=", "cmd-+"]),
         (DecreaseFontSize, &["cmd--"]),
         (ResetFontSize, &["cmd-0"]),
@@ -131,6 +133,7 @@ fn catalog_has_all_native_commands_and_gpui_shortcuts() {
         (Reconnect, &[]),
         (Quit, &["cmd-q"]),
         (About, &[]),
+        (TakeTour, &[]),
         (NewBrowserTab, &["cmd-shift-b"]),
         (OpenOrchestrator, &[]),
         (ReviewChanges, &[]),
@@ -146,6 +149,8 @@ fn catalog_has_all_native_commands_and_gpui_shortcuts() {
         (ToggleFullScreen, &["ctrl-cmd-f"]),
         (CycleWindows, &["cmd-`"]),
         (CloseWindow, &["cmd-alt-shift-w"]),
+        (TryDemo, &[]),
+        (DemoJournal, &[]),
     ];
     assert_eq!(COMMANDS.len(), expected.len());
     let shortcuts: std::collections::HashSet<_> = COMMANDS
@@ -235,6 +240,7 @@ fn gui_commands_never_send_daemon_requests() {
         Command::Reconnect,
         Command::Quit,
         Command::About,
+        Command::TakeTour,
         Command::NewBrowserTab,
         Command::InstallBrowserSkill,
         Command::SplitEditor,

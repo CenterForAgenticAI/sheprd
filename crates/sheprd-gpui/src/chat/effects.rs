@@ -9,10 +9,17 @@
 //! reduce motion on, every effect is drawn at rest, and invisible ink still
 //! hides its text until the pointer is over it.
 
-use super::prepared::{Body, Part};
+use super::{
+    prepared::{Body, Part},
+    rich::Fence,
+};
 use crate::i18n::fl;
 use gpui::{Bounds, Pixels};
-use sheprd_chat_protocol::EntryId;
+use sheprd_chat_protocol::{
+    EntryId,
+    directive::{self, Opening},
+    next_step::next_line,
+};
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
@@ -23,97 +30,108 @@ use std::{
 mod pose;
 pub(crate) mod scene;
 
-pub(crate) use pose::Pose;
+pub(crate) use pose::{Pose, Poses};
 
-/// Declares each effect once: its variant, the name a directive uses, the
-/// label its replay link shows, and how long it plays.
-macro_rules! effects {
-    ($(#[$meta:meta])* $kind:ident {
-        $($variant:ident = $name:literal, $label:literal, $millis:literal;)+
-    }) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub(crate) enum $kind {
-            $($variant,)+
-        }
+pub(crate) use sheprd_chat_protocol::directive::{Bubble, Screen};
 
-        impl $kind {
-            pub(crate) const ALL: &'static [Self] = &[$(Self::$variant,)+];
-
-            pub(crate) fn name(self) -> &'static str {
+/// Declares how each effect shows: the label its replay link shows, and how
+/// long it plays. Its name and how a reply asks for it are
+/// [`sheprd_chat_protocol::directive`]'s.
+macro_rules! looks {
+    ($kind:ident { $($variant:ident = $label:literal, $millis:literal;)+ }) => {
+        impl Look for $kind {
+            fn label(self) -> String {
                 match self {
-                    $(Self::$variant => $name,)+
+                    $($kind::$variant => fl!($label),)+
                 }
             }
 
-            pub(crate) fn label(self) -> String {
+            fn length(self) -> Duration {
                 match self {
-                    $(Self::$variant => fl!($label),)+
+                    $($kind::$variant => Duration::from_millis($millis),)+
                 }
-            }
-
-            /// How long the effect plays, before any slow motion.
-            pub(crate) fn length(self) -> Duration {
-                match self {
-                    $(Self::$variant => Duration::from_millis($millis),)+
-                }
-            }
-
-            fn named(name: &str) -> Option<Self> {
-                Self::ALL.iter().copied().find(|effect| effect.name() == name)
             }
         }
     };
 }
 
-effects! {
-    /// An effect on the Markdown it wraps.
+/// How an effect shows in the chat.
+pub(crate) trait Look: Copy {
+    /// The label its replay link shows.
+    fn label(self) -> String;
+    /// How long the effect plays, before any slow motion.
+    fn length(self) -> Duration;
+}
+
+looks! {
     Bubble {
         // keep-sorted start
-        Gentle = "gentle", "chat-effects-gentle", 2200;
-        Ink = "ink", "chat-effects-ink", 4000;
-        Loud = "loud", "chat-effects-loud", 1600;
-        Slam = "slam", "chat-effects-slam", 900;
+        Gentle = "chat-effects-gentle", 2200;
+        Ink = "chat-effects-ink", 4000;
+        Loud = "chat-effects-loud", 1600;
+        Slam = "chat-effects-slam", 900;
         // keep-sorted end
     }
 }
 
-effects! {
-    /// An effect over the chat's whole pane, and nothing beyond it.
+looks! {
     Screen {
         // keep-sorted start
-        Balloons = "balloons", "chat-effects-balloons", 4200;
-        Celebration = "celebration", "chat-effects-celebration", 3400;
-        Confetti = "confetti", "chat-effects-confetti", 3400;
-        Echo = "echo", "chat-effects-echo", 3800;
-        Fireworks = "fireworks", "chat-effects-fireworks", 4000;
-        Lasers = "lasers", "chat-effects-lasers", 3600;
-        Love = "love", "chat-effects-love", 3000;
-        Spotlight = "spotlight", "chat-effects-spotlight", 3300;
-        Wizz = "wizz", "chat-effects-wizz", 1200;
-        Zap = "zap", "chat-effects-zap", 4600;
+        Balloons = "chat-effects-balloons", 4200;
+        Celebration = "chat-effects-celebration", 3400;
+        Confetti = "chat-effects-confetti", 3400;
+        Echo = "chat-effects-echo", 3800;
+        Fireworks = "chat-effects-fireworks", 4000;
+        Lasers = "chat-effects-lasers", 3600;
+        Love = "chat-effects-love", 3000;
+        Spotlight = "chat-effects-spotlight", 3300;
+        Wizz = "chat-effects-wizz", 1200;
+        Zap = "chat-effects-zap", 4600;
         // keep-sorted end
     }
 }
 
-/// The bubble effect a line such as `:::slam` opens.
-pub(super) fn bubble_opening(line: &str) -> Option<Bubble> {
-    Bubble::named(line.trim().strip_prefix(":::")?)
-}
-
-/// Whether a line is the `:::` that ends a bubble effect.
-pub(super) fn bubble_closing(line: &str) -> bool {
-    line.trim() == ":::"
-}
-
-/// The pane effect a line such as `::confetti` asks for.
-pub(super) fn screen_line(line: &str) -> Option<Screen> {
-    let name = line.trim().strip_prefix("::")?;
-    // `:::slam` is a bubble's opening, not a pane effect named `:slam`.
-    if name.starts_with(':') {
-        return None;
+/// The Markdown a bubble that `opening` begins wraps, taken from `lines`
+/// up to its end. A bubble still streaming reaches the end of the message,
+/// and a `:::` inside a code fence is the code's, not its end.
+pub(super) fn bubble_text<'a>(
+    opening: Opening<'a>,
+    lines: &mut impl Iterator<Item = &'a str>,
+) -> String {
+    let mut inner = String::new();
+    if !opening.text.is_empty() {
+        inner.push_str(opening.text);
+        inner.push('\n');
     }
-    Screen::named(name)
+    if opening.closed {
+        return inner;
+    }
+    // Text beside the effect's name may open a code fence itself.
+    let mut code: Option<Fence<'_>> = Fence::open(opening.text);
+    for line in lines {
+        match &code {
+            Some(fence) if fence.closes(line) => code = None,
+            Some(_) => {}
+            None => {
+                if let Some(end) = directive::bubble_end(line) {
+                    inner.push_str(end);
+                    break;
+                }
+                if next_line(line).is_some() {
+                    continue;
+                }
+                // A bubble draws no buttons: a button line reads as its link.
+                if let Some(button) = sheprd_chat_protocol::action_button::button_line(line) {
+                    inner.push_str(&button.markdown());
+                    inner.push('\n');
+                    continue;
+                }
+                code = Fence::open(line);
+            }
+        }
+        inner.push_str(line);
+    }
+    inner
 }
 
 /// The effects a prepared message holds: its bubbles, in order, and its
@@ -215,6 +233,33 @@ impl Effects {
         self.playing = None;
         self.target.set(None);
         true
+    }
+
+    /// Records effects on historical entries loaded from disk without playing
+    /// them or disturbing any effect playing on live messages.
+    pub(crate) fn note_history(
+        &mut self,
+        bodies: impl Fn(EntryId) -> Option<Rc<Body>>,
+        keys: &[(EntryId, u64)],
+    ) {
+        for (entry, revision) in keys {
+            if self.revisions.insert(*entry, *revision) == Some(*revision) {
+                continue;
+            }
+            let Some(body) = bodies(*entry) else {
+                continue;
+            };
+            let (bubbles, screen) = found(&body);
+            if bubbles > 0 {
+                self.bubbles
+                    .entry(*entry)
+                    .and_modify(|met| *met = (*met).max(bubbles))
+                    .or_insert(bubbles);
+            }
+            if let Some(screen) = screen {
+                self.screens.entry(*entry).or_insert(screen);
+            }
+        }
     }
 
     /// Meets the effects of the transcript's messages. `history` is a whole

@@ -23,11 +23,11 @@ struct ConnectionToast: View {
     static let grace: Duration = .seconds(1.5)
 
     var body: some View {
-        let machines = model.fleet.machines
-        let connecting = machines.filter { $0.presentedStatus == .connecting }.map(\.id)
-        let online = Set(machines.filter { if case .online = $0.status { true } else { false } }.map(\.id))
+        let connections = model.fleet.signals.connections
+        let connecting = connections.filter { $0.presentedStatus == .connecting }.map(\.id)
+        let online = Set(connections.filter(\.isOnline).map(\.id))
         let notice = keyboard || (window?.typing ?? 0) > 0 ? nil : LinkNotice.worst(
-            machines.map { ($0.id, $0.presentedStatus) },
+            connections.map { ($0.id, $0.presentedStatus) },
             patient: patient,
             dismissed: model.dismissedNotices,
             // Home's cards ask about unpaired computers instead.
@@ -35,7 +35,8 @@ struct ConnectionToast: View {
         )
         Group {
             if let notice {
-                toast(notice, machines: machines)
+                toast(notice, connections: connections)
+                    .padding(.horizontal, Tokens.Space.xl).padding(.bottom, Tokens.Space.m)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -54,74 +55,46 @@ struct ConnectionToast: View {
     }
 
     @ViewBuilder
-    private func toast(_ notice: LinkNotice, machines: [Fleet.Machine]) -> some View {
-        let named = machines.filter { notice.devices.contains($0.id) }
+    private func toast(_ notice: LinkNotice, connections: [FleetSignals.MachineConnection]) -> some View {
+        let named = connections.filter { notice.devices.contains($0.id) }
         let names = named.map { model.displayName($0.computer) }
         let close = { model.dismissedNotices.formUnion(notice.keys) }
         switch notice.kind {
         case .connecting:
-            capsule(close: close) {
-                ProgressView().controlSize(.small)
-                Text("Connecting to \(Self.list(names))").font(.subheadline.weight(.medium)).lineLimit(1)
-            }
+            ToastCapsule(lead: .progress, title: "Connecting to \(Self.list(names))", tap: close)
         case .relayBanned:
-            capsule(close: close) {
-                Image(systemName: "nosign").foregroundStyle(.red)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Relay banned your network address").font(.subheadline.weight(.medium))
-                    Text(Self.list(names)).font(.caption).foregroundStyle(.secondary)
-                }
+            ToastCapsule(lead: .symbol("nosign", .red), title: "Relay banned your network address", tap: close) {
+                Text(Self.list(names))
             }
         case .offline:
             // The oldest view still shown is the one worth dating.
-            let since = named.compactMap(\.updated).min()
+            let since = named.compactMap(\.offlineSince).min()
             let reason = named.lazy.compactMap { if case let .offline(reason) = $0.presentedStatus { reason } else { nil } }.first ?? ""
-            capsule(close: close) {
-                Image(systemName: "wifi.slash").foregroundStyle(.orange)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(names.count == 1 ? "\(names[0]) is offline" : "\(names.count) computers are offline")
-                        .font(.subheadline.weight(.medium)).lineLimit(1)
-                    Text(since.map { "Showing chats as of \(Self.time($0))" } ?? reason)
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
+            ToastCapsule(
+                lead: .symbol("wifi.slash", .orange),
+                title: names.count == 1 ? "\(names[0]) is offline" : "\(names.count) computers are offline",
+                tap: close
+            ) {
+                Text(since.map { "Showing chats as of \(Self.time($0))" } ?? reason).lineLimit(1)
             }
         case .outdated:
-            capsule(close: close) {
-                Image(systemName: "arrow.up.circle").foregroundStyle(.orange)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(names.count == 1 ? "\(names[0]) needs a newer Sheprd" : "\(names.count) computers need a newer Sheprd")
-                        .font(.subheadline.weight(.medium)).lineLimit(1)
-                    Text("Update Sheprd there to see its chats").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
+            ToastCapsule(
+                lead: .symbol("arrow.up.circle", .orange),
+                title: names.count == 1 ? "\(names[0]) needs a newer Sheprd" : "\(names.count) computers need a newer Sheprd",
+                tap: close
+            ) {
+                Text("Update Sheprd there to see its chats").lineLimit(1)
             }
         case .revoked:
-            capsule(close: close) {
-                Image(systemName: "laptopcomputer.slash").foregroundStyle(.red)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("\(Self.list(names)) unpaired this phone").font(.subheadline.weight(.medium)).lineLimit(1)
-                    Text("Pair again to see its chats").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Button("Pair") { pairing = true }
-                    .buttonStyle(.glass).controlSize(.small)
+            ToastCapsule(
+                lead: .symbol("laptopcomputer.slash", .red),
+                title: "\(Self.list(names)) unpaired this phone",
+                action: SurfaceAction(label: "Pair") { pairing = true },
+                tap: close
+            ) {
+                Text("Pair again to see its chats").lineLimit(1)
             }
         }
-    }
-
-    private func capsule(close: @escaping () -> Void, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 10) {
-            content()
-        }
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .capsule)
-        // The whole capsule closes it; a button inside, like Pair, keeps
-        // its own tap.
-        .contentShape(.capsule)
-        .onTapGesture(perform: close)
-        .accessibilityElement(children: .combine)
-        .accessibilityAction(named: "Close", close)
-        .padding(.horizontal, 16).padding(.bottom, 8)
     }
 
     static func list(_ names: [String]) -> String {
@@ -168,6 +141,7 @@ extension View {
 }
 
 private struct ConnectionToastHost: ViewModifier {
+    @Environment(WindowState.self) private var window: WindowState?
     @Binding var pairing: Bool
     @State private var space = ConnectionToastSpace()
 
@@ -175,8 +149,13 @@ private struct ConnectionToastHost: ViewModifier {
         content
             .environment(space)
             .overlay(alignment: .bottom) {
-                ConnectionToast(pairing: $pairing)
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { space.height = $0 }
+                VStack(spacing: 0) {
+                    // New workspaces being made share the slot, and stay
+                    // away from chats and terminals as it does.
+                    if (window?.typing ?? 0) == 0 { CreationToast() }
+                    ConnectionToast(pairing: $pairing)
+                }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { space.height = $0 }
             }
     }
 }

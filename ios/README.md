@@ -15,6 +15,17 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
+- **Tabs and Settings on iPhone:** Home, Workspaces, and GitHub, and Search
+  apart at the bottom right: one search across your computers' workspaces,
+  chats, messages, and terminals, then pull requests and issues. The avatar at
+  the top right of each opens the account sheet: at half height it shows your
+  computers, Mark All Read, Reconnect, Speak Results, Appearance, and each
+  account's plan limit, tightest first; scrolling up raises it into every setting.
+  The avatar is your GitHub picture, and its dot is green when every computer
+  is connected, gray while one connects, and orange when one needs a look. New
+  Workspace sits in the bar above the tabs and folds into a + beside them as
+  you scroll down. iPad keeps Settings as a sidebar tab and searches in its
+  sidebar.
 - In **Settings → Relays**, choose **Browse public relays** and tap **Add** beside a relay your paired computer listens on. **Add by address** accepts a custom relay.
 - **New project:** In Workspaces, open the computer’s ⋯ menu and choose **New Project**. Create an empty Git repository or clone one, select a parent folder on that computer, and open the first workspace there.
 - **Chat outside a project:** In Workspaces, open the computer’s ⋯ menu and choose **New Chat**. Pick an agent and an optional first prompt; the chat opens in a workspace of its own in that computer’s home folder, named for its title or the prompt’s first line. A computer must run a Sheprd that offers its home folder.
@@ -31,7 +42,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 
 | Path | What |
 | --- | --- |
-| `project.yml` | XcodeGen spec for the `SheprdRemote` app and the `SheprdRemoteWidgets` extension: iOS 26, Swift 6 with complete concurrency checking, iPhone and iPad |
+| `project.yml` | XcodeGen spec for the `SheprdRemote` app and the `SheprdRemoteWidgets` extension: iOS 26.4, Swift 6 with complete concurrency checking, iPhone and iPad |
 | `SheprdRemoteCore/` | Swift package with no UIKit: the transcript model and its reducer, the v2 API's messages, `ComputerLink` (address racing, resubscription, backoff), pairing links, fingerprints, session signatures, sealed notifications |
 | `SheprdRemoteCore/Sources/SheprdFleetLog/` | The phone's own copy of the fleet log: replayed and checked by the Rust `sheprd-fleet-ffi` crate, linked as `SheprdFleetFFI` (`tools/build-fleet-ffi.sh` builds it, `just ios-test` and `just ios-build` run it first), drafts checked before Face ID, and sync with any computer of the fleet. Linked by the app alone |
 | `SheprdRemoteCore/Sources/SheprdGitHub/` | The phone's GitHub client, its own target over `SheprdRemoteCore` (never the reverse) and linked by the app alone: hosts, leased and signed-in tokens, the GraphQL and REST reads, pull requests, checks, and their logs |
@@ -74,6 +85,23 @@ python3 ios/tools/test_app_store.py # the App Store listing's limits
 - **Generated files:** the `.xcodeproj`, Info.plists, and entitlements are
   not committed. Edit `project.yml` and run `xcodegen` again.
 
+## Pairing with Sheprd's demo
+
+For screenshots and demos with made-up projects and agents, pair the
+simulator with a desktop demo instead of a sandbox daemon on your own
+sessions (`docs/demo-mode-plan.md`):
+
+```sh
+cargo build -p sheprd-gpui -p sheprd-remote-control --locked
+target/debug/sheprd demo start --preset team --phone   # starter|team|warrior
+target/debug/sheprd demo pair --simulator              # prints the link, then approves the claim
+xcrun simctl launch DEVICE so.pen.herdr.remote -provisionalAlerts YES -pairLink LINK
+```
+
+The demo's daemon reads only the demo and names the computer
+`demo-studio`. `--lan` with `--phone`, and `demo pair --device`, pair a
+phone on the local network.
+
 ## The simulator loop
 
 Test against a sandbox daemon in a headless simulator. No taps are needed,
@@ -115,9 +143,12 @@ and nothing goes through your phone.
      opens a chat, as tapping a Live Activity does.
    - `-openTerm PANE` opens a terminal; `-type TEXT` then types into it
      (a newline presses Enter).
-   - `-homeSearch TEXT` types into Home's search, and `-pullRequestSearch TEXT`
+   - `-tab search -search TEXT` types into the Search tab, and `-pullRequestSearch TEXT`
      into the Pull Requests tab's. With `-gitHubDemo signedIn`,
      `-gitHubDemoLoading N` holds the Pull Requests tab loading N seconds.
+   - `-openLibrary all|media|mockup|file|link` opens the Library on that
+     kind; with `-demo YES` it lists the demo's. `-tab search` shows the
+     Library's kinds before anything is typed.
    - `-homeJump N` scrolls Home to the bottom, then jumps to section N as
      its edge index does; `-homeJumpRow YES` jumps to that section's first
      row, as its first dot does, and `-homeJumpSweep YES` first crosses every
@@ -199,6 +230,13 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   times every frame and the memory (`PullRequestsBench.swift`). On a device,
   pass the same arguments and read `Documents/prs-bench.json` or the
   `PRS_BENCH` log line.
+- **Scroll benchmarks:** `tools/home_bench.sh SIMULATOR_UDID [RUNS] [SCALE]`
+  builds optimized, repeats the demo SCALE times (`-demoScale`, 20 lists
+  about 180 agents) with its computers reporting every 0.3 s
+  (`-demoChurn`; `CHURN=NO` turns that off), then scrolls end to end
+  timing every frame (`HomeBench.swift`, `Documents/home-bench.json`).
+  Set `SCREEN=home|workspaces|prs|issues|chat` (default `home`) to measure
+  any of those screens (`SKIP_BUILD=1` reuses the installed build).
 
 ## Files shared in chat
 
@@ -207,6 +245,44 @@ play it in the native video player. Supported documents open in Quick Look.
 Use Share to keep a copy in Files. Closing the viewer releases its temporary
 copy. Only the link is stored in the chat. Desktop agents create these links
 with [`sheprd phone share FILE`](../docs/cli.md#phone).
+
+A shared iOS app (`.ipa`) is installed rather than previewed: the viewer
+asks the computer to open its install link (`GET /api/v2/files/{key}/install`)
+and Install hands the `itms-services` link to iOS.
+
+## Over-the-air builds
+
+`just ios-ota` builds the app signed for the team's registered devices
+(Development signing) and runs `sheprd phone share` on the `.ipa`.
+Tap the link in the chat, then Install: iOS fetches the app through a relay
+this computer listens on and installs it over the current copy, from any
+network. The relay must serve install links (`--install-links on`); the
+command prints why when none does, and the link's page, which also installs
+it from Safari, when one does. A link works for an hour after it is opened.
+
+- **Interactive Mac session:** with no headless signing files present,
+  `ios/tools/ota.sh` uses the Mac's login keychain and Xcode's signed-in
+  account (no App Store Connect key or YubiKey).
+- **Headless / SSH / agent sessions:** when the login keychain is locked,
+  `codesign` fails with `errSecInternalComponent`. Run `just ios-ota-key`
+  once on the Mac (tapping your YubiKey if `pass` asks) to restore the
+  Apple Development `.p12`, its passphrase, and the App Store Connect API
+  key into `~/.config/sheprd/ios-ota` (mode `700`/`600`; override with
+  `IOS_OTA_SIGNING_DIR` or `--force` to replace). Subsequent `just ios-ota`
+  runs import the `.p12` into a temporary unlocked keychain
+  (`ios/tools/signing.sh`), authenticate provisioning updates with the API
+  key, and clean up the temporary keychain on exit. Environment variables
+  (`IOS_SIGNING_P12_BASE64` / `IOS_SIGNING_P12_PATH`,
+  `IOS_SIGNING_P12_PASSWORD`, `ASC_KEY_P8` / `ASC_KEY_PATH`, `ASC_KEY_ID`,
+  `ASC_ISSUER_ID`) override the files on disk.
+
+Unlike every other relay session, the app crosses the relay readable: the
+relay, and anyone holding the link, can fetch it while it is open. iOS does
+not let a development OTA overwrite a TestFlight copy directly: open the
+install page in Safari, delete Sheprd (paired computers stay in Keychain),
+then install; subsequent OTA builds replace each other in place. A
+development build gets push alerts through the sandbox and needs Developer
+Mode on the phone; delete it and reinstall from TestFlight to go back.
 
 ## Speaking voices and dictation
 
@@ -328,6 +404,15 @@ call with `FleetError.demo`, so nothing is sent; widgets, the badge, and
 Spotlight ignore them, and pairing a computer ends it. App Review uses it, as
 the app shows nothing without a computer. In the simulator, `-demo YES`
 starts it and `-demoChat PANE` opens one of its chats.
+
+### Ratings
+
+The app asks the App Store for its rating prompt when a regular user comes
+back to Home from a finished chat (`ReviewPrompt`, `ReviewAsker`). iOS decides
+whether it shows, at most three times a year, and never shows it in TestFlight,
+so the app does not ask there. Never put a question or a custom screen before
+it: App Review disallows them (guideline 5.6.1). Settings links to the review
+page and to a public GitHub form (`mobile_report.yml`).
 
 ## Pair
 
@@ -521,8 +606,8 @@ the phone: Apple sees only "Sheprd", "New activity", and ciphertext.
    the app.
 6. **Test push from this iPhone.** With the push relay on, Settings >
    Notifications > Send Test Push from This iPhone needs no computer online.
-   The phone makes (or reuses) a push relay handle for its own alert token
-   and posts a test alert to `POST /v1/push` on this build's push relay
+   The phone makes (or reuses) a push relay handle for its own alert token,
+   separate from the ones it gives each computer, and posts a test alert to `POST /v1/push` on this build's push relay
    (`push-sandbox.sheprd.org` for Xcode builds, `push.sheprd.org`
    otherwise), shaped like a computer's test push: the same cover,
    `mutable-content`, and `sealed` field under the same seal.

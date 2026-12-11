@@ -5,7 +5,7 @@ use std::{path::PathBuf, thread};
 
 use anyhow::Context as _;
 use crossbeam_channel::{Sender, bounded};
-use sheprd_chat_protocol::{EndpointId, NoticeLevel};
+use sheprd_chat_protocol::{EndpointId, NoticeLevel, PiProgram};
 
 use crate::{
     agents::Launch,
@@ -36,6 +36,7 @@ struct Agent {
 /// How to start an agent's process and reach it.
 struct Start {
     args: Vec<std::ffi::OsString>,
+    builtin: Option<crate::agents::Agent>,
     /// Added to what the agent inherits.
     env: Vec<(&'static str, &'static str)>,
     program: std::ffi::OsString,
@@ -57,6 +58,7 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
                 adapter(options),
                 cwd,
                 servers,
+                options.pi_program,
             );
             built.start.args.extend(extra.iter().cloned());
             if let Some(name) = &options.name {
@@ -76,6 +78,7 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
             login_hint: None,
             start: Start {
                 args: args.clone(),
+                builtin: None,
                 env: Vec::new(),
                 program: program.clone(),
                 reach: Box::new(Acp),
@@ -95,21 +98,24 @@ fn in_session(servers: &[crate::mcp::Server]) -> crate::mcp::Given {
 
 /// A built-in agent, continuing its session `load` when set, given
 /// `servers`, the one reading its thread among them, when its harness
-/// takes MCP servers.
+/// takes MCP servers. `pi_program` starts a Pi chat with the program a
+/// restore's record names, ahead of this process's environment.
 fn builtin(
     agent: crate::agents::Agent,
     load: Option<&str>,
     adapter: bool,
     cwd: &std::path::Path,
     servers: &[crate::mcp::Server],
+    pi_program: Option<PiProgram>,
 ) -> Agent {
     use crate::mcp::Given;
     let path = search_path();
     let mut env = Vec::new();
     let mut history = None;
     let mut given = Given::Not;
+    let selected = pi_program.or_else(crate::pi::selected);
     let (program, args, reach): (_, _, Box<dyn Reach>) =
-        match crate::agents::launch(agent, Some(&path), adapter) {
+        match crate::agents::launch(agent, Some(&path), adapter, selected) {
             Launch::Native(program) => {
                 let (args, reach, launched) = native(agent, load, servers);
                 if launched {
@@ -139,6 +145,7 @@ fn builtin(
         login_hint: Some(agent.login_hint().to_owned()),
         start: Start {
             args,
+            builtin: Some(agent),
             env,
             program,
             reach,
@@ -154,13 +161,20 @@ fn search_path() -> std::ffi::OsString {
     )
 }
 
+fn has_saved_env(agent: crate::agents::Agent, key: &str) -> bool {
+    crate::agent_auth::saved_env(agent)
+        .iter()
+        .any(|(k, _)| k == key)
+}
+
 /// Authenticates Antigravity through the ACP method the person selected, or
-/// a credential explicitly present in the chat's environment.
+/// a credential explicitly present in the chat's environment or saved env file.
 fn antigravity_auth_method() -> String {
     let requested = std::env::var("SHEPRD_ANTIGRAVITY_AUTH_METHOD").ok();
     antigravity_auth_method_for(
         requested.as_deref(),
-        std::env::var_os("GEMINI_API_KEY").is_some(),
+        std::env::var_os("GEMINI_API_KEY").is_some()
+            || has_saved_env(crate::agents::Agent::Antigravity, "GEMINI_API_KEY"),
         std::env::var_os("GOOGLE_CLOUD_PROJECT").is_some()
             && std::env::var_os("GOOGLE_CLOUD_LOCATION").is_some(),
     )
@@ -197,7 +211,8 @@ fn gemini_auth_method() -> String {
         });
     gemini_auth_method_for(
         requested.as_deref(),
-        std::env::var_os("GEMINI_API_KEY").is_some(),
+        std::env::var_os("GEMINI_API_KEY").is_some()
+            || has_saved_env(crate::agents::Agent::Gemini, "GEMINI_API_KEY"),
         use_vertex
             || (std::env::var_os("GOOGLE_CLOUD_PROJECT").is_some()
                 && std::env::var_os("GOOGLE_CLOUD_LOCATION").is_some())
@@ -257,12 +272,19 @@ fn start(
     sheprd: Option<&std::path::Path>,
 ) -> crate::Result<Started> {
     let lock_env = crate::locks::child_env(sheprd);
+    let saved_auth_env = start
+        .builtin
+        .map(crate::agent_auth::saved_env)
+        .unwrap_or_default();
     let mut env = start.env.clone();
     if let Some(chat) = chat {
         env.push((sheprd_chat_protocol::AGENT_CHAT_ENV, chat.as_str()));
     }
     for (key, value) in &lock_env {
         env.push((key, value.as_str()));
+    }
+    for (key, value) in &saved_auth_env {
+        env.push((key.as_str(), value.as_str()));
     }
     let spawned = process::spawn(&start.program, &start.args, &env, cwd)?;
     let process = spawned.process.clone();
@@ -360,7 +382,11 @@ fn native(
             args.extend(crate::codex::args());
             (args, crate::codex::reach(), given)
         }
-        Agent::Pi => (crate::pi::args(load), crate::pi::reach(), false),
+        Agent::Pi => {
+            let extension = crate::pi::extension();
+            let args = crate::pi::args(load, extension.as_deref());
+            (args, crate::pi::reach(), false)
+        }
         // `launch` reaches no other agent natively; Claude is the default.
         _ => {
             let session = load.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
@@ -386,6 +412,7 @@ fn native_history(
 }
 
 pub(crate) fn run(options: Options) -> anyhow::Result<()> {
+    let _pane = crate::restore::tmux_guard(&options)?;
     let _owner = crate::restore::core::lock()?;
     let claimed = crate::restore::core::claim_launch()?;
     run_owned(claimed, options)
@@ -415,21 +442,23 @@ pub(crate) fn run_owned(
         ),
         AgentChoice::Command { .. } => None,
     };
-    // The server reading the thread, then those the chat was started with.
-    let servers: Vec<crate::mcp::Server> = thread_id
-        .and_then(crate::mcp::Server::thread)
-        .into_iter()
-        .chain(options.mcp_servers.iter().cloned())
-        .collect();
-    let agent = agent(&options, &cwd, &servers);
-    let (inputs, receiver) = bounded::<Input>(INPUTS);
     // Where the chat listens is chosen before its agent starts, so the agent
-    // can be told.
+    // and its right-sidebar MCP server can both be told.
     let address = options.attach.then(crate::attach::address);
     let chat = address
         .as_ref()
         .and_then(|address| address.as_ref().ok())
         .map(|(_, id)| id.clone());
+    // The servers reading the thread and managing right-sidebar panels, then
+    // those the chat was started with.
+    let servers: Vec<crate::mcp::Server> = thread_id
+        .and_then(crate::mcp::Server::thread)
+        .into_iter()
+        .chain(chat.as_ref().and_then(crate::mcp::Server::rail))
+        .chain(options.mcp_servers.iter().cloned())
+        .collect();
+    let agent = agent(&options, &cwd, &servers);
+    let (inputs, receiver) = bounded::<Input>(INPUTS);
     let sheprd_bin = crate::context::sheprd_executable();
     let first = start(
         agent.start,
@@ -614,17 +643,17 @@ pub(crate) fn run_owned(
                     }
                     crate::resume::with(session_resumer.as_ref(), |resumer| resumer.opened(&id));
                 }
-                Update::Activity(activity) => {
-                    if activity == crate::session::Activity::Working {
+                Update::Standing(standing) => {
+                    if standing == sheprd_chat_protocol::Standing::Working {
                         had_working_turn = true;
-                    } else if had_working_turn && activity == crate::session::Activity::Idle {
+                    } else if had_working_turn && !standing.in_turn() {
                         had_working_turn = false;
                         if let Some(release) = &lock_release {
                             release.release_turn();
                         }
                     }
                     if let Some(report) = &report {
-                        report.report(activity);
+                        report.report(standing);
                     }
                 }
                 Update::Prompt(prompt) => {
@@ -652,8 +681,14 @@ pub(crate) fn run_owned(
             if let Some(dir) = crate::briefs::dir() {
                 session.keep_briefs(dir);
             }
+            if let Some(recorder) = crate::library::Recorder::start() {
+                session.keep_library(recorder);
+            }
             if let Some(dir) = picks_dir {
                 session.keep_picks(dir);
+            }
+            if let Some(dir) = sheprd_chat_protocol::worktree_rail::worktree_rail_dir() {
+                session.keep_worktree_rail(dir);
             }
             for (level, text) in notices {
                 session.notice(level, text);
@@ -669,20 +704,30 @@ pub(crate) fn run_owned(
                     Some(deadline) => crossbeam_channel::at(deadline),
                     None => crossbeam_channel::never(),
                 };
-                let input = crossbeam_channel::select! {
+                let (expected, flow) = crossbeam_channel::select! {
                     recv(receiver) -> input => match input {
-                        Ok(input) => input,
+                        Ok(input) => {
+                            let expected = crate::restore::expected_end(&input);
+                            (expected, session.handle(input))
+                        }
                         Err(_) => break,
                     },
                     recv(timer) -> _ => {
                         session.tick(std::time::Instant::now());
-                        continue;
+                        match session.take_launch() {
+                            Some(flow) => (false, flow),
+                            None => continue,
+                        }
                     }
                 };
-                let expected = crate::restore::expected_end(&input);
-                match session.handle(input) {
+                match flow {
                     Flow::Continue => {}
-                    Flow::Exit => return (expected, current, stopping),
+                    Flow::Exit => {
+                        if let Some(recorder) = session.finish_library() {
+                            recorder.finish(crate::library::FINISH);
+                        }
+                        return (expected, current, stopping);
+                    }
                     Flow::Launch {
                         agent,
                         harness,
@@ -699,7 +744,14 @@ pub(crate) fn run_owned(
                             session.launch_failed(&error);
                             continue;
                         }
-                        let mut next = builtin(agent, load.as_deref(), adapter, &cwd, &servers);
+                        let mut next = builtin(
+                            agent,
+                            load.as_deref(),
+                            adapter,
+                            &cwd,
+                            &servers,
+                            options.pi_program,
+                        );
                         next.start.args.extend(relaunch.args(agent));
                         match start(
                             next.start,

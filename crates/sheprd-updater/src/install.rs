@@ -48,7 +48,9 @@ pub use rename::{HomebrewBundle, Legacy, LegacyBundle};
 use signing::identity;
 
 const HELPER: &str = "--herdr-apply-update";
-const LIMIT: u64 = 1024 * 1024 * 1024;
+/// Upper bound on extracted update payload size (raised from 1 GiB alongside
+/// [`crate::release::ARCHIVE_LIMIT`] so larger future bundles extract cleanly).
+const LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const REQUEST_LIMIT: u64 = 256 * 1024;
 const WAIT: Duration = Duration::from_secs(120);
 

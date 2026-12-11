@@ -2,7 +2,10 @@
 use super::*;
 use crate::protocol::{Call, Caller, Request, Response};
 
+mod closed;
 mod kept;
+mod space_close;
+mod space_create;
 
 #[test]
 fn work_requests_have_a_stable_wire_form() {
@@ -104,4 +107,51 @@ fn mute_requests_keep_their_wire_names() {
     assert_eq!(op, WorkOp::Mute { muted: true });
     let op: WorkOp = serde_json::from_str(r#"{"op":"mute_status"}"#).unwrap();
     assert_eq!(op, WorkOp::MuteStatus);
+}
+
+#[test]
+fn progress_requests_keep_their_wire_names() {
+    let op: WorkOp = serde_json::from_str(r#"{"op":"progress_status"}"#).unwrap();
+    assert_eq!(op, WorkOp::ProgressStatus);
+    let op: WorkOp = serde_json::from_str(
+        r#"{"op":"set_progress","progress":{"state":{"kind":"running","percent":15},"label":"Running tests"}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        op,
+        WorkOp::SetProgress {
+            progress: Some(Progress {
+                state: ProgressState::Running { percent: 15 },
+                label: Some("Running tests".into()),
+            }),
+        }
+    );
+    let op: WorkOp = serde_json::from_str(r#"{"op":"set_progress","progress":null}"#).unwrap();
+    assert_eq!(op, WorkOp::SetProgress { progress: None });
+    for state in [
+        ProgressState::Busy,
+        ProgressState::Done,
+        ProgressState::Failed { percent: None },
+        ProgressState::Failed { percent: Some(42) },
+    ] {
+        let progress = Progress { state, label: None };
+        let text = serde_json::to_string(&progress).unwrap();
+        assert_eq!(serde_json::from_str::<Progress>(&text).unwrap(), progress);
+    }
+    assert_eq!(
+        serde_json::to_string(&ProgressState::Failed { percent: None }).unwrap(),
+        r#"{"kind":"failed"}"#
+    );
+    // An unknown state or field is refused, not guessed at.
+    for invalid in [
+        r#"{"state":{"kind":"paused"}}"#,
+        r#"{"state":{"kind":"running"}}"#,
+        r#"{"state":{"kind":"busy"},"colour":"red"}"#,
+        r#"{"state":{"kind":"running","percent":300}}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<Progress>(invalid).is_err(),
+            "{invalid}"
+        );
+    }
 }

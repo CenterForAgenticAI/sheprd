@@ -111,8 +111,10 @@ pub(crate) fn defer(link: Link, cx: &mut App) {
 
 /// Follows the link the app was started with once this window has what it
 /// needs: a device once the saved devices are loaded (a window starts with
-/// Local alone), a checkout once this computer's Herdr is connected. A notification from before the app started is not known, so
-/// starting the app was all its click could do.
+/// Local alone), a checkout once this computer's Herdr is connected. A
+/// notification posted while the app was closed carries a daemon signature and
+/// is handed to `system_notifications::open_link`; an unsigned or stale tag
+/// does nothing beyond starting the app.
 pub(crate) fn poll(view: &SheprdWindow, window: &Window, cx: &mut Context<SheprdWindow>) {
     let ready = match cx
         .try_global::<Pending>()
@@ -120,7 +122,11 @@ pub(crate) fn poll(view: &SheprdWindow, window: &Window, cx: &mut Context<Sheprd
     {
         None => return,
         Some(Link::Notification { .. }) => {
-            cx.global_mut::<Pending>().0 = None;
+            if let Some(Link::Notification { tag }) = cx.global_mut::<Pending>().0.take() {
+                cx.defer(move |cx| {
+                    crate::window::system_notifications::open_link(&tag, cx);
+                });
+            }
             return;
         }
         Some(Link::Device { id }) => {
@@ -157,7 +163,7 @@ pub(crate) fn follow(link: Link, handle: MainWindow, cx: &mut App) -> Response {
 fn follow_link(link: Link, handle: MainWindow, cx: &mut App) -> Result<Response, Refusal> {
     match link {
         Link::Notification { tag } => {
-            if crate::window::system_notifications::open(&tag, cx) {
+            if crate::window::system_notifications::open_link(&tag, cx) {
                 // i18n: data
                 Ok(Response::done("Opened the notification's pane"))
             } else {

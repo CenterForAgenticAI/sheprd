@@ -15,8 +15,47 @@ use tokio::sync::watch;
 /// Reconnects wait this long at first, doubling to [`LONGEST`].
 const FIRST: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(60);
+/// Longest wait honored from a relay's ban duration.
+const MAX_BAN_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often a listening relay's round trip is read again.
 const RTT_EVERY: Duration = Duration::from_secs(30);
+
+/// What the retry loop does after `session` returns an error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum NextAttempt {
+    /// Wait this long before trying again.
+    Wait(Duration),
+    /// Stop retrying until this listener is replaced (for example, when its
+    /// listen token is updated or the daemon restarts).
+    Stop,
+}
+
+/// Decides when (or whether) to retry after a failed listen attempt.
+///
+/// An authenticated `Status::Forbidden` from the pinned QUIC server stops
+/// retrying: the relay counts each refused listen token as a `BadProof` strike,
+/// so periodic retries would escalate to a 24-hour IP ban for every host on
+/// the same NAT. Updating the token replaces this listener and tries again.
+///
+/// [`client::Error::ListenTokenRequired`] comes from the unpinned HTTPS
+/// `/v1/info` pre-check before dialing QUIC; it stays retryable at [`LONGEST`]
+/// so a forged or transient `/v1/info` response cannot permanently stop a
+/// listener, while an honest private relay receives zero QUIC dials or strikes.
+pub(super) fn next_attempt(error: &Error, wait: Duration) -> NextAttempt {
+    match error {
+        Error::Client(client::Error::Refused(sheprd_relay::wire::Status::Forbidden)) => {
+            NextAttempt::Stop
+        }
+        Error::Client(client::Error::ListenTokenRequired | client::Error::Replaced) => {
+            NextAttempt::Wait(LONGEST)
+        }
+        Error::Client(client::Error::Banned(ban)) => {
+            let delay = ban.remaining.unwrap_or(LONGEST).clamp(FIRST, MAX_BAN_WAIT);
+            NextAttempt::Wait(delay)
+        }
+        _ => NextAttempt::Wait(wait),
+    }
+}
 
 /// Keeps listening on `endpoint` until `stopped`.
 pub(super) async fn run(
@@ -31,28 +70,35 @@ pub(super) async fn run(
             result = session(&relays, &endpoint, &served, &mut wait) => result,
             _ = stopped.wait_for(|stop| *stop) => {
                 relays.set_rtt(&endpoint, None);
+                relays.set_install_links(&endpoint, None);
                 return;
             }
         };
         relays.set_rtt(&endpoint, None);
-        if let Err(error) = result {
-            // Another listener with this computer's key took the route: come
-            // back slowly, so the two do not take it from each other forever.
-            if matches!(error, Error::Client(client::Error::Replaced)) {
-                wait = LONGEST;
+        relays.set_install_links(&endpoint, None);
+        let delay = match result {
+            Ok(()) => wait,
+            Err(error) => {
+                tracing::warn!(relay = %endpoint, error = %error, "relay listening failed");
+                relays.set_status(
+                    &endpoint,
+                    Status::Failed {
+                        error: error.to_string(),
+                    },
+                );
+                match next_attempt(&error, wait) {
+                    NextAttempt::Stop => {
+                        let _ = stopped.wait_for(|stop| *stop).await;
+                        return;
+                    }
+                    NextAttempt::Wait(delay) => delay,
+                }
             }
-            tracing::warn!(relay = %endpoint, error = %error, "relay listening failed");
-            relays.set_status(
-                &endpoint,
-                Status::Failed {
-                    error: error.to_string(),
-                },
-            );
-        }
+        };
         // Jitter, so a relay restarting does not see every computer at once.
         let jitter = Duration::from_millis(u64::from(rand_byte()) * 4);
         tokio::select! {
-            () = tokio::time::sleep(wait + jitter) => {}
+            () = tokio::time::sleep(delay + jitter) => {}
             _ = stopped.wait_for(|stop| *stop) => return,
         }
         wait = (wait * 2).min(LONGEST);
@@ -77,13 +123,24 @@ async fn session(
     let token = token
         .as_ref()
         .map_or(&[][..], |token| token.expose().as_bytes());
-    let connection = client::reach_pinned(endpoint, relays.pin(endpoint)).await?;
+    let (connection, info) =
+        client::reach_listen_info(endpoint, relays.pin(endpoint), !token.is_empty()).await?;
     let mut listener = Listener::listen(connection, &relays.keys.route, token).await?;
     let mut changed = relays.changed.subscribe();
     let mut pairing = relays.pairing_changed.subscribe();
     let mut revoked = state.auth().watch_revocations();
-    listener.set_dial_keys(dial_keys(state)).await?;
+    let keys = dial_keys(relays, state);
+    listener.set_dial_keys(keys.clone()).await?;
     add_pairing(relays, &mut listener).await;
+    if info.install_links {
+        relays.set_install_keys(endpoint, keys);
+    } else {
+        relays.set_install_links(endpoint, Some(false));
+    }
+    let static_max = info
+        .static_share_max_secs
+        .filter(|&secs| secs > 0 && info.share_viewer && info.websocket && info.quic.is_some());
+    relays.set_static_max(endpoint, static_max);
     // The round trip first, so whoever sees `Listening` sees it too.
     relays.set_rtt(endpoint, Some(listener.rtt()));
     relays.set_status(endpoint, Status::Listening { rtt_ms: None });
@@ -108,9 +165,21 @@ async fn session(
                     }
                 });
             }
-            _ = changed.changed() => listener.set_dial_keys(dial_keys(state)).await?,
+            _ = changed.changed() => {
+                let keys = dial_keys(relays, state);
+                listener.set_dial_keys(keys.clone()).await?;
+                if info.install_links {
+                    relays.set_install_keys(endpoint, keys);
+                }
+            }
             _ = pairing.changed() => add_pairing(relays, &mut listener).await,
-            _ = revoked.changed() => listener.set_dial_keys(dial_keys(state)).await?,
+            _ = revoked.changed() => {
+                let keys = dial_keys(relays, state);
+                listener.set_dial_keys(keys.clone()).await?;
+                if info.install_links {
+                    relays.set_install_keys(endpoint, keys);
+                }
+            }
             _ = measure.tick() => relays.set_rtt(endpoint, Some(listener.rtt())),
             error = listener.closed() => return Err(Error::Client(error)),
         }
@@ -144,9 +213,29 @@ pub(super) fn any_dial_key(state: &Shared) -> bool {
             .is_some_and(|fleet| !crate::fleet::grants::dial_keys(fleet).is_empty())
 }
 
-/// The dial keys of every paired device that gave one, and of the
-/// fleet's other computers, within what a relay takes.
-fn dial_keys(state: &Shared) -> Vec<Key> {
+/// The dial keys of every paired device that gave one, of the fleet's
+/// other computers, and of the install links open now, within what a relay
+/// takes.
+fn dial_keys(relays: &Relays, state: &Shared) -> Vec<Key> {
+    let (mut keys, left_out) = device_keys(state);
+    // Links last only an hour and are few; they take what room is left.
+    for key in relays.install_keys() {
+        if keys.len() < MAX_DIAL_KEYS && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    if left_out > 0 {
+        tracing::warn!(
+            left_out,
+            "more paired devices than a relay takes beside the fleet; some cannot dial in"
+        );
+    }
+    keys
+}
+
+/// The dial keys of paired devices and the fleet's other computers, within
+/// [`MAX_DIAL_KEYS`], and how many paired keys did not fit.
+fn device_keys(state: &crate::web::State) -> (Vec<Key>, usize) {
     let paired: Vec<Key> = state
         .auth()
         .devices()
@@ -161,14 +250,12 @@ fn dial_keys(state: &Shared) -> Vec<Key> {
         .as_ref()
         .map(|fleet| crate::fleet::grants::dial_keys(fleet))
         .unwrap_or_default();
-    let (keys, left_out) = combined(paired, fleet);
-    if left_out > 0 {
-        tracing::warn!(
-            left_out,
-            "more paired devices than a relay takes beside the fleet; some cannot dial in"
-        );
-    }
-    keys
+    combined(paired, fleet)
+}
+
+/// How many install links fit beside the devices' and fleet's dial keys.
+pub(super) fn install_room(state: &crate::web::State) -> usize {
+    MAX_DIAL_KEYS.saturating_sub(device_keys(state).0.len())
 }
 
 /// `paired` and `fleet` within [`MAX_DIAL_KEYS`], and how many paired

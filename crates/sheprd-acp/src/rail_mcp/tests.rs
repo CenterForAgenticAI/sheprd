@@ -1,0 +1,119 @@
+#![allow(clippy::expect_used)]
+
+use super::*;
+use serde_json::json;
+
+#[test]
+fn rail_upsert_schema_documents_all_components_actions_and_below_header() {
+    let mut handler = RailHandler {
+        address: PathBuf::from("/nonexistent"),
+    };
+    let tools = handler.tools();
+    let upsert = tools
+        .iter()
+        .find(|tool| tool.name == UPSERT)
+        .expect("rail_upsert tool");
+
+    let schema = &upsert.input_schema;
+    assert_eq!(
+        schema["properties"]["below_header"]["$ref"].as_str(),
+        Some("#/$defs/progress")
+    );
+    assert_eq!(
+        schema["properties"]["scope"]["enum"],
+        json!(["tab", "worktree"])
+    );
+    assert_eq!(
+        schema["properties"]["body"]["items"]["$ref"].as_str(),
+        Some("#/$defs/component")
+    );
+
+    let component_types: Vec<&str> = schema["$defs"]["component"]["oneOf"]
+        .as_array()
+        .expect("component oneOf")
+        .iter()
+        .filter_map(|variant| variant["properties"]["type"]["const"].as_str())
+        .collect();
+    assert_eq!(
+        component_types,
+        vec![
+            "text",
+            "progress",
+            "score",
+            "stat_strip",
+            "checklist",
+            "list",
+            "grid",
+            "metric",
+            "kv",
+            "callout",
+            "group",
+            "choice",
+            "toggle",
+            "actions",
+            "table",
+            "log",
+            "divider",
+        ]
+    );
+
+    let action_kinds: Vec<&str> = schema["$defs"]["action"]["oneOf"]
+        .as_array()
+        .expect("action oneOf")
+        .iter()
+        .filter_map(|variant| variant["properties"]["kind"]["const"].as_str())
+        .collect();
+    assert_eq!(action_kinds, vec!["draft", "send", "open_url", "copy"]);
+}
+
+#[test]
+fn payload_following_published_schema_validates_all_component_types() {
+    let payload = json!({
+        "id": "schema-check",
+        "title": "Schema check",
+        "badge": { "text": "ok", "tone": "success" },
+        "below_header": { "value": 3, "max": 4, "tone": "accent" },
+        "body": [
+            { "type": "text", "text": "Summary", "bold": true },
+            { "type": "progress", "label": "Build", "value": 75, "max": 100 },
+            { "type": "score", "label": "Quality", "value": 4, "max": 5, "tone": "success" },
+            { "type": "stat_strip", "items": [{ "label": "3 checks", "tone": "success" }] },
+            { "type": "checklist", "items": [{ "id": "a", "label": "Lint", "checked": true, "interactive": true }] },
+            { "type": "list", "items": [{ "title": "main.rs", "dot": "accent", "action": { "kind": "copy", "text": "main.rs" } }] },
+            { "type": "grid", "cols": 2, "items": [{ "label": "Tests", "value": "42" }] },
+            { "type": "metric", "label": "Latency", "value": "12ms" },
+            { "type": "kv", "rows": [{ "key": "Branch", "value": "main", "mono": true, "copy": true }] },
+            { "type": "callout", "tone": "warning", "title": "Note", "text": "Check CI" },
+            { "type": "group", "title": "Checks", "open": true, "items": [{ "id": "b", "label": "Unit", "checked": true }] },
+            { "type": "choice", "id": "env", "options": ["dev", "prod"], "value": "dev" },
+            { "type": "toggle", "id": "watch", "label": "Watch", "value": true },
+            { "type": "actions", "buttons": [
+                { "label": "Fix", "tone": "accent", "action": { "kind": "draft", "prompt": "Fix it" } },
+                { "label": "Docs", "action": { "kind": "open_url", "url": "https://example.com" } }
+            ]},
+            { "type": "table", "columns": ["Crate", "Status"], "rows": [["acp", { "text": "ok", "tone": "success" }]] },
+            { "type": "log", "lines": [{ "text": "passed", "tone": "success" }] },
+            { "type": "divider" }
+        ]
+    });
+    let panel: RailPanel = serde_json::from_value(payload).expect("deserialize panel");
+    panel.validate().expect("validate panel");
+}
+
+#[test]
+fn rail_mcp_rejects_unknown_scope() {
+    let handler = RailHandler {
+        address: PathBuf::from("/nonexistent"),
+    };
+    let args = json!({
+        "scope": "global",
+        "id": "x",
+        "title": "X",
+        "body": []
+    })
+    .as_object()
+    .expect("json object")
+    .clone();
+    let result = handler.upsert(&args);
+    assert!(result.is_error);
+}

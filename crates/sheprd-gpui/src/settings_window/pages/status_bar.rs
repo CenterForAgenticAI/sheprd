@@ -7,7 +7,7 @@ use crate::{
     config::{
         Config,
         preferences::Preference,
-        status_bar::{AwakeScope, Button, Detail, Edit},
+        status_bar::{AwakeScope, Button, Detail, Edit, Overflow},
     },
     i18n::{self, fl},
 };
@@ -21,6 +21,10 @@ const DETAILS: [(Detail, &str); 2] = [
 const SCOPES: [(AwakeScope, &str); 2] = [
     (AwakeScope::Display, "settings-status-bar-awake-display"),
     (AwakeScope::System, "settings-status-bar-awake-system"),
+];
+const OVERFLOWS: [(Overflow, &str); 2] = [
+    (Overflow::Shelf, "settings-status-bar-overflow-shelf"),
+    (Overflow::Shrink, "settings-status-bar-overflow-shrink"),
 ];
 const STYLES: [(Button, &str); 2] = [
     (Button::Label, "settings-status-bar-with-label"),
@@ -83,6 +87,23 @@ impl SettingsWindow {
             },
         ];
         let mut card = ui::card(theme)
+            .child(
+                ui::row(theme, "status-overflow", fl!("settings-status-overflow"))
+                    .description(fl!("settings-status-overflow-description"))
+                    .control(ui::segmented(
+                        theme,
+                        "status-overflow-choice",
+                        &choices(&OVERFLOWS),
+                        Some(items.overflow),
+                        true,
+                        on_value(cx, |this, overflow, _, cx| {
+                            this.save_preference(
+                                Preference::StatusBar(Edit::Overflow(overflow)),
+                                cx,
+                            )
+                        }),
+                    )),
+            )
             .child(
                 ui::row(theme, "status-usage", fl!("settings-status-usage"))
                     .description(fl!("settings-status-bar-usage-hint"))
@@ -167,6 +188,30 @@ impl SettingsWindow {
                     "status-network-quality-toggle",
                     network_quality,
                     Preference::ShowNetworkQuality(!network_quality),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(theme, "status-hosts", fl!("settings-status-hosts"))
+                    .description(fl!("settings-status-hosts-description"))
+                    .switch(self.preference_toggle(
+                        "status-hosts-toggle",
+                        items.hosts,
+                        Preference::StatusBar(Edit::Hosts(!items.hosts)),
+                        cx,
+                    )),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "status-device-tags",
+                    fl!("settings-status-device-tags"),
+                )
+                .description(fl!("settings-status-device-tags-description"))
+                .switch(self.preference_toggle(
+                    "status-device-tags-toggle",
+                    items.device_tags,
+                    Preference::StatusBar(Edit::DeviceTags(!items.device_tags)),
                     cx,
                 )),
             )

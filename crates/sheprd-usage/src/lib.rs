@@ -9,6 +9,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod cookies;
+mod demo;
 mod error;
 pub mod model;
 pub mod pick;
@@ -183,6 +184,7 @@ struct Job {
     granted: HashSet<Provider>,
     retry: HashSet<Provider>,
     held: HashSet<Provider>,
+    manual_refresh: bool,
 }
 
 struct Worker {
@@ -196,6 +198,9 @@ pub struct Usage {
     entries: HashMap<Host, Entry>,
     worker: Option<Worker>,
     busy: Option<Host>,
+    /// One-shot explicit refresh target (e.g. local host requested by a paired
+    /// phone while the desktop window tracks another host or is unfocused).
+    queued: Option<Host>,
     minute: u64,
     revision: Option<u64>,
     /// The provider last picked in the panel, which leads the status bar on
@@ -207,6 +212,9 @@ pub struct Usage {
     /// Providers denied in a macOS prompt, for the window to take back the
     /// saved grant.
     denied: Vec<Provider>,
+    /// Whether the next dispatched read was requested manually, so cached
+    /// missing keyring entries are retried immediately.
+    manual_refresh: bool,
 }
 
 impl Usage {
@@ -251,6 +259,11 @@ impl Usage {
         self.host.is_some() && self.busy == self.host
     }
 
+    /// Whether `host` is currently being read or queued for an explicit refresh.
+    pub fn busy_host(&self, host: &Host) -> bool {
+        self.busy.as_ref() == Some(host) || self.queued.as_ref() == Some(host)
+    }
+
     /// The user pressed Allow for `provider`: read the tracked host on the
     /// next poll, even if it was just read, so macOS asks right away.
     pub fn allow(&mut self, provider: Provider, now: Instant) {
@@ -272,6 +285,18 @@ impl Usage {
         let Some(host) = self.host.clone() else {
             return;
         };
+        self.mark_refresh(host, now);
+    }
+
+    /// Reads `host` on the next poll even when another host is currently
+    /// tracked or the window is inactive, respecting [`MANUAL_SPACING`].
+    pub fn refresh_host(&mut self, host: Host, now: Instant) {
+        if self.mark_refresh(host.clone(), now) {
+            self.queued = Some(host);
+        }
+    }
+
+    fn mark_refresh(&mut self, host: Host, now: Instant) -> bool {
         let entry = self.entries.entry(host).or_default();
         if entry
             .requested
@@ -280,7 +305,10 @@ impl Usage {
             // Asked for by hand, so a rejected sign-in is tried again too.
             entry.rejected.clear();
             entry.due = Some(now);
+            self.manual_refresh = true;
+            return true;
         }
+        false
     }
 
     /// Follows `host` (None hides usage), takes finished answers, and starts
@@ -334,21 +362,36 @@ impl Usage {
                 .current()
                 .is_some_and(|entry| !entry.readings.is_empty());
         }
-        if active && self.busy.is_none() {
-            changed |= self.dispatch(config, granted, now);
+        if !config.show {
+            self.queued = None;
+            self.manual_refresh = false;
+        }
+        if self.busy.is_none() && config.show {
+            if let Some(queued) = self.queued.take() {
+                if self.dispatch_host(queued.clone(), config, granted, now) {
+                    changed = true;
+                } else if self
+                    .entries
+                    .get(&queued)
+                    .and_then(|entry| entry.due)
+                    .is_none_or(|due| due <= now)
+                {
+                    self.queued = Some(queued);
+                }
+            } else if active && let Some(host) = self.host.clone() {
+                changed |= self.dispatch_host(host, config, granted, now);
+            }
         }
         changed
     }
 
-    fn dispatch(
+    fn dispatch_host(
         &mut self,
+        host: Host,
         config: &UsageConfig,
         granted: &HashSet<Provider>,
         now: Instant,
     ) -> bool {
-        let Some(host) = self.host.clone() else {
-            return false;
-        };
         if self
             .entries
             .get(&host)
@@ -374,10 +417,12 @@ impl Usage {
                 .get(&host)
                 .map(|entry| entry.held(now))
                 .unwrap_or_default(),
+            manual_refresh: self.manual_refresh,
         };
         match worker.requests.try_send(job) {
             Ok(()) => {
                 self.retry.clear();
+                self.manual_refresh = false;
                 self.begin(host, now);
                 true
             }
@@ -513,6 +558,9 @@ fn spawn() -> Option<Worker> {
             // browser asks for Keychain access once.
             let mut cookies = CookieJar::default();
             for job in incoming {
+                if job.manual_refresh {
+                    cookies.forget_missing();
+                }
                 for provider in &job.retry {
                     cookies.forgive(*provider);
                 }
@@ -543,6 +591,19 @@ fn spawn() -> Option<Worker> {
     }
 }
 
+static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Answers every read in this process with the demo's made-up reports,
+/// whatever host it names: Sheprd's demo turns it on before anything reads,
+/// so no sign-in, cookie, or network is ever touched there.
+pub fn demo_only() {
+    DEMO.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn demo() -> bool {
+    DEMO.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Reads every provider on `host`, reporting each through `report` as it
 /// answers. A provider the config lists but the host has no sign-in for
 /// answers with what to set up, or that it waits on Keychain access. A
@@ -553,9 +614,25 @@ fn read(
     granted: &HashSet<Provider>,
     held: &HashSet<Provider>,
     cookies: &mut CookieJar,
-    report: impl FnMut(Provider, Result<Report>) -> bool,
+    mut report: impl FnMut(Provider, Result<Report>) -> bool,
 ) -> Result<()> {
     let mut exec = match host {
+        _ if demo() => {
+            for (provider, answer) in demo::reports(SystemTime::now()) {
+                if !report(provider, answer) {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        Host::Demo => {
+            for (provider, answer) in demo::reports(SystemTime::now()) {
+                if !report(provider, answer) {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         Host::Local => Exec::Local,
         Host::Ssh(target) => Exec::Remote(Shell::connect(target)?),
         // A distribution is read as a Linux host, its sign-ins its own.
@@ -565,6 +642,29 @@ fn read(
     };
     read_with(&mut exec, config, granted, held, cookies, report);
     Ok(())
+}
+
+/// Reads one provider on this machine as a background process may: only
+/// what needs no permission, so macOS never asks, as for a detected
+/// provider. Claude Code's and Codex's own sign-ins are read this way.
+/// `None` when this machine has no sign-in for it.
+pub fn read_quietly(provider: Provider, config: &UsageConfig) -> Option<Result<Report>> {
+    if demo() {
+        return demo::reports(SystemTime::now())
+            .into_iter()
+            .find(|(found, _)| *found == provider)
+            .map(|(_, report)| report);
+    }
+    let mut exec = Exec::Local;
+    let mut cookies = CookieJar::default();
+    let mut probe = Probe::new(
+        &mut exec,
+        provider,
+        config.settings(provider),
+        &mut cookies,
+        Consent::Quiet,
+    );
+    provider.service().fetch(&mut probe)
 }
 
 /// Asks each provider through `exec`, the provider loop of [`read`].

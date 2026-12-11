@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use sheprd_chat_protocol::{Agent, EndpointId, restore, thread::ThreadId};
+use sheprd_chat_protocol::{Agent, EndpointId, PiProgram, restore, thread::ThreadId};
 
 use crate::{cli::AgentChoice, herdr::Target};
 
@@ -51,6 +51,18 @@ pub(crate) fn keeper(
     .with_thread(thread);
     keeper.child = Some(pid);
     Some(Box::new(keeper))
+}
+
+/// Held for the life of a chat that a tmux pane could reopen, before its
+/// agent starts: refuses while the pane's previous chat or agent runs.
+pub(crate) fn tmux_guard(options: &crate::cli::Options) -> anyhow::Result<Option<std::fs::File>> {
+    #[cfg(feature = "tmux")]
+    return tmux::guard(&options.agent, options.attach);
+    #[cfg(not(feature = "tmux"))]
+    {
+        let _ = options;
+        Ok(None)
+    }
 }
 
 /// A detached view or a failed agent is not a request to forget continuity.
@@ -173,7 +185,19 @@ impl Keeper {
             session: session.to_owned(),
             socket: self.socket.clone(),
             thread: self.thread,
+            pi_program: self.pi_program(),
         }
+    }
+
+    /// The pi-family program this chat runs with, recorded so a restore
+    /// continues its session with the program the session belongs to. Only
+    /// a Pi chat records one, and only when its environment names a known
+    /// program.
+    fn pi_program(&self) -> Option<PiProgram> {
+        if self.agent != Agent::Pi {
+            return None;
+        }
+        crate::pi::selection_from(std::env::var_os(sheprd_chat_protocol::PI_PROGRAM_ENV).as_deref())
     }
 }
 

@@ -7,6 +7,7 @@ mod activity;
 mod agents;
 mod animated;
 mod cell;
+pub(crate) mod cull;
 mod device_drag;
 mod front_watch;
 mod host_drop;
@@ -15,10 +16,13 @@ pub(crate) mod hosted;
 mod hover;
 mod layout;
 mod layouts;
+pub(crate) mod merged_hosts;
 mod metrics;
+mod monitors;
 mod note_line;
 mod order;
 mod origin_line;
+pub(crate) mod progress;
 mod rail;
 mod render;
 mod reorder;
@@ -28,6 +32,7 @@ mod search;
 pub(crate) mod slide;
 mod space_selection;
 mod sticky;
+mod tab_reorder;
 mod tag_groups;
 mod tokens;
 mod update_pill;
@@ -45,8 +50,14 @@ pub(crate) mod layout_tests;
 pub(crate) mod native_tests;
 
 pub(crate) use {
-    activity::{Activity, ActivityPanel, BAR_WIDTH, BUTTON as BAR_BUTTON, ICON as BAR_ICON},
-    agents::{Indicators, agent_name, pane_name, state_label, status_indicator, status_text},
+    activity::{
+        Activity, ActivityPanel, BAR_WIDTH, BUTTON as BAR_BUTTON, ICON as BAR_ICON,
+        icon as activity_icon, label as activity_label,
+    },
+    agents::{
+        ChatMark, Indicators, agent_icon, agent_name, pane_name, state_label, status_indicator,
+        status_text,
+    },
     device_drag::DeviceDrag,
     host_drop::{DropRowKey, HostDrops},
     hover::{HoverMenu, HoverRest},
@@ -56,6 +67,7 @@ pub(crate) use {
     reorder::WorkspaceDrag,
     row::{compact, github_mark, label_text, styled as styled_token},
     search::SidebarSearch,
+    tab_reorder::NestedTabReorder,
     view::SidebarView,
     workspaces::{label_of, workspace_entries, workspace_label},
 };
@@ -75,7 +87,6 @@ pub(crate) use view::cached as cached_view;
 
 use agents::agents_sort;
 pub(crate) use agents::listed::{CoreAgent, CoreAgents, Listed, Target as AgentTarget};
-pub(crate) use agents::status_priority;
 use metrics::*;
 use row::{RowBadge, first_text};
 use workspaces::visible_workspace_entries;

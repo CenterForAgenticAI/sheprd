@@ -16,7 +16,7 @@ pub(in crate::menu::devices) struct Progress {
 
 impl SheprdWindow {
     pub(super) fn start_device_setup(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = &mut self.menu.device_setup else {
+        let Some(form) = &mut self.menu.add.device_setup else {
             return;
         };
         let Step::Confirm(request, offer) = &form.step else {
@@ -59,7 +59,7 @@ impl SheprdWindow {
             form.task = Some(cx.spawn(async move |this, cx| {
                 let (result, claim) = background.await;
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(form) = &mut this.menu.device_setup
+                    if let Some(form) = &mut this.menu.add.device_setup
                         && matches!(form.step, Step::Verifying(..))
                     {
                         form.claim = claim;
@@ -78,7 +78,7 @@ impl SheprdWindow {
         claim: Option<setup::Claim>,
         cx: &mut Context<Self>,
     ) {
-        let Some(form) = &mut self.menu.device_setup else {
+        let Some(form) = &mut self.menu.add.device_setup else {
             return;
         };
         let cancel = CancelFlag::new();
@@ -116,7 +116,7 @@ impl SheprdWindow {
         let Some(Setup {
             step: Step::Installing { request, offer, .. },
             ..
-        }) = &self.menu.device_setup
+        }) = &self.menu.add.device_setup
         else {
             return;
         };
@@ -136,7 +136,7 @@ impl SheprdWindow {
                     "Installing herdr-core failed"
                 );
                 if !self.refuse_duplicate(&error, cx) {
-                    if let Some(form) = &mut self.menu.device_setup {
+                    if let Some(form) = &mut self.menu.add.device_setup {
                         form.step = Step::Confirm(request, offer);
                         form.claim = claim;
                         form.record(Some(error.localize()), None);
@@ -156,7 +156,7 @@ impl SheprdWindow {
         let Some(Setup {
             step: Step::Verifying(request, offer),
             ..
-        }) = &self.menu.device_setup
+        }) = &self.menu.add.device_setup
         else {
             return;
         };
@@ -165,7 +165,7 @@ impl SheprdWindow {
             Ok(session) => session,
             Err(error) => {
                 if !self.refuse_duplicate(&error, cx) {
-                    if let Some(form) = &mut self.menu.device_setup {
+                    if let Some(form) = &mut self.menu.add.device_setup {
                         form.step = Step::Confirm(request, offer);
                         form.record(Some(error.to_string()), None);
                     }
@@ -180,7 +180,7 @@ impl SheprdWindow {
             input.set_placeholder_with(|| fl!("devices-setup-response"), cx);
             input.set_masked(true, cx);
         });
-        if let Some(form) = &mut self.menu.device_setup {
+        if let Some(form) = &mut self.menu.add.device_setup {
             form.step = Step::Running(
                 request,
                 Progress {
@@ -198,10 +198,10 @@ impl SheprdWindow {
 
     #[cfg(unix)]
     pub(super) fn poll_device_progress(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(form) = &mut self.menu.device_setup else {
+        let Some(form) = &mut self.menu.add.device_setup else {
             return;
         };
-        let Step::Running(request, progress) = &mut form.step else {
+        let Step::Running(_, progress) = &mut form.step else {
             return;
         };
         let Some(update) = progress.session.poll() else {
@@ -210,16 +210,21 @@ impl SheprdWindow {
         progress.output = update.output;
         progress.scroll.scroll_to_bottom();
         progress.waiting = false;
-        let visible = self.menu.page == Some(Page::AddDevice);
-        if visible {
-            let focus = match gui::prompt(&progress.output) {
-                Prompt::Confirm => self.menu.focus.clone(),
+        let focus = (self.menu.add.page == Some(Page::AddDevice)).then(|| {
+            match gui::prompt(&progress.output) {
+                Prompt::Confirm => self.menu.add.focus.clone(),
                 Prompt::Response => progress.response.read(cx).focus.clone(),
-            };
-            if !focus.is_focused(window) {
-                window.focus(&focus, cx);
             }
+        });
+        if let Some(focus) = focus {
+            self.focus_add_device(&focus, window, cx);
         }
+        let Some(form) = &mut self.menu.add.device_setup else {
+            return;
+        };
+        let Step::Running(request, progress) = &mut form.step else {
+            return;
+        };
         if let Some(result) = update.result {
             let offer = progress.offer;
             let request = request.clone();
@@ -259,7 +264,7 @@ impl SheprdWindow {
         let Some(Setup {
             step: Step::Running(_, progress),
             ..
-        }) = &mut self.menu.device_setup
+        }) = &mut self.menu.add.device_setup
         else {
             return;
         };
@@ -270,6 +275,18 @@ impl SheprdWindow {
         let response = match (prompt, confirmation) {
             (Prompt::Confirm, Some(true)) => "yes",
             (Prompt::Confirm, Some(false)) => "no",
+            (Prompt::Confirm, None) => {
+                if progress
+                    .output
+                    .lines()
+                    .last()
+                    .is_some_and(|line| line.contains("[Y/n]"))
+                {
+                    "yes"
+                } else {
+                    "no"
+                }
+            }
             (Prompt::Response, None) => progress.response.read(cx).text(),
             _ => return,
         };

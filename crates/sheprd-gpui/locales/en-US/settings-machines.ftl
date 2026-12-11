@@ -1,19 +1,21 @@
-# Settings > Virtual Macs.
+# Settings > Virtual machines.
 
 settings-machines-applies-later = Changes apply the next time this machine boots, after it shuts down.
 settings-machines-cpus = CPUs
-settings-machines-create = New virtual Mac
+settings-machines-create = New virtual machine
 settings-machines-create-cancel = Stop
 settings-machines-create-description = Downloads the newest macOS this Mac runs from Apple, over 20 GB, and installs it on a new machine. It takes a while; Settings can close meanwhile. The machine then opens with a guide to set it up for agents.
+settings-machines-create-description-linux = Downloads Ubuntu 24.04.5 LTS (Wayland) and provisions a new KVM virtual machine, or creates a custom QEMU profile. Settings can close while it downloads.
 settings-machines-create-dismiss = Dismiss
-settings-machines-create-downloading = Downloading macOS { $version }: { $done } of { $total } GB
-settings-machines-create-fetching = Asking Apple which macOS this Mac runs…
-settings-machines-create-installing = Installing macOS { $version }: { $percent }%
+settings-machines-create-downloading = Downloading { $version }: { $done } of { $total } GB
+settings-machines-create-fetching = Checking available system image…
+settings-machines-create-installing = Installing { $version }: { $percent }%
 settings-machines-create-making = Making { $name }
-settings-machines-create-named = New virtual Mac: { $name }
+settings-machines-create-named = New virtual machine: { $name }
 settings-machines-create-preparing = Preparing a machine for { $version }…
 settings-machines-create-retry = Try again
 settings-machines-create-start = Download and install
+settings-machines-create-custom = Custom QEMU
 settings-machines-create-verifying = Verifying { $version } checksum…
 settings-machines-delete = Delete this machine
 settings-machines-delete-ask = Delete { $name } and free up to { $size } GB? Everything on it is lost. This cannot be undone.
@@ -46,3 +48,14 @@ settings-machines-image-size = { $size } GB, shared with the machines made from 
 settings-machines-images = Images
 settings-machines-images-description = Set a machine up once, shut it down, and save it as an image. New machines start from it, and take no real disk space until they change.
 settings-machines-save-image = Save as image
+settings-machines-custom-iso = Installer ISO
+settings-machines-custom-iso-attach = Attach ISO…
+settings-machines-custom-iso-eject = Eject ISO
+settings-machines-custom-iso-choose = Choose an installer ISO
+settings-machines-custom-iso-attached = Attached: { $file }
+settings-machines-custom-iso-none = No ISO attached.
+settings-machines-custom-iso-empty-disk = No ISO attached and disk is empty. Attach an installer ISO or edit qemu.json before starting, or the VM will boot into the UEFI firmware menu.
+settings-machines-custom-config = QEMU profile
+settings-machines-custom-config-description = Customize firmware, drives, devices, and flags in qemu.json.
+settings-machines-custom-open-folder = Open folder
+settings-machines-custom-edit-config = Edit qemu.json

@@ -10,6 +10,7 @@
 use super::{
     Error, Holder, Inner, Result, Suspensions,
     joining::{Joining, MAX_FLEETS},
+    store_retained::{self, RetainedKept},
 };
 use crate::control::fleet::{FleetId, HostId, MemberId, Op, OpId, saved, sync};
 use crate::desktop::files::{read_bounded, write_private};
@@ -36,12 +37,13 @@ const SCRUBBED_ALL: &str = "all";
 const SCRUBBED_EXCEPT: &str = "except:";
 const SCRUBBED_EXCEPT_HOST: &str = "except-host:";
 const MAX_SCRUBBED: u64 = 128;
-/// At worst, suspensions take about 23.5 MB of it (a save's first write
-/// keeping what the file held beside what is held, each folded target
-/// still within its bound), the removals kept to check again about 6 MB,
-/// and what each peer holds about 2 MB: `tests/folding.rs` checks the sum
-/// stays under it.
-pub(super) const MAX_PEERS: u64 = 32 * 1024 * 1024;
+/// At worst, with 32 computers, suspensions take about 59 MB of it (a
+/// save's first write keeping what the file held beside what is held, each
+/// folded target still within its bound), the removals kept to check again
+/// about 6 MB, and what each peer holds about 4.5 MB: `tests/folding.rs`
+/// checks the sum stays under it. The worst grows with the square of the
+/// computers; a fleet's own file stays far smaller.
+pub(super) const MAX_PEERS: u64 = 96 * 1024 * 1024;
 
 fn path(state_dir: &Path, name: &str) -> PathBuf {
     state_dir.join(DIRECTORY).join(name)
@@ -63,6 +65,10 @@ pub(super) fn load_or_create_key(state_dir: &Path) -> crate::desktop::Result<Sig
     };
     write_private(&file, &secret)?;
     Ok(key)
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -97,6 +103,12 @@ struct Peers {
     /// Removals plain hosts reported that the log has not heard of.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     unknown: BTreeMap<String, super::plain::Unknown>,
+    /// Highest sequence number this computer has signed in the fleet, so
+    /// adopting a peer's checkpoint never causes a sequence number reuse.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    last_seq: u64,
+    #[serde(flatten)]
+    retained: RetainedKept,
 }
 
 /// `proven` holds only keys a session proved with the member's fleet key
@@ -222,6 +234,7 @@ pub(super) fn load(state_dir: &Path, now_ms: u64) -> Result<Inner> {
         Some(_) => None,
         None => load_scrubbed(state_dir)?,
     };
+    let retained = store_retained::decode(&peers.retained);
     Ok(Inner {
         joining,
         scrubbed,
@@ -275,6 +288,9 @@ pub(super) fn load(state_dir: &Path, now_ms: u64) -> Result<Inner> {
         folded: folded(&peers.folds, &peers.folded)?,
         folded_pending: BTreeSet::new(),
         unconfirmed: unconfirmed(&peers.unconfirmed)?,
+        last_seq: peers.last_seq,
+        retained_removals: retained.removals,
+        retained_admissions: retained.admissions,
     })
 }
 
@@ -718,6 +734,8 @@ fn write_peers(state_dir: &Path, inner: &Inner, suspensions: &Suspensions) -> Re
             })
             .collect(),
         proven_version: PROVEN_VERSION,
+        last_seq: inner.last_seq,
+        retained: store_retained::encode(inner),
     };
     let json = serde_json::to_vec(&peers).map_err(|_| crate::desktop::Error::RecordFormat)?;
     write_private(&path(state_dir, PEERS), &json)?;
@@ -779,6 +797,7 @@ fn load_joining(state_dir: &Path, now_ms: u64) -> Result<BTreeMap<FleetId, Joini
                 Joining {
                     log,
                     touched_ms: now_ms,
+                    admissions: Vec::new(),
                 },
             );
         }

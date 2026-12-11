@@ -102,9 +102,11 @@ fn a_host_lists_herdr_1_then_core_workspaces() {
         |_| None,
     ));
     let sessions = Sessions {
+        births: Default::default(),
         core: Some(core),
         core_answers: true,
         herdr_1: Some(herdr_1),
+        marks: Default::default(),
     };
     let ids: Vec<_> = sessions.workspaces().map(|w| w.id.as_str()).collect();
     assert_eq!(ids, ["w0", "w1", "herdr-2"]);
@@ -122,9 +124,11 @@ fn a_host_lists_herdr_1_then_core_workspaces() {
 #[test]
 fn each_session_names_its_keeper() {
     let sessions = Sessions {
+        births: Default::default(),
         core: Some(Arc::new(Session::default())),
         core_answers: false,
         herdr_1: Some(Arc::new(of_snapshot(&snapshot(1)))),
+        marks: Default::default(),
     };
     let keepers: Vec<_> = sessions.keyed().map(|(keeper, _)| keeper).collect();
     assert_eq!(keepers, [Keeper::Herdr1, Keeper::App]);
@@ -148,19 +152,23 @@ fn core_agents_in_herdr_1_workspaces_bring_their_checkouts() {
         ..Session::default()
     });
     let sessions = Sessions {
+        births: Default::default(),
         core: Some(alone.clone()),
         core_answers: true,
         herdr_1: Some(herdr_1.clone()),
+        marks: Default::default(),
     };
     let same = core_with_checkouts(&sessions).unwrap();
     assert!(Arc::ptr_eq(&same, &alone), "nothing missing, nothing built");
     let sessions = Sessions {
+        births: Default::default(),
         core: Some(Arc::new(Session {
             agents: vec![agent("w3")],
             ..Session::default()
         })),
         core_answers: true,
         herdr_1: Some(herdr_1),
+        marks: Default::default(),
     };
     let joined = core_with_checkouts(&sessions).unwrap();
     let ids: Vec<_> = joined.workspaces.iter().map(|w| w.id.as_str()).collect();
@@ -181,6 +189,7 @@ fn merged_sessions_list_herdr_1_then_the_core() {
     });
     let alone = Sessions {
         herdr_1: Some(herdr_1.clone()),
+        marks: Default::default(),
         ..Sessions::default()
     };
     assert!(
@@ -188,8 +197,10 @@ fn merged_sessions_list_herdr_1_then_the_core() {
         "one session is read in place"
     );
     let both = Sessions {
+        births: Default::default(),
         core: Some(core),
         herdr_1: Some(herdr_1),
+        marks: Default::default(),
         core_answers: true,
     };
     let merged = both.merged();
@@ -199,4 +210,17 @@ fn merged_sessions_list_herdr_1_then_the_core() {
     assert_eq!(merged.focused.as_deref(), Some("w0"), "Herdr 1's focus");
     assert_eq!(merged.agents.len(), 2);
     assert!(Sessions::default().merged().workspaces.is_empty());
+}
+
+#[test]
+fn the_head_of_a_folded_group_draws_no_mark_of_its_own() {
+    let session = of_snapshot(&snapshot(1));
+    let head = &session.workspaces[0];
+    let failed = crate::sidebar::ChatMark::Failed;
+    let sessions = Sessions {
+        marks: HashMap::from([(head.id.clone(), failed)]),
+        ..Sessions::default()
+    };
+    assert_eq!(sessions.mark(head, false), Some(failed));
+    assert_eq!(sessions.mark(head, true), None);
 }

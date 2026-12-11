@@ -5,16 +5,19 @@
 
 use super::{Error, MAX_PENDING, Result};
 use sheprd_chat_protocol::{
-    Change, ClientMessage, Command, CommandId, Cursor, EntryId, Rejection, ServerMessage,
-    Transcript, VERSION,
+    Change, ClientMessage, Command, CommandId, Cursor, EntryId, OutlineTurn, Rejection,
+    ServerMessage, Transcript, VERSION,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// Connections a command reaches before it is given up: a program that
 /// drops the connection on a command it cannot read would otherwise get it
 /// again on every reconnect and never come back. Only connections the
 /// program greeted count, so an outage alone never drops a prompt.
 const SENDS: u8 = 2;
+/// Recent command acknowledgements kept for callers waiting on a specific
+/// `CommandId` (such as `sheprd chat switch`).
+const MAX_ACKS: usize = 64;
 
 /// A command sent and not yet acknowledged, resent on a new connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,16 +28,39 @@ struct Pending {
     sends: u8,
 }
 
+/// Where paging older entries from the chat's kept thread stands.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum HistoryState {
+    /// No older entries are known to exist before the first entry shown.
+    #[default]
+    Complete,
+    /// Older entries may exist on disk and can be requested.
+    Available,
+    /// A `LoadHistory` request is in flight.
+    Loading(CommandId),
+    /// Older entries were trimmed and cannot be loaded further.
+    Trimmed,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Session {
+    /// Recent command acknowledgements, bounded by [`MAX_ACKS`].
+    acks: VecDeque<(CommandId, Option<Rejection>)>,
     /// The agent the program greeted with, until a transcript names one.
     agent: String,
     /// The last change applied, or `None` when the next connection must
     /// start from a snapshot.
     cursor: Option<Cursor>,
+    /// Whether this client has prepended older history from disk, which
+    /// subsequent live `Change::Truncate` updates must not evict.
+    history_loaded: bool,
+    /// Current state of backward history pagination.
+    history_state: HistoryState,
     /// Wall-clock timestamp of the most recent live turn update while the
     /// session is working; `None` when idle or not yet synced.
     last_activity_ms: Option<u64>,
+    /// The prompts before the first entry held.
+    outline: super::outline::Outline,
     pending: Vec<Pending>,
     /// The last command the program refused, shown until the next one.
     rejection: Option<Rejection>,
@@ -44,6 +70,9 @@ pub(crate) struct Session {
     revision: u64,
     /// Snapshots applied, so the view starts its list over after one.
     snapshots: u64,
+    /// Bumped only when the agent's visible title or live activity summary may
+    /// have changed (not on streaming token appends or unrelated metadata).
+    summary_revision: u64,
     /// Whether a snapshot brought a different last entry than the session
     /// held, until the view takes it.
     tail_changed: bool,
@@ -58,10 +87,48 @@ impl Session {
         self.welcomed = false;
     }
 
+    /// Seeds the session with a cached transcript loaded from disk before the
+    /// live connection finishes handshaking. The session becomes `synced()` so
+    /// the view renders immediately, while remaining not `live()` until the
+    /// live link greets and replays from `cursor`.
+    pub(crate) fn seed_cached(
+        &mut self,
+        cursor: Cursor,
+        transcript: Transcript,
+        history_loaded: bool,
+    ) {
+        if self.snapshots > 0 {
+            return;
+        }
+        self.agent = transcript.agent.clone();
+        self.transcript = transcript;
+        self.cursor = Some(cursor);
+        self.revisions.clear();
+        self.snapshots = 1;
+        self.summary_revision += 1;
+        self.history_loaded = history_loaded;
+        self.outline.clear();
+        self.history_state = if self.transcript.truncated {
+            HistoryState::Available
+        } else {
+            HistoryState::Complete
+        };
+        self.welcomed = false;
+    }
+
+    /// Whether older history has been paged in ahead of the live window.
+    pub(crate) fn history_loaded(&self) -> bool {
+        self.history_loaded
+    }
+
     /// The connection ended. After a change that did not fit, the next one
     /// asks for a snapshot; the transcript stays on screen meanwhile.
     pub(crate) fn lost(&mut self, error: &Error) {
         self.welcomed = false;
+        if matches!(self.history_state, HistoryState::Loading(_)) {
+            self.history_state = HistoryState::Available;
+        }
+        self.outline.lost();
         if error.desynced() {
             self.cursor = None;
         }
@@ -91,6 +158,66 @@ impl Session {
         &self.transcript
     }
 
+    pub(crate) fn history_state(&self) -> HistoryState {
+        self.history_state
+    }
+
+    /// Starts a backward history page request strictly before the oldest entry
+    /// currently held, returning the wire message to send.
+    pub(crate) fn request_history(&mut self, limit: u32) -> Option<ClientMessage> {
+        if !self.welcomed || self.history_state != HistoryState::Available {
+            return None;
+        }
+        let before = self.transcript.entries.first()?.id;
+        let id = CommandId::random();
+        self.history_state = HistoryState::Loading(id);
+        Some(ClientMessage::Command {
+            command: Command::LoadHistory { before, limit },
+            id,
+        })
+    }
+
+    /// The prompts before the first entry held, without their entries.
+    pub(crate) fn outline(&self) -> &super::outline::Outline {
+        &self.outline
+    }
+
+    /// The prompts of the conversation before the first entry held.
+    pub(crate) fn older_prompts(&self) -> impl DoubleEndedIterator<Item = &OutlineTurn> {
+        self.outline
+            .before(self.transcript.entries.first().map(|entry| entry.id))
+    }
+
+    /// Whether every prompt of the conversation is known, loaded or not.
+    pub(crate) fn prompts_known(&self) -> bool {
+        self.history_state == HistoryState::Complete || self.outline.known()
+    }
+
+    /// Asks, once, for the prompts before the first entry held, when there
+    /// may be some.
+    pub(crate) fn request_outline(&mut self) -> Option<ClientMessage> {
+        let older = matches!(
+            self.history_state,
+            HistoryState::Available | HistoryState::Loading(_)
+        );
+        if !self.live() || !older {
+            return None;
+        }
+        self.outline.request(self.transcript.entries.first()?.id)
+    }
+
+    /// Takes back an outline request that could not be sent.
+    pub(crate) fn cancel_outline_request(&mut self) {
+        self.outline.lost();
+    }
+
+    /// Reverts an unsent history request back to [`HistoryState::Available`].
+    pub(crate) fn cancel_history_request(&mut self) {
+        if matches!(self.history_state, HistoryState::Loading(_)) {
+            self.history_state = HistoryState::Available;
+        }
+    }
+
     /// Wall-clock milliseconds when the running turn last received a live
     /// update, or `None` when no turn is running.
     pub(crate) fn last_activity_ms(&self) -> Option<u64> {
@@ -104,6 +231,7 @@ impl Session {
             return false;
         }
         self.transcript.status = status;
+        self.summary_revision += 1;
         true
     }
 
@@ -119,6 +247,28 @@ impl Session {
         self.rejection
     }
 
+    /// Takes the acknowledgement recorded for `id`, once the program answered
+    /// (or after a resend gave up on it).
+    pub(crate) fn take_ack(&mut self, id: CommandId) -> Option<Option<Rejection>> {
+        let index = self.acks.iter().position(|(acked, _)| *acked == id)?;
+        self.acks.remove(index).map(|(_, rejected)| rejected)
+    }
+
+    /// Whether the program refused the command `id`, leaving its answer
+    /// for [`Self::take_ack`].
+    pub(crate) fn refused(&self, id: CommandId) -> bool {
+        self.acks
+            .iter()
+            .any(|(acked, rejected)| *acked == id && rejected.is_some())
+    }
+
+    fn record_ack(&mut self, id: CommandId, rejected: Option<Rejection>) {
+        if self.acks.len() >= MAX_ACKS {
+            self.acks.pop_front();
+        }
+        self.acks.push_back((id, rejected));
+    }
+
     pub(crate) fn snapshots(&self) -> u64 {
         self.snapshots
     }
@@ -127,6 +277,12 @@ impl Session {
     /// changes applied.
     pub(crate) fn changes(&self) -> (u64, u64) {
         (self.snapshots, self.revision)
+    }
+
+    /// Cheap fingerprint of fields that affect an agent's hosted title or live
+    /// activity summary, staying stable across streaming reply chunks.
+    pub(crate) fn summary_revision(&self) -> u64 {
+        self.summary_revision
     }
 
     /// Whether a snapshot changed the last entry since this was last asked.
@@ -170,10 +326,20 @@ impl Session {
     /// One that reached [`SENDS`] greeted connections, each of which ended
     /// without an answer, is given up and shown as refused.
     pub(crate) fn resend(&mut self) -> Vec<ClientMessage> {
-        let before = self.pending.len();
-        self.pending.retain(|pending| pending.sends < SENDS);
-        if self.pending.len() < before {
+        let mut dropped = Vec::new();
+        self.pending.retain(|pending| {
+            if pending.sends < SENDS {
+                true
+            } else {
+                dropped.push(pending.id);
+                false
+            }
+        });
+        if !dropped.is_empty() {
             self.rejection = Some(Rejection::Unsupported);
+            for id in dropped {
+                self.record_ack(id, Some(Rejection::Unsupported));
+            }
         }
         self.pending
             .iter()
@@ -220,15 +386,33 @@ impl Session {
                 Ok(true)
             }
             _ if !self.welcomed => Err(Error::Handshake),
-            ServerMessage::Snapshot { cursor, transcript } => {
+            ServerMessage::Snapshot {
+                cursor,
+                mut transcript,
+            } => {
                 self.tail_changed |= self.transcript.entries.last() != transcript.entries.last();
                 self.last_activity_ms = (transcript.status
                     == sheprd_chat_protocol::Status::Working)
                     .then(super::now_ms);
+                let preserved = self.preserve_loaded_history(cursor, &mut transcript);
                 self.transcript = *transcript;
                 self.cursor = Some(cursor);
                 self.revisions.clear();
                 self.snapshots += 1;
+                self.summary_revision += 1;
+                if preserved {
+                    if matches!(self.history_state, HistoryState::Loading(_)) {
+                        self.history_state = HistoryState::Available;
+                    }
+                } else {
+                    self.history_loaded = false;
+                    self.outline.clear();
+                    self.history_state = if self.transcript.truncated {
+                        HistoryState::Available
+                    } else {
+                        HistoryState::Complete
+                    };
+                }
                 Ok(true)
             }
             ServerMessage::Change { change, cursor } => {
@@ -241,14 +425,52 @@ impl Session {
                         got: cursor,
                     });
                 }
-                self.transcript.apply(&change).map_err(Error::Apply)?;
+                if matches!(change, Change::Truncate { .. })
+                    && (self.history_loaded
+                        || matches!(self.history_state, HistoryState::Loading(_)))
+                {
+                    // Keep entries the user explicitly paged back into view, and
+                    // keep the anchor boundary intact while a history request is
+                    // in flight so the returning page joins without a gap.
+                    self.transcript.truncated = true;
+                } else {
+                    if let Change::Truncate { before } = &change {
+                        self.outline.keep(&self.transcript.entries, *before);
+                    }
+                    self.transcript.apply(&change).map_err(Error::Apply)?;
+                    if matches!(change, Change::Truncate { .. })
+                        && self.transcript.truncated
+                        && self.history_state == HistoryState::Complete
+                    {
+                        self.history_state = HistoryState::Available;
+                    }
+                }
                 self.cursor = Some(cursor);
                 self.record_activity(&change);
                 self.touch(&change);
                 Ok(true)
             }
+            ServerMessage::History {
+                id,
+                entries,
+                has_more,
+                trimmed,
+            } => Ok(self.receive_history(id, entries, has_more, trimmed)),
+            ServerMessage::Outline { id, turns, gap } => Ok(self.outline.receive(id, turns, gap)),
             ServerMessage::Ack { id, rejected } => {
+                if self.outline.refused(id) {
+                    return Ok(false);
+                }
+                if self.history_state == HistoryState::Loading(id) {
+                    self.history_state = if self.transcript.truncated {
+                        HistoryState::Trimmed
+                    } else {
+                        HistoryState::Complete
+                    };
+                    return Ok(true);
+                }
                 self.pending.retain(|pending| pending.id != id);
+                self.record_ack(id, rejected);
                 // Another client answering first is how a race ends, not
                 // a failure worth showing.
                 let shown = rejected.filter(|rejection| *rejection != Rejection::UnknownPermission);
@@ -259,6 +481,78 @@ impl Session {
             }
             ServerMessage::Bye { reason } => Err(Error::Bye(reason)),
         }
+    }
+
+    /// Preserves already-paged entries across a same-epoch snapshot when the
+    /// snapshot overlaps or meets the entries we already held without a gap.
+    fn preserve_loaded_history(&self, cursor: Cursor, next: &mut Transcript) -> bool {
+        if !self.history_loaded || !self.cursor.is_some_and(|cur| cur.epoch == cursor.epoch) {
+            return false;
+        }
+        let (Some(first_next), Some(last_old)) = (
+            next.entries.first().map(|entry| entry.id),
+            self.transcript.entries.last().map(|entry| entry.id),
+        ) else {
+            return false;
+        };
+        if first_next > last_old {
+            return false;
+        }
+        let mut prefix: Vec<_> = self
+            .transcript
+            .entries
+            .iter()
+            .take_while(|entry| entry.id < first_next)
+            .cloned()
+            .collect();
+        if prefix.is_empty() {
+            return false;
+        }
+        prefix.append(&mut next.entries);
+        next.entries = prefix;
+        true
+    }
+
+    /// Applies a `ServerMessage::History` page if it answers our in-flight
+    /// request, keeping entries strictly ordered before the current oldest id.
+    fn receive_history(
+        &mut self,
+        id: CommandId,
+        entries: Vec<sheprd_chat_protocol::Entry>,
+        has_more: bool,
+        trimmed: bool,
+    ) -> bool {
+        if self.history_state != HistoryState::Loading(id) {
+            return false;
+        }
+        let oldest = self.transcript.entries.first().map(|entry| entry.id);
+        let mut valid = Vec::with_capacity(entries.len());
+        let mut previous: Option<EntryId> = None;
+        for entry in entries {
+            if oldest.is_some_and(|first| entry.id >= first) {
+                continue;
+            }
+            if previous.is_some_and(|prev| entry.id <= prev) {
+                continue;
+            }
+            previous = Some(entry.id);
+            valid.push(entry);
+        }
+        let added = valid.len();
+        if added > 0 {
+            valid.append(&mut self.transcript.entries);
+            self.transcript.entries = valid;
+            self.history_loaded = true;
+            self.revision += 1;
+        }
+        self.history_state = if has_more && added > 0 {
+            HistoryState::Available
+        } else if trimmed {
+            HistoryState::Trimmed
+        } else {
+            HistoryState::Complete
+        };
+        true
     }
 
     fn record_activity(&mut self, change: &Change) {
@@ -288,6 +582,9 @@ impl Session {
 
     fn touch(&mut self, change: &Change) {
         self.revision += 1;
+        if self.affects_summary(change) {
+            self.summary_revision += 1;
+        }
         let id = match change {
             Change::Push { entry } | Change::Replace { entry } => entry.id,
             Change::Append { id, .. } => *id,
@@ -300,5 +597,24 @@ impl Session {
             _ => return,
         };
         self.revisions.insert(id, self.revision);
+    }
+
+    fn affects_summary(&self, change: &Change) -> bool {
+        match change {
+            Change::Push { entry } | Change::Replace { entry } => {
+                !matches!(entry.kind, sheprd_chat_protocol::EntryKind::Notice { .. })
+            }
+            Change::Append { id, .. } => self.transcript.entry(*id).is_some_and(|entry| {
+                matches!(entry.kind, sheprd_chat_protocol::EntryKind::User { .. })
+            }),
+            Change::Status { .. }
+            | Change::PermissionAsked { .. }
+            | Change::PermissionResolved { .. }
+            | Change::Plan { .. }
+            | Change::Turn { .. }
+            | Change::Session { .. }
+            | Change::Activity { .. } => true,
+            _ => false,
+        }
     }
 }

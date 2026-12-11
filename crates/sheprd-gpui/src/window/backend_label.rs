@@ -1,7 +1,9 @@
 //! Backend identity follows the displayed pane and the workspace being inspected.
+//! A tab's right-click menu names it; `[tab_labels] backend` also draws it in
+//! the tab's corner, over its content.
 use crate::{
     SheprdWindow,
-    browser::{Location, Shown, Slot, Store, scope},
+    browser::{Location, Shown, Slot, Store, TabId, scope},
     i18n::fl,
 };
 use gpui::{prelude::*, *};
@@ -31,6 +33,15 @@ impl WorkspaceBackend {
         }
     }
 
+    pub(crate) const fn short_label(self) -> &'static str {
+        match self {
+            Self::Single(TerminalBackend::Herdr) => "H1",
+            Self::Single(TerminalBackend::Core) => "H2",
+            Self::Single(TerminalBackend::Tmux) => "tmux",
+            Self::Mixed => "mixed",
+        }
+    }
+
     pub(crate) fn label(self) -> String {
         match self {
             Self::Single(backend) => terminal_label(backend),
@@ -39,6 +50,7 @@ impl WorkspaceBackend {
     }
 }
 
+#[cfg(test)]
 fn owners<'a>(mut terminals: impl Iterator<Item = &'a TerminalId>) -> Option<WorkspaceBackend> {
     let first = TerminalBackend::owner(terminals.next()?);
     Some(if terminals.any(|id| TerminalBackend::owner(id) != first) {
@@ -59,8 +71,41 @@ impl SheprdWindow {
         if keeper == Keeper::Herdr1 {
             return Some(WorkspaceBackend::Single(TerminalBackend::Herdr));
         }
+        let (core, tmux) = self.kept_workspace_terminal_counts(index, id, cx);
+        match (core > 0, tmux > 0) {
+            (false, false) => None,
+            (true, false) => Some(WorkspaceBackend::Single(TerminalBackend::Core)),
+            (false, true) => Some(WorkspaceBackend::Single(TerminalBackend::Tmux)),
+            (true, true) => Some(WorkspaceBackend::Mixed),
+        }
+    }
+
+    /// The single terminal backend of a workspace, or `None` when it has none
+    /// or mixes backends.
+    pub(crate) fn workspace_single_backend(
+        &self,
+        index: usize,
+        keeper: Keeper,
+        id: &str,
+        cx: &App,
+    ) -> Option<TerminalBackend> {
+        match self.workspace_backend(index, keeper, id, cx)? {
+            WorkspaceBackend::Single(backend) => Some(backend),
+            WorkspaceBackend::Mixed => None,
+        }
+    }
+
+    /// How many driven herdr-core and tmux terminals a kept workspace holds.
+    pub(crate) fn kept_workspace_terminal_counts(
+        &self,
+        index: usize,
+        id: &str,
+        cx: &App,
+    ) -> (usize, usize) {
         let scope = scope(&self.endpoints[index]);
-        let store = cx.try_global::<Store>()?;
+        let Some(store) = cx.try_global::<Store>() else {
+            return (0, 0);
+        };
         let saved = store
             .in_workspace(&scope, id)
             .filter_map(|tab| match &tab.location {
@@ -77,7 +122,15 @@ impl SheprdWindow {
         let fallback = (Some(index) == self.core_host() && id == sheprd_session::DEFAULT_WORKSPACE)
             .then(|| self.core_terminals.fallback_terminal())
             .flatten();
-        owners(saved.chain(fallback))
+        let mut core = 0;
+        let mut tmux = 0;
+        for terminal in saved.chain(fallback) {
+            match TerminalBackend::owner(terminal) {
+                TerminalBackend::Tmux => tmux += 1,
+                TerminalBackend::Core | TerminalBackend::Herdr => core += 1,
+            }
+        }
+        (core, tmux)
     }
 
     fn pane_label(&self, backend: TerminalBackend, chat: Option<&str>) -> String {
@@ -90,9 +143,66 @@ impl SheprdWindow {
         }
     }
 
-    /// Keep native chat controls clear without resizing the PTY on pane focus changes.
+    /// What a Herdr 2 or tmux tab, or its menu, names: `terminal` when it is
+    /// one of the tab's panes, else its focused pane.
+    pub(crate) fn core_tab_backend(
+        &self,
+        id: TabId,
+        terminal: Option<&TerminalId>,
+        cx: &App,
+    ) -> Option<String> {
+        let tab = cx.try_global::<Store>()?.get(id)?;
+        let Some(Location::CoreTerminal { panes, active, .. }) = &tab.location else {
+            return None;
+        };
+        let terminal = terminal
+            .filter(|id| panes.contains(id))
+            .or_else(|| self.core_terminals.active_terminal(id))
+            .or_else(|| active.as_ref().filter(|id| panes.contains(id)))
+            .unwrap_or_else(|| panes.first());
+        let chat = self
+            .core_terminals
+            .drives(id)
+            .then(|| self.core_chat_key(id, terminal));
+        Some(self.pane_label(TerminalBackend::owner(terminal), chat.as_deref()))
+    }
+
+    /// The backend line of a Herdr 1 tab's menu, from its focused pane when
+    /// the tab holds it, which may be a T3 Code chat.
+    pub(crate) fn herdr_menu_backend(&self, panes: &[String]) -> String {
+        let pane = self
+            .live
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap.focused_pane_id.as_deref())
+            .filter(|pane| panes.iter().any(|id| id == pane))
+            .or_else(|| panes.first().map(String::as_str));
+        self.pane_label(TerminalBackend::Herdr, pane)
+    }
+
+    /// A menu's last line: the backend, muted and inert, under the rows.
+    pub(crate) fn render_menu_backend(&self, backend: String) -> Div {
+        div()
+            .debug_selector(|| "menu-backend".into())
+            .mt(px(4.))
+            .px(px(8.))
+            .py(px(6.))
+            .border_t_1()
+            .border_color(rgb(self.theme.active))
+            .text_color(rgb(self.theme.muted))
+            .min_w_0()
+            .truncate()
+            .child(fl!("tab-menu-backend", backend = backend))
+    }
+
+    /// Keep native chat controls clear of the corner label without resizing
+    /// the PTY on pane focus changes; nothing when the label is off.
     pub(crate) fn backend_label_height(&self) -> Pixels {
-        px(self.config.ui.size * 0.85 * 1.5 + 8.)
+        if self.config.tab_labels.backend {
+            px(self.config.ui.size * 0.85 * 1.5 + 8.)
+        } else {
+            px(0.)
+        }
     }
 
     pub(super) fn with_backend_label(
@@ -103,24 +213,15 @@ impl SheprdWindow {
         primary: bool,
         cx: &App,
     ) -> AnyElement {
+        if !self.config.tab_labels.backend {
+            return body;
+        }
         let label = match shown {
             Shown::Page(id) => {
-                let Some(tab) = cx.try_global::<Store>().and_then(|store| store.get(*id)) else {
+                let Some(label) = self.core_tab_backend(*id, None, cx) else {
                     return body;
                 };
-                let Some(Location::CoreTerminal { panes, active, .. }) = &tab.location else {
-                    return body;
-                };
-                let terminal = self
-                    .core_terminals
-                    .active_terminal(*id)
-                    .or_else(|| active.as_ref().filter(|id| panes.contains(id)))
-                    .unwrap_or_else(|| panes.first());
-                let chat = self
-                    .core_terminals
-                    .drives(*id)
-                    .then(|| self.core_chat_key(*id, terminal));
-                self.pane_label(TerminalBackend::owner(terminal), chat.as_deref())
+                label
             }
             Shown::Terminal if primary => {
                 if let Some(terminal) = self.core_terminals.fallback_terminal() {

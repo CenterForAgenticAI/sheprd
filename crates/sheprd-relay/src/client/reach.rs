@@ -34,22 +34,72 @@ pub async fn reach(endpoint: &Endpoint) -> Result<Connection> {
 /// mis-issued certificate could forge, fails with [`Error::PinMismatch`]
 /// and nothing is dialed.
 pub async fn reach_pinned(endpoint: &Endpoint, expected: Option<Pin>) -> Result<Connection> {
-    connect_endpoint(endpoint, expected, false).await
+    Ok(connect_endpoint(endpoint, expected, false).await?.0)
 }
 
-/// Connect an owner only when the selected HTTPS relay also hosts the browser guest.
-pub async fn reach_share(endpoint: &Endpoint, expected: Option<Pin>) -> Result<Connection> {
+/// [`reach_pinned`], for a listener: refuses locally with
+/// [`Error::ListenTokenRequired`] when `/v1/info` says the relay requires a
+/// listen token and `has_token` is false, avoiding QUIC connects and ban
+/// strikes on the relay without conflating an unverified HTTPS response with
+/// an authenticated [`crate::wire::Status::Forbidden`] from the pinned QUIC
+/// server.
+pub async fn reach_listen(
+    endpoint: &Endpoint,
+    expected: Option<Pin>,
+    has_token: bool,
+) -> Result<Connection> {
+    Ok(reach_listen_info(endpoint, expected, has_token).await?.0)
+}
+
+/// [`reach_listen`], with what the relay said of itself in `/v1/info`,
+/// such as whether it serves install links ([`Info::install_links`]).
+pub async fn reach_listen_info(
+    endpoint: &Endpoint,
+    expected: Option<Pin>,
+    has_token: bool,
+) -> Result<(Connection, Info)> {
+    let (addresses, reported, info) = quic(endpoint, false).await?;
+    let pin = trusted(reported, expected)?;
+    check_listen_token(&info, has_token)?;
+    let connection = first_reachable(&addresses, ATTEMPT, |address| connect(address, pin)).await?;
+    Ok((connection, info))
+}
+
+/// Refuses before dialing QUIC when `/v1/info` reports that the relay requires
+/// a listen token and this caller has none.
+fn check_listen_token(info: &Info, has_token: bool) -> Result<()> {
+    if info.listen_token && !has_token {
+        return Err(Error::ListenTokenRequired);
+    }
+    Ok(())
+}
+
+/// Connect an owner only when the selected HTTPS relay also hosts the browser
+/// guest, with what the relay said of itself: whether it holds sealed
+/// invitations ([`Info::invitations`]), so the owner's link can be short,
+/// link-preview cards ([`Info::cards`]), and static snapshots
+/// ([`Info::static_share_max_secs`]).
+pub async fn reach_share(endpoint: &Endpoint, expected: Option<Pin>) -> Result<(Connection, Info)> {
     connect_endpoint(endpoint, expected, true).await
+}
+
+/// Reads a relay's `/v1/info` without opening a QUIC connection.
+pub async fn fetch_info(endpoint: &Endpoint) -> Result<Info> {
+    let url = endpoint.info().to_string();
+    tokio::task::spawn_blocking(move || info(&url))
+        .await
+        .map_err(|_| Error::InfoFormat)?
 }
 
 async fn connect_endpoint(
     endpoint: &Endpoint,
     expected: Option<Pin>,
     require_viewer: bool,
-) -> Result<Connection> {
-    let (addresses, reported) = quic(endpoint, require_viewer).await?;
+) -> Result<(Connection, Info)> {
+    let (addresses, reported, info) = quic(endpoint, require_viewer).await?;
     let pin = trusted(reported, expected)?;
-    first_reachable(&addresses, ATTEMPT, |address| connect(address, pin)).await
+    let connection = first_reachable(&addresses, ATTEMPT, |address| connect(address, pin)).await?;
+    Ok((connection, info))
 }
 
 /// The pin to dial with: the one expected when there is one, which the
@@ -86,8 +136,9 @@ where
 }
 
 /// Where the relay's QUIC listens (every address its name resolves to, up
-/// to [`MAX_ADDRESSES`]), and its certificate's pin, from its `/v1/info`.
-async fn quic(endpoint: &Endpoint, require_viewer: bool) -> Result<(Vec<SocketAddr>, Pin)> {
+/// to [`MAX_ADDRESSES`]), its certificate's pin, and the rest of its
+/// `/v1/info`.
+async fn quic(endpoint: &Endpoint, require_viewer: bool) -> Result<(Vec<SocketAddr>, Pin, Info)> {
     let url = endpoint.info().to_string();
     let info = tokio::task::spawn_blocking(move || info(&url))
         .await
@@ -95,7 +146,7 @@ async fn quic(endpoint: &Endpoint, require_viewer: bool) -> Result<(Vec<SocketAd
     if require_viewer && !(info.websocket && info.share_viewer) {
         return Err(Error::NoShareViewer);
     }
-    let quic = info.quic.ok_or(Error::NoQuic)?;
+    let quic = info.quic.clone().ok_or(Error::NoQuic)?;
     let pin = pin(&quic)?;
     let host = endpoint.hostname();
     let addresses = tokio::net::lookup_host((host.as_str(), quic.port))
@@ -103,7 +154,7 @@ async fn quic(endpoint: &Endpoint, require_viewer: bool) -> Result<(Vec<SocketAd
         .map_err(Error::Resolve)?
         .take(MAX_ADDRESSES)
         .collect();
-    Ok((addresses, pin))
+    Ok((addresses, pin, info))
 }
 
 /// Reads `/v1/info` at `url`. Blocking.

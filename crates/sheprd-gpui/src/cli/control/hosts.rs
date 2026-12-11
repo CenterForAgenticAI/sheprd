@@ -2,7 +2,7 @@
 use super::{Args, BatchCommand, CliError, ExecCommand, batch, exec, unknown};
 use sheprd_control_protocol::protocol::hosts::{PortAction, QueueOp};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrCommand {
     Status,
     Checks,
@@ -14,6 +14,11 @@ pub enum PrCommand {
     Merge,
     /// Open the merge queue confirmation.
     Queue(QueueOp),
+    /// Trigger an asynchronous Greptile code review on `url` (or the caller's branch's PR).
+    Greptile {
+        url: Option<String>,
+        branch: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +40,10 @@ pub enum HostCommand {
         tag: String,
         paused: bool,
     },
+    /// Pause or resume every saved remote device (leaving Local connected).
+    PauseAll {
+        paused: bool,
+    },
     /// Replace a host's tags; none clears them.
     Tag {
         id: String,
@@ -44,6 +53,8 @@ pub enum HostCommand {
     Update(Option<String>),
     /// Ask to update Sheprd across every connected machine and this computer.
     UpdateAll,
+    /// Open the window that sets up every other host like this computer.
+    Setup,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +96,15 @@ pub enum AutomationCommand {
         file: std::path::PathBuf,
         host: Option<String>,
     },
+    /// Run an already-approved automation script with the window's active
+    /// selection, explicit typed inputs, or the caller's pane.
+    Run {
+        file: std::path::PathBuf,
+        trigger: Option<String>,
+        host: Option<String>,
+        selection: bool,
+        input: Option<sheprd_automation::report::RunInput>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +145,10 @@ pub(super) fn pr(args: &mut Args) -> Result<PrCommand, CliError> {
                 _ => return Err(unknown("pr queue", change)),
             })
         }
+        Some("greptile") => PrCommand::Greptile {
+            branch: args.text_option("--branch")?,
+            url: args.optional_text()?,
+        },
         _ => return Err(unknown("pr", verb)),
     })
 }
@@ -142,7 +166,17 @@ pub(super) fn host(args: &mut Args) -> Result<HostCommand, CliError> {
         },
         Some(verb @ ("pause" | "resume")) => {
             let paused = verb == "pause";
-            if let Some(tag) = args.text_option("--tag")? {
+            let all = args.flag("--all");
+            let tag = args.text_option("--tag")?;
+            if all {
+                if tag.is_some() || args.optional_text()?.is_some() {
+                    return Err(CliError::MissingArgument {
+                        command: if paused { "host pause" } else { "host resume" },
+                        what: "HOST, --tag TAG, or --all",
+                    });
+                }
+                HostCommand::PauseAll { paused }
+            } else if let Some(tag) = tag {
                 HostCommand::PauseTag { tag, paused }
             } else {
                 HostCommand::Pause {
@@ -171,6 +205,7 @@ pub(super) fn host(args: &mut Args) -> Result<HostCommand, CliError> {
                 HostCommand::Update(host)
             }
         }
+        Some("setup") => HostCommand::Setup,
         _ => return Err(unknown("host", verb)),
     })
 }
@@ -192,14 +227,122 @@ pub(super) fn security(args: &mut Args) -> Result<SecurityCommand, CliError> {
 pub(super) fn automation(args: &mut Args) -> Result<AutomationCommand, CliError> {
     let verb = args.verb().ok_or(CliError::MissingArgument {
         command: "automation",
-        what: "approve",
+        what: "approve|run",
     })?;
     Ok(match verb.to_str() {
         Some("approve") => AutomationCommand::Approve {
             host: args.text_option("--host")?,
             file: args.required("FILE")?.into(),
         },
+        Some("run") => parse_automation_run(args)?,
         _ => return Err(unknown("automation", verb)),
+    })
+}
+
+fn parse_automation_run(args: &mut Args) -> Result<AutomationCommand, CliError> {
+    use sheprd_automation::report::{InputKind, ItemRef, RunInput};
+
+    let trigger = args.text_option("--trigger")?;
+    let host = args.text_option("--host")?;
+    let selection = args.flag("--selection");
+
+    let collect = |args: &mut Args, flag: &'static str| -> Result<Vec<String>, CliError> {
+        args.options(flag)?
+            .into_iter()
+            .map(|value| value.into_string().map_err(CliError::InvalidEncoding))
+            .collect()
+    };
+
+    let spaces = collect(args, "--space")?;
+    let panes = collect(args, "--pane")?;
+    let prs = collect(args, "--pr")?;
+    let issues = collect(args, "--issue")?;
+    let repos = collect(args, "--repo")?;
+    let files = collect(args, "--file")?;
+
+    let kinds = [
+        (!spaces.is_empty(), InputKind::Space, spaces),
+        (!panes.is_empty(), InputKind::Pane, panes),
+        (!prs.is_empty(), InputKind::Pr, prs),
+        (!issues.is_empty(), InputKind::Issue, issues),
+        (!repos.is_empty(), InputKind::Repo, repos),
+        (!files.is_empty(), InputKind::File, files),
+    ];
+    let active: Vec<(InputKind, Vec<String>)> = kinds
+        .into_iter()
+        .filter(|(present, _, _)| *present)
+        .map(|(_, kind, vals)| (kind, vals))
+        .collect();
+    if active.len() > 1 || (selection && !active.is_empty()) {
+        return Err(CliError::InvalidValue("--selection"));
+    }
+    let input = match active.into_iter().next() {
+        Some((kind, vals)) => {
+            let mut items = Vec::with_capacity(vals.len());
+            for val in vals {
+                let item = match kind {
+                    InputKind::Space => {
+                        if val.starts_with('/') || val.contains('/') {
+                            ItemRef::Space {
+                                id: None,
+                                path: Some(val),
+                                name: None,
+                            }
+                        } else {
+                            ItemRef::Space {
+                                id: Some(val),
+                                path: None,
+                                name: None,
+                            }
+                        }
+                    }
+                    InputKind::Pane => ItemRef::Pane { id: val },
+                    InputKind::Pr => {
+                        let (repo, num_str) = match val.split_once('#') {
+                            Some((repo, num)) if !repo.is_empty() => (Some(repo.to_owned()), num),
+                            Some((_, num)) => (None, num),
+                            None => (None, val.as_str()),
+                        };
+                        let number = num_str
+                            .parse::<u64>()
+                            .ok()
+                            .filter(|n| *n > 0)
+                            .ok_or(CliError::InvalidValue("--pr"))?;
+                        ItemRef::Pr {
+                            repo,
+                            number: Some(number),
+                            pane: None,
+                        }
+                    }
+                    InputKind::Issue => {
+                        let (repo, num_str) = match val.split_once('#') {
+                            Some((repo, num)) if !repo.is_empty() => (Some(repo.to_owned()), num),
+                            Some((_, num)) => (None, num),
+                            None => (None, val.as_str()),
+                        };
+                        let number = num_str
+                            .parse::<u64>()
+                            .ok()
+                            .filter(|n| *n > 0)
+                            .ok_or(CliError::InvalidValue("--issue"))?;
+                        ItemRef::Issue { repo, number }
+                    }
+                    InputKind::Repo => ItemRef::Repo { path: val },
+                    InputKind::File => ItemRef::File { path: val },
+                };
+                items.push(item);
+            }
+            Some(RunInput::new(kind, items))
+        }
+        None => None,
+    };
+    let file = args.required("FILE")?.into();
+    Ok(AutomationCommand::Run {
+        file,
+        trigger,
+        host,
+        selection,
+        input,
     })
 }
 

@@ -19,6 +19,8 @@ mod attention;
 mod browser_pages;
 mod changes;
 mod convert;
+mod demo;
+mod displays;
 #[cfg(unix)]
 mod echo;
 mod empty_core;
@@ -34,6 +36,9 @@ mod hosts;
 mod indicators;
 mod layout;
 mod lend;
+mod library;
+mod load_history;
+mod machines;
 mod nearby;
 mod new_terminal;
 mod origins;
@@ -42,9 +47,12 @@ mod pairing;
 mod presence;
 mod prompt;
 mod pull_requests;
+mod recent_workspace;
+mod relay_share;
 mod rename;
 mod routes;
 mod service_worker;
+mod share;
 mod shared_files;
 mod shortcuts;
 mod show;
@@ -61,6 +69,9 @@ mod typed;
 mod unread;
 mod update;
 mod uploads;
+mod usage;
+#[cfg(unix)]
+mod vault;
 mod workspace;
 
 pub(crate) const ORIGIN: &str = "https://192.168.1.20:7443";
@@ -100,10 +111,13 @@ pub(crate) fn state_lending(
         apps: auth.apps(),
         auth: Mutex::new(auth),
         changes: Default::default(),
+        creations: Default::default(),
         computer: "Studio".into(),
         connected: Mutex::new(HashMap::new()),
+        demo: false,
         drivers: Default::default(),
         labels: labels::Labels::load(dir),
+        library: Some(dir.join("library").join("library.sqlite3")),
         favorites: Favorites::load(crate::app::favorites::file(dir)),
         fingerprint: authority.fingerprint().to_owned(),
         fleet: None,
@@ -113,15 +127,21 @@ pub(crate) fn state_lending(
         lending,
         live_activities: crate::app::config::ActivityDetail::default(),
         load: tokio::sync::watch::channel(None).1,
+        load_history: Arc::new(crate::load::history::Store::in_memory()),
         look: Look::load(dir),
         names: RwLock::new(names),
         near: Mutex::default(),
         opened: crate::web::attention::Opened::default(),
         port: 7443,
+        port_held: Default::default(),
         previews: Default::default(),
         privacy: Privacy::Generic,
         pull_requests,
         browser_tabs,
+        machines: tokio::sync::watch::channel(Arc::new(Default::default())).0,
+        machine_frames: Default::default(),
+        displays: tokio::sync::watch::channel(Arc::new(Default::default())).0,
+        display_frames: Default::default(),
         push: None,
         launches: Default::default(),
         pushes: Default::default(),
@@ -129,11 +149,16 @@ pub(crate) fn state_lending(
         reports: Mutex::new(report_limit()),
         seen: Mutex::new(seen),
         sharing: None,
+        recent_workspace: RecentWorkspaces::load(crate::app::recent_workspace::file(dir)),
         shortcuts: Shortcuts::load(crate::app::shortcuts::file(dir)),
         tags: Tags::load(crate::app::tags::file(dir)),
         typed: Typed::default(),
         updates: Mutex::default(),
         uploads: Uploads::new(dir),
+        usage: Default::default(),
+        // Never this computer's own keychain.
+        vault: crate::vault::Vault::new(dir, sheprd_credentials::Store::File),
+        agents: Default::default(),
     })
 }
 

@@ -4,12 +4,13 @@
 //! state; connection ownership stays in `endpoint`.
 mod activity_card;
 mod add_device;
+mod add_window;
 #[cfg(feature = "cloud")]
 mod catalog;
 #[cfg(feature = "coder")]
 pub(super) mod coder;
 pub(crate) use add_device::enter;
-mod discover;
+pub(crate) mod discover;
 mod error;
 mod fleet_choice;
 mod host_key;
@@ -26,6 +27,12 @@ pub(crate) mod setup;
 mod wsl;
 
 pub(super) use add_device::Setup;
+pub(super) use add_window::AddDevice;
+pub(crate) use add_window::key_bindings as add_device_key_bindings;
+#[cfg(test)]
+pub(crate) use add_window::{
+    is_open as add_device_window_open, test_window as add_device_test_window,
+};
 pub(crate) use error::Error;
 pub(crate) use host_menu::HostMenu;
 pub(super) use nearby::NearbySetup;
@@ -188,19 +195,6 @@ impl SheprdWindow {
             .collect()
     }
 
-    /// Whether the open page is a cloud provider's pane of Add Device.
-    pub(in crate::menu) fn cloud_dialog_open(&self) -> bool {
-        #[cfg(feature = "coder")]
-        if self.menu.page == Some(Page::AddCoder) {
-            return true;
-        }
-        #[cfg(feature = "cloud")]
-        if matches!(self.menu.page, Some(Page::AddCloud(_) | Page::AddProvider)) {
-            return true;
-        }
-        false
-    }
-
     /// The open cloud provider's pane of Add Device, if one is open.
     pub(in crate::menu) fn render_cloud_dialog(
         &self,
@@ -208,15 +202,15 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         #[cfg(feature = "coder")]
-        if self.menu.page == Some(Page::AddCoder) {
+        if self.menu.add.page == Some(Page::AddCoder) {
             return Some(self.render_add_coder(compact, cx).into_any_element());
         }
         #[cfg(feature = "cloud")]
-        if self.menu.page == Some(Page::AddProvider) {
+        if self.menu.add.page == Some(Page::AddProvider) {
             return Some(self.render_add_provider(compact, cx).into_any_element());
         }
         #[cfg(feature = "cloud")]
-        if let Some(Page::AddCloud(provider)) = self.menu.page {
+        if let Some(Page::AddCloud(provider)) = self.menu.add.page {
             return Some(
                 self.render_add_cloud(provider, compact, cx)
                     .into_any_element(),
@@ -572,8 +566,7 @@ impl SheprdWindow {
             return;
         }
         tracing::info!(category = "device_setup", "Opening Add Device");
-        self.open_add_device(window, cx);
-        cx.notify();
+        self.reopen_add_device(window, cx);
     }
 
     /// Opens Settings > Cloud devices on `provider`'s tab.
@@ -584,7 +577,12 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dismiss_menu(window, cx);
+        // Add Device or the host menu: whichever asked is done.
+        if self.in_add_device(window) {
+            self.close_add_device(cx);
+        } else {
+            self.dismiss_menu(window, cx);
+        }
         #[cfg(not(test))]
         crate::settings_window::open_cloud(cx.weak_entity(), Some(provider), cx);
         #[cfg(test)]

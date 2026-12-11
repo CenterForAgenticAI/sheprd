@@ -1,6 +1,7 @@
 use super::Source;
 use sheprd_client::protocol::ClientShellWorktree;
 
+#[derive(Clone)]
 pub(crate) struct WorkspaceTarget {
     pub(in crate::menu) boot_id: String,
     pub(in crate::menu) id: String,

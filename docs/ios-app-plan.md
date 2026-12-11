@@ -100,10 +100,14 @@ This is a new module beside `web/`. It reads the same hub and uses the same
   - The client sends `subscribe {home}`, `{chat, pane, after_revision}`, or
     `{term, pane, size?}`, and their `unsubscribe`s, and `term_scroll
     {pane, lines}`.
-  - The server sends `home` (whole value, coalesced at 400 ms),
+  - The server sends `home` (whole value, coalesced at 400 ms; then
+    `home_changes`, the workspaces that changed, when asked),
     `chat_changes {pane, revision, changes: [Change]}` (coalesced at 120 ms),
     `term_screen {pane, rows: [[Run]]}` (only when it changed, 300 ms), and
     `reload {view}` when the client lagged past the bounded queue.
+  - `?compress=deflate` sends `home` and `home_changes` as binary frames
+    of one DEFLATE stream, several times smaller than their JSON; the
+    rest stays text.
   - Commands keep the existing `POST` routes. The socket carries
     subscriptions and data, not writes, so one rate-limit and `Origin`
     policy still covers every write.
@@ -136,7 +140,7 @@ mirrored. Bearer auth as today (`Authorization: Bearer TOKEN`).
   "fingerprint": "64 uppercase hex",
   "connected": true,
   "waiting": 1,
-  "load": {"cores": 10, "cpu": 47, "load5_tenths": 42, "memory": 67},
+  "load": {"cores": 10, "cpu": 47, "load5_tenths": 42, "memory": 67, "memory_bytes": 34359738368},
   "working": 2,
   "version": "20261106.1",
   "workspaces": [{
@@ -269,10 +273,30 @@ phone searches its own index of the chats it has cached instead.
 `GET /api/v2/live` upgrades to a WebSocket. Text frames only, one JSON
 object each, at most 4 KiB from the phone; binary frames close the socket.
 
+`GET /api/v2/live?compress=deflate` asks for the lists compressed: each
+`home` and `home_changes` then goes out as one binary frame instead of a
+text frame. A binary frame is raw DEFLATE (RFC 1951, no zlib or gzip
+header), all of one socket's binary frames continuing a single stream,
+each ending in a sync flush (an empty stored block, `00 00 ff ff`). The
+phone keeps one inflater per socket and inflates every binary frame in
+order, each to exactly one JSON message. The JSON compresses about
+sixfold, and a message that repeats much of one within the stream's last
+32 KiB, such as a workspace sent again after one row changed, costs little
+more than what changed. A frame that does not inflate breaks the stream:
+the phone closes the socket and connects again. Every other message stays
+a text frame: a terminal screen or a transcript can hold a secret beside
+text an attacker chose (a token on screen beside a page an agent read),
+and compressing the two together tells whoever sees the encrypted frame
+sizes how much of the secret a guess matched (CRIME, BREACH). Another
+value, or none, gets only text frames, as does a daemon that predates
+compression, so the phone reads both. The phone's own frames stay text.
+`Fixtures/v2/live_deflate.json` holds such frames, base64, and the
+messages they inflate to.
+
 The phone sends:
 
 ```json
-{"type": "subscribe", "view": "home"}
+{"type": "subscribe", "view": "home", "changes": true}
 {"type": "subscribe", "view": "chat", "pane": "p1", "since": {"epoch": "uuid", "seq": 41}, "drafts": true}
 {"type": "subscribe", "view": "term", "pane": "p2", "size": {"cols": 46, "rows": 30}}
 {"type": "unsubscribe", "view": "chat", "pane": "p1"}
@@ -288,6 +312,11 @@ at most eight views; when it is full, a view a screen shows takes a
 background chat's place, which ends with `error` "this chat gave way to
 a view on screen", and a background chat never takes another view's
 place. The phone follows at most three in the background per computer.
+
+`changes` is optional and only read for `home`: `true` says the phone
+reads `home_changes`, so after the first `home` the daemon sends only
+what changed. Without it every `home` goes out whole, as apps before
+`home_changes` expect.
 
 `drafts` (multi-device drafts) is optional and only read for `chat`:
 `true` says the phone reads the chat's `draft` changes, the unsent text of its composers, which
@@ -331,6 +360,7 @@ The daemon sends:
 
 ```json
 {"type": "home", "home": {}}
+{"type": "home_changes", "home": {"workspaces": []}, "order": ["w1", "w2"]}
 {"type": "chat_snapshot", "pane": "p1", "cursor": {"epoch": "uuid", "seq": 41}, "connected": true, "transcript": {}}
 {"type": "chat_resumed", "pane": "p1", "cursor": {"epoch": "uuid", "seq": 41}, "connected": true}
 {"type": "chat_changes", "pane": "p1", "changes": [{"cursor": {"epoch": "uuid", "seq": 42}, "change": {"change": "append", "id": 7, "text": "…"}}]}
@@ -353,7 +383,15 @@ The daemon sends:
   chat, `chat_resumed` when `since` equals the chat's cursor, otherwise
   `chat_snapshot`; for a terminal, `term_screen`.
 - `home` is sent whole after each burst of changes, gathered 400 ms, and
-  never for streamed text alone. `chat_changes` gathers 120 ms. Each
+  never for streamed text alone. To a phone that subscribed with
+  `changes`, each after the first is a `home_changes` instead: `home`
+  holds every field of the home, but only the workspaces that differ
+  from the last one sent, and `order` every workspace's id in order. The
+  phone builds the whole home from it, taking each workspace `home`
+  lacks from its own copy; one that names a workspace in neither (or
+  arrives before any `home`) means the phone lost track, and it closes
+  the socket and connects again, which starts with a whole `home`. The
+  daemon sends a whole `home` instead whenever a workspace id repeats. `chat_changes` gathers 120 ms. Each
   change carries the cursor it leads to. A phone that sees a gap (another
   epoch, or a `seq` that is not one more) subscribes again with its
   cursor.
@@ -397,6 +435,24 @@ app learns the pane it should open:
   on branch `pr/N`), and `{"kind": "checkout", "path"}` opens a checkout
   `new/sources` listed. `"opens": "shell"` lands in the checkout's shell
   instead of a chat; `prompt` and `start` are then ignored.
+- `POST /api/v2/creations` takes the same body and makes the workspace in
+  the background. It refuses what the waiting route would refuse at once,
+  else answers 202 `{"id": "c1", "step": "checking_out"}` before Git
+  starts. `GET /api/v2/creations/{id}` answers `{"step", "elapsed_ms",
+  "created"?, "error"?}`, where `step` is `fetching`, `checking_out`,
+  `opening`, `starting_chat`, `done` (with `created`, as the waiting route
+  answers) or `failed` (with `error`). Only the device that asked sees a
+  creation, which is kept ten minutes once it ends; a device runs at most
+  four at once. The phone checks every half second. An older computer
+  answers 404, and the phone waits on `POST /api/v2/workspaces` instead.
+- `PUT /api/v2/new/recent` takes what the New Workspace form just made a
+  workspace with, `{"folder", "project", "start", "opens", "agent",
+  "least_busy"}`, where `start` is `folder`, `new_branch`, `branch`, `pull`,
+  `issue`, or `checkout`. The computer stamps it `updated_ms` by its own
+  clock, keeps it, and carries it in `home` as `recent_workspace`, so the
+  form opens the same way on every phone: each takes the latest among its
+  computers. An older computer answers 404, and only the phone that made
+  the workspace remembers it.
 - `GET /api/v2/new/sources?cwd=` answers what a worktree of that offered
   folder's repository may start from: `{"branches": ["fix-1"],
   "checkouts": [{"path", "branch"?}], "repository": {"host", "owner",
@@ -467,6 +523,14 @@ app learns the pane it should open:
   not open. The phone names no release: Sheprd's own updater checks,
   verifies, and installs, then restarts the daemon from the new binary. A
   daemon older than this route answers 404, so that one update is by hand.
+- `GET /api/v2/load/history?range=24h|7d|30d|90d` answers `{"step_minutes",
+  "end_ms", "cpu", "memory"}`: per step, oldest first, the busiest half hour
+  in it (its 95th percentile share), or null where the daemon kept no
+  samples. Steps grow with the range so an answer holds 48 at most (30 min,
+  4 h, 1 day, 2 days), aligned to the Unix epoch, so a day step starts at
+  midnight UTC. The daemon keeps 90 days of half hours in
+  `load-history.json` in its state directory (`load/history.rs`). An older
+  daemon answers 404, and the computer's page leaves the chart out.
 - Both wait up to 10 s for the chat's program to report in, then send the
   first prompt if it is not blank. `pane` is `null` when the chat was not
   listed in time; `prompted` is false when there was no prompt or the
@@ -735,9 +799,18 @@ field order:
   `finished.pr.N`; it opens the app's pull request screen, or Safari when
   the app cannot name the host. The chat program lists such a pull request
   once in every turn that touches it, so the daemon sees each turn's.
+- `next` appears only on a `turn_ended` whose own reply ends with a
+  [suggested next message](rich-chat.md#suggested-next-message)
+  (`::next Commit and open a PR`), and only under excerpt privacy, as that
+  text. The phone offers it as an action that sends it to the chat as a
+  prompt; `body` never holds the `::next` line. `more` holds the reply's
+  other suggestions, at most two, in order; with any, the extension
+  registers a per-push category `finished.nexts.<digest>` with one action
+  per suggestion, titled with its text. `more` is left out when empty and
+  dropped before `next` when the payload does not fit.
 - The privacy setting decides what `body` quotes.
 - `body` is shortened, ending in `…`, until the whole payload fits 4 KB;
-  `pr` is dropped before the push fails to fit.
+  `next`, then `pr`, are dropped before the push fails to fit.
 
 **A clear** (the last question was answered from any client) is push type
 `background`, priority 5:

@@ -112,3 +112,40 @@ fn patches_cover_every_region_the_stream_replaces() {
         );
     }
 }
+
+#[test]
+fn a_suggested_next_message_is_never_shown() {
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![entry(
+        1,
+        EntryKind::Agent {
+            text: "Tests pass.\n::next Commit and open a PR\n```\n::next In code\n```".into(),
+        },
+    )];
+    let html = chat(&workspace(vec![]), &row("p1"), &view(transcript), 0).into_string();
+    assert!(html.contains("Tests pass."));
+    assert!(!html.contains("Commit and open a PR"), "{html}");
+    assert!(html.contains("::next In code"));
+}
+
+#[test]
+fn a_captioned_image_shows_its_caption_and_download_link() {
+    let mut transcript = Transcript::new("Claude");
+    let image = sheprd_chat_protocol::Image::new("image/png", "AAAA".to_owned()).unwrap();
+    transcript.entries = vec![entry(
+        1,
+        EntryKind::Image {
+            author: sheprd_chat_protocol::Author::Agent,
+            image,
+            caption: Some("D · pill holds sort + filter\nMatches the viewer".to_owned()),
+        },
+    )];
+    let html = chat(&workspace(vec![]), &row("p1"), &view(transcript), 0).into_string();
+    assert!(html.contains("<figcaption"), "{html}");
+    assert!(html.contains("D · pill holds sort + filter"), "{html}");
+    assert!(html.contains("Matches the viewer"), "{html}");
+    assert!(
+        html.contains(r#"download="d-pill-holds-sort-filter.png""#),
+        "{html}"
+    );
+}

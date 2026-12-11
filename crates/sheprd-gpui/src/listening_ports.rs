@@ -4,16 +4,19 @@
 //! Every host has its own worker thread scanning it every few seconds through
 //! one long-lived `sh`: a local one for this machine, the host's own over SSH
 //! for a remote one, and a distribution's own through `wsl.exe` for WSL. A
-//! Windows host, and this machine when it runs Windows, is scanned through
-//! PowerShell instead (`windows`). The UI thread only starts and stops
-//! workers and takes their answers on later ticks, so a slow `lsof` or an
-//! unreachable host never blocks rendering or delays another host.
+//! Windows SSH host is scanned through PowerShell instead (`windows`), and
+//! this machine, when it runs Windows, in this process with no PowerShell
+//! (`native`). The UI thread only starts and stops workers and takes their
+//! answers on later ticks, so a slow `lsof` or an unreachable host never
+//! blocks rendering or delays another host.
 // i18n: migrated
 
 mod command_line;
 mod core;
 pub(crate) use core::Place;
 mod error;
+#[cfg(any(windows, test))]
+mod native;
 mod render;
 mod scan;
 pub(crate) mod tunnel;
@@ -26,22 +29,19 @@ mod tests;
 
 use crate::{
     Result,
-    system_load::Stop,
+    host_feed::{self, Feed, Reader},
     usage::{Host, Shell},
     windows_host::Session as WindowsSession,
 };
 pub(crate) use render::{chips, close_button};
 #[cfg(test)]
 pub(crate) use scan::Owner;
-// The Ports section's Unix scan reads its addresses the same way.
-#[cfg(unix)]
-pub(crate) use scan::listener;
 pub(crate) use scan::{Bind, Link, Origin, Port, Scan, parse};
 use sheprd_client::ConnectTarget;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, mpsc},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -54,8 +54,9 @@ const INTERVAL: Duration = Duration::from_secs(5);
 /// A host that could not be scanned is tried again after this long.
 const RETRY: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(15);
-/// Hosts are few; an unbounded endpoint list still cannot start more workers.
-const HOST_LIMIT: usize = 16;
+/// Each host takes a thread and a shell kept open. A fleet of dozens of
+/// hosts all get one; an unbounded endpoint list still cannot start more.
+const HOST_LIMIT: usize = 64;
 
 /// The daemon an endpoint shows. A port is listed under one of its
 /// workspaces only when the port's pane belongs to this daemon, so two
@@ -151,12 +152,20 @@ enum Scanner {
     Shell(Shell),
     /// A Windows host's PowerShell, printing the same lines on its own.
     Windows(WindowsSession),
+    /// This Windows machine, read in this process (`native`).
+    #[cfg(windows)]
+    Native,
+    /// The demo's computer, whose terminals run nothing and listen on no
+    /// port; nothing on this machine is read.
+    Demo,
 }
 
 /// The scanner for `host`. `windows` is whether it answered as a Windows
 /// host before, so a reconnect goes straight to PowerShell.
 fn open(host: &Host, windows: bool) -> Result<Scanner> {
     match host {
+        Host::Local if crate::demo::active() => Ok(Scanner::Demo),
+        Host::Demo => Ok(Scanner::Demo),
         Host::Local => local(),
         Host::Ssh(target) if windows => windows_scanner(target),
         // A Windows host's `cmd.exe` or PowerShell cannot start `/bin/sh`;
@@ -217,13 +226,12 @@ fn local_shell() -> Result<Shell> {
     Ok(Shell::start(command)?)
 }
 
-/// Windows has neither `ss` nor `lsof`; this machine is scanned as a Windows
-/// host is.
+/// Windows has neither `ss` nor `lsof`. This machine is read in this
+/// process rather than through a Windows host's PowerShell script, which
+/// endpoint protection blocks when an app starts it every few seconds.
 #[cfg(windows)]
 fn local() -> Result<Scanner> {
-    WindowsSession::local(&windows::script())
-        .map(Scanner::Windows)
-        .map_err(failed)
+    Ok(Scanner::Native)
 }
 
 fn scan(scanner: &mut Scanner) -> Result<Scan> {
@@ -233,6 +241,9 @@ fn scan(scanner: &mut Scanner) -> Result<Scan> {
             parse(&output.stdout)
         }
         Scanner::Windows(session) => parse(&session.sample(STEP_TIMEOUT).map_err(failed)?),
+        #[cfg(windows)]
+        Scanner::Native => parse(&native::sample().map_err(failed)?),
+        Scanner::Demo => Ok(Scan::default()),
     }
 }
 
@@ -240,35 +251,23 @@ fn failed(error: impl Into<crate::Error>) -> crate::Error {
     Error::Scan(Box::new(error.into())).into()
 }
 
-struct Worker {
-    stop: Arc<Stop>,
-    results: mpsc::Receiver<Result<Scan>>,
-}
+/// Every scanned host's scanner, shared by the windows that list it.
+static FEEDS: std::sync::LazyLock<host_feed::Pool<Host, Scan>> =
+    std::sync::LazyLock::new(host_feed::Pool::default);
 
-impl Drop for Worker {
-    /// The thread ends after its current scan; nothing waits for it here.
-    fn drop(&mut self) {
-        self.stop.stop();
-    }
-}
-
-fn spawn(host: Host) -> Option<Worker> {
-    let stop = Arc::new(Stop::default());
-    let (sender, results) = mpsc::sync_channel(2);
-    let shared = stop.clone();
-    let spawned = thread::Builder::new()
-        .name("herdr-listening-ports".into())
-        .spawn(move || run(&host, &shared, &sender));
-    match spawned {
-        Ok(_) => Some(Worker { stop, results }),
-        Err(error) => {
+fn spawn(host: Host) -> Option<Reader<Scan>> {
+    FEEDS.read(&host.clone(), 2, move |feed| {
+        let spawned = thread::Builder::new()
+            .name("herdr-listening-ports".into())
+            .spawn(move || run(&host, &feed));
+        if let Err(error) = &spawned {
             tracing::warn!(category = "listening-ports", %error, "could not start a port scanner");
-            None
         }
-    }
+        spawned.is_ok()
+    })
 }
 
-fn run(host: &Host, stop: &Stop, results: &mpsc::SyncSender<Result<Scan>>) {
+fn run(host: &Host, feed: &Feed<Scan>) {
     let mut scanner: Option<Scanner> = None;
     // Once a host answers through PowerShell it stays a Windows host.
     let mut windows = false;
@@ -287,12 +286,7 @@ fn run(host: &Host, stop: &Stop, results: &mpsc::SyncSender<Result<Scan>>) {
             ports
         });
         let due = Instant::now() + if result.is_ok() { INTERVAL } else { RETRY };
-        match results.try_send(result) {
-            // The UI is behind; it will take the next one.
-            Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
-            Err(mpsc::TrySendError::Disconnected(_)) => return,
-        }
-        if !stop.wait(due) {
+        if !feed.publish(result) || !feed.wait(due) {
             return;
         }
     }
@@ -311,19 +305,19 @@ struct Reading {
 
 impl Reading {
     /// Whether anything shown changed.
-    fn apply(&mut self, result: Result<Scan>) -> bool {
+    fn apply(&mut self, result: &Result<Scan>) -> bool {
         match result {
             Ok(scan) => {
                 self.error = None;
-                if scan == self.scan {
+                if *scan == self.scan {
                     return false;
                 }
-                self.scan = scan;
+                self.scan = scan.clone();
                 true
             }
             Err(error) => {
                 // The display boundary: the cause says what went wrong.
-                let text = crate::i18n::errors::with_causes(&error);
+                let text = crate::i18n::errors::with_causes(error);
                 // Nothing shown changes; the reason is logged once, not every retry.
                 if self.error.as_deref() != Some(text.as_str()) {
                     tracing::warn!(category = "listening-ports", error = ?error, "could not scan listening ports");
@@ -337,8 +331,8 @@ impl Reading {
 
 #[derive(Default)]
 struct Monitor {
-    /// None once its thread could not start or has ended.
-    worker: Option<Worker>,
+    /// None once its thread could not start.
+    worker: Option<Reader<Scan>>,
     reading: Reading,
 }
 
@@ -457,8 +451,8 @@ impl ListeningPorts {
         }
         for monitor in self.monitors.values_mut() {
             while let Some(worker) = &monitor.worker {
-                match worker.results.try_recv() {
-                    Ok(result) => changed |= monitor.reading.apply(result),
+                match worker.try_recv() {
+                    Ok(result) => changed |= monitor.reading.apply(&result),
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => monitor.worker = None,
                 }

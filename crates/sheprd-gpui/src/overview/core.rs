@@ -24,8 +24,8 @@ const TITLE_LIMIT: usize = 200;
 
 /// The key the user's marks remember a herdr-core agent by: its folder, or
 /// its terminal without one, and its name. None for a terminal no agent
-/// runs in. The Dock badge finds an agent's row by it.
-#[cfg(any(target_os = "macos", windows, test))]
+/// runs in. The app badge finds an agent's row by it.
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 pub(crate) fn core_agent_key(info: &sheprd_backend::TerminalInfo) -> Option<Key> {
     let agent = sheprd_core_client::agent_name(info)?;
     Some(key_named(info, agent))
@@ -137,7 +137,10 @@ impl SheprdWindow {
                     .unwrap_or_else(|| name.clone());
                 Some(Row {
                     key: key_named(info, name.clone()),
-                    state: State::of(info.agent),
+                    state: State::of(
+                        self.core_reading(&crate::core_terminals::Host::Local, info)
+                            .turn(),
+                    ),
                     title,
                     detail: name.clone(),
                     identity: Some(name),
@@ -164,9 +167,12 @@ impl SheprdWindow {
     pub(super) fn observe_core_overview(&mut self, now: SystemTime) -> Vec<String> {
         let mut listed = Vec::new();
         for info in self.core_terminals.chat_terminals() {
+            let status = self
+                .core_reading(&crate::core_terminals::Host::Local, info)
+                .turn();
             self.overview
                 .since
-                .observe_one(ENDPOINT, info.id.as_str(), info.agent, now);
+                .observe_one(ENDPOINT, info.id.as_str(), status, now);
             listed.push(info.id.to_string());
         }
         listed

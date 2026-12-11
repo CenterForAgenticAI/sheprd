@@ -11,6 +11,7 @@ fn status(connected: usize) -> Status {
         address_details: Default::default(),
         version: "dev".into(),
         port: 7443,
+        port_held_by: None,
         addresses: vec!["https://192.168.1.20:7443".into()],
         fingerprint: "5F:2A".into(),
         computer: String::new(),
@@ -21,6 +22,7 @@ fn status(connected: usize) -> Status {
         relays: Default::default(),
         github_asks: 0,
         voice_asks: 0,
+        shares: Default::default(),
     }
 }
 
@@ -55,7 +57,11 @@ fn window(
     };
     cx.update(|_, cx| {
         Supervisor::fixture(cx, config.clone(), unreachable);
-        Supervisor::set_health(cx, Health::Running(status(connected)), Some(devices));
+        Supervisor::set_health(
+            cx,
+            Health::Running(Box::new(status(connected))),
+            Some(devices),
+        );
     });
     view.update(cx, |view, _| view.config.remote = config);
     draw(cx);
@@ -74,9 +80,10 @@ fn the_title_bar_offers_pairing_until_a_phone_is_paired(cx: &mut TestAppContext)
     let account = cx.debug_bounds("titlebar-account-slot").unwrap();
     assert!(remote.right() <= account.left(), "{remote:?} {account:?}");
     cx.simulate_click(remote.center(), Modifiers::none());
-    view.read_with(cx, |view, _| {
-        assert_eq!(view.menu.page, Some(Page::RemoteControl));
-    });
+    cx.run_until_parked();
+    // Pairing opens its own window; the main one holds no dialog.
+    assert!(cx.update(|_, cx| super::super::dialog::is_open(cx)));
+    view.read_with(cx, |view, _| assert!(view.menu.page.is_none()));
 }
 
 #[gpui::test]

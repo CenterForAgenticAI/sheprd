@@ -2,10 +2,10 @@
 //! and the prompt it was last sent, which titles the pane and names its tab.
 //!
 //! Reports go through Herdr's JSON API on a worker thread from a mailbox that
-//! keeps only the latest activity and prompt, so a slow daemon never holds up
+//! keeps only the latest standing and prompt, so a slow daemon never holds up
 //! the chat.
 
-mod naming;
+pub(crate) mod naming;
 #[cfg(feature = "tmux")]
 mod tmux;
 
@@ -19,7 +19,10 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::{Error, Result, session::Activity};
+use sheprd_chat_protocol::Standing;
+use sheprd_client::protocol::AgentStatus;
+
+use crate::{Error, Result};
 
 /// The report source, so Herdr can tell these reports from its own detection.
 const SOURCE: &str = "herdr-acp";
@@ -54,20 +57,32 @@ impl Target {
 
 #[derive(Default)]
 struct Mailbox {
-    activity: Option<Activity>,
     closing: bool,
     /// The agent's new display name, after the chat switched agents.
     display: Option<String>,
     prompt: Option<String>,
+    standing: Option<Standing>,
 }
 
-/// Replaces the activity waiting to be reported.
+/// The state Herdr shows for a chat at `standing`. Herdr knows no failure or
+/// sign-in: both wait on the person as a question does. An agent still
+/// starting is idle, as one that went from working to idle would be announced
+/// as finished.
+fn state(standing: Standing) -> AgentStatus {
+    match standing {
+        Standing::Working => AgentStatus::Working,
+        standing if standing.needs_user() => AgentStatus::Blocked,
+        _ => AgentStatus::Idle,
+    }
+}
+
+/// Replaces the standing waiting to be reported.
 pub(crate) struct Report(Arc<(Mutex<Mailbox>, Condvar)>);
 
 impl Report {
-    pub(crate) fn report(&self, activity: Activity) {
+    pub(crate) fn report(&self, standing: Standing) {
         let (lock, wake) = &*self.0;
-        lock.lock().unwrap_or_else(PoisonError::into_inner).activity = Some(activity);
+        lock.lock().unwrap_or_else(PoisonError::into_inner).standing = Some(standing);
         wake.notify_one();
     }
 
@@ -136,9 +151,20 @@ fn run(
     // the chat, so a failed announcement is sent again after `RETRY`.
     let mut reported = false;
     let mut announced = false;
+    // The state Herdr has not taken yet, sent again after `RETRY`: a chat
+    // may stay in one for hours, and nothing else would correct the pane.
+    let mut unsent: Option<AgentStatus> = None;
     // The tab label this chat gave last, so a label the user typed since
     // is left alone, and closing puts the agent's name back.
     let mut given: Option<String> = None;
+    // The first prompt's workspace rename, tracked separately from `title` so
+    // a later prompt arriving during a retry does not overwrite the first.
+    enum WorkspaceName {
+        Pending,
+        Retry { label: String, attempts: u32 },
+        Done,
+    }
+    let mut workspace_name = WorkspaceName::Pending;
     // The latest prompt's title until Herdr has it and the tab is named,
     // tried again after `RETRY` up to `TITLE_ATTEMPTS` times.
     let mut title: Option<(String, u32)> = None;
@@ -148,15 +174,21 @@ fn run(
     // label left with the old name for one the user gave.
     let mut relabel: Option<(String, u32)> = None;
     loop {
-        let (activity, renamed, prompt, closing) = {
+        let (standing, renamed, prompt, closing) = {
             let (lock, wake) = mailbox;
             let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            while state.activity.is_none()
+            while state.standing.is_none()
                 && state.display.is_none()
                 && state.prompt.is_none()
                 && !state.closing
             {
-                if reported && (!announced || title.is_some() || relabel.is_some()) {
+                if unsent.is_some()
+                    || reported
+                        && (!announced
+                            || title.is_some()
+                            || relabel.is_some()
+                            || matches!(workspace_name, WorkspaceName::Retry { .. }))
+                {
                     let (next, waited) = wake
                         .wait_timeout(state, RETRY)
                         .unwrap_or_else(PoisonError::into_inner);
@@ -169,7 +201,7 @@ fn run(
                 }
             }
             (
-                state.activity.take(),
+                state.standing.take(),
                 state.display.take(),
                 state.prompt.take(),
                 state.closing,
@@ -178,31 +210,32 @@ fn run(
         if let Some(renamed) = renamed.filter(|renamed| *renamed != display) {
             // The tab still named after the agent before takes the new
             // name below, and the pane's metadata goes out again with it.
-            // Two quick switches still rename from the name it shows.
-            let shown = relabel
-                .take()
-                .map_or_else(|| display.clone(), |(shown, _)| shown);
-            relabel = Some((shown, 0));
+            // Two quick switches still rename from the name it shows. Once a
+            // prompt has named the tab, switching agents leaves that title.
+            if given.is_none() {
+                let shown = relabel
+                    .take()
+                    .map_or_else(|| display.clone(), |(shown, _)| shown);
+                relabel = Some((shown, 0));
+            }
             display = renamed;
             announced = false;
         }
-        if let Some(activity) = activity {
-            let state = match activity {
-                Activity::Idle => "idle",
-                Activity::Working => "working",
-                Activity::Blocked => "blocked",
-            };
-            let _ = report_state(target, state, &mut seq);
+        unsent = standing.map(state).or(unsent);
+        if let Some(status) = unsent.filter(|_| !closing) {
+            if report_state(target, status, &mut seq).is_ok() {
+                unsent = None;
+            }
             reported = true;
         }
         if reported
             && !closing
             && let Some((shown, attempts)) = relabel.take()
         {
-            match rename_tab(target, &shown, given.as_deref(), &display, false) {
-                Ok(true) => given = None,
+            match rename_tab(target, &shown, None, &display, false) {
+                Ok((true, _)) => given = None,
                 // A label the user gave stays.
-                Ok(false) => {}
+                Ok((false, _)) => {}
                 Err(_) if attempts + 1 < TITLE_ATTEMPTS => relabel = Some((shown, attempts + 1)),
                 Err(_) => {}
             }
@@ -221,8 +254,15 @@ fn run(
             .is_ok();
         }
         if let Some(latest) = prompt.as_deref().and_then(naming::title) {
+            if matches!(workspace_name, WorkspaceName::Pending) {
+                workspace_name = WorkspaceName::Retry {
+                    label: naming::label(&latest),
+                    attempts: 0,
+                };
+            }
             title = Some((latest, 0));
         }
+        let mut workspace_id = None;
         if reported
             && !closing
             && let Some((latest, attempts)) = title.take()
@@ -237,17 +277,36 @@ fn run(
                     "display_agent": display, "title": latest, "seq": seq.next()}),
             )
             .is_ok();
-            let label = naming::label(&display, &latest);
-            let named = match rename_tab(target, &display, given.as_deref(), &label, true) {
-                Ok(true) => {
-                    given = Some(label);
-                    true
-                }
-                Ok(false) => true,
-                Err(_) => false,
-            };
+            let label = naming::label(&latest);
+            let (named, tab_workspace) =
+                match rename_tab(target, &display, given.as_deref(), &label, true) {
+                    Ok((true, workspace_id)) => {
+                        given = Some(label);
+                        (true, workspace_id)
+                    }
+                    Ok((false, workspace_id)) => (true, workspace_id),
+                    Err(_) => (false, None),
+                };
+            workspace_id = tab_workspace;
             if !(titled && named) && attempts + 1 < TITLE_ATTEMPTS {
                 title = Some((latest, attempts + 1));
+            }
+        }
+        if reported
+            && !closing
+            && matches!(workspace_name, WorkspaceName::Retry { .. })
+            && let WorkspaceName::Retry { label, attempts } =
+                std::mem::replace(&mut workspace_name, WorkspaceName::Done)
+        {
+            match rename_workspace(target, workspace_id.as_deref(), &label) {
+                Ok(_) => workspace_name = WorkspaceName::Done,
+                Err(_) if attempts + 1 < TITLE_ATTEMPTS => {
+                    workspace_name = WorkspaceName::Retry {
+                        label,
+                        attempts: attempts + 1,
+                    };
+                }
+                Err(_) => workspace_name = WorkspaceName::Done,
             }
         }
         if closing {
@@ -285,7 +344,7 @@ fn run(
 /// report sent again is the one Herdr keeps. The session is not one Herdr
 /// should resume either: resuming it would replace the chat with the agent's
 /// own terminal interface.
-fn report_state(target: &Target, state: &str, seq: &mut Sequence) -> Result<()> {
+fn report_state(target: &Target, state: AgentStatus, seq: &mut Sequence) -> Result<()> {
     let report = |seq: u64| {
         call(
             &target.socket,
@@ -331,7 +390,7 @@ impl Sequence {
 
 /// Renames the pane's tab to `label` when its label now is one this chat
 /// may replace, and, with `alone`, only while the chat is its one pane;
-/// whether the tab has `label` afterwards.
+/// returns whether the tab has `label` afterwards and the tab's workspace id.
 ///
 /// Herdr's API has no conditional rename, so a name the user saves between
 /// `tab.get` and `tab.rename` is replaced; reading the label right before
@@ -342,30 +401,113 @@ fn rename_tab(
     given: Option<&str>,
     label: &str,
     alone: bool,
-) -> Result<bool> {
+) -> Result<(bool, Option<String>)> {
     let pane = call(&target.socket, "pane.get", json!({"pane_id": target.pane}))?;
     let tab_id = pane
         .pointer("/pane/tab_id")
         .and_then(Value::as_str)
         .ok_or(Error::HerdrAnswer("tab"))?;
     let tab = call(&target.socket, "tab.get", json!({"tab_id": tab_id}))?;
+    let workspace_id = tab
+        .pointer("/tab/workspace_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let current = tab
         .pointer("/tab/label")
         .and_then(Value::as_str)
         .ok_or(Error::HerdrAnswer("tab label"))?;
     if current == label {
-        return Ok(true);
+        return Ok((true, workspace_id));
     }
     let panes = tab.pointer("/tab/pane_count").and_then(Value::as_u64);
-    if !naming::replaceable(current, display, given) || (alone && panes != Some(1)) {
-        return Ok(false);
+    if alone && panes != Some(1) {
+        return Ok((false, workspace_id));
+    }
+    let numbered = if naming::number_like(current) {
+        numbered_label(target, &tab, tab_id)?
+    } else {
+        None
+    };
+    if !naming::replaceable(current, display, given, numbered.as_deref()) {
+        return Ok((false, workspace_id));
     }
     call(
         &target.socket,
         "tab.rename",
         json!({"tab_id": tab_id, "label": label}),
     )?;
+    Ok((true, workspace_id))
+}
+
+/// Renames the pane's workspace to `label` once if it still holds a generated
+/// worktree placeholder name (such as `worktree-green-meadow-54ab`). Main
+/// checkouts and user-named spaces are left untouched.
+fn rename_workspace(target: &Target, workspace_id: Option<&str>, label: &str) -> Result<bool> {
+    let workspace_id = match workspace_id {
+        Some(id) => id.to_owned(),
+        None => {
+            let pane = call(&target.socket, "pane.get", json!({"pane_id": target.pane}))?;
+            let tab_id = pane
+                .pointer("/pane/tab_id")
+                .and_then(Value::as_str)
+                .ok_or(Error::HerdrAnswer("tab"))?;
+            let tab = call(&target.socket, "tab.get", json!({"tab_id": tab_id}))?;
+            let Some(id) = tab.pointer("/tab/workspace_id").and_then(Value::as_str) else {
+                return Ok(false);
+            };
+            id.to_owned()
+        }
+    };
+    let workspace = call(
+        &target.socket,
+        "workspace.get",
+        json!({"workspace_id": workspace_id}),
+    )?;
+    let Some(current) = workspace
+        .pointer("/workspace/label")
+        .and_then(Value::as_str)
+    else {
+        return Ok(false);
+    };
+    if workspace
+        .pointer("/workspace/worktree/is_linked_worktree")
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        return Ok(false);
+    }
+    if current == label || !sheprd_chat_protocol::naming::generated_workspace(current) {
+        return Ok(false);
+    }
+    call(
+        &target.socket,
+        "workspace.rename",
+        json!({"workspace_id": workspace_id, "label": label}),
+    )?;
     Ok(true)
+}
+
+/// The label Herdr shows for the tab `tab_id` while it has no name of its
+/// own: its place among its workspace's tabs, from one. A number the user
+/// typed is left alone unless it happens to be that one.
+fn numbered_label(target: &Target, tab: &Value, tab_id: &str) -> Result<Option<String>> {
+    let workspace = tab
+        .pointer("/tab/workspace_id")
+        .and_then(Value::as_str)
+        .ok_or(Error::HerdrAnswer("tab workspace"))?;
+    let list = call(
+        &target.socket,
+        "tab.list",
+        json!({"workspace_id": workspace}),
+    )?;
+    let tabs = list
+        .get("tabs")
+        .and_then(Value::as_array)
+        .ok_or(Error::HerdrAnswer("tab list"))?;
+    Ok(tabs
+        .iter()
+        .position(|tab| tab.get("tab_id").and_then(Value::as_str) == Some(tab_id))
+        .map(|index| (index + 1).to_string()))
 }
 
 /// Calls `method` and returns its result.

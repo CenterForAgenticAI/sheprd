@@ -52,6 +52,8 @@ public struct Transcript: Codable, Hashable, Sendable {
     /// oldest first.
     public var activities: [AgentActivity] = []
     public var agent: String
+    /// Agent sign-in state when authentication is required or in progress.
+    public var auth: AuthPrompt?
     public var autoAccept = false
     /// Prompts another agent wrote, oldest first.
     public var briefs: [Brief] = []
@@ -72,6 +74,9 @@ public struct Transcript: Codable, Hashable, Sendable {
     public var pullRequests: [ChatPullRequest] = []
     public var queued: [Queued] = []
     public var readOnly = false
+    /// The service that owns the conversation, such as T3 Code, when it
+    /// runs apart from the chat's pane; `nil` from programs that name none.
+    public var service: ChatService?
     public var session: SessionInfo?
     public var status: Status = .starting
     public var truncated = false
@@ -81,7 +86,7 @@ public struct Transcript: Codable, Hashable, Sendable {
     public init(agent: String) { self.agent = agent }
 
     enum CodingKeys: String, CodingKey {
-        case activities, agent, clients, commands, draft, entries, harnesses, modes, options, permissions, plan, queued, session, status
+        case activities, agent, auth, clients, commands, draft, entries, harnesses, modes, options, permissions, plan, queued, service, session, status
         case truncated, turn, usage, briefs
         case autoAccept = "auto_accept"
         case pullRequests = "pull_requests"
@@ -92,6 +97,7 @@ public struct Transcript: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         activities = try c.decodeIfPresent([AgentActivity].self, forKey: .activities) ?? []
         agent = try c.decode(String.self, forKey: .agent)
+        auth = try c.decodeIfPresent(AuthPrompt.self, forKey: .auth)
         autoAccept = try c.decodeIfPresent(Bool.self, forKey: .autoAccept) ?? false
         briefs = try c.decodeIfPresent([Brief].self, forKey: .briefs) ?? []
         clients = try c.decodeIfPresent(UInt32.self, forKey: .clients) ?? 0
@@ -106,11 +112,24 @@ public struct Transcript: Codable, Hashable, Sendable {
         pullRequests = try c.decodeIfPresent([ChatPullRequest].self, forKey: .pullRequests) ?? []
         queued = try c.decodeIfPresent([Queued].self, forKey: .queued) ?? []
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
+        service = try c.decodeIfPresent(ChatService.self, forKey: .service)
         session = try c.decodeIfPresent(SessionInfo.self, forKey: .session)
         status = try c.decodeIfPresent(Status.self, forKey: .status) ?? .starting
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
         turn = try c.decodeIfPresent(Turn.self, forKey: .turn)
         usage = try c.decodeIfPresent(Usage.self, forKey: .usage)
+    }
+
+    /// What the chat runs on, as its session sheet says it: the service
+    /// owning the conversation on the terminal `backend` its pane runs on,
+    /// such as `T3 Code on Herdr 2`, either alone, or `nil` when neither
+    /// is known.
+    public func runsOn(backend: String?) -> String? {
+        switch (service?.displayName, backend) {
+        case let (service?, backend?): "\(service) on \(backend)"
+        case let (service?, nil): service
+        case let (nil, backend): backend
+        }
     }
 
     /// Whether the agent is answering: the daemon then refuses to switch
@@ -131,23 +150,87 @@ public struct Transcript: Codable, Hashable, Sendable {
     }
 }
 
+/// The service that owns a conversation when it runs apart from the chat's
+/// pane, as `sheprd_chat_protocol::ChatService` names it; one this app
+/// does not know keeps its name.
+public enum ChatService: Codable, Hashable, Sendable {
+    case t3Code
+    case other(String)
+
+    public init(from decoder: Decoder) throws {
+        let name = try decoder.singleValueContainer().decode(String.self)
+        self = name == "t3_code" ? .t3Code : .other(name)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .t3Code: try container.encode("t3_code")
+        case let .other(name): try container.encode(name)
+        }
+    }
+
+    /// The service as the desktop names it; `nil` for one this app does
+    /// not know.
+    public var displayName: String? {
+        switch self {
+        case .t3Code: "T3 Code"
+        case .other: nil
+        }
+    }
+}
+
 /// Where the conversation is between turns.
 public enum Status: Codable, Hashable, Sendable {
     case starting
     case idle
     case working
-    case failed(message: String)
-    case exited(message: String)
+    /// `restarts` when `ChatCommand.restart` starts the agent again; older
+    /// programs leave it out.
+    case failed(message: String, restarts: Bool = false)
+    case exited(message: String, restarts: Bool = false)
 
-    enum CodingKeys: String, CodingKey { case state, message }
+    enum CodingKeys: String, CodingKey { case state, message, restarts }
+
+    /// The agent failed or its process ended.
+    public var stopped: Bool {
+        switch self {
+        case .failed, .exited: true
+        case .starting, .idle, .working: false
+        }
+    }
+
+    /// Why it stopped; `nil` while it has not.
+    public var message: String? {
+        switch self {
+        case let .failed(message, _), let .exited(message, _): message
+        case .starting, .idle, .working: nil
+        }
+    }
+
+    /// Whether the agent stopped and `ChatCommand.restart` starts it again.
+    public var restarts: Bool {
+        switch self {
+        case let .failed(_, restarts), let .exited(_, restarts): restarts
+        case .starting, .idle, .working: false
+        }
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(String.self, forKey: .state) {
         case "idle": self = .idle
         case "working": self = .working
-        case "failed": self = .failed(message: try c.decode(String.self, forKey: .message))
-        case "exited": self = .exited(message: try c.decode(String.self, forKey: .message))
+        case "failed":
+            self = .failed(
+                message: try c.decode(String.self, forKey: .message),
+                restarts: try c.decodeIfPresent(Bool.self, forKey: .restarts) ?? false
+            )
+        case "exited":
+            self = .exited(
+                message: try c.decode(String.self, forKey: .message),
+                restarts: try c.decodeIfPresent(Bool.self, forKey: .restarts) ?? false
+            )
         default: self = .starting
         }
     }
@@ -158,12 +241,14 @@ public enum Status: Codable, Hashable, Sendable {
         case .starting: try c.encode("starting", forKey: .state)
         case .idle: try c.encode("idle", forKey: .state)
         case .working: try c.encode("working", forKey: .state)
-        case let .failed(message):
+        case let .failed(message, restarts):
             try c.encode("failed", forKey: .state)
             try c.encode(message, forKey: .message)
-        case let .exited(message):
+            if restarts { try c.encode(true, forKey: .restarts) }
+        case let .exited(message, restarts):
             try c.encode("exited", forKey: .state)
             try c.encode(message, forKey: .message)
+            if restarts { try c.encode(true, forKey: .restarts) }
         }
     }
 }

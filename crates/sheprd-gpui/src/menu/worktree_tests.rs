@@ -19,6 +19,7 @@ mod branch_first;
 mod branch_follows_name;
 mod branch_only;
 mod branch_typing;
+mod cli_herdr;
 mod dialog_entry;
 mod field_focus;
 mod github_listings;

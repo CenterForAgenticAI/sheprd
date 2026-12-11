@@ -21,18 +21,22 @@ json=0
 
 usage() {
     cat <<'EOF'
-Usage: sheprd browser open [--focus|--no-focus] [--tab] URL
+Usage: sheprd browser open [--focus|--no-focus] [--tab] URL|FILE
        sheprd browser reload
        sheprd browser feedback [--wait SECONDS]
        sheprd labels [list|add TAG|rename OLD NEW|remove TAG] [--worktree] [--pane ID | --workspace ID]
 
 Run on an SSH host, this asks the Sheprd window connected to this host to
-open URL in a browser tab of your workspace (HERDR_WORKSPACE_ID), or, in a
-Herdr 2 terminal (HC_TERMINAL_ID), of the workspace that shows it.
+open URL or FILE in a browser tab of your workspace (HERDR_WORKSPACE_ID), or,
+in a Herdr 2 terminal (HC_TERMINAL_ID), of the workspace that shows it; of
+several windows showing it, the one the person used last.
 
   open URL      An http or https address, or a bare host such as
                 localhost:3000. An address on this host's localhost is
                 forwarded to the user's machine first.
+  open FILE     A file on this host, such as ./report.html. The window
+                fetches it, and the files beside it that it loads, from
+                this host over its own connection, as the page asks.
   --focus       Show the page immediately when the user asks.
   --no-focus    Open the tab in the background (default).
   --tab         Accepted: a page from this host always opens as a tab.
@@ -41,14 +45,12 @@ Herdr 2 terminal (HC_TERMINAL_ID), of the workspace that shows it.
   --wait N      Wait up to N seconds for notes (0..600); requires python3.
   --json        Print one JSON document.
 
-Files on this host cannot be shown: serve
-their folder (for example `python3 -m http.server 8000`) and open
-localhost:8000. Herdr 1 notes arrive as your next prompt. In Herdr 2, collect
+Herdr 1 notes arrive as your next prompt. In Herdr 2, collect
 notes with browser feedback --wait 600 (or feedback --wait 600).
 
 Herdr 2 callers can also use tab [list], tab close-finished [ID...] [--dry-run],
-worktree, notes, scripts setup/run, checkpoint restore, teleport, and fan-out
-with Python 3. Run COMMAND --help for usage.
+worktree, notes, progress, scripts setup/run, checkpoint restore, teleport,
+and fan-out with Python 3. Run COMMAND --help for usage.
 These return scoped results; consequential work still waits for the app's
 confirmation. After timeout/cancellation inspect the app before retrying.
 
@@ -144,6 +146,29 @@ send() {
         fail 1 refused "Herdr refused the request; is this a Herdr pane, or are many requests from it still waiting?"
 }
 
+# host_file PATH: sets target to the file's absolute path, links resolved,
+# with `%` and spaces escaped, for a window to fetch it and the files beside
+# it from this host. Refuses what the window would: anything but a regular file, a hidden
+# name, and a folder that is `/` or holds the home directory.
+host_file() {
+    [ -f "$1" ] || fail 2 usage "Only a file can be shown: $1"
+    dir=$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd -P) ||
+        fail 2 usage "Cannot read the folder of $1"
+    home=$(cd -P -- "${HOME:-/}" 2>/dev/null && pwd -P) || home=/
+    case $dir in
+        /) fail 2 usage "A file at the top of the disk cannot be shown; move it into a dedicated folder." ;;
+    esac
+    case "$home/" in
+        "$dir"/*) fail 2 usage "A file in a folder holding your home directory cannot be shown; move it into a dedicated folder." ;;
+    esac
+    path="$dir/$(basename -- "$1")"
+    case $path in
+        */.*) fail 2 usage "A file in a hidden folder, or a hidden file, cannot be shown: $path" ;;
+        *[![:print:]]*) fail 2 usage "A file whose path has control or non-ASCII characters cannot be sent from this host; move it." ;;
+    esac
+    target=$(printf '%s\n' "$path" | sed 's/%/%25/g; s/ /%20/g')
+}
+
 open_page() {
     action=open-background
     target=
@@ -166,7 +191,7 @@ open_page() {
         *://*) ;;
         *)
             if [ -e "$target" ]; then
-                fail 8 unsupported "Sheprd cannot show files from an SSH host. Serve the folder, for example with \`python3 -m http.server 8000\`, and open localhost:8000."
+                host_file "$target"
             fi
             ;;
     esac
@@ -321,7 +346,7 @@ for arg in "$@"; do
     esac
 done
 case $family in
-    notes | worktree | scripts | checkpoint | teleport | fan-out | tab)
+    notes | progress | worktree | scripts | checkpoint | teleport | fan-out | tab)
         core_terminal || unavailable
         command -v python3 >/dev/null 2>&1 || fail 8 unsupported "Remote work requires python3."
         core_work "$@"

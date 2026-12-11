@@ -34,11 +34,11 @@ pub enum Call {
         now: u64,
         kept: Option<u64>,
     },
-    /// Takes `ops` into the log: what a computer answered, or what this
-    /// phone signed before. With no `log` yet, `ops` must hold the
-    /// operation that founded `fleet`, the fleet this phone joined: that
-    /// is the only one it starts from, so no computer can hand it another
-    /// fleet's history.
+    /// Takes `ops` (and an optional pruned `checkpoint`) into the log: what a
+    /// computer answered, or what this phone signed before. With no `log` yet,
+    /// `ops` must hold the operation that founded `fleet`, or `checkpoint`
+    /// must belong to `fleet` and be signed by a computer listed in
+    /// `trusted_signers`, so no untrusted computer can invent a fleet snapshot.
     Apply {
         fleet: String,
         me: String,
@@ -46,6 +46,10 @@ pub enum Call {
         log: Option<String>,
         #[serde(default)]
         ops: Vec<String>,
+        #[serde(default)]
+        checkpoint: Option<sync::Checkpoint>,
+        #[serde(default)]
+        trusted_signers: Vec<String>,
         now_ms: u64,
     },
     /// What a computer whose heads are `heads` lacks, at most one sync's
@@ -105,6 +109,10 @@ pub enum Draft {
     },
 }
 
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 /// The log after `apply` or `seal`, and what it tells this phone.
 #[derive(Debug, Serialize)]
 struct Replica {
@@ -114,6 +122,11 @@ struct Replica {
     applied: usize,
     pending: usize,
     refused: usize,
+    /// Subset of `refused` whose signatures verified and that were refused
+    /// solely by log capacity (`Error::Full`), so sync can advance past them
+    /// to receive later removals.
+    #[serde(skip_serializing_if = "is_zero")]
+    full: usize,
     status: Status,
 }
 
@@ -208,15 +221,39 @@ fn handle(call: Call) -> Result<Value> {
             me,
             log,
             ops,
+            checkpoint,
+            trusted_signers,
             now_ms,
         } => {
             let me = sync::member(&me)?;
             let mut ops = decode(&ops, MAX_CALL_OPS)?;
+            let checkpoint = checkpoint
+                .as_ref()
+                .map(sync::Checkpoint::decode_full)
+                .transpose()?;
+            let mut cp_refused = 0usize;
             let mut log = match log {
-                Some(log) => open(&fleet, &log, now_ms)?,
-                None => found(&fleet, &mut ops)?,
+                Some(log) => {
+                    let mut log = open(&fleet, &log, now_ms)?;
+                    if let Some(decoded) = checkpoint
+                        && log
+                            .adopt_checkpoint_with_proofs(
+                                decoded.op.clone(),
+                                &decoded.state,
+                                decoded.proofs(),
+                                now_ms,
+                            )
+                            .is_err()
+                    {
+                        cp_refused = 1;
+                    }
+                    log
+                }
+                None => found_or_checkpoint(&fleet, &mut ops, checkpoint, &trusted_signers)?,
             };
-            let counts = Counts::of(&log.insert_all(ops, now_ms));
+            let (results, full) = log.insert_all_checked(ops, now_ms);
+            let mut counts = Counts::of(&results, full);
+            counts.refused += cp_refused;
             serde_json::to_value(replica(&log, &me, counts, now_ms)?)?
         }
         Call::Missing {
@@ -297,7 +334,7 @@ fn handle(call: Call) -> Result<Value> {
                     Err(error) => return Err(error.clone().into()),
                 }
             }
-            serde_json::to_value(replica(&log, &me, Counts::of(&results), now_ms)?)?
+            serde_json::to_value(replica(&log, &me, Counts::of(&results, 0), now_ms)?)?
         }
     };
     Ok(value)
@@ -332,9 +369,10 @@ fn open(fleet: &str, text: &str, now_ms: u64) -> Result<Log> {
 /// start again from the founding operation.
 fn known(log: &Log) -> Vec<String> {
     let heads = log.heads().iter().copied();
+    let root = log.root().map(Op::id);
     let latest = log.missing_for(&[]).into_iter().rev().map(Op::id);
     let mut known: Vec<OpId> = Vec::with_capacity(MAX_SYNC_HEADS);
-    for id in heads.chain(latest) {
+    for id in heads.chain(root).chain(latest) {
         if known.len() == MAX_SYNC_HEADS {
             break;
         }
@@ -345,14 +383,41 @@ fn known(log: &Log) -> Vec<String> {
     known.iter().map(ToString::to_string).collect()
 }
 
-/// A new log, from the operation in `ops` that founded `fleet`.
-fn found(fleet: &str, ops: &mut Vec<Op>) -> Result<Log> {
+/// A new log, from the operation in `ops` that founded `fleet`, or from a
+/// pruned checkpoint belonging to `fleet` signed by a computer listed in
+/// `trusted_signers` (preserving its verified root proofs).
+fn found_or_checkpoint(
+    fleet: &str,
+    ops: &mut Vec<Op>,
+    checkpoint: Option<sync::DecodedCheckpoint>,
+    trusted_signers: &[String],
+) -> Result<Log> {
     let fleet = sync::fleet(fleet)?;
-    let position = ops
+    if let Some(position) = ops
         .iter()
         .position(|op| matches!(op.body(), Body::Found(_)) && op.id().0 == fleet.0)
-        .ok_or(Error::Unfounded)?;
-    Ok(Log::found(ops.swap_remove(position))?)
+    {
+        return Ok(Log::found(ops.swap_remove(position))?);
+    }
+    let Some(decoded) = checkpoint else {
+        return Err(Error::Unfounded);
+    };
+    if trusted_signers.len() > fleet::MAX_COMPUTERS {
+        return Err(Error::Bounds);
+    }
+    let trusted: Vec<MemberId> = trusted_signers
+        .iter()
+        .map(|id| sync::member(id).map_err(Error::from))
+        .collect::<Result<_>>()?;
+    if !trusted.contains(&decoded.op.signer()) {
+        return Err(Error::Unfounded);
+    }
+    let log =
+        Log::from_checkpoint_with_proofs(decoded.op.clone(), &decoded.state, decoded.proofs())?;
+    if log.fleet() != fleet {
+        return Err(Error::OtherFleet);
+    }
+    Ok(log)
 }
 
 fn decode(ops: &[String], max: usize) -> Result<Vec<Op>> {
@@ -362,12 +427,23 @@ fn decode(ops: &[String], max: usize) -> Result<Vec<Op>> {
     Ok(sync::decode_ops(ops)?)
 }
 
-/// What a peer whose heads are `heads` lacks: at most what one sync
-/// carries, and `more` when there is more.
+/// What a peer whose heads are `heads` lacks: an optional pruned checkpoint
+/// snapshot when the peer's heads predate our root, plus at most one sync's
+/// worth of operations, and `more` when there is more.
 fn missing(log: &Log, heads: &[OpId]) -> Value {
     let mut ops = Vec::new();
-    let mut bytes = 0;
+    let mut bytes = 0usize;
     let mut more = false;
+    let checkpoint = if log.needs_checkpoint_for(heads) {
+        if let Ok(Some((cp, raw_bytes))) = sync::Checkpoint::encode_from_log(log) {
+            bytes = bytes.saturating_add(raw_bytes);
+            Some(cp)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     for op in log.missing_for(heads) {
         let encoded = op.encode();
         if ops.len() == MAX_SYNC_OPS || bytes + encoded.len() > sync::MAX_ANSWER_BYTES {
@@ -377,7 +453,13 @@ fn missing(log: &Log, heads: &[OpId]) -> Value {
         bytes += encoded.len();
         ops.push(sync::text(&encoded));
     }
-    json!({ "ops": ops, "more": more })
+    let mut out = json!({ "ops": ops, "more": more });
+    if let Some(checkpoint) = checkpoint
+        && let Ok(value) = serde_json::to_value(checkpoint)
+    {
+        out["checkpoint"] = value;
+    }
+    out
 }
 
 fn body(draft: Draft) -> Result<Body> {
@@ -418,11 +500,12 @@ struct Counts {
     applied: usize,
     pending: usize,
     refused: usize,
+    full: usize,
 }
 
 impl Counts {
-    fn of(results: &[(OpId, fleet::Result<Inserted>)]) -> Self {
-        results
+    fn of(results: &[(OpId, fleet::Result<Inserted>)], full: usize) -> Self {
+        let mut counts = results
             .iter()
             .fold(Self::default(), |mut counts, (_, result)| {
                 match result {
@@ -432,7 +515,9 @@ impl Counts {
                     Err(_) => counts.refused += 1,
                 }
                 counts
-            })
+            });
+        counts.full = full.min(counts.refused);
+        counts
     }
 }
 
@@ -444,6 +529,7 @@ fn replica(log: &Log, me: &MemberId, counts: Counts, now_ms: u64) -> Result<Repl
         applied: counts.applied,
         pending: counts.pending,
         refused: counts.refused,
+        full: counts.full,
         status: Status {
             view: View::of(log, me, &[]),
             heads: log.heads().iter().map(ToString::to_string).collect(),

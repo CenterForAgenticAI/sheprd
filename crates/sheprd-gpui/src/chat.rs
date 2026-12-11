@@ -17,7 +17,8 @@
 
 mod auto_convert;
 pub(crate) mod brief;
-mod chats;
+pub(crate) mod cache;
+pub(crate) mod chats;
 pub(crate) mod code_block;
 mod code_choices;
 mod convert;
@@ -32,7 +33,12 @@ mod glide;
 mod harnesses;
 mod link;
 mod list;
+pub(crate) mod main_ci;
 pub(crate) mod modes;
+pub(crate) mod next_steps;
+#[cfg(feature = "mockup")]
+pub(crate) mod notes;
+mod outline;
 pub(crate) mod page;
 pub(crate) mod pasted;
 mod pick;
@@ -40,17 +46,23 @@ pub(crate) mod prepared;
 #[cfg(feature = "integration-test")]
 pub(crate) mod preview;
 pub(crate) mod pull_requests;
-mod rail_folds;
+pub(crate) mod rail_cli;
+pub(crate) mod rail_folds;
+pub(crate) mod rail_run;
+pub(crate) mod rail_state;
 mod reader;
-mod remote_route;
+pub(crate) mod remote_route;
 mod restore;
+mod results;
+pub(crate) mod resume;
 mod rich;
 pub(crate) mod screen_link;
 mod selection;
 mod session;
 mod shortcuts;
-mod start;
+pub(crate) mod start;
 mod summary;
+pub(crate) mod switch;
 mod talk;
 mod terminal;
 mod text;
@@ -59,22 +71,23 @@ mod tool_state;
 pub(crate) mod turns;
 mod upload;
 mod user_text_file;
-mod view;
+pub(crate) mod view;
 pub(crate) mod visual;
 pub(crate) mod widgets;
 mod window;
 
 pub(crate) use auto_convert::Typed;
 // The host map draws its diagram as chat answers do.
-pub(crate) use chats::{ChatInput, Chats, LauncherDeck, Toward};
+pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
 #[cfg(feature = "diagram")]
 pub(crate) use diagram::Chart;
+pub(crate) use text::duration as format_duration;
 #[cfg(feature = "diagram")]
 pub(crate) use view::diagram::picture::{Palette as DiagramPalette, picture as diagram_picture};
 
 /// The wall clock in milliseconds since the Unix epoch, which the program
 /// on this machine stamps a running turn with.
-pub(super) fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| {
@@ -88,10 +101,7 @@ pub(super) fn millis_since(since: std::time::Instant) -> u64 {
 }
 pub(crate) use convert::Error as ConvertError;
 pub(crate) use pick::short_text;
-pub(crate) use start::{
-    AgentChoice, Error as StartError, PROGRAM_ENV, Program, locate as start_program, shell_words,
-    takes_briefs,
-};
+pub(crate) use start::{AgentChoice, Error as StartError, PROGRAM_ENV, Program, shell_words};
 
 use sheprd_chat_protocol::{ByeReason, EndpointId};
 use std::io;
@@ -255,7 +265,11 @@ impl Target {
         } else {
             Via::Remote
         };
-        Origin::new(Device::Desktop, via)
+        // The chat offers the agent's `::next` suggestions as chips.
+        Origin {
+            suggests: true,
+            ..Origin::new(Device::Desktop, via)
+        }
     }
 }
 
@@ -330,12 +344,7 @@ impl Route {
     }
 }
 
-/// The remote `/bin/sh` script that runs the first `sheprd-acp` found with
-/// `args`, or says where it looked and exits 127. `args` must be shell-safe;
-/// callers nesting this script in another shell must quote the complete script.
-/// Static paths are checked before `command -v` so normal launches fork no
-/// subshells.
-pub(crate) fn remote_program_script(args: &str) -> String {
+fn remote_program_script_with(args: &str, missing: &str) -> String {
     let installed = crate::remote::links::install::chat_path(crate::APP_VERSION);
     let dirs = |program: &str| -> String {
         REMOTE_PROGRAM_DIRS
@@ -351,7 +360,28 @@ pub(crate) fn remote_program_script(args: &str) -> String {
          p=\"$(command -v sheprd-acp)\" && [ -x \"$p\" ] && exec \"$p\" {args}; \
          for p in {herdr_dirs}; do [ -x \"$p\" ] && exec \"$p\" {args}; done; \
          p=\"$(command -v herdr-acp)\" && [ -x \"$p\" ] && exec \"$p\" {args}; \
-         echo \"sheprd-acp is not installed here: install it in ~/.herdr/bin\" >&2; exit 127"
+         echo \"sheprd-acp is not installed here: install it in ~/.herdr/bin\" >&2; {missing}"
+    )
+}
+
+/// The remote `/bin/sh` script that runs the first `sheprd-acp` found with
+/// `args`, or says where it looked and exits 127. `args` must be shell-safe;
+/// callers nesting this script in another shell must quote the complete script.
+/// Static paths are checked before `command -v` so normal launches fork no
+/// subshells.
+pub(crate) fn remote_program_script(args: &str) -> String {
+    remote_program_script_with(args, "exit 127")
+}
+
+/// [`remote_program_script`] for an interactive terminal tab (Herdr 2 or tmux)
+/// with no outer shell: when `sheprd-acp` is missing on the remote host, prints
+/// the install hint and execs a login shell in place instead of leaving an
+/// exited tab.
+pub(crate) fn remote_interactive_program_script(args: &str) -> String {
+    remote_program_script_with(
+        args,
+        // i18n: data
+        "if [ -n \"${SHELL:-}\" ] && [ -x \"$SHELL\" ]; then exec \"$SHELL\" -l; fi; exec /bin/sh",
     )
 }
 

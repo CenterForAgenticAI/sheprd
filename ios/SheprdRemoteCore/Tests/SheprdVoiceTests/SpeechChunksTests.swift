@@ -44,9 +44,31 @@ struct SpeechChunksTests {
         #expect(SpeechChunks.speakable("## Done\n- **Lint** passed, see [the PR](https://x.y/1).") == "Done Lint passed, see the PR.")
         #expect(SpeechChunks.speakable("Run this:\n```sh\nrm -rf x\n```\nThen `just ci`.") == "Run this: Then just ci.")
         #expect(SpeechChunks.speakable("Tests :big[pass].\n::confetti") == "Tests pass.")
+        // A suggested next message is a button, not something the agent said.
+        #expect(SpeechChunks.speakable("All done.\n\n::next Commit and open a PR") == "All done.")
         #expect(SpeechChunks.speakable("1. First\n2. Second") == "First Second")
         #expect(SpeechChunks.speakable("Open https://example.com/a now.") == "Open the link in the chat now.")
         #expect(SpeechChunks.speakable("```\ncode only\n```") == "")
+    }
+
+    @Test func anActionButtonReadsAsItsLabel() {
+        let text = "The build is ready.\n::button[Install with OTA](https://e.x/ota)\n  ::button[Done!](https://e.x/pr) "
+        #expect(SpeechChunks.speakable(text) == "The build is ready. Install with OTA. Done!")
+        // Not a button: an invalid one is markup all the same, and code is code.
+        #expect(SpeechChunks.speakable("::button[](https://e.x)") == "")
+        #expect(SpeechChunks.speakable("```\n::button[A](https://e.x)\n```") == "")
+    }
+
+    @Test func aButtonLineIsNeverCutAtItsLabelsSentenceEnd() {
+        let reply = "::button[Yes! Open it](https://x.test)"
+        var chunks = SpeechChunks()
+        #expect(chunks.next(in: reply) == [])
+        #expect(chunks.finish(reply) == ["Yes! Open it."])
+        let longer = "Done. ::not a cut\n::button[Yes! Open it](https://x.test)\nNext. More"
+        var more = SpeechChunks()
+        let pieces = more.next(in: longer) + more.finish(longer)
+        #expect(pieces.joined().components(separatedBy: "Open it").count == 2)
+        #expect(!pieces.joined().contains("]("))
     }
 
     @Test func replacedTextStartsFromWhereItStands() {

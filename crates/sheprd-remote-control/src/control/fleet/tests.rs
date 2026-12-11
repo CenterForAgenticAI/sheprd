@@ -17,15 +17,18 @@ mod bluetooth;
 mod bounds;
 mod checkpoint;
 mod checkpoint_bytes;
+mod checkpoint_proofs;
 mod convergence;
 mod drafting;
 mod dry_run;
 mod encoding;
+mod exchange;
 mod forgery;
 mod hardening;
 mod held_access;
 mod hosts;
 mod lineage;
+mod pagination;
 mod pending;
 mod pruning;
 mod recovery;
@@ -37,6 +40,7 @@ mod salvage;
 mod saved_bounds;
 mod saved_checkpoint;
 mod settled;
+mod sync_pagination;
 mod vectors;
 
 /// A fixed "now": 2027-01-15.

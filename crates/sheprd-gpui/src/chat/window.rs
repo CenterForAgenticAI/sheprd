@@ -10,13 +10,16 @@ use crate::{
     SheprdWindow,
     i18n::{Localize, fl},
     multiline_input::MultilineInput,
-    search_input::SearchInput,
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Attachment, Command, MAX_PROMPT_SIZE, Status};
 use std::time::Instant;
 
+mod attach;
 mod attachments;
+mod menu_keys;
+mod origin_pulls;
+pub(super) mod space_title;
 pub(super) mod visuals;
 
 impl SheprdWindow {
@@ -25,6 +28,7 @@ impl SheprdWindow {
     /// styled and holding the keyboard while its pane is focused.
     pub(crate) fn poll_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let program = self.chats.program.clone();
+        self.prewarm_chat_multiplexers();
         self.poll_chats_with(
             &mut |target, since, resend| chats::connect(target, &program, since, resend),
             window,
@@ -127,6 +131,7 @@ impl SheprdWindow {
             .unwrap_or_default();
         let core = enabled.then(|| self.core_chat_targets());
         let known = super::core_pane::with_core(targets, core.unwrap_or_default());
+        let resting_known = self.resting_known_chat_targets(enabled, &known);
         let targets = discovery::bounded(known.clone(), rank);
         if enabled {
             self.locate_chat_program(cx);
@@ -136,7 +141,18 @@ impl SheprdWindow {
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
-        let mut changed = self.chats.reconcile_within(targets, &known, now, connect) || discovered;
+        self.chats
+            .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));
+        self.chats
+            .set_rail_starts_closed(!self.config.chat.rail_starts_open);
+        let mut changed = self.chats.reconcile_prioritized(
+            targets,
+            &resting_known,
+            |pane| on_screen.iter().any(|shown| shown == pane),
+            now,
+            connect,
+        ) || discovered;
+        self.dispatch_chat_cache_loads(cx);
         // A layout saved from Settings or the command line arrives here.
         changed |= self.chats.relayout(self.config.chat.layout);
         // The reading width, and whether the column leaves a ruler's gutter.
@@ -159,8 +175,15 @@ impl SheprdWindow {
         let painted = self.chat_turns.panes();
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         changed |= self.chats.poll(now, shown);
+        self.flush_chat_cache_writes(now, cx);
+        let flushed_uses = self.chats.take_flushed_shortcut_uses();
+        if !flushed_uses.is_empty() {
+            crate::text_shortcuts::Store::record_uses(cx, &flushed_uses);
+        }
+        changed |= self.name_generated_core_spaces(cx);
         changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);
+        self.poll_chat_components(window, cx);
         self.chats.log_focused_attachment(
             focusing.as_deref(),
             &known,
@@ -171,6 +194,7 @@ impl SheprdWindow {
         );
         self.settle_chat_modes(cx);
         changed |= self.chats.auto_accept(self.config.chat.auto_accept);
+        changed |= self.list_chat_origin_pulls();
         // Observed panes, whether a discovered agent or a `[chat.mirrors]`
         // entry, take their status from the daemon; live chats ignore it.
         for pane in self.chats.panes_mut() {
@@ -186,6 +210,7 @@ impl SheprdWindow {
         let font = self.chat_font();
         let theme = self.theme.clone();
         let shortcuts = crate::text_shortcuts::Store::current(cx);
+        let resume = self.can_resume_chat();
         // What a composer about to be made starts with: the draft its chat
         // kept, read before the panes are borrowed.
         let drafts: Vec<(String, (String, u64))> = self
@@ -269,6 +294,7 @@ impl SheprdWindow {
                 &shortcuts.shortcuts,
                 pane.session.transcript(),
                 &text,
+                resume,
             );
             if pane.completion >= found.len() {
                 pane.completion = 0;
@@ -314,6 +340,14 @@ impl SheprdWindow {
         }
         self.follow_chat_focus(window, cx);
         self.follow_core_chat_focus(window, cx);
+        changed |= self.poll_chat_rail(window, cx);
+        // The cached sidebar and the tab strip show where each chat stands,
+        // which a terminal-only redraw deliberately skips.
+        let marks = self.chat_marks_stamp();
+        if self.chats.marks != marks {
+            self.chats.marks = marks;
+            cx.notify();
+        }
         // The views are drawn with the terminal, so a surface redraw shows
         // them without rebuilding the cached sidebar.
         if changed {
@@ -344,7 +378,7 @@ impl SheprdWindow {
 
     /// A visible chat owns the keyboard through its composer or inert mirror
     /// focus. Give it back once Herdr's focus moves on or a popup covers it.
-    fn follow_chat_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn follow_chat_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.focused_chat_handle(window, cx);
         // A herdr-core pane's chat keeps the keyboard as its terminal view
         // would; Herdr's focused pane has no say over it.
@@ -352,8 +386,20 @@ impl SheprdWindow {
             .chats
             .panes()
             .filter(|pane| pane.target.surface == super::Surface::Herdr)
-            .find_map(|pane| pane.focused_handle(window, cx));
-        match (holding, target) {
+            .find_map(|pane| {
+                let focus = pane.focused_handle(window, cx)?;
+                Some((focus, &pane.target.pane_id))
+            });
+        // A click or a selection in another chat gives it the keyboard at
+        // once and asks Herdr to focus its pane. Until Herdr answers, its
+        // focused pane is still the old one: keep the keyboard where the user
+        // put it, or Cmd-C would go to the old pane's composer.
+        if let Some((_, pane_id)) = &holding
+            && self.chat_focus_landing(pane_id)
+        {
+            return;
+        }
+        match (holding.map(|(focus, _)| focus), target) {
             (Some(holding), target) if target.as_ref() != Some(&holding) => {
                 let focus = target.unwrap_or_else(|| self.focus.clone());
                 window.focus(&focus, cx);
@@ -367,6 +413,18 @@ impl SheprdWindow {
             }
             _ => {}
         }
+    }
+
+    /// Whether a focus change to `pane_id` is on its way to Herdr and has
+    /// not failed.
+    fn chat_focus_landing(&self, pane_id: &str) -> bool {
+        self.live.activation.as_ref().is_some_and(|activation| {
+            !activation.failed
+                && matches!(
+                    &activation.focus,
+                    Some(crate::NavigationTarget::Pane(id)) if id == pane_id
+                )
+        })
     }
 
     /// Whether a chat owns the keyboard, so its hidden terminal cannot act
@@ -434,74 +492,51 @@ impl SheprdWindow {
         window.prevent_default();
     }
 
-    /// Enter in a menu's search field picks the first match; Escape
-    /// closes the menu.
-    fn chat_menu_search_key(
-        &mut self,
-        pane_id: &str,
-        search: &Entity<SearchInput>,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if search.read(cx).is_composing() || event.keystroke.modifiers.modified() {
-            return;
-        }
-        let Some(pane) = self.chats.pane(pane_id) else {
-            return;
-        };
-        let Some(menu) = pane.menu.clone() else {
-            return;
-        };
-        match event.keystroke.key.as_str() {
-            "enter" if menu == chats::Menu::Shortcuts => {
-                let query = search.read(cx).text().to_owned();
-                self.pick_first_chat_shortcut(pane_id, &query, window, cx);
-            }
-            "enter" => {
-                let query = search.read(cx).text().to_owned();
-                let picked = match &menu {
-                    chats::Menu::Setting(id) => pane
-                        .session
-                        .transcript()
-                        .options
-                        .iter()
-                        .find(|option| &option.id == id),
-                    _ => None,
-                }
-                .and_then(|option| match &option.kind {
-                    sheprd_chat_protocol::OptionKind::Select { choices, .. } => {
-                        super::view::matching(choices, &query)
-                            .next()
-                            .map(|(_, choice)| Command::SetOption {
-                                id: option.id.clone(),
-                                value: sheprd_chat_protocol::OptionValue::Choice {
-                                    id: choice.id.clone(),
-                                },
-                            })
-                    }
-                    sheprd_chat_protocol::OptionKind::Toggle { .. } => None,
-                });
-                self.toggle_chat_menu(pane_id, menu, window, cx);
-                if let Some(command) = picked {
-                    self.chat_send(pane_id, command, cx);
-                }
-            }
-            "escape" => self.toggle_chat_menu(pane_id, menu, window, cx),
-            _ => return,
-        }
-        cx.stop_propagation();
-        window.prevent_default();
-    }
-
     /// Sends `command` to the chat over `pane_id`; a failure shows in the view.
-    pub(super) fn chat_send(&mut self, pane_id: &str, command: Command, cx: &mut Context<Self>) {
+    pub(crate) fn chat_send(&mut self, pane_id: &str, command: Command, cx: &mut Context<Self>) {
         self.remember_chat_mode(pane_id, &command, cx);
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
         pane.error = pane.send(command).err().map(|error| error.localize());
         cx.notify();
+    }
+
+    /// Sends `command` to `pane_id` only if its attached chat still matches
+    /// `target`, returning the command id so callers such as `chat switch`
+    /// can wait for the matching `Ack`.
+    pub(crate) fn chat_send_tracked(
+        &mut self,
+        pane_id: &str,
+        target: &super::Target,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> super::Result<sheprd_chat_protocol::CommandId> {
+        self.remember_chat_mode(pane_id, &command, cx);
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return Err(super::Error::NotAttached);
+        };
+        if pane.target != *target {
+            return Err(super::Error::NotAttached);
+        }
+        let result = pane.send(command);
+        pane.error = result.as_ref().err().map(|error| error.localize());
+        cx.notify();
+        result
+    }
+
+    /// Sends `command` to `pane_id` only if its attached chat still matches
+    /// `target`, returning the submission result so callers such as the Command
+    /// Deck do not mark failed sends as answered.
+    pub(crate) fn chat_send_checked(
+        &mut self,
+        pane_id: &str,
+        target: &super::Target,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> super::Result<()> {
+        self.chat_send_tracked(pane_id, target, command, cx)
+            .map(|_| ())
     }
 
     /// Enter sends the draft, Shift-Enter starts a new line of it, and
@@ -533,6 +568,7 @@ impl SheprdWindow {
         if self.chat_reader_key(pane_id, event, window, cx) {
             return;
         }
+        let resume = self.can_resume_chat();
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
@@ -572,6 +608,13 @@ impl SheprdWindow {
                     input.replace_text_in_range(None, "\n", window, cx)
                 });
             }
+            "enter"
+                if !modifiers.modified()
+                    && resume
+                    && super::resume::asked(input.read(cx).text()) =>
+            {
+                self.open_chat_resume(pane_id, window, cx);
+            }
             "enter" if !modifiers.modified() => self.submit_chat_prompt(pane_id, &input, cx),
             "escape"
                 if !modifiers.modified() && pane.session.transcript().status == Status::Working =>
@@ -607,16 +650,7 @@ impl SheprdWindow {
             return;
         }
         if self.chat_viewer_open(pane_id) {
-            if !event.keystroke.modifiers.modified() {
-                match event.keystroke.key.as_str() {
-                    "escape" => {
-                        self.close_chat_viewer(pane_id, window, cx);
-                    }
-                    "left" => self.step_chat_viewer(pane_id, false, cx),
-                    "right" => self.step_chat_viewer(pane_id, true, cx),
-                    _ => {}
-                }
-            }
+            self.chat_viewer_key(pane_id, event, window, cx);
             cx.stop_propagation();
             window.prevent_default();
             return;
@@ -640,6 +674,7 @@ impl SheprdWindow {
         if event.keystroke.modifiers.modified() {
             return;
         }
+        let resume = self.can_resume_chat();
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
@@ -662,8 +697,12 @@ impl SheprdWindow {
         }
         let text = input.read(cx).text().to_owned();
         let shortcuts = crate::text_shortcuts::Store::current(cx);
-        let completions =
-            super::shortcuts::completions(&shortcuts.shortcuts, pane.session.transcript(), &text);
+        let completions = super::shortcuts::completions(
+            &shortcuts.shortcuts,
+            pane.session.transcript(),
+            &text,
+            resume,
+        );
         let found = completions.len();
         let chosen = completions
             .get(pane.completion)
@@ -671,15 +710,21 @@ impl SheprdWindow {
         let key = event.keystroke.key.as_str();
         match key {
             "tab" if found > 0 => match chosen {
-                Some(super::shortcuts::Chosen::Shortcut(text)) => {
+                Some(super::shortcuts::Chosen::Shortcut { id, text }) => {
                     let picked = super::shortcuts::Picked::Slash;
-                    self.use_chat_shortcut(pane_id, &text, picked, window, cx);
+                    self.use_chat_shortcut(pane_id, &id, &text, picked, window, cx);
                 }
                 Some(super::shortcuts::Chosen::Command(name)) => {
                     self.complete_chat_command(pane_id, &name, window, cx);
                 }
+                Some(super::shortcuts::Chosen::Resume) => {
+                    self.open_chat_resume(pane_id, window, cx);
+                }
                 None => return,
             },
+            "enter" if chosen == Some(super::shortcuts::Chosen::Resume) => {
+                self.open_chat_resume(pane_id, window, cx);
+            }
             "up" | "down" if found > 0 => {
                 pane.completion = if key == "up" {
                     pane.completion.saturating_sub(1)
@@ -899,10 +944,19 @@ impl SheprdWindow {
             origin,
             text,
         }) {
-            Ok(()) => {
+            Ok(_) => {
                 pane.error = None;
                 pane.attachments.clear();
+                if pane.menu == Some(chats::Menu::Shortcuts) {
+                    pane.menu = None;
+                    pane.menu_search = None;
+                    pane.shortcuts.set(false, crate::motion::now(), false);
+                }
+                let used = std::mem::take(&mut pane.pending_shortcut_uses);
                 input.update(cx, |input, cx| input.clear(cx));
+                if !used.is_empty() {
+                    crate::text_shortcuts::Store::record_uses(cx, &used);
+                }
             }
             Err(error) => pane.error = Some(error.localize()),
         }

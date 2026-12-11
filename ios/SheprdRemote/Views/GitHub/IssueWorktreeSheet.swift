@@ -97,8 +97,9 @@ struct IssueWorktreeSheet: View {
 }
 
 /// Creates a new worktree & branch named for a GitHub issue on a computer that
-/// holds a checkout of its repository, opening a chat (optionally seeded with
-/// the issue) or a terminal.
+/// holds a checkout of its repository, opening a chat or a terminal. The
+/// chat's first prompt starts from the person's issue prompt template
+/// (`IssuePrompt`), which they can still change or clear.
 struct IssueWorktreeForm: View {
     @Environment(AppModel.self) private var model
     let worktrees: IssueWorktrees
@@ -115,11 +116,11 @@ struct IssueWorktreeForm: View {
     @State private var supportsShell = false
     @State private var loadedFrom: String?
     @State private var opens = NewWorkspaceRequest.Opens.chat
-    @State private var agent = "claude"
-    /// Opt-in reference to the issue number and URL (no untrusted prose).
-    @State private var includeIssue = false
+    @State private var agent = ""
+    /// Filled once from the issue prompt template (only the issue number,
+    /// repository, and link; no untrusted prose).
     @State private var prompt = ""
-    @State private var seededPrompt: String
+    @State private var seeded = false
     @State private var problem: String?
     @State private var creating = false
 
@@ -137,13 +138,7 @@ struct IssueWorktreeForm: View {
         self.issueURL = issueURL
         self.showsCancel = showsCancel
         self.done = done
-        let seed = IssueWorktrees.seedPrompt(
-            number: worktrees.target.number,
-            repository: worktrees.target.repository,
-            url: issueURL
-        )
         _branch = State(initialValue: worktrees.defaultBranch)
-        _seededPrompt = State(initialValue: seed)
     }
 
     private struct Choice: Identifiable {
@@ -221,23 +216,11 @@ struct IssueWorktreeForm: View {
                         }
                     }
                     Section {
-                        Toggle("Include issue #\(String(worktrees.target.number))", isOn: $includeIssue)
-                            .onChange(of: includeIssue) { _, include in
-                                if include {
-                                    if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                        prompt = seededPrompt
-                                    }
-                                } else if prompt == seededPrompt {
-                                    prompt = ""
-                                }
-                            }
                         FirstPromptField(prompt: $prompt)
                     } header: {
                         Text("First prompt")
                     } footer: {
-                        if includeIssue {
-                            Text("Includes only the issue number and link, not its body.")
-                        }
+                        Text("Filled with only the issue number, repository, and link, never its title or body. Change the template in Settings > Chats.")
                     }
                 }
             }
@@ -273,6 +256,11 @@ struct IssueWorktreeForm: View {
             }
         }
         .interactiveDismissDisabled(creating)
+        .onAppear {
+            guard !seeded else { return }
+            seeded = true
+            prompt = worktrees.firstPrompt(template: model.shortcuts.issuePromptTemplate, url: issueURL)
+        }
         .task(id: chosen?.id) { await load() }
     }
 
@@ -317,13 +305,11 @@ struct IssueWorktreeForm: View {
         opens = .chat
         problem = nil
         do {
-            let loaded = try await model.fleet.call(device) { client, token in try await client.newOptions(bearer: token) }
-            let sources = try await model.fleet.call(device) { client, token in
-                try await client.newSources(cwd: checkout.cwd, bearer: token)
-            }
+            let loaded = try await model.fleet.newOptions(device)
+            let sources = try await model.fleet.newSources(device, cwd: checkout.cwd)
             guard !Task.isCancelled else { return }
             options = loaded
-            agent = loaded.agent(preferring: agent)?.id ?? ""
+            agent = loaded.agent(preferring: [agent, model.recentAgent, "claude"])?.id ?? ""
             supportsShell = sources != nil
             if !supportsShell { opens = .chat }
             loadedFrom = device

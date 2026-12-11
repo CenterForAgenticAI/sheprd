@@ -1,7 +1,8 @@
-//! `notes`, `memory`, `worktree`, `checkpoint`, `scripts`, `teleport`, and
+//! `notes`, `memory`, `progress`, `worktree`, `checkpoint`, `scripts`, `teleport`, and
 //! `fan-out`.
 mod checkpoint;
 mod here;
+mod library;
 mod memory;
 mod scripts;
 #[cfg(test)]
@@ -9,16 +10,17 @@ mod tests;
 
 use super::{Context, Output, unexpected};
 use crate::{
-    cli::control::{FanOut, NotesCommand, Script, WorktreeCommand},
+    cli::control::{FanOut, NotesCommand, ProgressCommand, Script, WorktreeCommand},
     control::{
         ErrorCode,
         protocol::{
             Request, Response,
-            work::{FanOutRequest, MuteInfo, NoteInfo, Reply, WorkOp},
+            work::{FanOutRequest, MuteInfo, NoteInfo, ProgressInfo, ProgressState, Reply, WorkOp},
         },
     },
 };
 pub(super) use checkpoint::checkpoint;
+pub(super) use library::library;
 pub(super) use memory::memory;
 use std::fmt::Write as _;
 
@@ -194,6 +196,47 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
         Response::Work {
             reply: Reply::Mute { mute },
         } => Output::data(describe_mute(&mute), &mute),
+        response => Err(unexpected(response)),
+    }
+}
+
+/// What `progress` says about a space's progress.
+pub(super) fn describe_progress(info: &ProgressInfo) -> String {
+    let ProgressInfo {
+        workspace,
+        progress,
+        ..
+    } = info;
+    let Some(progress) = progress else {
+        return format!("{workspace} shows no progress");
+    };
+    let state = match progress.state {
+        ProgressState::Running { percent } => format!("{percent}%"),
+        ProgressState::Busy => "busy".to_owned(),
+        ProgressState::Done => "done".to_owned(),
+        ProgressState::Failed { percent: None } => "failed".to_owned(),
+        ProgressState::Failed {
+            percent: Some(percent),
+        } => format!("failed at {percent}%"),
+    };
+    match &progress.label {
+        Some(label) => format!("{workspace}: {state}, {label}"),
+        None => format!("{workspace}: {state}"),
+    }
+}
+
+pub(super) fn progress(command: ProgressCommand, context: &Context) -> crate::Result<Output> {
+    let op = match command {
+        ProgressCommand::Status => WorkOp::ProgressStatus,
+        ProgressCommand::Set(progress) => WorkOp::SetProgress {
+            progress: Some(progress),
+        },
+        ProgressCommand::Clear => WorkOp::SetProgress { progress: None },
+    };
+    match context.call(Request::Work, op)? {
+        Response::Work {
+            reply: Reply::Progress { progress },
+        } => Output::data(describe_progress(&progress), &progress),
         response => Err(unexpected(response)),
     }
 }

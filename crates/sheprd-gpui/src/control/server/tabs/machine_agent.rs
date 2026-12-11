@@ -4,9 +4,9 @@
 //! it, and it reaches nothing outside that machine.
 
 use crate::control::server::tabs::{App, Caller, ErrorCode, Response, TabOp, socket};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::control::server::tabs::{Reply, machine_claims};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::{
     control::protocol::{
         MAX_WAIT_SECONDS,
@@ -19,20 +19,25 @@ use crate::{
         agent::{self, Request},
     },
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::{path::PathBuf, time::Duration};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn serve(_: &Caller, _: TabOp, incoming: socket::Incoming, _: &mut App) {
     incoming.respond(Response::error(
         ErrorCode::Unsupported,
-        "Virtual Macs need an Apple silicon Mac",
+        "Virtual machines require Apple silicon macOS or Linux with KVM",
     ));
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn serve(caller: &Caller, op: TabOp, incoming: socket::Incoming, cx: &mut App) {
     let peek = !needs_claim(caller, &op);
+    let action = if peek {
+        None
+    } else {
+        crate::machine::live::describe_tab_op(&op)
+    };
     let (name, work) = match op {
         TabOp::MachinePeek { name, path } => (name, Work::Screenshot(path.into())),
         TabOp::MachineAgent { name } => (name, Work::Hello),
@@ -86,20 +91,30 @@ pub(super) fn serve(caller: &Caller, op: TabOp, incoming: socket::Incoming, cx: 
     if !peek && let Some(response) = machine_claims::check(caller, name.as_str(), cx) {
         return incoming.respond(response);
     }
-    work.run(name, incoming, cx);
+    let notify_done = !peek && action.is_some();
+    if !peek {
+        let pane = crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())
+            .map(std::borrow::Cow::into_owned);
+        if let Some((kind, label)) = action {
+            crate::machine::live::note_action(pane, name.to_string(), None, kind, label, cx);
+        } else {
+            crate::machine::live::note_pane_use(pane, name.to_string(), None, false, cx);
+        }
+    }
+    work.run(name, notify_done, incoming, cx);
 }
 
 /// Whether `op` from `caller` must hold the machine's claim when one is
 /// held. Watching from a borrowing computer changes nothing, so a lent peek
 /// needs none; anyone else's peek is a screenshot, claim and all.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn needs_claim(caller: &Caller, op: &TabOp) -> bool {
     let lent = caller.via.as_ref().and_then(|via| via.lend()).is_some();
     !(lent && matches!(op, TabOp::MachinePeek { .. }))
 }
 
 /// A request, read and checked.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 enum Work {
     Hello,
     Exec(Vec<String>, Option<String>, u64),
@@ -107,7 +122,7 @@ enum Work {
     Post(Request),
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Work {
     /// What is wrong with the request, before the machine is reached.
     fn check(&self) -> Result<(), &'static str> {
@@ -131,8 +146,9 @@ impl Work {
         }
     }
 
-    fn run(self, name: Name, incoming: socket::Incoming, cx: &mut App) {
+    fn run(self, name: Name, notify_done: bool, incoming: socket::Incoming, cx: &mut App) {
         let device = name.to_string();
+        let finish_name = device.clone();
         let reply: gpui::Task<agent::Result<Response>> = match self {
             Self::Hello => {
                 let task = agent::hello(&name, cx);
@@ -174,17 +190,20 @@ impl Work {
                 })
             }
         };
-        cx.background_executor()
-            .spawn(async move {
-                incoming.respond(reply.await.unwrap_or_else(|error| refused(&error)));
-            })
-            .detach();
+        cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+            let outcome = reply.await;
+            incoming.respond(outcome.unwrap_or_else(|error| refused(&error)));
+            if notify_done {
+                cx.update(|cx| crate::machine::live::note_action_finished(finish_name, None, cx));
+            }
+        })
+        .detach();
     }
 }
 
 /// What a command run in machine `device` says to the caller: its output,
 /// or, as `cloud exec` answers, a timeout once `wait` seconds stopped it.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn executed(device: String, exec: agent::Exec, wait: u64) -> Response {
     if exec.timed_out {
         return Response::error(
@@ -201,13 +220,13 @@ fn executed(device: String, exec: agent::Exec, wait: u64) -> Response {
     })))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn tab(reply: Reply) -> Response {
     Response::Tab { reply }
 }
 
 /// Pixels per point, as a whole number: 1 or 2 on the displays macOS offers.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn scale(scale: f64) -> u8 {
     if scale.is_finite() && scale >= 1.0 {
         scale.round().min(f64::from(u8::MAX)) as u8
@@ -217,7 +236,7 @@ fn scale(scale: f64) -> u8 {
 }
 
 /// What a failure inside a machine says to the caller.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn refused(error: &agent::Error) -> Response {
     let code = match error {
         agent::Error::NotRunning(_)
@@ -238,5 +257,5 @@ fn refused(error: &agent::Error) -> Response {
     Response::error(code, error.localize())
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests;

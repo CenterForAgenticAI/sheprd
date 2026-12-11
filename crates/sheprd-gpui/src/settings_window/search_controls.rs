@@ -7,13 +7,18 @@ use crate::config::{
     Axis, Config, Feature, Side, preferences::Preference, remote::Edit as RemoteEdit,
 };
 use crate::contrast::Contrast;
-use crate::herdr_settings::{TabBarPosition, ToastDelivery};
+use crate::herdr_settings::TabBarPosition;
 use gpui::{prelude::*, *};
 
 impl SettingsWindow {
     /// Whether the setting identified by `id` currently differs from default.
+    #[cfg(test)]
     pub(super) fn is_modified(&self, id: &str) -> bool {
-        let d = Config::default();
+        self.is_modified_against(id, &Config::default())
+    }
+
+    /// Whether the setting identified by `id` differs from `d`.
+    pub(super) fn is_modified_against(&self, id: &str, d: &Config) -> bool {
         let c = &self.config;
         let shared = self.shared.as_ref();
         if let Some(&feature) = Feature::ALL.iter().find(|f| f.setting_id() == id) {
@@ -89,6 +94,8 @@ impl SettingsWindow {
                     || c.status_bar.disk_detail != d.status_bar.disk_detail
             }
             "status-network-quality" => c.show_network_quality != d.show_network_quality,
+            "status-hosts" => c.status_bar.hosts != d.status_bar.hosts,
+            "status-device-tags" => c.status_bar.device_tags != d.status_bar.device_tags,
             "status-keep-awake" => {
                 c.status_bar.keep_awake != d.status_bar.keep_awake
                     || c.status_bar.keep_awake_scope != d.status_bar.keep_awake_scope
@@ -107,6 +114,7 @@ impl SettingsWindow {
             "general-copied-toast" => c.clipboard_overrides.enabled().is_some(),
             "general-clipboard-position" => c.clipboard_overrides.position().is_some(),
             "general-merged-worktrees" => c.remove_merged_worktrees != d.remove_merged_worktrees,
+            "general-auto-pull" => c.auto_pull != d.auto_pull,
             "general-auto-update" => c.updates.auto_update != d.updates.auto_update,
             "general-update-beta" => c.updates.channel != d.updates.channel,
             "tabs-layout" => c.tab_layout != d.tab_layout,
@@ -114,6 +122,7 @@ impl SettingsWindow {
                 shared.is_some_and(|s| s.tab_bar_position != TabBarPosition::default())
             }
             "tabs-agent-title" => c.tab_labels.agent_title != d.tab_labels.agent_title,
+            "tabs-backend-label" => c.tab_labels.backend != d.tab_labels.backend,
             "tabs-hide-single" => shared.is_some_and(|s| s.hide_tab_bar_when_single_tab),
             "tabs-confirm-tab" => c.confirm_close_tab != d.confirm_close_tab,
             "tabs-confirm-pane" => c.confirm_close_pane != d.confirm_close_pane,
@@ -123,12 +132,15 @@ impl SettingsWindow {
             "tabs-herdr-2-scrollback" => c.herdr_2_scrollback != d.herdr_2_scrollback,
             "tabs-pane-history" => shared.is_some_and(|s| s.pane_history),
             "chat-layout" => c.chat.layout != d.chat.layout,
+            "chat-rail" => c.chat.rail != d.chat.rail,
             "chat-full-width" | "chat-width" => c.chat.max_width != d.chat.max_width,
             "chat-agents" => c.chat.agents != d.chat.agents || !c.chat.host_agents.is_empty(),
             "chat-launcher" => c.chat.launcher != d.chat.launcher,
             "chat-auto-convert" => c.chat.auto_convert != d.chat.auto_convert,
+            "chat-auto-rename-spaces" => c.chat.auto_rename_spaces != d.chat.auto_rename_spaces,
             "chat-glide" => c.chat.glide != d.chat.glide,
             "chat-message-effects" => c.chat.message_effects != d.chat.message_effects,
+            "chat-wizz-shake" => c.chat.wizz_shake != d.chat.wizz_shake,
             "chat-agent-modals" => c.chat.agent_modals != d.chat.agent_modals,
             "chat-global-modals" => c.chat.global_modals != d.chat.global_modals,
             "chat-progress-pill" => c.chat.progress_pill != d.chat.progress_pill,
@@ -138,11 +150,12 @@ impl SettingsWindow {
             "chat-render-html" => c.chat.render_html != d.chat.render_html,
             "code-mode" => c.code.mode != d.code.mode || c.code.url != d.code.url,
             "notif-delivery" => {
-                shared.is_some_and(|s| s.toast_delivery != ToastDelivery::default())
+                c.notification_overrides.delivery()
+                    != crate::config::NotificationDelivery::default()
             }
+            "notif-when-closed" => !c.notification_overrides.when_closed(),
             "notif-finished" => c.notifications.finished != d.notifications.finished,
             "notif-quiet-hours" => c.notifications.quiet_hours != d.notifications.quiet_hours,
-            "notif-show" => c.notification_overrides.enabled().is_some(),
             "notif-delay" => c.notification_overrides.delay_seconds().is_some(),
             "notif-position" => c.notification_overrides.position().is_some(),
             "notif-sound" => shared.is_some_and(|s| !s.sound_enabled),
@@ -225,6 +238,7 @@ impl SettingsWindow {
                         c.remove_merged_worktrees,
                         Preference::RemoveMergedWorktrees(!c.remove_merged_worktrees),
                     ),
+                    "general-auto-pull" => (c.auto_pull, Preference::AutoPull(!c.auto_pull)),
                     "general-auto-update" => (
                         c.updates.auto_update,
                         Preference::AutoUpdate(!c.updates.auto_update),
@@ -282,6 +296,18 @@ impl SettingsWindow {
                         c.show_network_quality,
                         Preference::ShowNetworkQuality(!c.show_network_quality),
                     ),
+                    "status-hosts" => (
+                        c.status_bar.hosts,
+                        Preference::StatusBar(crate::config::status_bar::Edit::Hosts(
+                            !c.status_bar.hosts,
+                        )),
+                    ),
+                    "status-device-tags" => (
+                        c.status_bar.device_tags,
+                        Preference::StatusBar(crate::config::status_bar::Edit::DeviceTags(
+                            !c.status_bar.device_tags,
+                        )),
+                    ),
                     "status-keep-awake" => (
                         c.status_bar.keep_awake,
                         Preference::StatusBar(crate::config::status_bar::Edit::KeepAwake(
@@ -297,6 +323,10 @@ impl SettingsWindow {
                     "tabs-agent-title" => (
                         c.tab_labels.agent_title,
                         Preference::TabAgentTitle(!c.tab_labels.agent_title),
+                    ),
+                    "tabs-backend-label" => (
+                        c.tab_labels.backend,
+                        Preference::TabBackend(!c.tab_labels.backend),
                     ),
                     "tabs-confirm-tab" => (
                         c.confirm_close_tab,
@@ -321,6 +351,10 @@ impl SettingsWindow {
                     "chat-auto-convert" => (
                         c.chat.auto_convert,
                         Preference::ChatAutoConvert(!c.chat.auto_convert),
+                    ),
+                    "chat-auto-rename-spaces" => (
+                        c.chat.auto_rename_spaces,
+                        Preference::ChatAutoRenameSpaces(!c.chat.auto_rename_spaces),
                     ),
                     "chat-glide" => (c.chat.glide, Preference::ChatGlide(!c.chat.glide)),
                     "chat-message-effects" => (

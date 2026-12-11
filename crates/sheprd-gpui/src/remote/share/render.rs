@@ -1,7 +1,7 @@
 //! Rendering for the "Share this session" modal dialog.
 // i18n: migrated
 
-use super::{BusyState, LIFETIMES, PreviewState, ShareBackend, ShareDialog};
+use super::{BusyState, PreviewState, ShareBackend, ShareDialog};
 use crate::{
     SheprdWindow,
     config::{Theme, corners},
@@ -9,7 +9,7 @@ use crate::{
     remote::dialog::{Tone, button},
 };
 use gpui::{prelude::*, *};
-use sheprd_remote_control::control::sharing::{PreviewRole, ShareHistory, ShareSummary};
+use sheprd_remote_control::control::sharing::{PreviewRole, ShareHistory, ShareMode, ShareSummary};
 
 impl SheprdWindow {
     pub(in crate::remote) fn render_share_session(&self, cx: &mut Context<Self>) -> Div {
@@ -187,11 +187,7 @@ impl SheprdWindow {
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
                                     cx.stop_propagation();
-                                    this.dismiss_menu(window, cx);
-                                    crate::settings_window::open_remote(
-                                        cx.entity().downgrade(),
-                                        cx,
-                                    );
+                                    this.open_remote_dialog_settings(window, cx);
                                 },
                             )),
                         ),
@@ -199,13 +195,7 @@ impl SheprdWindow {
         }
 
         let small = px((self.config.ui.size - 1.).max(10.));
-        let busy = dialog.busy != BusyState::Idle;
-        let can_create = !busy
-            && !dialog.relays.is_empty()
-            && !matches!(
-                dialog.backend,
-                ShareBackend::Probing { .. } | ShareBackend::Unsupported { .. }
-            );
+        let can_create = dialog.can_create();
 
         div()
             .debug_selector(|| "remote-share-dialog".into())
@@ -215,8 +205,13 @@ impl SheprdWindow {
             .gap(px(10.))
             .child(header)
             .child(self.render_share_access_card(theme, small))
-            .child(self.render_share_history_row(dialog, theme, small, cx))
+            .child(self.render_share_mode_row(dialog, theme, small, cx))
+            .children(
+                (dialog.mode == ShareMode::Live)
+                    .then(|| self.render_share_history_row(dialog, theme, small, cx)),
+            )
             .child(self.render_share_tools_row(dialog, theme, small, cx))
+            .child(self.render_share_card_row(dialog, theme, small, cx))
             .child(self.render_share_expiry_row(dialog, theme, small, cx))
             .child(self.render_share_relay_row(dialog, theme, small, cx))
             .child(self.render_share_preview(dialog, theme, small, cx))
@@ -260,14 +255,18 @@ impl SheprdWindow {
                         button(
                             theme,
                             "remote-share-create",
-                            if dialog.busy == BusyState::Creating {
-                                fl!("remote-share-creating")
-                            } else {
-                                fl!("remote-share-create")
+                            match (dialog.mode, dialog.busy == BusyState::Creating) {
+                                (ShareMode::Live, true) => fl!("remote-share-creating"),
+                                (ShareMode::Live, false) => fl!("remote-share-create"),
+                                (ShareMode::Static, true) => fl!("remote-share-creating-static"),
+                                (ShareMode::Static, false) => fl!("remote-share-create-static"),
                             },
                             Tone::Primary,
                             can_create,
                         )
+                        .when(can_create && self.menu.opened_without_user_gesture, |btn| {
+                            self.explicit_confirmation(btn)
+                        })
                         .when(can_create, |btn| {
                             btn.on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
@@ -426,48 +425,6 @@ impl SheprdWindow {
             )
     }
 
-    fn render_share_expiry_row(
-        &self,
-        dialog: &ShareDialog,
-        theme: &Theme,
-        small: Pixels,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .text_size(small)
-                    .text_color(rgb(theme.subtext()))
-                    .child(fl!("remote-share-expiry-label")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .children(LIFETIMES.iter().map(|&(secs, _)| {
-                        let label = match secs {
-                            900 => fl!("remote-share-expiry-15m"),
-                            1800 => fl!("remote-share-expiry-30m"),
-                            _ => fl!("remote-share-expiry-1h"),
-                        };
-                        let id = match secs {
-                            900 => "remote-share-expiry-15m",
-                            1800 => "remote-share-expiry-30m",
-                            _ => "remote-share-expiry-1h",
-                        };
-                        segment(theme, id, label, dialog.lifetime_secs == secs).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.set_share_lifetime(secs, cx);
-                            }),
-                        )
-                    })),
-            )
-    }
-
     fn render_share_relay_row(
         &self,
         dialog: &ShareDialog,
@@ -611,7 +568,9 @@ impl SheprdWindow {
             }
             PreviewState::Ready(preview) => {
                 if preview.entries.is_empty() {
-                    let empty = if dialog.history == ShareHistory::FromNow {
+                    let empty = if dialog.mode == ShareMode::Live
+                        && dialog.history == ShareHistory::FromNow
+                    {
                         fl!("remote-share-preview-empty-from-now")
                     } else {
                         fl!("remote-share-preview-empty")
@@ -699,6 +658,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let preview = crate::notifications::safe_text(created.link.expose(), 72);
+        let is_static = created.share.mode == ShareMode::Static;
         div()
             .debug_selector(|| "remote-share-created".into())
             .flex()
@@ -713,7 +673,11 @@ impl SheprdWindow {
                 div()
                     .text_size(small)
                     .font_weight(FontWeight::MEDIUM)
-                    .child(fl!("remote-share-created-label")),
+                    .child(if is_static {
+                        fl!("remote-share-created-static-label")
+                    } else {
+                        fl!("remote-share-created-label")
+                    }),
             )
             .child(
                 div()
@@ -753,8 +717,18 @@ impl SheprdWindow {
                 div()
                     .text_size(small)
                     .text_color(rgb(theme.subtext()))
-                    .child(fl!("remote-share-created-note")),
+                    .child(if is_static {
+                        fl!("remote-share-created-static-note")
+                    } else {
+                        fl!("remote-share-created-note")
+                    }),
             )
+            .children(super::card::created_note(dialog, created).map(|note| {
+                div()
+                    .text_size(small)
+                    .text_color(rgb(theme.subtext()))
+                    .child(note)
+            }))
     }
 
     fn render_share_active(
@@ -792,9 +766,10 @@ fn render_active_row(
     stopping: bool,
     cx: &mut Context<SheprdWindow>,
 ) -> Div {
-    let history = match entry.history {
-        ShareHistory::FromNow => fl!("remote-share-history-from-now"),
-        ShareHistory::All => fl!("remote-share-history-all"),
+    let history = match (entry.mode, entry.history) {
+        (ShareMode::Static, _) => fl!("remote-share-active-snapshot"),
+        (ShareMode::Live, ShareHistory::FromNow) => fl!("remote-share-history-from-now"),
+        (ShareMode::Live, ShareHistory::All) => fl!("remote-share-history-all"),
     };
     let tools = if entry.include_tools {
         fl!("remote-share-tools-on")
@@ -824,11 +799,11 @@ fn render_active_row(
                 .min_w_0()
                 .truncate()
                 .text_size(small)
-                .child(fl!(
-                    "remote-share-active-row",
-                    history = history,
-                    tools = tools,
-                    relay = crate::notifications::safe_text(&relay, 48)
+                .child(super::card::active_row(
+                    entry,
+                    history,
+                    tools,
+                    crate::notifications::safe_text(&relay, 48),
                 )),
         )
         .child(
@@ -852,16 +827,25 @@ fn render_active_row(
                 .when(stopping, |btn| btn.opacity(0.5))
                 .child(if stopping {
                     fl!("remote-share-stopping")
+                } else if entry.mode == ShareMode::Static {
+                    fl!("remote-share-delete")
                 } else {
                     fl!("remote-share-stop")
                 }),
         )
 }
 
-fn segment(theme: &Theme, id: &'static str, label: String, selected: bool) -> Stateful<Div> {
+pub(super) fn segment(
+    theme: &Theme,
+    id: impl Into<SharedString>,
+    label: String,
+    selected: bool,
+) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let selector = id.clone();
     div()
         .id(id)
-        .debug_selector(move || id.into())
+        .debug_selector(move || selector.to_string())
         .flex_1()
         .flex()
         .items_center()

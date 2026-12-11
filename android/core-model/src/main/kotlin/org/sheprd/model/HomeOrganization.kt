@@ -1,9 +1,13 @@
 package org.sheprd.model
 
+import kotlinx.serialization.Serializable
+
 /** Unique key identifying a chat or terminal pane on one paired computer. */
+@Serializable
 data class PaneKey(val device: String, val pane: String)
 
 /** Unique key identifying a workspace on one paired computer. */
+@Serializable
 data class WorkspaceKey(val device: String, val workspace: String)
 
 /** One chat row combined with its owning computer and workspace. */
@@ -257,6 +261,29 @@ object DemoData {
         return (event as? LiveEvent.TermScreenEvent)?.toScreen()
     }
 
+    /** A demo workspace's changed files. */
+    val changes = ChangeList(
+        total = 2,
+        base = "main",
+        files = listOf(
+            ChangedFile(path = "app/src/main/kotlin/NeedsYouWidget.kt", status = "modified", added = 48, removed = 12),
+            ChangedFile(path = "app/src/test/kotlin/WidgetTest.kt", status = "added", added = 44, removed = 2),
+        ),
+    )
+
+    /** The demo diff shown for any changed file at [path]. */
+    fun fileDiff(path: String) = FileDiff(
+        path = path,
+        lines = listOf(
+            DiffLine(DiffLine.Kind.HUNK, text = "@@ -12,6 +12,10 @@ class NeedsYouWidget : GlanceAppWidget() {"),
+            DiffLine(DiffLine.Kind.CONTEXT, old = 12, new = 12, text = "    override suspend fun provideGlance(context: Context, id: GlanceId) {"),
+            DiffLine(DiffLine.Kind.REMOVED, old = 13, text = "        val count = 0"),
+            DiffLine(DiffLine.Kind.ADDED, new = 13, text = "        val state = SheprdApp.from(context).fleet.state.value"),
+            DiffLine(DiffLine.Kind.ADDED, new = 14, text = "        val count = state.waitingCount"),
+            DiffLine(DiffLine.Kind.CONTEXT, old = 14, new = 15, text = "        provideContent { WidgetBody(count) }"),
+        ),
+    )
+
     private const val QUESTION_JSON = """{"call_id":"call-push","id":7,"title":"Run `git push origin fix/widget-refresh`?","options":[{"id":"allow","kind":"allow_once","name":"Allow once"},{"id":"always","kind":"allow_always","name":"Always allow"},{"id":"reject","kind":"reject_once","name":"Deny"}]}"""
 
     private fun studioHomeJson(nowMs: Long): String {
@@ -329,15 +356,18 @@ object DemoData {
             {"content":"Push branch and open pull request","priority":"medium","status":"in_progress"}
           ],
           "activities":[
-            {"call_id":"sub-1","kind":"subagent","label":"Widget test runner","detail":"148 tests passed","started_ms":${nowMs - 40_000L},"finished_ms":${nowMs - 10_000L},"state":"finished"}
+            {"call_id":"sub-1","kind":"subagent","label":"Widget test runner","detail":"148 tests passed","started_ms":${nowMs - 40_000L},"finished_ms":${nowMs - 10_000L},"state":"finished"},
+            {"call_id":"shell-1","kind":"shell","label":"./gradlew assembleDirectDebug --continuous","started_ms":${nowMs - 88_000L},"state":"running","stoppable":true},
+            {"call_id":"monitor-1","kind":"monitor","label":"CI on fix/widget-refresh","detail":"Waiting for 3 checks","started_ms":${nowMs - 31_000L},"state":"running","stoppable":true}
           ],
+          "pull_requests":[{"number":412,"repo":"sheprd-labs/forecast","url":"https://github.com/sheprd-labs/forecast/pull/412","actions":["created","pushed"]}],
           "queued":[],"read_only":false,"session":null,"truncated":false,
           "status":{"state":"working"},"turn":{"started_ms":${nowMs - 95_000L}},
           "usage":{"cost":null,"size":200000,"used":62000},
           "permissions":[$QUESTION_JSON],
           "entries":[
             {"id":1,"kind":{"type":"user","text":"The widget fix looks good. Run the tests, then push the branch and open a pull request."}},
-            {"id":2,"kind":{"type":"tool","call_id":"call-test","kind":"execute","status":"completed","title":"Run ./gradlew test","locations":["app/src/main/kotlin/Widget.kt"],"content":[{"type":"text","text":"148 tests passed in 3.8s"}]}},
+            {"id":2,"kind":{"type":"tool","call_id":"call-test","kind":"execute","status":"completed","title":"Run ./gradlew test","locations":["app/src/main/kotlin/Widget.kt"],"content":[{"type":"text","text":"148 tests passed in 3.8s"},{"type":"diff","path":"app/src/main/kotlin/Widget.kt","old":"val count = 0\nupdateAll()","new":"val count = waiting.size\nupdateAll()\nscheduleRefresh()"}]}},
             {"id":3,"kind":{"type":"agent","text":"::confetti\nAll :big[**148 tests**] pass, including the two new widget tests.\n\n:::gentle\nI'll push `fix/widget-refresh` and open the pull request next.\n:::"}}
           ]}}
     """.trimIndent()
@@ -350,7 +380,7 @@ object DemoData {
           "usage":{"cost":null,"size":200000,"used":44000},
           "entries":[
             {"id":1,"kind":{"type":"user","text":"Make sure the Glance widget updates after background fetches."}},
-            {"id":2,"kind":{"type":"agent","text":"Updated `NeedsYouWidget` to call `updateAll(context)` right after `Fleet` refreshes.\n\n- Added WorkManager periodic sync fallback\n- Preserved existing widget dimensions"}}
+            {"id":2,"kind":{"type":"agent","text":"Updated `NeedsYouWidget` to call `updateAll(context)` right after `Fleet` refreshes.\n\n- Added WorkManager periodic sync fallback\n- Preserved existing widget dimensions\n\n::next Commit and open a PR"}}
           ]}}
     """.trimIndent()
 

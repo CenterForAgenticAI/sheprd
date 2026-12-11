@@ -99,3 +99,23 @@ fn an_account_publishes_transport_usage_and_drops_it_when_signed_out() {
     assert!(auth.poll());
     assert_eq!(auth.quota(), None);
 }
+
+/// The counts move with every request and show only on the GitHub page, so
+/// while it is closed only gaining or losing the quota is a change.
+#[test]
+fn hidden_quota_counts_are_not_changes() {
+    let _serial = SERIAL.lock().unwrap();
+    let mut auth = crate::Auth::connected_fixture();
+    let token = std::sync::Arc::new(SecretString::from("quota-hidden-poll"));
+    auth.profile.as_mut().unwrap().token = token.clone();
+    record(&token, &headers());
+    assert!(auth.poll_showing_quota(false), "a quota appears");
+    let mut moved = headers();
+    moved.insert("x-ratelimit-remaining", "28".parse().unwrap());
+    record(&token, &moved);
+    assert!(!auth.poll_showing_quota(false));
+    assert_eq!(auth.quota().unwrap().remaining, 28);
+    moved.insert("x-ratelimit-remaining", "27".parse().unwrap());
+    record(&token, &moved);
+    assert!(auth.poll_showing_quota(true), "shown on the GitHub page");
+}

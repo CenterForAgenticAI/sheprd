@@ -152,8 +152,9 @@ impl SheprdWindow {
             .filter(|suggestion| {
                 !self.endpoints.iter().any(|endpoint| {
                     endpoint
-                        .saved_ssh()
-                        .is_some_and(|(target, _)| suggestion.saved_as(target))
+                        .all_ssh_targets()
+                        .into_iter()
+                        .any(|target| suggestion.saved_as(target))
                 })
             })
             .collect();
@@ -209,7 +210,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(setup) = &self.menu.device_setup else {
+        let Some(setup) = &self.menu.add.device_setup else {
             return false;
         };
         if !matches!(setup.step, Step::Form) {
@@ -231,7 +232,7 @@ impl SheprdWindow {
                 let Some(keys) = completion.rows.get(index).map(|row| row.keys.clone()) else {
                     return false;
                 };
-                if let Some(setup) = &mut self.menu.device_setup {
+                if let Some(setup) = &mut self.menu.add.device_setup {
                     setup.suggestion_scroll.scroll_to_item(index);
                     setup.highlight = Some((text, keys));
                 }

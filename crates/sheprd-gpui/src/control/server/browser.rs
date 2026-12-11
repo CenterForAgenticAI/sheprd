@@ -25,6 +25,58 @@ fn location(page: &Page) -> Result<Location, Response> {
     }
 }
 
+/// Opens the page where the person is: in a window here, or, when they
+/// last used a window on another computer showing the caller's terminal,
+/// there (`forward`).
+pub(super) fn open(request: &BrowserOpen, incoming: socket::Incoming, cx: &mut App) {
+    let forward = valid_caller(&request.caller)
+        .then(|| forward::open_target(&request.caller, cx))
+        .flatten();
+    let address = match (forward.is_some(), location(&request.page)) {
+        (true, Ok(Location::Web { url })) => Some(url.as_str().to_owned()),
+        // A path on a POSIX host names the same file to every window there.
+        (true, Ok(Location::Local { file })) if cfg!(unix) => file
+            .path()
+            .to_str()
+            .map(crate::browser::host_file::HostFile::address),
+        _ => None,
+    };
+    match (forward, address) {
+        (Some(forward), Some(address)) => forward::send(
+            forward,
+            crate::remote_browser::Action::Open {
+                address,
+                focus: request.focus,
+            },
+            incoming,
+            forward::opened(),
+        ),
+        _ => incoming.respond(open_browser(request, cx)),
+    }
+}
+
+/// Reloads the caller's pages here and asks windows elsewhere that showed
+/// its terminal to reload theirs.
+pub(super) fn reload_everywhere(caller: &Caller, incoming: socket::Incoming, cx: &mut App) {
+    let response = reload(caller, cx);
+    let Response::Reloaded { tabs, .. } = response else {
+        incoming.respond(response);
+        return;
+    };
+    match forward::reload_target(caller, cx) {
+        Some(forward) => forward::send(
+            forward,
+            crate::remote_browser::Action::Reload,
+            incoming,
+            Response::Reloaded {
+                tabs,
+                forwarded: true,
+            },
+        ),
+        None => incoming.respond(response),
+    }
+}
+
 pub(super) fn open_browser(request: &BrowserOpen, cx: &mut App) -> Response {
     if !valid_caller(&request.caller) {
         return Response::error(
@@ -36,20 +88,26 @@ pub(super) fn open_browser(request: &BrowserOpen, cx: &mut App) -> Response {
         Ok(location) => location,
         Err(response) => return response,
     };
-    if !crate::browser::EMBEDDED {
-        let Location::Web { url } = &location else {
-            return Response::error(
-                ErrorCode::Unsupported,
-                "Local pages need browser tabs, which this platform's build does not have",
-            );
-        };
-        if request.focus {
-            cx.open_url(url.as_str());
-            return Response::Opened {
-                opened_in: OpenedIn::SystemBrowser,
-                workspace_id: None,
-                placement: Placement::Tab,
-            };
+    if !crate::browser::embedded() {
+        match &location {
+            Location::Web { url } if request.focus => {
+                cx.open_url(url.as_str());
+                return Response::Opened {
+                    opened_in: OpenedIn::SystemBrowser,
+                    workspace_id: None,
+                    placement: Placement::Tab,
+                };
+            }
+            Location::Web { .. } => {}
+            Location::Local { file } => {
+                return open_local_in_system_browser(file, &request.caller, cx);
+            }
+            _ => {
+                return Response::error(
+                    ErrorCode::Unsupported,
+                    "Local pages need browser tabs, which this platform's build does not have",
+                );
+            }
         }
     }
     let mut windows = main_windows(cx);
@@ -104,6 +162,112 @@ pub(super) fn open_browser(request: &BrowserOpen, cx: &mut App) -> Response {
     )
 }
 
+/// Serves `file` over loopback HTTP and opens its token-scoped URL in the
+/// system browser when this build has no embedded web views.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn open_local_in_system_browser(file: &LocalFile, caller: &Caller, cx: &mut App) -> Response {
+    let recipient = local_page_recipient(caller, cx);
+    let page = crate::browser::loopback::ServedPage {
+        file: file.clone(),
+        recipient,
+        daemon: caller
+            .daemon_socket
+            .as_deref()
+            .map(std::path::PathBuf::from),
+        window: caller.window,
+    };
+    let theme = current_theme(cx);
+    let url = {
+        let loopback = cx.default_global::<crate::browser::loopback::Loopback>();
+        if let Some(theme) = &theme {
+            loopback.set_theme(theme);
+        }
+        match loopback.register(page) {
+            Ok(url) => url,
+            Err(error) => {
+                return Response::error(
+                    ErrorCode::Failed,
+                    format!("Could not start local page server: {error}"),
+                );
+            }
+        }
+    };
+    cx.open_url(&url);
+    Response::Opened {
+        opened_in: OpenedIn::SystemBrowser,
+        workspace_id: None,
+        placement: Placement::Tab,
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn open_local_in_system_browser(_: &LocalFile, _: &Caller, _: &mut App) -> Response {
+    Response::error(
+        ErrorCode::Unsupported,
+        "Local pages need browser tabs, which this platform's build does not have",
+    )
+}
+
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+fn local_page_recipient(caller: &Caller, cx: &App) -> Option<FeedbackKey> {
+    let pane = crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())?;
+    let core = core_scope_in(&pane, caller.window, cx);
+    if pane.starts_with("core@") {
+        return core.map(|scope| FeedbackKey {
+            scope,
+            pane_id: pane.into_owned(),
+        });
+    }
+    let scope = core
+        .or_else(|| {
+            caller
+                .daemon_socket
+                .as_deref()
+                .map(|daemon| Scope::local(Path::new(daemon)))
+        })
+        .or_else(|| {
+            let target = super::target(caller);
+            main_windows(cx)
+                .into_iter()
+                .filter(|handle| {
+                    caller
+                        .window
+                        .is_none_or(|id| handle.window_id().as_u64() == id)
+                })
+                .find_map(|handle| {
+                    handle
+                        .read_with(cx, |view, _| {
+                            view.control_target(&target, true)
+                                .or_else(|| view.control_target(&target, false))
+                                .map(|(index, _)| crate::browser::scope(&view.endpoints[index]))
+                        })
+                        .ok()
+                        .flatten()
+                })
+        })
+        .or_else(|| {
+            sheprd_client::ConnectTarget::Local
+                .socket_path()
+                .ok()
+                .map(|path| Scope::local(&path))
+        })?;
+    Some(FeedbackKey {
+        scope,
+        pane_id: pane.into_owned(),
+    })
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn current_theme(cx: &App) -> Option<crate::config::Theme> {
+    main_windows(cx)
+        .into_iter()
+        .find_map(|handle| handle.read_with(cx, |view, _| view.theme.clone()).ok())
+        .or_else(|| {
+            cx.try_global::<crate::app::InitialAppearance>()
+                .map(|appearance| appearance.theme.clone())
+        })
+}
+
 /// Puts the windows holding the caller's herdr-core `terminal` first, keeping
 /// the frontmost order otherwise: several windows may show the workspace of
 /// a terminal in a Herdr workspace, and only the one holding its tab can
@@ -139,7 +303,10 @@ pub(super) fn reload(caller: &Caller, cx: &mut App) -> Response {
     for handle in main_windows(cx) {
         let _ = handle.update(cx, |view, _, _| view.reload_browser_tabs(&tabs));
     }
-    Response::Reloaded { tabs: tabs.len() }
+    Response::Reloaded {
+        tabs: tabs.len(),
+        forwarded: false,
+    }
 }
 
 /// Notes are pasted into an agent's prompt, so they keep their line breaks
@@ -377,6 +544,8 @@ pub(super) fn serve_waiters(waiters: &mut Vec<Waiter>, cx: &mut App) {
         cx.default_global::<Feedback>().set_waiting(panes);
     }
 }
+
+mod forward;
 
 #[cfg(test)]
 mod tests;

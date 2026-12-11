@@ -182,3 +182,151 @@ fn a_note_to_an_agent_that_left_is_not_typed() {
     );
     assert_eq!(call.join().unwrap().unwrap(), Replied::Gone);
 }
+
+#[test]
+fn a_gated_note_says_whether_it_went_to_the_core() {
+    // Taken back at the gate: nothing is sent.
+    let (client, mut core) = connected();
+    let call = thread::spawn(move || {
+        let (stop, deadline) =
+            until(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let until = Until {
+            deadline,
+            stop: &stop,
+        };
+        when_free_gated(&client, "t1", "claude", "see note", until, &Shut)
+    });
+    let list = core.request();
+    core.answer(
+        &list,
+        json!({"terminals": [claude_record("zsh", 200, "idle")]}),
+    );
+    let failed = call.join().unwrap().unwrap_err();
+    assert!(matches!(failed.error, Error::Stopped));
+    assert!(!failed.sending);
+
+    // Refused by the core: it never typed the note.
+    let (client, mut core) = connected();
+    let call = thread::spawn(move || {
+        let (stop, deadline) =
+            until(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let until = Until {
+            deadline,
+            stop: &stop,
+        };
+        when_free_gated(&client, "t1", "claude", "see note", until, &Open)
+    });
+    let list = core.request();
+    core.answer(
+        &list,
+        json!({"terminals": [claude_record("zsh", 200, "idle")]}),
+    );
+    let send = core.request();
+    assert_eq!(send["method"], "terminal.send");
+    let refusal = json!({"jsonrpc": "2.0", "id": send["id"],
+        "error": {"code": -32000, "message": "t1 is blocked", "data": {"kind": "blocked"}}});
+    core.send(
+        0,
+        crate::frame::Kind::Data,
+        &serde_json::to_vec(&refusal).unwrap(),
+    );
+    let failed = call.join().unwrap().unwrap_err();
+    assert!(matches!(failed.error, Error::Refused { .. }));
+    assert!(!failed.sending);
+
+    // The core went away after the send: the note may have been typed.
+    let (client, mut core) = connected();
+    let call = thread::spawn(move || {
+        let (stop, deadline) =
+            until(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let until = Until {
+            deadline,
+            stop: &stop,
+        };
+        when_free_gated(&client, "t1", "claude", "see note", until, &Open)
+    });
+    let list = core.request();
+    core.answer(
+        &list,
+        json!({"terminals": [claude_record("zsh", 200, "idle")]}),
+    );
+    let send = core.request();
+    assert_eq!(send["method"], "terminal.send");
+    core.close();
+    let failed = call.join().unwrap().unwrap_err();
+    assert!(matches!(failed.error, Error::Lost), "{:?}", failed.error);
+    assert!(failed.sending);
+}
+
+/// A gate that never lets the text go.
+struct Shut;
+
+impl SendGate for Shut {
+    fn open(&self) -> bool {
+        false
+    }
+
+    fn reopen(&self) {}
+}
+
+/// Counts what the loop asked of it, letting every send go.
+#[derive(Default)]
+struct Counted {
+    opened: std::sync::atomic::AtomicUsize,
+    reopened: std::sync::atomic::AtomicUsize,
+}
+
+impl SendGate for Counted {
+    fn open(&self) -> bool {
+        self.opened
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+
+    fn reopen(&self) {
+        self.reopened
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// A send refused because the agent went to work reopens the gate before
+/// the loop waits again, so the unsent text can still be taken back.
+#[test]
+fn a_send_refused_for_a_busy_agent_reopens_the_gate() {
+    let (client, mut core) = connected();
+    let gate = std::sync::Arc::new(Counted::default());
+    let seen = gate.clone();
+    let call = thread::spawn(move || {
+        let (stop, deadline) =
+            until(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let until = Until {
+            deadline,
+            stop: &stop,
+        };
+        when_free_gated(&client, "t1", "claude", "see note", until, &*gate)
+    });
+    let list = core.request();
+    core.answer(
+        &list,
+        json!({"terminals": [claude_record("zsh", 200, "idle")]}),
+    );
+    let send = core.request();
+    let mismatch = json!({"jsonrpc": "2.0", "id": send["id"],
+        "error": {"code": -32000, "message": "t1 is working", "data": {"kind": STATUS_MISMATCH}}});
+    core.send(
+        0,
+        crate::frame::Kind::Data,
+        &serde_json::to_vec(&mismatch).unwrap(),
+    );
+    let list = core.request();
+    assert_eq!(list["method"], "terminal.list");
+    assert_eq!(seen.reopened.load(std::sync::atomic::Ordering::Relaxed), 1);
+    core.answer(
+        &list,
+        json!({"terminals": [claude_record("zsh", 200, "idle")]}),
+    );
+    let send = core.request();
+    core.answer(&send, json!({"turn": 4, "started": true}));
+    assert_eq!(call.join().unwrap().unwrap(), Replied::Sent);
+    assert_eq!(seen.opened.load(std::sync::atomic::Ordering::Relaxed), 2);
+}

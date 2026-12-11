@@ -13,15 +13,19 @@ mod fleet;
 mod fleet_joins;
 mod github;
 mod idle;
+mod name;
 mod presence_verb;
+mod pull_requests_verb;
 mod push_relay;
 mod push_relay_revoke;
 mod push_status;
 mod push_status_verb;
 mod relay_enroll;
+mod relay_info_verb;
 mod relay_options;
 mod shutdown;
 mod test_push;
+mod watchdog;
 
 fn args(list: &[&str]) -> Vec<OsString> {
     std::iter::once("herdr-remote-control")
@@ -49,6 +53,16 @@ fn serve_takes_its_defaults() {
         options.device_idle,
         Some(Duration::from_secs(30 * 24 * 60 * 60))
     );
+}
+
+#[test]
+fn target_nofile_raises_low_soft_limits_without_lowering_higher_ones() {
+    assert_eq!(target_nofile(Some(256), None, 10_240), Some(10_240));
+    assert_eq!(target_nofile(Some(256), Some(4_096), 10_240), Some(4_096));
+    assert_eq!(target_nofile(Some(10_240), None, 10_240), None);
+    assert_eq!(target_nofile(Some(65_536), None, 10_240), None);
+    assert_eq!(target_nofile(None, None, 10_240), None);
+    assert_eq!(target_nofile(Some(4_096), Some(4_096), 10_240), None);
 }
 
 #[test]

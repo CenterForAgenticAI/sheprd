@@ -23,6 +23,7 @@ pub(super) fn admit(node: &Node, phone: &Phone) {
             bundle,
             signature,
             method: Method::Qr,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );

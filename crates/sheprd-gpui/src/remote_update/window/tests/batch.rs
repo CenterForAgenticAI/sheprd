@@ -47,11 +47,14 @@ fn fleet_view() -> View {
         grants: vec!["me-id".into()],
         relays: Vec::new(),
         target: target.map(str::to_owned),
+        ssh_host_keys: Vec::new(),
         rev: 1,
         held: false,
         flagged: false,
     };
     View {
+        tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "f".repeat(64),
         me: "me-id".into(),
         members: vec![
@@ -121,6 +124,7 @@ fn fleet_view() -> View {
         suspended: Vec::new(),
         pending: 0,
         heads: vec!["h".into()],
+        locators: Vec::new(),
         hosted: None,
     }
 }
@@ -411,27 +415,51 @@ fn stale_install_answer_finishes_its_own_id_without_clobbering_a_newer_request(
 }
 
 #[gpui::test]
-fn enter_ignores_non_empty_batch_dialog_and_closes_empty_one(cx: &mut gpui::TestAppContext) {
-    use crate::remote_update::batch::in_flight_count;
+fn enter_confirms_non_empty_batch_dialog_and_closes_empty_one(cx: &mut gpui::TestAppContext) {
+    use crate::remote_update::{
+        Batch, BatchItem,
+        batch::{begin_in_flight, local_update_pending},
+    };
     let (view, cx) = cx.add_window_view(fixture_window);
     view.update_in(cx, |view, window, cx| {
-        let _machine = seed(view, Instant::now());
-        let batch = view.plan_batch_remote_update(Scope::Everywhere, None, cx);
-        assert_eq!(batch.items.len(), 1);
+        // A synthetic in-flight update keeps the local request queued in the fixture.
+        begin_in_flight(cx);
+        let batch = Batch {
+            scope: Scope::Everywhere,
+            items: vec![BatchItem {
+                machine: Machine::Local,
+                label: "Local".into(),
+                current: None,
+                latest: None,
+                offered: false,
+            }],
+            skipped: Vec::new(),
+        };
         assert!(view.open_remote_update_batch(batch, window, cx));
-
-        // Enter must not confirm a fleet/batch update (require an explicit click).
-        view.remote_update_enter(window, cx);
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.read_with(cx, |view, cx| {
         assert_eq!(view.menu.page, Some(Page::RemoteUpdate));
-        assert!(view.remote_updates.dialog.is_some());
-        assert_eq!(in_flight_count(cx), 0);
+        assert!(!local_update_pending(cx));
+    });
+    cx.simulate_keystrokes("f6");
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.update_in(cx, |view, window, cx| {
+        assert!(view.menu.page.is_none());
+        assert!(local_update_pending(cx));
 
         // An informational empty batch dialog has only Close, so Enter dismisses it.
-        view.remote_updates.dialog = Some(Dialog::All(crate::remote_update::Batch {
-            scope: Scope::Everywhere,
-            items: Vec::new(),
-            skipped: Vec::new(),
-        }));
+        assert!(view.open_remote_update_batch(
+            Batch {
+                scope: Scope::Everywhere,
+                items: Vec::new(),
+                skipped: Vec::new(),
+            },
+            window,
+            cx
+        ));
         view.remote_update_enter(window, cx);
         assert!(view.remote_updates.dialog.is_none());
         assert!(view.menu.page.is_none());
@@ -454,5 +482,96 @@ fn batch_dialog_closes_when_every_target_disconnects(cx: &mut gpui::TestAppConte
         assert!(view.remote_updates.dialog.is_none());
         assert!(view.menu.page.is_none());
         assert!(view.focus.is_focused(window));
+    });
+}
+
+#[gpui::test]
+fn two_routes_prefer_active_install_and_working_over_stale_offered(cx: &mut gpui::TestAppContext) {
+    use crate::remote_update::FleetHostUpdateState;
+    use std::time::Duration;
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| Fleet::install(cx));
+    view.update_in(cx, |view, _, cx| {
+        let fleet = fleet_view();
+        let studio_host_id = "bb".repeat(32);
+        let relay_id = format!(
+            "ssh:{}",
+            crate::fleet::saved::device_id(&studio_host_id).unwrap()
+        );
+        // Route 1 (relay SSH) still holds a stale Phase::Offered read.
+        add_ssh(
+            view,
+            &relay_id,
+            "Studio",
+            "me@r-studio.sheprd.invalid",
+            Ok(offered("20261101.1", "20261109.2")),
+        );
+        // Route 2 (direct SSH) reaches the same fleet host and has an active install.
+        let direct = add_ssh(
+            view,
+            "ssh:studio-direct",
+            "Studio",
+            "me@studio.local",
+            Ok(offered("20261101.1", "20261109.2")),
+        );
+        Fleet::set_link_host(cx, "ssh:studio-direct", Some(studio_host_id.clone()));
+        view.remote_updates.host_mut(&direct).unwrap().install =
+            Some(Install::new(Some("20261101.1".into()), Instant::now()));
+
+        let statuses = view.fleet_host_statuses(&fleet, cx);
+        let studio = statuses.get(&studio_host_id).unwrap();
+        assert_eq!(studio.state, FleetHostUpdateState::Updating);
+        assert_eq!(studio.current.as_deref(), Some("20261101.1"));
+
+        // Batch planning must also see Studio as already updating, not re-offer it via relay.
+        let batch = view.plan_batch_remote_update(Scope::Fleet, Some(&fleet), cx);
+        assert!(!batch.items.iter().any(|i| i.label == "Studio"));
+        assert!(
+            batch
+                .skipped
+                .iter()
+                .any(|s| s.label == "Studio" && s.reason == "already updating"),
+            "{:?}",
+            batch.skipped
+        );
+
+        // Even without a local `Install`, a newer `Phase::Working` read on one
+        // route beats an older `Phase::Offered` read on the other route — even
+        // when the older route has started a refresh (advancing `last` without
+        // landing a new answer yet).
+        let now = Instant::now();
+        let older = now - Duration::from_secs(60);
+        let refresh_started = now + Duration::from_secs(5);
+        let relay = Machine::Ssh("me@r-studio.sheprd.invalid".into());
+        let relay_host = view.remote_updates.host_mut(&relay).unwrap();
+        relay_host.read_at = Some(older);
+        relay_host.last = Some(refresh_started);
+        let host = view.remote_updates.host_mut(&direct).unwrap();
+        host.install = None;
+        host.last = Some(now);
+        host.read_at = Some(now);
+        host.read = Some(Ok(Remote {
+            phase: Phase::Working,
+            latest: Some("20261109.2".into()),
+            current: Some("20261101.1".into()),
+            detail: None,
+        }));
+        // A passive Phase::Working host refreshes promptly instead of waiting 30 minutes.
+        assert!(!host.due(now + Duration::from_secs(10)));
+        assert!(host.due(now + Duration::from_secs(30)));
+        let statuses = view.fleet_host_statuses(&fleet, cx);
+        let studio = statuses.get(&studio_host_id).unwrap();
+        assert_eq!(studio.state, FleetHostUpdateState::Updating);
+
+        // Conversely, a newer `Phase::Offered` answer on the relay route beats
+        // an older passive `Phase::Working` answer on the direct route.
+        view.remote_updates.host_mut(&direct).unwrap().read_at = Some(older);
+        view.remote_updates.host_mut(&relay).unwrap().read_at = Some(now);
+        let statuses = view.fleet_host_statuses(&fleet, cx);
+        let studio = statuses.get(&studio_host_id).unwrap();
+        assert_eq!(studio.state, FleetHostUpdateState::UpdateAvailable);
+        assert_eq!(studio.latest.as_deref(), Some("20261109.2"));
+        let batch = view.plan_batch_remote_update(Scope::Fleet, Some(&fleet), cx);
+        assert!(batch.items.iter().any(|i| i.label == "Studio" && i.offered));
     });
 }

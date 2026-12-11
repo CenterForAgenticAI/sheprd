@@ -3,19 +3,24 @@
 mod choice;
 mod error;
 mod history;
+mod osc;
 mod terminal;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 pub use choice::{TerminalBackend, WorktreeBackend};
 pub use error::{Error, Result};
 pub use history::{
     CopyMotion, History, HistoryAnswer, MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, Matches,
     ScrollMetrics, Search, SearchDirection, TextPoint, TextRange,
+};
+pub use osc::{
+    BlockedKind, ProgramState, ProgramStatus, ProgressState, PromptMark, ResumeCommand,
+    ResumeReport, TerminalNotification, TerminalProgress, WorkingDirectory,
 };
 pub use sheprd_protocol::{
     AgentStatus, ClientKeyCode, ClientKeyKind, ClientMouseButton, ClientMouseKind,
@@ -26,15 +31,6 @@ pub use terminal::{
     Change, Exit, KeyReporting, MAX_CELLS, MAX_SIDE, MAX_TERMINAL_ID, Process, Role, RunState,
     Size, Spawn, SurfaceUpdate, TerminalId, TerminalInfo,
 };
-
-/// Which Herdr runs a host's terminals.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Generation {
-    /// The Herdr 1 daemon: it owns workspaces, tabs, and panes and sends rendered cells.
-    Herdr1,
-    /// herdr-core (`hc`): it owns terminals only and streams their raw output.
-    Herdr2,
-}
 
 /// The lifecycle of one host's terminals.
 ///
@@ -92,6 +88,12 @@ pub trait Terminal: Send {
     /// Answers `request` from the history this view keeps. Scrolling and
     /// clearing change only this view; the program never sees them.
     fn history(&mut self, request: &History) -> Result<HistoryAnswer, Self::Error>;
+
+    /// A handle that ends an in-progress `next(timeout)` wait early so the
+    /// worker applies queued commands without waiting for the timeout.
+    fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        None
+    }
 }
 
 /// Changes to a host's terminals after a `WatchBackend::watch` snapshot.

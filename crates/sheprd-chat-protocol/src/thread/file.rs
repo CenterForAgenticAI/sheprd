@@ -14,15 +14,19 @@
 //! same way.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{self, Write as _},
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 
-use super::{Error, ThreadId};
-use crate::{Entry, EntryId, EntryKind};
+use super::{
+    Error, ThreadId,
+    index::{Index, Role, Span},
+    page::{HistoryPage, entry_media_bytes, entry_text_bytes},
+};
+use crate::{Entry, EntryId, EntryKind, OutlineGap, OutlineTurn};
 
 /// The most bytes a transcript file holds.
 pub const MAX_FILE: u64 = 64 * 1024 * 1024;
@@ -45,9 +49,30 @@ enum Line {
 pub struct Trimmed {
     pub from: EntryId,
     pub to: EntryId,
+    /// How many of them were prompts; none from programs that did not count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompts: Option<usize>,
 }
 
 impl Trimmed {
+    /// How many prompts went, when that is known. An entry gone alone was
+    /// too large to keep, as no prompt is.
+    pub(super) fn prompts(&self) -> Option<usize> {
+        self.prompts.or((self.from == self.to).then_some(0))
+    }
+
+    /// Takes in `next`, which starts no earlier.
+    pub(super) fn join(&mut self, next: Self) {
+        let overlap = next.from <= self.to;
+        self.prompts = match (self.prompts(), next.prompts()) {
+            // The same entries, recorded twice.
+            (Some(a), Some(b)) if overlap => Some(a.max(b)),
+            (Some(a), Some(b)) => Some(a.saturating_add(b)),
+            _ => None,
+        };
+        self.to = self.to.max(next.to);
+    }
+
     pub fn contains(&self, id: EntryId) -> bool {
         (self.from..=self.to).contains(&id)
     }
@@ -136,43 +161,72 @@ impl Contents {
     /// weigh at most `budget`, recording what went.
     fn trim(&mut self, budget: u64) -> Result<(), Error> {
         let pinned = self.pinned();
-        let mut lines: Vec<(EntryId, u64)> = Vec::with_capacity(self.entries.len());
+        let mut lines: Vec<(&Entry, u64)> = Vec::with_capacity(self.entries.len());
         for entry in &self.entries {
-            lines.push((entry.id, entry_line(entry)?.len() as u64));
+            lines.push((entry, entry_line(entry)?.0.len() as u64));
         }
         let mut total: u64 = lines.iter().map(|(_, size)| size).sum();
-        let mut gone = Vec::new();
-        for (id, size) in lines {
+        let mut gone: Vec<Trimmed> = Vec::new();
+        for (entry, size) in lines {
             if total <= budget {
                 break;
             }
-            if Some(id) == pinned {
+            if Some(entry.id) == pinned {
                 continue;
             }
             total -= size;
-            gone.push(id);
+            gone.push(Trimmed {
+                from: entry.id,
+                to: entry.id,
+                prompts: Some(usize::from(Role::of(entry) == Role::User)),
+            });
         }
         if gone.is_empty() {
             return Ok(());
         }
-        self.entries
-            .retain(|entry| gone.binary_search(&entry.id).is_err());
+        self.entries.retain(|entry| {
+            gone.binary_search_by_key(&entry.id, |gone| gone.from)
+                .is_err()
+        });
         let mut trimmed = std::mem::take(&mut self.trimmed);
-        trimmed.extend(gone.into_iter().map(|id| Trimmed { from: id, to: id }));
+        trimmed.extend(gone);
         self.trimmed = merge(trimmed, &self.entries);
         Ok(())
     }
 
-    fn encode(&self) -> Result<Vec<u8>, Error> {
+    fn encode_with_index(&self) -> Result<(Vec<u8>, Index), Error> {
         let mut bytes = Vec::new();
+        let mut index = Index::default();
         for range in &self.trimmed {
             serde_json::to_writer(&mut bytes, &Line::Trimmed(*range))?;
             bytes.push(b'\n');
+            index.record_trimmed(*range);
         }
         for entry in &self.entries {
-            bytes.extend(entry_line(entry)?);
+            let offset = bytes.len() as u64;
+            let (line, trimmed) = entry_line(entry)?;
+            let len = u32::try_from(line.len().saturating_sub(1)).unwrap_or(u32::MAX);
+            bytes.extend_from_slice(&line);
+            if trimmed {
+                index.record_trimmed(Trimmed {
+                    from: entry.id,
+                    to: entry.id,
+                    prompts: Some(0),
+                });
+            } else {
+                index.record_entry(
+                    entry.id,
+                    Span {
+                        offset,
+                        len,
+                        text_bytes: u32::try_from(entry_text_bytes(entry)).unwrap_or(u32::MAX),
+                        media_bytes: u32::try_from(entry_media_bytes(entry)).unwrap_or(u32::MAX),
+                        role: Role::of(entry),
+                    },
+                );
+            }
         }
-        Ok(bytes)
+        Ok((bytes, index))
     }
 }
 
@@ -186,7 +240,7 @@ fn merge(mut ranges: Vec<Trimmed>, entries: &[Entry]) -> Vec<Trimmed> {
                 .iter()
                 .any(|entry| entry.id > last.to && entry.id < range.from);
             if !between {
-                last.to = last.to.max(range.to);
+                last.join(range);
                 continue;
             }
         }
@@ -195,26 +249,32 @@ fn merge(mut ranges: Vec<Trimmed>, entries: &[Entry]) -> Vec<Trimmed> {
     merged
 }
 
-/// `entry` as one line with its line break, or, when it is larger than
-/// [`MAX_LINE`], the line that records it as trimmed.
-fn entry_line(entry: &Entry) -> Result<Vec<u8>, Error> {
+/// `entry` as one line with its line break, plus whether it exceeded
+/// [`MAX_LINE`] and was written as a trimmed marker instead.
+fn entry_line(entry: &Entry) -> Result<(Vec<u8>, bool), Error> {
     let mut bytes = serde_json::to_vec(&Line::Entry {
         entry: entry.clone(),
     })?;
+    let mut trimmed = false;
     if bytes.len() >= MAX_LINE {
         bytes = serde_json::to_vec(&Line::Trimmed(Trimmed {
             from: entry.id,
             to: entry.id,
+            prompts: Some(0),
         }))?;
+        trimmed = true;
     }
     bytes.push(b'\n');
-    Ok(bytes)
+    Ok((bytes, trimmed))
 }
 
 /// Appends to one thread's transcript file.
 #[derive(Debug)]
 pub struct Writer {
     dir: PathBuf,
+    /// In-memory byte-offset index; eager for fresh files, scanned once on
+    /// demand for reopened non-empty files.
+    index: Option<Index>,
     path: PathBuf,
     /// The file's size as this writer left it.
     size: u64,
@@ -235,8 +295,10 @@ impl Writer {
             Err(error) if error.kind() == io::ErrorKind::NotFound => (0, false),
             Err(error) => return Err(error.into()),
         };
+        let index = (size == 0).then(Index::default);
         Ok(Self {
             dir: dir.to_owned(),
+            index,
             path,
             size,
             torn,
@@ -247,6 +309,55 @@ impl Writer {
         &self.path
     }
 
+    fn index(&mut self) -> Result<&Index, Error> {
+        if let Some(ref index) = self.index {
+            return Ok(index);
+        }
+        let scanned = Index::scan(&self.path)?;
+        Ok(self.index.insert(scanned))
+    }
+
+    /// Reads one bounded page of entries strictly older than `before`, skipping
+    /// `exclude`, using the in-memory byte-offset index and coalesced range reads.
+    pub fn page_before(
+        &mut self,
+        before: EntryId,
+        limit: usize,
+        exclude: &BTreeSet<EntryId>,
+    ) -> Result<HistoryPage, Error> {
+        let path = self.path.clone();
+        self.index()?.page_before(&path, before, limit, exclude)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn page_before_with_stats(
+        &mut self,
+        before: EntryId,
+        limit: usize,
+        exclude: &BTreeSet<EntryId>,
+    ) -> Result<(HistoryPage, usize), Error> {
+        let path = self.path.clone();
+        self.index()?
+            .page_before_with_stats(&path, before, limit, exclude)
+    }
+
+    /// Every prompt strictly older than `before`, skipping `exclude`, as the
+    /// conversation's outline names it, and what is missing among them.
+    pub fn outline_before(
+        &mut self,
+        before: EntryId,
+        exclude: &BTreeSet<EntryId>,
+    ) -> Result<(Vec<OutlineTurn>, Option<OutlineGap>), Error> {
+        let path = self.path.clone();
+        self.index()?.outline_before(&path, before, exclude)
+    }
+
+    /// Reads only the entries named by `ids` via coalesced byte-range reads.
+    pub fn read_entries(&mut self, ids: &[EntryId]) -> Result<Vec<Entry>, Error> {
+        let path = self.path.clone();
+        self.index()?.read_entries(&path, ids)
+    }
+
     /// Writes `entries` at their latest, trimming the file first when they
     /// would take it past [`MAX_FILE`].
     pub fn append(&mut self, entries: &[&Entry]) -> Result<(), Error> {
@@ -254,11 +365,36 @@ impl Writer {
             return Ok(());
         }
         let mut bytes = Vec::new();
-        for entry in entries {
-            bytes.extend(entry_line(entry)?);
-        }
         if self.torn {
-            bytes.insert(0, b'\n');
+            bytes.push(b'\n');
+        }
+        let mut updates: Vec<(EntryId, Option<Span>)> = if self.index.is_some() {
+            Vec::with_capacity(entries.len())
+        } else {
+            Vec::new()
+        };
+        for entry in entries {
+            let offset = self.size.saturating_add(bytes.len() as u64);
+            let (line, trimmed) = entry_line(entry)?;
+            let len = u32::try_from(line.len().saturating_sub(1)).unwrap_or(u32::MAX);
+            bytes.extend_from_slice(&line);
+            if self.index.is_some() {
+                if trimmed {
+                    updates.push((entry.id, None));
+                } else {
+                    updates.push((
+                        entry.id,
+                        Some(Span {
+                            offset,
+                            len,
+                            text_bytes: u32::try_from(entry_text_bytes(entry)).unwrap_or(u32::MAX),
+                            media_bytes: u32::try_from(entry_media_bytes(entry))
+                                .unwrap_or(u32::MAX),
+                            role: Role::of(entry),
+                        }),
+                    ));
+                }
+            }
         }
         if self.size + bytes.len() as u64 > MAX_FILE {
             return self.rewrite(entries);
@@ -270,6 +406,18 @@ impl Writer {
         self.torn = written.is_err();
         written?;
         self.size += bytes.len() as u64;
+        if let Some(index) = &mut self.index {
+            for (id, span) in updates {
+                match span {
+                    Some(span) => index.record_entry(id, span),
+                    None => index.record_trimmed(Trimmed {
+                        from: id,
+                        to: id,
+                        prompts: Some(0),
+                    }),
+                }
+            }
+        }
         Ok(())
     }
 
@@ -280,8 +428,9 @@ impl Writer {
         let mut contents = Contents::read(&self.path)?;
         contents.update(entries);
         contents.trim(TRIM_TO)?;
-        let bytes = contents.encode()?;
+        let (bytes, index) = contents.encode_with_index()?;
         crate::private::write(&self.dir, &self.path, &bytes)?;
+        self.index = Some(index);
         self.size = bytes.len() as u64;
         self.torn = false;
         Ok(())
@@ -293,8 +442,9 @@ impl Writer {
     pub(crate) fn trim_to(&mut self, budget: u64) -> Result<(), Error> {
         let mut contents = Contents::read(&self.path)?;
         contents.trim(budget)?;
-        let bytes = contents.encode()?;
+        let (bytes, index) = contents.encode_with_index()?;
         crate::private::write(&self.dir, &self.path, &bytes)?;
+        self.index = Some(index);
         self.size = bytes.len() as u64;
         self.torn = false;
         Ok(())

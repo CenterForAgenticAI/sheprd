@@ -26,6 +26,8 @@ struct WireTests {
         #expect(chat.status == .working)
         #expect(chat.summary?.question?.options.first?.kind == .allowOnce)
         #expect(chat.summary?.usagePercent == 42)
+        #expect(chat.summary?.running == 1)
+        #expect(chat.summary?.stillRunning == true)
         #expect(workspace.chats[1].summary == nil)
         #expect(workspace.chats[1].agent == nil)
         #expect(workspace.terminals.first?.firstPane?.pane == "p2")
@@ -36,6 +38,16 @@ struct WireTests {
         #expect(workspace.uncommitted == nil)
         #expect(home.workspaces[2].uncommitted == true)
         #expect(home.shortcutsMs == 1_770_000_000_000)
+        #expect(home.recentWorkspace?.start == "new_branch")
+        #expect(home.recentWorkspace?.agent == "codex")
+        #expect(home.recentWorkspace?.leastBusy == false)
+    }
+
+    @Test func aSummaryWithoutRunningWorkIsNotStillRunning() throws {
+        let json = #"{"connected":true,"status":{"state":"idle"},"question":null,"questions":0,"last_text":null,"turn_started_ms":null,"usage_percent":null}"#
+        let summary = try JSONDecoder().decode(Home.Summary.self, from: Data(json.utf8))
+        #expect(summary.running == nil, "older computers send none")
+        #expect(!summary.stillRunning)
     }
 
     @Test func decodesChatSnapshotAndTheRestEndpoint() throws {
@@ -81,7 +93,7 @@ struct WireTests {
 
     /// The phone's messages must be what the daemon reads, key for key.
     @Test(arguments: [
-        ("subscribe_home", LiveRequest.subscribe(.home)),
+        ("subscribe_home_changes", LiveRequest.subscribe(.home)),
         ("subscribe_term", LiveRequest.subscribe(.term(pane: "p2"))),
         ("unsubscribe_chat", LiveRequest.unsubscribe(.chat(pane: "p1"))),
         (

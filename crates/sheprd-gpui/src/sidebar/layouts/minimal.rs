@@ -19,6 +19,7 @@ use super::{
     parts::{self, Line},
 };
 use crate::config::Theme;
+use crate::control::protocol::work::Progress;
 use crate::direction::Logical;
 use gpui::{prelude::*, *};
 
@@ -31,6 +32,7 @@ fn shell(
     state: RowState,
     indent: f32,
     (line, lines): (Line<'_>, Option<usize>),
+    progress: Option<&Progress>,
     cx: &RowContext<'_>,
 ) -> Div {
     let look = cx.look;
@@ -47,6 +49,12 @@ fn shell(
         .items_center()
         .cursor_pointer()
         .map(|row| look.mark(row, key, (state, cx.mark), cx.theme))
+        // Under the content, so the name reads over the filled part.
+        .children(
+            progress.map(|progress| {
+                super::super::progress::row_wash(key, progress.state, &look, cx.theme)
+            }),
+        )
         .child(
             line.into_div()
                 .when(lines.is_some(), |line| line.items_start()),
@@ -58,12 +66,14 @@ fn shell(
 fn configured<'a>(
     key: &'a str,
     lines: &'a [Vec<ResolvedToken>],
-    (look, removing, closed): (TokenLook, bool, bool),
+    (look, removing, closed, monitors): (TokenLook, bool, bool, usize),
     line: Line<'a>,
     lead: impl FnOnce(Line<'a>) -> Line<'a>,
     cx: &'a RowContext<'a>,
 ) -> Line<'a> {
-    let line = match parts::configured_status(lines, look.status, removing, closed, cx) {
+    let mark =
+        parts::configured_status(lines, look.status, (removing, closed), (key, monitors), cx);
+    let line = match mark {
         Some(mark) => line.fixed(cx.indicators.width(cx.font), mark),
         None => line,
     };
@@ -110,6 +120,7 @@ impl RowLayout for Minimal {
         // its own. The pull request's number is all that shows of its badge.
         let teleported = row.badge.as_ref().is_some_and(|badge| badge.teleported);
         let muted = row.badge.as_ref().is_some_and(|badge| badge.muted);
+        let read_only = row.badge.as_ref().is_some_and(|badge| badge.read_only);
         let pr = row.badge.as_ref().and_then(|badge| badge.pr.as_ref());
         let mark = (line_height(cx.font) * 0.75).round();
         let worktree = parts::worktree(row.label, &row.icon, mark);
@@ -118,7 +129,13 @@ impl RowLayout for Minimal {
         let line = if row.lines.is_empty() {
             line.fixed(
                 cx.indicators.width(cx.font),
-                parts::status(status, row.removing, row.closed, cx),
+                parts::workspace_status(
+                    (row.label, row.monitors),
+                    status,
+                    row.removing,
+                    row.closed,
+                    cx,
+                ),
             )
             .when_some(worktree, |line, glyph| line.fixed(mark, glyph))
             .fill(
@@ -148,6 +165,7 @@ impl RowLayout for Minimal {
                     },
                     row.removing,
                     row.closed,
+                    row.monitors,
                 ),
                 line,
                 |line| match worktree {
@@ -158,6 +176,12 @@ impl RowLayout for Minimal {
             )
         };
         let line = line
+            .when(read_only, |line| {
+                line.fixed(
+                    mark,
+                    parts::first_line(mark, parts::read_only(row.label, mark, theme), cx),
+                )
+            })
             .when(muted, |line| {
                 line.fixed(
                     mark,
@@ -170,9 +194,18 @@ impl RowLayout for Minimal {
                     parts::first_line(mark, parts::teleported(row.label, mark, theme), cx),
                 )
             })
+            // The amount takes the pull request's place while work runs.
+            .when_some(row.progress, |line, progress| {
+                let width =
+                    super::super::progress::amount_width(progress.state, cx.font, cx.font.size);
+                let size = (cx.font, cx.font.size);
+                let amount =
+                    super::super::progress::amount_text(row.label, progress.state, size, theme);
+                line.fixed(width, parts::first_line(width, amount, cx))
+            })
             // Kept, not shrunk: the name fills the line, and a long one must
             // ellipsize before the number gives way.
-            .when_some(pr, |line, pr| {
+            .when_some(pr.filter(|_| row.progress.is_none()), |line, pr| {
                 if row.closed
                     && let Some(url) = pr.url.clone()
                 {
@@ -226,7 +259,7 @@ impl RowLayout for Minimal {
         // The first line sits where Herdr's rows put it, so the tick does too.
         let look = cx.look;
         let elbow = Elbow::At(look.row_padding() + look.spacing() / 2. + line_height(cx.font) / 2.);
-        shell(row.label, state, indent, (line, lines), cx).children(guide(
+        shell(row.label, state, indent, (line, lines), row.progress, cx).children(guide(
             row.label,
             row.tree,
             tree_gutter(cx),
@@ -263,12 +296,13 @@ impl RowLayout for Minimal {
                     },
                     false,
                     false,
+                    0,
                 ),
                 line,
                 |line| line.fixed(size, icon),
                 cx,
             );
-            return shell(&agent.key, state, 0., (line, Some(lines)), cx);
+            return shell(&agent.key, state, 0., (line, Some(lines)), None, cx);
         }
         let line = line
             .fixed(
@@ -296,12 +330,12 @@ impl RowLayout for Minimal {
                 line.keep(
                     div()
                         .debug_selector(|| format!("status-{}", agent.key))
-                        .text_color(rgb(cx.indicators.color(agent.status))),
+                        .text_color(rgb(cx.indicators.word_color(agent.status))),
                     text,
                     parts::glyph_at(font, font.size),
                     0.3,
                 )
             });
-        shell(&agent.key, state, 0., (line, None), cx)
+        shell(&agent.key, state, 0., (line, None), None, cx)
     }
 }

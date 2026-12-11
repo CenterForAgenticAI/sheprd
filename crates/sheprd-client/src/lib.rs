@@ -6,6 +6,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod agent_choice;
+pub mod agent_manage;
 mod catalog;
 pub mod clipboard;
 mod compat;
@@ -26,6 +27,8 @@ mod frame;
 mod handle;
 pub mod herdr;
 mod host_theme;
+#[cfg(any(windows, test))]
+mod integrity;
 mod limits;
 mod liveness;
 mod local_network;
@@ -47,6 +50,7 @@ pub mod sessions;
 pub mod settings_files;
 pub mod ssh;
 mod surface_images;
+pub mod task_scheduler;
 pub mod terminal_attach;
 pub mod text;
 mod transport;
@@ -86,13 +90,14 @@ pub use event::ClientEvent;
 pub use forward::{ForwardEvent, PortForward, SharedForward, preferred_local_port};
 pub use handle::{Client, ClientHandle};
 pub use host_theme::HostTheme;
+pub use limits::COMMAND_TIMEOUT;
 pub use liveness::Suspicion;
 pub use local_network::{LocalNetworkAccess, local_network_access, wait_for_local_network};
 pub use method::Method;
 pub use options::ConnectOptions;
 #[cfg(windows)]
 pub use process::CREATE_NO_WINDOW;
-pub use process::new_command;
+pub use process::{new_command, seal_commands};
 pub use remote_host::RemoteHost;
 pub use script::{
     ScriptHost, ScriptLimits, quoted_line, run_script, run_script_command, shell_quote,
@@ -109,10 +114,11 @@ pub use ssh::{
 };
 pub use ssh::{
     Destination, FORWARD_READY, HostKeyFingerprint, HostKeyScan, HostKeys, HostProbe,
-    MAX_UNVERIFIED_HOSTS, NewHostKey, SshFailure, TailscaleCheck, confirm_host_key,
-    forward_command, known_host_keys, probe_host, probe_host_with, remote_config_value,
-    remote_origin_url, resolve_destination, scan_host_key, set_host_keys, set_unverified_hosts,
-    trust_host_key,
+    MAX_UNVERIFIED_HOSTS, NewHostKey, RouteKind, RouteProbeOutcome, SshFailure, TailscaleCheck,
+    classify_host, classify_ssh_target, confirm_host_key, forward_command, known_host_keys,
+    probe_host, probe_host_with, probe_ssh_route_rtt, register_verified_route, relay_region,
+    remote_config_value, remote_origin_url, resolve_destination, scan_host_key, set_host_keys,
+    set_unverified_hosts, target_host_name, trust_host_key, write_verified_route_known_hosts,
 };
 pub use surface_images::{
     ImageStore, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_IMAGES, MAX_PLACEMENTS, SurfaceImage,

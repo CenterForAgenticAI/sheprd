@@ -52,10 +52,22 @@ automations-sample-triage-issues-name = Triage issues to PRs
 automations-sample-triage-issues-category = Issues
 automations-sample-triage-issues-schedule = weekdays at 09:00
 automations-sample-triage-issues-description = Pulls open repository issues, ranks them by importance (priority labels, reactions, and activity), skips issues already worked on, creates a new workspace and worktree with a native agent chat for each top issue, asks it to plan a fix, and then proceeds to implement, commit, push, and open a PR.
+automations-sample-spare-quota-issues-name = Spend spare Claude quota on issues
+automations-sample-spare-quota-issues-category = Issues
+automations-sample-spare-quota-issues-schedule = every 2h
+automations-sample-spare-quota-issues-description = Every two hours, reads this host's Claude plan usage. When the weekly window, at the rate used so far, would still have at least 20% left at its reset, and the 5-hour session window is not running out, takes the most important open issue nobody has started, and opens a new workspace with a native Claude chat to fix it and open a pull request.
 automations-sample-nightly-ci-name = Nightly main CI fixer
 automations-sample-nightly-ci-category = Validation
 automations-sample-nightly-ci-schedule = mon-fri at 03:00
 automations-sample-nightly-ci-description = Fast-forwards main on weekday nights, runs the repository's validation command, and starts an agent chat in a fresh worktree with the failure tail whenever validation fails.
+automations-sample-security-check-name = Security check with worktree findings
+automations-sample-security-check-category = Security
+automations-sample-security-check-schedule = from a space or chat
+automations-sample-security-check-description = Runs on a selected space (or from any chat in the worktree). Displays a progress bar in the worktree's ACP right pane while opening a Claude chat tab that audits the branch for security issues and publishes findings to the shared worktree rail panel.
+automations-sample-local-review-name = Local review on every commit
+automations-sample-local-review-category = Review
+automations-sample-local-review-schedule = on every commit
+automations-sample-local-review-description = Watches every open space of the repository. When a commit settles for 90 seconds, a read-only reviewer chat (one per space, reused for every commit, unable to run commands or edit files) reviews what changed since the last review, then publishes a Review panel to the worktree's right pane: findings by severity with a Fix button that drafts the fix into the chat you click from, or a Clean result. Change REVIEWER to pick the agent and WHEN to review on push instead.
 automations-enable = Enable automations
 # $version is sheprd-automate's version, such as 0.4.2.
 automations-update-to = Update to { $version }
@@ -249,3 +261,28 @@ automations-update-confirm = Update on { $host }
 # After installing. $message is what sheprd-automate said, kept as it is.
 automations-enabled = Automations are on for { $host }.
 automations-enabled-said = { $host }: { $message }
+
+# Cross-host personal sync, multi-host approval, and droplets.
+automations-sync-to-hosts = Sync to hosts
+automations-sync-done = Synced { $name } to { $count ->
+    [one] 1 remote host
+   *[other] { $count } remote hosts
+}.
+automations-sync-partial = Synced { $name } to { $ok } host(s); { $failed } failed.
+automations-sync-none = No connected remote host has sheprd-automate ready.
+automations-approve-also-on = Also approve identical script on:
+automations-pin-droplet = Pin droplet
+automations-unpin-droplet = Pinned
+automations-droplets-heading = Droplets
+automations-droplets-drop-hint = Drop to run
+automations-droplets-click-hint = Click or drop
+automations-droplets-none-compatible = No approved automation accepts these items.
+automations-droplets-release-to-run = Release to run
+automations-droplets-drop-to-run = Drop to run on { $target }
+automations-droplets-pick-one = Drop onto one of the automations listed.
+automations-droplets-files = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
+automations-palette-prefix = Automation: { $name }
+automations-menu-section = Automations

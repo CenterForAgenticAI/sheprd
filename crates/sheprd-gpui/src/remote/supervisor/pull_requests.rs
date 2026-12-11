@@ -9,7 +9,8 @@ use crate::{
 use gpui::Context;
 use sheprd_client::protocol::{ClientShellWorkspace, ClientShellWorktree};
 use sheprd_remote_control::control::pull_requests::{
-    MAX_PULL_REQUESTS, UncommittedCheckout, UnopenedBranch, WorkspacePullRequest,
+    AbsentPullRequest, Details, MAX_PULL_REQUESTS, MAX_TITLE, UncommittedCheckout, UnopenedBranch,
+    WorkspacePullRequest, reported_oid,
 };
 
 impl SheprdWindow {
@@ -74,21 +75,35 @@ impl SheprdWindow {
         let mut entries = Vec::new();
         let mut unopened = Vec::new();
         let mut uncommitted = Vec::new();
+        let mut absent = Vec::new();
         for workspace in workspaces {
             let workspace = &workspace;
             let checkout = view
                 .as_ref()
                 .zip(workspace.worktree.as_ref())
                 .zip(workspace.branch.as_ref())
-                .map(|((view, tree), branch)| (view, tree, branch));
+                .map(|((view, tree), branch)| {
+                    (
+                        view,
+                        tree,
+                        branch,
+                        crate::pull_request::Input {
+                            checkout: None,
+                            repo_key: Some(tree.key.clone()),
+                            branch: branch.clone(),
+                        },
+                    )
+                });
             let found = checkout
-                .and_then(|(view, tree, branch)| self.menu.pr_cache.peek(view, &tree.key, branch));
+                .as_ref()
+                .and_then(|(view, _, _, input)| self.menu.pr_cache.peek_input(view, input));
             // Every workspace gets a source, past the badge limit and without
             // a pull request: its changes are still there to ask about.
             sources.workspaces.insert(
                 workspace.workspace_id.clone(),
                 Source::new(workspace.clone(), found.as_deref(), tokens.as_ref()),
             );
+            drop(found);
             // The pencil the sidebar's row draws for this checkout, which
             // needs no GitHub sign-in.
             if let Some((tree, branch)) = workspace.worktree.as_ref().zip(workspace.branch.as_ref())
@@ -103,53 +118,76 @@ impl SheprdWindow {
                     uncommitted.push(mark);
                 }
             }
-            let Some((view, tree, branch)) = checkout else {
+            let Some((view, tree, branch, input)) = checkout else {
                 continue;
             };
-            // The same reading the sidebar's row makes of this checkout.
-            if let Some(ahead) = self.git.ahead(&tree.key, branch)
-                && self
-                    .menu
-                    .pr_cache
-                    .unopened(view, &tree.key, branch, &ahead.head)
-            {
-                let badge = UnopenedBranch {
-                    workspace_id: workspace.workspace_id.clone(),
-                    cwd: workspace.new_workspace_cwd.clone(),
-                    branch: branch.clone(),
-                    commits: ahead.commits,
-                };
-                if badge.valid() && unopened.len() < MAX_PULL_REQUESTS {
-                    unopened.push(badge);
+            // The same reading the sidebar's row and titlebar make of this checkout.
+            match crate::pull_request::checkout_status(
+                &self.menu.pr_cache,
+                view,
+                &input,
+                self.git.ahead(&tree.key, branch),
+            ) {
+                Some(crate::pull_request::CheckoutStatus::Unopened(commits)) => {
+                    let badge = UnopenedBranch {
+                        workspace_id: workspace.workspace_id.clone(),
+                        cwd: workspace.new_workspace_cwd.clone(),
+                        branch: branch.clone(),
+                        commits,
+                    };
+                    if badge.valid() && unopened.len() < MAX_PULL_REQUESTS {
+                        unopened.push(badge);
+                    }
                 }
-                continue;
-            }
-            let Some(pr) = found else {
-                continue;
-            };
-            if entries.len() == MAX_PULL_REQUESTS {
-                continue;
-            }
-            let badge = WorkspacePullRequest {
-                workspace_id: workspace.workspace_id.clone(),
-                cwd: workspace.new_workspace_cwd.clone(),
-                branch: branch.clone(),
-                number: pr.number,
-                url: pr.url.clone(),
-                tone: pr.tone(),
-            };
-            if badge.valid() {
-                entries.push(badge);
+                Some(crate::pull_request::CheckoutStatus::PullRequest(pr)) => {
+                    if entries.len() == MAX_PULL_REQUESTS {
+                        continue;
+                    }
+                    let badge = WorkspacePullRequest {
+                        workspace_id: workspace.workspace_id.clone(),
+                        cwd: workspace.new_workspace_cwd.clone(),
+                        branch: branch.clone(),
+                        number: pr.number,
+                        url: pr.url.clone(),
+                        tone: pr.tone(),
+                        title: pr
+                            .title
+                            .chars()
+                            .filter(|ch| !ch.is_control())
+                            .take(MAX_TITLE)
+                            .collect(),
+                        state: pr.state,
+                        details: Details::of(&pr),
+                        head_oid: reported_oid(&pr.head_ref_oid),
+                    };
+                    if badge.valid() {
+                        entries.push(badge);
+                    }
+                }
+                // Looked up and found none, unlike one not looked up yet.
+                None if self.menu.pr_cache.found_none(view, &input) => {
+                    let mark = AbsentPullRequest {
+                        workspace_id: workspace.workspace_id.clone(),
+                        cwd: workspace.new_workspace_cwd.clone(),
+                        branch: branch.clone(),
+                    };
+                    if mark.valid() && absent.len() < MAX_PULL_REQUESTS {
+                        absent.push(mark);
+                    }
+                }
+                None => {}
             }
         }
         entries.sort_by(|left, right| left.workspace_id.cmp(&right.workspace_id));
         unopened.sort_by(|left, right| left.workspace_id.cmp(&right.workspace_id));
         uncommitted.sort_by(|left, right| left.workspace_id.cmp(&right.workspace_id));
+        absent.sort_by(|left, right| left.workspace_id.cmp(&right.workspace_id));
         let update = PullRequests {
             boot_id: boot,
             entries,
             unopened,
             uncommitted,
+            absent,
         };
         let supervisor = cx.global_mut::<Supervisor>();
         supervisor.set_change_sources(sources);

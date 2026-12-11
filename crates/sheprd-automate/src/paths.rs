@@ -22,6 +22,12 @@ pub struct Paths {
     pub state: PathBuf,
     /// The user's settings and personal scripts.
     pub config: PathBuf,
+    /// Host-side directory for worktree-scoped chat right-sidebar panels.
+    pub worktree_rail: Option<PathBuf>,
+}
+
+fn worktree_rail_from_state_root(state_root: &Path) -> PathBuf {
+    state_root.join("herdr").join("acp").join("worktree-rail")
 }
 
 impl Paths {
@@ -36,7 +42,21 @@ impl Paths {
     /// As `from_env`, reading set, non-empty variables through `var`.
     fn from_vars(var: impl Fn(&str) -> Option<PathBuf>) -> Result<Self> {
         if let (Some(state), Some(config)) = (var(STATE_DIR), var(CONFIG_DIR)) {
-            return Ok(Self { state, config });
+            let worktree_rail = state
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| *name == "herdr-automate")
+                .and_then(|_| state.parent().map(worktree_rail_from_state_root))
+                .or_else(|| {
+                    sheprd_chat_protocol::worktree_rail::worktree_rail_dir_with(|name| {
+                        var(name).map(PathBuf::into_os_string)
+                    })
+                });
+            return Ok(Self {
+                state,
+                config,
+                worktree_rail,
+            });
         }
         if let Some(root) = var("HERDR_AUTOMATE_HOME") {
             return Ok(Self::under(&root));
@@ -44,10 +64,14 @@ impl Paths {
         let home = var("HOME")
             .or_else(|| var("USERPROFILE"))
             .ok_or(Error::NoHome)?;
+        let worktree_rail = sheprd_chat_protocol::worktree_rail::worktree_rail_dir_with(|name| {
+            var(name).map(PathBuf::into_os_string)
+        });
         if cfg!(windows) {
             let local = var("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"));
             let roaming = var("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming"));
             return Ok(Self {
+                worktree_rail,
                 state: local.join("herdr-automate"),
                 config: roaming.join("herdr-automate"),
             });
@@ -55,6 +79,7 @@ impl Paths {
         let state = var("XDG_STATE_HOME").unwrap_or_else(|| home.join(".local").join("state"));
         let config = var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
         Ok(Self {
+            worktree_rail,
             state: state.join("herdr-automate"),
             config: config.join("herdr-automate"),
         })
@@ -65,6 +90,7 @@ impl Paths {
         Self {
             state: root.join("state"),
             config: root.join("config"),
+            worktree_rail: Some(root.join("worktree-rail")),
         }
     }
 
@@ -96,6 +122,11 @@ impl Paths {
     /// Personal scripts, which run against no repository.
     pub fn personal(&self) -> PathBuf {
         self.config.join("automations")
+    }
+
+    /// Personal scripts synced from another host (never overwrites local edits).
+    pub fn synced_personal(&self) -> PathBuf {
+        self.personal().join("synced")
     }
 
     pub fn settings(&self) -> PathBuf {

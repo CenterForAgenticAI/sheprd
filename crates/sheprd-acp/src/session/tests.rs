@@ -27,9 +27,11 @@ mod guests;
 mod guests_kept;
 mod harnesses;
 mod history;
+mod history_pagination;
 mod hook_steering;
 mod kept;
 mod known;
+mod library;
 mod linked_pictures;
 mod media;
 mod muse;
@@ -40,6 +42,7 @@ mod picks;
 mod prompt_titles;
 mod pull_requests;
 mod questions;
+mod resets;
 mod restart;
 mod resume;
 mod send_now;
@@ -47,11 +50,13 @@ mod sent_notes;
 mod settings;
 mod steering;
 mod streaming;
+mod switch;
 mod thread_read;
 mod threads;
 mod watchdog;
+mod worktree_rail;
 
-type Reports = Rc<RefCell<Vec<Activity>>>;
+type Reports = Rc<RefCell<Vec<Standing>>>;
 type Prompts = Rc<RefCell<Vec<String>>>;
 type TestSession = Session<Box<dyn FnMut(Update)>>;
 
@@ -112,7 +117,7 @@ fn harness_with(config: Config) -> Harness {
         config,
         Outbox(sender),
         Box::new(move |update| match update {
-            Update::Activity(activity) => sink.borrow_mut().push(activity),
+            Update::Standing(standing) => sink.borrow_mut().push(standing),
             Update::Harness(agent) => switched_sink.borrow_mut().push(agent),
             Update::Opened(id) => opened_sink.borrow_mut().push(id),
             Update::Prompt(prompt) => prompt_sink.borrow_mut().push(prompt),

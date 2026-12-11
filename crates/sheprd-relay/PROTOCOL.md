@@ -55,6 +55,8 @@ from it but a stable pseudonym, so making one per relay is better still.
 | `quic` | `null` or absent when QUIC is off; else the UDP `port` on the same host, and `pin`, the base64url SHA-256 of the relay's QUIC certificate (DER) |
 | `websocket` | Whether the WebSocket transport answers (it needs the relay to know its public name) |
 | `share_viewer` | Optional, `false` when absent: the relay also serves a browser viewer page on the same origin. Clients that do not use it ignore it |
+| `static_share_max_secs` | Optional, absent when disabled: longest lifetime in seconds the relay keeps an encrypted [static snapshot](#static-snapshots) in memory (defaults to 3600 on public relays, 86400 on private relays, ceiling 604800) |
+| `install_links` | Optional, `false` when absent: the relay serves [install links](#install-links) |
 
 `GET /healthz` answers `ok`, for uptime checks.
 
@@ -253,6 +255,8 @@ so they cannot be replayed on another connection:
 | --- | --- |
 | Listen | `0x01`, key (33), signature (64), token length (1), token (0–255) |
 | Dial | `0x02`, route (32), key (33), signature (64) |
+| Publish static snapshot | `0x03`, id (16), lifetime in seconds (4, big-endian), delete hash (32), body length (4, big-endian), card id (16; all zeros when card length is `0`), card length (4, big-endian; `0` when no card), token length (1), token (0–255); after `ok`, raw sealed snapshot bytes then optional PNG card bytes, then final status byte |
+| Delete static snapshot | `0x04`, id (16), delete token (32), token length (1), token (0–255) |
 
 **Listening.** After `ok`, the listen stream stays open for as long as the
 listener listens; closing it stops listening. On it the listener sends, and
@@ -289,6 +293,30 @@ QUIC has no ping that a stream carries (its PING frames keep the
 connection, not a session), so a quiet QUIC session idles out after the
 idle timeout unless a peer sends bytes in it.
 
+## Static snapshots
+
+When `--share-viewer on` and `--max-static-share-duration` is not `off`, the
+relay holds end-to-end encrypted static session snapshots in memory so shared
+links remain readable after the owner's computer disconnects. Nothing is written
+to disk and restarting the relay drops all snapshots.
+
+- **Publishing (`0x03` over QUIC):** The client sends the 16-byte snapshot id,
+  `SHA-256("sheprd-relay/static-delete/v1\0" ‖ delete_token)` (32 bytes), a
+  lifetime of 1 to `static_share_max_secs` seconds (ceiling 7 days), the sealed
+  payload length (at most 1 MiB), an optional linked PNG card (at most 384 KiB),
+  and the relay's listen token when required. The relay checks authentication,
+  per-address rate limits, per-IP and wide-block quotas, and total memory budget
+  before replying `ok` and reading the body. After storing, it replies `ok` a
+  second time.
+- **Fetching (`GET /v1/snapshot/{id}`):** Same-origin HTTP endpoint (refuses
+  cross-site browser fetches), rate-limited, answering `application/octet-stream`
+  with `Cache-Control: no-store` and `Content-Security-Policy: default-src 'none'`.
+  Expired or unknown ids answer `404`.
+- **Early deletion (`0x04` over QUIC):** The owner sends the snapshot id and
+  the raw 32-byte `delete_token` (plus listen token if required). The relay
+  hashes `delete_token`, verifies it in constant time against the stored delete
+  hash, and removes both the snapshot and any linked card.
+
 ## Pairing dial keys
 
 A listener and a new device that share a 32-byte pairing secret (sent, for
@@ -303,6 +331,44 @@ for counter in 0, 1, 2, …:
 The first counter almost always works. The listener names the public half
 with `pairing_key`; the device dials with the private half. See
 `vectors/pairing.json`.
+
+## Install links
+
+A relay whose operator turns them on (`--install-links on`, which needs
+`--public-host`) installs an iOS or Android app a listener shares over the
+air. iOS fetches the manifest and `.ipa` itself, over plain HTTPS, signed
+in nowhere, and Android browsers fetch the `.apk` directly, so these
+routes are the one place the relay carries content in the clear.
+
+A link is a route and a 32-byte secret, base64url. Both sides derive a dial
+key from the secret, as for pairing:
+
+```text
+for counter in 0, 1, 2, …:
+    scalar = SHA-256("sheprd-relay/install-dial/v1\0" ‖ secret ‖ counter as one byte)
+    if 0 < scalar < n: the private key is scalar; stop
+```
+
+The listener names its public half among its dial keys for as long as the
+link should work. The app is described by a query: `b` the bundle or
+application id (letters, digits, `.`, `-`, `_`), `v` its version (those
+and `+`), `t` its name (no control characters, at most 64 characters), and
+optional `p` (`ios`, the default when absent, or `android`).
+
+| Route | Answer |
+| --- | --- |
+| `GET /install/{route}/{secret}?b&v&t[&p=android]` | A page with an Install button: the `itms-services` link to the manifest for iOS, or `…/app.apk` for Android |
+| `GET /install/{route}/{secret}/manifest.plist?b&v&t` | The iOS manifest, written by the relay from the query, naming `…/app.ipa` |
+| `GET /install/{route}/{secret}/app.ipa` | The iOS app, fetched from the listener (`application/octet-stream`) |
+| `GET /install/{route}/{secret}/app.apk` | The Android app, fetched from the listener (`application/vnd.android.package-archive`) |
+
+For `app.ipa` and `app.apk` the relay dials `route` with the derived key,
+signing `"sheprd-relay/install-dial/signed/v1\0" ‖ route`, through the
+same checks and limits as any dial: a key the listener does not name
+answers 404. The listener answers that session in the clear, not end to
+end: the app's length as 8 bytes, big-endian (0 when it has nothing), then
+that many bytes, which the relay sends on as the response. Fetches count
+against the caller's dial rate.
 
 ## Message framing (optional)
 
@@ -374,6 +440,9 @@ not send it. It stores nothing on disk and keeps nothing across a restart.
 
 Route and session ids travel in URL paths (`/v1/dial/{route}`,
 `/v1/accept/{session}`), so a proxy in front of a relay may log them.
+
+With install links on, it also sees, and could keep, the apps fetched
+through them, and the links' secrets, which are in their URLs.
 
 ## Test vectors
 

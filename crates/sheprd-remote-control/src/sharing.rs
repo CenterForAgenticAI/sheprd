@@ -5,6 +5,7 @@
 //! read rechecks the grant and source before projecting. Relay admission and
 //! fleet pairing are deliberately outside this module.
 
+mod card;
 mod error;
 pub mod gateway;
 pub mod link;
@@ -12,6 +13,7 @@ mod model;
 mod projection;
 pub(crate) mod remote;
 pub(crate) mod service;
+pub(crate) mod static_share;
 mod storage;
 pub mod worker;
 
@@ -225,10 +227,13 @@ impl Store {
         }
         let (boundary, content) = (record.boundary, record.content);
         let reader = self.readers.get_mut(&guest.0).ok_or(Error::Denied)?;
-        let update =
-            reader
-                .projection
-                .read(source.transcript, boundary, content, request.cursor)?;
+        let update = reader.projection.read(
+            source.transcript,
+            boundary,
+            content,
+            request.cursor,
+            request.before,
+        )?;
         Ok(update)
     }
 
@@ -260,7 +265,13 @@ impl Store {
         self.tick(now)?;
         self.source(share, source, now)?;
         let record = self.active(share, now)?;
-        Projection::new().read(source.transcript, record.boundary, record.content, None)
+        Projection::new().read(
+            source.transcript,
+            record.boundary,
+            record.content,
+            None,
+            None,
+        )
     }
 
     pub fn revoke(&mut self, share: ShareId, grant: GrantId, now: Clock) -> Result<()> {

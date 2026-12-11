@@ -6,6 +6,7 @@ use sheprd_chat_protocol::{
 
 use crate::sharing::{
     Content, History, Source,
+    projection::FIRST_ID,
     tests::{Fixture, agent, clock, snapshot},
 };
 
@@ -43,7 +44,7 @@ fn from_now_excludes_old_entries_even_after_their_content_changes_and_on_reconne
     assert_eq!(
         live.entries,
         [Entry {
-            id: EntryId(1),
+            id: EntryId(FIRST_ID),
             kind: agent("new reply")
         }]
     );
@@ -110,6 +111,7 @@ fn only_explicit_text_crosses_the_boundary() {
     f.transcript.clients = 99;
     f.transcript.status = Status::Failed {
         message: "private-diagnostic".into(),
+        restarts: false,
     };
     let (_, guest) = f.share(History::All, Content::default());
     let (cursor, transcript) = snapshot(f.read(&guest, None, 0).unwrap());
@@ -146,7 +148,7 @@ fn tools_require_opt_in_and_never_carry_local_file_or_terminal_handles() {
     let (_, transcript) = snapshot(f.read(&guest, None, 0).unwrap());
     let bytes = serde_json::to_string(&transcript).unwrap();
     assert!(bytes.contains("visible tool output"));
-    assert!(bytes.contains("shared-1"));
+    assert!(bytes.contains(r#""call_id":"shared-"#));
     assert!(!bytes.contains("private-"));
     assert!(!bytes.contains("920"));
 }
@@ -164,6 +166,7 @@ fn apply(current: &mut Transcript, update: Update) -> Cursor {
             cursor
         }
         Update::Unchanged { cursor } => cursor,
+        Update::Page { .. } => panic!("unrequested page"),
     }
 }
 
@@ -223,7 +226,7 @@ fn a_hidden_entry_becoming_visible_resets_the_public_id_space() {
     assert_ne!(cursor.epoch, next.epoch);
     assert_eq!(
         transcript.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
-        [EntryId(1), EntryId(2)]
+        [EntryId(FIRST_ID), EntryId(FIRST_ID + 1)]
     );
 }
 

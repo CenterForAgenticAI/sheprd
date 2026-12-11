@@ -74,7 +74,7 @@ pub(crate) async fn read_screen(state: &Shared, pane: &str) -> Result<String, Ap
     Ok(read_scrolled(state, pane, 0, None).await?.text)
 }
 
-/// A Herdr 2 screen as one view scrolled it.
+/// A Herdr 2 or tmux screen as one view scrolled it.
 #[derive(Debug, Default)]
 pub(crate) struct Scrolled {
     pub(crate) text: String,
@@ -87,8 +87,9 @@ pub(crate) struct Scrolled {
 }
 
 /// The pane's screen `up` lines into its history, for a view that last
-/// read at `since` lines pushed: only a Herdr 2 pane scrolls its reads
-/// and counts its history; Herdr 1's attach scrolls the terminal itself.
+/// read at `since` lines pushed: only a Herdr 2 or tmux pane scrolls its
+/// reads and keeps a scrolled view on its lines (tmux's only while its
+/// history grows); Herdr 1's attach scrolls the terminal itself.
 pub(crate) async fn read_scrolled(
     state: &Shared,
     pane: &str,
@@ -400,7 +401,7 @@ pub(super) async fn action(
         Action::ClosePane | Action::CloseTab | Action::NewTab => None,
     };
     if let Some(op) = op
-        && let Some(keeper) = state.hub.core_keeper(&tab, &pane)?
+        && let Some(keeper) = state.hub.keeper(&tab, &pane)?
     {
         let created = crate::native::changes::arrange(&state, keeper, op).await?;
         // A split shows its new shell next, as Herdr 1's does.
@@ -416,7 +417,7 @@ pub(super) async fn action(
     // listing as they do), and its keeper drops it after, or its last pane
     // would stay in Sheprd's saved tab, ended.
     let saved_tab = (request.action == Action::CloseTab)
-        .then(|| state.hub.core_keeper(&tab, &pane).ok().flatten())
+        .then(|| state.hub.keeper(&tab, &pane).ok().flatten())
         .flatten();
     let core_tab = if request.action == Action::NewTab {
         state.hub.new_core_tab(&workspace).await?
@@ -540,7 +541,7 @@ pub(super) async fn rename(
     }
     // herdr-core keeps no names: Sheprd or this daemon keeps them. A blank
     // name gives a tab its program's title back, as Sheprd's menu does.
-    if let Some(keeper) = state.hub.core_keeper(&tab, &pane)? {
+    if let Some(keeper) = state.hub.keeper(&tab, &pane)? {
         let name = Some(label.to_owned()).filter(|name| !name.is_empty());
         let op = if chat {
             crate::control::layout::Op::RenamePane(name)

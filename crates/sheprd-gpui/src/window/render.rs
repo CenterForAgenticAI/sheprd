@@ -8,8 +8,7 @@ use super::{
 };
 use crate::direction::Logical;
 use crate::{
-    CheckForUpdates, Minimize, PlaySound, RunCommand, ShowHerdrNotDetected, ShowUpdatePreview,
-    UpdateAllSheprd, ZoomWindow,
+    Minimize, PlaySound, RunCommand, ShowHerdrNotDetected, ZoomWindow,
     actions::{RingBellPreview, ShowToastPreview},
     browser::Shown,
     fonts::StyledFont,
@@ -19,127 +18,16 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_client::ConnectOptions;
 
-impl SheprdWindow {
-    /// Config warnings, then the daemon's announcement, stacked over the
-    /// top-right of the terminal area below the tab strip, whose buttons stay
-    /// reachable. A menu page owns the window's attention, and zen mode keeps
-    /// the window clear; they wait behind either.
-    pub(super) fn render_notices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.notices_allowed() {
-            return None;
-        }
-        let mut cards = self.config_diagnostic_cards(cx);
-        cards.extend(self.borrow_notice(cx).map(|card| Notice {
-            card,
-            shrinks: false,
-        }));
-        #[cfg(target_os = "macos")]
-        cards.extend(self.machine_settings_notice(cx).map(|card| Notice {
-            card,
-            shrinks: false,
-        }));
-        cards.extend(self.announcement_card(cx));
-        if cards.is_empty() {
-            return None;
-        }
-        // Spans the terminal area so a narrow window shrinks the cards rather
-        // than pushing them off the left edge. Each card sits in its own row:
-        // a column only shrinks its children along its height, so a card with
-        // a long line kept its full width there. The stack ends above the
-        // window's foot, and a card that scrolls gives up height so the cards
-        // under it stay on screen; the rest keep theirs. Neither the stack nor
-        // a row takes the pointer, so the terminal around the cards scrolls
-        // and selects as before.
-        Some(
-            div()
-                .absolute()
-                .top(px(self.tab_strip_height() + 8.))
-                .bottom(px(8.))
-                .left(px(8.))
-                .right(px(8.))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .children(cards.into_iter().map(|Notice { card, shrinks }| {
-                    div()
-                        .flex()
-                        .justify_end()
-                        .map(|row| match shrinks {
-                            true => row.min_h_0(),
-                            false => row.flex_none(),
-                        })
-                        .child(card)
-                }))
-                .into_any_element(),
-        )
-    }
-}
-
-/// A card the notice stack can draw.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum NoticeCard {
-    AppConfig,
-    IconFont,
-    DaemonConfig,
-    Announcement,
-    BorrowMachine,
-    #[cfg(target_os = "macos")]
-    MachineSettings,
-}
-
-/// One card in the notice stack, and whether it scrolls, so it can give up
-/// height to keep the stack inside the window.
-pub(super) struct Notice {
-    pub(super) card: AnyElement,
-    pub(super) shrinks: bool,
-}
-
-impl SheprdWindow {
-    fn notices_allowed(&self) -> bool {
-        self.menu.page.is_none() && !self.zen_active()
-    }
-
-    /// Whether [`Self::render_notices`] draws a card, so the keyboard can
-    /// reach the cards as a region of their own.
-    pub(super) fn notices_shown(&self) -> bool {
-        use NoticeCard::*;
-        [
-            AppConfig,
-            IconFont,
-            DaemonConfig,
-            Announcement,
-            BorrowMachine,
-            #[cfg(target_os = "macos")]
-            MachineSettings,
-        ]
-        .into_iter()
-        .any(|card| self.notice_shown(card))
-    }
-
-    /// Whether [`Self::render_notices`] draws `card`.
-    pub(crate) fn notice_shown(&self, card: NoticeCard) -> bool {
-        self.notices_allowed()
-            && match card {
-                NoticeCard::AppConfig => self.gui_config_diagnostic.visible().is_some(),
-                NoticeCard::IconFont => self.icon_font_notice.visible().is_some(),
-                NoticeCard::DaemonConfig => self
-                    .endpoints
-                    .get(self.selected_endpoint)
-                    .is_some_and(|endpoint| endpoint.config_diagnostic.visible().is_some()),
-                #[cfg(target_os = "macos")]
-                NoticeCard::MachineSettings => self.menu.machine_settings_request.is_some(),
-                NoticeCard::BorrowMachine => self.menu.machine_borrow.is_some(),
-                NoticeCard::Announcement => self.live.product_announcement().is_some(),
-            }
-    }
-}
+pub(super) use super::notices::{Notice, NoticeCard};
 
 impl Render for SheprdWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.core_terminals.start_frame();
+        self.tour.anchors.start_frame();
         self.chat_turns.next_frame();
         self.restore_menu_focus(window, cx);
         self.leave_vanished_region(window, cx);
+        self.observe_nav_history(Some(window), cx);
         self.sync_backdrop(window, cx);
         self.tick_chrome(window, cx);
         self.tick_menu_appear(window);
@@ -677,18 +565,25 @@ impl Render for SheprdWindow {
                         )
                         .size_full(),
                     );
+                let overlays = div()
+                    .relative()
+                    .size_full()
+                    .children(self.render_reconnecting(cx))
+                    .when_some(find_bar, |terminal, bar| terminal.child(bar))
+                    .when_some(terminal_note, |terminal, note| terminal.child(note))
+                    .when_some(copy_badge, |terminal, badge| terminal.child(badge))
+                    .children(
+                        terminal_slot
+                            .filter(|slot| self.flash_in_slot(*slot))
+                            .and_then(|_| self.render_flash()),
+                    );
                 // The sub-row remainder of the box falls above the first row,
-                // so the last row sits on the terminal's bottom edge.
-                bottom_rows(
-                    cell_height,
-                    cells
-                        .children(chats)
-                        .children(self.render_reconnecting(cx))
-                        .when_some(find_bar, |terminal, bar| terminal.child(bar))
-                        .when_some(terminal_note, |terminal, note| terminal.child(note))
-                        .when_some(copy_badge, |terminal, badge| terminal.child(badge))
-                        .children(self.render_flash()),
-                )
+                // so the last row sits on the terminal's bottom edge. Top-edge
+                // chat overlays extend into that remainder to sit flush below
+                // the tab strip while splits and terminal rows stay aligned.
+                bottom_rows(cell_height, cells)
+                    .with_overlays(chats)
+                    .with_above(overlays)
             });
         // A focus handle belongs to one element: the terminal when drawn,
         // otherwise the group in use.
@@ -715,21 +610,28 @@ impl Render for SheprdWindow {
                     .cloned(),
                 _ => None,
             };
-            let body = match (&shown, tab) {
+            let (body, carries_flash) = match (&shown, tab) {
                 // No Herdr 1 is installed: herdr-core's shell stands in.
                 (Shown::Terminal, _)
                     if terminal_slot == Some(slot) && self.core_fallback_view().is_some() =>
                 {
-                    self.draw_core_fallback()
-                        .unwrap_or_else(|| div().into_any_element())
+                    (
+                        self.draw_core_fallback()
+                            .unwrap_or_else(|| div().into_any_element()),
+                        false,
+                    )
                 }
-                (Shown::Terminal, _) if terminal_slot == Some(slot) => terminal
-                    .take()
-                    .map(IntoElement::into_any_element)
-                    .unwrap_or_else(|| div().into_any_element()),
-                (Shown::Terminal, _) if self.shows_parked_terminal(slot.id, cx) => {
-                    self.render_parked_terminal(slot, parked_font.clone(), cell_height, cx)
-                }
+                (Shown::Terminal, _) if terminal_slot == Some(slot) => (
+                    terminal
+                        .take()
+                        .map(IntoElement::into_any_element)
+                        .unwrap_or_else(|| div().into_any_element()),
+                    true,
+                ),
+                (Shown::Terminal, _) if self.shows_parked_terminal(slot.id, cx) => (
+                    self.render_parked_terminal(slot, parked_font.clone(), cell_height, cx),
+                    false,
+                ),
                 // Orchestrator tabs are dropped on load and never opened.
                 (Shown::Page(_), Some(tab))
                     if matches!(
@@ -737,7 +639,7 @@ impl Render for SheprdWindow {
                         Some(crate::browser::Location::Orchestrator { .. })
                     ) =>
                 {
-                    div().into_any_element()
+                    (div().into_any_element(), false)
                 }
                 (Shown::Page(_), Some(tab))
                     if tab
@@ -745,22 +647,33 @@ impl Render for SheprdWindow {
                         .as_ref()
                         .is_some_and(|location| !location.is_page()) =>
                 {
-                    self.render_app_tab(slot, &tab, cx)
+                    (self.render_app_tab(slot, &tab, cx), false)
                 }
-                (Shown::Page(_), Some(tab)) => self.render_browser(slot, &tab, owns_keyboard, cx),
+                (Shown::Page(_), Some(tab)) => (
+                    self.render_browser(slot, &tab, owns_keyboard, cx),
+                    !tab.place.is_editor(),
+                ),
                 (Shown::Elsewhere(tab), _) => match self.live_frame_of(tab, window_frame.clone()) {
-                    Some(frame) => self.render_terminal_mirror(
-                        slot,
-                        Some(frame),
-                        parked_font.clone(),
-                        cell_height,
-                        cx,
+                    Some(frame) => (
+                        self.render_terminal_mirror(
+                            slot,
+                            Some(frame),
+                            parked_font.clone(),
+                            cell_height,
+                            cx,
+                        ),
+                        false,
                     ),
-                    None => self.render_stand_in(slot, &shown, owns_keyboard, cx),
+                    None => (self.render_stand_in(slot, &shown, owns_keyboard, cx), true),
                 },
-                _ => self.render_stand_in(slot, &shown, owns_keyboard, cx),
+                _ => (self.render_stand_in(slot, &shown, owns_keyboard, cx), true),
             };
             let body = self.with_backend_label(body, &shown, slot, terminal_slot == Some(slot), cx);
+            let body = if carries_flash {
+                body
+            } else {
+                self.with_flash(body, slot)
+            };
             let ends = merged.then(|| crate::titlebar::Ends::of(slot.index, count));
             let reach = Reach::of(&pages, slot.index);
             groups.push(self.render_group(slot, body, ends, reach, window, cx));
@@ -794,21 +707,33 @@ impl Render for SheprdWindow {
         }
         let mut root = div()
             .capture_key_down(cx.listener(Self::application_menu_shortcut))
+            .capture_key_down(cx.listener(Self::capture_nested_tab_escape))
             .capture_key_down(cx.listener(Self::chrome_focus_key))
             .on_modifiers_changed(cx.listener(Self::double_shift_modifiers))
             .on_modifiers_changed(cx.listener(Self::recent_pane_modifiers))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.shift_taps.cancel()))
+            .capture_key_down(cx.listener(|this, _, _, _| {
+                this.viewer.touch(std::time::Instant::now());
+            }))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.shift_taps.cancel();
+                this.viewer.touch(std::time::Instant::now());
+            }))
             .child({
                 let entity = cx.weak_entity();
-                let menu_bounds = self.menu.application_bar.content.clone();
+                let menu_bounds = (!self.hosted).then(|| self.menu.application_bar.content.clone());
                 canvas(
-                    move |bounds, _, _| menu_bounds.set(bounds),
+                    move |bounds, _, _| menu_bounds.iter().for_each(|cell| cell.set(bounds)),
                     move |_, _, window, _| {
+                        let own = window.window_handle().window_id();
+                        window.on_mouse_event(|_: &MouseDownEvent, phase, _, _| {
+                            if phase == DispatchPhase::Capture {
+                                crate::habits::click();
+                            }
+                        });
                         // Native page clicks bypass GPUI. Every click reaching
                         // it must return the keyboard before a child handles
                         // it, even when that child occludes the root hitbox.
-                        #[cfg(any(target_os = "macos", windows))]
-                        {
+                        if crate::browser::embedded() {
                             let entity = entity.clone();
                             window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
                                 if phase == DispatchPhase::Capture {
@@ -826,8 +751,9 @@ impl Render for SheprdWindow {
                             }
                         });
                         let entity = entity.clone();
-                        window.on_mouse_event(move |_: &MouseMoveEvent, phase, _, cx| {
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {
+                                crate::habits::pointer(own, event.position);
                                 let _ = entity.update(cx, |this, _| this.shift_taps.cancel());
                             }
                         });
@@ -863,39 +789,7 @@ impl Render for SheprdWindow {
             .on_action(cx.listener(|this, _: &ShowHerdrNotDetected, window, cx| {
                 this.show_install_modal(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &CheckForUpdates, window, cx| {
-                this.open_app_update(false, window, cx);
-                this.updater.check();
-            }))
-            .on_action(cx.listener(|this, _: &UpdateAllSheprd, window, cx| {
-                this.ask_remote_update_all(crate::remote_update::Scope::Everywhere, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowUpdatePreview, window, cx| {
-                this.open_app_update(true, window, cx);
-            }))
-            .on_action(cx.listener(
-                |this, _: &crate::actions::ShowUpdateDownloadPreview, window, cx| {
-                    this.open_update_progress_preview(
-                        crate::updater::State::Downloading {
-                            received: 50_000_000,
-                            total: 100_000_000,
-                        },
-                        window,
-                        cx,
-                    );
-                },
-            ))
-            .on_action(cx.listener(
-                |this, _: &crate::actions::ShowUpdateHomebrewPreview, window, cx| {
-                    this.open_update_progress_preview(
-                        crate::updater::State::Upgrading {
-                            detail: crate::updater::Progress::Refreshing,
-                        },
-                        window,
-                        cx,
-                    );
-                },
-            ))
+            .map(|element| super::update_actions::register(element, cx))
             .on_action(cx.listener(|this, action: &ShowToastPreview, _, cx| {
                 this.show_toast_preview(action.kind, cx);
             }))
@@ -935,7 +829,7 @@ impl Render for SheprdWindow {
             // Text sets from the side it starts, the right in Hebrew; the
             // terminal paints its own cells and never follows.
             .text_start()
-            .when(crate::menus::IN_WINDOW && !zen, |root| {
+            .when(self.show_body_menu_bar(zen), |root| {
                 root.child(self.render_application_bar(window, cx))
             })
             .when(
@@ -964,13 +858,13 @@ impl Render for SheprdWindow {
             }
             self.append_overlays(&mut root, window, cx);
         } else {
-            // After every chat, which record where they are as they paint.
-            root.extend([self.chat_turns_sweep(cx).into_any_element()]);
+            // After every chat and mounted region, reconcile hosted state.
+            root.extend(self.hosted_frame_sweeps(cx));
         }
         root.extend(
             crate::agent_guidance::banner(&self.agent_guidance, &self.theme, window, cx)
                 .map(IntoElement::into_any_element),
         );
-        crate::titlebar::frame(window, self.theme.active, root)
+        crate::titlebar::frame(window, self.theme.active, self.hosted, root)
     }
 }

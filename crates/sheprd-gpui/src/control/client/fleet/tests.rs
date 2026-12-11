@@ -3,6 +3,8 @@ use sheprd_remote_control::control::fleet::{HostView, MemberView};
 
 fn view() -> View {
     View {
+        tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "ab".repeat(32),
         me: "a1".into(),
         members: vec![
@@ -28,6 +30,7 @@ fn view() -> View {
             grants: vec!["a1".into()],
             relays: Vec::new(),
             target: Some("deploy@r-0011223344556677.sheprd.invalid".into()),
+            ssh_host_keys: Vec::new(),
             rev: 1,
             held: false,
             flagged: false,
@@ -37,6 +40,7 @@ fn view() -> View {
         suspended: Vec::new(),
         pending: 0,
         heads: Vec::new(),
+        locators: Vec::new(),
         hosted: None,
     }
 }

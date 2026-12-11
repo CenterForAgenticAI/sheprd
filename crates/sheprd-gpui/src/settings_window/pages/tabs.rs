@@ -56,6 +56,20 @@ impl SettingsWindow {
             .child(
                 ui::row(
                     theme,
+                    "tabs-backend-label",
+                    fl!("settings-tabs-backend-label"),
+                )
+                .description(fl!("settings-tabs-backend-label-description"))
+                .switch(self.preference_toggle(
+                    "tabs-backend-label-toggle",
+                    self.config.tab_labels.backend,
+                    Preference::TabBackend(!self.config.tab_labels.backend),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
                     "tabs-terminal-backend",
                     fl!("settings-tabs-terminal-backend"),
                 )
@@ -71,6 +85,7 @@ impl SettingsWindow {
                     Some(self.config.terminal_backend),
                     open,
                     on_value(cx, |this, choice, _, cx| {
+                        crate::worktree_landing::Remembered::record_space_backend(choice, cx);
                         this.save_preference(Preference::TerminalBackend(choice), cx)
                     }),
                 )),

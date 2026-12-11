@@ -144,6 +144,7 @@ impl SheprdWindow {
                             Tone::Primary,
                             true,
                         )
+                        .map(|button| self.explicit_confirmation(button))
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.answer_host_ask(true, window, cx);

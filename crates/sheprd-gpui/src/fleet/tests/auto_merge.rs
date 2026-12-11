@@ -37,6 +37,7 @@ fn member_view(relays: &[&str]) -> View {
         grants: Vec::new(),
         relays: relays.iter().map(|url| (*url).to_owned()).collect(),
         target: None,
+        ssh_host_keys: Vec::new(),
         rev: 1,
         held: false,
         flagged: false,
@@ -246,6 +247,7 @@ fn auto_share_plain_checks_removed_relays_membership_and_relay_targets() {
         grants: Vec::new(),
         relays: vec!["https://relay.example".into()],
         target: None,
+        ssh_host_keys: Vec::new(),
         rev: 1,
         held: false,
         flagged: false,
@@ -420,7 +422,7 @@ fn releasing_a_pairing_hold_retries_only_approved_running_syncs(cx: &mut gpui::T
             assert_eq!(link.standing, Standing::Unknown);
             assert!(!link.running);
             assert!(!link.retry_merge);
-            assert!(link.due(&[], Instant::now()));
+            assert!(link.due("m", &[], Instant::now()).is_some());
         });
         // A running sync that settles to Member clears the retry without restarting.
         Fleet::set_link(cx, "in-flight-member", |link| {
@@ -477,7 +479,7 @@ fn gaining_relays_retries_approved_running_syncs_that_settle_as_plain() {
     assert!(approved.retry_merge);
     approved.settle(Standing::NoDaemon, Vec::new(), Vec::new(), None);
     assert_eq!(approved.standing, Standing::Unknown);
-    assert!(approved.due(&[], Instant::now()));
+    assert!(approved.due("m", &[], Instant::now()).is_some());
 
     let unapproved = fleet.links.get_mut("unapproved-plain").unwrap();
     assert!(!unapproved.retry_merge);

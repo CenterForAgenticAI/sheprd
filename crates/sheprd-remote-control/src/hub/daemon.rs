@@ -19,8 +19,12 @@ use std::{
 };
 use tokio::sync::watch;
 
-/// How long the worker waits before connecting again.
+/// How long the worker waits before connecting again, and how often it
+/// looks for a socket that is not there yet.
 const RETRY: Duration = Duration::from_secs(3);
+/// The longest wait between attempts that keep failing: each failed attempt
+/// logs, so a socket no daemon answers must not grow the log every few seconds.
+const MAX_RETRY: Duration = Duration::from_secs(60);
 
 pub(crate) struct Daemon {
     shared: Arc<Shared>,
@@ -101,35 +105,71 @@ fn run(shared: &Shared, target: &ConnectTarget) {
     // Outlives a connection: a reconnect to the same boot keeps the times.
     let mut times = AgentTimes::default();
     let wsl = matches!(target, ConnectTarget::Wsl { .. });
+    let mut delay = RETRY;
     while !shared.stop.load(Ordering::Acquire) {
-        if let Ok(client) = sheprd_client::connect_with_surface_active(
+        // Without Herdr 1 its socket never appears: wait for it quietly
+        // rather than logging a failed connection every few seconds.
+        if socket_absent(target) {
+            delay = RETRY;
+            thread::sleep(RETRY);
+            continue;
+        }
+        let served = sheprd_client::connect_with_surface_active(
             target.clone(),
             ConnectOptions::default(),
             false,
-        ) {
+        )
+        .is_ok_and(|client| {
             let chats = if wsl { Chats::Terminals } else { Chats::Linked };
-            serve(shared, client, &mut times, chats);
-        }
+            serve(shared, client, &mut times, chats)
+        });
         *lock(&shared.handle) = None;
         shared.layout.send_replace(Arc::new(Layout::default()));
         if wsl {
             break;
         }
-        thread::sleep(RETRY);
+        if served {
+            delay = RETRY;
+        }
+        thread::sleep(delay);
+        delay = next_retry(delay);
     }
     shared.ended.store(true, Ordering::Release);
 }
 
-fn serve(shared: &Shared, client: sheprd_client::Client, times: &mut AgentTimes, chats: Chats) {
+/// Doubles a failed attempt's wait, up to [`MAX_RETRY`].
+fn next_retry(delay: Duration) -> Duration {
+    delay.saturating_mul(2).min(MAX_RETRY)
+}
+
+/// Whether a local target's socket is missing, so connecting would fail.
+/// Windows pipes have no file at their path, so there it is never known.
+fn socket_absent(target: &ConnectTarget) -> bool {
+    cfg!(unix)
+        && target
+            .socket_path()
+            .is_ok_and(|path| !path.try_exists().unwrap_or(true))
+}
+
+/// Follows one connection until it ends; whether the daemon answered with a
+/// snapshot, so the next attempt need not back off.
+fn serve(
+    shared: &Shared,
+    client: sheprd_client::Client,
+    times: &mut AgentTimes,
+    chats: Chats,
+) -> bool {
     let handle = client.handle.clone();
     *lock(&shared.handle) = Some(handle.clone());
+    let mut served = false;
     while let Ok(event) = client.events.recv() {
         if shared.stop.load(Ordering::Acquire) {
             handle.disconnect();
-            return;
+            return served;
         }
         match event {
             ClientEvent::Snapshot(snapshot) => {
+                served = true;
                 let mut next = layout::project_with(&snapshot, chats);
                 if let Some(session) = &shared.session {
                     next.name_session(session);
@@ -143,8 +183,13 @@ fn serve(shared: &Shared, client: sheprd_client::Client, times: &mut AgentTimes,
                     changed
                 });
             }
-            ClientEvent::Disconnected { .. } => return,
+            ClientEvent::Disconnected { .. } => return served,
             _ => {}
         }
     }
+    served
 }
+
+#[cfg(test)]
+#[path = "daemon/tests.rs"]
+mod tests;

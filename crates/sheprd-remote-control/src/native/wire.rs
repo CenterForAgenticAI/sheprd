@@ -40,6 +40,15 @@ pub(crate) enum ClientMessage {
         /// predate drafts decode.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         drafts: bool,
+        /// For `chat`: the phone reads interactive ACP agent sign-in prompts
+        /// (`Change::Auth`, `Transcript::auth`). Without it each is sent as
+        /// the attached-client count so older phones stay compatible.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auth: bool,
+        /// For `home`: after the first `home`, the phone reads
+        /// `home_changes`, which carry only the workspaces that changed.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        changes: bool,
     },
     Unsubscribe {
         #[serde(flatten)]
@@ -105,6 +114,14 @@ pub(crate) enum ByeReason {
 pub(crate) enum ServerMessage {
     Home {
         home: Home,
+    },
+    /// What changed of the last `home` or `home_changes`, for a phone that
+    /// subscribed with `changes`: `home` holds every field but only the
+    /// workspaces that changed, and `order` every workspace's id, in
+    /// order, so one missing from `home` is the phone's own copy.
+    HomeChanges {
+        home: Home,
+        order: Vec<String>,
     },
     ChatSnapshot(Box<ChatSnapshot>),
     /// The phone's cached transcript is current; nothing to send.

@@ -11,9 +11,10 @@
 // i18n: migrated
 
 pub(crate) mod changes;
-mod dialog;
+pub(crate) mod dialog;
 pub(crate) use dialog::{Tone as DialogTone, button as dialog_button};
 pub(crate) mod host_presence;
+pub(crate) mod host_pull_requests;
 pub(crate) mod host_push;
 mod indicator;
 pub(crate) use indicator::MENU_WIDTH;
@@ -24,9 +25,11 @@ pub(crate) mod public_relays;
 pub(crate) mod relay_token;
 mod revoke;
 mod share;
+#[cfg(feature = "integration-test")]
+pub(crate) use share::native as share_native;
 pub(crate) mod supervisor;
 
-pub(crate) use dialog::{PairingDialog, addresses};
+pub(crate) use dialog::{addresses, key_bindings as pairing_key_bindings};
 pub(crate) use revoke::Revoke;
 pub(crate) use share::{ShareDialog, pane_key as share_pane_key};
 pub use sheprd_remote_control::app::Error;

@@ -88,7 +88,12 @@ pub(super) fn serve(
             machine_claims::serve(caller, op, incoming, cx);
         }
         TabOp::MachineList => machines::list(incoming, cx),
-        TabOp::MachineNew { name, image } => machines::new(&caller, name, image, incoming, cx),
+        TabOp::MachineNew {
+            name,
+            image,
+            os,
+            iso,
+        } => machines::new(&caller, name, image, os, iso, incoming, cx),
         TabOp::MachineSet {
             name,
             cpus,
@@ -127,11 +132,12 @@ fn kind(tab: &Tab) -> TabKind {
     match &tab.location {
         None => TabKind::Blank,
         Some(Location::Web { .. }) => TabKind::Web,
-        Some(Location::Local { .. }) => TabKind::File,
+        Some(Location::Local { .. } | Location::HostFile { .. }) => TabKind::File,
         Some(Location::Review { .. }) => TabKind::Review,
         Some(Location::Orchestrator { .. }) => TabKind::Orchestrator,
         Some(Location::Code { .. }) => TabKind::Code,
         Some(Location::Devices) => TabKind::Devices,
+        Some(Location::DemoJournal) => TabKind::DemoJournal,
         Some(Location::CoreTerminal { .. }) => TabKind::CoreTerminal,
         Some(Location::Machine { .. } | Location::RemoteMachine { .. }) => TabKind::Machine,
     }
@@ -146,6 +152,7 @@ fn location(tab: &Tab) -> Option<String> {
     Some(match tab.location.as_ref()? {
         Location::Web { url } => url.as_str().to_owned(),
         Location::Local { file } => file.path().display().to_string(),
+        Location::HostFile { file } => file.path(),
         Location::Review { checkout } => checkout
             .checkout
             .clone()
@@ -161,7 +168,7 @@ fn location(tab: &Tab) -> Option<String> {
             .join(","),
         Location::Machine { name } => name.to_string(),
         Location::RemoteMachine { endpoint, name } => format!("{endpoint}:{name}"),
-        Location::Devices => return None,
+        Location::Devices | Location::DemoJournal => return None,
     })
 }
 

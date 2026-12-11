@@ -10,7 +10,12 @@ return style {
 		[".worktree-tile:selected"] = { background = "muted" },
 		[".worktree-row:hover"] = { background = "secondary" },
 		[".agent-row:hover"] = { background = "secondary" },
+		[".details-agent:hover"] = { background = "secondary" },
 		[".activity-tile:hover"] = { background = "secondary" },
+		[".details-file-row"] = { radius = 4 },
+		[".details-file-row:hover"] = { background = "secondary" },
+		[".details-reveal"] = { radius = 4 },
+		[".details-reveal:hover"] = { background = "secondary" },
 		-- The sparkles' button (the feedback mod's) as an activity tile.
 		[".feedback-button"] = { width = 32, height = 32, padding = 0, radius = 8, size = "title" },
 		-- The window the sparkles open ("Make it yours"). Its mod paints it
@@ -39,5 +44,19 @@ return style {
 		[".sheprd-grip-y:near"] = { height = 20, opacity = 0.35 },
 		[".sheprd-grip-y:held"] = { height = 28, opacity = 0.6 },
 		[".sheprd-grip-y:dragged"] = { height = 44, opacity = 0.9 },
+		-- Live Window Layout Switcher, Cmd-drag pane moves & Moonframe Layout Mods
+		carry = {
+			background = "card/90",
+			border = "all",
+			border_color = "accent/60",
+			radius = 8,
+			shadow = "0 12px 28px -8px #00000047, 0 2px 6px #0000001a",
+		},
+		[".mf-layout-popover-shell"] = { padding = 0, radius = 12 },
+		[".mf-layout-trigger:hover"] = { background = "secondary" },
+		[".mf-layout-item:hover"] = { background = "secondary" },
+		[".mf-chip:hover"] = { opacity = 0.88 },
+		[".mf-agent-card:hover"] = { background = "secondary" },
+		[".mf-settled-row:hover"] = { background = "secondary" },
 	},
 }

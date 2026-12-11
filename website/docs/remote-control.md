@@ -84,6 +84,8 @@ Add the page to your Home Screen to install it as an app. On iOS, Safari and the
 
 Workspace headers show their pull request's number and status color, as on the desktop, for Herdr 2 workspaces too. Tapping the badge opens the pull request. The web app is sent no GitHub credentials; only the iPhone app borrows a sign-in, as **Share GitHub sign-in** allows.
 
+A terminal's menu splits, zooms, renames and closes its tab in Herdr 1, Herdr 2 and tmux tabs alike. While Sheprd runs, it makes the change; while it is closed, the daemon changes the saved tab, so Sheprd shows it when it starts. A tmux terminal Sheprd has not yet given a tab, such as a shell a phone started while Sheprd was closed, says to open Sheprd once before it splits. Tabs of a Herdr desktop app space change only in that app.
+
 ## Notifications
 
 The installed app gets Web Push notifications when an agent asks a question or a permission, when a turn ends, and when an agent stops on an error. An agent in a plain terminal tab, Herdr 1 or Herdr 2, notifies too when it starts waiting for you and when it finishes what it was doing, once that status has held for two seconds; tapping it opens the terminal. A finished notice is titled with the workspace (or the tab, when the workspace's name was generated), shows what you asked beneath it, and says what the agent reports it did, read from the last paragraph on its screen; it shows only your request when the screen says nothing or cannot be read within two seconds. With generic notifications it says only where and "Done". On iOS 16.4 and later, push reaches only an installed app (added to the Home Screen); on Android it works installed or not.
@@ -104,7 +106,7 @@ A machine is reachable from the phone only at a local network, Tailscale, or `.l
 
 > **TestFlight beta.** The native app for iPhone and iPad needs iOS 26 and is in beta. Builds can change or break between updates.
 
-The app shows which agent needs you, lets you answer it, read its chat, and open its terminal. It pairs with Sheprd on your computer; nothing runs on the phone itself.
+The app shows which agent needs you, lets you answer it, read its chat, and open its terminal. It pairs with Sheprd on your computer; nothing runs on the phone itself. While the app is open on a chat or terminal, that agent's notifications only update the badge, without a banner or sound.
 
 1. Install Apple's TestFlight app from the App Store.
 2. Open [sheprd.org/testflight](https://sheprd.org/testflight/) on the device, tap **Join the TestFlight beta**, then **Accept** and **Install** in TestFlight.

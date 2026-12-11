@@ -5,6 +5,9 @@ a bounded worker, an encrypted relay gateway, daemon control wiring (`sharing::s
 over live `Hub` chats and trusted `Relays`), the native **Share this session**
 dialog with live guest preview, chat header Share/Sharing control, and
 `sheprd remote share` / `sheprd remote shares` CLI commands are implemented.
+The iPhone and iPad app offers the same dialog from a chat's Session sheet
+(Share This Session), through the daemon's `/api/v2/chat/{pane}/share` routes
+(`web::share`), which call the same host service.
 No share route starts on daemon boot; shares are created only after explicit
 owner confirmation in the dialog. A relay with the browser viewer enabled serves the browser viewer from its own origin. The native
 "Shared with me" recipient view remains follow-up work. The
@@ -65,7 +68,7 @@ transcript reducer. A gap, incompatible cursor or structural change gets a compl
 filtered snapshot. Hidden changes do not advance the public cursor.
 
 Initial limits are intentionally below the Phase 0 ceilings: 8 shares, 16 grants
-and 16 viewers per share, at most one hour, 1 KiB read requests and 256 KiB encoded
+and 16 viewers per share, at most 12 hours, 1 KiB read requests and 256 KiB encoded
 responses. Projections retain at most 256 entries and 128 KiB of encoded entry
 content; individual text blocks are capped at 16 KiB on UTF-8 boundaries. Older
 content is marked truncated. Revoked grants count toward the grant limit until

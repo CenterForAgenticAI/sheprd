@@ -145,6 +145,12 @@ keeps its name, a tab without an agent or a title keeps its number, and the
 rename and close dialogs keep the daemon's label. The phone keeps the
 daemon's label too.
 
+A tab's or pane's right-click menu ends with its terminal backend, such as
+Herdr 1, Herdr 2, or tmux, or T3 Code for a T3 Code chat; a tab's names its
+focused pane's. To also draw it over the tab's lower-right corner, turn on
+**Show the backend in a tab's corner** in **Settings > Tabs & panes > Layout**,
+or run `sheprd config set tab_labels.backend true`.
+
 Normal launches restore the main windows left open at quit, including each
 window's size and screen position, using the current launch's connection options.
 Closing an individual window removes it from the saved set; closing the final
@@ -385,16 +391,18 @@ edits only the local catalog: the host's own Herdr keeps running. When the
 device has its own GitHub sign-in, the confirmation also offers to delete it,
 since its account panel goes away with the device. Local's menu offers neither.
 
-**Pause device**, in the same menu of an SSH or cloud device, keeps the device
+The power switch in the header of an SSH or cloud device's menu (**Pause device** / **Resume device**) keeps the device
 listed but stops connecting to it: its header turns grey and says *paused*,
-its workspaces leave the sidebar, and nothing on it notifies. Choosing it
-again resumes the connection. It is the catalog's `enabled` flag, so an SSH
+its workspaces leave the sidebar, and nothing on it notifies. Switching it
+back on resumes the connection. It is the catalog's `enabled` flag, so an SSH
 device's pause is `herdr machine disable` (resume, `enable`); the host's own
 Herdr and its terminals keep running either way. When devices are grouped by
 tag, each section heading also offers a pause/resume button that pauses or
-resumes every saved SSH and cloud device in that group at once.
-`sheprd host pause|resume HOST` and `sheprd host pause|resume --tag TAG` do
-the same from a pane.
+resumes every saved SSH and cloud device in that group at once. The sidebar
+heading and Local's context menu also offer **Pause all but local** to pause or
+resume every saved remote device at once while leaving Local connected.
+`sheprd host pause|resume HOST`, `sheprd host pause|resume --tag TAG`, and
+`sheprd host pause|resume --all` do the same from a pane.
 
 A cloud device's header (Azure, Boat, boxd, Coder, Container, Daytona,
 OpenSandbox, Railway, or Sprites) has a menu too: **Rename…** changes the name the sidebar
@@ -856,6 +864,12 @@ memory only, at most eight at once; one that never ran, or a later run, is
 started from **Run setup script** in the device's sidebar menu or with
 `sheprd cloud setup ID`. Reconnecting never runs it again by itself.
 
+To bring hosts you already have up to what this computer has, SSH hosts
+included, use **Set Up All Hosts…** in the app menu or `sheprd host setup`.
+Its own window reads each host, installs what you tick, then asks for each
+agent's sign-in one host at a time, while the main window stays in use (see
+`docs/cli.md`, Setting up every host).
+
 Each provider is a Cargo feature of `herdr-gpui`, on by default: `boat`, `coder`,
 `daytona`, and `railway`. A build with `--no-default-features` has no Cloud
 Devices section and no provider rows in the device picker; it still accepts
@@ -1125,7 +1139,8 @@ sidebar's own marks:
   ringed check when done.
 
 Working always moves, and moving marks turn in step on one shared clock. They
-hold still when the system asks to reduce motion. Drawn icons are about a line
+hold still when the system asks to reduce motion (on macOS, **Reduce motion**
+in System Settings > Accessibility > Display, followed live). Drawn icons are about a line
 tall and replace the dot wherever one shows, tabs and the collapsed sidebar
 included. Herdr's own rows and Orca's cards center them across all of a row's
 lines, and Superset badges its icon slot with them. The **Edge rail** switch at
@@ -1229,6 +1244,16 @@ commit, and has no agent working or waiting on a prompt. A repository with an
 archive script is left for the delete dialog. The focused workspace opens that
 dialog instead of being removed. The branch is not deleted, and a checkout
 the daemon finds dirty is never force removed.
+Set `auto_pull = true` (**Settings > General > Automatically pull remote Git
+changes**) to periodically fetch configured remotes and fast-forward the main
+branch and all other local branches with a configured upstream in open local
+repositories. Checked-out branches (in the main checkout or linked worktrees)
+fast-forward only when their working tree has no tracked changes, no Git
+operation is in progress, and no agent is working or waiting in that workspace;
+non-checked-out local branches update atomically when strictly behind their
+upstream. Diverged branches and branches with local commits are never
+rewritten. Because commits pushed by anyone with write access to those remotes
+are applied without asking, this setting is off by default.
 To clean up once without turning that on, click the sparkles button beside the
 sidebar's Spaces heading, shown while the selected device has merged
 worktrees, or run **Remove Merged Worktrees** (`remove_merged_worktrees`) from
@@ -1336,8 +1361,9 @@ processor counters, `Win32_OperatingSystem` for memory and uptime, the
 volume holding the user's profile, and `nvidia-smi` when the GPU is shown.
 It needs nothing installed on the host, and ends itself when its SSH
 session does. Other remote systems show it as unavailable. Set top-level `show_system_load = false`, or turn off **Show CPU
-and memory** in Settings, to hide it and stop sampling while no
-[Devices overview](#devices-overview) is open.
+and memory** in Settings, to hide it. Sampling then stops while no
+[Devices overview](#devices-overview) is open, unless `record_capacity`
+keeps it going for the [capacity history](#capacity-history).
 
 GPU and video memory are off by default, with a setting each for the status
 bar and the sidebar. Top-level `show_gpu_load = true`, or **GPU and video
@@ -1387,11 +1413,13 @@ Every five seconds each host runs `ss -ltnp` (Linux) or `lsof -iTCP
 -sTCP:LISTEN` (macOS) in its own shell, this machine's locally, a connected
 remote host's over SSH, and a WSL distribution's through `wsl.exe` (see
 [WSL distributions](#wsl-distributions)), listing only your own processes.
-Windows has neither tool: a Windows SSH host, and this machine on a Windows
-client, run `Get-NetTCPConnection` in a PowerShell kept open (over SSH for a
-host), and read each listening process's environment for its workspace
-through the process's memory, which Windows allows for your own processes
-only. A remote server
+Windows has neither tool: a Windows SSH host runs `Get-NetTCPConnection` in
+a PowerShell kept open over SSH, and this machine on a Windows client reads
+its TCP listener table and its processes inside Sheprd, starting no
+PowerShell, which endpoint protection such as Symantec SONAR blocks when an
+app starts it every few seconds. Either reads each listening process's
+environment for its workspace through the process's memory, which Windows
+allows for your own processes only. A remote server
 always opens at `http://127.0.0.1:<port>` through an SSH tunnel started on the
 first click, never at the address SSH reaches the host by (a Tailscale
 `HostName`, say): `ssh -N -L` from this machine's loopback, with the same
@@ -1528,11 +1556,13 @@ graphics) to 4.5:1 (the level for text), lifts dim labels to it too, and makes
 selected rows stand further off the surface. Terminal output is never
 adjusted; programs keep the colors they asked for.
 
-On Windows, top-level `accent = "system"` takes the app's own accent (the
-current tab, selected rows, focus marks) from **Settings > Personalization >
-Colors** instead of the theme. It is read whenever a theme loads, so a new
-accent shows at the next theme or appearance change, or the next start. Other
-platforms keep the theme's accent.
+On Windows and Linux, top-level `accent = "system"` takes the app's own accent
+(the current tab, selected rows, focus marks) from the desktop instead of the
+theme: **Settings > Personalization > Colors** on Windows (read whenever a theme
+loads), and the Freedesktop Settings portal (`org.freedesktop.appearance` →
+`accent-color`, read off the UI thread and updated live on `SettingChanged`) on
+Linux. Other platforms, and Linux desktops without a portal accent color, keep
+the theme's accent.
 
 **Settings > Theme > Window** offers three backdrop tiles: **Solid** (the
 default), **Translucent**, and **Picture**, each showing only its own controls.
@@ -2820,9 +2850,11 @@ window at once, and `sheprd ui panel NAME` shows a section.
   (**Settings > Sidebar**) turns the count off and with it the scan every 30
   seconds that keeps it current while the section is closed. macOS and Linux
   only.
-- **Usage** shows every host's plan limits, one card per signed-in agent. Only
-  the selected host is read; another host shows what was read while it was
-  selected.
+- **Usage** shows every host's plan limits, one card per signed-in agent, on
+  its **Plans** page. Only the selected host is read; another host shows what
+  was read while it was selected. Its **Machines** page shows each device's
+  CPU and memory over the last 24 hours to 90 days, and whether it is due for
+  replacing; see [Capacity history](#capacity-history).
 
 When Overview or a section opens an agent's pane, the title bar's Back returns
 to it before walking back through panes.
@@ -2833,6 +2865,45 @@ issue or pull request updated, an alert or report opened, or an agent coming
 to need you. When each section was last open is remembered per daemon between
 runs. Agent states are timed from when this client first saw them, so after a
 restart an agent already waiting on you counts as new once.
+
+### Capacity History
+
+To tell when a machine needs replacing, Sheprd keeps 90 days of each host's
+CPU and memory in `capacity.json` in its state directory. Every half hour
+keeps its busy peak: the level the host stayed under for all but the
+busiest 5% of the samples taken every two seconds. A short spike does not
+count, a long afternoon at full load does. Memory is the share of the total
+in use. Hours Sheprd was not running, or a host was not connected, stay
+empty rather than read as idle.
+
+The Usage section's **Machines** page (the switch beside its title, next to
+**Plans**) draws the history three ways, picked at its top right with the
+range, and remembered:
+
+- **Table:** a row per device with bars for CPU and memory, the busy peak of
+  the range, and the verdict.
+- **Lines:** a CPU chart and a memory chart with a line per device and the
+  80% mark dashed. Easiest for comparing a few devices.
+- **Heatmap:** a cell per step, a CPU strip and a memory strip per device.
+  The densest, for many devices.
+
+Each bar, point, or cell is one step, sized to the range so that a row never
+holds more than 48: 30 minutes over 24 hours, 4 hours over 7 days, a day
+over 30 days, and 2 days over 90 days. A step shows its busiest half hour.
+
+The verdict reads each day's busiest half hour. **Time to upgrade** means the
+last 14 days averaged 85% memory or 80% CPU, with how many of the last 30
+days reached 90%. **Getting tight** means 65% of either; when at least 14
+days are recorded, it adds how many months the climb of the last 90 days
+leaves before 95%. **Headroom** is below both. A device with fewer than three
+days recorded in the last two weeks shows **Collecting**.
+
+Top-level `record_capacity` turns recording on or off. Unset, it follows
+`show_system_load`, so turning the load display off still stops all
+sampling. `record_capacity = true` keeps every connected host sampled and
+recorded with the load hidden; `record_capacity = false` stops recording,
+keeps what is saved, and leaves the load display as it is. `sheprd capacity` prints the same
+history for scripts.
 
 ## Orchestrator
 
@@ -2862,10 +2933,21 @@ without a GitHub remote has no GitHub source; the header says "no GitHub
 remote" when none of them has one.
 
 - **Issues** lists open GitHub or GitLab issues and beads together, grouped by
-  priority. A bead's children sit under it. The **Filters** button unfolds a
+  priority: a bead's own, else the most urgent priority label an issue
+  carries, such as `P0-critical`, `priority/p1`, or a team's `hp:P0` (`P`
+  and a number as the label's last part, after any `:` or `/`). A bead's
+  children sit under it. The **Filters** button unfolds a
   column narrowing to items with a run, blocked ones, one source, or one
-  label; folded, the filters in use show as chips that clear them. Five sorts
-  are offered. Search matches every word you type across title, id, author,
+  label; folded, the filters in use show as chips that clear them. Once an
+  account reads a repository, scope tabs above the list show **Assigned to
+  me**, **Opened by me**, **Unassigned**, and **Everyone**, each with its
+  count, matched to the account reading each repository: its GitHub login,
+  the username GitLab says its token signs in as, or on Azure DevOps the
+  reader's identity, which namesakes do not share. Each tab lists every
+  matching issue on its own line, including children of folded beads.
+  Until you pick one, the list opens on Assigned to me while anything is
+  assigned to you, else on Everyone. Issues listed before an update show
+  their assignees after the next full sync. Five sorts are offered. Search matches every word you type across title, id, author,
   labels, state, and body, case-insensitively unless a word has a capital, and
   keeps a match's parents in view. **Start agent** on a row opens the dispatch
   dialog.
@@ -3766,17 +3848,21 @@ and opens the page in that workspace, once per request:
   `0.0.0.0`) is forwarded first, as `sheprd ports open` does, and the tab
   shows the forwarded `127.0.0.1` port with the same path and query.
 - Only `browser open` and `browser reload` work from a host; every other
-  command exits 8. Files on the host are not shown: serve their folder (for
-  example `python3 -m http.server 8000`) and open its port. Addresses are
-  limited to 960 characters.
+  command exits 8. A file on the host opens too: the shim sends its absolute
+  path, and the window fetches the page and the files beside it that it
+  loads over its own connection to the host, as the page asks, confined to
+  the page's folder (see `docs/remote-core-browser.md`). Addresses and paths
+  are limited to 960 characters.
 - Notes you send on such a page are typed into the agent's pane once it is
   idle, as for a local agent; `browser feedback` cannot reach the app from
   the host.
 - Anything on the host that can run `herdr` can set the same tokens, so a
-  request can do no more than open an http or https page in the workspace
-  that carries it, or reload the tabs its pane opened. A bad address is
-  refused with a notice in the window.
-- Every Sheprd connected to the host acts on the request, and a request
+  request can do no more than open an http or https page, or a file in a
+  folder of that host, in the workspace that carries it, or reload the tabs
+  its pane opened. A bad address is refused with a notice in the window.
+- Every Sheprd connected to the host acts on the request (a Herdr 2 request
+  goes to the window the person used last; see `docs/remote-core-browser.md`),
+  and a request
   made while no window is connected is dropped when its tokens expire. Each
   request names its own tokens, so requests made together from several panes
   all open; a workspace holds at most 32 tokens, so a burst of long addresses
@@ -5586,8 +5672,11 @@ Apps > Startup** can switch the entry off without removing it (a mark under
 `Explorer\StartupApproved\Run`). The app never overrides that: the row then
 says where to turn it back on. The installer's uninstaller removes both values;
 an `install.ps1` copy has no uninstaller, so turn the setting off before
-deleting its folder. macOS and Linux have no launch-at-login setting yet
-(`src/launch_at_login.rs`).
+deleting its folder. On Linux, the same setting writes and removes an XDG
+Autostart desktop entry at `$XDG_CONFIG_HOME/autostart/org.sheprd.Sheprd.desktop`
+(falling back to `~/.config/autostart/org.sheprd.Sheprd.desktop`), treating
+`Hidden=true` or `X-GNOME-Autostart-enabled=false` as off. macOS has no
+launch-at-login setting yet (`src/launch_at_login.rs`).
 
 The app runs once per user. A plain second launch, such as the Start menu
 entry or the launcher with no link, sends `app focus` over the control pipe,

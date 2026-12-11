@@ -7,6 +7,10 @@ use sheprd_client::protocol::{ClientShellSnapshot, ClientShellWorkspace};
 use sheprd_session::{Agent, Keeper, Session, Tab, Workspace, Worktree};
 use std::{borrow::Cow, cell::RefCell, collections::HashMap, sync::Arc};
 
+mod births;
+
+pub(crate) use births::Births;
+
 /// The checkouts Git found here for folders of Herdr 1 workspaces the daemon
 /// reports no worktree for, such as one made with `herdr workspace create`
 /// in a repository, by folder. The daemon's own report always wins.
@@ -136,11 +140,17 @@ impl SnapshotSession {
 /// [`Sessions::merged`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sessions {
+    /// When the host's linked worktrees were made, to list Herdr 1's and the
+    /// core's in that order: known on this computer only.
+    pub(crate) births: Births,
     pub(crate) core: Option<Arc<Session>>,
     /// Whether the core behind `core` answers, which a host with no Herdr 1
     /// installed is online by.
     pub(crate) core_answers: bool,
     pub(crate) herdr_1: Option<Arc<Session>>,
+    /// The workspaces whose chats say more than a status does, by id; filled
+    /// only as the window shows them (`SheprdWindow::shown_sessions`).
+    pub(crate) marks: HashMap<String, crate::sidebar::ChatMark>,
 }
 
 impl Sessions {
@@ -168,7 +178,8 @@ impl Sessions {
 
     /// Herdr 1's session, then herdr-core's, as one, so the sidebar lays out
     /// a repository's checkouts together whichever backend keeps each: a
-    /// worktree kept for Herdr 2 nests under its Herdr 1 checkout. Each
+    /// worktree kept for Herdr 2 nests under its Herdr 1 checkout, among
+    /// Herdr 1's worktrees by when it was made ([`Births`]). Each
     /// workspace still names its keeper; Herdr 1's focus stands for both,
     /// as [`Self::front_of`] reads it.
     pub(crate) fn merged(&self) -> Cow<'_, Session> {
@@ -177,7 +188,9 @@ impl Sessions {
                 if !core.workspaces.is_empty() || !core.agents.is_empty() =>
             {
                 let mut merged = herdr_1.clone();
+                let split = merged.workspaces.len();
                 merged.workspaces.extend(core.workspaces.iter().cloned());
+                self.births.interleave(&mut merged.workspaces, split);
                 merged.agents.extend(core.agents.iter().cloned());
                 Cow::Owned(merged)
             }
@@ -206,6 +219,19 @@ impl Sessions {
 
     pub(crate) fn workspace(&self, id: &str) -> Option<&Workspace> {
         self.workspaces().find(|workspace| workspace.id == id)
+    }
+
+    /// The mark `workspace`'s row draws. The head of a `folded` group shows
+    /// the status of everything under it, so it draws that status's own: its
+    /// own failure would hide a question further down.
+    pub(crate) fn mark(
+        &self,
+        workspace: &Workspace,
+        folded: bool,
+    ) -> Option<crate::sidebar::ChatMark> {
+        (!folded)
+            .then(|| self.marks.get(&workspace.id).copied())
+            .flatten()
     }
 
     pub(crate) fn is_empty(&self) -> bool {

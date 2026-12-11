@@ -23,6 +23,7 @@ pub(crate) use hosted::host_load;
 
 use crate::{
     Result,
+    host_feed::{self, Feed, Reader},
     usage::{Host, Shell},
     windows_host::Session as WindowsSession,
 };
@@ -32,20 +33,15 @@ pub(crate) use render::{
 };
 // The control socket reads samples too.
 pub(crate) use sample::Sample;
-// Tests elsewhere build samples with a GPU or disk.
-#[cfg(test)]
+// Settings' live preview and tests build samples with a GPU or disk.
 pub(crate) use gpu::Gpu;
-#[cfg(test)]
-pub(crate) use sample::Disk;
-#[cfg(not(test))]
-use sample::Disk;
-pub(crate) use sample::Memory;
+pub(crate) use sample::{Disk, Memory};
 use sample::{Os, Ticks};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
-        Arc, Condvar, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        Condvar, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -59,8 +55,9 @@ const RETRY: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 /// CPU samples kept for the sparklines.
 pub(crate) const HISTORY: usize = 16;
-/// Hosts are few; an unbounded endpoint list still cannot start more workers.
-const HOST_LIMIT: usize = 16;
+/// Each host takes a thread and a shell kept open. A fleet of dozens of
+/// hosts all get one; an unbounded endpoint list still cannot start more.
+const HOST_LIMIT: usize = 64;
 
 /// Where samples come from.
 enum Source {
@@ -76,6 +73,11 @@ enum Source {
         shell: Shell,
         os: Os,
         ticks: Option<Ticks>,
+    },
+    /// A demo host: made-up numbers that move, from no machine.
+    Demo {
+        /// Samples taken, which set where the numbers are.
+        count: u32,
     },
     /// A Windows SSH host, through PowerShell.
     Windows {
@@ -93,6 +95,9 @@ impl Source {
     /// host's script probes its cards.
     fn open(host: &Host, windows: bool, gpu: bool) -> Result<Self> {
         match host {
+            // The demo samples no machine, its own computer included.
+            Host::Demo => Ok(Self::Demo { count: 0 }),
+            Host::Local if crate::demo::active() => Ok(Self::Demo { count: 0 }),
             Host::Local => Ok(Self::Local {
                 system: Box::new(sysinfo::System::new()),
                 primed: false,
@@ -149,6 +154,10 @@ impl Source {
     /// `gpu` probes the host's cards too; without it no GPU tool runs.
     fn sample(&mut self, gpu: bool) -> Result<Sample> {
         match self {
+            Self::Demo { count } => {
+                *count = count.wrapping_add(1);
+                Ok(demo_sample(*count))
+            }
             Self::Local {
                 system,
                 primed,
@@ -205,6 +214,28 @@ impl Source {
                 Ok(answer.sample)
             }
         }
+    }
+}
+
+/// A demo host's `count`th sample: busy, with CPU rising and falling as
+/// agents work, and plenty of memory and disk.
+fn demo_sample(count: u32) -> Sample {
+    const GIB: u64 = 1 << 30;
+    let wave = [38., 52., 71., 64., 47., 58., 83., 66.];
+    Sample {
+        cpu: Some(wave[count as usize % wave.len()]),
+        memory: Some(Memory {
+            used: 21 * GIB + u64::from(count % 5) * GIB / 2,
+            total: 64 * GIB,
+        }),
+        cores: Some(12),
+        load: Some([4.2, 3.8, 3.1]),
+        disk: Some(Disk {
+            available: 412 * GIB,
+            total: 1024 * GIB,
+        }),
+        uptime: Some(9 * 86_400 + 3_600),
+        gpu: None,
     }
 }
 
@@ -281,6 +312,10 @@ impl Stop {
         self.changed.notify_all();
     }
 
+    pub(crate) fn stopped(&self) -> bool {
+        *self.stopped.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Waits until `due`; false once stopped.
     pub(crate) fn wait(&self, due: Instant) -> bool {
         let mut stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
@@ -301,59 +336,61 @@ impl Stop {
     }
 }
 
-struct Worker {
-    stop: Arc<Stop>,
-    results: mpsc::Receiver<Result<Sample>>,
+/// Every host's sampler, shared by the windows that show it.
+static FEEDS: std::sync::LazyLock<host_feed::Pool<Host, Sample>> =
+    std::sync::LazyLock::new(host_feed::Pool::default);
+
+/// Whether each window's samplers should probe GPUs, by window, read before
+/// each sample so turning `show_gpu_load` on or off needs no new worker. A
+/// worker probes while any window asks: a window whose settings have not
+/// caught up yet (a reload waits while it shows Themes) cannot turn the GPU
+/// off for the others.
+static GPU: std::sync::LazyLock<Mutex<HashMap<u64, bool>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn gpu_wanted() -> bool {
+    GPU.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .any(|wanted| *wanted)
 }
 
-impl Drop for Worker {
-    /// The thread ends after its current sample; nothing waits for it here.
-    fn drop(&mut self) {
-        self.stop.stop();
-    }
-}
-
-fn spawn(host: Host, gpu: Arc<AtomicBool>) -> Option<Worker> {
-    let stop = Arc::new(Stop::default());
-    let (sender, results) = mpsc::sync_channel(4);
-    let shared = stop.clone();
-    let spawned = thread::Builder::new()
-        .name("herdr-system-load".into())
-        .spawn(move || run(&host, &gpu, &shared, &sender));
-    match spawned {
-        Ok(_) => Some(Worker { stop, results }),
-        Err(error) => {
+fn spawn(host: Host) -> Option<Reader<Sample>> {
+    FEEDS.read(&host.clone(), 4, move |feed| {
+        let spawned = thread::Builder::new()
+            .name("herdr-system-load".into())
+            .spawn(move || run(&host, &feed));
+        if let Err(error) = &spawned {
             tracing::warn!(category = "system-load", %error, "could not start a CPU and memory worker");
-            None
         }
-    }
+        spawned.is_ok()
+    })
 }
 
-fn run(host: &Host, gpu: &AtomicBool, stop: &Stop, results: &mpsc::SyncSender<Result<Sample>>) {
+fn run(host: &Host, feed: &Feed<Sample>) {
     let mut source: Option<Source> = None;
     // Once a host answers through PowerShell it stays a Windows host.
     let mut windows = false;
     loop {
+        let gpu = gpu_wanted();
         let opened = match source.take() {
             Some(source) => Ok(source),
-            None => Source::open(host, windows, gpu.load(Ordering::Relaxed)),
+            None => Source::open(host, windows, gpu),
         };
         let result = opened.and_then(|mut opened| {
             windows |= matches!(opened, Source::Windows { .. });
-            let sample = opened.sample(gpu.load(Ordering::Relaxed));
+            let sample = opened.sample(gpu);
             // A failed remote step leaves the shell unusable; reconnect.
             if sample.is_ok() || matches!(opened, Source::Local { .. }) {
                 source = Some(opened);
             }
             sample
         });
-        let due = Instant::now() + if result.is_ok() { INTERVAL } else { RETRY };
-        match results.try_send(result) {
-            // The UI is behind; it will take the next one.
-            Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
-            Err(mpsc::TrySendError::Disconnected(_)) => return,
+        if let Ok(sample) = &result {
+            crate::capacity::record(host, sample, std::time::SystemTime::now());
         }
-        if !stop.wait(due) {
+        let due = Instant::now() + if result.is_ok() { INTERVAL } else { RETRY };
+        if !feed.publish(result) || !feed.wait(due) {
             return;
         }
     }
@@ -373,6 +410,15 @@ pub(crate) struct Reading {
 }
 
 impl Reading {
+    /// A reading that took `samples` in order, for drawing without a host.
+    pub fn sampled(samples: impl IntoIterator<Item = Sample>) -> Self {
+        let mut reading = Self::default();
+        for sample in samples {
+            reading.apply(&Ok(sample));
+        }
+        reading
+    }
+
     pub fn latest(&self) -> Option<&Sample> {
         self.latest.as_ref()
     }
@@ -389,9 +435,15 @@ impl Reading {
         self.error.as_deref()
     }
 
-    fn apply(&mut self, result: Result<Sample>) {
+    /// Takes a worker's answer. True when it changes what a host shows at
+    /// a glance: its first sample, or a failure starting or ending; a newer
+    /// sample of a host already shown is not.
+    fn apply(&mut self, result: &Result<Sample>) -> bool {
+        let first = self.latest.is_none();
+        let failed = self.error.is_some();
         match result {
             Ok(sample) => {
+                let sample = *sample;
                 push(&mut self.history, sample.cpu);
                 match sample.gpu {
                     Some(gpu) => push(&mut self.gpu_history, gpu.busy),
@@ -403,9 +455,10 @@ impl Reading {
             }
             Err(error) => {
                 // The display boundary: the cause says what went wrong remotely.
-                self.error = Some(crate::i18n::errors::with_causes(&error));
+                self.error = Some(crate::i18n::errors::with_causes(error));
             }
         }
+        (first && self.latest.is_some()) || failed != self.error.is_some()
     }
 }
 
@@ -422,18 +475,40 @@ fn push(history: &mut VecDeque<f32>, value: Option<f32>) {
 
 #[derive(Default)]
 struct Monitor {
-    /// None once its thread could not start or has ended.
-    worker: Option<Worker>,
+    /// None once its thread could not start.
+    worker: Option<Reader<Sample>>,
     reading: Reading,
 }
 
 /// Every sampled host's reading, keyed by host.
-#[derive(Default)]
 pub(crate) struct SystemLoad {
+    /// Which window's wish [`GPU`] holds.
+    id: u64,
     monitors: HashMap<Host, Monitor>,
-    /// Whether workers probe GPUs, read before each sample, so turning
-    /// `show_gpu_load` on or off needs no new worker.
-    gpu: Arc<AtomicBool>,
+    /// Newer samples taken since [`Self::poll`] last reported a change.
+    pending: bool,
+    /// When [`Self::poll`] last reported newer samples.
+    reported: Option<Instant>,
+}
+
+impl Default for SystemLoad {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            monitors: HashMap::new(),
+            pending: false,
+            reported: None,
+        }
+    }
+}
+
+impl Drop for SystemLoad {
+    fn drop(&mut self) {
+        GPU.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+    }
 }
 
 impl SystemLoad {
@@ -443,21 +518,33 @@ impl SystemLoad {
 
     /// Records `sample` for `host` as if its worker had answered; no worker
     /// is started for it.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "integration-test"))]
     pub fn record(&mut self, host: Host, sample: Sample) {
         self.monitors
             .entry(host)
             .or_default()
             .reading
-            .apply(Ok(sample));
+            .apply(&Ok(sample));
     }
 
     /// Samples exactly `hosts` (at most [`HOST_LIMIT`]): starts workers for
     /// new ones, stops and forgets the rest, and takes finished samples.
     /// `gpu` has them probe GPUs from their next sample on. Returns whether
-    /// anything shown changed.
+    /// the window should draw again.
+    ///
+    /// Every host samples on its own clock, so with many hosts a sample
+    /// lands every few frames. Newer samples of hosts already shown are
+    /// therefore reported at most once per [`INTERVAL`], drawing them all
+    /// together; a host added, dropped, answering for the first time, or
+    /// starting or ending a failure is reported at once.
     pub fn poll(&mut self, hosts: impl IntoIterator<Item = Host>, gpu: bool) -> bool {
-        self.gpu.store(gpu, Ordering::Relaxed);
+        self.poll_at(hosts, gpu, Instant::now())
+    }
+
+    fn poll_at(&mut self, hosts: impl IntoIterator<Item = Host>, gpu: bool, now: Instant) -> bool {
+        GPU.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(self.id, gpu);
         let wanted: Vec<Host> = hosts.into_iter().take(HOST_LIMIT).collect();
         let before = self.monitors.len();
         self.monitors.retain(|host, _| wanted.contains(host));
@@ -466,21 +553,29 @@ impl SystemLoad {
             self.monitors
                 .entry(host)
                 .or_insert_with_key(|host| Monitor {
-                    worker: spawn(host.clone(), self.gpu.clone()),
+                    worker: spawn(host.clone()),
                     reading: Reading::default(),
                 });
         }
         for monitor in self.monitors.values_mut() {
             while let Some(worker) = &monitor.worker {
-                match worker.results.try_recv() {
+                match worker.try_recv() {
                     Ok(result) => {
-                        monitor.reading.apply(result);
-                        changed = true;
+                        changed |= monitor.reading.apply(&result);
+                        self.pending = true;
                     }
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => monitor.worker = None,
                 }
             }
+        }
+        let due = self
+            .reported
+            .is_none_or(|at| now.saturating_duration_since(at) >= INTERVAL);
+        if self.pending && (changed || due) {
+            self.pending = false;
+            self.reported = Some(now);
+            changed = true;
         }
         changed
     }

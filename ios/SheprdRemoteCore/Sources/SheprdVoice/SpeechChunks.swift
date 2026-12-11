@@ -1,4 +1,5 @@
 import Foundation
+import SheprdRemoteCore
 
 /// Cuts an answer that is still arriving into pieces to read aloud, so
 /// speech starts with the first sentence instead of the whole answer.
@@ -59,6 +60,13 @@ public struct SpeechChunks: Sendable {
         var lastSentence: Int?
         var index = start
         while index < text.count {
+            // A directive line, such as `::button[Yes! Open it](url)`, is
+            // read whole or not at all: no sentence ends inside it.
+            if index == 0 || text[index - 1] == "\n", Self.opensDirective(text, at: index) {
+                guard let newline = text[index...].firstIndex(of: "\n") else { return nil }
+                index = newline
+                lastSentence = index
+            }
             let character = text[index]
             // A blank line ends a paragraph: always a place to stop.
             if character == "\n", index + 1 < text.count, text[index + 1] == "\n" {
@@ -84,6 +92,14 @@ public struct SpeechChunks: Sendable {
         return nil
     }
 
+    /// Whether the line at `start` starts with a directive: `::`, indented
+    /// by three spaces at most.
+    private static func opensDirective(_ text: [Character], at start: Int) -> Bool {
+        var index = start
+        while index < text.count, index - start < 4, text[index] == " " { index += 1 }
+        return index - start <= 3 && index + 1 < text.count && text[index] == ":" && text[index + 1] == ":"
+    }
+
     /// `text` as a voice should read it: Markdown marks, code, links, and
     /// Sheprd's chat markup dropped or replaced by their words.
     public static func speakable(_ text: String) -> String {
@@ -99,6 +115,11 @@ public struct SpeechChunks: Sendable {
             var line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```") {
                 inCode.toggle()
+                continue
+            }
+            // An action button reads as its label, a sentence of its own.
+            if !inCode, let button = ActionButton(line: String(raw)) {
+                lines.append(".!?".contains(button.label.last ?? ".") ? button.label : button.label + ".")
                 continue
             }
             // Code is for reading, and markup blocks (:::modal, ::wizz) are

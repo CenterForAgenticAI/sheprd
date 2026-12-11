@@ -81,7 +81,7 @@ fn transcript() -> Transcript {
     transcript
 }
 
-fn home() -> Home {
+pub(super) fn home() -> Home {
     let mut layout = layout(EndpointId::random());
     layout.name_session("default");
     // A named session the daemon follows beside the default one.
@@ -122,6 +122,7 @@ fn home() -> Home {
     });
     let summary = Summary {
         connected: true,
+        standing: sheprd_chat_protocol::Standing::Asking,
         status: Status::Working,
         question: Some(permission(3)),
         questions: 1,
@@ -132,6 +133,7 @@ fn home() -> Home {
         last_turn_ended_ms: None,
         agent: "Claude".into(),
         usage_percent: Some(42),
+        running: 1,
     };
     let pull_requests = PullRequests {
         boot_id: "b".into(),
@@ -142,6 +144,10 @@ fn home() -> Home {
             number: 870,
             url: "https://github.com/penso/herdr-gpui/pull/870".into(),
             tone: Tone::Waiting,
+            title: String::new(),
+            state: Default::default(),
+            details: None,
+            head_oid: String::new(),
         }],
         unopened: vec![UnopenedBranch {
             workspace_id: "w3".into(),
@@ -154,6 +160,7 @@ fn home() -> Home {
             cwd: "/work-spaces-tab".into(),
             branch: "worktree/spaces-tab".into(),
         }],
+        absent: Vec::new(),
     };
     let mut home = Home::project(Sources {
         labels: &Default::default(),
@@ -172,6 +179,7 @@ fn home() -> Home {
             cpu: 47,
             load5_tenths: Some(42),
             memory: 67,
+            memory_bytes: Some(34_359_738_368),
         }),
         summaries: [("p1".to_owned(), summary)].into(),
         pull_requests: &pull_requests,
@@ -181,6 +189,15 @@ fn home() -> Home {
         // The chat and the terminal's agent replied since anyone read them.
         unread: &["p1".to_owned(), "p2".to_owned()].into(),
         waiting: 1,
+    });
+    home.recent_workspace = Some(crate::control::recent_workspace::RecentWorkspace {
+        folder: "/work".into(),
+        project: "herdr".into(),
+        start: "new_branch".into(),
+        opens: "chat".into(),
+        agent: "codex".into(),
+        least_busy: false,
+        updated_ms: 1_770_000_000_000,
     });
     home.preview_terminals(&[("p2".to_owned(), "Fixed the build.\nPushed it.".to_owned())].into());
     home
@@ -293,6 +310,8 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            auth: false,
+            changes: false,
             view: View::Home,
             since: None,
             size: None,
@@ -303,6 +322,8 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: true,
+            auth: true,
+            changes: false,
             view: View::Chat { pane: "p1".into() },
             since: Some(cursor(41)),
             size: None,
@@ -313,6 +334,8 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            auth: false,
+            changes: false,
             view: View::Term { pane: "p2".into() },
             since: None,
             size: None,
@@ -323,6 +346,8 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            auth: false,
+            changes: false,
             view: View::Term { pane: "p2".into() },
             since: None,
             size: Some(TermSize { cols: 46, rows: 30 }),
@@ -351,6 +376,7 @@ fn every_fixture_reads_back_as_what_wrote_it() {
     }
     for name in [
         "home",
+        "home_changes",
         "chat_snapshot",
         "chat_resumed",
         "chat_changes",
@@ -368,6 +394,7 @@ fn every_fixture_reads_back_as_what_wrote_it() {
     }
     for name in [
         "subscribe_home",
+        "subscribe_home_changes",
         "subscribe_chat",
         "subscribe_term",
         "subscribe_term_sized",

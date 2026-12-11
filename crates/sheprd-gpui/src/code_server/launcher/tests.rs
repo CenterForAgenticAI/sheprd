@@ -191,7 +191,7 @@ fn without_a_launcher_vs_code_counts_as_not_installed(cx: &mut gpui::TestAppCont
         };
         Launcher::want(cx, &start);
         assert!(!cx.has_global::<Launcher>());
-        let expected = if EMBEDDED { "Missing" } else { "Address" };
+        let expected = if embedded() { "Missing" } else { "Address" };
         assert_eq!(format!("{:?}", Launcher::startup(cx, &start)), expected);
     });
 }

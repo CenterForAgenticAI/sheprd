@@ -11,8 +11,10 @@ import SwiftUI
 struct LuauIssuesList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.stackPush) private var stackPush
     var section: Binding<GitHubTabSection>? = nil
     @State private var store = LuauIssuesScreenStore()
+    @State private var openedRoute: LuauRoute?
     @State private var opened: WorkspaceKey?
     @State private var creatingWorktreeFor: GitHubSearchIssue?
     @State private var showingGitHub = false
@@ -22,13 +24,17 @@ struct LuauIssuesList: View {
 
     var body: some View {
         let screen = store.screen(model: model)
-        MoonCanvas()
-            .environment(screen.workspace)
+        MoonListHost(workspace: screen.workspace, provider: screen.provider) { route in
+            openedRoute = LuauRoute(value: route)
+        }
             .onAppear {
                 let (opened, creating, showingGitHub, filter, openURL) = (
                     $opened, $creatingWorktreeFor, $showingGitHub, $filter, openURL
                 )
-                screen.provider.openWorkspace = { opened.wrappedValue = $0 }
+                // On the path, so the tabs it opens stack above it.
+                screen.provider.openWorkspace = { [stackPush] key in
+                    if let stackPush { stackPush.push(.workspace(key)) } else { opened.wrappedValue = key }
+                }
                 screen.provider.openWorktree = { creating.wrappedValue = $0 }
                 screen.provider.openPage = { openURL($0) }
                 screen.provider.openGitHubSettings = { showingGitHub.wrappedValue = true }
@@ -45,12 +51,16 @@ struct LuauIssuesList: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     IssueFilterMenu()
                 }
+                AccountToolbarItem()
             }
             .gitHubIssueRefresh()
             .navigationDestination(for: LuauValue.self) { route in
                 destination(route)
             }
-            .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+            .navigationDestination(item: $openedRoute) { route in
+                destination(route.value)
+            }
+            .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
             .navigationDestination(isPresented: $showingGitHub) { GitHubSettingsView().makesRoomForConnectionToast() }
             .sheet(item: $creatingWorktreeFor) { issue in
                 IssueWorktreeSheet(

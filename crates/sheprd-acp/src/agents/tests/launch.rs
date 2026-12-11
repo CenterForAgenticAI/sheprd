@@ -10,16 +10,16 @@ fn claude_itself_is_used_unless_the_adapter_is_asked_for() {
         Vec::new(),
     );
     assert_eq!(
-        launch(Agent::Claude, Some(path), false),
+        launch(Agent::Claude, Some(path), false, None),
         adapter,
         "no claude yet"
     );
     install(dir.path(), "claude");
     assert_eq!(
-        launch(Agent::Claude, Some(path), false),
+        launch(Agent::Claude, Some(path), false, None),
         Launch::Native(dir.path().join("claude"))
     );
-    assert_eq!(launch(Agent::Claude, Some(path), true), adapter);
+    assert_eq!(launch(Agent::Claude, Some(path), true, None), adapter);
 }
 
 #[test]
@@ -29,18 +29,53 @@ fn codex_and_pi_are_reached_directly_too() {
     install(dir.path(), "pi");
     let path = dir.path().as_os_str();
     assert_eq!(
-        launch(Agent::Codex, Some(path), false),
+        launch(Agent::Codex, Some(path), false, None),
         Launch::Native(dir.path().join("codex"))
     );
     assert_eq!(
-        launch(Agent::Pi, Some(path), false),
+        launch(Agent::Pi, Some(path), false, None),
         Launch::Native(dir.path().join("pi"))
     );
     assert_eq!(installed(Some(path)), [Agent::Codex, Agent::Pi]);
     assert!(matches!(
-        launch(Agent::Pi, Some(path), true),
+        launch(Agent::Pi, Some(path), true, None),
         Launch::Acp(..)
     ));
+}
+
+#[test]
+fn pi_starts_by_default_and_the_choice_comes_first() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), "pi");
+    install(dir.path(), "pi-bolt");
+    let path = dir.path().as_os_str();
+    assert_eq!(
+        launch(Agent::Pi, Some(path), false, None),
+        Launch::Native(dir.path().join("pi")),
+        "pi is the default"
+    );
+    assert_eq!(
+        launch(Agent::Pi, Some(path), false, Some(PiProgram::PiBolt)),
+        Launch::Native(dir.path().join("pi-bolt"))
+    );
+    assert_eq!(
+        launch(Agent::Pi, Some(path), false, Some(PiProgram::Pig)),
+        Launch::Native(dir.path().join("pi")),
+        "pig is not installed, so the next program falls back"
+    );
+    assert!(installed(Some(path)).contains(&Agent::Pi));
+}
+
+#[test]
+fn pi_bolt_starts_when_pi_is_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), "pi-bolt");
+    let path = dir.path().as_os_str();
+    assert_eq!(
+        launch(Agent::Pi, Some(path), false, None),
+        Launch::Native(dir.path().join("pi-bolt"))
+    );
+    assert!(installed(Some(path)).contains(&Agent::Pi));
 }
 
 #[test]
@@ -50,7 +85,7 @@ fn other_agents_keep_their_acp_command() {
     install(dir.path(), "opencode");
     let path = dir.path().as_os_str();
     assert_eq!(
-        launch(Agent::Opencode, Some(path), false),
+        launch(Agent::Opencode, Some(path), false, None),
         Launch::Acp(
             dir.path().join("opencode").into_os_string(),
             vec!["acp".into()]
@@ -63,7 +98,7 @@ fn muse_runs_its_own_acp_server() {
     let dir = tempfile::tempdir().unwrap();
     install(dir.path(), "muse");
     assert_eq!(
-        launch(Agent::Muse, Some(dir.path().as_os_str()), false),
+        launch(Agent::Muse, Some(dir.path().as_os_str()), false, None),
         Launch::Acp(dir.path().join("muse").into_os_string(), vec!["acp".into()])
     );
 }
@@ -74,7 +109,7 @@ fn antigravity_runs_its_official_acp_command() {
     install(dir.path(), "agy");
     let path = dir.path().as_os_str();
     assert_eq!(
-        launch(Agent::Antigravity, Some(path), false),
+        launch(Agent::Antigravity, Some(path), false, None),
         Launch::Acp(dir.path().join("agy").into_os_string(), vec!["acp".into()])
     );
 }

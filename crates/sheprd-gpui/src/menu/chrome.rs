@@ -5,16 +5,17 @@
 // i18n: migrated
 mod install;
 mod keys;
+pub(crate) use keys::explicit_confirmation;
 
-use super::{MENU_MARGIN, Page, WorkspaceAction, devices::rail};
+use super::{MENU_MARGIN, Page, WorkspaceAction};
 use crate::direction::Logical;
 use crate::i18n::fl;
 use crate::{SheprdWindow, actions, fonts::StyledFont};
 use gpui::{prelude::*, *};
 
-/// How far past its panel a popover counts as covering, for the Windows
-/// pages that hide under it.
-#[cfg(any(windows, test, feature = "integration-test"))]
+/// How far past its panel a popover counts as covering, for the Windows and
+/// Linux pages that hide under it.
+#[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
 const COVER_MARGIN: f32 = 8.;
 
 impl SheprdWindow {
@@ -32,6 +33,9 @@ impl SheprdWindow {
         }
         self.menu.reset();
         self.apply_shared_theme(cx);
+        if self.theme.contrast != self.config.contrast.or_system() {
+            self.apply_system_theme(cx);
+        }
         self.menu.endpoint_target = (
             self.selection_epoch,
             self.endpoints[self.selected_endpoint].generation,
@@ -77,6 +81,9 @@ impl SheprdWindow {
         }
         self.menu.reset();
         self.apply_shared_theme(cx);
+        if self.theme.contrast != self.config.contrast.or_system() {
+            self.apply_system_theme(cx);
+        }
         let focus = return_focus.or(section);
         window.focus(focus.as_ref().unwrap_or(&self.focus), cx);
         cx.notify();
@@ -319,10 +326,6 @@ impl SheprdWindow {
         let theme = &self.theme;
         let viewport = window.viewport_size();
         let session_modal = page == Page::Devices && self.menu.session_edit.is_some();
-        // Add Device's sources share one wide dialog; a narrow window keeps
-        // the rail to icons so the form still has room.
-        let add_device = rail::Source::of(page).is_some();
-        let compact_rail = viewport.width - px(32.) < px(rail::COMPACT_BELOW * (font.size / 12.));
         let footer_anchored = matches!(page, Page::Menu | Page::Devices) && !session_modal;
         // A GitHub tab of the new worktree dialog is a picker, not a form.
         let listing =
@@ -449,13 +452,27 @@ impl SheprdWindow {
                 let forwards = page == Page::Host && self.host_menu_lists_forwards();
                 if matches!(
                     page,
-                    Page::Tab | Page::Pane | Page::Group | Page::Host | Page::CoreMenu
+                    Page::Tab
+                        | Page::Pane
+                        | Page::Group
+                        | Page::NavigationHistory
+                        | Page::Host
+                        | Page::CoreMenu
                 ) && !forwards
                 {
-                    let least = if page == Page::Group { 240. } else { 180. };
+                    let least = if matches!(page, Page::Group | Page::NavigationHistory) {
+                        240.
+                    } else {
+                        180.
+                    };
+                    let most = if page == Page::NavigationHistory {
+                        room.min(px(360.))
+                    } else {
+                        room
+                    };
                     return panel
                         .min_w(px(least).min(room))
-                        .max_w(room)
+                        .max_w(most)
                         .max_h((viewport.height - px(24.)).max(px(0.)));
                 }
                 panel
@@ -479,11 +496,8 @@ impl SheprdWindow {
                     && !matches!(page, Page::Dialog(_)),
                 |panel| {
                     panel
-                        .w((viewport.width - px(32.))
-                            .max(px(0.))
-                            .min(px(if add_device {
-                                rail::WIDTH * (font.size / 12.)
-                            } else if page == Page::Palette && self.palette_previews(viewport) {
+                        .w((viewport.width - px(32.)).max(px(0.)).min(px(
+                            if page == Page::Palette && self.palette_previews(viewport) {
                                 // Room for Go To's list beside its preview.
                                 1120. * (font.size / 12.)
                             } else if page == Page::Palette {
@@ -491,7 +505,8 @@ impl SheprdWindow {
                                 720. * (font.size / 12.)
                             } else {
                                 480.
-                            })))
+                            },
+                        )))
                         .max_h((viewport.height - px(32.)).max(px(0.)))
                 },
             )
@@ -507,13 +522,10 @@ impl SheprdWindow {
                         | Page::GitHub
                         | Page::GitLab
                         | Page::AzureDevOps
-                        | Page::AddDevice
-                        | Page::AddNearby
-                        | Page::AddWsl
                         | Page::Usage(_)
                         | Page::RenameDevice
                         | Page::ForwardPort
-                ) && !self.cloud_dialog_open(),
+                ),
                 |panel| {
                     // Dialogs draw their own full-bleed header and footer rules,
                     // so the panel's own inset would cut those rules short.
@@ -547,10 +559,6 @@ impl SheprdWindow {
                         .shadow_lg()
                 },
             )
-            .when(add_device, |panel| {
-                panel.h(px(rail::HEIGHT * (font.size / 12.))
-                    .min((viewport.height - px(32.)).max(px(0.))))
-            })
             .when(page == Page::RemoteDevices, |panel| {
                 panel
                     .w((viewport.width - px(24.))
@@ -598,13 +606,8 @@ impl SheprdWindow {
             .when(
                 matches!(
                     page,
-                    Page::AppUpdate
-                        | Page::AddDevice
-                        | Page::AddNearby
-                        | Page::AddWsl
-                        | Page::RenameDevice
-                        | Page::ForwardPort
-                ) || self.cloud_dialog_open(),
+                    Page::AppUpdate | Page::RenameDevice | Page::ForwardPort
+                ),
                 |panel| panel.flex().flex_col().overflow_hidden().shadow_lg(),
             )
             .when(page == Page::About, |panel| {
@@ -680,14 +683,6 @@ impl SheprdWindow {
             };
         } else if let Page::Usage(provider) = page {
             panel = panel.child(self.render_usage_panel(provider, cx));
-        } else if page == Page::AddDevice {
-            panel = panel.child(self.render_add_device(compact_rail, cx));
-        } else if let Some(dialog) = self.render_cloud_dialog(compact_rail, cx) {
-            panel = panel.child(dialog);
-        } else if page == Page::AddWsl {
-            panel = panel.child(self.render_add_wsl(compact_rail, cx));
-        } else if page == Page::AddNearby {
-            panel = panel.child(self.render_add_nearby(compact_rail, cx));
         } else if page == Page::RemoveMerged {
             panel = panel.child(self.render_merged_sweep(cx));
         } else if page == Page::RemoveWsl {
@@ -703,11 +698,13 @@ impl SheprdWindow {
         } else if page == Page::Workspace {
             // The PR card's text width: the panel's inset and border, and the
             // card's own margin, border, and padding.
-            panel = panel.child(self.render_workspace_popover(
-                (popover.unwrap_or_default() - px(36.)).max(px(0.)),
-                viewport.height < px(28. * font.line_height()),
-                cx,
-            ));
+            panel = panel
+                .child(self.render_workspace_popover(
+                    (popover.unwrap_or_default() - px(36.)).max(px(0.)),
+                    viewport.height < px(28. * font.line_height()),
+                    cx,
+                ))
+                .children(self.render_single_workspace_automations(cx));
         } else if let Page::Dialog(action) = page {
             panel = panel.child(self.render_workspace_dialog(action, cx));
         } else if page == Page::CarryPane {
@@ -741,6 +738,7 @@ impl SheprdWindow {
             Page::Host
                 | Page::RenameDevice
                 | Page::ForwardPort
+                | Page::DeviceRoute
                 | Page::DeviceTags
                 | Page::DeviceTheme
                 | Page::RemoveDevice
@@ -752,6 +750,8 @@ impl SheprdWindow {
             panel = panel.child(self.render_tab_menu(cx));
         } else if page == Page::Group {
             panel = self.render_group_menu(panel, cx);
+        } else if page == Page::NavigationHistory {
+            panel = self.render_navigation_history_menu(panel, cx);
         } else if page == Page::MovePane {
             panel = self.render_move_picker(panel, cx);
         } else if matches!(
@@ -804,10 +804,10 @@ impl SheprdWindow {
         } else {
             panel = panel.child(self.render_release_notes(cx));
         }
-        // On Windows pages sit above everything GPUI draws, so the menu says
-        // what it covers: a dimmed dialog covers the window, a popover its
-        // panel. Tests and native checks read it to find the menu.
-        #[cfg(any(windows, test, feature = "integration-test"))]
+        // On Windows and Linux pages sit above everything GPUI draws, so the
+        // menu says what it covers: a dimmed dialog covers the window, a
+        // popover its panel. Tests and native checks read it to find the menu.
+        #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
         let panel = {
             let cover = self.menu.cover.clone();
             if dims {

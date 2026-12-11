@@ -472,7 +472,10 @@ impl SheprdWindow {
             Ok(ScrollbackResponse::PaneSelection(selection))
                 if selection.text.len() <= crate::terminal::MAX_SELECTION_BYTES =>
             {
-                cx.write_to_clipboard(ClipboardItem::new_string(selection.text));
+                crate::window::clipboard::write::write_item(
+                    ClipboardItem::new_string(selection.text),
+                    cx,
+                );
                 if self.config.clipboard_toast.enabled {
                     self.show_flash(super::Flash::success(fl!("window-find-copied")), cx);
                 }
@@ -510,7 +513,7 @@ impl SheprdWindow {
         };
         match text {
             Ok(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
                 true
             }
             Err(error) => {

@@ -1,4 +1,5 @@
 mod area;
+mod composition;
 mod decorations;
 mod glyphs;
 mod graphics;
@@ -7,6 +8,8 @@ mod images;
 
 use self::area::whole;
 pub(crate) use self::area::{Layer, Part, Span, cell_ranges, clip, covers};
+#[cfg(test)]
+use self::composition::{byte_index, composition_origin};
 #[cfg(test)]
 use self::decorations::decoration_offsets;
 pub(crate) use self::decorations::decoration_spans;
@@ -234,6 +237,9 @@ fn background_spans<'a>(
     // background is not meant to be seen. Like that renderer, a halfwidth
     // katakana with a (semi-)voiced mark counts as two columns.
     let wide = |symbol: &str| {
+        if symbol.len() <= 1 && symbol.as_bytes().first().copied().unwrap_or(0) < 0x80 {
+            return false;
+        }
         let mut chars = symbol.chars();
         symbol.width() > 1
             || matches!(
@@ -269,25 +275,6 @@ fn background_spans<'a>(
         start = end;
         Some(span)
     })
-}
-
-/// Where an IME composition sits: at the input cursor, shifted left only as
-/// far as it takes to end inside the grid. Text wider than the grid loses its
-/// start rather than its end, where the IME is editing.
-fn composition_origin(cursor: Point<Pixels>, width: Pixels, grid: Bounds<Pixels>) -> Point<Pixels> {
-    point(cursor.x.min(grid.right() - width), cursor.y)
-}
-
-/// The byte index of a UTF-16 offset, as the platform input handler counts.
-fn byte_index(text: &str, utf16: usize) -> usize {
-    let mut units = 0;
-    text.char_indices()
-        .find(|(_, c)| {
-            let found = units >= utf16;
-            units += c.len_utf16();
-            found
-        })
-        .map_or(text.len(), |(index, _)| index)
 }
 
 impl TerminalPainter {
@@ -652,54 +639,63 @@ impl TerminalPainter {
                 // Box and block graphics are quads, so they share this layer to stay
                 // above the backgrounds. Decorations cover the grid, including spaces
                 // and wide-glyph continuation cells.
-                for index in cell_ranges(frame, area).flatten() {
-                    let cell = &frame.cells[index];
-                    // Hidden cells draw in their background's color, which
-                    // over a backdrop's skipped quad would show.
-                    if in_bar(index) || shows_through(cell) {
-                        continue;
-                    }
-                    let position = origin
-                        + point(
-                            px((index % usize::from(frame.width)) as f32 * cell_width),
-                            px((index / usize::from(frame.width)) as f32 * self.cell_height),
-                        );
-                    if let Some(graphic) = (!cell.skip)
-                        .then(|| Graphic::from_symbol(&cell.symbol))
-                        .flatten()
-                    {
-                        let color = rgb(cell_colors(cell, &self.theme).0);
-                        graphic.rectangles(
-                            Bounds::new(position, size(px(cell_width), px(self.cell_height))),
-                            window.scale_factor(),
-                            |bounds| {
-                                window.paint_quad(fill(bounds, color));
+                let width = usize::from(frame.width);
+                let has_links = !frame.hyperlinks.is_empty();
+                let has_bars = !bars.is_empty();
+                for range in cell_ranges(frame, area) {
+                    let row = range.start / width;
+                    let mut col = range.start - row * width;
+                    let row_y = row as f32 * self.cell_height;
+                    for index in range {
+                        let cell = &frame.cells[index];
+                        let non_ascii = !cell.skip
+                            && cell.symbol.as_bytes().first().is_some_and(|&b| b >= 0x80);
+                        let decorated = cell.modifier & (UNDERLINE | STRIKETHROUGH) != 0
+                            || (has_links && (cell.hyperlink.is_some() || cell.skip));
+                        if (!non_ascii && !decorated)
+                            || shows_through(cell)
+                            || (has_bars && in_bar(index))
+                        {
+                            col += 1;
+                            continue;
+                        }
+                        if non_ascii && let Some(graphic) = Graphic::from_symbol(&cell.symbol) {
+                            let position = origin + point(px(col as f32 * cell_width), px(row_y));
+                            let color = rgb(cell_colors(cell, &self.theme).0);
+                            graphic.rectangles(
+                                Bounds::new(position, size(px(cell_width), px(self.cell_height))),
+                                window.scale_factor(),
+                                |bounds| {
+                                    window.paint_quad(fill(bounds, color));
+                                    #[cfg(feature = "integration-test")]
+                                    {
+                                        counts.quads += 1;
+                                    }
+                                },
+                            );
+                        }
+                        if decorated {
+                            for (y, left, right) in
+                                decoration_spans(frame, index, cell_width, self.cell_height)
+                            {
+                                // Absolute corners keep a run of underlined cells one unbroken line.
+                                let top = row_y + y;
+                                window.paint_quad(fill(
+                                    grid_rect(
+                                        window,
+                                        origin,
+                                        point(px(left), px(top)),
+                                        point(px(right), px(top + 1.)),
+                                    ),
+                                    rgb(cell_colors(cell, &self.theme).0),
+                                ));
                                 #[cfg(feature = "integration-test")]
                                 {
-                                    counts.quads += 1;
+                                    counts.decorations += 1;
                                 }
-                            },
-                        );
-                    }
-                    let row = index / usize::from(frame.width);
-                    for (y, left, right) in
-                        decoration_spans(frame, index, cell_width, self.cell_height)
-                    {
-                        // Absolute corners keep a run of underlined cells one unbroken line.
-                        let top = row as f32 * self.cell_height + y;
-                        window.paint_quad(fill(
-                            grid_rect(
-                                window,
-                                origin,
-                                point(px(left), px(top)),
-                                point(px(right), px(top + 1.)),
-                            ),
-                            rgb(cell_colors(cell, &self.theme).0),
-                        ));
-                        #[cfg(feature = "integration-test")]
-                        {
-                            counts.decorations += 1;
+                            }
                         }
+                        col += 1;
                     }
                 }
                 if let Some(cursor) = frame.cursor.as_ref().filter(|c| {
@@ -837,155 +833,91 @@ impl TerminalPainter {
         #[cfg(feature = "integration-test")] counts: &mut crate::performance::Counts,
     ) -> u64 {
         let mut paint_errors = 0;
-        for index in cell_ranges(frame, area).flatten() {
-            let cell = &frame.cells[index];
-            if cell.skip
-                || cell.symbol.is_empty()
-                || cell.symbol == " "
-                || shows_through(cell)
-                || in_bar(index)
-                || Graphic::from_symbol(&cell.symbol).is_some()
-            {
-                continue;
-            }
-            if let Some(shape) = CellPath::from_symbol(&cell.symbol) {
-                let (column, row) = (
-                    index % usize::from(frame.width),
-                    index / usize::from(frame.width),
-                );
-                // A separator the daemon measures as wide spans its continuation cell,
-                // as the font glyph would.
-                let wide = column + 1 < usize::from(frame.width)
-                    && frame.cells.get(index + 1).is_some_and(|next| next.skip);
-                let cells = if wide { 2 } else { 1 };
-                let (near, far) = (
-                    origin
-                        + point(
-                            px(column as f32 * cell_width),
-                            px(row as f32 * self.cell_height),
-                        ),
-                    origin
-                        + point(
-                            px((column + cells) as f32 * cell_width),
-                            px((row + 1) as f32 * self.cell_height),
-                        ),
-                );
-                // A degenerate cell whose path cannot tessellate keeps the font glyph.
-                if let Ok(path) = shape.path(near, far, window) {
-                    let color = rgb(cell_colors(cell, &self.theme).0);
-                    #[cfg(test)]
-                    self.painted_separators.push((path.bounds, color));
-                    window.paint_path(path, color);
-                    #[cfg(feature = "integration-test")]
-                    {
-                        counts.paths += 1;
-                    }
+        let width = usize::from(frame.width);
+        for range in cell_ranges(frame, area) {
+            let row = range.start / width;
+            let mut column = range.start - row * width;
+            let row_y = row as f32 * self.cell_height;
+            for index in range {
+                let cell = &frame.cells[index];
+                let first = cell.symbol.as_bytes().first().copied();
+                if cell.skip
+                    || first.is_none()
+                    || (cell.symbol.len() == 1 && first == Some(b' '))
+                    || shows_through(cell)
+                    || in_bar(index)
+                {
+                    column += 1;
                     continue;
                 }
-            }
-            let style = glyphs::style(cell.modifier);
-            let newly_shaped;
-            let shaped = match cached
-                .then(|| self.glyphs.get(style, &cell.symbol))
-                .flatten()
-            {
-                Some(line) => line,
-                None => {
-                    #[cfg(feature = "integration-test")]
-                    {
-                        counts.shapes += 1;
+                if first.is_some_and(|b| b >= 0x80) {
+                    if Graphic::from_symbol(&cell.symbol).is_some() {
+                        column += 1;
+                        continue;
                     }
-                    let line = self.shape(font, style, &cell.symbol, window);
-                    if cached && self.glyphs.has_room() {
-                        self.glyphs.insert(style, &cell.symbol, line)
-                    } else {
-                        newly_shaped = line;
-                        &newly_shaped
+                    if let Some(shape) = CellPath::from_symbol(&cell.symbol) {
+                        // A separator the daemon measures as wide spans its continuation cell,
+                        // as the font glyph would.
+                        let wide = column + 1 < width
+                            && frame.cells.get(index + 1).is_some_and(|next| next.skip);
+                        let cells = if wide { 2 } else { 1 };
+                        let (near, far) = (
+                            origin + point(px(column as f32 * cell_width), px(row_y)),
+                            origin
+                                + point(
+                                    px((column + cells) as f32 * cell_width),
+                                    px(row_y + self.cell_height),
+                                ),
+                        );
+                        // A degenerate cell whose path cannot tessellate keeps the font glyph.
+                        if let Ok(path) = shape.path(near, far, window) {
+                            let color = rgb(cell_colors(cell, &self.theme).0);
+                            #[cfg(test)]
+                            self.painted_separators.push((path.bounds, color));
+                            window.paint_path(path, color);
+                            #[cfg(feature = "integration-test")]
+                            {
+                                counts.paths += 1;
+                            }
+                            column += 1;
+                            continue;
+                        }
                     }
                 }
-            };
-            let position = origin
-                + point(
-                    px((index % usize::from(frame.width)) as f32 * cell_width),
-                    px((index / usize::from(frame.width)) as f32 * self.cell_height),
-                );
-            let color = rgb(cell_colors(cell, &self.theme).0);
-            let result = paint_glyphs(shaped, position, px(self.cell_height), color, window);
-            paint_errors += u64::from(result.is_err());
-            #[cfg(feature = "integration-test")]
-            {
-                counts.glyphs += shaped.runs.iter().map(|r| r.glyphs.len()).sum::<usize>();
-                counts.paint_errors += usize::from(result.is_err());
+                let style = glyphs::style(cell.modifier);
+                let newly_shaped;
+                let shaped = match cached
+                    .then(|| self.glyphs.get(style, &cell.symbol))
+                    .flatten()
+                {
+                    Some(line) => line,
+                    None => {
+                        #[cfg(feature = "integration-test")]
+                        {
+                            counts.shapes += 1;
+                        }
+                        let line = self.shape(font, style, &cell.symbol, window);
+                        if cached && self.glyphs.has_room() {
+                            self.glyphs.insert(style, &cell.symbol, line)
+                        } else {
+                            newly_shaped = line;
+                            &newly_shaped
+                        }
+                    }
+                };
+                let position = origin + point(px(column as f32 * cell_width), px(row_y));
+                let color = rgb(cell_colors(cell, &self.theme).0);
+                let result = paint_glyphs(shaped, position, px(self.cell_height), color, window);
+                paint_errors += u64::from(result.is_err());
+                #[cfg(feature = "integration-test")]
+                {
+                    counts.glyphs += shaped.runs.iter().map(|r| r.glyphs.len()).sum::<usize>();
+                    counts.paint_errors += usize::from(result.is_err());
+                }
+                column += 1;
             }
         }
         paint_errors
-    }
-
-    /// Paints an uncommitted IME composition over the cells at the input
-    /// cursor. It is shaped as one line rather than per cell, so it can span
-    /// wide glyphs, and it bypasses the glyph cache since it changes with
-    /// every keystroke. Nothing reaches the pane until the IME commits.
-    pub fn paint_composition(
-        &self,
-        text: &str,
-        cursor: Point<Pixels>,
-        grid: Bounds<Pixels>,
-        font: &Font,
-        window: &mut Window,
-    ) {
-        if text.is_empty() {
-            return;
-        }
-        let line = self.shape(font, 0, text, window);
-        let origin = composition_origin(cursor, line.width, grid);
-        let bounds = Bounds::new(origin, size(line.width, px(self.cell_height)));
-        let color = rgb(self.theme.foreground);
-        // A layer of its own, painted after the frame, keeps it above the
-        // cells and the cursor it covers. It clips to the input area, so text
-        // wider than a popup never paints over the pane beneath it.
-        window.with_content_mask(Some(ContentMask { bounds: grid }), |window| {
-            window.paint_layer(bounds, |window| {
-                window.paint_quad(fill(bounds, rgb(self.theme.background)));
-                window.paint_quad(fill(
-                    Bounds::new(
-                        origin + point(px(0.), px(self.cell_height - 2.)),
-                        size(line.width, px(1.)),
-                    ),
-                    color,
-                ));
-                if paint_glyphs(&line, origin, px(self.cell_height), color, window).is_err() {
-                    tracing::warn!(category = "glyph_paint", "IME composition paint failed");
-                }
-            });
-        });
-    }
-
-    /// The bounds of `range` (UTF-16) within a composition painted by
-    /// `paint_composition`, so the IME can place its candidate window under
-    /// the clause being converted.
-    pub fn composition_bounds(
-        &self,
-        text: &str,
-        range: std::ops::Range<usize>,
-        cursor: Bounds<Pixels>,
-        grid: Bounds<Pixels>,
-        font: &Font,
-        window: &Window,
-    ) -> Bounds<Pixels> {
-        if text.is_empty() {
-            return cursor;
-        }
-        let line = self.shape(font, 0, text, window);
-        let origin = composition_origin(cursor.origin, line.width, grid);
-        let start = line.x_for_index(byte_index(text, range.start));
-        let end = line.x_for_index(byte_index(text, range.end));
-        let width = (end - start).max(cursor.size.width);
-        // A caret after the text, or a clause scrolled off the left, still
-        // anchors the candidate window inside the grid.
-        let x = (origin.x + start)
-            .min(grid.right() - width)
-            .max(grid.left());
-        Bounds::new(point(x, origin.y), size(width, cursor.size.height))
     }
 }
 

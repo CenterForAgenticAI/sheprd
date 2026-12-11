@@ -5,13 +5,18 @@ name: Android
 # debug/release APKs and the Play Store AAB, and upload an installable debug
 # APK artifact. Pushes to main (and manual dispatches) publish an installable
 # GitHub prerelease (signed release APK + AAB once the `android` environment
-# holds the signing keystore secrets; preview debug APK until then).
+# holds the signing keystore secrets; preview debug APK until then) and, once
+# PLAY_SERVICE_ACCOUNT_JSON is set there too, upload the signed Play AAB to the
+# Google Play internal testing track and promote it to closed testing (alpha).
 on:
   push:
     branches: [main]
     paths:
       - 'android/**'
       - '!android/**/*.md'
+      - 'android/PlayStore/**'
+      - 'website/site/privacy/index.html'
+      - 'website/site/support/index.html'
       # Shared daemon wire fixtures and relay test vectors verified by Kotlin tests.
       - 'crates/sheprd-remote-control/src/native.rs'
       - 'crates/sheprd-remote-control/src/native/**'
@@ -26,6 +31,9 @@ on:
     paths:
       - 'android/**'
       - '!android/**/*.md'
+      - 'android/PlayStore/**'
+      - 'website/site/privacy/index.html'
+      - 'website/site/support/index.html'
       - 'crates/sheprd-remote-control/src/native.rs'
       - 'crates/sheprd-remote-control/src/native/**'
       - 'crates/sheprd-remote-control/src/control/fleet.rs'
@@ -64,14 +72,33 @@ jobs:
       - name: Run Kotlin unit tests (fixtures and vectors shared with Rust)
         working-directory: android
         run: ./gradlew test --console=plain
-      - name: Build debug APK, R8 release APK, and Play Store AAB
+      - name: Build direct debug/release APKs and Play Store AAB
         working-directory: android
-        run: ./gradlew :app:assembleDebug :app:assembleRelease :app:bundleRelease --console=plain
+        run: ./gradlew :app:assembleDirectDebug :app:assembleDirectRelease :app:bundlePlayRelease --console=plain
+      - name: Verify Google Play listing metadata and manifest policy
+        run: python3 android/tools/test_play_store.py
+      - name: Test Google Play internal-track uploader (offline)
+        run: python3 -I android/tools/test_play_upload.py
+      - name: Verify Google Play manifest omits REQUEST_INSTALL_PACKAGES
+        run: |
+          set -euo pipefail
+          play_manifest="android/app/build/intermediates/merged_manifests/playRelease/processPlayReleaseManifest/AndroidManifest.xml"
+          direct_manifest="android/app/build/intermediates/merged_manifests/directRelease/processDirectReleaseManifest/AndroidManifest.xml"
+          test -f "$play_manifest"
+          test -f "$direct_manifest"
+          if grep -q "REQUEST_INSTALL_PACKAGES" "$play_manifest"; then
+            echo "::error::Play Store manifest must not declare REQUEST_INSTALL_PACKAGES"
+            exit 1
+          fi
+          if ! grep -q "REQUEST_INSTALL_PACKAGES" "$direct_manifest"; then
+            echo "::error::Direct sideload manifest must declare REQUEST_INSTALL_PACKAGES"
+            exit 1
+          fi
       - name: Stage installable preview APK
         run: |
           set -euo pipefail
           mkdir -p android-artifacts
-          cp android/app/build/outputs/apk/debug/app-debug.apk android-artifacts/Sheprd-android-debug.apk
+          cp android/app/build/outputs/apk/direct/debug/app-direct-debug.apk android-artifacts/Sheprd-android-debug.apk
           (cd android-artifacts && sha256sum Sheprd-android-debug.apk > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -92,6 +119,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: android
+    outputs:
+      signed: ${{ steps.build.outputs.signed }}
+      aab_name: ${{ steps.build.outputs.aab_name }}
+      version: ${{ steps.build.outputs.version }}
+      play_version_code: ${{ steps.build.outputs.play_version_code }}
+      short_sha: ${{ steps.build.outputs.short_sha }}
     permissions:
       attestations: write
       contents: write
@@ -122,6 +155,7 @@ jobs:
 
           version="$(date -u +%Y%m%d).${RUN_NUMBER}"
           version_code="$(( $(date -u +%s) / 10 ))"
+          play_version_code="${RUN_NUMBER}"
           short_sha="${SHORT_SHA:0:9}"
 
           work="$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")"
@@ -141,6 +175,7 @@ jobs:
 
           mkdir -p dist
           export ANDROID_VERSION_CODE="$version_code"
+          export ANDROID_PLAY_VERSION_CODE="$play_version_code"
           export ANDROID_VERSION_NAME="$version"
 
           signed=false
@@ -149,12 +184,18 @@ jobs:
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
             export ANDROID_KEYSTORE_PATH="$keystore"
 
-            (cd android && ./gradlew :app:assembleRelease :app:bundleRelease --console=plain)
+            (cd android && ./gradlew :app:assembleDirectRelease :app:bundlePlayRelease --console=plain)
+
+            play_manifest="android/app/build/intermediates/merged_manifests/playRelease/processPlayReleaseManifest/AndroidManifest.xml"
+            if grep -q "REQUEST_INSTALL_PACKAGES" "$play_manifest"; then
+              echo "::error::Play Store manifest must not declare REQUEST_INSTALL_PACKAGES"
+              exit 1
+            fi
 
             apk_out="dist/Sheprd-android-${version}.apk"
             aab_out="dist/Sheprd-android-${version}.aab"
-            cp android/app/build/outputs/apk/release/app-release.apk "$apk_out"
-            cp android/app/build/outputs/bundle/release/app-release.aab "$aab_out"
+            cp android/app/build/outputs/apk/direct/release/app-direct-release.apk "$apk_out"
+            cp android/app/build/outputs/bundle/playRelease/app-play-release.aab "$aab_out"
 
             apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
             if [[ -n "$apksigner" ]]; then
@@ -163,9 +204,9 @@ jobs:
             signed=true
           else
             echo "::notice::ANDROID_KEYSTORE_* secrets are not set in the android environment; publishing an installable preview debug APK."
-            (cd android && ./gradlew :app:assembleDebug --console=plain)
+            (cd android && ./gradlew :app:assembleDirectDebug --console=plain)
             apk_out="dist/Sheprd-android-${version}-debug.apk"
-            cp android/app/build/outputs/apk/debug/app-debug.apk "$apk_out"
+            cp android/app/build/outputs/apk/direct/debug/app-direct-debug.apk "$apk_out"
           fi
 
           (cd dist && sha256sum Sheprd-android-* > SHA256SUMS)
@@ -174,10 +215,14 @@ jobs:
           {
             echo "version=$version"
             echo "version_code=$version_code"
+            echo "play_version_code=$play_version_code"
             echo "short_sha=$short_sha"
             echo "signed=$signed"
             echo "fcm_configured=$gs_injected"
             echo "apk_name=$(basename "$apk_out")"
+            if [[ "$signed" == true ]]; then
+              echo "aab_name=$(basename "$aab_out")"
+            fi
           } >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -196,6 +241,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.build.outputs.version }}
           VERSION_CODE: ${{ steps.build.outputs.version_code }}
+          PLAY_VERSION_CODE: ${{ steps.build.outputs.play_version_code }}
           SHORT_SHA: ${{ steps.build.outputs.short_sha }}
           SIGNED: ${{ steps.build.outputs.signed }}
           FCM_CONFIGURED: ${{ steps.build.outputs.fcm_configured }}
@@ -220,7 +266,7 @@ jobs:
 
           # shellcheck disable=SC2016
           {
-            printf 'Sheprd for Android %s (versionCode %s, commit `%s`).\n\n' "$VERSION" "$VERSION_CODE" "$SHORT_SHA"
+            printf 'Sheprd for Android %s (direct versionCode %s, Play versionCode %s, commit `%s`).\n\n' "$VERSION" "$VERSION_CODE" "$PLAY_VERSION_CODE" "$SHORT_SHA"
             printf -- '- **Build:** %s\n' "$build_kind"
             printf -- '- **Push:** %s\n' "$push_note"
             printf -- '- **Install on Android:** Download `%s` on your phone and open it (allow "Install unknown apps" for your browser if prompted).\n' "$APK_NAME"
@@ -236,3 +282,118 @@ jobs:
             --notes-file "$notes" \
             dist/*
           gh release edit "$tag" --draft=false
+
+  # Dev builds reach Play internal testers (auto-update, data kept) on every
+  # main push. The bundle is the exact signed AAB the publish job attached to
+  # the GitHub prerelease, with Play versionCode = run number; production is
+  # this same bundle promoted in Play Console. As its own job, a Play outage
+  # or rejection never withholds the GitHub prerelease, and "Re-run failed
+  # jobs" retries only this upload with the already-published bundle. Forks
+  # and pull requests never reach the android environment's secrets, and
+  # runs without signing or Play secrets skip with a notice.
+  play-internal:
+    name: Google Play internal testing upload
+    needs: publish
+    if: >-
+      (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: android
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.publish.outputs.signed == 'true'
+        with:
+          name: android-release
+          path: dist
+      - name: Upload Play bundle to Google Play internal testing
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          SIGNED: ${{ needs.publish.outputs.signed }}
+          AAB_NAME: ${{ needs.publish.outputs.aab_name }}
+          VERSION: ${{ needs.publish.outputs.version }}
+          PLAY_VERSION_CODE: ${{ needs.publish.outputs.play_version_code }}
+          SHORT_SHA: ${{ needs.publish.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ "$SIGNED" != true || -z "$AAB_NAME" ]]; then
+            echo "::notice::Skipping Google Play upload: ANDROID_KEYSTORE_* signing secrets are not set."
+            exit 0
+          fi
+          if [[ -z "${PLAY_SERVICE_ACCOUNT_JSON:-}" ]]; then
+            echo "::notice::Skipping Google Play upload: PLAY_SERVICE_ACCOUNT_JSON is not set in the android environment."
+            exit 0
+          fi
+          aab="dist/$AAB_NAME"
+          # Upload only the bundle whose checksum the prerelease published.
+          (cd dist && grep -F "  $AAB_NAME" SHA256SUMS | sha256sum --check --strict)
+          # Check the bundle actually uploaded, not only the merged manifest.
+          bundle_manifest="$RUNNER_TEMP/play-bundle-manifest.pb"
+          unzip -p "$aab" base/manifest/AndroidManifest.xml > "$bundle_manifest"
+          test -s "$bundle_manifest"
+          if grep -aq "REQUEST_INSTALL_PACKAGES" "$bundle_manifest"; then
+            echo "::error::Play bundle must not declare REQUEST_INSTALL_PACKAGES"
+            exit 1
+          fi
+          python3 -I android/tools/play_upload.py \
+            --package org.sheprd.remote \
+            --aab "$aab" \
+            --version-code "$PLAY_VERSION_CODE" \
+            --track internal \
+            --release-name "$VERSION" \
+            --notes "Sheprd ${VERSION} (commit ${SHORT_SHA}) from main."
+
+  # Promote the exact bundle just uploaded to internal testing into Closed
+  # testing - Alpha so external testers receive new builds automatically. Kept
+  # as its own job so a closed-testing review lock never withholds the GitHub
+  # prerelease or the internal track upload, and "Re-run failed jobs" retries
+  # only the promotion.
+  play-alpha:
+    name: Google Play closed testing promotion
+    needs: [publish, play-internal]
+    if: >-
+      (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: android
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Promote internal release to Google Play closed testing (alpha)
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          SIGNED: ${{ needs.publish.outputs.signed }}
+          AAB_NAME: ${{ needs.publish.outputs.aab_name }}
+          VERSION: ${{ needs.publish.outputs.version }}
+          PLAY_VERSION_CODE: ${{ needs.publish.outputs.play_version_code }}
+          SHORT_SHA: ${{ needs.publish.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ "$SIGNED" != true || -z "$AAB_NAME" ]]; then
+            echo "::notice::Skipping Google Play closed testing promotion: ANDROID_KEYSTORE_* signing secrets are not set."
+            exit 0
+          fi
+          if [[ -z "${PLAY_SERVICE_ACCOUNT_JSON:-}" ]]; then
+            echo "::notice::Skipping Google Play closed testing promotion: PLAY_SERVICE_ACCOUNT_JSON is not set in the android environment."
+            exit 0
+          fi
+          python3 -I android/tools/play_upload.py \
+            --package org.sheprd.remote \
+            --promote-from internal \
+            --version-code "$PLAY_VERSION_CODE" \
+            --track alpha \
+            --release-name "$VERSION" \
+            --notes "Sheprd ${VERSION} (commit ${SHORT_SHA}) from main."

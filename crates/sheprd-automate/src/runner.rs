@@ -14,8 +14,9 @@ use crate::{
 };
 use passes::{Pass, choose_passes, nothing_to_do};
 use sheprd_automation::{
-    End, Kind, Limits, Plan, PrValues, Source, SpaceValues, Values, Verdict, Walker,
-    report::{ForEach, RunInput, RunState, StepState},
+    BatchValues, CommitEvent, End, FileValues, IssueValues, Kind, Limits, PaneValues, Plan,
+    PrValues, RepoValues, Schedule, Source, SpaceValues, Values, Verdict, Walker,
+    report::{InputKind, RunInput, RunState, StepState},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -115,6 +116,11 @@ pub fn execute(
     let reserved = Cell::new(None);
     let pr = RefCell::new(PrValues::default());
     let space = RefCell::new(SpaceValues::default());
+    let pane = RefCell::new(PaneValues::default());
+    let issue = RefCell::new(IssueValues::default());
+    let repo_values = RefCell::new(RepoValues::default());
+    let file = RefCell::new(FileValues::default());
+    let batch_values = RefCell::new(BatchValues::default());
     let agents = Cell::new(0u32);
     let reserve_agent = || -> std::result::Result<Reservation, String> {
         let count = agents.get();
@@ -123,24 +129,15 @@ pub fn execute(
         agents.set(count + 1);
         Ok(slot)
     };
-    let context = StepContext {
-        paths,
-        store: &store,
+    let (passes, mut notes) = match choose_passes(
+        &store,
+        settings,
         drive,
-        gh: settings.gh.as_deref(),
-        run: job.run,
-        script_path: &job.path,
-        script_name: &job.source.name,
-        repo: job.repo.as_deref(),
-        worktree: job.worktree.as_ref(),
-        stop: &job.stop,
-        reserved: &reserved,
-        reserve_agent: &reserve_agent,
-        pr: (trigger.for_each == Some(ForEach::Pr)).then_some(&pr),
-        now,
-    };
-    let (passes, mut notes) = match choose_passes(settings, drive, job, trigger.for_each, deadline)
-    {
+        job,
+        trigger.for_each,
+        trigger.batch,
+        deadline,
+    ) {
         Ok(Some(chosen)) => chosen,
         Ok(None) => {
             return Ok(Ended {
@@ -155,24 +152,112 @@ pub fn execute(
             });
         }
     };
+    // Every space pass knows its commit; an `on_commit` pass reviews the one
+    // the daemon saw settle, from the last commit a run completed on there.
+    let commit = job.input.as_ref().and_then(|input| input.commit.as_deref());
+    // The checkout and commit each `on_commit` pass reviews, recorded as the
+    // next review's start once the run completes.
+    let mut reviews = Vec::new();
+    let passes = passes
+        .into_iter()
+        .map(|pass| match pass {
+            Pass::Space(mut space) => {
+                if let Schedule::Commit { on, .. } = trigger.schedule {
+                    let checkout = crate::commits::stamp_pass(
+                        &store,
+                        &job.path,
+                        job.trigger,
+                        on,
+                        commit,
+                        &mut space,
+                    );
+                    if let Some(checkout) = checkout {
+                        reviews.push((checkout, space.head.clone()));
+                    }
+                } else {
+                    crate::commits::fill(&mut space, CommitEvent::Commit);
+                }
+                Pass::Space(space)
+            }
+            other => other,
+        })
+        .collect::<Vec<_>>();
     let mut position = 0u32;
     let mut stopped = Vec::new();
     for pass in passes {
         // Each pass is a run of its own on the same approved plan: a fresh
         // script, its own walker, and its own `{log_tail:N}` numbering.
         let label = pass.label();
-        let (for_pr, for_space) = match pass {
-            Pass::Once => (false, false),
+        let pass_repo = pass.repo();
+        let pass_worktree_cwd = pass.worktree_cwd();
+        // Repository-scoped scripts always run inside their own approved
+        // repository (`job.repo`); only personal scripts (`job.repo == None`)
+        // inherit the input item's repository.
+        let effective_repo = job.repo.as_deref().or(pass_repo.as_deref());
+        let effective_worktree_cwd = pass_worktree_cwd.as_deref().or(effective_repo);
+        let progress_title = trigger
+            .title
+            .clone()
+            .or_else(|| trigger.name.clone())
+            .unwrap_or_else(|| job.source.name.clone());
+        let mut progress = crate::rail_progress::PassProgress::new(
+            paths.worktree_rail.clone(),
+            job.run,
+            progress_title,
+            job.source.name.clone(),
+            effective_worktree_cwd,
+            now,
+        );
+        let (for_pr, for_space, for_pane, for_issue, for_repo, for_file, for_batch) = match pass {
+            Pass::Once => (false, false, false, false, false, false, false),
             Pass::Pr(values) => {
                 *pr.borrow_mut() = values;
-                (true, false)
+                (true, false, false, false, false, false, false)
             }
             Pass::Space(values) => {
                 *space.borrow_mut() = values;
-                (false, true)
+                (false, true, false, false, false, false, false)
+            }
+            Pass::Pane(values) => {
+                *pane.borrow_mut() = values;
+                (false, false, true, false, false, false, false)
+            }
+            Pass::Issue(values) => {
+                *issue.borrow_mut() = values;
+                (false, false, false, true, false, false, false)
+            }
+            Pass::Repo(values) => {
+                *repo_values.borrow_mut() = values;
+                (false, false, false, false, true, false, false)
+            }
+            Pass::File(values) => {
+                *file.borrow_mut() = values;
+                (false, false, false, false, false, true, false)
+            }
+            Pass::Batch { values, .. } => {
+                *batch_values.borrow_mut() = values;
+                (false, false, false, false, false, false, true)
             }
         };
+        let context = StepContext {
+            paths,
+            store: &store,
+            drive,
+            gh: settings.gh.as_deref(),
+            run: job.run,
+            script_path: &job.path,
+            script_name: &job.source.name,
+            repo: effective_repo,
+            worktree_cwd: effective_worktree_cwd,
+            worktree: job.worktree.as_ref(),
+            stop: &job.stop,
+            reserved: &reserved,
+            reserve_agent: &reserve_agent,
+            pr: (trigger.for_each == Some(InputKind::Pr) && !trigger.batch).then_some(&pr),
+            now,
+        };
         let mut walker = Walker::new(trigger);
+        let mut pass_steps_done = 0usize;
         let mut log_tails = Vec::<Option<String>>::new();
         let mut run_ids = Vec::<Option<String>>::new();
         let mut failure = None::<String>;
@@ -199,7 +284,15 @@ pub fn execute(
                     agents.set(count + 1);
                 }
                 let resolved = {
-                    let (pr, space) = (pr.borrow(), space.borrow());
+                    let (pr, space, pane, issue, repo_val, file, batch) = (
+                        pr.borrow(),
+                        space.borrow(),
+                        pane.borrow(),
+                        issue.borrow(),
+                        repo_values.borrow(),
+                        file.borrow(),
+                        batch_values.borrow(),
+                    );
                     call.resolve(&Values {
                         date: &job.date,
                         time: &job.time,
@@ -207,6 +300,11 @@ pub fn execute(
                         run_ids: &run_ids,
                         pr: for_pr.then_some(&*pr),
                         space: for_space.then_some(&*space),
+                        pane: for_pane.then_some(&*pane),
+                        issue: for_issue.then_some(&*issue),
+                        repo: for_repo.then_some(&*repo_val),
+                        file: for_file.then_some(&*file),
+                        batch: for_batch.then_some(&*batch),
                     })
                 };
                 let summary = match &label {
@@ -214,11 +312,29 @@ pub fn execute(
                     None => resolved.call.to_string(),
                 };
                 let kind = call.step.kind().name();
+                if call.step.kind() == Kind::RailPanel {
+                    progress.suppress();
+                } else {
+                    let total_steps = pass_steps_done.saturating_add(walker.remaining().max(1));
+                    progress.begin_step(
+                        position,
+                        &summary,
+                        pass_steps_done,
+                        total_steps,
+                        effective_worktree_cwd,
+                    );
+                }
                 let _ = store.start_step(job.run, position, kind, &summary, now());
                 let timeout = call
                     .timeout
                     .map_or(remaining, |timeout| timeout.min(remaining));
                 let result = steps::execute(&context, &resolved, position, timeout);
+                progress.finish_step(
+                    position,
+                    result.ok,
+                    result.worktree.as_deref().map(std::path::Path::new),
+                );
+                pass_steps_done = pass_steps_done.saturating_add(1);
                 // A start that failed before its row was recorded frees its slot.
                 drop(reserved.take());
                 let row = StepRow {
@@ -295,6 +411,11 @@ pub fn execute(
     } else {
         RunState::Stopped
     };
+    if state == RunState::Completed {
+        for (checkout, head) in &reviews {
+            let _ = store.record_reviewed_commit(&job.path, job.trigger, checkout, head, now());
+        }
+    }
     notes.extend(stopped);
     Ok(Ended {
         state,

@@ -292,3 +292,48 @@ fn a_saved_worktree_name_survives_a_refresh_before_git_answers(cx: &mut TestAppC
         })
     });
 }
+
+/// A queued Herdr 2 chat owns its brief until its program starts: dropping
+/// the queued start before it spawns deletes the brief file.
+#[gpui::test]
+fn dropping_a_queued_core_chat_deletes_its_brief(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, false);
+    let written = crate::chat::brief::Brief::write("Fix the relay", None).unwrap();
+    let file = written.file.clone();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let workspace = view
+                .open_kept_workspace(None, Path::new("/work/repo"), core_tab("t1"), window, cx)
+                .unwrap();
+            let scope = crate::browser::scope(&view.endpoints[0]);
+            view.config.features.acp_chats = true;
+            view.chats.program = crate::chat::Program::Found(PathBuf::from("/opt/sheprd-acp"));
+            view.chats.program_briefs = true;
+            view.chats.brief = Some(written);
+            view.start_core_chat_tab(
+                Agent::Codex,
+                Purpose::Tab {
+                    focus: true,
+                    scope,
+                    workspace,
+                    group: None,
+                },
+                None,
+                None,
+                cx,
+            )
+            .unwrap();
+            // Ownership moved into the queued start.
+            assert!(view.chats.brief.is_none());
+            assert!(file.exists());
+            view.core_terminals.wanted.clear();
+        })
+    });
+    assert!((0..100).any(|_| {
+        let gone = !file.exists();
+        if !gone {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        gone
+    }));
+}

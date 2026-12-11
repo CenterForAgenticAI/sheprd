@@ -2,16 +2,15 @@
 //! the dispatch dialog, the confirmations for stopping an agent, removing a
 //! worktree, or deleting a bead, and the banner with each action's outcome.
 
-use super::{OrchestratorView, look::agent_icon};
+use super::{OrchestratorView, inbox::spinner, look::agent_icon};
 use crate::{
     config::{corners, mix},
     i18n::{Localize, fl},
     orchestrator::{
-        Action, DispatchRequest, Item, Notice, Provider, SourceKey,
+        Action, DispatchRequest, Item, Notice, Provider,
         actions::valid_model,
         prompt::{self, MAX_EXTRA},
     },
-    pull_request::MergeMethod,
     search_input::SearchInput,
     teleport::AgentKind,
 };
@@ -19,11 +18,16 @@ use gpui::{prelude::*, *};
 use sheprd_orchestrator::actions::Done;
 
 mod chat;
+mod confirm;
+mod mode;
 mod model;
+mod shortcuts;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use chat::Chats;
+pub(crate) use confirm::Confirm;
+pub(super) use confirm::merge_action;
 
 /// The dispatch dialog's choices.
 pub(crate) struct Dialog {
@@ -33,12 +37,19 @@ pub(crate) struct Dialog {
     kind: Option<AgentKind>,
     branch: Entity<SearchInput>,
     extra: Entity<SearchInput>,
+    shortcuts: shortcuts::ShortcutsState,
     /// The model the agent is started with; when empty, the one last
     /// picked for it in a chat, else its own default.
     model: Entity<SearchInput>,
     /// The models last picked in chats on this computer, read as the
     /// dialog opens; `None` until read.
     picks: Option<model::Picks>,
+    /// What each chat agent offered here and was last given, read with
+    /// the picks.
+    offers: mode::Offers,
+    /// The mode chosen here for a chat with that agent, over the one last
+    /// chosen in its chats.
+    mode: Option<(sheprd_chat_protocol::Agent, String)>,
     /// Dispatch was pressed before the picks were read: it goes once they are.
     submit_on_picks: bool,
     /// Another host to start on, by endpoint; the tab's own when `None`.
@@ -74,43 +85,6 @@ impl Problem {
     }
 }
 
-/// A destructive action waiting for the user to confirm it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Confirm {
-    Adopt {
-        run: String,
-        receipt: Box<crate::orchestrator::actions::legacy::Receipt>,
-    },
-    Restart {
-        run: String,
-    },
-    Stop {
-        run: String,
-        agent: String,
-    },
-    Remove {
-        run: String,
-        branch: String,
-    },
-    DeleteBead {
-        source: SourceKey,
-        id: String,
-    },
-    /// Merging the pull request and head commit shown when it was asked.
-    Merge {
-        method: MergeMethod,
-        target: crate::pr_actions::Target,
-    },
-    /// Merging a stack, or adding to or taking out of the merge queue;
-    /// `lands` names the pull requests a merge or queueing lands, bottom
-    /// first.
-    Land {
-        change: super::stack::Change,
-        target: crate::pr_actions::Target,
-        lands: Vec<u64>,
-    },
-}
-
 /// What a finished action did, as the banner says it.
 pub(super) fn done(done: Done) -> String {
     match done {
@@ -122,105 +96,6 @@ pub(super) fn done(done: Done) -> String {
         Done::Started => fl!("orchestrator-done-started"),
         Done::Recovered => fl!("orchestrator-done-recovered"),
         Done::Stopped => fl!("orchestrator-done-stopped"),
-    }
-}
-
-/// A merge method's confirming button, as GitHub words it.
-pub(super) fn merge_action(method: MergeMethod) -> String {
-    match method {
-        MergeMethod::Merge => fl!("orchestrator-merge-commit"),
-        MergeMethod::Squash => fl!("orchestrator-merge-squash"),
-        MergeMethod::Rebase => fl!("orchestrator-merge-rebase"),
-    }
-}
-
-impl Confirm {
-    /// Its title, what it does, its button, and the button's ID.
-    fn text(&self) -> (String, String, String, &'static str) {
-        match self {
-            Self::Adopt { receipt, .. } => (
-                fl!("orchestrator-adopt"),
-                fl!(
-                    "orchestrator-confirm-adopt-body",
-                    host = format!("{:?}", receipt.target),
-                    terminal = receipt.process.address.as_str(),
-                    cwd = format!("{:?}", receipt.process.cwd),
-                    process = format!(
-                        "{:?} (PID {}, terminal PID {}): {:?}",
-                        receipt.process.foreground.name,
-                        receipt.process.foreground.pid,
-                        receipt.process.pid,
-                        receipt.process.foreground.argv
-                    )
-                ),
-                fl!("orchestrator-adopt"),
-                "adopt",
-            ),
-            Self::Restart { .. } => (
-                fl!("orchestrator-restart"),
-                fl!("orchestrator-confirm-restart-body"),
-                fl!("orchestrator-restart"),
-                "restart",
-            ),
-            Self::Stop { agent, .. } => (
-                fl!("orchestrator-confirm-stop-title", agent = agent.as_str()),
-                fl!("orchestrator-confirm-stop-body"),
-                fl!("orchestrator-stop"),
-                "stop",
-            ),
-            Self::Remove { branch, .. } if branch.is_empty() => (
-                fl!("orchestrator-confirm-remove-run-title"),
-                fl!("orchestrator-confirm-remove-run-body"),
-                fl!("orchestrator-remove"),
-                "remove",
-            ),
-            Self::Remove { branch, .. } => (
-                fl!("orchestrator-confirm-remove-worktree-title"),
-                fl!(
-                    "orchestrator-confirm-remove-worktree-body",
-                    branch = branch.as_str()
-                ),
-                fl!("orchestrator-remove"),
-                "remove",
-            ),
-            Self::Merge { method, target } => (
-                fl!(
-                    "orchestrator-confirm-merge-title",
-                    action = merge_action(*method),
-                    number = target.number
-                ),
-                fl!(
-                    "orchestrator-confirm-merge-body",
-                    number = target.number,
-                    head = target.head().get(..12).unwrap_or(target.head())
-                ),
-                fl!("orchestrator-merge"),
-                "merge",
-            ),
-            Self::Land {
-                change,
-                target,
-                lands,
-            } => super::stack::confirm_text(*change, target, lands),
-            Self::DeleteBead { id, .. } => (
-                fl!("orchestrator-confirm-delete-bead-title", id = id.as_str()),
-                fl!("orchestrator-confirm-delete-bead-body"),
-                fl!("orchestrator-delete"),
-                "delete",
-            ),
-        }
-    }
-
-    /// The worker action it confirms; a merge goes through `pr_actions`.
-    fn action(self) -> Option<Action> {
-        match self {
-            Self::Adopt { run, receipt } => Some(Action::Adopt { run, receipt }),
-            Self::Restart { run } => Some(Action::Restart { run }),
-            Self::Stop { run, .. } => Some(Action::Stop { run }),
-            Self::Remove { run, .. } => Some(Action::Remove { run }),
-            Self::DeleteBead { source, id } => Some(Action::DeleteBead { source, id }),
-            Self::Merge { .. } | Self::Land { .. } => None,
-        }
     }
 }
 
@@ -321,10 +196,22 @@ impl OrchestratorView {
         let Some(found) = self.item(&item) else {
             return;
         };
-        let branch_name = match (&found.pull_request, review) {
+        let preferred_branch = match (&found.pull_request, review) {
             (Some(_), true) => crate::orchestrator::naming::review_branch(found),
             _ => crate::orchestrator::naming::branch(found),
         };
+        let branch_name = crate::orchestrator::naming::unique_branch(preferred_branch, |name| {
+            self.snapshot().branches.iter().any(|b| b == name)
+                || self.snapshot().runs.iter().any(|run| {
+                    run.workspace
+                        .as_ref()
+                        .is_some_and(|workspace| workspace.branch == name)
+                })
+                || self.live_branches.iter().any(|live| live.branch == name)
+                || self
+                    .repo()
+                    .is_some_and(|repo| repo.attempted_branches.iter().any(|b| b == name))
+        });
         let field = |placeholder: fn() -> String, text: &str, cx: &mut Context<Self>| {
             let (ui, theme) = (self.look.ui.clone(), self.look.theme.clone());
             cx.new(|cx| {
@@ -339,6 +226,7 @@ impl OrchestratorView {
         };
         let branch = field(|| fl!("orchestrator-branch-placeholder"), &branch_name, cx);
         let extra = field(|| fl!("orchestrator-extra-placeholder"), "", cx);
+        let shortcuts = shortcuts::ShortcutsState::new(&extra, &self.look, cx);
         let model = field(|| fl!("orchestrator-model-placeholder"), "", cx);
         let kind = self
             .snapshot()
@@ -352,8 +240,11 @@ impl OrchestratorView {
             kind,
             branch,
             extra,
+            shortcuts,
             model,
             picks: None,
+            offers: Vec::new(),
+            mode: None,
             submit_on_picks: false,
             host: None,
             problem: None,
@@ -384,7 +275,10 @@ impl OrchestratorView {
             None => (&self.blank, String::new()),
         };
         let here = self.dispatches_here();
-        let chat = self.dialog.as_ref().map(|dialog| self.dialog_chat(dialog));
+        let chat = self
+            .dialog
+            .as_ref()
+            .map(|dialog| self.dialog_chat(dialog, cx));
         let Some(dialog) = &mut self.dialog else {
             return;
         };
@@ -430,8 +324,9 @@ impl OrchestratorView {
             cx.notify();
             return;
         }
-        if chat.is_none() && dialog.awaits_picks(here, &model) {
-            // Sent once the picks are read, so the saved model is not missed.
+        if dialog.awaits_picks(here, &model) {
+            // Sent once the picks are read, so the saved model is not missed:
+            // a terminal's when its field is empty, a chat's always.
             dialog.submit_on_picks = true;
             return;
         }
@@ -473,13 +368,36 @@ impl OrchestratorView {
             terminals,
             chat,
         };
+        let attempted_branch = request.branch.clone();
+        self.notice = None;
         match host {
             // The window knows the other host and sets the request up for it.
-            Some(endpoint) => cx.emit(super::Event::Dispatch {
-                request: Box::new(request),
-                endpoint,
-            }),
-            None => self.act(Action::Dispatch(Box::new(request))),
+            Some(endpoint) => {
+                if let Some(repo) = self.repos.get_mut(self.active) {
+                    repo.pending_dispatches += 1;
+                    cx.emit(super::Event::Dispatch {
+                        repo_key: repo.key.clone(),
+                        request: Box::new(request),
+                        endpoint,
+                    });
+                }
+            }
+            None => {
+                let taken = self
+                    .service()
+                    .is_some_and(|service| service.act(Action::Dispatch(Box::new(request))));
+                if taken {
+                    if let Some(repo) = self.repos.get_mut(self.active) {
+                        repo.pending_dispatches += 1;
+                        repo.record_attempted_branch(attempted_branch);
+                    }
+                } else {
+                    self.notice = Some(Notice {
+                        outcome: Err(std::sync::Arc::new(crate::orchestrator::Error::Busy)),
+                        dispatch: true,
+                    });
+                }
+            }
         }
         self.dialog = None;
         window.focus(&self.focus, cx);
@@ -492,6 +410,7 @@ impl OrchestratorView {
         if !taken {
             self.notice = Some(Notice {
                 outcome: Err(std::sync::Arc::new(crate::orchestrator::Error::Busy)),
+                dispatch: false,
             });
         }
     }
@@ -523,15 +442,46 @@ impl OrchestratorView {
         cx.notify();
     }
 
-    /// The outcome of the newest action, with a dismiss button.
+    /// The outcome of the newest action, alongside a live indicator while any
+    /// dispatch is still starting.
     pub(super) fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let look = &self.look;
-        let notice = self.notice.as_ref()?;
-        let (hue, text) = match &notice.outcome {
-            Ok(text) => (super::look::GREEN, done(*text)),
-            Err(error) => (super::look::RED, error.localize()),
-        };
-        Some(
+        let starting = self.dispatching().then(|| {
+            div()
+                .id("orchestrator-notice-dispatching")
+                .debug_selector(|| "orchestrator-notice-dispatching".into())
+                .flex_none()
+                .mx_4()
+                .mb_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(corners::CONTROL))
+                .bg(rgb(look.theme.surface))
+                .border_1()
+                .border_color(rgb(look.theme.active))
+                .child(spinner(
+                    "orchestrator-dispatching-spin".into(),
+                    12.,
+                    look.theme.subtext(),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(look.small())
+                        .text_color(rgb(look.theme.subtext()))
+                        .child(fl!("orchestrator-starting-agent")),
+                )
+                .into_any_element()
+        });
+        let outcome = self.notice.as_ref().map(|notice| {
+            let (hue, text) = match &notice.outcome {
+                Ok(text) => (super::look::GREEN, done(*text)),
+                Err(error) => (super::look::RED, error.localize()),
+            };
             div()
                 .id("orchestrator-notice")
                 .flex_none()
@@ -557,8 +507,21 @@ impl OrchestratorView {
                         cx.notify();
                     })),
                 )
-                .into_any_element(),
-        )
+                .into_any_element()
+        });
+        match (starting, outcome) {
+            (None, None) => None,
+            (Some(banner), None) | (None, Some(banner)) => Some(banner),
+            (Some(starting), Some(outcome)) => Some(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .child(starting)
+                    .child(outcome)
+                    .into_any_element(),
+            ),
+        }
     }
 
     /// The dialog or confirmation over the view, if one is open.
@@ -596,61 +559,6 @@ impl OrchestratorView {
                 )
                 .into_any_element(),
         )
-    }
-
-    fn render_confirm(&self, confirm: &Confirm, cx: &mut Context<Self>) -> AnyElement {
-        let look = &self.look;
-        let (title, body, verb, key) = confirm.text();
-        let confirm = confirm.clone();
-        card(look)
-            .w(px(420.))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(
-                div()
-                    .text_size(look.small())
-                    .text_color(rgb(look.theme.subtext()))
-                    .child(body),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(div().flex_1())
-                    .child(
-                        look.button(
-                            "orchestrator-confirm-cancel",
-                            fl!("orchestrator-cancel"),
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_overlays(window, cx);
-                        })),
-                    )
-                    .child(danger(look, key, verb).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            match confirm.clone() {
-                                Confirm::Merge { method, target } => this.run_pr_action(
-                                    crate::pr_actions::Action::Merge(method),
-                                    &target,
-                                    cx,
-                                ),
-                                Confirm::Land { change, target, .. } => {
-                                    this.run_pr_action(change.into(), &target, cx)
-                                }
-                                confirm => {
-                                    if let Confirm::Remove { run, .. } = &confirm {
-                                        this.follow_core_removal(run);
-                                    }
-                                    if let Some(action) = confirm.action() {
-                                        this.act(action);
-                                    }
-                                }
-                            }
-                            this.close_overlays(window, cx);
-                        },
-                    ))),
-            )
-            .into_any_element()
     }
 
     fn render_dialog(&self, dialog: &Dialog, cx: &mut Context<Self>) -> AnyElement {
@@ -735,7 +643,6 @@ impl OrchestratorView {
                     .iter()
                     .copied()
                     .filter(|&kind| self.offers_agent(dialog, kind))
-                    .take(8)
                     .collect()
             })
             .unwrap_or_default();
@@ -848,36 +755,18 @@ impl OrchestratorView {
                 (!bead).then(|| self.render_hosts(dialog, cx)).flatten(),
                 |el, hosts| el.child(section(fl!("orchestrator-section-host"), hosts)),
             )
+            .children(self.render_chat_mode(dialog, cx))
             .when(!chat, |el| {
                 el.child(section(
                     fl!("orchestrator-section-model"),
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(field(&dialog.model))
-                        .when_some(
-                            dialog
-                                .picked_model(self.dispatches_here())
-                                .filter(|_| dialog.model.read(cx).text().trim().is_empty()),
-                            |el, model| {
-                                el.child(
-                                    look.muted(fl!("orchestrator-model-picked", model = model))
-                                        .debug_selector(|| "orchestrator-model-picked".into()),
-                                )
-                            },
-                        )
-                        .into_any_element(),
+                    self.render_model(dialog, field(&dialog.model), cx),
                 ))
             })
             .child(section(
                 fl!("orchestrator-section-branch"),
                 field(&dialog.branch).into_any_element(),
             ))
-            .child(section(
-                fl!("orchestrator-section-extra"),
-                field(&dialog.extra).into_any_element(),
-            ))
+            .child(self.render_extra_section(dialog, field(&dialog.extra), cx))
             .when_some(dialog.problem, |el, problem| {
                 el.child(
                     div()
@@ -915,13 +804,17 @@ impl OrchestratorView {
             .into_any_element()
     }
 
-    /// Keys while the dialog is open: Enter dispatches, Escape cancels.
+    /// Keys while the dialog is open: shortcut picker/slash completion first,
+    /// then Enter dispatches and Escape cancels.
     pub(super) fn dialog_key(
         &mut self,
         key: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.dialog.is_some() && self.shortcuts_key(key, window, cx) {
+            return true;
+        }
         match (key, self.dialog.is_some(), self.confirm.is_some()) {
             ("escape", true, _) | ("escape", _, true) => self.close_overlays(window, cx),
             ("enter", true, _) => {
@@ -947,7 +840,7 @@ fn profile_label(profile: &prompt::Profile, review: bool) -> String {
     }
 }
 
-fn card(look: &super::Look) -> Div {
+pub(super) fn card(look: &super::Look) -> Div {
     let theme = &look.theme;
     div()
         .flex()
@@ -959,20 +852,6 @@ fn card(look: &super::Look) -> Div {
         .border_1()
         .border_color(rgb(theme.active))
         .shadow_lg()
-}
-
-fn danger(look: &super::Look, key: &'static str, label: String) -> Stateful<Div> {
-    let fill = look.hue(super::look::RED);
-    div()
-        .id(SharedString::from(format!("orchestrator-confirm-{key}")))
-        .px_3()
-        .py(px(4.))
-        .rounded(px(corners::CONTROL))
-        .bg(rgb(fill))
-        .cursor_pointer()
-        .text_color(rgb(look.theme.text_on(fill)))
-        .text_size(look.small())
-        .child(label)
 }
 
 fn item_line(look: &super::Look, item: &Item) -> Div {

@@ -4,7 +4,10 @@
 //! Each region has an id the stream replaces as the chat changes.
 
 use super::{icons, markdown, ring, session, status_word};
-use crate::hub::{ChatRow, View, Workspace};
+use crate::{
+    control::{displays::DisplaySession, machines::MachineSession},
+    hub::{ChatRow, View, Workspace},
+};
 use maud::{Markup, PreEscaped, html};
 use sheprd_chat_protocol::{
     Author, Entry, EntryKind, NoticeLevel, Permission, PermissionKind, PlanStatus, Status, Tool,
@@ -24,10 +27,70 @@ fn latest_turn(transcript: &Transcript) -> usize {
 }
 
 /// The whole chat fragment.
+#[cfg(test)]
 pub(crate) fn chat(workspace: &Workspace, row: &ChatRow, view: &View, now_ms: u64) -> Markup {
+    chat_with_machine(workspace, row, view, now_ms, None)
+}
+
+/// Normalized live preview target (either a Sheprd VM or a remote/Android display).
+struct LiveTarget<'a> {
+    name: &'a str,
+    host: &'a str,
+    url: Option<String>,
+    action_seq: u64,
+    last_action: &'a str,
+}
+
+impl<'a> LiveTarget<'a> {
+    fn from(
+        machine: Option<&'a MachineSession>,
+        display: Option<&'a DisplaySession>,
+    ) -> Option<Self> {
+        if let Some(m) = machine {
+            return Some(Self {
+                name: &m.name,
+                host: m.host_id.as_deref().unwrap_or(""),
+                url: None,
+                action_seq: m.action_seq,
+                last_action: m.last_action.as_deref().unwrap_or(""),
+            });
+        }
+        display.map(|d| Self {
+            name: &d.label,
+            host: d.host_id.as_deref().unwrap_or(""),
+            url: Some(format!("/api/v2/displays/{}/frame", d.id)),
+            action_seq: d.action_seq,
+            last_action: d.last_action.as_deref().unwrap_or(""),
+        })
+    }
+}
+
+/// The whole chat fragment, with an optional active Sheprd VM session for live viewing.
+#[cfg(test)]
+pub(crate) fn chat_with_machine(
+    workspace: &Workspace,
+    row: &ChatRow,
+    view: &View,
+    now_ms: u64,
+    machine: Option<&MachineSession>,
+) -> Markup {
+    chat_with_live(workspace, row, view, now_ms, machine, None)
+}
+
+/// The whole chat fragment, with an optional active VM or remote/Android display.
+pub(crate) fn chat_with_live(
+    workspace: &Workspace,
+    row: &ChatRow,
+    view: &View,
+    now_ms: u64,
+    machine: Option<&MachineSession>,
+    display: Option<&DisplaySession>,
+) -> Markup {
+    let target = LiveTarget::from(machine, display);
     html! {
-        div id="chat" class="flex flex-col min-h-full" data-pane=(row.pane) {
-            (head(workspace, row, view, now_ms))
+        div id="chat" class="flex flex-col min-h-full min-w-0" data-pane=(row.pane) {
+            (head(workspace, row, view, now_ms, target.as_ref()))
+            (vm_panel(target.as_ref()))
             (PreEscaped(Turn::new(row, view).whole()))
             (sheet(row, &view.transcript))
             (session::sheet(workspace, row, &view.transcript))
@@ -38,14 +101,30 @@ pub(crate) fn chat(workspace: &Workspace, row: &ChatRow, view: &View, now_ms: u6
 
 /// The regions the stream replaces after a change, by id, apart from the
 /// turn, which [`Turn::patch`] sends in pieces.
+#[cfg(test)]
 pub(crate) fn chat_patches(
     workspace: &Workspace,
     row: &ChatRow,
     view: &View,
     now_ms: u64,
 ) -> Vec<(&'static str, Markup)> {
+    chat_patches_with_live(workspace, row, view, now_ms, None, None)
+}
+
+pub(crate) fn chat_patches_with_live(
+    workspace: &Workspace,
+    row: &ChatRow,
+    view: &View,
+    now_ms: u64,
+    machine: Option<&MachineSession>,
+    display: Option<&DisplaySession>,
+) -> Vec<(&'static str, Markup)> {
+    let target = LiveTarget::from(machine, display);
     vec![
-        ("chat-head", head(workspace, row, view, now_ms)),
+        (
+            "chat-head",
+            head(workspace, row, view, now_ms, target.as_ref()),
+        ),
         ("chat-sheet", sheet(row, &view.transcript)),
         (
             "chat-settings",
@@ -55,7 +134,38 @@ pub(crate) fn chat_patches(
     ]
 }
 
-fn head(workspace: &Workspace, row: &ChatRow, view: &View, now_ms: u64) -> Markup {
+fn vm_panel(target: Option<&LiveTarget<'_>>) -> Markup {
+    let name = target.map(|t| t.name).unwrap_or("");
+    let host = target.map(|t| t.host).unwrap_or("");
+    let url = target.and_then(|t| t.url.as_deref()).unwrap_or("");
+    let action = target.map(|t| t.last_action).unwrap_or("");
+    html! {
+        div id="chat-vm-panel" class="hidden mx-3.5 mt-2 rounded-xl border border-line bg-raised overflow-hidden min-w-0" data-vm-name=(name) data-vm-host=(host) data-vm-url=(url) {
+            div class="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-line text-xs min-w-0" {
+                span class="inline-block w-2 h-2 rounded-full bg-green shrink-0" data-vm-dot {}
+                b class="truncate shrink-0 max-w-[96px]" data-vm-title { (name) }
+                span class="text-muted truncate flex-1 min-w-0" data-vm-status { "Live" }
+                button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-speed { "Live" }
+                button type="button" class="hidden px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-refresh { "Snap" }
+                button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-pause { "Pause" }
+                button type="button" class="px-1.5 py-0.5 text-muted text-xs shrink-0" data-vm-close aria-label="Close live session" { "×" }
+            }
+            div class="relative bg-black flex items-center justify-center min-h-[180px] max-h-[55vh] w-full overflow-hidden" {
+                img class="hidden w-full h-auto max-w-full max-h-[55vh] object-contain" alt="Live VM session" data-vm-img;
+                span class="text-xs text-muted px-3 py-8 text-center" data-vm-placeholder { "Connecting…" }
+                div class={ "absolute bottom-2 left-2 max-w-[85%] truncate px-2.5 py-1 rounded-full bg-black/75 text-white text-[11px] pointer-events-none " @if action.is_empty() { "hidden" } } data-vm-action-pill { (action) }
+            }
+        }
+    }
+}
+
+fn head(
+    workspace: &Workspace,
+    row: &ChatRow,
+    view: &View,
+    now_ms: u64,
+    target: Option<&LiveTarget<'_>>,
+) -> Markup {
     let transcript = &view.transcript;
     let (word, tone) = status_word(&transcript.status, transcript.permissions.len());
     let summary = session::summary(transcript);
@@ -87,6 +197,18 @@ fn head(workspace: &Workspace, row: &ChatRow, view: &View, now_ms: u64) -> Marku
                     span class="flex flex-col min-w-0 flex-1" {
                         b class="truncate" { (row.title) }
                         (status)
+                    }
+                }
+                @if let Some(m) = target {
+                    button type="button" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-raised border border-line text-xs shrink-0"
+                        data-vm-toggle=(m.name)
+                        data-vm-host=(m.host)
+                        data-vm-url=(m.url.as_deref().unwrap_or(""))
+                        data-vm-action-seq=(m.action_seq)
+                        data-vm-action=(m.last_action)
+                        aria-label={ "Show live session for " (m.name) } {
+                        span class="inline-block w-2 h-2 rounded-full bg-green" {}
+                        span class="max-w-[96px] truncate" { (m.name) }
                     }
                 }
                 @if let Some(usage) = &transcript.usage {
@@ -265,10 +387,36 @@ fn extras(row: &ChatRow, transcript: &Transcript) -> Markup {
                 }
             }
             @match &transcript.status {
-                Status::Failed { message } | Status::Exited { message, .. } => {
+                Status::Failed { message, .. } | Status::Exited { message, .. } => {
                     div class="card border-red/50 text-sm" { b class="text-red" { "The agent stopped. " } (message) }
                 }
                 _ => {}
+            }
+        }
+    }
+}
+
+/// An agent's reply: its Markdown, with each row of action buttons drawn
+/// as links styled as buttons, the first the primary one.
+pub(super) fn agent_text(text: &str) -> Markup {
+    use crate::push::directives::{Segment, segments};
+    let segments = segments(text, super::safe_href);
+    // Each segment is parsed alone; the whole reply's link definitions let
+    // a `[label][ref]` resolve across a row of buttons.
+    let whole = (segments.len() > 1).then(|| pulldown_cmark::Parser::new_ext(text, super::OPTIONS));
+    let defs = whole
+        .as_ref()
+        .map(pulldown_cmark::Parser::reference_definitions);
+    html! {
+        @for segment in segments {
+            @match segment {
+                Segment::Markdown(text) => (super::markdown_with(&text, defs)),
+                Segment::Buttons(row) => div class="action-row" {
+                    @for (index, button) in row.iter().enumerate() {
+                        a class={ "action-btn" @if index == 0 { " action-btn-primary" } }
+                            href=(button.url) target="_blank" rel="noopener noreferrer" { (button.label) }
+                    }
+                },
             }
         }
     }
@@ -285,7 +433,9 @@ fn entry_view(entry: &Entry, focus: bool) -> Markup {
             div class="self-end max-w-[85%] bg-accent text-white px-3 py-2 rounded-2xl rounded-br-md whitespace-pre-wrap" { (text) }
         },
         EntryKind::Agent { text } => html! {
-            div class={ "prose " @if focus { "text-[15.5px]" } } { (markdown(text)) }
+            div class={ "prose " @if focus { "text-[15.5px]" } } {
+                (agent_text(text))
+            }
         },
         EntryKind::Thought { text } => html! {
             details class="text-muted text-sm" {
@@ -297,11 +447,32 @@ fn entry_view(entry: &Entry, focus: bool) -> Markup {
             author,
             image,
             caption,
-        } => html! {
-            img class={ "rounded-xl max-h-80 " @if *author == Author::User { "self-end" } }
-                src={ "data:" (image.kind.mime()) ";base64," (image.data) }
-                alt=(caption.as_deref().unwrap_or("Picture"));
-        },
+        } => {
+            let src = format!("data:{};base64,{}", image.kind.mime(), image.data);
+            let filename = image_download_name(caption.as_deref(), image.kind);
+            let (title, detail) = caption
+                .as_deref()
+                .map(split_caption)
+                .unwrap_or((None, None));
+            html! {
+                figure class={ "inline-flex flex-col rounded-xl overflow-hidden border border-line bg-card max-w-full " @if *author == Author::User { "self-end" } } {
+                    @if let Some(title) = title {
+                        figcaption class="px-3 py-1.5 border-b border-line text-xs" {
+                            div class="font-medium" { (title) }
+                            @if let Some(detail) = detail {
+                                div class="text-muted mt-0.5" { (detail) }
+                            }
+                        }
+                    }
+                    img class="max-h-80 object-contain"
+                        src=(src)
+                        alt=(caption.as_deref().unwrap_or("Picture"));
+                    div class="flex justify-end px-2.5 py-1 border-t border-line text-[11px]" {
+                        a class="text-muted underline" href=(src) download=(filename) { "Download" }
+                    }
+                }
+            }
+        }
         // A sub-agent's own steps stay inside its call.
         EntryKind::Tool(tool) if tool.parent.is_some() => html! {},
         EntryKind::Tool(tool) => tool_view(tool),
@@ -340,7 +511,16 @@ fn tool_view(tool: &Tool) -> Markup {
                             @for line in new.lines() { span class="text-green" { "+ " (line) "\n" } }
                         }
                     },
-                    ToolContent::Image { image } => img class="rounded-lg mt-2 max-h-64" src={ "data:" (image.kind.mime()) ";base64," (image.data) } alt="Picture";,
+                    ToolContent::Image { image } => {
+                        @let src = format!("data:{};base64,{}", image.kind.mime(), image.data);
+                        @let filename = image_download_name(None, image.kind);
+                        figure class="inline-flex flex-col rounded-lg overflow-hidden border border-line mt-2" {
+                            img class="max-h-64 object-contain" src=(src) alt="Picture";
+                            div class="flex justify-end px-2 py-0.5 border-t border-line text-[11px]" {
+                                a class="text-muted underline" href=(src) download=(filename) { "Download" }
+                            }
+                        }
+                    }
                     ToolContent::Terminal { .. } => p class="text-xs text-muted mt-2" { "Terminal output is shown in the pane." },
                 }
             }
@@ -463,4 +643,51 @@ pub(crate) fn chat_history(view: &View) -> Markup {
             @for entry in &view.transcript.entries[..start] { (entry_view(entry, false)) }
         }
     }
+}
+
+fn split_caption(caption: &str) -> (Option<&str>, Option<&str>) {
+    let mut parts = caption.splitn(2, '\n');
+    let first = parts.next().map(str::trim).filter(|text| !text.is_empty());
+    let rest = parts.next().map(str::trim).filter(|text| !text.is_empty());
+    match (first, rest) {
+        (Some(title), detail) => (Some(title), detail),
+        (None, Some(detail)) => (Some(detail), None),
+        (None, None) => (None, None),
+    }
+}
+
+fn image_download_name(caption: Option<&str>, kind: sheprd_chat_protocol::ImageType) -> String {
+    let ext = match kind {
+        sheprd_chat_protocol::ImageType::Gif => "gif",
+        sheprd_chat_protocol::ImageType::Jpeg => "jpg",
+        sheprd_chat_protocol::ImageType::Png => "png",
+        sheprd_chat_protocol::ImageType::Webp => "webp",
+    };
+    let stem = caption
+        .and_then(|text| split_caption(text).0)
+        .map(|title| {
+            let mut out = String::new();
+            let mut dash = false;
+            for ch in title.chars() {
+                if out.len() >= 64 {
+                    break;
+                }
+                if ch.is_ascii_alphanumeric() {
+                    if dash && !out.is_empty() {
+                        out.push('-');
+                    }
+                    dash = false;
+                    out.push(ch.to_ascii_lowercase());
+                } else if !out.is_empty() {
+                    dash = true;
+                }
+            }
+            while out.ends_with('-') {
+                out.pop();
+            }
+            out
+        })
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| "image".to_owned());
+    format!("{stem}.{ext}")
 }

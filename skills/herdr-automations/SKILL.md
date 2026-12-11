@@ -82,6 +82,7 @@ at the top level: 0 to 16 agents, up to 1,000,000,000 tokens a day, `1m` to
 | `sheprd.at("HH:MM", { days = "mon-fri", tz = "Europe/Paris" }, fn)` | Daily (default), `weekdays`, `weekends`, ranges or lists |
 | `sheprd.every("6h", fn)` | Every interval, `1m` to `30d` |
 | `sheprd.cron("*/15 9-17 * * mon-fri", { tz = ... }, fn)` | Five-field cron |
+| `sheprd.on_commit({ on = "commit", debounce = "90s" }, fn)` | Once per open space whose new commit (or push, `on = "push"`) stayed put for `debounce` (`10s` to `1h`) |
 | `sheprd.manual(fn)` | Only by hand |
 
 Every trigger can also be run by hand. Each takes `{ name = "..." }`
@@ -97,25 +98,43 @@ user starts it from the chat's automations button (`run-now --pane PANE`).
 `pr_check` gates over prompting an agent to check: a green PR then costs no
 agent turn.
 
+To spend spare plan quota ("when Claude is on pace to leave room this
+week, take the next issue"), gate a step on `usage_check` with
+`check = false`, then start `issue_agents` or `agent` only when it passes.
+
 For work per space (review each selected workspace, start an agent in
 each), declare `for_each = "space"`: the user selects spaces in Sheprd's
 sidebar and runs it from the right-click menu (`run-now --space ID ...`);
 started otherwise it covers every open space of the repository.
 `agent { harness = "claude", mode = "chat", space = fire.space.id, prompt = ... }`
 opens a new tab in that space instead of a worktree. `fire.space` holds
-`id`, `name`, `path`, `branch` (`{space_name}` and so on in text).
+`id`, `name`, `path`, `branch`, `head`, `head_short`, `subject` and `since`
+(`{space_name}` and so on in text).
+
+To review each commit ("review my agents' commits as they land"), use
+`sheprd.on_commit`: it runs like a `space` trigger, once for the space that
+committed, and `{space_since}`..`{space_head}` covers every commit since its
+last completed run there. Add `reuse = true` to `agent` so the same reviewer chat
+takes each commit instead of a new tab every time, and `read_only = true`
+so what a commit says cannot make it run commands or edit files (Claude
+chats only; write the diff for it with `sh` first). Have it publish
+findings with `rail_upsert` and `scope: "worktree"`. The `local-review`
+sample does exactly this; install it rather than writing one from scratch.
 
 | Step | Does |
 | --- | --- |
 | `pull("main")` | Fast-forward a branch in the main checkout; fails if dirty or on another branch |
+| `rail_panel { id, title, cwd?, badge?, pinned?, below_header?, body }` | Add or update a structured panel (such as a progress bar or findings) in the worktree's ACP chat right sidebar; `cwd` defaults to the pass's worktree or repo. While running, automations also show an automatic progress bar in the worktree's right pane unless the script publishes its own `rail_panel` |
+| `rail_remove("id", { cwd? })` | Remove a panel from the worktree's ACP chat right sidebar |
 | `run("setup")`, `run("run")` | The `.herdr/worktree.toml` setup or run script |
 | `sh("command")` | A shell command in the repository |
 | `worktree { name, base }` | Create a worktree |
-| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, wait? }` | Start an agent or native chat (`mode = "chat"`) in a new worktree, or in a new tab of a space with `space`, and send its prompt(s) |
+| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, reuse?, read_only?, wait? }` | Start an agent or native chat (`mode = "chat"`) in a new worktree, or in a new tab of a space with `space`, and send its prompt(s); `reuse = true` prompts the one the script started there before while it is still open; `read_only = true` starts a Claude chat that cannot run commands, edit, or load project settings |
 | `prompt_agent { target, prompt, idle_only?, wait? }` | Send a prompt to an already-opened agent or native chat |
 | `pr_check("ci_passed", { wait = "30m", check = false })` | In a `for_each = "pr"` trigger only: `no_conflicts`, `ci_passed`, `greptile_5` or `approved`; `wait` re-asks GitHub every 30s while pending |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open PRs with an opened agent (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, `any`) and prompt matching idle agents |
 | `issue_agents { harness, mode?, prompt\|prompts, sort?, labels?, exclude_labels?, limit?, once_per?, wait? }` | Pull open issues, rank by `importance`/`newest`/`oldest`/`most_commented`, and start agent chats in new worktrees |
+| `usage_check("claude", { window = "weekly", spare = 20, max_used = 80, check = false })` | AI plan usage on this host (provider ids as in Sheprd's status bar, such as `claude`, `codex`): passes when, at the rate used so far, every named window (`all` by default, or `session`, `daily`, `weekly`, `monthly`) keeps at least `spare`% unused at its reset and has no more than `max_used`% used; unreadable usage fails |
 | `notify("text")` | A notification |
 
 Built-in samples are available via `sheprd-automate samples`, `sheprd-automate install-sample ID --repo PATH`, and the **Samples** tab in Sheprd's Automations section.

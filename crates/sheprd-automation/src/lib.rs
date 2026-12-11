@@ -47,16 +47,23 @@ pub use error::{Error, Result};
 pub use plan::{Failure, MAX_PATHS, Plan, PlannedStep, TriggerPlan, Walker};
 #[cfg(feature = "engine")]
 pub use schedule::{
-    ClockTime, Cron, Days, Due, LATE_AFTER, Schedule, Zone, due, format_duration, parse_duration,
+    ClockTime, CommitEvent, Cron, Days, Due, LATE_AFTER, Schedule, Zone, due, format_duration,
+    parse_duration,
 };
 #[cfg(feature = "engine")]
 pub use script::{End, Script, Trigger};
 #[cfg(feature = "engine")]
 pub use source::{MAX_SCRIPT_BYTES, Source};
 #[cfg(feature = "engine")]
-pub use step::{AgentMode, Call, Dedupe, IssueSort, Kind, PrCheck, PrCondition, Step, Verdict};
+pub use step::{
+    AgentMode, Call, Dedupe, IssueSort, Kind, PrCheck, PrCondition, Step, UsageWindow, Verdict,
+};
 #[cfg(feature = "engine")]
-pub use tokens::{DATE, PR_FIELDS, PrValues, Resolved, SPACE_FIELDS, SpaceValues, TIME, Values};
+pub use tokens::{
+    BATCH_FIELDS, BatchValues, DATE, FILE_FIELDS, FileValues, ISSUE_FIELDS, IssueValues,
+    PANE_FIELDS, PR_FIELDS, PaneValues, PrValues, REPO_FIELDS, RepoValues, Resolved, SPACE_FIELDS,
+    SpaceValues, TIME, Values,
+};
 #[cfg(feature = "engine")]
 pub use vm::Limits;
 

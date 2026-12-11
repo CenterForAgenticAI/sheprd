@@ -5,3 +5,6 @@ chat-shortcuts-search = Search shortcuts
 chat-shortcuts-empty = No shortcuts yet. Add text you send often, such as asking the agent to carry on.
 chat-shortcuts-no-match = No shortcuts match
 chat-shortcuts-edit = Edit Shortcuts…
+chat-shortcuts-pinned = Pinned
+chat-shortcuts-stage-macos = ⌘-click to add to draft
+chat-shortcuts-stage = Ctrl-click to add to draft

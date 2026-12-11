@@ -25,6 +25,8 @@ use tokio::{
 };
 
 mod dial_keys;
+mod forbidden;
+mod install;
 mod ios_vectors;
 mod labels;
 mod nearest;

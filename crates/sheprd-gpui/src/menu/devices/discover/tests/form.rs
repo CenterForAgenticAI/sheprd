@@ -77,7 +77,8 @@ pub(super) fn open(
             view.start_device_discovery_with(run, cx);
         });
     });
-    (view, cx)
+    let add = crate::menu::devices::add_device_test_window(&view, cx);
+    (view, add)
 }
 
 pub(super) fn settle(cx: &mut VisualTestContext) {
@@ -92,6 +93,7 @@ fn discovery(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> (bool, 
         let view = view.read(cx);
         let discovery = view
             .menu
+            .add
             .device_setup
             .as_ref()
             .and_then(|setup| setup.discovery.as_ref())
@@ -109,7 +111,7 @@ fn discovery(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> (bool, 
 
 pub(super) fn fields(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> (String, String) {
     cx.update(|_, cx| {
-        let setup = view.read(cx).menu.device_setup.as_ref().unwrap();
+        let setup = view.read(cx).menu.add.device_setup.as_ref().unwrap();
         (
             setup.fields[0].read(cx).text().to_owned(),
             setup.fields[1].read(cx).text().to_owned(),
@@ -152,7 +154,14 @@ fn suggestions_merge_hide_saved_devices_and_fill_the_form(cx: &mut gpui::TestApp
     assert!(cx.debug_bounds("device-suggestion-2").is_none());
     cx.update(|_, cx| {
         let view = view.read(cx);
-        let discovery = view.menu.device_setup.as_ref().unwrap().discovery.as_ref();
+        let discovery = view
+            .menu
+            .add
+            .device_setup
+            .as_ref()
+            .unwrap()
+            .discovery
+            .as_ref();
         let failures = &discovery.unwrap().failures;
         assert!(matches!(
             failures.as_slice(),
@@ -176,7 +185,7 @@ fn suggestions_merge_hide_saved_devices_and_fill_the_form(cx: &mut gpui::TestApp
     );
     // One the user typed stays.
     cx.update(|_, cx| {
-        let setup = view.read(cx).menu.device_setup.as_ref().unwrap();
+        let setup = view.read(cx).menu.add.device_setup.as_ref().unwrap();
         let label = setup.fields[1].clone();
         label.update(cx, |field, cx| field.set_text_selected("My box", cx));
     });
@@ -192,9 +201,15 @@ fn suggestions_merge_hide_saved_devices_and_fill_the_form(cx: &mut gpui::TestApp
 #[gpui::test]
 fn closing_the_form_ends_the_search(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open(cx, silent);
-    cx.update(|window, cx| view.update(cx, |view, cx| view.dismiss_menu(window, cx)));
-    settle(cx);
-    cx.update(|_, cx| assert!(view.read(cx).menu.device_setup.is_none()));
+    cx.update(|_, cx| view.update(cx, |view, cx| view.close_add_device(cx)));
+    // The window is gone, so nothing is left to draw.
+    cx.run_until_parked();
+    cx.executor().advance_clock(POLL * 2);
+    cx.run_until_parked();
+    gpui::TestAppContext::update(cx, |cx| {
+        assert!(view.read(cx).menu.add.device_setup.is_none());
+        assert!(!crate::menu::devices::add_device_window_open(&view, cx));
+    });
 }
 
 fn click_row(cx: &mut VisualTestContext, index: usize) {
@@ -210,7 +225,7 @@ fn click_row(cx: &mut VisualTestContext, index: usize) {
 
 fn type_label(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, text: &str) {
     cx.update(|_, cx| {
-        let label = view.read(cx).menu.device_setup.as_ref().unwrap().fields[1].clone();
+        let label = view.read(cx).menu.add.device_setup.as_ref().unwrap().fields[1].clone();
         label.update(cx, |field, cx| field.set_text_selected(text, cx));
     });
     cx.run_until_parked();

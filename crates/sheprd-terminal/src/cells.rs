@@ -65,9 +65,7 @@ pub(crate) fn frame(term: &Term<Listener>, uris: &mut Vec<String>) -> FrameData 
     let mut cells = Vec::with_capacity(rows * term.columns());
     for line in 0..rows {
         // A growable table always has room, so every row converts.
-        if let Some(row) = row(term, line, &mut links) {
-            cells.extend(row);
-        }
+        let _ = push_row(term, line, &mut links, &mut cells);
     }
     FrameData {
         cells,
@@ -100,12 +98,24 @@ pub(crate) fn wrapped(term: &Term<Listener>) -> Vec<bool> {
 
 /// One viewport row, or `None` when it links a URI the table lacks.
 pub(crate) fn row(term: &Term<Listener>, line: usize, links: &mut Links) -> Option<Vec<CellData>> {
+    let mut out = Vec::with_capacity(term.columns());
+    push_row(term, line, links, &mut out)?;
+    Some(out)
+}
+
+fn push_row(
+    term: &Term<Listener>,
+    line: usize,
+    links: &mut Links,
+    out: &mut Vec<CellData>,
+) -> Option<()> {
     let grid = term.grid();
     let line = Line(i32::try_from(line).ok()? - i32::try_from(grid.display_offset()).ok()?);
     let row = &grid[line];
-    (0..grid.columns())
-        .map(|column| cell(&row[Column(column)], links))
-        .collect()
+    for column in 0..grid.columns() {
+        out.push(cell(&row[Column(column)], links)?);
+    }
+    Some(())
 }
 
 fn cell(cell: &Cell, links: &mut Links) -> Option<CellData> {
@@ -142,18 +152,29 @@ fn cell(cell: &Cell, links: &mut Links) -> Option<CellData> {
 }
 
 fn modifier(flags: Flags) -> u16 {
-    [
-        (Flags::BOLD, BOLD),
-        (Flags::DIM, DIM),
-        (Flags::ITALIC, ITALIC),
-        (Flags::ALL_UNDERLINES, UNDERLINE),
-        (Flags::INVERSE, REVERSED),
-        (Flags::HIDDEN, HIDDEN),
-        (Flags::STRIKEOUT, STRIKETHROUGH),
-    ]
-    .into_iter()
-    .filter(|(flag, _)| flags.intersects(*flag))
-    .fold(0, |bits, (_, bit)| bits | bit)
+    let mut bits = 0;
+    if flags.intersects(Flags::BOLD) {
+        bits |= BOLD;
+    }
+    if flags.intersects(Flags::DIM) {
+        bits |= DIM;
+    }
+    if flags.intersects(Flags::ITALIC) {
+        bits |= ITALIC;
+    }
+    if flags.intersects(Flags::ALL_UNDERLINES) {
+        bits |= UNDERLINE;
+    }
+    if flags.intersects(Flags::INVERSE) {
+        bits |= REVERSED;
+    }
+    if flags.intersects(Flags::HIDDEN) {
+        bits |= HIDDEN;
+    }
+    if flags.intersects(Flags::STRIKEOUT) {
+        bits |= STRIKETHROUGH;
+    }
+    bits
 }
 
 /// The encoded color, and whether it was one of alacritty's dim colors,

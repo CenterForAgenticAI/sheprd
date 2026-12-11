@@ -1,5 +1,6 @@
 //! A Windows host's ports: its PowerShell answer, its daemon's socket paths,
-//! and, on Windows, the script run against a real listener.
+//! and, on Windows, the script and this machine's own scan run against a
+//! real listener.
 use super::*;
 use crate::listening_ports::windows::script;
 
@@ -114,13 +115,14 @@ fn find(scanner: &mut super::super::Scanner, pid: u32, workspace: &str, port: u1
     }
 }
 
-/// This machine scanned through its own PowerShell, which reads a listening
-/// process's environment for its workspace.
+/// This machine read in this process, with no PowerShell of its own, which
+/// reads a listening process's environment for its workspace.
 #[cfg(windows)]
 #[test]
 fn this_windows_machine_names_a_listeners_workspace() {
     let (mut child, port) = listener("wLocal");
     let mut scanner = super::super::open(&Host::Local, false).unwrap();
+    assert!(matches!(scanner, super::super::Scanner::Native));
     find(&mut scanner, child.id(), "wLocal", port);
     let _ = child.kill();
     let _ = child.wait();

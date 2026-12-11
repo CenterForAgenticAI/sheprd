@@ -39,6 +39,7 @@ impl<R: FnMut(Update)> Session<R> {
                 "session/update" => self.session_update(params),
                 steer::STEERED => self.steer_notified(true, params),
                 steer::UNSTEERED => self.steer_notified(false, params),
+                crate::harness::reset::METHOD => self.conversation_reset(params),
                 project::opencode::METHOD => {
                     if let Some(session) = &self.acp_session {
                         let changes = self.projector.opencode_child(
@@ -213,10 +214,13 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn authenticated(&mut self, load_session: bool, result: Result<Value, wire::Error>) {
-        self.explain_sign_in_at = None;
         match result {
             Ok(value) => match serde_json::from_value::<wire::AuthenticateResponse>(value) {
-                Ok(_) => self.open_session(load_session),
+                Ok(_) => {
+                    self.set_auth_prompt(None);
+                    self.finish_sign_in();
+                    self.open_session(load_session);
+                }
                 Err(error) => self.fail(&format!(
                     "{} returned an invalid authentication response: {error}",
                     self.config.agent
@@ -224,6 +228,7 @@ impl<R: FnMut(Update)> Session<R> {
             },
             Err(error) => {
                 let message = self.auth_failed_message(&error);
+                self.offer_agent_auth(message.clone());
                 self.fail(&message);
             }
         }
@@ -311,6 +316,7 @@ impl<R: FnMut(Update)> Session<R> {
                         return;
                     }
                     let message = self.auth_failed_message(&error);
+                    self.offer_agent_auth(message.clone());
                     return self.fail(&message);
                 }
                 return self.fail(&format!("Could not start the session: {}", error.message));
@@ -385,12 +391,14 @@ impl<R: FnMut(Update)> Session<R> {
         self.learn(loaded);
         self.projector.close();
         self.hand_over(loaded);
+        self.sign_in_ready();
         self.status(Status::Idle);
         if loaded {
             // A continued session keeps its own settings.
             self.config.settings = None;
         }
         self.carry_picks(loaded);
+        self.apply_pending_model();
         self.carry_deferred();
         self.note_carried();
         self.carry_next();
@@ -671,28 +679,34 @@ impl<R: FnMut(Update)> Session<R> {
         self.resolve_all();
         self.projector.close();
         let tokens = result.as_ref().ok().and_then(project::tokens);
-        let (end, tokens, error) = match result.map(serde_json::from_value::<wire::PromptResponse>)
-        {
-            Ok(Ok(response)) => {
-                let end = match response.stop_reason {
-                    wire::StopReason::EndTurn => TurnEnd::Done,
-                    wire::StopReason::Cancelled => TurnEnd::Cancelled,
-                    wire::StopReason::MaxTokens | wire::StopReason::MaxTurnRequests => {
-                        TurnEnd::Limit
+        let (end, tokens, error, needs_auth) =
+            match result.map(serde_json::from_value::<wire::PromptResponse>) {
+                Ok(Ok(response)) => {
+                    let end = match response.stop_reason {
+                        wire::StopReason::EndTurn => TurnEnd::Done,
+                        wire::StopReason::Cancelled => TurnEnd::Cancelled,
+                        wire::StopReason::MaxTokens | wire::StopReason::MaxTurnRequests => {
+                            TurnEnd::Limit
+                        }
+                        wire::StopReason::Refusal => TurnEnd::Refused,
+                        _ => TurnEnd::Other,
+                    };
+                    // The agent answered, so it is signed in: elsewhere, if
+                    // the prompt to do so is still open here.
+                    if end == TurnEnd::Done && self.auth_runner.is_none() {
+                        self.set_auth_prompt(None);
                     }
-                    wire::StopReason::Refusal => TurnEnd::Refused,
-                    _ => TurnEnd::Other,
-                };
-                (end, tokens, None)
-            }
-            Ok(Err(_)) => (TurnEnd::Other, None, None),
-            Err(error) if error.code == wire::Error::auth_required().code => (
-                TurnEnd::Failed,
-                None,
-                Some(self.auth_failed_message(&error)),
-            ),
-            Err(error) => (TurnEnd::Failed, None, Some(error.message)),
-        };
+                    (end, tokens, None, false)
+                }
+                Ok(Err(_)) => (TurnEnd::Other, None, None, false),
+                Err(error) if error.code == wire::Error::auth_required().code => (
+                    TurnEnd::Failed,
+                    None,
+                    Some(self.auth_failed_message(&error)),
+                    true,
+                ),
+                Err(error) => (TurnEnd::Failed, None, Some(error.message), false),
+            };
         let ended =
             self.projector
                 .direct_turn_ended(&self.transcript, now_ms(), end == TurnEnd::Done);
@@ -701,6 +715,9 @@ impl<R: FnMut(Update)> Session<R> {
         // carried, so the next prompt carries it again.
         self.thread.turn_ended(error.is_some());
         if let Some(error) = error {
+            if needs_auth {
+                self.offer_agent_auth(error.clone());
+            }
             let notice = self.projector.notice(NoticeLevel::Error, error);
             self.emit(notice);
         }
@@ -722,6 +739,9 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.keep_entries();
         self.turn_ended_steering();
+        if self.run_pending_switch(end == TurnEnd::Cancelled) {
+            return;
+        }
         self.next_queued();
     }
 
@@ -745,8 +765,10 @@ impl<R: FnMut(Update)> Session<R> {
         for id in pending {
             self.emit(Change::PermissionResolved { id });
         }
-        self.explain_sign_in_at = None;
+        self.cancel_sign_in();
         self.pending.clear();
+        self.pending_model = None;
+        self.pending_switch = None;
         self.turn = None;
         self.watchdog.clear();
         self.ready = false;

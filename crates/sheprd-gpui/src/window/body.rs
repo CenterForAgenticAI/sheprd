@@ -21,13 +21,13 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let top_inset = if merged { self.tab_strip_height() } else { 0. };
+        let rail_width = sidebar.as_ref().map_or(0., |(_, width)| *width);
         let rail_drop = (self.sidebar_mode() == crate::sidebar::SidebarMode::Rail
             && self.showing_host_drop_zones(cx))
-        .then(|| {
-            let rail_width = sidebar.as_ref().map_or(0., |(_, width)| *width);
-            let top_inset = if merged { self.tab_strip_height() } else { 0. };
-            self.render_rail_drop_drawer(rail_width, top_inset, cx)
-        });
+        .then(|| self.render_rail_drop_drawer(rail_width, top_inset, cx));
+        self.forget_ended_droplet_drag(cx);
+        let droplet_drawer = self.render_droplet_drawer(cx);
         let sidebar = sidebar.map(|(sidebar, width)| {
             let column = match merged {
                 true => self.sidebar_column(sidebar, window, cx).into_any_element(),
@@ -36,6 +36,7 @@ impl SheprdWindow {
             self.sliding_sidebar(column, width)
         });
         let drag_view = cx.entity().downgrade();
+        let prompt = self.render_tailscale_prompt(cx);
         div()
             .debug_selector(|| "window-body".into())
             // The sidebar leads, on the right in a right-to-left language; the
@@ -44,6 +45,7 @@ impl SheprdWindow {
             .flex_1()
             .min_h_0()
             .relative()
+            .child(crate::tour::probe(&self.tour.anchors.body))
             .drag_over::<gpui::ExternalPaths>(move |style, _, window, cx| {
                 let view = drag_view.clone();
                 window.defer(cx, move |window, cx| {
@@ -63,6 +65,7 @@ impl SheprdWindow {
                     .min_w_0()
                     .min_h_0()
                     .relative()
+                    .child(crate::tour::probe(&self.tour.anchors.column))
                     // Whatever the body holds, a check dims this box and hangs
                     // its prompt in the middle of it.
                     .child(
@@ -74,16 +77,17 @@ impl SheprdWindow {
                             .min_w_0()
                             .min_h_0()
                             .child(content)
-                            .children(self.render_tailscale_prompt()),
+                            .children(prompt),
                     )
                     .children(self.render_notices(cx))
                     .when(!self.hosted, |column| {
-                        column.children(self.zen_status_bar(cx))
+                        column.children(self.zen_status_bar(window, cx))
                     }),
             )
             // Paint the collapsed-rail pop-out drop drawer above the terminal
             // area so it is never occluded by the content background.
             .children(rail_drop)
+            .children(droplet_drawer)
             .into_any_element()
     }
 }

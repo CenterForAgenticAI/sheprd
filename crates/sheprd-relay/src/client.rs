@@ -7,14 +7,19 @@
 use crate::{
     RouteId,
     pin::{self, Pin, SERVER_NAME, client_transport},
-    wire::{self, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, KEY_LEN, Key, Message, Request, Status},
+    wire::{
+        self, DeleteToken, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, INVITATION_ID_LEN, InvitationId,
+        KEY_LEN, Key, Message, Request, Status,
+    },
 };
 use p256::ecdsa::{Signature, SigningKey, signature::Signer as _};
 use quinn::{ClientConfig, Connection, Endpoint, RecvStream, SendStream};
 use std::{net::SocketAddr, sync::Arc};
 
 mod reach;
-pub use reach::{first_reachable, reach, reach_pinned, reach_share};
+pub use reach::{
+    fetch_info, first_reachable, reach, reach_listen, reach_listen_info, reach_pinned, reach_share,
+};
 
 /// Why reaching a relay, or a step on it, failed.
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +42,8 @@ pub enum Error {
     InfoFormat,
     #[error("the relay ended this listener")]
     ListenEnded,
+    #[error("the relay's /v1/info says a listen token is required")]
+    ListenTokenRequired,
     #[error("the relay sent something that is not its protocol")]
     Malformed,
     #[error("the relay offers no QUIC")]
@@ -271,6 +278,31 @@ impl Listener {
         self.message(Message::PairingKey { key, seconds }).await
     }
 
+    /// Asks the relay to hold `sealed` under `id` for `seconds`, while this
+    /// listener listens, for a shared session's short link. Only a relay
+    /// whose `/v1/info` says `invitations` understands it.
+    pub async fn add_invitation(
+        &mut self,
+        id: InvitationId,
+        seconds: u16,
+        sealed: Vec<u8>,
+    ) -> Result<()> {
+        self.message(Message::Invitation {
+            id,
+            seconds,
+            sealed,
+        })
+        .await
+    }
+
+    /// Asks the relay to hold a link-preview `png` under `id` for `seconds`,
+    /// while this listener listens, and name it to link previewers. Public:
+    /// anyone with the id can fetch it. Only a relay whose `/v1/info` says
+    /// `cards` understands it.
+    pub async fn add_card(&mut self, id: InvitationId, seconds: u16, png: Vec<u8>) -> Result<()> {
+        self.message(Message::Card { id, seconds, png }).await
+    }
+
     /// The next dial: a stream the relay opened on this connection, its
     /// header read. Not cancel-safe: dropped while the header is arriving,
     /// it drops that dial. A listener that waits on other events beside it
@@ -332,4 +364,67 @@ pub async fn dial(
         .await?;
     expect_ok(&mut recv).await?;
     Ok((send, recv))
+}
+
+/// Uploads an encrypted static session snapshot (and optional PNG card) to the
+/// relay over `connection`, so it stays available for `seconds` even after the
+/// publisher disconnects.
+#[allow(clippy::too_many_arguments)]
+pub async fn publish_static(
+    connection: &Connection,
+    token: &[u8],
+    id: InvitationId,
+    seconds: u32,
+    delete_hash: [u8; 32],
+    sealed: &[u8],
+    card: Option<(InvitationId, &[u8])>,
+) -> Result<()> {
+    let payload_len = u32::try_from(sealed.len()).map_err(|_| Error::Malformed)?;
+    let (card_id, card_len) = match card {
+        Some((cid, png)) => (cid, u32::try_from(png.len()).map_err(|_| Error::Malformed)?),
+        None => ([0; INVITATION_ID_LEN], 0),
+    };
+    let request = Request::PublishStatic {
+        id,
+        seconds,
+        delete_hash,
+        payload_len,
+        card_id,
+        card_len,
+        token: token.to_vec(),
+    };
+    let encoded = request.encode().map_err(|_| Error::Malformed)?;
+    let (mut send, mut recv) = connection.open_bi().await?;
+    send.write_all(&encoded).await?;
+    expect_ok(&mut recv).await?;
+    send.write_all(sealed).await?;
+    if let Some((_, png)) = card {
+        send.write_all(png).await?;
+    }
+    let _ = send.finish();
+    expect_ok(&mut recv).await
+}
+
+/// Deletes a previously published static snapshot (and its card) early.
+/// Returns `Ok(true)` when deleted, `Ok(false)` when already absent/expired.
+pub async fn delete_static(
+    connection: &Connection,
+    token: &[u8],
+    id: InvitationId,
+    delete_token: &DeleteToken,
+) -> Result<bool> {
+    let request = Request::DeleteStatic {
+        id,
+        delete_token: *delete_token,
+        token: token.to_vec(),
+    };
+    let encoded = request.encode().map_err(|_| Error::Malformed)?;
+    let (mut send, mut recv) = connection.open_bi().await?;
+    send.write_all(&encoded).await?;
+    let _ = send.finish();
+    match status(&mut recv).await? {
+        Status::Ok => Ok(true),
+        Status::Offline => Ok(false),
+        other => Err(Error::Refused(other)),
+    }
 }

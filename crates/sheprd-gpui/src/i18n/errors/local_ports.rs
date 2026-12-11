@@ -9,7 +9,6 @@ impl Localize for Error {
             Self::Busy => fl!("error-local-ports-busy"),
             Self::Scan(_) => fl!("error-local-ports-scan"),
             Self::Stopped => fl!("error-local-ports-stopped"),
-            Self::Tool => fl!("error-local-ports-tool"),
             Self::Unsupported => fl!("error-local-ports-unsupported"),
             Self::Worker(_) => fl!("error-local-ports-worker"),
         }

@@ -6,9 +6,9 @@
 //! the person uses every day sits in the chat's picker.
 
 use super::{Dialog, OrchestratorView};
-use crate::{orchestrator::actions::valid_model, teleport::AgentKind};
-use gpui::{Context, Window};
-use sheprd_chat_protocol::{Agent, picks};
+use crate::{i18n::fl, orchestrator::actions::valid_model, teleport::AgentKind};
+use gpui::{prelude::*, *};
+use sheprd_chat_protocol::picks;
 use std::path::Path;
 
 /// Agents whose chat names a model by the id their command line takes as
@@ -28,7 +28,7 @@ fn read(dir: &Path) -> Picks {
     SAME_IDS
         .iter()
         .filter_map(|&kind| {
-            let agent: Agent = kind.name().parse().ok()?;
+            let agent = crate::worktree_landing::chat_agent(kind)?;
             let model = picks::picked_model(dir, agent).filter(|model| valid_model(model))?;
             Some((kind, model))
         })
@@ -62,20 +62,48 @@ impl OrchestratorView {
             .is_some_and(sheprd_client::ConnectTarget::is_remote)
     }
 
-    /// Reads the models last picked in chats for the open dialog, then
-    /// submits it when Dispatch was pressed while they were being read.
+    /// The Model field, and under it, when empty, the model it starts with.
+    pub(super) fn render_model(
+        &self,
+        dialog: &Dialog,
+        field: Div,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let picked = dialog
+            .picked_model(self.dispatches_here())
+            .filter(|_| dialog.model.read(cx).text().trim().is_empty());
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(field)
+            .when_some(picked, |el, model| {
+                el.child(
+                    self.look
+                        .muted(fl!("orchestrator-model-picked", model = model))
+                        .debug_selector(|| "orchestrator-model-picked".into()),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Reads the models last picked in chats, and what each chat agent
+    /// offered, for the open dialog, then submits it when Dispatch was
+    /// pressed while they were being read.
     pub(super) fn load_picks(&self, window: &mut Window, cx: &mut Context<Self>) {
         let dir = picks::dir();
-        let reading = cx
-            .background_executor()
-            .spawn(async move { dir.map(|dir| read(&dir)).unwrap_or_default() });
+        let reading = cx.background_executor().spawn(async move {
+            dir.map(|dir| (read(&dir), super::mode::read(&dir)))
+                .unwrap_or_default()
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let picks = reading.await;
+            let (picks, offers) = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(dialog) = &mut this.dialog else {
                     return;
                 };
                 dialog.picks = Some(picks);
+                dialog.offers = offers;
                 if std::mem::take(&mut dialog.submit_on_picks) {
                     this.submit_dispatch(window, cx);
                 }
@@ -89,7 +117,8 @@ impl OrchestratorView {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    // Not a glob: `gpui::*` holds a `test` that would shadow `#[test]`.
+    use super::{AgentKind, Path, read};
 
     fn write(dir: &Path, agent: &str, model: &str) {
         let offered = r#"{"options":[{"category":"model","id":"model","name":"Model","kind":{"type":"select","current":"x","choices":[]}}]}"#; // i18n: data

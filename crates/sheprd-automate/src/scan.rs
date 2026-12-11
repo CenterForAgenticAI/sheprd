@@ -27,10 +27,14 @@ pub struct Found {
     pub repo: Option<PathBuf>,
 }
 
-/// Every script in the personal folder and in each registered repository.
+/// Every script in the personal folder (including synced personal scripts) and
+/// in each registered repository.
 pub fn find(paths: &Paths, store: &Store) -> Result<Vec<Found>> {
     let mut found = Vec::new();
     for path in luau_files(&paths.personal()) {
+        found.push(Found { path, repo: None });
+    }
+    for path in luau_files(&paths.synced_personal()) {
         found.push(Found { path, repo: None });
     }
     for repo in store.repos()? {
@@ -74,7 +78,7 @@ pub fn locate(paths: &Paths, store: &Store, file: &Path) -> Result<Found> {
     let file = fs::canonicalize(file).map_err(crate::Error::io(file))?;
     let parent = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let canonical = |dir: PathBuf| fs::canonicalize(&dir).unwrap_or(dir);
-    if parent == canonical(paths.personal()) {
+    if parent == canonical(paths.personal()) || parent == canonical(paths.synced_personal()) {
         return Ok(Found {
             path: file,
             repo: None,
@@ -122,26 +126,52 @@ pub fn row(
         ..ScriptRow::default()
     };
     match plan {
-        Ok(plan) => ScriptRow {
-            plan: Some(format!(
-                "{plan}{}",
-                fingerprint
-                    .and_then(Fingerprint::describe)
-                    .unwrap_or_default()
-            )),
-            triggers: triggers(plan),
-            caps: Some(ScriptCaps {
-                agents_per_run: plan.caps.agents_per_run,
-                tokens_per_day: plan.caps.tokens_per_day,
-                wall_time_seconds: plan.caps.wall_time.as_secs(),
-            }),
-            ..base
-        },
+        Ok(plan) => {
+            if repo.is_none() && plan.uses_run() {
+                return ScriptRow {
+                    error: Some(crate::Error::PersonalCannotRun.to_string()),
+                    ..base
+                };
+            }
+            ScriptRow {
+                plan: Some(describe_plan(plan, fingerprint, repo)),
+                triggers: triggers(plan),
+                caps: Some(ScriptCaps {
+                    agents_per_run: plan.caps.agents_per_run,
+                    tokens_per_day: plan.caps.tokens_per_day,
+                    wall_time_seconds: plan.caps.wall_time.as_secs(),
+                }),
+                ..base
+            }
+        }
         Err(error) => ScriptRow {
             error: Some(error.to_string()),
             ..base
         },
     }
+}
+
+/// The plan text shown for review, including worktree scripts and personal scope.
+pub fn describe_plan(
+    plan: &Plan,
+    fingerprint: Option<&Fingerprint>,
+    repo: Option<&Path>,
+) -> String {
+    let mut text = format!(
+        "{plan}{}",
+        fingerprint
+            .and_then(Fingerprint::describe)
+            .unwrap_or_default()
+    );
+    if repo.is_none()
+        && plan
+            .triggers
+            .iter()
+            .any(|trigger| trigger.for_each.is_some())
+    {
+        text.push_str("  scope: personal (uses the repository of each input item)\n");
+    }
+    text
 }
 
 /// The plan's triggers as reports describe them, with no next firing yet.
@@ -152,13 +182,17 @@ pub fn triggers(plan: &Plan) -> Vec<TriggerStatus> {
         .map(|(index, trigger)| TriggerStatus {
             index,
             name: trigger.name.clone(),
+            title: trigger.title.clone(),
             schedule: trigger.schedule.to_string(),
             zone: match trigger.schedule {
                 Schedule::At { .. } | Schedule::Cron { .. } => trigger.zone.to_string(),
-                Schedule::Every { .. } | Schedule::Manual => String::new(),
+                Schedule::Every { .. } | Schedule::Commit { .. } | Schedule::Manual => {
+                    String::new()
+                }
             },
             next: None,
             for_each: trigger.for_each,
+            batch: trigger.batch,
         })
         .collect()
 }

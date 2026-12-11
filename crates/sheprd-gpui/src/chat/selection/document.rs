@@ -299,6 +299,16 @@ fn project(
         Some(Body::Message(parts)) => builder.parts(parts),
         Some(Body::UserTextFile(file)) => {
             builder.plain(Region::Body(0), Cell::default(), file.preview.clone());
+            // Only the lines the card shows: the folded rows, or the unfolded
+            // excerpt one row each. Lines only the file holds stay out.
+            let excerpt = crate::chat::user_text_file::EXCERPT;
+            if expanded {
+                for (row, line) in file.excerpt.iter().enumerate() {
+                    builder.plain(excerpt, Cell::row(row), line.to_string());
+                }
+            } else if !file.folded.is_empty() {
+                builder.plain(excerpt, Cell::default(), file.folded.clone());
+            }
             if !file.attachments.is_empty() {
                 builder.plain(Region::Body(1), Cell::default(), file.attachments.clone());
             }
@@ -468,12 +478,19 @@ impl Builder {
                 // text. A range across it must never reveal the hidden payload.
                 Part::Diagram { .. }
                 | Part::Html { .. }
+                | Part::Luau { .. }
                 | Part::Widget(_)
                 | Part::Screen(_)
                 | Part::Interaction(_)
                 | Part::Cue(_) => {}
                 Part::Picture { alt } | Part::Remote { alt, .. } => {
                     self.plain(region, Cell::default(), alt.clone())
+                }
+                // A row of buttons copies as the links a client without
+                // buttons shows, so their destinations are kept.
+                Part::Buttons(row) => {
+                    let links: Vec<_> = row.iter().map(|button| button.markdown()).collect();
+                    self.plain(region, Cell::default(), links.join("\n"))
                 }
             }
             if let Some(segment) = self.segments.get_mut(first) {

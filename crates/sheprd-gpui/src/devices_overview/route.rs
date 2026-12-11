@@ -35,7 +35,8 @@ impl Route {
             {
                 Self::Relay
             }
-            ConnectTarget::Ssh { .. } => Self::Ssh,
+            // A demo host passes for another machine, as in the sidebar.
+            ConnectTarget::Ssh { .. } | ConnectTarget::Demo { .. } => Self::Ssh,
             #[cfg(feature = "cloud")]
             ConnectTarget::Cloud { .. } => Self::Cloud,
             ConnectTarget::Wsl { .. } => Self::Wsl,

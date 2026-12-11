@@ -44,6 +44,7 @@ struct RawServiceAccount {
 }
 
 /// Validated Firebase / Google Cloud service account credentials.
+#[derive(Clone)]
 pub struct ServiceAccount {
     client_email: String,
     project_id: String,

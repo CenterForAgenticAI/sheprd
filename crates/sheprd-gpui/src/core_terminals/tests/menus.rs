@@ -337,3 +337,73 @@ fn a_cleared_name_gives_way_to_the_default_title(cx: &mut TestAppContext) {
     });
     assert_eq!(title(cx), "Terminal");
 }
+
+#[gpui::test]
+fn a_menu_names_the_backend_of_its_pane_or_the_focused_one(cx: &mut TestAppContext) {
+    use crate::{i18n::fl, sidebar::layout_tests::full_draw};
+
+    let tmux = "tmux-00000000-0000-4000-8000-000000000001";
+    let (view, cx, tab) = window_with_split(cx, &["t1", tmux]);
+    let core = fl!("settings-tabs-backend-core");
+    let named = |terminal: Option<&str>, cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            view.read(cx)
+                .core_tab_backend(tab, terminal.map(id).as_ref(), cx)
+        })
+    };
+    assert_eq!(named(None, cx), Some(core.clone()), "the focused pane");
+    assert_eq!(
+        named(Some(tmux), cx),
+        Some(fl!("settings-tabs-backend-tmux"))
+    );
+    assert_eq!(named(Some("gone"), cx), Some(core), "not the tab's pane");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.show_browser_tab(tab, window, cx);
+            view.open_core_menu(Target::Tab(tab), point(px(10.), px(10.)), window, cx);
+        });
+        full_draw(window, cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("menu-backend").is_some());
+    assert!(
+        cx.debug_bounds("tab-backend").is_none(),
+        "the corner label waits for [tab_labels] backend"
+    );
+}
+
+#[gpui::test]
+fn backend_reported_title_names_a_tab_when_unnamed(cx: &mut TestAppContext) {
+    use sheprd_backend::{AgentStatus, RunState, TerminalInfo};
+
+    let tmux = "tmux-00000000-0000-4000-8000-000000000002";
+    let (view, cx, tab) = window_with_split(cx, &[tmux]);
+    let title = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| cx.global::<Store>().get(tab).unwrap().title.clone())
+    };
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.core_terminals.infos.list_for_test(vec![TerminalInfo {
+                agent: AgentStatus::Idle,
+                cwd: None,
+                foreground: None,
+                id: id(tmux),
+                labels: Default::default(),
+                name: None,
+                reporter: Some("Antigravity".to_owned()),
+                state: RunState::Running,
+                title: Some("fix the tab title".to_owned()),
+            }]);
+            view.poll_core_panes(window, cx);
+        });
+    });
+    assert_eq!(title(cx), "fix the tab title");
+
+    // A user-given name still stands over the backend's reported title.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_core_name(&Target::Tab(tab), clean_name("mine"), cx);
+            view.poll_core_panes(window, cx);
+        });
+    });
+    assert_eq!(title(cx), "mine");
+}

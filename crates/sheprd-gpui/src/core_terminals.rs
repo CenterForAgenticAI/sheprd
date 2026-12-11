@@ -15,6 +15,7 @@ mod adopt;
 mod agent_row;
 mod asks;
 mod attention;
+mod births;
 mod checkouts;
 mod commands;
 mod context;
@@ -38,12 +39,16 @@ pub(crate) mod moves;
 pub(crate) mod mutes;
 mod names;
 mod phone;
+mod presence;
+pub(crate) mod previews;
 mod processes;
 mod programs;
 mod provider;
 pub(crate) mod recent;
 mod recovery;
 mod requests;
+#[cfg(feature = "rex")]
+mod rex;
 mod screen;
 mod selection;
 mod session;
@@ -62,18 +67,20 @@ mod workspaces;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use attention::forget_pending_posts;
 pub(crate) use checkouts::CachedCheckouts;
 pub(crate) use commands::acts_on_panes;
 pub(crate) use error::Error;
 pub(crate) use fallback::Holder;
-pub(crate) use hosts::Host;
-pub(crate) use hub::{Hub, Start, State};
+pub(crate) use hosts::{Host, target_supports_tmux};
+pub(crate) use hub::{Hub, Start, State, restart_local};
+pub(crate) use infos::TmuxState;
 pub(crate) use sheprd_session::panes;
 #[cfg(test)]
 pub(crate) use spaces::edits_for_test as spaces_edits_for_test;
+pub(crate) use start::StartReply;
 pub(crate) use view::{CoreTerminalView, LinkClick, Look};
 pub(crate) use workspaces::kept_label;
 
@@ -142,8 +149,9 @@ struct Wanted {
     purpose: Purpose,
     host: Host,
     spawn: Spawn,
-    file: Option<tempfile::TempPath>,
+    file: Option<start::Handoff>,
     backend: TerminalBackend,
+    notify: Option<std::sync::mpsc::SyncSender<StartReply>>,
 }
 
 /// One tab's panes as the window holds them. The tab's saved location
@@ -157,6 +165,10 @@ struct TabPanes {
     /// A mirror tab only watches: it neither types nor splits.
     observe: bool,
     panes: Panes,
+    /// Panes whose output stays shown once their program ends, as an
+    /// archive script's: herdr-core stops listing a finished terminal, and
+    /// the labels that marked it with it.
+    keeps_output: std::collections::BTreeSet<TerminalId>,
     /// The name the user gave the tab, which its program's title does not
     /// replace.
     name: Option<String>,
@@ -191,6 +203,7 @@ impl TabPanes {
     fn new(host: Host, panes: Panes, observe: bool) -> Self {
         Self {
             active: panes.first().clone(),
+            keeps_output: Default::default(),
             name: None,
             names: Default::default(),
             host,
@@ -263,6 +276,8 @@ impl TabPanes {
         let Some(mut fresh) = Self::restore(self.host.clone(), location) else {
             return Refreshed::default();
         };
+        // Not saved: what this window learned of its panes stays.
+        fresh.keeps_output = std::mem::take(&mut self.keeps_output);
         let Some(Location::CoreTerminal {
             panes: base,
             name: base_name,
@@ -404,6 +419,8 @@ pub(crate) struct CoreTerminals {
     /// Terminals labelled for a workspace that were put in a tab, so each
     /// is put in one only once.
     adopted: std::collections::HashSet<TerminalId>,
+    /// When the linked worktrees of this computer's repositories were made.
+    births: births::Poller,
     /// The Git checkout of each kept workspace's folder and of the shown
     /// pane's.
     checkouts: checkouts::Checkouts,
@@ -424,6 +441,8 @@ pub(crate) struct CoreTerminals {
     look: Option<Look>,
     /// The kept workspace the user brought to the front, by its host.
     in_front: Option<(Scope, String)>,
+    /// Cached text previews for listed terminal agents, refreshed off the UI thread.
+    pub(crate) previews: previews::TerminalPreviews,
     /// When each agent of `sessions` last changed state, to order it among
     /// Herdr 1's agents, per core: terminal IDs are unique only within one.
     pub(crate) recency: HashMap<Scope, crate::state::StatusRecency>,
@@ -442,7 +461,13 @@ pub(crate) struct CoreTerminals {
     /// Other hosts' cores, by the scope of their workspaces.
     remote: HashMap<Scope, hosts::Remote>,
     /// A shell starting, and what for.
-    starting: Option<(Purpose, Host, Started)>,
+    starting: Option<start::Starting>,
+    /// One-shot reply channel handed to the next queued `Wanted` start.
+    next_start_reply: Option<std::sync::mpsc::SyncSender<StartReply>>,
+    /// Keeps queued spawns in `wanted` during unit tests so providers such as
+    /// local tmux do not launch real child processes.
+    #[cfg(test)]
+    pause_spawns: bool,
     tabs: HashMap<TabId, TabPanes>,
     /// Terminals a kill did not reach, as when the connection dropped while
     /// it was sent, put back to end once their core answers again. Every
@@ -453,6 +478,9 @@ pub(crate) struct CoreTerminals {
     #[cfg(feature = "tmux")]
     tmux_kill_retry:
         std::sync::Arc<std::sync::Mutex<HashMap<crate::browser::Ending, std::time::Instant>>>,
+    /// When windows elsewhere were seen in use on this computer's core's
+    /// terminals (`remote_browser::presence`).
+    viewers: crate::remote_browser::presence::Seen,
     views: HashMap<(TabId, TerminalId), Entity<CoreTerminalView>>,
     /// Terminals to start, one after another, once the hub of each one's
     /// host connects: a shell, or the program its spawn names. Several
@@ -471,11 +499,6 @@ impl CoreTerminals {
         self.views.values().chain(fallback)
     }
 
-    /// Whether any shown terminal has output the window has not drawn.
-    pub(crate) fn updated(&self, cx: &App) -> bool {
-        self.shown().any(|view| view.read(cx).changed())
-    }
-
     /// Whether a herdr-core terminal holds the keyboard.
     pub(crate) fn focused(&self, window: &Window, cx: &App) -> bool {
         self.shown()
@@ -491,26 +514,6 @@ impl CoreTerminals {
             .filter(|shown| shown.holds_chats() && shown.host == Host::Local)
             .flat_map(|shown| shown.panes.terminals())
             .filter_map(|terminal| self.infos.get(terminal))
-    }
-
-    /// What `host`'s core last reported of `terminal`, while it answers. A
-    /// lost core's last list may name agents that have since stopped, so
-    /// none is reported until it answers again.
-    pub(crate) fn reported(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
-        if terminal.is_tmux() {
-            self.infos_of(host)?.tmux_available().then_some(())?;
-        } else {
-            self.backend_of(host)?;
-        }
-        self.listed(host, terminal)
-    }
-
-    /// `host`'s last list of `terminal`, found by its address or by its name.
-    /// A restart that finds the stand-in shell still live reuses it under the
-    /// name it was spawned with, so the window holds a name no address key
-    /// answers to; every other pane is held by the address the core gave it.
-    fn listed(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
-        self.infos_of(host)?.named(terminal)
     }
 
     /// The session over the core whose workspaces `scope` names, while the
@@ -565,13 +568,24 @@ impl CoreTerminals {
             .is_some_and(|shown| shown.activate(terminal))
     }
 
+    /// Whether this computer's core was listed yet.
+    pub(crate) fn core_listed(&self) -> bool {
+        self.infos.read_at().is_some()
+    }
+
     /// The tab whose panes hold `terminal` of this computer's core, among
     /// tabs that hold chats. Another host's `t1` is another terminal.
     pub(crate) fn tab_of(&self, terminal: &TerminalId) -> Option<TabId> {
+        self.tab_of_on(&Host::Local, terminal)
+    }
+
+    /// The tab whose panes hold `terminal` on `host`'s core, among tabs that
+    /// hold chats.
+    pub(crate) fn tab_of_on(&self, host: &Host, terminal: &TerminalId) -> Option<TabId> {
         self.tabs
             .iter()
             .find(|(_, shown)| {
-                shown.host == Host::Local && shown.holds_chats() && shown.panes.contains(terminal)
+                shown.host == *host && shown.holds_chats() && shown.panes.contains(terminal)
             })
             .map(|(id, _)| *id)
     }
@@ -583,13 +597,13 @@ impl CoreTerminals {
         let Some(infos) = self.infos_of(host) else {
             return AgentStatus::Unknown;
         };
-        panes
-            .terminals()
-            .into_iter()
-            .filter_map(|terminal| infos.get(terminal))
-            .map(|info| info.agent)
-            .max_by_key(|status| crate::sidebar::status_priority(*status))
-            .unwrap_or(AgentStatus::Unknown)
+        sheprd_session::session::most_pressing(
+            panes
+                .terminals()
+                .into_iter()
+                .filter_map(|terminal| infos.get(terminal))
+                .map(|info| info.agent),
+        )
     }
 
     /// Whether the user named `tab`.
@@ -695,6 +709,7 @@ impl SheprdWindow {
             choice,
             cx,
         );
+        self.flash_herdr_app_refused(cx);
     }
 
     /// Starts `spawn` in herdr-core for `purpose`, once the hub of its
@@ -756,12 +771,23 @@ impl SheprdWindow {
             hub.connect(Start::IfMissing);
         }
         self.give_core_context(&purpose, &host, &mut spawn, cx);
+        // The chat this start runs reads the window's brief; once queued, the
+        // start owns it so a failed or dropped start deletes it, with any
+        // copy on another host.
+        let file = file.map(start::Handoff::File).or_else(|| {
+            self.chats
+                .brief
+                .take()
+                .map(|brief| start::Handoff::Brief(crate::chat::brief::Unread::new(brief)))
+        });
+        let notify = self.core_terminals.next_start_reply.take();
         self.core_terminals.wanted.push_back(Wanted {
             purpose,
             host,
             spawn,
             file,
             backend,
+            notify,
         });
         self.start_core_shell();
         true
@@ -809,18 +835,9 @@ impl SheprdWindow {
         // The next terminal waiting starts once the last one answered.
         self.start_core_shell();
         self.sync_core_tabs(window, cx);
-        if let Some(tab) = self.core_terminals.focus_wanted
-            && self.core_pane_view(tab).is_some()
-        {
-            // Focus the user gave something else while the pane waited, such
-            // as a picker's search field, is newer than the wish: keep it.
-            if keyboard_free(window.focused(cx).as_ref(), &self.focus) {
-                self.focus_core_terminal(tab, window, cx);
-            } else {
-                self.core_terminals.focus_wanted = None;
-            }
-        }
+        self.flush_core_focus(window, cx);
         self.poll_core_fallback(cx);
+        self.open_demo_once(window, cx);
         self.refresh_core_looks(cx);
         // The stand-in shell rings only while its workspace is shown, as a
         // tab does; its clipboard writes land either way.
@@ -835,6 +852,8 @@ impl SheprdWindow {
         self.poll_core_edits(cx);
         self.sync_shared_spaces(cx);
         self.sync_herdr_app(cx);
+        #[cfg(feature = "rex")]
+        self.sync_rex(cx);
         self.flash_herdr_app_refused(cx);
         // While a phone may start work here, this computer's core is joined
         // (never started) to see it, with or without a tab of its own.
@@ -862,6 +881,9 @@ impl SheprdWindow {
         self.adopt_labelled_terminals(listed, cx);
         if listed {
             self.hear_core_agents(cx);
+            cx.notify();
+        }
+        if self.config.features.moonframe_layouts && self.poll_core_previews(cx) {
             cx.notify();
         }
         if let Some(view) = fallback {
@@ -893,6 +915,23 @@ impl SheprdWindow {
         }
     }
 
+    /// Applies a deferred core-terminal focus request once its view exists and
+    /// no menu or unrelated field holds the keyboard.
+    pub(crate) fn flush_core_focus(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(tab) = self.core_terminals.focus_wanted
+            && self.core_pane_view(tab).is_some()
+        {
+            // Focus the user gave something else while the pane waited, such
+            // as a picker's search field, is newer than the wish: keep it.
+            let menu_open = self.menu.page.is_some() || self.menu.application.is_some();
+            if !menu_open && keyboard_free(window.focused(cx).as_ref(), &self.focus) {
+                self.focus_core_terminal(tab, window, cx);
+            } else {
+                self.core_terminals.focus_wanted = None;
+            }
+        }
+    }
+
     /// Gives a herdr-core tab's active pane the keyboard as the tab is
     /// shown, or as soon as its view exists for a restored tab still waiting
     /// on the hub.
@@ -918,51 +957,6 @@ impl SheprdWindow {
     pub(crate) fn core_pane_view(&self, tab: TabId) -> Option<&Entity<CoreTerminalView>> {
         let active = &self.core_terminals.tabs.get(&tab)?.active;
         self.core_terminals.views.get(&(tab, active.clone()))
-    }
-
-    /// How the window draws terminals, for its herdr-core views.
-    pub(crate) fn core_look(&self) -> Look {
-        let shared = self.settings.shared.as_ref();
-        Look {
-            background: self.fill().base(self.terminal_theme().background),
-            cell_height: self.config.terminal.line_height(),
-            cell_width: self.cell_width,
-            chrome: std::rc::Rc::new(view::Chrome {
-                theme: self.theme.clone(),
-                ui: self.config.ui.clone(),
-            }),
-            copy_on_select: shared.is_none_or(|shared| shared.copy_on_select),
-            font: self.config.terminal.font(),
-            ground: self.ground(),
-            keep_selection: self.config.keep_selection_after_copy,
-            option_as_alt: self.config.option_as_alt,
-            padding: self.config.terminal_padding,
-            right_click_passthrough: shared
-                .map(|shared| shared.right_click_passthrough)
-                .unwrap_or_default(),
-            scroll_lines: shared.map_or(
-                crate::herdr_settings::DEFAULT_MOUSE_SCROLL_LINES,
-                |shared| shared.mouse_scroll_lines,
-            ),
-            smooth_scroll: self.config.smooth_scroll,
-        }
-    }
-
-    /// Keeps every view drawing as the window does after a font, theme, or
-    /// option change.
-    fn refresh_core_looks(&mut self, cx: &mut Context<Self>) {
-        if self.core_terminals.shown().next().is_none() {
-            return;
-        }
-        let look = self.core_look();
-        if self.core_terminals.look.as_ref() == Some(&look) {
-            return;
-        }
-        let views: Vec<Entity<CoreTerminalView>> = self.core_terminals.shown().cloned().collect();
-        for view in views {
-            view.update(cx, |view, cx| view.set_look(look.clone(), cx));
-        }
-        self.core_terminals.look = Some(look);
     }
 }
 

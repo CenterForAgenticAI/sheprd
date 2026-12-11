@@ -8,6 +8,8 @@ struct ChatItem: Identifiable, Hashable {
     let chat: Home.ChatRow
     /// This phone answered its question; the answer is on its way.
     var answered = false
+    /// This phone asked its stopped agent to start again.
+    var restarting = false
     /// When the agent last answered: the computer's time, else when this
     /// phone saw it.
     var lastAnswer: Date?
@@ -20,9 +22,17 @@ struct ChatItem: Identifiable, Hashable {
     /// The question waiting, with its options.
     var question: Permission? { answered ? nil : chat.summary?.question }
     var needsYou: Bool { question != nil || (!answered && chat.status == .blocked) }
-    var working: Bool { !needsYou && (chat.status == .working || chat.summary?.status == .working) }
+    /// In a turn, or the turn ended with something it started, such as a
+    /// background shell, still running.
+    var working: Bool {
+        !needsYou && (chat.status == .working || chat.summary?.status == .working || chat.summary?.stillRunning == true)
+    }
     /// It replied since anyone last read it, on any device.
     var unread: Bool { chat.unread == true }
+    /// What its row says of where it stands.
+    var statusLine: ChatStatusLine {
+        .of(chat, answered: answered, restarting: restarting, lastAnswer: lastAnswer)
+    }
 }
 
 enum FleetError: Error, LocalizedError {

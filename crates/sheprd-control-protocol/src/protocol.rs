@@ -5,6 +5,8 @@
 pub mod app;
 pub mod chat;
 pub mod cloud;
+pub mod demo;
+pub mod display;
 pub mod events;
 pub mod fleet;
 pub mod hosts;
@@ -15,6 +17,7 @@ pub mod mods;
 pub mod phone;
 pub mod remote;
 pub mod settings;
+pub mod share;
 pub mod tabs;
 pub mod work;
 
@@ -49,7 +52,17 @@ pub enum Placement {
 /// `tab close-finished` (local and remote Herdr 2).
 /// 25: path-scoped tab file locks (`lock` family, `ErrorCode::Deadlock`,
 /// `EventKind::Lock`).
-pub const PROTOCOL_VERSION: u32 = 25;
+/// 26: `host` `automation_run` (triggering approved automations with
+/// `--selection` or explicit typed inputs).
+/// 27: `work` `closed_list` and `closed_forget` (closed Spaces rows).
+/// 28: `work` `space_create` (create a space on the last-used, most-used, or
+/// requested backend).
+/// 29: `demo` (`tick`, `set`, `stats`) and `TabKind::DemoJournal`.
+/// 30: `share` (`catalog` and `dispatch` for the macOS share sheet and CLI).
+/// 31: `share` existing-worktree catalog and dispatch targets.
+/// 32: `display` (`list`, `open`, `close`, `screenshot`) for remote host displays and ADB Android devices.
+/// 33: `work` `space_list` and `space_close` (list and close other kept spaces).
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
@@ -89,6 +102,9 @@ macro_rules! relay {
             Request::Phone(call) => $($borrow)+ call.caller.via,
             Request::Mod(call) => $($borrow)+ call.caller.via,
             Request::Modal(call) => $($borrow)+ call.caller.via,
+            Request::Demo(call) => $($borrow)+ call.caller.via,
+            Request::Share(call) => $($borrow)+ call.caller.via,
+            Request::Display(call) => $($borrow)+ call.caller.via,
         }
     };
 }
@@ -142,6 +158,12 @@ pub enum Request {
     Fleet(Call<fleet::FleetOp>),
     #[serde(rename = "phone")]
     Phone(Call<phone::Ask>),
+    #[serde(rename = "demo")]
+    Demo(Call<demo::DemoOp>),
+    #[serde(rename = "share")]
+    Share(Call<share::ShareOp>),
+    #[serde(rename = "display")]
+    Display(Call<display::DisplayOp>),
 }
 
 /// A `herdr-gpui://` link the shell started a second copy of the app with.
@@ -166,6 +188,7 @@ impl Request {
     pub fn wait_seconds(&self) -> u64 {
         let wait = match self {
             Self::Feedback(request) => request.wait_seconds,
+            Self::Chat(call) => call.op.wait_seconds(),
             Self::Events(call) => call.op.wait_seconds(),
             Self::Lock(call) => call.op.wait_seconds(),
             Self::Tab(call) => call.op.wait_seconds(),
@@ -175,7 +198,9 @@ impl Request {
             Self::Remote(call) => call.op.wait_seconds(),
             Self::Fleet(call) => call.op.wait_seconds(),
             Self::Phone(_) => phone::WAIT_SECONDS,
+            Self::Share(call) => call.op.wait_seconds(),
             Self::Work(call) => call.op.wait_seconds(),
+            Self::Display(call) => call.op.wait_seconds(),
             _ => 0,
         };
         wait.min(MAX_WAIT_SECONDS)
@@ -336,6 +361,10 @@ pub enum OpenedIn {
     Tab,
     /// The system browser, on a platform whose build cannot show pages.
     SystemBrowser,
+    /// Asked of the windows on other computers that show the caller's
+    /// terminal, where the person was last; whether one opened it is not
+    /// known.
+    Elsewhere,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,6 +401,10 @@ pub enum Response {
     },
     Reloaded {
         tabs: usize,
+        /// Also asked of the windows on other computers that show the
+        /// caller's terminal.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forwarded: bool,
     },
     /// Notes the user sent to the caller, or `None` when there are none.
     Feedback {
@@ -426,6 +459,15 @@ pub enum Response {
     },
     Phone {
         answer: phone::Answer,
+    },
+    Demo {
+        reply: demo::Reply,
+    },
+    Share {
+        reply: share::Reply,
+    },
+    Display {
+        reply: display::Reply,
     },
     Error {
         code: ErrorCode,
@@ -572,7 +614,19 @@ mod tests {
                 placement: Placement::Beside,
             },
             Response::error(ErrorCode::WorkspaceNotFound, "No window shows w_9"),
-            Response::Reloaded { tabs: 2 },
+            Response::Reloaded {
+                tabs: 2,
+                forwarded: false,
+            },
+            Response::Reloaded {
+                tabs: 0,
+                forwarded: true,
+            },
+            Response::Opened {
+                opened_in: OpenedIn::Elsewhere,
+                workspace_id: None,
+                placement: Placement::Tab,
+            },
             Response::Feedback {
                 text: Some("1. Note".into()),
             },

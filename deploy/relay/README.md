@@ -225,6 +225,8 @@ lists every one.
 | `RELAY_TOTAL_BANDWIDTH` | 0 (unlimited) |
 | `RELAY_IDLE_TIMEOUT` | 5m |
 | `RELAY_MAX_SESSION_DURATION` | 24h |
+| `RELAY_MAX_STATIC_SHARE_DURATION` | `1h` on public relays (no listen token), `24h` on private relays (listen token set); `off` disables static snapshots; ceiling `7d` |
+| `RELAY_MAX_STATIC_SHARE_BYTES` | `64MiB` (total in-memory budget for encrypted static snapshots; ceiling `1GiB`) |
 | `RELAY_LISTEN_TOKEN` | unset: any computer may listen; droplets from `create-droplet.sh` or sheprd.org/relay get their own |
 
 ## Who may use it
@@ -259,6 +261,16 @@ The relay re-reads it every 30 seconds; delete a line and that token's
 computers stop listening within half a minute. Emptying or deleting the
 file revokes every token. A file it cannot parse (a token under 16
 characters, say) is ignored and the last good one kept.
+
+## Install links
+
+`RELAY_INSTALL_LINKS=on` (in the droplet's `/opt/sheprd-relay/.env`, then
+`start.sh`) lets computers listening here install iOS and Android apps they
+share on their owners' phones over the air (`just ios-ota`, `just
+android-ota`; `PROTOCOL.md`, Install links). It needs the public name the
+droplets already set. Unlike sessions, those apps cross the relay readable,
+so leave it off on a relay you share with people whose apps you should not
+carry.
 
 ## Toxic clients
 

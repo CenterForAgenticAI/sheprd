@@ -6,11 +6,12 @@ use std::{sync::Arc, time::Duration};
 fn orphaned(bytes: &[u8]) -> Stream {
     let (outbound, queue) = crossbeam_channel::bounded(1);
     drop(queue);
+    let (wake, _wait) = crate::wake::pair().unwrap();
     let route = Arc::new(Route::new());
     route.push(bytes).unwrap();
     Stream {
         channel: 5,
-        link: Link { outbound },
+        link: Link { outbound, wake },
         route,
     }
 }

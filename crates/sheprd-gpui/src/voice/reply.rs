@@ -2,15 +2,18 @@
 //! `SpeechChunks` cuts goes to the speaking voice as soon as it is complete,
 //! the first plays as its response streams in, and the next two download
 //! while one plays, so speech starts with the first sentence and runs on
-//! without gaps. Without a voice account macOS's own voice reads the pieces.
+//! without gaps. Without a voice account the platform's system voice (`say`
+//! on macOS, or `spd-say`/`espeak-ng`/`espeak` on Linux when installed)
+//! reads the pieces, falling back to silence if none is available.
 //!
 //! The UI thread only cuts pieces and queues them; a worker per answer
 //! loads the account, plays, and starts downloads, each on its own thread.
-use super::{Account, Kind, Session, chunks::SpeechChunks, request_speech, stream};
+use super::{
+    Account, Kind, Session, chunks::SpeechChunks, request_speech, stream, system::SystemVoice,
+};
 use std::{
     collections::VecDeque,
-    io::{self, Read, Write},
-    process::Stdio,
+    io::{self, Read},
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
@@ -149,18 +152,19 @@ enum Voice {
     #[default]
     Unknown,
     Account(Account),
-    /// macOS's `say`.
-    System,
+    /// The platform's local speech synthesizer (`say` on macOS,
+    /// `spd-say`/`espeak-ng`/`espeak` on Linux).
+    System(SystemVoice),
     Silent,
 }
 
 impl Voice {
     fn fallback() -> Self {
-        if cfg!(target_os = "macos") {
-            Self::System
-        } else {
-            Self::Silent
-        }
+        Self::from_system(SystemVoice::detect())
+    }
+
+    fn from_system(system: Option<SystemVoice>) -> Self {
+        system.map_or(Self::Silent, Self::System)
     }
 }
 
@@ -221,11 +225,13 @@ impl Shared {
     }
 
     /// The speaking voice failed: say why and read the rest without it.
-    fn fall_back(&self, problem: String) {
+    fn fall_back(&self, problem: String) -> Voice {
+        let fallback = Voice::fallback();
         let mut state = self.lock();
         state.problem = Some(problem);
-        state.voice = Voice::fallback();
+        state.voice = fallback.clone();
         state.queue.forget_audio();
+        fallback
     }
 }
 
@@ -258,12 +264,11 @@ fn run(shared: &Shared) {
                 if shared.cancelled() {
                     break;
                 }
-                shared.fall_back(problem);
-                voice = Voice::fallback();
+                voice = shared.fall_back(problem);
             }
         }
-        if let Voice::System = voice
-            && let Err(err) = say(&piece.text, shared)
+        if let Voice::System(system) = &voice
+            && let Err(err) = system.speak(&piece.text, || shared.cancelled())
         {
             shared.lock().problem = Some(err.to_string());
         }
@@ -311,31 +316,6 @@ fn play_streamed(
         std::thread::sleep(POLL);
     }
     Ok(())
-}
-
-/// Reads `text` with `/usr/bin/say`, killed as soon as playback stops.
-fn say(text: &str, shared: &Shared) -> io::Result<()> {
-    let mut child = sheprd_client::new_command("/usr/bin/say")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    // Text on standard input, so a piece starting with "-" is not an option.
-    let written = child
-        .stdin
-        .take()
-        .map_or(Ok(()), |mut input| input.write_all(text.as_bytes()));
-    loop {
-        if written.is_err() || shared.cancelled() {
-            let _ = child.kill();
-            child.wait()?;
-            return written;
-        }
-        if child.try_wait()?.is_some() {
-            return Ok(());
-        }
-        std::thread::sleep(POLL);
-    }
 }
 
 /// A speech download that a player can read while it is still arriving.
@@ -592,19 +572,48 @@ mod tests {
             provider,
             voice: provider.default_voice().into(),
             key: secrecy::SecretString::from("key").into(),
+            address: None,
+            model: None,
         };
-        let (_, body, answer) = speech_request(&account(Provider::ElevenLabs), "Hi.");
+        let (_, body, answer) = speech_request(&account(Provider::ElevenLabs), "Hi.").unwrap();
         assert_eq!(body["model_id"], "eleven_flash_v2_5");
         assert_eq!(answer, Answer::Mp3);
-        let (_, body, answer) = speech_request(&account(Provider::OpenAI), "Hi.");
+        let (_, body, answer) = speech_request(&account(Provider::OpenAI), "Hi.").unwrap();
         assert_eq!(body["response_format"], "pcm");
         assert_eq!(answer, Answer::Pcm(24_000));
-        let (url, _, answer) = speech_request(&account(Provider::Deepgram), "Hi.");
+        let (url, _, answer) = speech_request(&account(Provider::Deepgram), "Hi.").unwrap();
         assert!(url.contains("encoding=linear16&container=none&sample_rate=24000"));
         assert_eq!(answer, Answer::Pcm(24_000));
-        let (url, _, answer) = speech_request(&account(Provider::Gemini), "Hi.");
+        let (url, _, answer) = speech_request(&account(Provider::Gemini), "Hi.").unwrap();
         assert!(url.ends_with(":streamGenerateContent?alt=sse"));
         assert_eq!(answer, Answer::Events);
+        // A service of the user's own: their address, OpenAI's path.
+        let custom = |address: Option<&str>, model: Option<&str>| Account {
+            provider: Provider::Custom,
+            voice: "alloy".into(),
+            key: secrecy::SecretString::from("").into(),
+            address: address.map(str::to_owned),
+            model: model.map(str::to_owned),
+        };
+        let (url, body, answer) =
+            speech_request(&custom(Some("http://localhost:8000/v1/"), None), "Hi.").unwrap();
+        assert_eq!(url, "http://localhost:8000/v1/audio/speech");
+        assert_eq!(body["model"], Provider::CUSTOM_MODEL);
+        // Not MP3: stricter servers answer only 'wav' or 'pcm'.
+        assert_eq!(body["response_format"], "wav");
+        // WAV, uncompressed: the read is capped for it, not for MP3.
+        assert_eq!(answer, Answer::Wav);
+        let named = speech_request(
+            &custom(Some("https://box.example/v1"), Some("kokoro")),
+            "Hi.",
+        )
+        .unwrap()
+        .1;
+        assert_eq!(named["model"], "kokoro");
+        assert!(matches!(
+            speech_request(&custom(None, None), "Hi."),
+            Err(crate::voice::Error::Invalid)
+        ));
     }
 
     #[test]
@@ -614,5 +623,10 @@ mod tests {
         assert!(!reply.done());
         assert_eq!(reply.saying(), None);
         assert_eq!(reply.said(), "");
+    }
+
+    #[test]
+    fn missing_system_voice_falls_back_to_silent() {
+        assert!(matches!(Voice::from_system(None), Voice::Silent));
     }
 }

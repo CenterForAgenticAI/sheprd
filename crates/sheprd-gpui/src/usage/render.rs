@@ -6,7 +6,7 @@
 
 use super::{
     Reading,
-    model::{Severity, Window as Limit},
+    model::{Report, Severity, Window as Limit},
     panel::PANEL_GAP,
     text,
 };
@@ -222,38 +222,8 @@ impl SheprdWindow {
                 )
             });
         };
-        let mut labels = div()
-            .flex()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .gap(px(4.));
-        match self.config.status_bar.usage {
-            Detail::Compact => {
-                if let Some(tightest) = report.tightest() {
-                    labels = labels.child(
-                        div()
-                            .text_color(rgb(color(tightest.used.into(), theme, theme.foreground)))
-                            .child(format!("{}%", tightest.percent())),
-                    );
-                }
-            }
-            Detail::Detailed => {
-                if let Some(tightest) = report.tightest() {
-                    segment = segment.child(meter(tightest, theme));
-                }
-                for (index, window) in bar_windows(&report.windows).enumerate() {
-                    if index > 0 {
-                        labels = labels.child(div().text_color(rgb(theme.muted)).child("·"));
-                    }
-                    labels = labels.child(
-                        div()
-                            .text_color(rgb(color(window.used.into(), theme, theme.foreground)))
-                            .child(text::bar_label(window, now)),
-                    );
-                }
-            }
-        }
+        let (tightest, mut labels) = bar_figures(report, self.config.status_bar.usage, theme, now);
+        segment = segment.children(tightest);
         // A service that meters money or credits rather than a window shows
         // what is left or spent.
         if report.windows.is_empty()
@@ -272,6 +242,48 @@ impl SheprdWindow {
                         .child("!"),
                 )
             })
+    }
+}
+
+/// A segment's meter, when detailed, and its shares. Settings' live preview
+/// draws a sample report with it too.
+pub(crate) fn bar_figures(
+    report: &Report,
+    detail: Detail,
+    theme: &crate::config::Theme,
+    now: SystemTime,
+) -> (Option<Div>, Div) {
+    let mut labels = div()
+        .flex()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .gap(px(4.));
+    let tightest = report.tightest();
+    match detail {
+        Detail::Compact => {
+            if let Some(tightest) = tightest {
+                labels = labels.child(
+                    div()
+                        .text_color(rgb(color(tightest.used.into(), theme, theme.foreground)))
+                        .child(format!("{}%", tightest.percent())),
+                );
+            }
+            (None, labels)
+        }
+        Detail::Detailed => {
+            for (index, window) in bar_windows(&report.windows).enumerate() {
+                if index > 0 {
+                    labels = labels.child(div().text_color(rgb(theme.muted)).child("·"));
+                }
+                labels = labels.child(
+                    div()
+                        .text_color(rgb(color(window.used.into(), theme, theme.foreground)))
+                        .child(text::bar_label(window, now)),
+                );
+            }
+            (tightest.map(|window| meter(window, theme)), labels)
+        }
     }
 }
 
@@ -294,7 +306,7 @@ pub(super) fn color(severity: Severity, theme: &crate::config::Theme, normal: u3
     }
 }
 
-fn meter(window: &Limit, theme: &crate::config::Theme) -> impl IntoElement {
+fn meter(window: &Limit, theme: &crate::config::Theme) -> Div {
     div()
         .w(px(METER_WIDTH))
         .h(px(5.))

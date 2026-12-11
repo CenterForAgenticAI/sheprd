@@ -17,6 +17,8 @@ async fn home_sends_a_terminal_agents_preview_when_it_is_read() {
         .send(ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            auth: false,
+            changes: false,
             view: View::Home,
             since: None,
             size: None,

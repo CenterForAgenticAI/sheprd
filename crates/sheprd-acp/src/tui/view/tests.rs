@@ -308,4 +308,62 @@ fn program_status_follows_the_transcript() {
         ..Transcript::default()
     };
     assert_eq!(program_status(&idle), "idle");
+    let signing_in = Transcript {
+        auth: Some(sheprd_chat_protocol::AuthPrompt {
+            agent: "claude".into(),
+            agent_name: "Claude".into(),
+            methods: Vec::new(),
+            state: sheprd_chat_protocol::AuthState::Required {
+                message: "Sign in".into(),
+            },
+        }),
+        ..idle
+    };
+    assert_eq!(program_status(&signing_in), "blocked:kind=auth");
+}
+
+#[test]
+fn terminal_title_uses_latest_prompt_without_agent_prefix() {
+    assert_eq!(terminal_title(&Transcript::default()), None);
+
+    let mut transcript = Transcript::new("Antigravity");
+    assert_eq!(terminal_title(&transcript).as_deref(), Some("Antigravity"));
+
+    transcript.entries.push(Entry {
+        id: EntryId(1),
+        kind: EntryKind::User {
+            text: format!(
+                "fix the\ntab title\n{}notes.md",
+                sheprd_chat_protocol::ATTACHED
+            ),
+            files: 1,
+            note: None,
+            guest: None,
+        },
+    });
+    assert_eq!(
+        terminal_title(&transcript).as_deref(),
+        Some("fix the tab title")
+    );
+
+    transcript.agent = "Claude".to_owned();
+    assert_eq!(
+        terminal_title(&transcript).as_deref(),
+        Some("fix the tab title"),
+        "switching agents keeps the prompt title"
+    );
+
+    transcript.entries.push(Entry {
+        id: EntryId(2),
+        kind: EntryKind::User {
+            text: "second \u{1b}]0;evil\u{7} prompt".to_owned(),
+            files: 0,
+            note: None,
+            guest: None,
+        },
+    });
+    assert_eq!(
+        terminal_title(&transcript).as_deref(),
+        Some("second ]0;evil prompt")
+    );
 }

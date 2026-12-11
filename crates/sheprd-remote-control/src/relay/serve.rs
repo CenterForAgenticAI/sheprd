@@ -35,6 +35,14 @@ pub(super) async fn session(
 }
 
 async fn serve(relays: &Relays, incoming: Incoming, route: RouteId, served: Served) -> Result<()> {
+    // An install link's fetch: the relay itself dialed, for iOS, which
+    // fetches in the clear; it gets the shared app and nothing else.
+    if let Some(file) = relays.install_file(&incoming.key) {
+        let state_dir = served.state.auth().state_dir().to_owned();
+        return super::install::send(&state_dir, &file, incoming.send)
+            .await
+            .map_err(super::Error::Install);
+    }
     let Served { router, state, tls } = served;
     let state = &state;
     let tunnel_keys = &relays.keys.tunnel;
@@ -218,12 +226,17 @@ async fn fleet_session(
     (remote, hash): (&[u8; 32], &[u8; 32]),
     mut tunnel: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 ) -> Result<()> {
-    use crate::control::fleet::removal::{PROOF_LEN, PURPOSE_REMOVAL, PURPOSE_SSH, proves};
+    use crate::control::fleet::removal::{
+        PROOF_LEN, PURPOSE_FOLLOW, PURPOSE_REMOVAL, PURPOSE_SSH, PURPOSE_SYNC, proves,
+    };
     let mut first = [0];
     tokio::io::AsyncReadExt::read_exact(&mut tunnel, &mut first)
         .await
         .map_err(super::Error::Ssh)?;
-    if !matches!(first[0], PURPOSE_REMOVAL | PURPOSE_SSH) {
+    if !matches!(
+        first[0],
+        PURPOSE_REMOVAL | PURPOSE_SSH | PURPOSE_SYNC | PURPOSE_FOLLOW
+    ) {
         // No purpose byte, so no proof: the member's only if an earlier
         // session proved this key for it.
         let proven = fleet
@@ -266,6 +279,14 @@ async fn fleet_session(
     match first[0] {
         PURPOSE_REMOVAL => {
             crate::fleet::removals::serve(fleet.clone(), &fleet.inbound, &mut tunnel).await;
+            Ok(())
+        }
+        PURPOSE_SYNC => {
+            crate::fleet::spread::serve(fleet.clone(), peer.member, &mut tunnel).await;
+            Ok(())
+        }
+        PURPOSE_FOLLOW => {
+            crate::fleet::spread::follow(fleet.clone(), peer.member, &mut tunnel).await;
             Ok(())
         }
         _ if peer.ssh => {

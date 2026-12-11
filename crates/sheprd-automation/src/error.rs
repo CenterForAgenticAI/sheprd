@@ -18,7 +18,9 @@ pub enum Error {
     Luau(#[from] sheprd_luau::Error),
     #[error("the script declares no caps; call sheprd.caps {{ ... }} at its top level")]
     MissingCaps,
-    #[error("the script declares no trigger; add sheprd.at, sheprd.every or sheprd.cron")]
+    #[error(
+        "the script declares no trigger; add sheprd.at, sheprd.every, sheprd.cron or sheprd.on_commit"
+    )]
     NoTriggers,
     #[error("could not read {}", path.display())]
     Read {
@@ -141,6 +143,8 @@ pub enum Problem {
     Empty(&'static str),
     #[error("`{0}` is missing")]
     Missing(&'static str),
+    #[error("invalid rail panel: {0}")]
+    RailPanel(String),
     #[error("`{field}` must be {range}")]
     Range {
         field: &'static str,

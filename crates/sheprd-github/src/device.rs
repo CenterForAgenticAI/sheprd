@@ -165,28 +165,40 @@ pub(super) fn profile_from(
         login: String,
         avatar_url: String,
     }
-    let reply = agent(&server, Duration::from_secs(15))
-        .get(format!("{}/user", server.rest_root()))
-        .header("User-Agent", "Sheprd")
-        .header("Accept", "application/vnd.github+json")
-        .header("Authorization", authorization(&token)?)
-        .call()
-        .map_err(log::network("profile"))?;
-    // Only classic OAuth tokens, which `gh auth login` issues, list scopes;
-    // a token without the header is not judged by it.
-    let source = if github_cli {
-        Source::GitHubCli {
-            repo_scope: repo_scope(
-                reply
-                    .headers()
-                    .get("x-oauth-scopes")
-                    .and_then(|value| value.to_str().ok()),
-            ),
-        }
+    let (user, source): (User, Source) = if let Some(transport) = crate::transport::transport() {
+        let reply = transport.send(crate::transport::TransportRequest {
+            method: crate::transport::TransportMethod::Get,
+            server: &server,
+            path: "/user",
+            body: None,
+        })?;
+        let user: User = crate::transport::parse_response("profile", &reply)?;
+        (user, Source::Token)
     } else {
-        Source::Token
+        let reply = agent(&server, Duration::from_secs(15))
+            .get(format!("{}/user", server.rest_root()))
+            .header("User-Agent", "Sheprd")
+            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", authorization(&token)?)
+            .call()
+            .map_err(log::network("profile"))?;
+        // Only classic OAuth tokens, which `gh auth login` issues, list scopes;
+        // a token without the header is not judged by it.
+        let source = if github_cli {
+            Source::GitHubCli {
+                repo_scope: repo_scope(
+                    reply
+                        .headers()
+                        .get("x-oauth-scopes")
+                        .and_then(|value| value.to_str().ok()),
+                ),
+            }
+        } else {
+            Source::Token
+        };
+        let user: User = response("profile", reply)?;
+        (user, source)
     };
-    let user: User = response("profile", reply)?;
     // The login is shown in the menu and logged, never persisted or placed in a
     // URL, so GitHub stays the authority on the shape of its own account names.
     // Enterprise managed users (`handle_shortcode`) are why guessing that shape

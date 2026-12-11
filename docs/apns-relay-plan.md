@@ -210,6 +210,13 @@ Every step can be repeated, so recovery needs no coordination:
 Unpairing a computer revokes that computer's handles for the device. Deleting
 the app lets the credential expire, and APNs reports the tokens gone.
 
+The phone makes separate handles for each pairing (computer fingerprint and the
+device id it gave the phone) and for its own self tests, because the relay
+revokes by handle. A handle shared between pairings would stop working for
+all of them once any computer dropped its record of the phone. When the relay
+answers `gone` to a test push, the phone forgets that handle and makes a
+new one.
+
 ## Opt-in
 
 Relay delivery is on by default on both sides, and either side turns it off.

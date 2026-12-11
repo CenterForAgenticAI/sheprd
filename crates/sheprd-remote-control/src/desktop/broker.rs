@@ -234,7 +234,22 @@ mod unix {
             let _ = io::copy(&mut input, &mut to_broker);
             let _ = to_broker.shutdown(Shutdown::Write);
         });
-        let _ = io::copy(&mut from_broker, &mut output);
+        // Flush every chunk: `std::io::stdout()` is line-buffered, so
+        // `io::copy` without flushing deadlocks SSH handshakes when a small
+        // encrypted frame without `\n` stays in `LineWriter`'s buffer.
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            match from_broker.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if output.write_all(&buf[..n]).is_err() || output.flush().is_err() {
+                        break;
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
         let _ = output.flush();
         let _ = from_broker.get_ref().shutdown(Shutdown::Both);
     }

@@ -4,21 +4,25 @@
 // i18n: migrated
 
 mod access;
+pub(crate) mod activity;
 mod details;
 mod hosted;
 mod icons;
+pub(crate) mod machines;
 mod panel;
 mod render;
 mod section;
 pub(crate) mod text;
 mod ui;
+pub(crate) mod you;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) use access::KeychainGrants;
+pub(crate) use icons::path as icon_path;
 pub(crate) use panel::PANEL_WIDTH;
-pub(crate) use render::Hint;
+pub(crate) use render::{Hint, bar_figures};
 pub(crate) use sheprd_usage::{
     Access, Host, Provider, Reading, Shell, Usage, UsageConfig, model, registry, service,
 };

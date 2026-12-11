@@ -5,21 +5,23 @@
 //! first next time, in every window and across runs.
 
 mod backend;
+mod remembered;
+
+pub(crate) use remembered::Remembered;
+#[cfg(test)]
+use remembered::{Saved, parse};
 
 use crate::{
     SheprdWindow,
     config::ChatAgents,
     i18n::{Localize, fl},
-    state::Answer,
-    state_file,
     teleport::{AgentKind, Host},
 };
 use gpui::{
-    AnyElement, App, AppContext, Context, Global, InteractiveElement, IntoElement, ParentElement,
-    Role, SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div,
-    prelude::FluentBuilder, px, rgb,
+    AnyElement, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Role,
+    SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::FluentBuilder,
+    px, rgb,
 };
-use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::Agent;
 use std::{
     path::PathBuf,
@@ -29,9 +31,6 @@ use std::{
     },
 };
 
-/// The file only ever holds one short agent name and a flag.
-const MAX_FILE_BYTES: u64 = 256;
-const FILE: &str = "worktree-landing.json";
 /// The width of each row's label, so both rows' tiles start at one edge.
 const LINE_LABEL_WIDTH: f32 = 76.;
 
@@ -71,8 +70,7 @@ fn terminal_agent(agent: Agent) -> Option<AgentKind> {
 }
 
 /// The chat `herdr-acp` runs for `kind`, if it runs one.
-#[cfg(test)]
-fn chat_agent(kind: AgentKind) -> Option<Agent> {
+pub(crate) fn chat_agent(kind: AgentKind) -> Option<Agent> {
     match kind {
         AgentKind::Antigravity => Some(Agent::Antigravity),
         AgentKind::Claude => Some(Agent::Claude),
@@ -94,139 +92,6 @@ fn chat_binaries(agent: Agent) -> impl Iterator<Item = &'static str> {
         .map(|(program, _)| *program)
         .filter(|program| *program != "npx");
     native.into_iter().chain(acp)
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Saved {
-    /// The agent kind's name; see [`AgentKind::parse`]. Absent for the terminal.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    agent: Option<String>,
-    /// Whether the agent opens as a chat. Absent, as older files have it,
-    /// for an agent in the terminal.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    chat: bool,
-}
-
-impl From<Landing> for Saved {
-    fn from(landing: Landing) -> Self {
-        let (agent, chat) = match landing {
-            Landing::Terminal => (None, false),
-            Landing::Agent(kind) => (Some(kind.name()), false),
-            Landing::Chat(agent) => (Some(agent.name()), true),
-        };
-        Self {
-            agent: agent.map(str::to_owned),
-            chat,
-        }
-    }
-}
-
-/// An unknown agent, from a newer or edited file, lands in the terminal.
-fn parse(bytes: &[u8]) -> crate::Result<Landing> {
-    let saved: Saved = serde_json::from_slice(bytes)?;
-    let Some(name) = saved.agent.as_deref() else {
-        return Ok(Landing::Terminal);
-    };
-    Ok(if saved.chat {
-        name.parse().map_or(Landing::Terminal, Landing::Chat)
-    } else {
-        AgentKind::parse(name).map_or(Landing::Terminal, Landing::Agent)
-    })
-}
-
-/// The landing chosen last, kept for the next dialog.
-#[derive(Default)]
-pub(crate) struct Remembered {
-    landing: Landing,
-    writer: Option<state_file::Writer<Saved>>,
-    quitting: bool,
-}
-
-impl Global for Remembered {}
-
-impl Remembered {
-    fn path() -> Option<PathBuf> {
-        crate::preferences::state_dir().map(|dir| dir.join(FILE))
-    }
-
-    /// Called before starting GPUI. A missing or damaged file lands in the terminal.
-    pub(crate) fn load() -> Self {
-        Self::at(Self::path())
-    }
-
-    fn at(path: Option<PathBuf>) -> Self {
-        let landing = path
-            .as_deref()
-            .map(|path| {
-                state_file::read(path, MAX_FILE_BYTES)
-                    .and_then(|bytes| bytes.as_deref().map_or(Ok(Landing::Terminal), parse))
-            })
-            .transpose()
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "Cannot restore the new worktree landing");
-                None
-            })
-            .unwrap_or_default();
-        let writer = path.and_then(|path| {
-            state_file::Writer::start("worktree-landing", path)
-                .inspect_err(|error| {
-                    tracing::warn!(%error, "Cannot start the worktree landing worker");
-                })
-                .ok()
-        });
-        Self {
-            landing,
-            writer,
-            quitting: false,
-        }
-    }
-
-    pub(crate) fn install(self, cx: &mut App) {
-        cx.set_global(self);
-        cx.on_app_quit(|cx| {
-            let remembered = cx.global_mut::<Self>();
-            remembered.quitting = true;
-            let writer = remembered.writer.take();
-            cx.background_executor().spawn(async move {
-                if let Some(writer) = writer {
-                    writer.finish();
-                }
-            })
-        })
-        .detach();
-    }
-
-    /// The landing the next dialog offers first.
-    pub(crate) fn landing(cx: &App) -> Landing {
-        cx.try_global::<Self>()
-            .map_or(Landing::Terminal, |remembered| remembered.landing)
-    }
-
-    /// Remember `landing`, creating an unsaved store for fixtures that never
-    /// installed one.
-    pub(crate) fn record(landing: Landing, cx: &mut App) {
-        if !cx.has_global::<Self>() {
-            cx.set_global(Self::default());
-        }
-        let remembered = cx.global_mut::<Self>();
-        if remembered.landing == landing {
-            return;
-        }
-        remembered.landing = landing;
-        if remembered.quitting {
-            return;
-        }
-        if let Some(writer) = &remembered.writer {
-            writer.save(landing.into());
-        }
-    }
-
-    #[cfg(test)]
-    fn finish(&mut self) {
-        if let Some(writer) = self.writer.take() {
-            writer.finish();
-        }
-    }
 }
 
 /// The dialog's landing rows: what is chosen, and the agents its host has.
@@ -458,40 +323,21 @@ fn agent_name(kind: AgentKind) -> String {
     format!("{}-{}", kind.name(), &hex[..8])
 }
 
-/// A new worktree's landing, kept from its creation request until the
-/// daemon answers, so closing the dialog meanwhile does not drop it.
+/// A new worktree's landing, kept by its background creation until the
+/// daemon answers, which fences it to its connection and boot.
 #[derive(Debug)]
 pub(crate) struct Launch {
-    /// The correlated `worktree.create` this landing is for.
-    request: String,
-    /// The selection epoch and connection generation it was sent under.
-    endpoint: (u64, u64),
-    boot: String,
     landing: Landing,
     host: Host,
 }
 
 impl Launch {
-    /// `picker`'s choice for creation request `request`, sent on boot `boot`
-    /// under the `endpoint` fence.
-    pub(crate) fn new(request: &str, endpoint: (u64, u64), boot: &str, picker: &Picker) -> Self {
+    /// `picker`'s choice.
+    pub(crate) fn new(picker: &Picker) -> Self {
         Self {
-            request: request.to_owned(),
-            endpoint,
-            boot: boot.to_owned(),
             landing: picker.chosen,
             host: picker.host.clone(),
         }
-    }
-
-    /// Whether an answer on this connection and boot can still be for it.
-    pub(crate) fn current(&self, endpoint: (u64, u64), boot: Option<&str>) -> bool {
-        self.endpoint == endpoint && boot == Some(self.boot.as_str())
-    }
-
-    /// The creation request this landing waits on.
-    pub(crate) fn request(&self) -> &str {
-        &self.request
     }
 }
 
@@ -611,16 +457,6 @@ impl SheprdWindow {
                 picker.offer_chats(agents);
             }
         }
-    }
-
-    /// Land the checkout the open dialog's request created. Its answer
-    /// also sits in the landing's own slot, which is released.
-    pub(crate) fn land_created(&mut self, response: &serde_json::Value, cx: &mut Context<Self>) {
-        let Some(launch) = self.landing_launch.take() else {
-            return;
-        };
-        let _ = self.take_answer(Answer::Landing, launch.request());
-        self.land(launch, response, cx);
     }
 
     /// Remember `launch`'s choice and start its agent in the created root

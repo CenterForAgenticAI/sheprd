@@ -8,6 +8,8 @@ mod launch;
 mod memory;
 mod phone_app;
 mod spoken;
+mod starts;
+mod suggest;
 
 /// The built-in text for a person at `origin`.
 fn describe(origin: Origin) -> String {
@@ -345,6 +347,7 @@ fn a_phone_is_told_to_attach_pictures_rather_than_give_paths() {
     assert!(text.contains("cannot open files or folders"));
     assert!(text.contains("![what it shows](/absolute/path.png)"));
     assert!(text.contains("caption, shown over it"));
+    assert!(text.contains("instead of drawing captions into the image itself"));
     assert!(text.contains("PNG screenshot"));
     assert!(text.contains("small"));
 }
@@ -353,8 +356,11 @@ fn a_phone_is_told_to_attach_pictures_rather_than_give_paths() {
 fn the_desktop_on_this_computer_may_use_paths_and_browser_tabs() {
     let text = describe(DESKTOP);
     assert!(text.contains("paths are fine"));
+    assert!(text.contains("caption, shown over it"));
+    assert!(text.contains("instead of drawing captions into the image itself"));
     assert!(text.contains("sheprd browser open"));
     let terminal = describe(Origin::new(Device::Terminal, Via::Local));
+    assert!(terminal.contains("caption, shown over it"));
     assert!(!terminal.contains("sheprd browser open"));
 }
 
@@ -363,6 +369,8 @@ fn the_desktop_on_another_computer_cannot_open_paths_here() {
     let text = describe(Origin::new(Device::Desktop, Via::Remote));
     assert!(text.contains("over SSH"));
     assert!(text.contains("cannot open files or folders"));
+    assert!(text.contains("caption, shown over it"));
+    assert!(text.contains("instead of drawing captions into the image itself"));
     assert!(!text.contains("small"));
 }
 

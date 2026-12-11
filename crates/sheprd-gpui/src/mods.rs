@@ -10,12 +10,15 @@
 //! lists the folder, so a new mod starts and a removed one stops by itself.
 
 mod activity;
+pub(crate) mod chat_rail;
 mod config;
 mod error;
 mod panel;
 mod render;
 mod scan;
 mod state;
+#[cfg(test)]
+pub(crate) use state::MAX_CHAT_ITEMS;
 mod worker;
 
 #[cfg(test)]
@@ -24,6 +27,7 @@ mod tests;
 
 pub(crate) use config::Config;
 pub(crate) use error::Error;
+pub(crate) use render::{Axis, CHAT_COMPONENT_TARGET, Painter};
 
 use crate::SheprdWindow;
 use sheprd_mods::{Data, LogLine, Manifest, Node, Pace, State};
@@ -54,6 +58,8 @@ pub(crate) struct Mods {
     panel: panel::PanelState,
     /// The built-in changed-files section in that panel.
     pub(crate) changes: crate::changes_panel::ChangesPanel,
+    /// The Luau chat rail worker and per-pane trees.
+    pub(crate) chat_rail: chat_rail::ChatRailHost,
 }
 
 impl Default for Mods {
@@ -70,6 +76,7 @@ impl Default for Mods {
             pace: Pace::new(STATE_GAP),
             panel: panel::PanelState::default(),
             changes: crate::changes_panel::ChangesPanel::default(),
+            chat_rail: chat_rail::ChatRailHost::default(),
         }
     }
 }
@@ -100,6 +107,8 @@ pub(crate) struct Polled {
     pub changed: bool,
     /// Catalog commands clicks asked for, in order.
     pub commands: Vec<sheprd_commands::Command>,
+    /// Chat actions clicks asked for, in order.
+    pub chat_effects: Vec<chat_rail::RailEffect>,
 }
 
 impl Mods {
@@ -203,6 +212,7 @@ impl Mods {
                 entry.log.push_back(line);
             }
             polled.commands.extend(report.commands);
+            polled.chat_effects.extend(report.chat_effects);
         }
         polled
     }
@@ -258,6 +268,15 @@ impl Mods {
         self.dir.as_deref()
     }
 
+    /// Names of installed mods that declare `places = ["chat_rail"]`.
+    pub(crate) fn chat_rail_mod_names(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| entry.places().contains(&sheprd_mods::Place::ChatRail))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     /// The mods to run: the folder's, minus those turned off. The scanner
     /// starts on first use and stops when mods are turned off.
     fn wanted(&mut self, config: &Config) -> BTreeSet<String> {
@@ -289,16 +308,253 @@ impl SheprdWindow {
             cx.notify();
         }
         if self.mods.wants_state(now) {
-            let state = self.mods_state();
+            let state = self.mods_state(window, cx);
             self.mods.offer(state, now);
         }
         let polled = self.mods.poll(&self.config.mods);
         for command in polled.commands {
             self.run_mod_command(command, window, cx);
         }
+        for effect in polled.chat_effects {
+            self.run_chat_rail_effect(None, effect, window, cx);
+        }
         if polled.changed {
             cx.notify();
         }
+    }
+
+    /// Whether the active `[chat] rail` setting runs a custom Luau rail worker.
+    /// Built-in modes (`"luau"` and `"classic"`) draw the native GPUI sidebar
+    /// (with drag-and-drop section ordering, rich GitHub stats, and interactive
+    /// agent panels); a custom mod turned off via `[mods] enabled = false` or
+    /// `[mods] disabled` stops its worker and falls back to the native rail.
+    pub(crate) fn chat_rail_uses_luau(&self) -> bool {
+        match &self.config.chat.rail {
+            crate::config::ChatRailMode::Classic | crate::config::ChatRailMode::Luau => false,
+            crate::config::ChatRailMode::Mod(name) => {
+                self.config.mods.enabled && !self.config.mods.disabled.contains(name)
+            }
+        }
+    }
+
+    /// Synchronizes the Luau chat rail worker with `[chat] rail` and visible
+    /// chat panes, draining any updated trees or click effects.
+    pub(crate) fn poll_chat_rail(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let source = match &self.config.chat.rail {
+            crate::config::ChatRailMode::Classic | crate::config::ChatRailMode::Luau => None,
+            crate::config::ChatRailMode::Mod(name) => {
+                if !self.config.mods.enabled || self.config.mods.disabled.contains(name) {
+                    None
+                } else {
+                    self.mods
+                        .dir()
+                        .map(|dir| chat_rail::RailSource::Dir(dir.join(name)))
+                }
+            }
+        };
+        let mut changed = self.mods.chat_rail.sync(source);
+        {
+            let focused = self.focused_chat_pane_id(window, cx);
+            for pane_id in focused.into_iter().chain(self.on_screen_chat_panes(cx)) {
+                self.poll_chat_main_ci(&pane_id, cx);
+            }
+            self.poll_wanted_main_ci(cx);
+        }
+        #[cfg(feature = "greptile")]
+        if !self.chat_rail_uses_luau() {
+            let focused = self.focused_chat_pane_id(window, cx);
+            for pane_id in focused.into_iter().chain(self.on_screen_chat_panes(cx)) {
+                self.poll_chat_greptile(&pane_id, cx);
+            }
+        }
+        if self.chat_rail_uses_luau() {
+            let now_ms = crate::chat::now_ms();
+            let on_screen = self.on_screen_chat_panes(cx);
+            let painted = self.chat_turns.panes();
+            let focused = self.focused_chat_pane_id(window, cx);
+            let mut visible = Vec::new();
+            for pane_id in focused.into_iter().chain(on_screen).chain(painted) {
+                if visible.len() >= chat_rail::MAX_PANES {
+                    break;
+                }
+                if !visible.contains(&pane_id) {
+                    visible.push(pane_id);
+                }
+            }
+            let live = self
+                .chats
+                .panes()
+                .filter(|chat| chat.available())
+                .map(|chat| chat.target.pane_id.clone())
+                .collect();
+            let locale = crate::i18n::shown_locale();
+            #[cfg(feature = "greptile")]
+            for pane_id in &visible {
+                self.poll_chat_greptile(pane_id, cx);
+            }
+            let greptile_rev = {
+                #[cfg(feature = "greptile")]
+                {
+                    self.greptile.revision()
+                }
+                #[cfg(not(feature = "greptile"))]
+                {
+                    0
+                }
+            };
+            let visible_stamps = visible
+                .into_iter()
+                .filter_map(|pane_id| {
+                    let chat = self.chats.pane(&pane_id).filter(|chat| chat.available())?;
+                    let transcript = chat.session.transcript();
+                    let own_pull = self.chat_own_pull_request(chat).map(|pull| pull.url);
+                    let needs_second_tick = transcript.running().total() > 0
+                        || !transcript.pull_requests.is_empty()
+                        || own_pull.is_some();
+                    let stamp = chat_rail::PaneStamp {
+                        changes: chat.session.changes(),
+                        changed_len: chat.prepared.changed().len(),
+                        tick_sec: if needs_second_tick { now_ms / 1000 } else { 0 },
+                        locale: locale.clone(),
+                        greptile_rev,
+                        own_pull,
+                    };
+                    Some((pane_id, stamp))
+                })
+                .collect();
+            let mut host = std::mem::take(&mut self.mods.chat_rail);
+            host.offer_stamped(visible_stamps, live, |pane_id| {
+                let chat = self.chats.pane(pane_id).filter(|chat| chat.available())?;
+                Some(self.chat_mod_state(chat, now_ms, cx))
+            });
+            self.mods.chat_rail = host;
+        }
+        let polled = self.mods.chat_rail.poll();
+        changed |= polled.changed;
+        for (pane_id, effect) in polled.effects {
+            self.run_chat_rail_effect(Some(&pane_id), effect, window, cx);
+        }
+        changed
+    }
+
+    pub(crate) fn send_to_chat_rail(
+        &mut self,
+        pane_id: &str,
+        msg: Data,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Err(error) = self.mods.chat_rail.send(pane_id, msg) {
+            self.show_flash(crate::window::Flash::warning(error.to_string()), cx);
+        }
+    }
+
+    pub(crate) fn stop_chat_activity(
+        &mut self,
+        pane_id: &str,
+        call_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let allowed = self.chats.pane(pane_id).is_some_and(|chat| {
+            let transcript = chat.session.transcript();
+            !transcript.read_only
+                && transcript.activities.iter().any(|activity| {
+                    activity.call_id == call_id && activity.is_running() && activity.stoppable
+                })
+        });
+        if allowed {
+            self.chat_send(
+                pane_id,
+                sheprd_chat_protocol::Command::StopActivity {
+                    call_id: call_id.to_owned(),
+                },
+                cx,
+            );
+        }
+    }
+
+    /// Validates a mod-supplied `https://` URL through [`crate::browser::WebUrl`]
+    /// before handing it to the OS URL opener.
+    pub(crate) fn open_mod_external_url(&self, url: &str, cx: &mut gpui::Context<Self>) {
+        let Ok(parsed) = crate::browser::WebUrl::try_from(url) else {
+            return;
+        };
+        if parsed.as_str().starts_with("https://") {
+            cx.open_url(parsed.as_str());
+        }
+    }
+
+    fn run_chat_rail_effect(
+        &mut self,
+        pane_id: Option<&str>,
+        effect: chat_rail::RailEffect,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match effect {
+            chat_rail::RailEffect::Command(command) => self.run_mod_command(command, window, cx),
+            chat_rail::RailEffect::ChatInspect(call_id) => {
+                let target = pane_id
+                    .map(str::to_owned)
+                    .or_else(|| self.focused_chat_pane_id(window, cx));
+                if let Some(pane) = target {
+                    self.go_to_chat_call(&pane, &call_id, cx);
+                }
+            }
+            chat_rail::RailEffect::ChatStop(call_id) => {
+                let target = pane_id
+                    .map(str::to_owned)
+                    .or_else(|| self.focused_chat_pane_id(window, cx));
+                if let Some(pane) = target {
+                    self.stop_chat_activity(&pane, &call_id, cx);
+                }
+            }
+            chat_rail::RailEffect::OpenUrl(url) => self.open_mod_external_url(&url, cx),
+            chat_rail::RailEffect::ChatDraftGreptile(finding_id) => {
+                #[cfg(feature = "greptile")]
+                {
+                    let target = pane_id
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane) = target {
+                        self.draft_greptile_fix_by_id(&pane, &finding_id, cx);
+                        cx.notify();
+                    }
+                }
+                #[cfg(not(feature = "greptile"))]
+                let _ = finding_id;
+            }
+            chat_rail::RailEffect::ChatRefreshGreptile => {
+                #[cfg(feature = "greptile")]
+                {
+                    let target = pane_id
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane) = target {
+                        self.refresh_chat_greptile(&pane, cx);
+                    }
+                }
+            }
+            chat_rail::RailEffect::ChatTriggerGreptile => {
+                #[cfg(feature = "greptile")]
+                {
+                    let target = pane_id
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane) = target {
+                        self.trigger_chat_greptile_review(&pane, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn chat_rail_pending(&self) -> bool {
+        self.chat_rail_uses_luau() && self.mods.chat_rail.is_pending()
     }
 }
 

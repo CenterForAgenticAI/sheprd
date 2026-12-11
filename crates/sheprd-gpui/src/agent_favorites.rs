@@ -208,7 +208,7 @@ impl AgentFavorites {
             .filter_map(|(id, daemon)| {
                 let interval = match daemon {
                     Daemon::Local => LOCAL_INTERVAL,
-                    Daemon::Remote(_) => REMOTE_INTERVAL,
+                    Daemon::Remote(_) => crate::stagger::period(id, REMOTE_INTERVAL),
                 };
                 let link = this.links.get(id);
                 if !link.is_none_or(|link| link.due(interval)) {

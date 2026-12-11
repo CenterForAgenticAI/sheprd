@@ -155,6 +155,7 @@ pub fn request(command: Command, snapshot: &ClientShellSnapshot) -> Option<(Meth
         | Command::ToggleMenuBar
         | Command::ToggleModPanel
         | Command::ToggleAllHosts
+        | Command::TogglePauseRemoteHosts
         | Command::FocusNextRegion
         | Command::FocusPreviousRegion
         | Command::ToggleZenMode
@@ -165,6 +166,7 @@ pub fn request(command: Command, snapshot: &ClientShellSnapshot) -> Option<(Meth
         | Command::NewCoreTerminal
         | Command::MirrorCorePane
         | Command::ConvertToChat
+        | Command::ResumeChat
         | Command::IncreaseFontSize
         | Command::DecreaseFontSize
         | Command::ResetFontSize
@@ -182,6 +184,7 @@ pub fn request(command: Command, snapshot: &ClientShellSnapshot) -> Option<(Meth
         | Command::Quit
         | Command::Logs
         | Command::About
+        | Command::TakeTour
         | Command::OpenNotificationTarget
         | Command::NewBrowserTab
         | Command::OpenOrchestrator
@@ -219,7 +222,9 @@ pub fn request(command: Command, snapshot: &ClientShellSnapshot) -> Option<(Meth
         | Command::PreviousAgent
         | Command::NextAgent
         | Command::AgentNumber(_)
-        | Command::ReloadConfig => return None,
+        | Command::ReloadConfig
+        | Command::TryDemo
+        | Command::DemoJournal => return None,
     })
 }
 

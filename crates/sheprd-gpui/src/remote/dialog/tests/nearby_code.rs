@@ -17,7 +17,6 @@ fn nearby_daemon(_: &Path, request: &Request) -> Result<Response, control::Error
 #[gpui::test]
 fn the_code_shows_as_soon_as_a_nearby_device_has_it(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, nearby_daemon);
-    open(&view, cx);
     cx.run_until_parked();
     wait(cx);
     assert!(matches!(
@@ -27,7 +26,19 @@ fn the_code_shows_as_soon_as_a_nearby_device_has_it(cx: &mut TestAppContext) {
     draw(cx);
     assert!(cx.debug_bounds("remote-pair-nearby-code").is_some());
     assert!(cx.debug_bounds("remote-pair-code").is_some());
+    assert!(cx.debug_bounds("remote-pair-nearby-loader").is_some());
     // The QR gives way: someone else scanning now would only race the
     // device already pairing.
     assert!(cx.debug_bounds("remote-pair-qr").is_none());
+}
+
+#[gpui::test]
+fn requesting_the_first_qr_shows_loaders_immediately(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, true, nearby_daemon);
+    view.update(cx, |view, _| {
+        view.dialog.pairing = Pairing::new(true);
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("remote-pair-qr-loader").is_some());
+    assert!(cx.debug_bounds("remote-pair-asking-loader").is_some());
 }

@@ -182,11 +182,13 @@ async fn a_removal_exchange_open_across_a_scrub_cannot_restore_the_fleet() {
     join(&a, &b);
     // The exchange began while b was in a's fleet.
     let serving = b.fleet.inner().log.as_ref().unwrap().fleet();
-    b.fleet.receive_in(serving, a.ops(), now_ms()).unwrap();
+    b.fleet
+        .receive_in(serving, None, a.ops(), now_ms())
+        .unwrap();
     assert_eq!(b.ask(Ask::Scrub { session: None }), Answer::Done);
     // Its history, which admits b's key, joins nothing now.
     assert!(matches!(
-        b.fleet.receive_in(serving, a.ops(), now_ms()),
+        b.fleet.receive_in(serving, None, a.ops(), now_ms()),
         Err(Error::NoFleet)
     ));
     assert!(b.fleet.inner().log.is_none());

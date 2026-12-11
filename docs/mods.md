@@ -23,7 +23,8 @@ subfolders and symbolic links are never read. A mod has at most 64 such
 files, 256 KiB each and 1 MiB in all.
 
 `crates/sheprd-gpui/mods/agents` (a status bar item),
-`crates/sheprd-gpui/mods/workspace` (a mod panel section), and
+`crates/sheprd-gpui/mods/workspace` (a mod panel section),
+`crates/sheprd-gpui/mods/chat-rail` (the bundled ACP chat right pane), and
 `crates/sheprd-gpui/mods/dashboard` (an activity bar app) are complete
 examples: copy one into the mods folder to try it.
 
@@ -32,7 +33,7 @@ examples: copy one into the mods folder to try it.
 ```toml
 name = "agents"          # lowercase letters, digits, and hyphens
 api = 1                  # the mod API it was written for
-places = ["status_bar"]  # "status_bar", "sidebar", "panel"
+places = ["status_bar"]  # "status_bar", "sidebar", "panel", "chat_rail"
 commands = [{ id = "names", title = "Show agent names in the status bar" }]
 ```
 
@@ -58,6 +59,20 @@ palette (`toggle_mod_panel`, bindable to a key) or `sheprd mod panel
 hide` hides it, and its left edge resizes it. Watch `focus` to describe the
 focused workspace: its `name`, `path`, and IDs to match against `agents` and
 `workspaces`.
+
+### A chat right pane mod
+
+```toml
+places = ["chat_rail"]
+```
+
+By default, native ACP chats draw their right-hand rail with the bundled Luau
+script (`crates/sheprd-gpui/mods/chat-rail/main.luau`). Copy that folder into
+`<config>/sheprd/gpui-mods/<your-name>/` (changing `name` to match the folder),
+edit `main.luau`, and pick it in **Settings > Chat > Chat right pane** or set
+`rail = "<your-name>"` under `[chat]` in `config-gpui.toml` (`"luau"` selects
+the bundled layout and `"classic"` restores the built-in Rust rail). Each open
+chat pane gets its own Luau state and receives that pane's live `app.chat` data.
 
 ### An activity bar app
 
@@ -104,6 +119,10 @@ return herdr.mod({
     palette would (`sheprd commands` lists them). Only a click or a
     palette command may run one; from a timer it is ignored and logged.
   - `herdr.timer(seconds, msg)` sends `msg` once, after 1 to 86400 seconds.
+  - `herdr.send(summary, data)` hands the chat a result. Only a component an
+    agent draws in a chat message has a chat to send to, and only after a
+    click (see `sheprd-luau` in
+    [Rich chat](rich-chat.md)); in a mod it is ignored and logged.
 - `view(state, app)` returns the tree to draw, or `nil` to draw nothing. It runs when a watched topic
   changes or `update` ran, at most ten times a second.
 - `herdr.log(...)` writes a line that `sheprd mod logs <name>` shows, and
@@ -119,10 +138,19 @@ of those. Functions cannot be messages, so a tree stays plain data.
 | Topic | Value |
 | --- | --- |
 | `hosts` | List of `{ id, name, connected }` |
-| `workspaces` | List of `{ id, host, name, focused, tabs = { { id, name, focused } } }` |
-| `agents` | `{ all, idle, working, blocked, done }`, each a list of `{ id, host, workspace, name, status }` |
+| `workspaces` | List of `{ id, host, name, focused, keeper, tabs = { { id, name, focused, backend } } }` |
+| `agents` | `{ all, idle, working, blocked, done }`, each a list of `{ id, host, workspace, name, status, backend }` |
+| `chat` | Active chat state (or `nil`): `{ pane, busy, read_only, plan, subagents, shells, monitors, tasks, changed, pull_requests, main_ci, labels }`. `main_ci` is set when a local chat's checkout has the default branch out: `{ title, summary, tone, branch, headline, short_oid, url, checks = { { name, tone, url } } }`, its checks the failed then running ones. Each of `pull_requests` has `mentioned`, false for the one of the branch the chat's workspace has out |
 | `focus` | `{ host, workspace, tab, name, path }`: the selected host's focused workspace, its name and folder |
 | `usage`, `pull_request` | Not filled yet |
+
+`keeper` says who keeps a workspace: `"herdr"` for Herdr 1's, `"sheprd"` for
+those Sheprd keeps over Herdr 2 and tmux. `backend` says what runs a tab's or
+an agent's terminal: `"herdr"`, `"core"` (Herdr 2), or `"tmux"`. IDs are only
+unique within one host and backend: a Herdr 2 tab's ID is Sheprd's tab number
+and its agent's ID is the terminal's. A command a mod runs while a Sheprd
+workspace is in front with no terminal pane to act on does nothing and shows a
+warning saying so.
 
 ### Elements
 
@@ -132,16 +160,16 @@ Unknown keys are refused, so a typo is reported where it is.
 
 | Element | Keys |
 | --- | --- |
-| `row`, `column` | `gap` (`none`, `small`, `normal`, `large`), `align` (`stretch`, the default, `start`, `center`, `end`), children |
+| `row`, `column` | `gap` (`none`, `small`, `normal`, `large`), `align` (`stretch`, the default, `start`, `center`, `end`), optional `id`, `expanded`, `aria_label`, and click action (`command`, `msg`, `inspect`, `stop`, or `open_url`), children |
 | `list` | children, divided by lines |
-| `text` | `text`, `tone`, `size` (`small`, `normal`, `large`), `weight` (`normal`, `bold`), `truncate` |
+| `text` | `text`, `tone`, `size` (`small`, `normal`, `large`), `weight` (`normal`, `bold`), `truncate`, `strike` |
 | `badge` | `text`, `tone` |
-| `button` | `label` and/or `name` (an app icon); `command` (a catalog command) or `msg`; `tone`, `disabled` |
+| `button` | `label` and/or `name` (an app icon); `command`, `msg`, `inspect`, `stop`, or `open_url`; `tone`, `disabled`, optional `id`, `aria_label` |
 | `icon` | `name` (an app icon, such as `chevron-right`), `tone` |
-| `toggle` | `label`, `on`, `msg` |
+| `toggle` | `label`, `on`, `msg`, optional `id` |
 | `progress` | `value` from 0 to 1, or none while unknown; `tone` |
 | `meter` | `value` from 0 to 1, `label`, `tone` |
-| `link` | `label`, `url` (`https://` only); opens in a browser tab |
+| `link` | `label`, `url` (`https://` only), optional `id`; opens in a browser tab |
 | `tooltip` | `text`, one child |
 | `spacer`, `divider` | none |
 

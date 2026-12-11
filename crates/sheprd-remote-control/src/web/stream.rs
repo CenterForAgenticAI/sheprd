@@ -158,6 +158,8 @@ async fn follow_chat(state: &Shared, pane: &str, sender: &mpsc::Sender<Sse>) {
     };
     let (_, mut events) = link.subscribe();
     let mut layout = state.hub.watch_layout();
+    let mut machines = state.machines.subscribe();
+    let mut displays = state.displays.subscribe();
     // The turn as this phone holds it, which the next patch builds on.
     let mut sent: Option<render::Turn> = None;
     loop {
@@ -167,11 +169,20 @@ async fn follow_chat(state: &Shared, pane: &str, sender: &mpsc::Sender<Sse>) {
             return;
         };
         let view = link.view();
+        let (machine, display) =
+            super::fragments::active_live_for(state, &current.boot, pane, &workspace.id);
         let mut patch = Patch {
-            regions: render::chat_patches(workspace, row, &view, render::now_ms())
-                .into_iter()
-                .map(|(id, markup)| (id.to_owned(), markup.into_string()))
-                .collect(),
+            regions: render::chat_patches_with_live(
+                workspace,
+                row,
+                &view,
+                render::now_ms(),
+                machine.as_ref(),
+                display.as_ref(),
+            )
+            .into_iter()
+            .map(|(id, markup)| (id.to_owned(), markup.into_string()))
+            .collect(),
             ..Patch::default()
         };
         let turn = render::Turn::new(row, &view);
@@ -198,6 +209,8 @@ async fn follow_chat(state: &Shared, pane: &str, sender: &mpsc::Sender<Sse>) {
                 }
             },
             changed = layout.changed() => if changed.is_err() { return },
+            changed = machines.changed() => if changed.is_err() { return },
+            changed = displays.changed() => if changed.is_err() { return },
             () = sender.closed() => return,
         }
         tokio::time::sleep(CHAT_COALESCE).await;

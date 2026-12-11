@@ -27,7 +27,7 @@ impl SheprdWindow {
         for texture in self.chats.take_released() {
             cx.drop_image(texture, Some(window));
         }
-        #[cfg(any(target_os = "macos", windows))]
+        crate::machine::stream::texture::drop_retired(window, cx);
         for page in self.chats.take_closed_pages() {
             self.close_chat_page(page);
         }
@@ -63,7 +63,7 @@ impl SheprdWindow {
 
     /// The keys of the panes on screen that could show a chat, attached
     /// or not, so discovery attaches them before any other.
-    pub(in crate::chat) fn on_screen_chat_panes(&self, cx: &App) -> Vec<String> {
+    pub(crate) fn on_screen_chat_panes(&self, cx: &App) -> Vec<String> {
         let primary = self.primary_group();
         let groups = self.drawn_group_slots();
         let terminal_shown = self.live.surface_ready()
