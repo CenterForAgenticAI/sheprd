@@ -773,6 +773,34 @@ class ReleaseSecurity(unittest.TestCase):
         self.assertIn(b"missing, empty, or symlink", result.stdout)
         self.assertNotIn(b"Signing:", result.stdout)
 
+    def test_sign_action_retries_sigstore_and_still_fails_closed(self):
+        text = (ROOT / ".github/actions/sign-artifacts/action.yml").read_text()
+        code = "\n".join(line[8:] for line in text.split("      run: |\n", 1)[1].splitlines())
+        for failures, expected in ((3, 0), (99, 1)):
+            with tempfile.TemporaryDirectory() as temp:
+                tool, calls = Path(temp) / "cosign", Path(temp) / "calls"
+                tool.write_text(f'''#!/usr/bin/env bash
+echo "$7" >> "{calls}"
+[[ $(wc -l < "{calls}") -gt {failures} ]] || exit 1
+printf signature > "$4"
+printf certificate > "$6"
+''')
+                tool.chmod(0o755)
+                for name in ("one.bin", "two.bin"):
+                    (Path(temp) / name).write_text(name)
+                result = subprocess.run(["bash", "-c", code], cwd=temp, capture_output=True, text=True,
+                                        env=dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}",
+                                                 SIGSTORE_RETRY_DELAY="0", FILES_PATTERN="one.bin two.bin"))
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                signed = calls.read_text().split()
+                if expected == 0:
+                    self.assertEqual(signed, ["one.bin"] * 4 + ["two.bin"])
+                    self.assertIn("Signed 2 file(s).", result.stdout)
+                else:
+                    # Nothing after a file that could not be signed.
+                    self.assertEqual(signed, ["one.bin"] * 10)
+                    self.assertNotIn("Signed", result.stdout)
+
     def test_sign_action_preserves_raw_updater_signature(self):
         raw = (self.path / "update-manifest.sig").read_bytes()
         for path in self.path.iterdir():
