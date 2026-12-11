@@ -71,11 +71,12 @@ reads. Move `RUN_LABEL` there too; `herdr_core.rs` re-exports it.
   rows (`CoreAgent`) and `core_overview_rows` already hold.
 - Herdr 1: the status Sheprd polls has only `RunSummary` values, and the
   panes an agent step used are in `StepRecord.pane`, which only `runs show
-  ID` returns. `RunSummary` therefore gains an optional `agents` list: the
-  pane or terminal each agent step of the run opened (`#[serde(default)]`,
-  so a status from an older daemon reads as empty). Sheprd matches a row's
-  pane against it. Report structs accept unknown fields, so older desktops
-  ignore the new list. Status keeps only the last 50 runs, so an agent from
+  ID` returns. `RunSummary` therefore gains an optional `agent_panes` list:
+  the pane or terminal each agent step of the run opened
+  (`#[serde(default)]`, so a status from an older daemon reads as empty).
+  It sits beside the existing `agents` count, which stays as it is. Sheprd
+  matches a row's pane against it. Report structs accept unknown fields, so
+  older desktops ignore the new list. Status keeps only the last 50 runs, so an agent from
   an older run loses its tag; that is acceptable for a hint. Do not match
   on agent names, which people can reuse.
 
@@ -190,7 +191,7 @@ an agent or a Luau view.
 ## Phases
 
 1. Origin tag on desktop (Herdr 2 label, Herdr 1 join through
-   `RunSummary.agents`, filter). Small; its only report change is that
+   `RunSummary.agent_panes`, filter). Small; its only report change is that
    optional list.
 2. Needs-you items on desktop, with `approved_before`.
 3. `confirm` in the daemon, `confirms`/`confirm` commands, desktop card and
@@ -211,7 +212,7 @@ misread.
 - Sidebar and Overview rows show the chip for a labelled Herdr 2 terminal
   and for a Herdr 1 pane matched through a run step, and not for others.
 - `needs_you` covers each cause; an older status without `approved_before`,
-  `agents`, or `waiting` still loads, and a status with them still loads
+  `agent_panes`, or `waiting` still loads, and a status with them still loads
   into the current report types (fixture of each direction).
 - Plan text and both outcomes for `confirm`, with and without `check`.
 - The runner: allow continues, deny stops, timeout stops, stop during the
