@@ -413,6 +413,8 @@ data class ChatStart(
 @Serializable
 data class NewOptions(
     val agents: List<AgentChoice> = emptyList(),
+    /** The computer's home folder, for a chat outside any project; null from one too old to tell. */
+    val home: String? = null,
     val recent: List<String> = emptyList(),
     val roots: List<Root> = emptyList(),
 ) {
@@ -445,6 +447,10 @@ data class NewOptions(
         }
         return agents.firstOrNull()
     }
+
+    /** The agent a new workspace starts with: [chosen], else the last workspace's, else the last one started. */
+    fun startingAgent(chosen: String?, recent: RecentWorkspace.Made?, recentAgent: String): AgentChoice? =
+        agent(listOf(chosen, recent?.workspace?.agent, recentAgent, "claude"))
 }
 
 @Serializable
@@ -488,6 +494,10 @@ data class NewWorkspaceRequest(
     val title: String? = null,
     val source: Source? = null,
     val opens: String? = null,
+    /** A workspace of its own even when one is already in [cwd], for a chat outside any project. */
+    val separate: Boolean = false,
+    /** What a finder chat looks through ([AskAgent]); an older computer ignores it. */
+    val find: Find? = null,
 ) {
     @Serializable
     data class Source(

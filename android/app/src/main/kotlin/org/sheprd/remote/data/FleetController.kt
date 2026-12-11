@@ -40,12 +40,14 @@ import org.sheprd.github.ReactionContent
 import org.sheprd.github.ReactionGroup
 import org.sheprd.model.AgentPicks
 import org.sheprd.model.ApiModels
+import org.sheprd.model.AskAgent
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatItem
 import org.sheprd.model.ChatSnapshot
 import org.sheprd.model.Computer
+import org.sheprd.model.Created
 import org.sheprd.model.Cursor
 import org.sheprd.model.CursorChange
 import org.sheprd.model.DemoData
@@ -296,6 +298,11 @@ class FleetController(
         }
         saved.forEach { startLink(it) }
         syncSystemSurfaces()
+    }
+
+    /** Says [text] along the bottom of the screen. */
+    fun notify(text: String) {
+        _state.update { it.copy(notice = text) }
     }
 
     fun clearNotice() {
@@ -802,6 +809,27 @@ class FleetController(
                 if (started && req.opens != "shell") recordRecentAgent(req.agent)
             }
         }.onFailure { if (it is CancellationException) throw it }
+    }
+
+    /** Starts the agent chats that look for what a search missed. */
+    val finder = AgentFinder(
+        scope = scope,
+        options = ::newOptions,
+        agent = { options ->
+            val last = settings.value.recentAgent
+            options.startingAgent(null, recentWorkspace(), last)?.id ?: last.ifBlank { "claude" }
+        },
+        start = { device, req, origin -> startCreation(device, req, origin) },
+        create = { device, req, origin ->
+            createWorkspace(device, req).map { creations.made(device, req, origin, Created(pane = it?.pane)) }
+        },
+    )
+
+    /** Asks an agent on [device] to look for [query] among what every paired computer lists. */
+    fun askAgent(query: String, device: String, origin: String) = finder.ask(query, device, origin) {
+        val shown = _state.value
+        val pulls = shown.pullRequests?.let { it.mine + it.reviewRequested }.orEmpty()
+        AskAgent.places(shown.machines.map { it.computer to it.home }, pulls.associate { it.url to it.title })
     }
 
     /** What the last workspace was made with, from this phone or another: the New Workspace form opens with it. */

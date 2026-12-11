@@ -83,6 +83,7 @@ import org.sheprd.model.Computer
 import org.sheprd.model.ComputerTags
 import org.sheprd.model.Home
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.model.branchMatches
 import org.sheprd.model.sessionGroups
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.HostLinksCoordinator
@@ -273,7 +274,7 @@ internal fun WorkspacesScreen(
                         } else {
                             repo.workspaces.filter {
                                 q in it.label.lowercase() ||
-                                    q in it.branch.orEmpty().lowercase() ||
+                                    it.branchMatches(q) ||
                                     q in repo.label.lowercase()
                             }
                         }

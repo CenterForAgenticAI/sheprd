@@ -237,7 +237,7 @@ fun NewWorkspaceSheet(
                         val home = fleet.state.value.machines.firstOrNull { it.computer.device == selectedDevice }?.home
                         folder = recent?.folder(selectedDevice, opt, home) ?: FolderPaths.defaultFolder(opt)
                     }
-                    selectedAgent = opt.agent(listOf(selectedAgent, recent?.workspace?.agent, fleet.settings.value.recentAgent, "claude"))?.id.orEmpty()
+                    selectedAgent = opt.startingAgent(selectedAgent, recent, fleet.settings.value.recentAgent)?.id.orEmpty()
                 }
                 .onFailure { err ->
                     error = err.message

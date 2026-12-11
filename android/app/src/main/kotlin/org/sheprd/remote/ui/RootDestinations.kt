@@ -87,6 +87,10 @@ internal class TabRootActions(
     val onDismissFailedDeploy: () -> Unit,
     val onOpenVoice: () -> Unit,
     val onNewWorkspace: (String?, String?) -> Unit,
+    /** Home's search changed: its words, empty while it is closed. */
+    val onSearch: (String) -> Unit,
+    /** Where the person stands, so what is made in the background opens by itself only if they stay. */
+    val place: () -> String,
     val onNewProject: (String) -> Unit,
     val onOpenGitHubSettings: () -> Unit,
     val onSettingsPageChange: (SettingsPage) -> Unit,
@@ -118,6 +122,8 @@ internal fun TabRootContent(
             onOpenDeployServer = actions.onOpenDeployServer,
             onOpenVoice = actions.onOpenVoice,
             onNewWorkspace = { actions.onNewWorkspace(null, null) },
+            onSearch = actions.onSearch,
+            place = actions.place,
         )
 
         RootTab.WORKSPACES -> WorkspacesScreen(
@@ -178,6 +184,7 @@ internal fun DetailContent(
             onOpenWorkspace = { onPush(DetailRoute.Workspace(it)) },
             onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
             onOpenPullRequest = { onPush(DetailRoute.PullRequest(it)) },
+            onOpenRoute = { onPush(DetailRoute.of(it)) },
         )
 
         is DetailRoute.Term -> TerminalScreen(

@@ -92,6 +92,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.sheprd.github.GitHubPullSummary
+import org.sheprd.model.AgentRoute
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
@@ -100,6 +101,7 @@ import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
 import org.sheprd.model.PaneKey
 import org.sheprd.model.ScreenEffect
+import org.sheprd.model.ScreenLink
 import org.sheprd.model.SharedFileLink
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.Tool
@@ -140,6 +142,7 @@ fun ChatScreen(
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
+    onOpenRoute: (AgentRoute) -> Unit,
 ) {
     // Scope observation strictly to this chat's metadata so unrelated workspace updates across
     // the fleet never recompose an open conversation.
@@ -196,11 +199,19 @@ fun ChatScreen(
     }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
-    // A link tapped in a reply, in prose or on an action button: a shared file opens its sheet.
+    // A link tapped in a reply, in prose or on an action button: a shared file opens its sheet,
+    // and a link to a screen of this app opens there.
     val openChatLink: (String) -> Unit = { url ->
         val shared = SharedFileLink.parse(url)
-        if (shared != null) activeSharedFile = shared
-        else openWebLink(context, url, settings.linkOpening)
+        val screen = ScreenLink.parse(url)
+        when {
+            shared != null -> activeSharedFile = shared
+            screen != null -> when (val opening = ChatLinkOpening.of(screen, key.device, fleet.state.value.machines)) {
+                is ChatLinkOpening.Opens -> onOpenRoute(opening.route)
+                is ChatLinkOpening.Refused -> fleet.notify(opening.message)
+            }
+            else -> openWebLink(context, url, settings.linkOpening)
+        }
     }
     var openedPicture by remember(key) { mutableStateOf<Long?>(null) }
     // Kept per pane outside this screen, so leaving the chat or rotating keeps the message.
