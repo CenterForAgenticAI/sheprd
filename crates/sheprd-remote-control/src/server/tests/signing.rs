@@ -445,6 +445,8 @@ async fn silence_leaves_a_commit_unsigned_and_the_next_ones_at_once() {
     assert!(named.ends_with(b"feat: one\n"));
     assert_eq!(computer.decide(&request.id, Decision::Deny).await, "denied");
     assert!(!finish(tag).await.status.success());
+    // Git before 2.45 makes it unsigned when its signing program just fails.
+    assert_eq!(computer.text(&["tag", "--list"]), "");
 }
 
 #[tokio::test(flavor = "multi_thread")]

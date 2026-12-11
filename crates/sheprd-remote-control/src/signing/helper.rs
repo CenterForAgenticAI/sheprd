@@ -66,14 +66,48 @@ pub fn run(args: &[OsString]) -> ExitCode {
     let Some(buffer) = signing(args) else {
         return own::pass(args);
     };
-    match sign(args, &buffer) {
-        Ok(code) => code,
-        Err(error) => {
-            // Git shows this to whoever ran it.
-            eprintln!("Sheprd: {error}");
-            ExitCode::FAILURE
-        }
+    let code = sign(args, &buffer).unwrap_or_else(|error| {
+        // Git shows this to whoever ran it.
+        eprintln!("Sheprd: {error}");
+        1
+    });
+    if code != 0 && fs::read(&buffer).is_ok_and(|object| object.starts_with(b"object ")) {
+        return no_tag(code);
     }
+    ExitCode::from(code)
+}
+
+/// Ends with `code`, so that the `git` asking makes no tag. Before 2.45 it
+/// takes a failed SSH signature for an empty one, and makes the tag
+/// unsigned. Saying it worked and leaving no signature to read stops it
+/// instead, though it then hides why; before 2.39 not even that does.
+fn no_tag(code: u8) -> ExitCode {
+    match git(&["version"]).as_deref().and_then(version) {
+        Some(version) if version < (2, 39) => {
+            #[cfg(unix)]
+            if let Some(git) = parent().filter(|pid| is_git(*pid)) {
+                let _ = rustix::process::kill_process(git, rustix::process::Signal::TERM);
+            }
+            ExitCode::from(code)
+        }
+        Some(version) if version < (2, 45) => ExitCode::SUCCESS,
+        _ => ExitCode::from(code),
+    }
+}
+
+/// Whether `pid` runs `git`: once that one is killed, this process's parent
+/// is whatever runs the person's session.
+#[cfg(unix)]
+fn is_git(pid: rustix::process::Pid) -> bool {
+    let pid = pid.as_raw_nonzero().to_string();
+    output(sheprd_client::new_command("ps").args(["-o", "comm=", "-p", &pid]))
+        .is_some_and(|name| Path::new(&name).file_name() == Some(OsStr::new("git")))
+}
+
+/// The first two numbers of `git version 2.43.0`.
+fn version(text: &str) -> Option<(u32, u32)> {
+    let mut numbers = text.strip_prefix("git version ")?.split('.');
+    Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
 }
 
 /// The file to sign, when Git asks for its own kind of signature.
@@ -87,7 +121,8 @@ fn signing(args: &[OsString]) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn sign(args: &[OsString], buffer: &Path) -> Result<ExitCode, Error> {
+/// The exit code to give Git.
+fn sign(args: &[OsString], buffer: &Path) -> Result<u8, Error> {
     let object = fs::read(buffer)?;
     // A signed push's certificate: GitHub does not use it, and a device
     // signs only what it can describe.
@@ -113,7 +148,7 @@ fn sign(args: &[OsString], buffer: &Path) -> Result<ExitCode, Error> {
     let mut name = buffer.as_os_str().to_owned();
     name.push(".sig");
     fs::write(PathBuf::from(name), signature)?;
-    Ok(ExitCode::SUCCESS)
+    Ok(0)
 }
 
 /// Where the daemon's control endpoint is.
@@ -232,4 +267,18 @@ pub fn print_key() -> ExitCode {
     let key = key.unwrap_or_else(|| "ssh-none AAAA".to_owned());
     println!("key::{key}");
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    #[test]
+    fn reads_gits_version() {
+        use super::version;
+        assert_eq!(version("git version 2.43.0"), Some((2, 43)));
+        assert_eq!(version("git version 2.54.0 (Apple Git-157)"), Some((2, 54)));
+        assert_eq!(version("git version 2.56.1.windows.1"), Some((2, 56)));
+        assert_eq!(version("git version 3.0-rc1"), None);
+        assert_eq!(version("something else"), None);
+    }
 }
