@@ -55,7 +55,13 @@ fn row_matches(row: &Row, words: &[String]) -> bool {
     {
         return true;
     }
+    // Beside other words, it is one of them: `#2206 claude`.
+    let pull = row
+        .pr
+        .map(|pr| format!("PR #{}", pr.number))
+        .unwrap_or_default();
     let fields = [
+        pull.as_str(),
         row.title.as_str(),
         row.detail.as_str(),
         row.doing.as_deref().unwrap_or_default(),

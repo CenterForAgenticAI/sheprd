@@ -21,6 +21,10 @@ fn a_pull_requests_number_finds_its_row_however_it_is_typed() {
     for query in ["2206", "#2206", "PR 2206", "pr #2206", "PR#22"] {
         assert_eq!(sections(query), 1, "{query}");
     }
+    for query in ["#2206 claude", "claude PR 2206"] {
+        assert_eq!(sections(query), 1, "{query}");
+    }
+    assert_eq!(sections("#2206 codex"), 0);
     assert_eq!(sections("2207"), 0);
     assert_eq!(sections("codex"), 1);
 }
