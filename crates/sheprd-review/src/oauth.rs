@@ -56,6 +56,7 @@ pub struct PendingOAuth {
     client_id: String,
     token_endpoint: String,
     custom_server: bool,
+    error_grace: Duration,
 }
 
 impl std::fmt::Debug for PendingOAuth {
@@ -192,10 +193,18 @@ pub fn start(
         client_id,
         token_endpoint: metadata.token_endpoint,
         custom_server,
+        error_grace: ERROR_GRACE,
     })
 }
 
 impl PendingOAuth {
+    /// Shortens the wait after an error redirect, so tests need not sleep.
+    #[cfg(test)]
+    pub(crate) fn with_error_grace(mut self, grace: Duration) -> Self {
+        self.error_grace = grace;
+        self
+    }
+
     /// Waits for the browser redirect on the loopback socket (checking
     /// `cancelled` periodically) and exchanges the authorization code for tokens.
     pub fn wait_and_exchange(self, cancelled: impl Fn() -> bool) -> Result<SavedCredential> {
@@ -213,7 +222,7 @@ impl PendingOAuth {
                     Callback::Code(code) => break code,
                     Callback::Refused(error) => {
                         if refused.is_none() {
-                            deadline = deadline.min(Instant::now() + ERROR_GRACE);
+                            deadline = deadline.min(Instant::now() + self.error_grace);
                             refused = Some(error);
                         }
                     }
