@@ -277,6 +277,11 @@ impl Daemon<'_> {
         if items.is_empty() || self.live.contains_key(&trigger.path) {
             return Ok(());
         }
+        // Recorded before the run starts: it puts back those it cannot get to,
+        // which must not be recorded after that.
+        for (slug, number, head) in &fired {
+            self.store.record_fired_pr(key, slug, *number, head, now)?;
+        }
         self.start(
             &trigger.path,
             trigger.index,
@@ -284,9 +289,9 @@ impl Daemon<'_> {
             None,
             Some(RunInput::new(InputKind::Pr, items)),
         );
-        if self.live.contains_key(&trigger.path) {
-            for (slug, number, head) in fired {
-                self.store.record_fired_pr(key, slug, number, head, now)?;
+        if !self.live.contains_key(&trigger.path) {
+            for (slug, number, _) in &fired {
+                self.store.forget_fired_pr(key, slug, *number)?;
             }
         }
         Ok(())

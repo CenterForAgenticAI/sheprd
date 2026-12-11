@@ -415,3 +415,21 @@ fn every_page_of_checks_is_read_before_ci_counts_as_failed() {
     let calls = host.fixture.calls();
     assert!(calls.contains("#2 failed: lint, docs"), "{calls}");
 }
+
+#[test]
+fn a_run_that_never_starts_keeps_its_pull_request_for_later() {
+    let host = Host::new(NOTIFY);
+    let (mut daemon, finished) = host.daemon();
+    host.prs(&[]);
+    poll(&mut daemon, 1_000);
+    host.prs(&[(2, "bbb1", "FAILURE")]);
+    // Edited since the last scan: the approval no longer fits when it starts.
+    let script = daemon.loaded.get_mut(&host.path).unwrap();
+    let approved = std::mem::replace(&mut script.source, Source::new("ci", "-- edited"));
+    poll(&mut daemon, 1_060);
+    assert!(daemon.live.is_empty(), "ran an unapproved script");
+    daemon.loaded.get_mut(&host.path).unwrap().source = approved;
+    poll(&mut daemon, 1_120);
+    assert!(daemon.live.contains_key(&host.path), "lost the failure");
+    settle(&mut daemon, &finished);
+}
