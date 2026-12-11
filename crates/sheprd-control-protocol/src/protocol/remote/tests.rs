@@ -83,6 +83,7 @@ fn remote_replies_round_trip() {
                 github_asks: 0,
                 voice_asks: 0,
                 shares: Default::default(),
+                web: None,
                 relays: Default::default(),
             })),
             error: None,

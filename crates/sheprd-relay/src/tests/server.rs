@@ -37,6 +37,11 @@ mod status_ids;
 mod through;
 mod tokens;
 mod viewer;
+mod web_dns;
+mod web_edge;
+mod web_hub;
+#[cfg(feature = "client")]
+mod web_quic;
 
 pub(crate) use crate::tests::{hello, public, sign, signing_key};
 use crate::{

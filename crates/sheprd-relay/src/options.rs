@@ -48,6 +48,29 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  WebSocket fallback is off. QUIC needs nothing.
   --share-viewer on|off          Serve browser invitations at /share/ (default off;
                                  requires --public-host and a QUIC listener for the host)
+  --web-zone ZONE                Offer web shares: browsers reach a listener's
+                                 own HTTPS at SHARE.HOST.ZONE, which this relay
+                                 answers DNS for. Delegate ZONE here with an NS
+                                 record. Off without it.
+  --web-zone-isolated            Confirm that *.ZONE is on the Public Suffix
+                                 List so browsers keep shares' cookies apart.
+                                 Required with --web-zone.
+  --web-listen ADDRESS           TCP for web shares, routed by TLS server name
+                                 (default 127.0.0.1:8444; clients reach it on 443)
+  --web-fallback HOST:PORT       Where TLS for any other name goes, with a PROXY
+                                 protocol v2 header: the relay's own HTTPS, such
+                                 as Caddy (default: closed)
+  --web-dns ADDRESS|off          The zone's DNS, UDP and TCP (default 127.0.0.1:5353;
+                                 clients reach it on 53)
+  --web-address IPS              The addresses names in the zone resolve to,
+                                 comma-separated: this relay's public IPv4 and IPv6
+  --max-web-hosts N              Listeners with web shares enabled at once
+                                 (default 32)
+  --max-acme-hosts-per-week N    Distinct hosts allowed to publish a DNS-01
+                                 challenge per 7 days (default 25)
+  --max-web-sessions-per-route N Browsers' connections per listener (default 16)
+  --web-visits-per-minute N      Browsers' connections per address and per listener
+                                 (default 240)
   --max-static-share-duration DURATION|off
                                  Longest time an encrypted static session snapshot
                                  may stay on this relay, up to 7d (default 1h on a
@@ -153,6 +176,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("listen-token-file", Kind::File),
     ("listener-silence", Kind::Duration),
     ("listens-per-minute", Kind::Count),
+    ("max-acme-hosts-per-week", Kind::Count),
     ("max-buffer", Kind::Bytes),
     ("max-connections", Kind::Count),
     ("max-connections-per-ip", Kind::Count),
@@ -167,6 +191,8 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("max-static-share-bytes", Kind::Bytes),
     ("max-static-share-duration", Kind::Text),
     ("max-transfer-per-hour", Kind::Bytes),
+    ("max-web-hosts", Kind::Count),
+    ("max-web-sessions-per-route", Kind::Count),
     ("metrics", Kind::Address),
     ("metrics-token-file", Kind::File),
     ("public-host", Kind::Text),
@@ -176,6 +202,13 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("session-bandwidth", Kind::Bytes),
     ("share-viewer", Kind::Text),
     ("total-bandwidth", Kind::Bytes),
+    ("web-address", Kind::Text),
+    ("web-dns", Kind::Address),
+    ("web-fallback", Kind::Text),
+    ("web-listen", Kind::Address),
+    ("web-visits-per-minute", Kind::Count),
+    ("web-zone", Kind::Text),
+    ("web-zone-isolated", Kind::Flag),
     // keep-sorted end
 ];
 
@@ -227,6 +260,20 @@ pub struct Options {
     pub quic_identity: Option<PathBuf>,
     /// The port clients reach QUIC on, when it differs from `quic`'s.
     pub quic_port: Option<u16>,
+    /// The addresses names in the web zone resolve to.
+    pub web_addresses: Vec<std::net::IpAddr>,
+    /// Where the web zone's DNS answers, or `None` when it is off.
+    pub web_dns: Option<SocketAddr>,
+    /// Where TLS for names outside the web zone goes: `HOST:PORT`,
+    /// resolved for each connection, so a container's name works.
+    pub web_fallback: Option<String>,
+    /// Where browsers' TCP arrives.
+    pub web_listen: SocketAddr,
+    /// The zone web shares are reached under; without it, they are off.
+    pub web_zone: Option<crate::web_share::Zone>,
+    /// Operator confirms `*.ZONE` is on the Public Suffix List so browsers
+    /// keep shares' cookies apart; required with `web_zone`.
+    pub web_zone_isolated: bool,
 }
 
 impl Default for Options {
@@ -250,6 +297,12 @@ impl Default for Options {
             quic: Some(SocketAddr::from(([127, 0, 0, 1], 8443))),
             quic_identity: None,
             quic_port: None,
+            web_addresses: Vec::new(),
+            web_dns: Some(SocketAddr::from(([127, 0, 0, 1], 5353))),
+            web_fallback: None,
+            web_listen: SocketAddr::from(([127, 0, 0, 1], 8444)),
+            web_zone: None,
+            web_zone_isolated: false,
         }
     }
 }
@@ -344,7 +397,11 @@ impl Options {
         if kind == Kind::Flag {
             // As a variable, a flag is on unless it says otherwise.
             let on = text.is_none_or(|text| !matches!(text, "0" | "false" | "no" | ""));
-            self.behind_proxy = on;
+            match name {
+                "behind-proxy" => self.behind_proxy = on,
+                "web-zone-isolated" => self.web_zone_isolated = on,
+                _ => return Err(invalid()),
+            }
             return Ok(());
         }
         let text = text.ok_or_else(invalid)?;
@@ -404,6 +461,7 @@ impl Options {
             }
             "listener-silence" => limits.listener_silence = duration()?,
             "listens-per-minute" => limits.listens_per_minute = per_minute()?,
+            "max-acme-hosts-per-week" => limits.max_acme_hosts_per_week = count()?,
             "max-buffer" => limits.max_buffer = bytes()?,
             "max-connections" => limits.max_connections = count()?,
             "max-connections-per-ip" => limits.max_connections_per_ip = count()?,
@@ -440,6 +498,8 @@ impl Options {
                 }
             }
             "max-transfer-per-hour" => limits.max_transfer_per_hour = bytes()?,
+            "max-web-hosts" => limits.max_web_hosts = count()?,
+            "max-web-sessions-per-route" => limits.max_web_sessions_per_route = count()?,
             "metrics" if text == "off" => self.metrics = None,
             "metrics" => self.metrics = Some(text.parse().map_err(|_| invalid())?),
             "metrics-token-file" => self.metrics_token = Some(read(name, text)?),
@@ -457,6 +517,28 @@ impl Options {
             }
             "session-bandwidth" => limits.session_bandwidth = bytes()?,
             "total-bandwidth" => limits.total_bandwidth = bytes()?,
+            "web-address" => {
+                self.web_addresses = text
+                    .split(',')
+                    .map(|address| address.trim().parse())
+                    .collect::<std::result::Result<_, _>>()
+                    .map_err(|_| invalid())?;
+            }
+            "web-dns" if text == "off" => self.web_dns = None,
+            "web-dns" => self.web_dns = Some(text.parse().map_err(|_| invalid())?),
+            "web-fallback" => {
+                let (host, port) = text.trim().rsplit_once(':').ok_or_else(invalid)?;
+                let port = port.parse::<u16>().ok().filter(|port| *port > 0);
+                if host.is_empty() || port.is_none() {
+                    return Err(invalid());
+                }
+                self.web_fallback = Some(text.trim().to_owned());
+            }
+            "web-listen" => self.web_listen = text.parse().map_err(|_| invalid())?,
+            "web-visits-per-minute" => limits.web_visits_per_minute = per_minute()?,
+            "web-zone" => {
+                self.web_zone = Some(crate::web_share::Zone::parse(text).ok_or_else(invalid)?);
+            }
             _ => return Err(invalid()),
         }
         Ok(())

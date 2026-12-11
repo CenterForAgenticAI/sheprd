@@ -55,6 +55,7 @@ from it but a stable pseudonym, so making one per relay is better still.
 | `quic` | `null` or absent when QUIC is off; else the UDP `port` on the same host, and `pin`, the base64url SHA-256 of the relay's QUIC certificate (DER) |
 | `websocket` | Whether the WebSocket transport answers (it needs the relay to know its public name) |
 | `share_viewer` | Optional, `false` when absent: the relay also serves a browser viewer page on the same origin. Clients that do not use it ignore it |
+| `web` | Optional, absent when off: `{"zone":"fra1.sheprd-relay.dev"}`, the zone the relay's web shares are reached under (Web shares) |
 | `static_share_max_secs` | Optional, absent when disabled: longest lifetime in seconds the relay keeps an encrypted [static snapshot](#static-snapshots) in memory (defaults to 3600 on public relays, 86400 on private relays, ceiling 604800) |
 | `install_links` | Optional, `false` when absent: the relay serves [install links](#install-links) |
 
@@ -332,6 +333,64 @@ The first counter almost always works. The listener names the public half
 with `pairing_key`; the device dials with the private half. See
 `vectors/pairing.json`.
 
+## Web shares (optional)
+
+A relay started with a web zone lets a listener publish its own HTTPS
+server to browsers, while the relay still sees only ciphertext: TLS runs
+between the browser and the listener, which holds the certificate and key.
+
+**Names.** The listener's **host label** is the first 10 bytes of
+`SHA-256("sheprd-relay/web/v1\0" ‖ route)` in lowercase base32 (RFC 4648
+alphabet, no padding): 16 characters. A share is reached at
+`SHARE.HOST.ZONE`, where `SHARE` is any DNS label the listener chooses and
+`ZONE` comes from `/v1/info`. The relay routes only by `HOST`; it never
+learns or checks `SHARE`.
+
+**Turning them on.** On its listen socket or stream, the listener sends:
+
+| Message | WebSocket | QUIC |
+| --- | --- | --- |
+| Web shares on or off | `{"t":"web","on":true}` | `0x24`, `0` or `1` |
+| DNS-01 value | `{"t":"acme_txt","value":"…"}`, or `null` to clear | `0x25`, length `43` or `0`, value |
+
+Each is answered with a status, as other listener messages are: `ok`;
+`unsupported` (10) from a relay without a zone; `offline` for a challenge
+while web shares are off. The value must be 43 base64url characters, a
+SHA-256 digest as RFC 8555 makes it. Turning web shares off ends the
+listener's browser sessions and clears its value; so does the listener
+leaving. A listener that replaces another starts with them off.
+
+**Certificates.** The listener gets a certificate for `*.HOST.ZONE` from
+an ACME CA by DNS-01: it sends the value, and the relay's DNS serves it as
+TXT at `_acme-challenge.HOST.ZONE` for up to 10 minutes. The relay answers
+DNS for the zone itself: every share name of a well-formed host label
+resolves to the relay, whether or not its listener is online; `HOST.ZONE`
+exists with no records; the zone has SOA, NS (`ns.ZONE`), and CAA
+`0 issue "letsencrypt.org; validationmethods=dns-01"`. Names outside the
+zone are refused.
+
+**Browsers.** A browser connects to the relay's web port, usually TCP 443,
+and starts TLS. The relay reads its ClientHello only as far as the
+`server_name` extension (at most 16 KiB, within 5 s), and if the name is
+a share of a listener with web shares on, tells that listener:
+
+- WebSocket: `{"t":"incoming_web","session","visitor"}`, where `visitor`
+  is the browser's address and port (`203.0.113.7:51000`,
+  `[2001:db8::7]:51000`); the listener opens `GET /v1/accept/{session}`.
+- QUIC: a stream starting with `0x11`, then the browser's address (16
+  bytes, IPv4 mapped into IPv6) and port (2, big-endian).
+
+After that the accepted socket or stream carries the browser's bytes,
+starting with the whole ClientHello as it was sent, and the listener
+answers with its own TLS. A share whose listener takes no browsers gets a
+fatal `unrecognized_name` alert. Names outside the zone may go to the
+relay's own HTTPS, with a PROXY protocol v2 header. Browsers' sessions are
+counted apart from devices' (64 per listener by default), and a change of
+dial keys never ends them.
+
+A listener never gets these messages unless it turned web shares on, so
+clients that do not use them need no change. See `vectors/web_share.json`.
+
 ## Install links
 
 A relay whose operator turns them on (`--install-links on`, which needs
@@ -369,7 +428,6 @@ answers 404. The listener answers that session in the clear, not end to
 end: the app's length as 8 bytes, big-endian (0 when it has nothing), then
 that many bytes, which the relay sends on as the response. Fetches count
 against the caller's dial rate.
-
 ## Message framing (optional)
 
 A session carries bytes. Peers that want messages can use this framing,
@@ -406,6 +464,9 @@ Defaults; an operator may change them. A test relay may use shorter ones.
 | Accept timeout | 10 s | the dial hears `timeout` |
 | Sessions per dial key | 4 | `busy` |
 | Sessions per route | 32 | `busy` |
+| Browsers' sessions per listener | 64 | the browser is closed |
+| Browsers' connections per address | 240 a minute, 60 at once | the browser is closed |
+| DNS-01 value lifetime | 10 min | no longer served |
 | Bandwidth per session | 4 MiB/s each way | throttled, not closed |
 | QUIC idle timeout | 60 s | connection closed |
 | QUIC streams per connection | 64 open | the next stream waits until one closes |
@@ -422,7 +483,9 @@ that hits one gets `limited`, 429, or 503, and should back off and retry.
   - `id` on listener messages (older relays ignore it and do not echo);
   - WebSocket pings as session activity (older relays need in-band data);
   - the `relay-banned` header (older relays send only
-    `sheprd-relay-banned`).
+    `sheprd-relay-banned`);
+  - web shares (older relays answer the messages `malformed` and close,
+    so read `web` in `/v1/info` before sending them).
 - A renamed context label would be a new protocol version, accepted beside
   the old one, never a replacement.
 
@@ -458,6 +521,7 @@ difference otherwise fails):
 | `pairing.json` | A pairing secret, the derived scalar, its public key and route |
 | `framing.json` | Messages and their framed bytes |
 | `messages.json` | The exact JSON of each control message, with and without `id`; every status and close code |
+| `web_share.json` | A host label and the names built on it, the web share messages in both transports, and a browser's stream header |
 
 Signatures in the vectors are deterministic here, but an implementation
 need only check that they verify, and that its own verify too.

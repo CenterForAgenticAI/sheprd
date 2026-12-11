@@ -314,6 +314,9 @@ async fn info(State(shared): State<Shared>) -> Json<Info> {
         )
         .to_owned(),
         websocket: shared.public_host.is_some(),
+        web: shared.hub.web_zone().map(|zone| crate::endpoint::WebInfo {
+            zone: zone.to_string(),
+        }),
     })
 }
 
@@ -489,9 +492,15 @@ async fn serve_listener(mut socket: WebSocket, hub: Arc<Hub>, address: IpAddr, h
                     hub.metrics.listen(Listen::Replaced);
                     return close_within(socket, code::REPLACED, silence).await;
                 };
-                let message = ToPeer::Incoming {
-                    key: URL_SAFE_NO_PAD.encode(incoming.key),
-                    session: incoming.session.to_string(),
+                let message = match incoming.visitor {
+                    Some(visitor) => ToPeer::IncomingWeb {
+                        session: incoming.session.to_string(),
+                        visitor: visitor.to_string(),
+                    },
+                    None => ToPeer::Incoming {
+                        key: URL_SAFE_NO_PAD.encode(incoming.key),
+                        session: incoming.session.to_string(),
+                    },
                 };
                 if !send_within(&mut socket, &message, silence).await {
                     return;

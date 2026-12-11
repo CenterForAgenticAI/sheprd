@@ -1,0 +1,39 @@
+# Web shares (docs/web-share-plan.md), on top of compose.yml: the relay
+# takes TCP 443 and routes it by TLS server name. A browser reaching
+# SHARE.HOST.$RELAY_WEB_ZONE is spliced to that host's listener, which
+# holds the certificate; every other name, the relay's own included, goes
+# to Caddy with a PROXY protocol header, so Caddy still sees callers'
+# addresses. The relay also answers DNS for the zone on port 53.
+#
+#   RELAY_DOMAIN=fra1.relay.example.org RELAY_WEB_ZONE=fra1.sheprd-relay.dev \
+#   RELAY_WEB_ADDRESS=203.0.113.5,2001:db8::5 \
+#   docker compose -f compose.yml -f compose.web.yml up -d
+#
+# Port 53: systemd-resolved's stub listener holds 127.0.0.53:53 on Ubuntu,
+# which keeps Docker from publishing 0.0.0.0:53. Set RELAY_WEB_BIND to the
+# droplet's public address, or turn the stub off (DNSStubListener=no).
+services:
+  relay:
+    environment:
+      RELAY_WEB_ZONE: ${RELAY_WEB_ZONE:?set RELAY_WEB_ZONE}
+      # Set to 1 once *.RELAY_WEB_ZONE is on the Public Suffix List (required with RELAY_WEB_ZONE).
+      RELAY_WEB_ZONE_ISOLATED: ${RELAY_WEB_ZONE_ISOLATED:-0}
+      # What names in the zone resolve to: this droplet's public addresses.
+      RELAY_WEB_ADDRESS: ${RELAY_WEB_ADDRESS:?set RELAY_WEB_ADDRESS}
+      RELAY_WEB_LISTEN: 0.0.0.0:8444
+      RELAY_WEB_DNS: 0.0.0.0:5353
+      RELAY_WEB_FALLBACK: caddy:443
+    ports:
+      - "443:8444/tcp"
+      - "${RELAY_WEB_BIND:-0.0.0.0}:53:5353/udp"
+      - "${RELAY_WEB_BIND:-0.0.0.0}:53:5353/tcp"
+
+  caddy:
+    # Reached only through the relay now: port 80 stays for ACME's HTTP-01
+    # and redirects.
+    ports: !override
+      - "80:80"
+    volumes: !override
+      - ./Caddyfile.web:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config

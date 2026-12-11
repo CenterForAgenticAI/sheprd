@@ -68,3 +68,57 @@ fn status_names_a_labelled_relay_with_its_description_and_tags() {
     assert_eq!(relay["description"], "not for public use");
     assert_eq!(relay["tags"], serde_json::json!(["eu", "private"]));
 }
+
+#[test]
+fn status_names_the_web_share_and_why_it_waits() {
+    use sheprd_remote_control::control::WebShareState;
+    let text = |web: WebShareState| {
+        let mut status = status();
+        status.web = Some(Box::new(web));
+        remote::output(&Reply::Status {
+            enabled: true,
+            status: Some(Box::new(status)),
+            error: None,
+        })
+        .unwrap()
+        .text
+        .lines()
+        .last()
+        .unwrap()
+        .to_owned()
+    };
+    let url = "https://k7q2m9xw.abcdefghijklmnop.fra1.sheprd-relay.dev/".to_owned();
+    assert_eq!(
+        text(WebShareState::Ready {
+            url: url.clone(),
+            expires: 1,
+            warning: None,
+        }),
+        format!("Web share: {url}")
+    );
+    assert_eq!(
+        text(WebShareState::Ready {
+            url: url.clone(),
+            expires: 1,
+            warning: Some("1 unexpected certificate in Certificate Transparency".into()),
+        }),
+        format!("Web share: {url} — warning: 1 unexpected certificate in Certificate Transparency")
+    );
+    assert_eq!(
+        text(WebShareState::Issuing { url: url.clone() }),
+        format!("Web share: {url} — getting its certificate")
+    );
+    assert_eq!(
+        text(WebShareState::NoZone {
+            relay: "https://relay.example.org".into()
+        }),
+        "Web share: https://relay.example.org offers no web shares"
+    );
+    assert_eq!(
+        text(WebShareState::Failed {
+            url: Some(url.clone()),
+            error: "the ACME CA refused or failed".into()
+        }),
+        format!("Web share: {url} — failed: the ACME CA refused or failed")
+    );
+}

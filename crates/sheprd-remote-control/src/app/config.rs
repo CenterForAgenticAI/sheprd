@@ -14,6 +14,7 @@
 //! presence = true              # hold phone alerts while its owner is at this computer
 //! push_relay = true            # iPhone pushes through push.sheprd.org, the only way they go
 //! relays = ["https://relay.example.org"]  # reach this computer from any network
+//! web_share = true             # the web app at a public HTTPS address, through the first relay
 //! github_hosts = ["ghe.example.com"]       # Enterprise Server hosts besides gh's
 //! ```
 //!
@@ -97,6 +98,9 @@ pub struct RemoteConfig {
     /// from any network (`docs/relay-plan.md`); `None` until the user
     /// decided, which listens on none ([`Self::relays`]).
     pub relays: Option<Vec<Relay>>,
+    /// Whether the web app is also served at a public HTTPS address under
+    /// the first relay's web zone (`docs/web-share-plan.md`); off by default.
+    pub web_share: bool,
     // keep-sorted end
 }
 
@@ -117,6 +121,7 @@ impl Default for RemoteConfig {
             presence: true,
             push_relay: true,
             relays: None,
+            web_share: false,
             // keep-sorted end
         }
     }
@@ -436,6 +441,9 @@ pub enum Edit {
     /// The whole list, as Settings shows it after adding or removing one;
     /// each keeps its label.
     Relays(Vec<Relay>),
+    /// Whether the web app is served through the first relay as a web
+    /// share.
+    WebShare(bool),
 }
 
 impl Edit {
@@ -470,6 +478,7 @@ impl Edit {
             Self::Port(port) => ("port", i64::from(port).into()),
             Self::Presence(on) => ("presence", on.into()),
             Self::PushRelay(on) => ("push_relay", on.into()),
+            Self::WebShare(on) => ("web_share", on.into()),
             Self::Relays(relays) => {
                 // Written as the daemon names them, each once, so the
                 // list matches the relays its status reports.

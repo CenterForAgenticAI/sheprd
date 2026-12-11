@@ -208,8 +208,9 @@ Today's relay WebSocket routes deliberately reject cross-origin browser access.
 Do not weaken them globally. Proposed browser profile: serve the viewer on the
 chosen relay origin and use separate, bounded share endpoints. The viewer speaks
 an application protocol through the encrypted stream; it does not try to turn a
-tunnel into an arbitrary browser HTTP origin. Private relay operators must opt
-into this profile. Native clients can use supported relays without loading their UI.
+tunnel into an arbitrary browser HTTP origin. Publishing a computer's own web
+server through a relay is a separate feature with its own opt-in
+(`docs/web-share-plan.md`). Private relay operators must opt into this profile. Native clients can use supported relays without loading their UI.
 
 Do not repurpose the current one-dial device pairing slot for multi-person
 sharing. Introduce share-scoped transport admissions with independent lifetimes,

@@ -83,6 +83,19 @@ pub async fn reach_share(endpoint: &Endpoint, expected: Option<Pin>) -> Result<(
     connect_endpoint(endpoint, expected, true).await
 }
 
+/// [`reach_pinned`], and what the relay's `/v1/info` said, read once: a
+/// listener learns there whether the relay offers web shares
+/// ([`Info::web`]) before it sends anything about them.
+pub async fn reach_with_info(
+    endpoint: &Endpoint,
+    expected: Option<Pin>,
+) -> Result<(Connection, Info)> {
+    let (addresses, reported, info) = quic(endpoint, false).await?;
+    let pin = trusted(reported, expected)?;
+    let connection = first_reachable(&addresses, ATTEMPT, |address| connect(address, pin)).await?;
+    Ok((connection, info))
+}
+
 /// Reads a relay's `/v1/info` without opening a QUIC connection.
 pub async fn fetch_info(endpoint: &Endpoint) -> Result<Info> {
     let url = endpoint.info().to_string();
@@ -90,7 +103,6 @@ pub async fn fetch_info(endpoint: &Endpoint) -> Result<Info> {
         .await
         .map_err(|_| Error::InfoFormat)?
 }
-
 async fn connect_endpoint(
     endpoint: &Endpoint,
     expected: Option<Pin>,

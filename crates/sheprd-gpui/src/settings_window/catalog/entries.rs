@@ -878,6 +878,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::RemoteControl,
+        "remote-web-share",
+        "settings-web-share-title",
+        "settings-web-share-description",
+    ),
+    entry(
+        Section::RemoteControl,
         "remote-idle",
         "settings-remote-idle",
         "settings-remote-idle-description",

@@ -181,6 +181,47 @@ told what the outside looks like. Each deploy sets these for you:
 Callers' real addresses matter: limits are per address, so behind a proxy
 without either setting, every caller would share the proxy's.
 
+## Web shares
+
+A relay can also let listeners publish their own HTTPS servers to
+browsers at `SHARE.HOST.ZONE` (`docs/web-share-plan.md`, and
+`crates/sheprd-relay/PROTOCOL.md`, Web shares). The relay stays blind: it
+routes TCP 443 by the TLS server name and never holds a share's key. Off
+unless you add `compose.web.yml`:
+
+```sh
+RELAY_DOMAIN=fra1.relay.example.org \
+RELAY_WEB_ZONE=fra1.sheprd-relay.dev \
+RELAY_WEB_ADDRESS=203.0.113.5,2001:db8::5 \
+docker compose -f compose.yml -f compose.web.yml up -d
+```
+
+It moves TCP 443 from Caddy to the relay, which hands every name outside
+the zone, its own included, to Caddy with a PROXY protocol header
+(`Caddyfile.web`), and it publishes the zone's DNS on port 53. On Ubuntu,
+systemd-resolved holds `127.0.0.53:53`: set `RELAY_WEB_BIND` to the
+droplet's public address, or turn its stub listener off.
+
+At the registrar of the zone's parent, delegate the zone to the relay,
+with glue:
+
+```text
+fra1.sheprd-relay.dev.     NS  ns.fra1.sheprd-relay.dev.
+ns.fra1.sheprd-relay.dev.  A   203.0.113.5
+ns.fra1.sheprd-relay.dev.  AAAA 2001:db8::5
+```
+
+Check it with `dig +norec @203.0.113.5 a.aaaaaaaaaaaaaaaa.fra1.sheprd-relay.dev`,
+which answers the relay's address, and `dig CAA fra1.sheprd-relay.dev`,
+which answers `0 issue "letsencrypt.org; validationmethods=dns-01"`.
+
+Before offering web shares on any relay, the parent domain needs a Public
+Suffix List entry (`*.sheprd-relay.dev`), so browsers keep shares' cookies
+apart from each other and from the parent domain, and an abuse contact on its
+apex. Every relay (open or token-protected) refuses to start with
+`RELAY_WEB_ZONE` until `RELAY_WEB_ZONE_ISOLATED=1` (`--web-zone-isolated`)
+confirms the PSL entry is in place.
+
 ## Any host with Docker
 
 ```sh

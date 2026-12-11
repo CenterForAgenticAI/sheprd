@@ -23,6 +23,8 @@
 //! | Pairing key | `0x21`, key (33), lifetime in seconds (2, big-endian, at most [`MAX_PAIRING_SECS`]) |
 //! | Invitation | `0x22`, id (16), lifetime in seconds (2, big-endian, at most [`MAX_INVITATION_SECS`]), length (2, big-endian, 1 to [`MAX_INVITATION`]), sealed bytes |
 //! | Card | `0x23`, id (16), lifetime in seconds (2, big-endian, at most [`MAX_INVITATION_SECS`]), length (4, big-endian, 1 to [`MAX_CARD`]), PNG bytes |
+//! | Web shares | `0x24`, on (1: `0` or `1`) |
+//! | ACME challenge | `0x25`, length (1: `0` to clear, or 43), value |
 //!
 //! Dial keys replace the whole set; sessions of a key no longer in it end
 //! at once. A pairing key works for one dial before it expires. An
@@ -44,12 +46,21 @@
 //! knows which device it is before the end-to-end handshake; after that,
 //! it is the session.
 //!
+//! **Web shares** ([`crate::web_share`]): a listener that turned them on
+//! also gets a stream for each browser that reaches `SHARE.HOST.ZONE`,
+//! starting with [`crate::web_share::INCOMING_WEB`] and the visitor's
+//! address; after that, it is the visitor's TLS. The ACME challenge
+//! message sets the DNS-01 value the relay serves for the listener's host.
+//!
 //! Proofs sign a context and 32 bytes exported from the signer's own TLS
 //! session (RFC 5705, label [`EXPORTER_LABEL`]). The export differs on
 //! every connection, so a proof cannot be replayed or passed through
 //! another relay, and it costs no round trip.
 
-use crate::RouteId;
+use crate::{
+    RouteId,
+    web_share::{ACME_VALUE_LEN, AcmeValue},
+};
 use sha2::{Digest, Sha256};
 
 /// The ALPN protocol id peers and relay agree on.
@@ -68,6 +79,10 @@ pub const INCOMING: u8 = 0x10;
 pub const MAX_DIAL_KEYS: usize = 64;
 /// The longest a pairing key may live.
 pub const MAX_PAIRING_SECS: u16 = 600;
+/// Bidirectional streams one QUIC connection may have open at once: a
+/// phone's sessions to a few computers, or a computer's listen stream and
+/// its sessions.
+pub const MAX_STREAMS: u32 = 64;
 /// The longest an invitation may be held: a shared session's longest life.
 pub const MAX_INVITATION_SECS: u16 = 12 * 60 * 60;
 /// The most sealed bytes one invitation may hold.
@@ -104,6 +119,9 @@ const INVITATION: u8 = 0x22;
 const INVITATION_HEADER: usize = 1 + INVITATION_ID_LEN + 2 + 2;
 const CARD: u8 = 0x23;
 const CARD_HEADER: usize = 1 + INVITATION_ID_LEN + 2 + 4;
+const WEB: u8 = 0x24;
+const ACME_TXT: u8 = 0x25;
+const _: () = assert!(ACME_VALUE_LEN <= u8::MAX as usize);
 const PUBLISH_STATIC_HEADER: usize =
     1 + INVITATION_ID_LEN + 4 + DELETE_TOKEN_LEN + 4 + INVITATION_ID_LEN + 4 + 1;
 const DELETE_STATIC_HEADER: usize = 1 + INVITATION_ID_LEN + DELETE_TOKEN_LEN + 1;
@@ -179,6 +197,11 @@ pub enum Message {
         seconds: u16,
         png: Vec<u8>,
     },
+    /// Whether browsers may reach this listener's web shares.
+    Web(bool),
+    /// The DNS-01 value the relay serves for this listener's host, or
+    /// `None` to stop serving one.
+    AcmeTxt(Option<AcmeValue>),
 }
 
 /// Why bytes are not a request or message.
@@ -198,6 +221,9 @@ pub enum Malformed {
     StaticShare,
     /// A token longer than 255 bytes cannot be encoded.
     Token,
+    /// A web share flag other than 0 or 1, or an ACME value that is not
+    /// 43 base64url characters.
+    Web,
 }
 
 /// How far a buffer gets toward a whole request or message.
@@ -466,6 +492,14 @@ impl Message {
                 bytes.extend_from_slice(png);
                 Ok(bytes)
             }
+            Self::Web(on) => Ok(vec![WEB, u8::from(*on)]),
+            Self::AcmeTxt(None) => Ok(vec![ACME_TXT, 0]),
+            Self::AcmeTxt(Some(value)) => {
+                // 43 fits a byte: `ACME_VALUE_LEN` is checked above.
+                let mut bytes = vec![ACME_TXT, ACME_VALUE_LEN as u8];
+                bytes.extend_from_slice(value.as_bytes());
+                Ok(bytes)
+            }
         }
     }
 
@@ -561,6 +595,32 @@ impl Message {
                     total,
                 ))
             }
+            WEB => match bytes.get(1) {
+                None => Ok(Parse::Need(2)),
+                Some(0) => Ok(Parse::Done(Self::Web(false), 2)),
+                Some(1) => Ok(Parse::Done(Self::Web(true), 2)),
+                Some(_) => Err(Malformed::Web),
+            },
+            ACME_TXT => {
+                let Some(&length) = bytes.get(1) else {
+                    return Ok(Parse::Need(2));
+                };
+                match usize::from(length) {
+                    0 => Ok(Parse::Done(Self::AcmeTxt(None), 2)),
+                    ACME_VALUE_LEN => {
+                        let total = 2 + ACME_VALUE_LEN;
+                        let Some(value) = bytes.get(2..total) else {
+                            return Ok(Parse::Need(total));
+                        };
+                        let value = std::str::from_utf8(value)
+                            .ok()
+                            .and_then(AcmeValue::parse)
+                            .ok_or(Malformed::Web)?;
+                        Ok(Parse::Done(Self::AcmeTxt(Some(value)), total))
+                    }
+                    _ => Err(Malformed::Web),
+                }
+            }
             other => Err(Malformed::Kind(other)),
         }
     }
@@ -591,6 +651,8 @@ pub enum Status {
     Malformed = 8,
     /// More pairing keys at once than allowed.
     TooMany = 9,
+    /// The relay does not offer what was asked: web shares without a zone.
+    Unsupported = 10,
 }
 
 impl Status {
@@ -607,6 +669,7 @@ impl Status {
             7 => Self::Full,
             8 => Self::Malformed,
             9 => Self::TooMany,
+            10 => Self::Unsupported,
             _ => return None,
         })
     }

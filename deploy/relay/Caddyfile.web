@@ -1,0 +1,36 @@
+# Caddyfile for compose.web.yml: the same as Caddyfile, behind the relay's
+# web share port, which sends a PROXY protocol header.
+{
+	servers {
+		# UDP 443 belongs to the relay's QUIC.
+		protocols h1 h2
+	}
+	# With web shares, the relay holds TCP 443 and passes every name that
+	# is not a share here, saying who called. Only the relay reaches this
+	# port, over the compose network; port 80 takes no PROXY header.
+	servers :443 {
+		protocols h1 h2
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+				allow 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+			}
+			tls
+		}
+	}
+}
+
+{$RELAY_DOMAIN} {
+	# Compress the dashboard's pages only: never the WebSocket fallback.
+	@dashboard path /dashboard*
+	encode @dashboard zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# sheprd.org/relay reads `ok` here to tell a new relay is ready.
+	header /healthz Access-Control-Allow-Origin "*"
+	# /v1/info, the dashboard, and the WebSocket fallback for networks
+	# that block UDP. The relay sees ciphertext only.
+	reverse_proxy relay:8080
+}

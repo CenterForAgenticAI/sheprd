@@ -40,6 +40,7 @@ fn status(restarted: bool) -> Status {
         github_asks: 0,
         voice_asks: 0,
         shares: Default::default(),
+        web: None,
     }
 }
 

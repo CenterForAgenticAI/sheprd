@@ -24,6 +24,21 @@ labels! {
         Dial => "dial",
         Listen => "listen",
         Quic => "quic",
+        Web => "web",
+    }
+}
+
+labels! {
+    /// How a connection to the web share port went: a browser spliced to
+    /// its share, passed to the relay's own HTTPS, or turned away.
+    Visit {
+        Busy => "busy",
+        Fallback => "fallback",
+        Limited => "limited",
+        NotTls => "not_tls",
+        Offline => "offline",
+        Spliced => "spliced",
+        Timeout => "timeout",
     }
 }
 
@@ -113,6 +128,7 @@ pub struct Metrics {
     bytes: [AtomicU64; Direction::ALL.len()],
     connections: [AtomicU64; Kind::ALL.len()],
     dials: [AtomicU64; Dial::ALL.len()],
+    visits: [AtomicU64; Visit::ALL.len()],
     duration_buckets: [AtomicU64; DURATION_BUCKETS.len()],
     duration_ms_sum: AtomicU64,
     ended: [AtomicU64; End::ALL.len()],
@@ -136,6 +152,7 @@ impl Default for Metrics {
             bytes: Default::default(),
             connections: Default::default(),
             dials: Default::default(),
+            visits: Default::default(),
             duration_buckets: Default::default(),
             duration_ms_sum: AtomicU64::default(),
             ended: Default::default(),
@@ -194,6 +211,10 @@ impl Metrics {
 
     pub fn dial(&self, outcome: Dial) {
         self.dials[outcome.index()].fetch_add(1, Relaxed);
+    }
+
+    pub fn visit(&self, outcome: Visit) {
+        self.visits[outcome.index()].fetch_add(1, Relaxed);
     }
 
     pub fn listen(&self, outcome: Listen) {
@@ -359,6 +380,16 @@ impl Metrics {
             Dial::ALL,
             Dial::label,
             |outcome| load(&self.dials[outcome.index()]),
+        );
+        series(
+            &mut out,
+            "sheprd_relay_web_visits_total",
+            "counter",
+            "Connections to the web share port, by outcome.",
+            "outcome",
+            Visit::ALL,
+            Visit::label,
+            |outcome| load(&self.visits[outcome.index()]),
         );
         series(
             &mut out,

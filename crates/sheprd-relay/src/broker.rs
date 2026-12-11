@@ -114,6 +114,8 @@ pub fn apply(hub: &Arc<Hub>, registration: &Registration, message: Message) -> S
                 Status::TooMany
             }
         }
+        Message::Web(on) => registration.set_web(on),
+        Message::AcmeTxt(value) => registration.set_acme(value),
     }
 }
 

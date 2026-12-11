@@ -34,6 +34,7 @@ fn fixture_status() -> Status {
         github_asks: 0,
         voice_asks: 0,
         shares: Default::default(),
+        web: None,
         relays,
     }
 }

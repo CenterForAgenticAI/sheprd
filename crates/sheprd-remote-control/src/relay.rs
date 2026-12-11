@@ -136,6 +136,8 @@ pub(crate) struct Relays {
     /// This computer's own listen tokens, and the file that keeps them.
     tokens: Mutex<Tokens>,
     tokens_file: PathBuf,
+    /// The web share, served through the first relay, when it is on.
+    web: Option<Arc<crate::web_share::WebShare>>,
 }
 
 /// The listeners running, once [`Relays::start`] said what they serve.
@@ -144,6 +146,8 @@ struct Running {
     started: Option<Started>,
     /// Each listening relay's own stop, by endpoint.
     listeners: BTreeMap<String, watch::Sender<bool>>,
+    /// The relay the web share was last started on: the first one.
+    web_first: Option<String>,
 }
 
 #[derive(Debug)]
@@ -191,7 +195,31 @@ impl Relays {
             eager: std::sync::atomic::AtomicBool::new(false),
             tokens: Mutex::new(relay_tokens::load(&tokens_file)),
             tokens_file,
+            web: None,
         })
+    }
+
+    /// Serves `web` through the first relay.
+    #[must_use]
+    pub(crate) fn with_web_share(mut self, web: Option<Arc<crate::web_share::WebShare>>) -> Self {
+        self.web = web;
+        self
+    }
+
+    /// The route this computer listens on, on every relay.
+    #[cfg(test)]
+    pub(crate) fn route(&self) -> sheprd_relay::RouteId {
+        self.keys.route()
+    }
+
+    /// The web share, when it is on.
+    pub(crate) fn web_share(&self) -> Option<&Arc<crate::web_share::WebShare>> {
+        self.web.as_ref()
+    }
+
+    /// Whether `endpoint` serves the web share: the first relay listened on.
+    pub(crate) fn serves_web_share(&self, endpoint: &Endpoint) -> bool {
+        self.web.is_some() && self.endpoints().first() == Some(endpoint)
     }
 
     /// Every relay to listen on: the configured ones, then the shared ones
@@ -514,13 +542,14 @@ impl Relays {
     }
 
     /// Whether anyone can dial in: a device or fleet computer that gave its
-    /// relay keys, an open pairing, or an open install link.
+    /// relay keys, an open pairing, an open install link, or the web share.
     fn needed(&self, served: &Served) -> bool {
         #[cfg(test)]
         if self.eager.load(std::sync::atomic::Ordering::Relaxed) {
             return true;
         }
-        self.pairing_key().is_some()
+        self.web.is_some()
+            || self.pairing_key().is_some()
             || listen::any_dial_key(&served.state)
             || !self.install_keys().is_empty()
     }
@@ -679,6 +708,21 @@ impl Relays {
             (false, true) => Vec::new(),
             (false, false) => std::mem::take(&mut wanted),
         };
+        // The web share lives on the first relay. When another becomes
+        // first, both it and the one before reconnect: the new one turns
+        // web shares on as it starts, and the old one starts without them.
+        let first = wanted.first().map(ToString::to_string);
+        if self.web.is_some() && running.web_first != first {
+            for key in [running.web_first.take(), first.clone()]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(stop) = running.listeners.remove(&key) {
+                    let _ = stop.send(true);
+                }
+            }
+            running.web_first = first;
+        }
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         running.listeners.retain(|key, stop| {
             let keep = wanted.iter().any(|endpoint| endpoint.to_string() == *key);
@@ -687,11 +731,6 @@ impl Relays {
                 status.remove(key);
             }
             keep
-        });
-        // A relay withdrawn while it stood by had no listener to stop.
-        status.retain(|key, _| {
-            running.listeners.contains_key(key)
-                || standby.iter().any(|endpoint| endpoint.to_string() == *key)
         });
         for endpoint in &standby {
             status.insert(endpoint.to_string(), Status::Standby);
@@ -711,6 +750,12 @@ impl Relays {
                 stopped,
             ));
         }
+        // A relay withdrawn while it stood by, or while it was restarted for
+        // the web share, left the loop above before it could forget its standing.
+        status.retain(|key, _| {
+            running.listeners.contains_key(key)
+                || standby.iter().any(|endpoint| endpoint.to_string() == *key)
+        });
         drop(status);
         drop(running);
         if !stopping {

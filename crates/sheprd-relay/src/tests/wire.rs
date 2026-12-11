@@ -157,20 +157,20 @@ fn unknown_kinds_are_refused() {
     for kind in [0x00, 0x05, 0x10, 0xff] {
         assert_eq!(Request::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
-    for kind in [0x01, 0x02, 0x24] {
+    for kind in [0x01, 0x02, 0x26] {
         assert_eq!(Message::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
 }
 
 #[test]
 fn statuses_round_trip_and_unknown_bytes_are_none() {
-    for byte in 0..=9 {
+    for byte in 0..=10 {
         assert_eq!(
             Status::from_byte(byte).map(|status| status as u8),
             Some(byte)
         );
     }
-    assert_eq!(Status::from_byte(10), None);
+    assert_eq!(Status::from_byte(11), None);
 }
 
 #[test]

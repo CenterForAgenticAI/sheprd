@@ -225,6 +225,7 @@ mod tests {
             voice_asks: 0,
             shares: Default::default(),
             relays,
+            web: None,
         }
     }
 

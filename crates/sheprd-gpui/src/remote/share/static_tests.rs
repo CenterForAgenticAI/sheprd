@@ -49,6 +49,7 @@ fn multi_relay_status() -> Status {
         voice_asks: 0,
         shares: Default::default(),
         relays,
+        web: None,
     }
 }
 

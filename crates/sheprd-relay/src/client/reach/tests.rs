@@ -94,6 +94,7 @@ fn missing_listen_token_is_refused_before_dialing_quic() {
         protocol: 1,
         quic: None,
         version: "0.1".into(),
+        web: None,
         websocket: false,
     };
     assert!(check_listen_token(&open, false).is_ok());

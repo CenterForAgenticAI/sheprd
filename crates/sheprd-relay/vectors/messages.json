@@ -72,6 +72,10 @@
     {
       "byte": 9,
       "json": "too_many"
+    },
+    {
+      "byte": 10,
+      "json": "unsupported"
     }
   ]
 }
