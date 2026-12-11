@@ -44,9 +44,11 @@ impl SheprdWindow {
                     .gap(px(4.))
                     .children(row.iter().map(|item| {
                         let target = (*item).clone();
+                        let pane_id = chat.target.pane_id.clone();
                         div()
                             .id(SharedString::from(format!("chat-rail-shared-{}", item.id)))
                             .role(Role::Button)
+                            .debug_selector(|| format!("chat-rail-shared-{}", item.id))
                             .aria_label(library::label(item))
                             .flex_1()
                             .min_w_0()
@@ -62,7 +64,7 @@ impl SheprdWindow {
                             }))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.act_on_library_item(&target, Act::Open, window, cx);
+                                this.open_chat_shared(&pane_id, &target, window, cx);
                             }))
                     }))
                     .children((0..empty).map(|_| div().flex_1()))
