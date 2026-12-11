@@ -514,7 +514,10 @@
     }
     const prevFolder = wt.folder;
     wt.folder = folderId;
-    wt.manualPin = source === "manual" && state.decisions.manual_override === "pin_placement";
+    // manualPlaced: the user put it here, so automatic passes never move it.
+    // manualPin: it also survives ✦ Organize (the "pin placement" choice).
+    wt.manualPlaced = source === "manual";
+    wt.manualPin = wt.manualPlaced && state.decisions.manual_override === "pin_placement";
     state.recentGroupedIds = new Set([wtId]);
 
     if (folderId) {
@@ -551,7 +554,7 @@
   function layoutSig() {
     return JSON.stringify({
       folders: state.folders.map((f) => [f.id, f.name, f.color, f.auto]),
-      worktrees: state.worktrees.map((w) => [w.id, w.name, w.folder, w.manualPin, w.tags]),
+      worktrees: state.worktrees.map((w) => [w.id, w.name, w.folder, w.manualPin, w.manualPlaced, w.tags]),
     });
   }
 
@@ -625,6 +628,7 @@
         for (const w of items) {
           w.folder = gName;
           w.manualPin = false;
+          w.manualPlaced = false;
           moved.push(w.id);
         }
       }
@@ -651,6 +655,10 @@
     const newWt = clone(tpl);
     newWt.id = `${tpl.id}-${state.simIndex}`;
     if (state.simIndex > DATA.agentQueue.length) newWt.name = `${tpl.name} #${state.simIndex}`;
+    // Like ✦ Organize, a worktree whose folder already exists joins it directly.
+    if (!newWt.folder && newWt.suggestedFolder && state.folders.some((f) => f.id === newWt.suggestedFolder)) {
+      newWt.folder = newWt.suggestedFolder;
+    }
     if (newWt.folder) ensureFolder(newWt.folder, true);
 
     state.worktrees.unshift(newWt);
@@ -663,10 +671,7 @@
     const cluster = newWt.folder || !newWt.suggestedFolder
       ? []
       : state.worktrees.filter(
-          (w) =>
-            !w.folder &&
-            w.suggestedFolder === newWt.suggestedFolder &&
-            !(state.decisions.manual_override === "pin_placement" && w.manualPin)
+          (w) => !w.folder && !w.manualPlaced && w.suggestedFolder === newWt.suggestedFolder
         );
     if (cluster.length >= 3) {
       const undoSnapshot = { folders: clone(state.folders), worktrees: clone(state.worktrees) };
@@ -674,6 +679,7 @@
       for (const w of cluster) {
         w.folder = folder.id;
         w.manualPin = false;
+        w.manualPlaced = false;
       }
       state.recentGroupedIds = new Set(cluster.map((w) => w.id));
       groupingToast(`✦ Agent created "${newWt.name}" → auto-grouped ${cluster.length} into 📁 ${folder.id} (min=3)`, undoSnapshot);
