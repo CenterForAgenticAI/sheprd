@@ -32,8 +32,9 @@ struct ActionButtonRow: View {
 }
 
 /// A capsule at least 44 points high that dims and shrinks the moment it
-/// is pressed.
-private struct ActionPillStyle: ButtonStyle {
+/// is pressed. Drawn without glass, which can lose its label inside the
+/// chat's table cells.
+struct ActionPillStyle: ButtonStyle {
     let primary: Bool
 
     func makeBody(configuration: Configuration) -> some View {
