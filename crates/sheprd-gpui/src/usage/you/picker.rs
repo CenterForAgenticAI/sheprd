@@ -321,8 +321,12 @@ mod tests {
             view.open_usage_share_picker(cx);
             // A background read lands while the picker is open.
             view.usage_you.summary = Some(Arc::new(refreshed));
-            let picker = view.usage_you.picker.as_ref().expect("the picker opens");
-            assert_eq!(picker.summary.since, previewed.since);
+            let shared = view
+                .usage_you
+                .picker
+                .as_ref()
+                .map(|picker| picker.summary.since);
+            assert_eq!(shared, Some(previewed.since));
         });
     }
 }
