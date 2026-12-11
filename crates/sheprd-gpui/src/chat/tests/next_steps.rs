@@ -36,6 +36,7 @@ fn only_the_last_reply_of_a_finished_turn_offers_them() {
     let reply = agent(2, "Done.\n::next Commit\n::next Run it");
     let offered = offer(&idle(vec![reply.clone()]), None).expect("offered");
     assert_eq!((offered.entry, offered.steps.len()), (EntryId(2), 2));
+    assert!(!offered.continues);
     // Dismissed, or answered since, it offers nothing.
     assert_eq!(offer(&idle(vec![reply.clone()]), Some(EntryId(2))), None);
     let answered = Entry {
@@ -83,6 +84,7 @@ fn an_agent_that_took_over_offers_to_continue_until_prompted() {
     let offered = offer(&idle(entries.clone()), None).expect("offered");
     assert_eq!(offered.entry, EntryId(2));
     assert_eq!(offered.steps, ["Continue where you left off"]);
+    assert!(offered.continues);
     // Dismissed, it offers nothing, not even the earlier reply's.
     assert_eq!(offer(&idle(entries.clone()), Some(EntryId(2))), None);
     // Prompted since, the conversation went with that prompt.
@@ -129,6 +131,7 @@ fn a_stopped_turn_offers_to_continue_in_case_it_was_a_stray_click() {
     let offered = offer(&idle(stopped.clone()), None).expect("offered");
     assert_eq!(offered.entry, EntryId(2));
     assert_eq!(offered.steps, ["Continue where you left off"]);
+    assert!(offered.continues);
     assert_eq!(offer(&idle(stopped), Some(EntryId(2))), None);
     // A turn that ended by itself offers its reply's suggestions instead.
     let done = offer(&idle(vec![reply, turn(2, TurnEnd::Done)]), None).expect("offered");

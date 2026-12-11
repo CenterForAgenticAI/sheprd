@@ -16,6 +16,9 @@ use sheprd_chat_protocol::{
 /// came with, which dismissing them is remembered by.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Offer {
+    /// The offer is the one chip to continue with, drawn over the send
+    /// button rather than as the agent's suggestions.
+    pub(crate) continues: bool,
     pub(crate) entry: EntryId,
     pub(crate) steps: Vec<String>,
 }
@@ -81,6 +84,7 @@ pub(crate) fn offer(transcript: &Transcript, dismissed: Option<EntryId>) -> Opti
                 }
                 let steps = steps(text);
                 return (!steps.is_empty()).then_some(Offer {
+                    continues: false,
                     entry: entry.id,
                     steps,
                 });
@@ -108,6 +112,7 @@ pub(crate) fn offer(transcript: &Transcript, dismissed: Option<EntryId>) -> Opti
 /// one `dismissed`.
 fn continuing(entry: EntryId, dismissed: Option<EntryId>) -> Option<Offer> {
     (Some(entry) != dismissed).then(|| Offer {
+        continues: true,
         entry,
         steps: vec![fl!("chat-next-continue")],
     })

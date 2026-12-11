@@ -29,6 +29,7 @@ impl SheprdWindow {
         let pane_id = chat.target.pane_id.clone();
         let dismissed_in = pane_id.clone();
         let entry = offer.entry;
+        let continues = offer.continues;
         let chips = offer.steps.into_iter().enumerate().map(|(index, text)| {
             let main = index == 0;
             let (fill, border, ink) = if main {
@@ -95,28 +96,33 @@ impl SheprdWindow {
                 cx.stop_propagation();
                 this.dismiss_chat_next_steps(&dismissed_in, entry, cx);
             }));
+        let row = div()
+            .debug_selector(|| "chat-next-steps".into())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .px(px(4.));
+        // Continuing sits over the send button, as the prompt it sends
+        // would: the dismiss control first, then the chip at the edge.
+        if continues {
+            return Some(row.justify_end().child(dismiss).children(chips));
+        }
         Some(
-            div()
-                .debug_selector(|| "chat-next-steps".into())
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.))
-                .px(px(4.))
-                .child(
-                    div()
-                        .text_size(small)
-                        .text_color(rgb(theme.subtext()))
-                        .child(fl!("chat-next-label")),
-                )
-                .children(chips)
-                .child(dismiss)
-                .child(
-                    div()
-                        .text_size(small)
-                        .text_color(rgb(theme.muted))
-                        .child(fl!("chat-next-hint")),
-                ),
+            row.child(
+                div()
+                    .text_size(small)
+                    .text_color(rgb(theme.subtext()))
+                    .child(fl!("chat-next-label")),
+            )
+            .children(chips)
+            .child(dismiss)
+            .child(
+                div()
+                    .text_size(small)
+                    .text_color(rgb(theme.muted))
+                    .child(fl!("chat-next-hint")),
+            ),
         )
     }
 
