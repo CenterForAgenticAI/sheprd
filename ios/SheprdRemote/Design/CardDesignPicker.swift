@@ -135,7 +135,7 @@ private struct CardPreview: View {
     private var frame: some View {
         switch phase {
         case let .ready(image):
-            Image(uiImage: image).resizable()
+            Image(uiImage: image).resizable().scaledToFit()
         case .loading:
             placeholder { ProgressView() }
         case let .failed(reason):

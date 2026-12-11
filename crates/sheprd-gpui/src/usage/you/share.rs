@@ -3,7 +3,6 @@
 //! beside the person's downloads; then X opens with the post's text filled
 //! in, and a toast says to paste the card.
 
-use super::app_now;
 use crate::{SheprdWindow, i18n::fl};
 use gpui::{ClipboardItem, Context, Image, ImageFormat};
 use sheprd_traces::habits::{
@@ -15,6 +14,7 @@ use std::{
     fs::OpenOptions,
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Where the card is saved: Downloads when there is one, else the app's
@@ -99,18 +99,18 @@ impl SheprdWindow {
         self.usage_you.sharing.is_some()
     }
 
-    /// Copies and saves the card for the summary shown in `design`, then
-    /// opens X.
-    pub(super) fn share_usage_you(&mut self, design: Design, cx: &mut Context<Self>) {
+    /// Copies and saves the card of `summary`, the one the picker
+    /// previewed, in `design`, then opens X with its text.
+    pub(super) fn share_usage_you(
+        &mut self,
+        design: Design,
+        summary: Arc<Summary>,
+        cx: &mut Context<Self>,
+    ) {
         if self.usage_you.sharing.is_some() {
             return;
         }
         self.usage_you.design = design;
-        let Some(shown) = self.usage_you.summary.clone() else {
-            return;
-        };
-        let mut summary = (*shown).clone();
-        summary.app = app_now(&shown, &self.usage_you.seen);
         let intent = share::intent(&summary);
         let work = cx.background_executor().spawn(async move {
             let folder = folder().ok_or(Failure::NoFolder)?;

@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -121,8 +122,14 @@ private fun UsageShareSheet(fleet: FleetController, device: String, computerName
     var sharing by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
 
-    // The post text needs the summary: read it now unless this range is already on hand.
-    LaunchedEffect(key) { if (UsageYouStore.entries.value[key]?.summary == null) UsageYouStore.load(fleet, key) }
+    // The post text needs the summary: read it afresh on every open, so the text matches the card
+    // drawn now and a summary read empty earlier does not keep Share disabled. Share waits for it.
+    val refreshed = remember(key) { CompletableDeferred<Unit>() }
+    LaunchedEffect(key) {
+        UsageYouStore.load(fleet, key)
+        UsageYouStore.entries.first { it[key]?.loading != true }
+        refreshed.complete(Unit)
+    }
 
     // One fetch per design at a time, shared by its preview and the Share button; a failed one is tried again.
     val fetches = remember(key) { mutableMapOf<YouCardDesign, Deferred<CardState>>() }
@@ -181,11 +188,14 @@ private fun UsageShareSheet(fleet: FleetController, device: String, computerName
             saveDesign(context, chosen)
             scope.launch {
                 try {
-                    var summary = UsageYouStore.entries.value[key]?.summary
-                    if (summary == null) {
+                    refreshed.await()
+                    var current = UsageYouStore.entries.value[key]
+                    if (current?.summary == null || current.error != null) {
+                        // The read on open failed: try once more rather than post older totals.
                         UsageYouStore.load(fleet, key)
-                        summary = UsageYouStore.entries.first { it[key]?.loading != true }[key]?.summary
+                        current = UsageYouStore.entries.first { it[key]?.loading != true }[key]
                     }
+                    val summary = current?.summary?.takeIf { current.error == null }
                     if (summary == null) {
                         failure = "Couldn't share: your usage could not be read."
                         return@launch

@@ -55,6 +55,9 @@ struct YouShareSheet: View {
                 error = failure
             }
         }
+        .onChange(of: reading) { _, reading in
+            if !reading { settle() }
+        }
     }
 
     @ViewBuilder
@@ -105,6 +108,26 @@ struct YouShareSheet: View {
         return nil
     }
 
+    /// Whether the summary or the picked card is still being read.
+    private var reading: Bool {
+        if you.entries[youKey]?.loading == true { return true }
+        if case .loading? = cards.phases[key(selection)] { return true }
+        return false
+    }
+
+    /// Ends a wait once nothing is read any more: presents the sheet, or
+    /// shows why it cannot open. A retry that fails as before changes
+    /// neither `ready` nor `failure`, so this runs when the reads end.
+    private func settle() {
+        guard waiting, !reading else { return }
+        if ready {
+            present()
+            return
+        }
+        waiting = false
+        error = failure ?? "Could not prepare the card. Try again."
+    }
+
     private func share() {
         error = nil
         stored = selection.rawValue
@@ -114,10 +137,16 @@ struct YouShareSheet: View {
         }
         waiting = true
         // Reads again whatever failed or is missing; anything under way
-        // carries on, and the change of `ready` presents the sheet.
-        Task { await cards.load(key(selection), model: model) }
-        if summary == nil, you.entries[youKey]?.loading != true {
-            Task { await you.load(youKey, model: model) }
+        // carries on, and `settle` presents the sheet or says why not once
+        // the reads end.
+        let card = key(selection)
+        let readSummary = summary == nil && you.entries[youKey]?.loading != true
+        let cardRead = Task { await cards.load(card, model: model) }
+        let summaryRead = readSummary ? Task { await you.load(youKey, model: model) } : nil
+        Task {
+            await cardRead.value
+            await summaryRead?.value
+            settle()
         }
     }
 

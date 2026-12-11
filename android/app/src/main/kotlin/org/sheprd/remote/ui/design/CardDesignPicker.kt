@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -205,7 +207,11 @@ fun CardDesignPickerSheet(
     noteIsWarning: Boolean = false,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().padding(bottom = Tokens.Space.xxxl), verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
+        // Scrolls so the Share button stays reachable in short windows, such as a phone in landscape.
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = Tokens.Space.xxxl),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.l),
+        ) {
             CardDesignPickerHeader(title, subtitle)
             CardDesignPicker(
                 options = options,
