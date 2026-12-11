@@ -474,7 +474,9 @@ phone apps, the websites) runs no CI on `main` either and cannot cancel the run
 the beta waits for. Only merges by the owner publish, as only those run CI.
 
 Nobody approves these runs, so the `release` environment has no required
-reviewers. What protects its keys instead: it deploys only from `main` and
+reviewers. This is the owner's decision: the only reviewer was the owner, the same
+account the signing jobs already require, so approval was never a second person's.
+What protects its keys instead: it deploys only from `main` and
 `release/*`, only administrators may create or update `release/**` branches (a
 repository ruleset), and the signing jobs require the owner as the actor.
 `homebrew`, which only stable releases reach, keeps its reviewer.
