@@ -195,6 +195,8 @@ automations-log-truncated = The end of a longer log; the host keeps the rest.
 automations-run-started = Started { $when } { $why ->
     [schedule] on schedule
     [late] late, after the daemon was down
+    [commit] on a new commit
+    [pull-request] when a pull request changed state
    *[manual] by hand
 }
 automations-run-trigger = trigger { $name }
