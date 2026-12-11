@@ -75,6 +75,8 @@ case "$round" in
      ipad="" ;;
   sign) phone="sign-A-0 sign-A-1 sign-B-0 sign-B-1 sign-C-0 sign-C-1 sign-D-0 sign-D-1"
      ipad="" ;;
+  composer) phone="composer-Now-0 composer-Now-1 composer-A-0 composer-A-1 composer-B-0 composer-B-1 composer-C-0 composer-C-1 composer-D-0 composer-D-1"
+     ipad="" ;;
   *) echo "unknown round $round" >&2; exit 2 ;;
 esac
 

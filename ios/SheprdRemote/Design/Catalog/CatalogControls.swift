@@ -48,18 +48,20 @@ struct CatalogControls: View {
                 }
                 .pickerStyle(.segmented)
             }
-            CatalogSection(title: "Composer", note: "Attach, the field, then mic, send, or stop as the draft and the agent allow.") {
-                HStack(alignment: .bottom, spacing: Tokens.Space.s) {
-                    IconCircleButton(systemImage: "plus", label: "Attach") {}
+            CatalogSection(title: "Composer", note: "One capsule: attach, the field, then mic and talk, send, or stop as the draft and the agent allow.") {
+                HStack(alignment: .bottom, spacing: 2) {
+                    IconCircleButton(systemImage: "plus", label: "Attach", inline: true) {}
                     ComposerField(placeholder: "Message Claude", text: $draft, focused: $focused) { _ in }
-                        .padding(.horizontal, Tokens.Space.xl).padding(.vertical, 11)
-                        .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+                        .padding(.leading, 2).padding(.vertical, 11)
                     if draft.isEmpty {
-                        IconCircleButton(systemImage: "mic.fill", label: "Dictate") {}
+                        IconCircleButton(systemImage: "mic", label: "Dictate", inline: true, muted: true) {}
+                        Button {} label: { Image(systemName: "waveform") }.buttonStyle(ComposerCircleStyle()).accessibilityLabel("Talk")
                     } else {
-                        IconCircleButton(systemImage: "arrow.up", label: "Send", prominent: true) { draft = "" }
+                        Button { draft = "" } label: { Image(systemName: "arrow.up") }.buttonStyle(ComposerCircleStyle()).accessibilityLabel("Send")
                     }
                 }
+                .padding(2)
+                .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
             }
             CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})

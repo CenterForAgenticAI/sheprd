@@ -468,7 +468,8 @@ set before making it public; Homebrew still verifies and uses only the final DMG
 
 Every merge to `main` that changes the desktop app publishes a beta by itself:
 `release.yml` runs on the push, on `main` rather than a `release/<sha>` branch,
-always as a beta, and a newer merge cancels the one still going. Its `paths` are
+always as a beta. A newer merge never cancels the one still going: it waits,
+and only the newest waiting merge runs once it finishes. Its `paths` are
 the same list as `ci.yml`'s, so a merge that starts no beta (documentation, the
 phone apps, the websites) runs no CI on `main` either and cannot replace the run
 the beta waits for, which queues behind the one already going. Only merges by the owner publish, as only those run CI.
