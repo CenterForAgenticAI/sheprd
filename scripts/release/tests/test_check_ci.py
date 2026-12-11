@@ -134,7 +134,7 @@ class CheckCi(unittest.TestCase):
         definitions = dict(zip(sections[1::2], sections[2::2]))
         expected = set()
         # build-macos runs on pull requests only, so main's runs never have it.
-        for key in ("zizmor", "commits", "checks-passed", "checks", "windows", "windows-native", "build"):
+        for key in ("zizmor", "commits", "source-checks", "checks-passed", "checks", "windows", "windows-native", "build"):
             definition = definitions[key]
             names = [re.search(r"^    name: (.+)$", definition, re.M)[1]]
             for dimension in ("runner", "features"):

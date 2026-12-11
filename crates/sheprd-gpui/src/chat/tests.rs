@@ -35,6 +35,7 @@ mod controls;
 mod convert;
 mod core_convert;
 mod core_panes;
+mod delta_sync;
 #[cfg(feature = "diagram")]
 mod diagrams;
 mod discovery;
@@ -58,6 +59,7 @@ mod imessage;
 mod jump;
 mod kit;
 mod layouts;
+mod lazy_media;
 mod link;
 mod list;
 mod loading;
@@ -80,6 +82,8 @@ mod pinned;
 mod prepared;
 mod questions;
 mod rail;
+mod rail_checks;
+mod rail_live_buttons;
 mod rail_pull_requests;
 mod rail_resize;
 mod rail_shared;
@@ -93,6 +97,7 @@ mod selection;
 mod sent_notes;
 mod session;
 mod shared_drafts;
+mod shortcut_marks;
 mod shortcuts;
 mod space_title;
 mod start;
@@ -318,6 +323,8 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         version: VERSION,
         drafts: false,
         auth: false,
+        initial_tail: super::link::INITIAL_TAIL,
+        lazy_media: true,
         viewed: false,
     }
 }

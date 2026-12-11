@@ -17,6 +17,10 @@ pub(super) struct Briefs {
     known: Vec<Known>,
     /// Sent this run and not yet kept for the agent's session.
     unsaved: Vec<u64>,
+    /// The chat that started this one with a brief, for this run: it keeps
+    /// receiving the pull requests this one works on after the person
+    /// speaks here too.
+    pub(super) parent: Option<super::pull_requests::Parent>,
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -25,8 +29,13 @@ impl<R: FnMut(Update)> Session<R> {
         use sheprd_chat_protocol::brief::{DelegatedTask, Delegation};
         self.transcript.delegation = std::env::var(Delegation::ENV)
             .ok()
-            .and_then(|value| serde_json::from_str(&value).ok())
+            .and_then(|value| serde_json::from_str::<Delegation>(&value).ok())
             .map(|parent| DelegatedTask::new(parent, text));
+        self.briefs.parent = self
+            .transcript
+            .delegation
+            .as_ref()
+            .map(|task| super::pull_requests::Parent::new(task.parent.endpoint.clone()));
     }
 
     /// Keeps briefs in `dir`, and marks the continued session's earlier

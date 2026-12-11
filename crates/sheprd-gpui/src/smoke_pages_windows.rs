@@ -17,10 +17,11 @@ use super::page_fixture::{open_page, page_url, serve};
 use super::*;
 use crate::browser::{Store, TabId};
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
-    UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongW, PostMessageW, WM_KEYDOWN, WS_EX_NOREDIRECTIONBITMAP,
+    Foundation::{DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED, HWND, LPARAM, WPARAM},
+    Graphics::DirectComposition::{
+        DCompositionCreateDevice2, IDCompositionDesktopDevice, IDCompositionTarget,
     },
+    UI::WindowsAndMessaging::{PostMessageW, WM_KEYDOWN},
 };
 use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -137,15 +138,37 @@ fn hwnd(window: &Window) -> Result<HWND> {
     Ok(HWND(handle.hwnd.get() as _))
 }
 
-/// Fails if GPUI draws through DirectComposition, whose topmost target hides
-/// a loaded page: loading alone says nothing of what reaches the screen.
+/// Fails if the window holds a topmost DirectComposition target, which would
+/// draw GPUI's paint above a loaded page (#826): loading alone says nothing
+/// of what reaches the screen. A window takes one topmost target at most, so
+/// asking for one is refused exactly when GPUI made its own topmost. GPUI's
+/// target below its children, or no target at all, leaves pages visible.
 fn pages_can_show(window: &Window) -> Result<()> {
-    // SAFETY: reading a style of the window, which is open for this update.
-    let style = unsafe { GetWindowLongW(hwnd(window)?, GWL_EXSTYLE) } as u32;
-    if style & WS_EX_NOREDIRECTIONBITMAP.0 != 0 {
-        bail!("GPUI's composition target would cover the page");
+    hwnd_pages_can_show(hwnd(window)?)
+}
+
+/// [`pages_can_show`] for an open window of this process.
+fn hwnd_pages_can_show(hwnd: HWND) -> Result<()> {
+    // SAFETY: a device of our own, with no rendering device, whose target is
+    // never committed and is released when the probe returns; the caller
+    // keeps the window open.
+    let probe = unsafe {
+        DCompositionCreateDevice2::<_, IDCompositionDesktopDevice>(None)
+            .and_then(|device| device.CreateTargetForHwnd(hwnd, true))
+    };
+    topmost_target_free(probe)
+}
+
+/// Reads a request for a topmost target: refused as already composed means
+/// another topmost target covers the window's children.
+fn topmost_target_free(probe: windows::core::Result<IDCompositionTarget>) -> Result<()> {
+    match probe {
+        Ok(_) => Ok(()),
+        Err(error) if error.code() == DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED => {
+            bail!("GPUI's composition target would cover the page")
+        }
+        Err(error) => Err(anyhow!(error).context("probe the window's composition targets")),
     }
-    Ok(())
 }
 
 /// Posts Enter after the address field has drawn, to be handled once this
@@ -180,4 +203,101 @@ fn loaded(
         .and_then(|store| store.get(id))
         .is_some_and(|tab| tab.title == TITLE);
     view.has_page(id) && titled
+}
+
+// Not `tests` with `use super::*`: the parent's glob imports bring in the
+// smoke module's own `tests`, and expanding `#[test]` then loops.
+#[cfg(test)]
+mod probe_tests {
+    use super::{
+        DCompositionCreateDevice2, HWND, IDCompositionDesktopDevice, hwnd_pages_can_show,
+        topmost_target_free,
+    };
+    use windows::{
+        Win32::{
+            Foundation::E_FAIL,
+            UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP},
+        },
+        core::w,
+    };
+
+    /// A hidden window of this test's own, destroyed when dropped.
+    struct TestWindow(HWND);
+
+    impl TestWindow {
+        fn new() -> windows::core::Result<Self> {
+            // SAFETY: creates a hidden window of the system's static class,
+            // with no parent, menu, or creation data; Drop destroys it.
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!("composition probe"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    64,
+                    64,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }?;
+            Ok(Self(hwnd))
+        }
+    }
+
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            // SAFETY: the window was made by this thread and is destroyed once.
+            let _ = unsafe { DestroyWindow(self.0) };
+        }
+    }
+
+    fn device() -> windows::core::Result<IDCompositionDesktopDevice> {
+        // SAFETY: a device with no rendering device, used only for targets.
+        unsafe { DCompositionCreateDevice2(None) }
+    }
+
+    #[test]
+    fn a_held_topmost_target_covers_pages() -> anyhow::Result<()> {
+        let window = TestWindow::new()?;
+        let device = device()?;
+        // SAFETY: the window stays open while the target is held.
+        let _held = unsafe { device.CreateTargetForHwnd(window.0, true) }?;
+        let probed = hwnd_pages_can_show(window.0).map_err(|error| error.to_string());
+        assert!(
+            probed
+                .as_ref()
+                .is_err_and(|error| error.contains("cover the page")),
+            "{probed:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_target_below_child_windows_leaves_pages_visible() -> anyhow::Result<()> {
+        let window = TestWindow::new()?;
+        let device = device()?;
+        // SAFETY: the window stays open while the target is held.
+        let _held = unsafe { device.CreateTargetForHwnd(window.0, false) }?;
+        hwnd_pages_can_show(window.0)
+    }
+
+    #[test]
+    fn a_window_without_targets_leaves_pages_visible() -> anyhow::Result<()> {
+        let window = TestWindow::new()?;
+        hwnd_pages_can_show(window.0)
+    }
+
+    #[test]
+    fn other_probe_failures_are_reported_as_probe_errors() {
+        let failed = windows::core::Error::from_hresult(E_FAIL);
+        let error = topmost_target_free(Err(failed)).map_err(|error| error.to_string());
+        assert!(
+            error.as_ref().is_err_and(|error| error.contains("probe")),
+            "{error:?}"
+        );
+    }
 }

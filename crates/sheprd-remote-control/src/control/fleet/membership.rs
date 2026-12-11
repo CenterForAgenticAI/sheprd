@@ -121,8 +121,8 @@ impl<'g, 'a> Folder<'g, 'a> {
             states: RefCell::default(),
             signed,
         };
-        for position in 0..graph.len() {
-            let check = if known.contains(&graph.order[position].id()) {
+        for (position, op) in graph.order.iter().enumerate() {
+            let check = if known.contains(&op.id()) {
                 Ok(())
             } else {
                 folder.check_one(position)

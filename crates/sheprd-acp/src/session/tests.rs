@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use crossbeam_channel::{Receiver, bounded};
 use serde_json::{Value, json};
-use sheprd_chat_protocol::{EntryKind, NoticeLevel, PermissionId};
+use sheprd_chat_protocol::{EntryKind, NoticeLevel, PermissionId, VERSION};
 
 use super::*;
 use crate::rpc::{Inbound, Outbox};
@@ -21,6 +21,7 @@ mod checkpoint;
 mod commands;
 mod component;
 mod continued;
+mod delta_snapshot;
 mod drafts;
 mod flow;
 mod gemini;
@@ -32,6 +33,7 @@ mod history_pagination;
 mod hook_steering;
 mod kept;
 mod known;
+mod lazy_media;
 mod library;
 mod linked_pictures;
 mod media;
@@ -202,9 +204,42 @@ impl Harness {
         local: bool,
         since: Option<Cursor>,
     ) -> Receiver<ServerMessage> {
+        self.subscribe_with_caps_and_delta(conn, local, since, ClientCaps::default(), false)
+    }
+
+    fn subscribe_with(
+        &mut self,
+        conn: u64,
+        local: bool,
+        since: Option<Cursor>,
+        caps: ClientCaps,
+    ) -> Receiver<ServerMessage> {
+        self.subscribe_with_caps_and_delta(conn, local, since, caps, false)
+    }
+
+    fn subscribe_with_delta(
+        &mut self,
+        conn: u64,
+        local: bool,
+        since: Option<Cursor>,
+        delta: bool,
+    ) -> Receiver<ServerMessage> {
+        self.subscribe_with_caps_and_delta(conn, local, since, ClientCaps::default(), delta)
+    }
+
+    fn subscribe_with_caps_and_delta(
+        &mut self,
+        conn: u64,
+        local: bool,
+        since: Option<Cursor>,
+        caps: ClientCaps,
+        delta: bool,
+    ) -> Receiver<ServerMessage> {
         let (outbox, receiver) = bounded(64);
         self.input(Input::Attach(Attach {
+            caps,
             conn: ConnId(conn),
+            delta,
             local,
             outbox,
             since,

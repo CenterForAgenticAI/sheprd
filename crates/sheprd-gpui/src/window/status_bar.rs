@@ -192,6 +192,11 @@ impl SheprdWindow {
         );
         push(
             Slot::Fixed,
+            self.render_suggestions_chip(cx)
+                .map(IntoElement::into_any_element),
+        );
+        push(
+            Slot::Fixed,
             Some(self.render_version(cx).into_any_element()),
         );
 

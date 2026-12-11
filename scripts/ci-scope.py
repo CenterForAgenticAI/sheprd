@@ -17,6 +17,8 @@ and main.
 
 Prints GitHub step outputs:
   full           `true` for every platform and the whole workspace
+  every_leg      `true` for the legs a pull request leaves to main and the
+                 merge queue: Windows ARM64 and the macOS all-features pass
   windows        `true` when Windows runs too (never without `full`)
   cargo_scope    `--workspace`, `-p NAME ...`, or empty when no crate changed
   gpui           `true` when sheprd-gpui is in scope
@@ -33,6 +35,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # The existing platform labels, and one to ask for every platform outright.
 FULL_LABELS = frozenset({"full-ci", "macos", "windows"})
+# The one that also asks for the legs pull requests otherwise skip.
+EVERY_LEG_LABEL = "full-ci"
 # A change to how CI picks its work has to prove itself on every platform.
 FULL_PATHS = frozenset({".github/workflows/ci.yml", "scripts/ci-changes.sh", "scripts/ci-scope.py"})
 # What each platform builds: dependencies (a manifest's target tables, and
@@ -118,13 +122,14 @@ def plan(event, labels, changed, diff_lines, members, dependents):
             or any(path in FULL_PATHS or BUILD_PATH.search(path) or PLATFORM_PATH.search(path)
                    for path in changed)
             or any(PLATFORM_CFG.search(line) for line in diff_lines))
+    every_leg = str(event != "pull_request" or changed is None or EVERY_LEG_LABEL in labels).lower()
     if full:
         windows = (event != "pull_request" or changed is None
                    or bool(WINDOWS_LABELS & set(labels))
                    or any(path in FULL_PATHS or BUILD_PATH.search(path) or WINDOWS_PATH.search(path)
                           for path in changed)
                    or any(windows_line(line) for line in diff_lines))
-        return {"full": "true", "windows": str(windows).lower(), "cargo_scope": "--workspace", "gpui": "true"}
+        return {"full": "true", "every_leg": every_leg, "windows": str(windows).lower(), "cargo_scope": "--workspace", "gpui": "true"}
     seeds = set()
     everything = False
     for path in changed:
@@ -136,7 +141,7 @@ def plan(event, labels, changed, diff_lines, members, dependents):
             everything = True
     scope = set(dependents) if everything else reach(seeds, dependents)
     cargo_scope = "--workspace" if everything else " ".join(f"-p {name}" for name in sorted(scope))
-    return {"full": "false", "windows": "false", "cargo_scope": cargo_scope,
+    return {"full": "false", "every_leg": every_leg, "windows": "false", "cargo_scope": cargo_scope,
             "gpui": str("sheprd-gpui" in scope).lower()}
 
 

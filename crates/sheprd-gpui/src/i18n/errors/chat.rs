@@ -193,6 +193,8 @@ impl Localize for visual::Error {
             Self::Math(reason) => fl!("error-chat-visual-math", reason = reason.as_str()),
             Self::MathLimit => fl!("error-chat-visual-math-limit"),
             Self::MathParse(_) => fl!("error-chat-visual-math-parse"),
+            Self::MediaMismatch => fl!("error-chat-visual-media-mismatch"),
+            Self::MediaUnavailable => fl!("error-chat-visual-media-unavailable"),
             Self::NotAnImage => fl!("error-chat-visual-not-an-image"),
             Self::Panicked => fl!("error-chat-visual-panicked"),
             Self::Thumbnail(_) => fl!("error-chat-visual-thumbnail"),

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -64,6 +65,23 @@ def fmt(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else repr(float(value))
 
 
+def curves(tokens: dict) -> list[tuple[str, list[float]]]:
+    """Cubic Bézier easing curves (x1, y1, x2, y2); x stays within 0...1."""
+    table = tokens["easing"]
+    out = []
+    for key in names(table, "easing"):
+        value = table[key]
+        where = f"easing.{key}"
+        if not isinstance(value, list) or len(value) != 4 or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in value):
+            raise TokenError(f"{where}: expected [x1, y1, x2, y2], got {value!r}")
+        if not all(math.isfinite(v) for v in value):
+            raise TokenError(f"{where}: every value must be finite, got {value!r}")
+        if not (0 <= value[0] <= 1 and 0 <= value[2] <= 1):
+            raise TokenError(f"{where}: x1 and x2 must be within 0...1, got {value!r}")
+        out.append((key, value))
+    return out
+
+
 def themed(tokens: dict, group: str) -> list[tuple[str, str, str]]:
     table = tokens["colors"][group]
     out = []
@@ -82,9 +100,10 @@ def scalars(tokens: dict, group: str) -> list[tuple[str, float]]:
 
 def load(path: Path = SOURCE) -> dict:
     tokens = json.loads(path.read_text())
-    for group in ("colors", "space", "radius", "ratio", "size", "icon", "opacity", "motion"):
+    for group in ("colors", "space", "radius", "ratio", "size", "icon", "opacity", "motion", "easing"):
         if group not in tokens:
             raise TokenError(f"missing {group}")
+    curves(tokens)
     agents = tokens["colors"]["agent"]
     for key in names(agents, "colors.agent"):
         hex_value(agents[key], f"colors.agent.{key}")
@@ -141,6 +160,14 @@ def swift(tokens: dict) -> str:
         for key, value in scalars(tokens, group):
             lines.append(f"        static let {key}: {kind} = {fmt(value)}")
         lines += ["    }", ""]
+    lines.append("    /// Easing curves; use with `Animation.timingCurve(_:duration:)`.")
+    lines.append("    enum Easing {")
+    for key, (x1, y1, x2, y2) in curves(tokens):
+        lines.append(
+            f"        static let {key} = UnitCurve.bezier(startControlPoint: UnitPoint(x: {fmt(x1)}, y: {fmt(y1)}), "
+            f"endControlPoint: UnitPoint(x: {fmt(x2)}, y: {fmt(y2)}))"
+        )
+    lines += ["    }", ""]
     lines += [
         "    /// The repository palette color for a name: the same sum of Unicode",
         "    /// scalars the Android app uses, so a name gets one color on both.",
@@ -191,6 +218,7 @@ def kotlin(tokens: dict) -> str:
         "",
         "package org.sheprd.remote.ui.design",
         "",
+        "import androidx.compose.animation.core.CubicBezierEasing",
         "import androidx.compose.runtime.Immutable",
         "import androidx.compose.ui.graphics.Color",
         "import androidx.compose.ui.unit.dp",
@@ -239,6 +267,9 @@ def kotlin(tokens: dict) -> str:
     lines.append("    object Motion {")
     for key, value in scalars(tokens, "motion"):
         lines.append(f"        const val {key}Millis = {round(value * 1000)}")
+    lines += ["    }", "", "    /** Easing curves, as in the iOS app's `Tokens.Easing`. */", "    object Easing {"]
+    for key, (x1, y1, x2, y2) in curves(tokens):
+        lines.append(f"        val {key} = CubicBezierEasing({float(x1)!r}f, {float(y1)!r}f, {float(x2)!r}f, {float(y2)!r}f)")
     lines += [
         "    }",
         "",

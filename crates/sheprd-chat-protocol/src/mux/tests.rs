@@ -6,6 +6,8 @@ use std::{
     time::Duration,
 };
 
+mod v2;
+
 const ID: &str = "0123456789abcdef0123456789abcdef";
 const OTHER: &str = "fedcba9876543210fedcba9876543210";
 

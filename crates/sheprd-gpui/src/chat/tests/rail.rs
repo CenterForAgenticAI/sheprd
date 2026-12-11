@@ -377,6 +377,7 @@ fn agent_rail_panel_renders_interactive_checkbox_and_drafts_action(cx: &mut Test
                     action: RailAction::Draft {
                         prompt: "Tag v0.14.2 now".into(),
                     },
+                    when: Vec::new(),
                 }],
             },
         ],
@@ -498,6 +499,7 @@ fn worktree_rail_panels_render_automation_progress_and_agent_findings_with_actio
                             action: RailAction::Draft {
                                 prompt: "Fix SQL injection in src/auth.rs:42".into(),
                             },
+                            when: Vec::new(),
                         }],
                     },
                 ],

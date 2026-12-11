@@ -356,8 +356,8 @@ fn a_double_click_takes_the_word_path_or_url_under_it() {
 fn a_double_click_takes_a_whole_hyperlink_and_wide_characters() {
     let mut s = row("go here now 界 界  x");
     s.frame.hyperlinks = vec!["https://example.com".into()];
-    for column in 3..7 {
-        s.frame.cells[column].hyperlink = Some(0);
+    for cell in s.frame.cells.iter_mut().take(7).skip(3) {
+        cell.hyperlink = Some(0);
     }
     assert_eq!(pick(&s, 4., 2), "here");
     s.frame.cells[13].skip = true;

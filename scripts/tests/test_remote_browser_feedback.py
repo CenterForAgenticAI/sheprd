@@ -18,6 +18,13 @@ path = home / "labels.json"
 labels = json.loads(path.read_text()) if path.exists() else {}
 args = sys.argv[1:]
 assert args[1] == "t3", args
+
+def save(labels):
+    # The shim kills an interrupted call: never leave a half-written file.
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(labels))
+    os.replace(temporary, path)
+
 with (home / "calls.jsonl").open("a") as out:
     out.write(json.dumps(args) + "\n")
 if args[0] == "label":
@@ -27,7 +34,7 @@ if args[0] == "label":
             labels[key] = value
         else:
             labels.pop(key, None)
-    path.write_text(json.dumps(labels))
+    save(labels)
 elif args[0] == "get":
     mode = os.environ.get("MODE", "notes")
     if mode == "disconnect":
@@ -43,7 +50,7 @@ elif args[0] == "get":
             elif mode != "interrupt" and (mode != "delayed" or (home / "polled").exists()):
                 labels[reply] = json.dumps({"notes": None if mode == "empty" else "Remote café\nsecond line"})
     (home / "polled").touch()
-    path.write_text(json.dumps(labels))
+    save(labels)
     print(json.dumps({"address": "t3", "state": "live", "labels": labels}))
 '''
 
@@ -62,13 +69,16 @@ class FeedbackProtocol(unittest.TestCase):
             if mode == "interrupt":
                 child = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 try:
-                    deadline = time.monotonic() + 3
+                    # Each core call starts a Python peer, slow on a busy runner.
+                    deadline = time.monotonic() + 10
                     while not (home / "polled").exists():
                         if time.monotonic() >= deadline or child.poll() is not None:
                             self.fail("feedback caller did not reach its read loop")
                         time.sleep(0.01)
                     child.terminate()
-                    stdout, stderr = child.communicate(timeout=3)
+                    # The shim may wait 2 s to reap an interrupted call, then
+                    # 2 s for its cleanup call: allow both with headroom.
+                    stdout, stderr = child.communicate(timeout=10)
                     result = subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
                 finally:
                     if child.poll() is None:

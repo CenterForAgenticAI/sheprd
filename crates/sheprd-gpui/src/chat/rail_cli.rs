@@ -1,5 +1,6 @@
 //! `sheprd chat rail`: manages agent-authored right-sidebar panels over the
-//! chat's attach socket (`SHEPRD_CHAT_ENDPOINT`), matching `sheprd chat pr`.
+//! chat's attach socket, matching `sheprd chat pr`: the caller's own
+//! (`SHEPRD_CHAT_ENDPOINT`) or one [`super::rail_target`] finds by its pane.
 
 use super::pull_requests::{self, Error, Result};
 use sheprd_chat_protocol::{
@@ -55,11 +56,7 @@ pub(crate) fn list_worktree_over_chat(chat: &Path) -> Result<Vec<WorktreeRailPan
 
 /// Inserts or replaces a tab-scoped `panel` in the chat's right sidebar.
 pub(crate) fn upsert(chat: &Path, panel: RailPanel) -> Result<RailPanel> {
-    if panel.validate().is_err() {
-        return Err(Error::Rejected(
-            sheprd_chat_protocol::Rejection::InvalidRailPanel,
-        ));
-    }
+    panel.validate()?;
     let (mut reader, mut writer) = pull_requests::connect(chat)?;
     let id = CommandId::random();
     let command = ClientMessage::Command {
@@ -132,11 +129,7 @@ pub(crate) fn upsert_worktree_over_chat(
     panel: RailPanel,
 ) -> Result<WorktreeRailPanel> {
     let entry = agent_entry(panel);
-    if entry.validate().is_err() {
-        return Err(Error::Rejected(
-            sheprd_chat_protocol::Rejection::InvalidRailPanel,
-        ));
-    }
+    entry.validate()?;
     let (mut reader, mut writer) = pull_requests::connect(chat)?;
     let id = CommandId::random();
     let command = ClientMessage::Command {
@@ -196,17 +189,13 @@ pub(crate) fn remove_worktree_over_chat(chat: &Path, panel_id: &str) -> Result<(
 
 fn map_store_error(error: worktree_rail::Error) -> Error {
     match error {
-        worktree_rail::Error::InvalidPanel(_) => {
-            Error::Rejected(sheprd_chat_protocol::Rejection::InvalidRailPanel)
-        }
+        worktree_rail::Error::InvalidPanel(error) => Error::Panel(error),
         worktree_rail::Error::Limit => {
             Error::Rejected(sheprd_chat_protocol::Rejection::TooManyRailPanels)
         }
         worktree_rail::Error::NoDir => Error::NoEndpointDir,
         worktree_rail::Error::Io(io) => Error::Io(io),
-        worktree_rail::Error::Json(_) => {
-            Error::Rejected(sheprd_chat_protocol::Rejection::InvalidRailPanel)
-        }
+        worktree_rail::Error::Json(error) => Error::PanelJson(error),
     }
 }
 
