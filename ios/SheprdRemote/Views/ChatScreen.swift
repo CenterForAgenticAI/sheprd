@@ -240,6 +240,12 @@ struct ChatScreen: View {
                 openPanelForLaunchArgument()
                 return
             }
+            if key == .componentsSample {
+                let s = ChatStore(key: key, sample: .componentsSample)
+                store = s
+                observer.attach(store: s, model: model)
+                return
+            }
             if key == .effectsSample {
                 let play = UserDefaults.standard.string(forKey: "samplePlay")
                 let sample = ChatStore(key: key, sample: .effectsSample(screen: play.flatMap(ScreenEffect.init(rawValue:)) ?? .confetti))
@@ -375,6 +381,7 @@ private struct ChatDocument: View {
             model: model,
             chrome: chrome,
             config: ChatTableController.Config(shownTurns: shownTurns, filter: filter, problem: problem),
+            active: scenePhase == .active,
             actions: tableActions
         )
         .equatable()
@@ -533,16 +540,18 @@ private struct ChatTable: UIViewControllerRepresentable, Equatable {
     let model: AppModel
     let chrome: ChatChromeState
     let config: ChatTableController.Config
+    let active: Bool
     let actions: ChatTableController.Actions
 
     nonisolated static func == (lhs: ChatTable, rhs: ChatTable) -> Bool {
-        lhs.key == rhs.key && lhs.config == rhs.config
+        lhs.key == rhs.key && lhs.config == rhs.config && lhs.active == rhs.active
     }
 
     func makeUIViewController(context: Context) -> ChatTableController {
         let controller = ChatTableController(key: key, store: store, model: model)
         controller.chrome = chrome
         controller.actions = actions
+        controller.active = active
         controller.configure(config)
         controller.loadViewIfNeeded()
         return controller
@@ -551,6 +560,7 @@ private struct ChatTable: UIViewControllerRepresentable, Equatable {
     func updateUIViewController(_ controller: ChatTableController, context: Context) {
         controller.chrome = chrome
         controller.actions = actions
+        controller.active = active
         controller.configure(config)
     }
 }

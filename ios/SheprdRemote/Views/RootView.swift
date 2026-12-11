@@ -462,6 +462,8 @@ extension RootView {
             model.pendingRoute = .chat(.activitySample, title: "Rail on iOS")
         } else if defaults.string(forKey: "sampleChat") == "effects" {
             model.pendingRoute = .chat(.effectsSample, title: "Release checks")
+        } else if defaults.string(forKey: "sampleChat") == "components" {
+            model.pendingRoute = .chat(.componentsSample, title: "Today's release")
         } else if defaults.string(forKey: "sampleChat") == "bench" {
             model.pendingRoute = .chat(.benchSample, title: "Scroll performance")
         } else if defaults.bool(forKey: "sampleChat") {

@@ -7,6 +7,7 @@ mod effects;
 mod kit;
 mod manifest;
 mod pace;
+mod phone;
 mod runtime;
 mod sources;
 mod state;

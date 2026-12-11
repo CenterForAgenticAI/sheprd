@@ -1,0 +1,604 @@
+[
+  {
+    "view": {
+      "children": [
+        {
+          "columns": [
+            {
+              "align": "start",
+              "title": "PR",
+              "width": 0.4
+            },
+            {
+              "align": "start",
+              "title": "Title",
+              "width": 2
+            },
+            {
+              "align": "start",
+              "title": "CI",
+              "width": 1
+            }
+          ],
+          "rows": [
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "#12",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "Faster sync",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "text": "Passed",
+                  "tone": "success",
+                  "type": "badge"
+                }
+              ],
+              "msg": 1,
+              "selected": true
+            },
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "#15",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "New login",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "text": "Failed",
+                  "tone": "danger",
+                  "type": "badge"
+                }
+              ],
+              "msg": 2,
+              "selected": false
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "footer": [
+        {
+          "id": "note",
+          "placeholder": "Add a note",
+          "type": "input",
+          "value": ""
+        },
+        {
+          "id": "how",
+          "options": [
+            "Merge",
+            "Squash"
+          ],
+          "type": "select",
+          "value": "Merge"
+        },
+        {
+          "disabled": false,
+          "filled": true,
+          "label": "Use these",
+          "msg": "go",
+          "tone": "accent",
+          "type": "button"
+        }
+      ],
+      "icon": "pull-request",
+      "look": "card",
+      "title": "Ready to merge",
+      "type": "card"
+    }
+  },
+  {
+    "effects": [],
+    "send": 2,
+    "view": {
+      "children": [
+        {
+          "columns": [
+            {
+              "align": "start",
+              "title": "PR",
+              "width": 0.4
+            },
+            {
+              "align": "start",
+              "title": "Title",
+              "width": 2
+            },
+            {
+              "align": "start",
+              "title": "CI",
+              "width": 1
+            }
+          ],
+          "rows": [
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "#12",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "Faster sync",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "text": "Passed",
+                  "tone": "success",
+                  "type": "badge"
+                }
+              ],
+              "msg": 1,
+              "selected": true
+            },
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "#15",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "New login",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "text": "Failed",
+                  "tone": "danger",
+                  "type": "badge"
+                }
+              ],
+              "msg": 2,
+              "selected": true
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "footer": [
+        {
+          "id": "note",
+          "placeholder": "Add a note",
+          "type": "input",
+          "value": ""
+        },
+        {
+          "id": "how",
+          "options": [
+            "Merge",
+            "Squash"
+          ],
+          "type": "select",
+          "value": "Merge"
+        },
+        {
+          "disabled": false,
+          "filled": true,
+          "label": "Use these",
+          "msg": "go",
+          "tone": "accent",
+          "type": "button"
+        }
+      ],
+      "icon": "pull-request",
+      "look": "card",
+      "title": "Ready to merge",
+      "type": "card"
+    }
+  },
+  {
+    "effects": [],
+    "send": {
+      "id": "how",
+      "value": "Squash"
+    },
+    "view": {
+      "children": [
+        {
+          "columns": [
+            {
+              "align": "start",
+              "title": "PR",
+              "width": 0.4
+            },
+            {
+              "align": "start",
+              "title": "Title",
+              "width": 2
+            },
+            {
+              "align": "start",
+              "title": "CI",
+              "width": 1
+            }
+          ],
+          "rows": [
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "#12",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "Faster sync",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "text": "Passed",
+                  "tone": "success",
+                  "type": "badge"
+                }
+              ],
+              "msg": 1,
+              "selected": true
+            },
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "#15",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "New login",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "text": "Failed",
+                  "tone": "danger",
+                  "type": "badge"
+                }
+              ],
+              "msg": 2,
+              "selected": true
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "footer": [
+        {
+          "id": "note",
+          "placeholder": "Add a note",
+          "type": "input",
+          "value": ""
+        },
+        {
+          "id": "how",
+          "options": [
+            "Merge",
+            "Squash"
+          ],
+          "type": "select",
+          "value": "Squash"
+        },
+        {
+          "disabled": false,
+          "filled": true,
+          "label": "Use these",
+          "msg": "go",
+          "tone": "accent",
+          "type": "button"
+        }
+      ],
+      "icon": "pull-request",
+      "look": "card",
+      "title": "Ready to merge",
+      "type": "card"
+    }
+  },
+  {
+    "effects": [],
+    "send": {
+      "id": "note",
+      "value": "after lunch"
+    },
+    "view": {
+      "children": [
+        {
+          "columns": [
+            {
+              "align": "start",
+              "title": "PR",
+              "width": 0.4
+            },
+            {
+              "align": "start",
+              "title": "Title",
+              "width": 2
+            },
+            {
+              "align": "start",
+              "title": "CI",
+              "width": 1
+            }
+          ],
+          "rows": [
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "#12",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "Faster sync",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "text": "Passed",
+                  "tone": "success",
+                  "type": "badge"
+                }
+              ],
+              "msg": 1,
+              "selected": true
+            },
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "#15",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "New login",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "text": "Failed",
+                  "tone": "danger",
+                  "type": "badge"
+                }
+              ],
+              "msg": 2,
+              "selected": true
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "footer": [
+        {
+          "id": "note",
+          "placeholder": "Add a note",
+          "type": "input",
+          "value": "after lunch"
+        },
+        {
+          "id": "how",
+          "options": [
+            "Merge",
+            "Squash"
+          ],
+          "type": "select",
+          "value": "Squash"
+        },
+        {
+          "disabled": false,
+          "filled": true,
+          "label": "Use these",
+          "msg": "go",
+          "tone": "accent",
+          "type": "button"
+        }
+      ],
+      "icon": "pull-request",
+      "look": "card",
+      "title": "Ready to merge",
+      "type": "card"
+    }
+  },
+  {
+    "effects": [
+      {
+        "data": {
+          "how": "Squash",
+          "note": "after lunch",
+          "pull_requests": [
+            "#12",
+            "#15"
+          ]
+        },
+        "effect": "send",
+        "summary": "Squash #12, #15"
+      }
+    ],
+    "send": "go",
+    "view": {
+      "children": [
+        {
+          "columns": [
+            {
+              "align": "start",
+              "title": "PR",
+              "width": 0.4
+            },
+            {
+              "align": "start",
+              "title": "Title",
+              "width": 2
+            },
+            {
+              "align": "start",
+              "title": "CI",
+              "width": 1
+            }
+          ],
+          "rows": [
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "#12",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "Faster sync",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "text": "Passed",
+                  "tone": "success",
+                  "type": "badge"
+                }
+              ],
+              "msg": 1,
+              "selected": true
+            },
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "#15",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "New login",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "text": "Failed",
+                  "tone": "danger",
+                  "type": "badge"
+                }
+              ],
+              "msg": 2,
+              "selected": true
+            }
+          ],
+          "type": "table"
+        }
+      ],
+      "footer": [
+        {
+          "id": "note",
+          "placeholder": "Add a note",
+          "type": "input",
+          "value": "after lunch"
+        },
+        {
+          "id": "how",
+          "options": [
+            "Merge",
+            "Squash"
+          ],
+          "type": "select",
+          "value": "Squash"
+        },
+        {
+          "disabled": false,
+          "filled": true,
+          "label": "Use these",
+          "msg": "go",
+          "tone": "accent",
+          "type": "button"
+        }
+      ],
+      "icon": "pull-request",
+      "look": "card",
+      "title": "Ready to merge",
+      "type": "card"
+    }
+  }
+]

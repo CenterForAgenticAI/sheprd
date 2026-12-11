@@ -22,6 +22,8 @@ on:
       # The relay's Swift client the app links, and the vectors it checks.
       - 'crates/sheprd-relay/swift/**'
       - 'crates/sheprd-relay/vectors/**'
+      # What runs a chat's Luau components, and the cases they are tested on.
+      - 'design/components/**'
       - 'Cargo.lock'
       - '.github/workflows/ios.yml'
   pull_request:
@@ -42,6 +44,8 @@ on:
       # The relay's Swift client the app links, and the vectors it checks.
       - 'crates/sheprd-relay/swift/**'
       - 'crates/sheprd-relay/vectors/**'
+      # What runs a chat's Luau components, and the cases they are tested on.
+      - 'design/components/**'
       - 'Cargo.lock'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
