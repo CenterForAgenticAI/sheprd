@@ -53,6 +53,42 @@ pub(crate) struct Record {
     usage: Vec<crate::usage::Usage>,
 }
 
+impl Record {
+    /// This record as peers accept it: free text without NUL characters.
+    /// Identifiers are left alone, so a record whose identity holds NUL is
+    /// still refused rather than silently renamed.
+    pub(crate) fn without_nul(mut self) -> Self {
+        fn strip(text: &mut String) {
+            if text.contains('\0') {
+                text.retain(|c| c != '\0');
+            }
+        }
+        let s = &mut self.session;
+        for text in [
+            &mut s.title,
+            &mut s.model,
+            &mut s.cwd,
+            &mut s.branch,
+            &mut s.agent_version,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            strip(text);
+        }
+        for event in &mut self.events {
+            strip(&mut event.text);
+            if let Some(tool) = &mut event.tool {
+                strip(tool);
+            }
+        }
+        for usage in &mut self.usage {
+            strip(&mut usage.model);
+        }
+        self
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Batch {
