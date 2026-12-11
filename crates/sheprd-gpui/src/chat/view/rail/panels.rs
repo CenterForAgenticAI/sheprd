@@ -1,6 +1,6 @@
 //! Renders agent-authored [`RailPanel`] sections in the chat right sidebar and
 //! executes their safe user-triggered actions (`draft`, `send`, `open_url`,
-//! `copy`).
+//! `copy`; a button's `merge_pull_request` is `chat::rail_merge`'s).
 
 use super::{
     super::Hues,
@@ -191,6 +191,8 @@ impl SheprdWindow {
     }
 
     /// Executes a user-triggered [`RailAction`] from a rail button or list row.
+    /// A row's `send` only drafts: a row shows no prompt before its click, so
+    /// only a button, whose hover shows it, sends (`send_rail_prompt`).
     pub(super) fn run_rail_action(
         &mut self,
         pane_id: &str,
@@ -199,12 +201,12 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         match action {
-            // Both `draft` and `send` place the agent-authored prompt in the
-            // composer so the user always sees and confirms the exact text
-            // before sending.
+            // The prompt goes in the composer for the user to read and send.
             RailAction::Draft { prompt } | RailAction::Send { prompt } => {
                 self.add_chat_result(pane_id, prompt.clone(), window, cx);
             }
+            // Only a button merges, through its confirmation.
+            RailAction::MergePullRequest { .. } => {}
             RailAction::OpenUrl { url } => {
                 if url.starts_with("https://") {
                     cx.open_url(url);
@@ -221,5 +223,29 @@ impl SheprdWindow {
                 );
             }
         }
+    }
+
+    /// A `send` button's confirmed prompt, which showed in full above the
+    /// confirmation, goes to the agent as the user's next turn, queued while
+    /// it works. It says so only once the chat took it.
+    pub(super) fn send_rail_prompt(&mut self, pane_id: &str, prompt: &str, cx: &mut Context<Self>) {
+        let Some(origin) = self.chats.pane(pane_id).map(|chat| chat.target.origin()) else {
+            return;
+        };
+        self.chat_send(
+            pane_id,
+            sheprd_chat_protocol::Command::Prompt {
+                attachments: Vec::new(),
+                origin: Some(origin),
+                text: prompt.to_owned(),
+            },
+            cx,
+        );
+        let refused = self.chats.pane(pane_id).and_then(|chat| chat.error.clone());
+        let flash = match refused {
+            None => Flash::success(fl!("chat-rail-sent")),
+            Some(error) => Flash::warning(fl!("chat-rail-send-failed", error = error.to_string())),
+        };
+        self.show_flash(flash, cx);
     }
 }

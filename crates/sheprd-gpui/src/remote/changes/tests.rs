@@ -227,6 +227,7 @@ fn only_a_failed_check_offers_a_log() {
     let detail = |outcome| CheckDetail {
         name: "test",
         outcome,
+        stopped: None,
         job: Some(7),
         url: None,
     };

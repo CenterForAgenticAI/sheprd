@@ -15,7 +15,7 @@
 
 mod security;
 
-pub(crate) use security::integrity_rid;
+pub(crate) use security::{default_owner_sid, integrity_rid};
 pub use security::{owner_sid, user_sid};
 
 use interprocess::os::windows::{

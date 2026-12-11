@@ -182,6 +182,7 @@ impl SheprdWindow {
             agent_read,
             agent_sort: preferences::AgentSort::default(),
             agent_sort_modified: false,
+            announcement_scroll: ScrollHandle::default(),
             app_update_notes: Default::default(),
             app_update_notes_scroll: ScrollHandle::new(),
             arrival: None,
@@ -202,7 +203,7 @@ impl SheprdWindow {
             chats: Default::default(),
             checkpoints: Default::default(),
             chrome_region: None,
-            announcement_scroll: ScrollHandle::default(),
+            ci_steps: Default::default(),
             #[cfg(feature = "cloud")]
             cloud_jobs: Default::default(),
             #[cfg(feature = "cloud")]
@@ -324,6 +325,8 @@ impl SheprdWindow {
             presentation: Default::default(),
             pressed_terminal_link: None,
             project_activity: Default::default(),
+            rail_merge: Default::default(),
+            rail_pulls: Default::default(),
             recent_panes: Default::default(),
             regions: Vec::new(),
             remote_browser: Vec::new(),
@@ -376,6 +379,7 @@ impl SheprdWindow {
             status_bar_visible,
             status_overflow: Default::default(),
             strip_navigation_fits: true,
+            suggestions: Default::default(),
             surface_signal,
             system_load: Default::default(),
             tab_drag: None,

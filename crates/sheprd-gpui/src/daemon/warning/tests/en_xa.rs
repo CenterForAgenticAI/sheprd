@@ -13,9 +13,10 @@ fn every_warning_is_a_message_under_en_xa() {
         UntrustedEndpoint::DirectoryPermissions,
     ]
     .into_iter()
-    .flat_map(|reason| {
-        let notice = LocalPeerWarning::new(reason, "/tmp/herdr/herdr-client.sock".into())
-            .notice(std::time::Instant::now());
+    .map(|reason| LocalPeerWarning::new(reason, "/tmp/herdr/herdr-client.sock".into()))
+    .chain(privacy_access())
+    .flat_map(|warning| {
+        let notice = warning.notice(std::time::Instant::now());
         [notice.title, notice.body.unwrap_or_default()]
     })
     .collect();
@@ -24,6 +25,16 @@ fn every_warning_is_a_message_under_en_xa() {
         let first = text.lines().next().unwrap_or_default();
         assert!(sheprd_i18n::pseudo::is_marked(first), "{text}");
     }
+}
+
+#[cfg(target_os = "macos")]
+fn privacy_access() -> Option<LocalPeerWarning> {
+    Some(LocalPeerWarning::privacy_access(Some("work")))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn privacy_access() -> Option<LocalPeerWarning> {
+    None
 }
 
 /// en-XB draws the warning right to left through Fluent's direction marks,

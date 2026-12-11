@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text()
 SECTIONS = re.split(r"^  ([a-z-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1], flags=re.M)
 JOBS = dict(zip(SECTIONS[1::2], SECTIONS[2::2]))
-PR_JOBS = ("zizmor", "commits", "checks", "windows", "windows-native", "build-macos", "relay-agent",
+PR_JOBS = ("zizmor", "commits", "source-checks", "checks", "windows", "windows-native", "build-macos", "relay-agent",
            "website", "checks-passed")
 # Jobs that never run on main: the release workflow builds those targets.
 PR_ONLY_JOBS = ("build-macos", "relay-agent")
@@ -192,7 +192,7 @@ class CiPolicy(unittest.TestCase):
             context = self.context(**{"needs.commits.outputs.code": code})
             for job in PR_JOBS:
                 self.assertEqual(condition_matches(job, context),
-                                 job not in ("checks", "windows"), (job, code))
+                                 job not in ("source-checks", "checks", "windows"), (job, code))
         # The GUI tests and the macOS release builds follow their own inputs.
         for output, selected in (("windows_native", "windows-native"),
                                  ("macos_release", "build-macos"),
@@ -215,7 +215,9 @@ class CiPolicy(unittest.TestCase):
         def gate(code, checks, windows, native, commits, package_inputs="false", package="skipped",
                  event="push", macos=None, site_inputs="false", site="skipped", full="true",
                  native_inputs=None, macos_inputs=None, zizmor="success", relay_inputs="false",
-                 relay="skipped", windows_scope=None):
+                 relay="skipped", windows_scope=None, source=None):
+            if source is None:
+                source = checks
             if windows_scope is None:
                 windows_scope = full
             if native_inputs is None:
@@ -228,7 +230,7 @@ class CiPolicy(unittest.TestCase):
                 macos = "success" if selected else "skipped"
             return subprocess.run(
                 ["bash", "-e", "-c", script], capture_output=True,
-                env={**os.environ, "CODE": code, "RESULT": checks, "WINDOWS": windows,
+                env={**os.environ, "CODE": code, "RESULT": checks, "SOURCE": source, "WINDOWS": windows,
                      "NATIVE": native, "NATIVE_INPUTS": native_inputs, "COMMITS": commits,
                      "FULL": full, "WINDOWS_SCOPE": windows_scope,
                      "PACKAGE_INPUTS": package_inputs, "PACKAGE": package,
@@ -259,6 +261,11 @@ class CiPolicy(unittest.TestCase):
         for native in ("failure", "cancelled", "skipped"):
             self.assertFalse(gate("true", "success", "success", native, "success"), native)
         self.assertFalse(gate("false", "skipped", "skipped", "success", "success"))
+        # The source checks run, and must pass, exactly when the checks do.
+        for source in ("failure", "cancelled", "skipped"):
+            self.assertFalse(gate("true", "success", "success", "success", "success",
+                                  source=source), source)
+        self.assertFalse(gate("false", "skipped", "skipped", "skipped", "success", source="success"))
         # The workflow audit runs beside the other jobs, so only the gate holds it.
         for zizmor in ("failure", "cancelled", "skipped"):
             self.assertFalse(gate("true", "success", "success", "success", "success",
@@ -319,6 +326,11 @@ class CiPolicy(unittest.TestCase):
                                   site_inputs=inputs, site=site),
                              expected, (inputs, site))
 
+    def test_merges_do_not_cancel_the_run_on_main(self):
+        # Merges land faster than a full run takes.
+        self.assertIn("\n  group: ci-${{ github.workflow }}-${{ github.ref }}\n"
+                      "  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}\n", WORKFLOW)
+
     def test_ci_has_no_privileged_trigger_or_credentials(self):
         triggers = WORKFLOW.split("\npermissions:", 1)[0]
         self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M),
@@ -339,7 +351,7 @@ class CiPolicy(unittest.TestCase):
         # CI_MACOS_RUNNER, a repository variable only admins set; which runs
         # do is checked in test_ci_macos_runners.py.
         self.assertEqual(re.findall(r"^    runs-on: (.+)$", WORKFLOW, re.M), [
-            "ubuntu-24.04", "ubuntu-24.04", MACOS_CHECKS,
+            "ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04", MACOS_CHECKS,
             "${{ matrix.runner }}", "${{ matrix.runner }}", "windows-2025",
             "ubuntu-24.04", "ubuntu-24.04", "${{ matrix.runner }}", MACOS_CHECKS, MACOS_RELEASE,
         ])

@@ -41,6 +41,8 @@ fn picture(seq: u64) -> Step {
             image: Image {
                 data: "/9j/".into(),
                 kind: ImageType::Jpeg,
+                id: None,
+                byte_len: None,
             },
             caption: None,
         },

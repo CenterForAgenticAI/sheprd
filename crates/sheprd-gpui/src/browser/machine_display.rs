@@ -4,13 +4,14 @@
 //! with `ObjectFit::Contain` letterbox mapping for pointer coordinates, scroll
 //! wheel events, and `QEMU Extended Key Event` keyboard scancodes.
 
-use super::{Tab, TabId};
+use super::{Store, Tab, TabId};
 use crate::{
     SheprdWindow,
     i18n::fl,
     machine::{
         Name,
         backend::kvm::{RfbInput, RfbSession},
+        picture::{self, LivePicture},
     },
 };
 use gpui::{prelude::*, *};
@@ -23,6 +24,8 @@ struct TabDisplay {
     capture_keys: bool,
     modifiers: Modifiers,
     pressed_keys: Vec<(u32, Option<u32>)>,
+    /// The guest's screen, which frees the textures of frames gone by.
+    picture: LivePicture,
 }
 
 #[derive(Default)]
@@ -44,7 +47,9 @@ impl SheprdWindow {
     ) -> AnyElement {
         let id = tab.id;
         let focus_new = cx.focus_handle();
-        let (focus, capture_keys) = {
+        session.mark_drawn();
+        let frame = session.frame();
+        let (focus, capture_keys, retired) = {
             let displays = cx.default_global::<LocalMachineDisplays>();
             let entry = displays.tabs.entry(id).or_insert_with(|| TabDisplay {
                 focus: focus_new,
@@ -53,12 +58,15 @@ impl SheprdWindow {
                 capture_keys: false,
                 modifiers: Modifiers::none(),
                 pressed_keys: Vec::new(),
+                picture: LivePicture::default(),
             });
-            (entry.focus.clone(), entry.capture_keys)
+            let retired = frame
+                .as_ref()
+                .and_then(|frame| entry.picture.show(frame.image.clone()));
+            (entry.focus.clone(), entry.capture_keys, retired)
         };
-        session.mark_drawn();
+        picture::release(retired, cx);
 
-        let frame = session.frame();
         let resolution = frame
             .as_ref()
             .map(|f| (f.width, f.height))
@@ -359,6 +367,26 @@ impl SheprdWindow {
                 .into_any_element();
         }
         display.into_any_element()
+    }
+}
+
+/// Drops what the tabs the app no longer has kept, and frees their pictures.
+pub(super) fn forget_closed(cx: &mut App) {
+    let Some(displays) = cx.try_global::<LocalMachineDisplays>() else {
+        return;
+    };
+    let store = cx.try_global::<Store>();
+    let closed: Vec<TabId> = displays
+        .tabs
+        .keys()
+        .filter(|id| store.is_some_and(|store| store.get(**id).is_none()))
+        .copied()
+        .collect();
+    for id in closed {
+        let gone = cx.global_mut::<LocalMachineDisplays>().tabs.remove(&id);
+        if let Some(display) = gone {
+            picture::release(display.picture.into_textures(), cx);
+        }
     }
 }
 

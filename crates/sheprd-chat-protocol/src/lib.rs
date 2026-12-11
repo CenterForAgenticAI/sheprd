@@ -8,6 +8,7 @@ pub mod assist;
 pub mod auth;
 pub mod brief;
 mod change;
+mod delta;
 pub mod directive;
 pub mod display;
 mod draft;
@@ -45,6 +46,7 @@ pub use agents::{Agent, PI_PROGRAM_ENV, PiProgram, UnknownAgent};
 pub use auth::{AuthMethodKind, AuthOption, AuthPrompt, AuthState};
 pub use brief::{Brief, MAX_BRIEFS};
 pub use change::Change;
+pub use delta::{DeltaSnapshot, TranscriptMeta};
 pub use draft::{Draft, DraftSync, EditorId};
 pub use endpoint::{
     AGENT_CHAT_ENV, ENDPOINT_ENV, EndpointId, TOKEN, endpoint_address, endpoint_dir,
@@ -60,14 +62,16 @@ pub use guest::{
 };
 pub use harnesses::Harnesses;
 pub use inventory::{AgentInfo, HostAgents, MAX_INVENTORY_BYTES};
-pub use media::{Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA};
+pub use media::{
+    Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA, MEDIA_ID_LEN, sha256_hex, valid_media_id,
+};
 pub use model::*;
 pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
 pub use outline::{OutlineGap, OutlineTurn};
 pub use rail::{
     MAX_RAIL_PANELS, MAX_WORKTREE_RAIL_PANELS, RailAction, RailBadge, RailButton, RailCell,
     RailCheckItem, RailComponent, RailError, RailKvRow, RailListItem, RailLogLine, RailMetric,
-    RailPanel, RailProgress, RailScope, RailSegment, RailSource, RailStat, RailTone,
+    RailPanel, RailProgress, RailScope, RailSegment, RailSource, RailStat, RailTone, RailWhen,
     WorktreeRailPanel,
 };
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};

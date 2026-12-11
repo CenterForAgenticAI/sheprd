@@ -142,7 +142,9 @@ fn a_client_that_falls_behind_is_dropped_not_waited_on() {
     let mut harness = ready();
     let (outbox, slow) = bounded(4);
     harness.input(Input::Attach(Attach {
+        caps: ClientCaps::default(),
         conn: ConnId(1),
+        delta: false,
         local: false,
         outbox,
         since: None,

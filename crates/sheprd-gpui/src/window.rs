@@ -157,6 +157,9 @@ pub(crate) struct SheprdWindow {
     /// stored session. Until then the daemon's `ui.agent_panel_sort` decides,
     /// including after a config reload, as upstream's manual override does.
     pub(crate) agent_sort_modified: bool,
+    /// The expanded Sheprd announcement's text, scrolled by the keyboard
+    /// as well as the mouse; see `sheprd_announcement`.
+    pub(crate) announcement_scroll: ScrollHandle,
     /// The App Updates dialog's own notes cache, so scrolling and redraws do not
     /// re-parse the release body.
     pub(crate) app_update_notes: crate::release_notes::Prepared,
@@ -195,9 +198,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) checkpoints: crate::checkpoint::Checkpoints,
     /// The chrome region whose controls take Tab; see `chrome_focus`.
     pub(crate) chrome_region: Option<chrome_focus::Region>,
-    /// The expanded Sheprd announcement's text, scrolled by the keyboard
-    /// as well as the mouse; see `sheprd_announcement`.
-    pub(crate) announcement_scroll: ScrollHandle,
+    /// The steps of the failed and running jobs chat rails show.
+    pub(crate) ci_steps: crate::chat::ci_steps::CiSteps,
     /// Cloud machines being added; see `cloud::Jobs`.
     #[cfg(feature = "cloud")]
     pub(crate) cloud_jobs: crate::cloud::Jobs,
@@ -414,6 +416,10 @@ pub(crate) struct SheprdWindow {
     pub(crate) pressed_terminal_link: Option<PressedLink>,
     /// Cached last-touched timestamps for local checkouts, for dimming dormant rows.
     pub(crate) project_activity: crate::project_activity::ProjectActivity,
+    /// Merges agent rail buttons ask for, and their confirmations.
+    pub(crate) rail_merge: crate::chat::rail_merge::RailMerge,
+    /// Pull requests chat rails name that no checkout's lookup follows.
+    pub(crate) rail_pulls: crate::chat::rail_pulls::RailPulls,
     /// Ctrl-Tab's order: the panes focused on any endpoint, most recent first.
     pub(crate) recent_panes: recent_panes::RecentPanes,
     /// The terminal grid's cached regions; see `host_regions`.
@@ -510,6 +516,8 @@ pub(crate) struct SheprdWindow {
     /// Whether the leftmost strip gave Back and Forward their full width
     /// when it was last laid out; see `SheprdWindow::strip_leading`.
     pub(crate) strip_navigation_fits: bool,
+    /// What the window shows of the app's suggestions.
+    pub(crate) suggestions: crate::suggestions::Shown,
     /// Notified in place of this view by a surface-only update, which redraws
     /// the window while the cached sidebar keeps its layout.
     pub(crate) surface_signal: Entity<SurfaceSignal>,
@@ -794,6 +802,7 @@ impl SheprdWindow {
         self.tick_tour(window, cx);
         self.offer_app_rename(window, cx);
         self.offer_browser_skill(window, cx);
+        self.tick_suggestions(window, cx);
         self.poll_sessions(cx);
         self.flush_scrollbar(cx);
         self.flush_split(cx);
@@ -872,7 +881,7 @@ impl SheprdWindow {
         self.report_agent_focus(window, cx);
         self.update_merged_cleanup(window, cx);
         self.follow_removed_front(cx);
-        if self.update_git() {
+        if self.update_git() | self.update_rail_merge(cx) {
             cx.notify();
         }
         self.update_auto_pull(cx);
