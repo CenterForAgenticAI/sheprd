@@ -77,8 +77,13 @@ pub(crate) mod widgets;
 mod window;
 
 pub(crate) use auto_convert::Typed;
+// The host map draws its diagram as chat answers do.
 pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
+#[cfg(feature = "diagram")]
+pub(crate) use diagram::Chart;
 pub(crate) use text::duration as format_duration;
+#[cfg(feature = "diagram")]
+pub(crate) use view::diagram::picture::{Palette as DiagramPalette, picture as diagram_picture};
 
 /// The wall clock in milliseconds since the Unix epoch, which the program
 /// on this machine stamps a running turn with.
