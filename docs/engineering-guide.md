@@ -228,8 +228,10 @@ what was deferred to CI.
   queue and `main`, unless it carries the `full-ci` label (a fork's never
   runs the macOS one). A merge does not cancel the CI run in progress on
   `main`; the newest commit runs after it. The
-  Android release APK and Play bundle, and the dependency advisory check, also
-  run on `main` and not on pull requests. The
+  Android release APK and Play bundle build on `main`, not on pull requests.
+  The full dependency advisory check runs there and weekly; a pull request
+  fails only for advisories its base does not have
+  (`scripts/check-new-advisories.py`). The
   Nix flake builds on pull requests only when the flake or the toolchain pin
   changes, and on `main` and every release otherwise.
 - macOS jobs, and the ARM64 Linux legs, run on our own machines when the
