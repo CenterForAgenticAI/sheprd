@@ -171,6 +171,11 @@ struct Mockup: View {
         case ("sign", "B"): SigningTwoCards(state: state)
         case ("sign", "C"): SigningReview(state: state)
         case ("sign", "D"): SigningPage(state: state)
+        case ("composer", "Now"): ComposerNow(state: state)
+        case ("composer", "A"): ComposerCapsule(state: state)
+        case ("composer", "B"): ComposerCard(state: state)
+        case ("composer", "C"): ComposerMessages(state: state)
+        case ("composer", "D"): ComposerMorph(state: state)
         default: Text("No mockup \(screen) \(variant)")
         }
     }

@@ -192,7 +192,7 @@ the same change.
 | `EmptyState` | Plain, no card: symbol, title, one sentence, up to two actions. |
 | `LibraryTile`, `LibraryCard`, `LibraryRow` | The Library: a kind with its count, a picture or page with its caption in grids and strips, and any item as a row with its chat, computer, and time. |
 | `ChatComponentCard`, `ComponentFenceCard` | A view an agent wrote in Luau, in its chat message (iOS and Android names). A card frames itself in one of four looks: card, quiet, tiles, or instrument. Anything else gets a frame that says Component. **Show code** switches to its source; one that stopped says why, with **Run again**. Its elements are `design/components/kit.luau`'s, never an app's own screens'. |
-| `NextStepPill`, `Composer` | The suggested next prompt and the message field with attach, mic, send, and stop. |
+| `NextStepPill`, `Composer` | The suggested next prompt, and the composer: one capsule holding attach at its start, the field, then mic and talk while empty (iOS) or send or stop at its end, a solid disc (`ComposerCircleStyle` on iOS). |
 
 ## Rules for new screens
 

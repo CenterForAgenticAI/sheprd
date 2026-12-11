@@ -64,9 +64,9 @@ internal fun composerAction(answering: Boolean, empty: Boolean): ComposerAction 
 private val ButtonSize = 40.dp
 
 /**
- * The message card: the draft on top and a tool row below, with the attach
- * button on the left and send or stop on the right, so the buttons share one
- * line however many lines the draft grows to.
+ * The message capsule, as on iOS: the attach button at its start, the draft,
+ * and send or stop at its end, all on one line that grows with the draft. A
+ * photo being added or the attached count shows above the line.
  */
 @Composable
 internal fun ChatComposerCard(
@@ -94,44 +94,43 @@ internal fun ChatComposerCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(colors.surfaceContainerHigh)
-            .padding(6.dp),
+            .padding(4.dp),
     ) {
-        BasicTextField(
-            value = draft,
-            onValueChange = onDraftChange,
-            textStyle = style,
-            maxLines = 6,
-            cursorBrush = SolidColor(colors.primary),
-            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-            decorationBox = { inner ->
-                Box(
-                    Modifier.heightIn(min = 36.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (draft.isEmpty()) {
-                        Text(placeholder, style = style, color = colors.onSurfaceVariant.copy(alpha = 0.7f))
-                    }
-                    inner()
-                }
-            },
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (pasting) {
+            Text(
+                "Adding photo…",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp),
+            )
+        } else if (imageCount > 0) {
+            Box(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 2.dp)) { ImagesChip(imageCount, onClearImages) }
+        }
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             AttachButton(imageCount >= MAX_CHAT_PICTURES, pasting, shortcuts, onAttach, onPaste, onUseShortcut)
             // Weighted, so the fixed-size buttons are measured first and the
-            // chip can never take the trailing button's width.
-            Box(Modifier.weight(1f)) {
-                if (pasting) {
-                    Text(
-                        "Adding photo…",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else if (imageCount > 0) {
-                    ImagesChip(imageCount, onClearImages)
-                }
-            }
+            // draft can never take their width.
+            BasicTextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                textStyle = style,
+                maxLines = 6,
+                cursorBrush = SolidColor(colors.primary),
+                modifier = Modifier.weight(1f).focusRequester(focusRequester),
+                decorationBox = { inner ->
+                    Box(
+                        Modifier.heightIn(min = ButtonSize).padding(horizontal = 4.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (draft.isEmpty()) {
+                            Text(placeholder, style = style, color = colors.onSurfaceVariant.copy(alpha = 0.7f), maxLines = 1)
+                        }
+                        inner()
+                    }
+                },
+            )
             when (action) {
                 ComposerAction.Stop -> RoundButton(
                     Icons.Default.Stop,
@@ -174,7 +173,7 @@ private fun AttachButton(
     val context = LocalContext.current
     val takesPictures = !picturesFull && !pasting
     Box {
-        RoundButton(Icons.Default.Add, "Add a photo or shortcut") {
+        RoundButton(Icons.Default.Add, "Add a photo or shortcut", tint = MaterialTheme.colorScheme.onSurface) {
             // Checked on each tap: the clipboard may change while another app is open.
             canPaste = ClipboardPictures.available(context)
             if (shortcuts.isEmpty() && !canPaste && takesPictures) onAttach() else open = true

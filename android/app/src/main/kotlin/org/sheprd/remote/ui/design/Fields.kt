@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.design
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,11 +26,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import org.sheprd.remote.ui.theme.SheprdTheme
 
 /**
@@ -89,8 +92,9 @@ fun SearchField(value: String, onValueChange: (String) -> Unit, placeholder: Str
 }
 
 /**
- * The composer's layout: attach, a filled field, then one trailing button that
- * is the microphone while empty and send once there is text.
+ * The composer's layout, as on iOS: one capsule holding attach, the field,
+ * then one trailing button that is the microphone while empty and send once
+ * there is text.
  */
 @Composable
 fun ComposerBar(
@@ -102,13 +106,22 @@ fun ComposerBar(
     onDictate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-        IconCircleButton(Icons.Rounded.Add, "Attach", onClick = onAttach)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Tokens.Radius.lg))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        // A 56 field and 48 buttons: 4 above and below keeps each button on
+        // the field's first line as the draft grows.
+        val onFirstLine = Modifier.padding(vertical = 4.dp)
+        IconCircleButton(Icons.Rounded.Add, "Attach", onClick = onAttach, modifier = onFirstLine)
         FilledField(value = value, onValueChange = onValueChange, placeholder = placeholder, modifier = Modifier.weight(1f))
         if (value.isBlank()) {
-            IconCircleButton(Icons.Rounded.Mic, "Dictate", onClick = onDictate)
+            IconCircleButton(Icons.Rounded.Mic, "Dictate", onClick = onDictate, modifier = onFirstLine)
         } else {
-            IconCircleButton(Icons.Rounded.ArrowUpward, "Send", onClick = onSend, role = ButtonRole.PROMINENT)
+            IconCircleButton(Icons.Rounded.ArrowUpward, "Send", onClick = onSend, role = ButtonRole.PROMINENT, modifier = onFirstLine)
         }
     }
 }
