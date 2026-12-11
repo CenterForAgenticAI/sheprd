@@ -99,9 +99,14 @@ private struct CatalogAccount: View {
                 }
             }
             // The tab bar's accessory, as it draws over the tabs.
-            NewWorkspaceAccessory()
+            AskAccessory(agent: "claude", ask: {}, create: {})
                 .frame(height: Tokens.Size.tapTargetIOS)
                 .glassEffect(.regular, in: .capsule)
+            // The choices under the quick question's field.
+            HStack(spacing: Tokens.Space.s) {
+                ChoiceChip(title: "No project") { Image(systemName: "bubble.left").foregroundStyle(.secondary) }
+                ChoiceChip(title: "Claude") { AgentIcon(agent: "claude", size: Tokens.Size.agentIconSmall) }
+            }
         }
     }
 }

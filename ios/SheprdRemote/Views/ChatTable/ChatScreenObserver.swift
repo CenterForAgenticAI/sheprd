@@ -214,6 +214,7 @@ final class ChatScreenObserver {
 
         if !hasTranscript { hasTranscript = true }
         if auth != live.auth { auth = live.auth }
+        model.followAnswer(in: live, of: key)
 
         let offered = StartChoice.offered(in: raw)
         if offered != lastLearnedChoices {

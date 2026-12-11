@@ -37,6 +37,8 @@ final class WindowState {
     /// Chats and terminals on screen: their input is at the bottom, where
     /// the connection toast would cover it.
     var typing = 0
+    /// The quick question composer is open over a phone's tabs.
+    var asking = false
     /// Home is on screen, with a card for each unpaired computer.
     var home = false
 }

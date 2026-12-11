@@ -1375,6 +1375,25 @@ on this computer or an SSH host cannot be a finder, and the desktop says so;
 an older computer asked by a phone starts an ordinary chat from the prompt
 alone.
 
+### Quick questions
+
+On an iPhone, **Ask anything** in the bar above the tabs takes a question
+with no project. It starts the same temporary chat as a finder, with
+`"ask": true` in its file, and the agent is told to answer directly
+(`context::find::ask`). Picking a project in the composer starts an ordinary
+chat in a new worktree of it instead. `GET /api/v2/new` says `"asks": true`
+when the computer knows these; an older one gets an ordinary chat in the home
+folder, which does not close by itself.
+
+The person may also ask it to find or open something, such as "find the
+workspace about billing". The agent has the finder's list and its rules. When
+one clearly fits, its whole answer is that one Markdown link, and the phone
+opens it (`AskQuestion.answer(in:)`, `AppModel.followAnswer`): only for a chat
+it asked itself, while that chat is on screen, once for each answer, and only
+a screen it lists. As the person asked for it, this does not need **Let agents
+open screens**. Any word beside the link, or more than one link, and they
+stay links to tap, as they do on every other client.
+
 ## Existing CLI sessions
 
 Discovery checks Herdr's session metadata and the foreground process identity.

@@ -35,6 +35,9 @@ struct PendingCreation: Identifiable, Equatable {
     /// The person closed its toast while it was being made: it is followed
     /// to the end only to remember its choices.
     var closed = false
+
+    /// It looks for what a search missed, rather than a quick question.
+    var searches: Bool { request.find.map { $0.ask != true } ?? false }
 }
 
 extension AppModel {
@@ -197,6 +200,7 @@ extension AppModel {
     private func finish(_ id: PendingCreation.ID, _ created: Created) {
         guard let item = creations.first(where: { $0.id == id }) else { return }
         if let choices = item.choices { remember(choices, asked: item.started) }
+        noteAsked(created, of: item.request, device: item.device)
         guard !item.closed else { return dismissCreation(id) }
         if navigations == item.navigations {
             dismissCreation(id)
