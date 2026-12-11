@@ -16,7 +16,7 @@ pub(crate) mod host;
 mod mode;
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
-mod render;
+pub(in crate::remote) mod render;
 
 pub(crate) use host::pane_key;
 

@@ -78,6 +78,7 @@ mod overlay;
 mod pane_menu;
 mod pane_name;
 mod pasted;
+mod pending_drafts;
 mod phases;
 mod pinned;
 mod prepared;
