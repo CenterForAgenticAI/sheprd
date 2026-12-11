@@ -535,6 +535,27 @@ final class RemoteClient: Sendable {
         try await send("PUT", "/api/v2/shortcuts", body: shortcuts, bearer: bearer)
     }
 
+    // MARK: Signing
+
+    /// The commits waiting there for this phone's signature. A computer too
+    /// old to ask for one answers 404.
+    func signingRequests(bearer: String) async throws -> SigningRequests {
+        try await send("GET", "/api/v2/signing/requests", bearer: bearer)
+    }
+
+    func decideSigning(_ id: String, _ decision: SigningDecision, bearer: String) async throws -> SigningDecided.Outcome {
+        let answer: SigningDecided = try await send("POST", "/api/v2/signing/requests/\(id)", body: decision, bearer: bearer)
+        return answer.outcome
+    }
+
+    func enrollSigningKey(_ key: String, bearer: String) async throws {
+        let _: SigningEnrolled = try await send("PUT", "/api/v2/signing/key", body: SigningEnrollment(key: key), bearer: bearer)
+    }
+
+    func forgetSigningKey(bearer: String) async throws {
+        let _: SigningEnrolled = try await send("DELETE", "/api/v2/signing/key", bearer: bearer)
+    }
+
     // MARK: Vault
 
     /// Pending secret requests there, as the daemon parsed them. A computer

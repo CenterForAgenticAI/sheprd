@@ -37,6 +37,7 @@ mod resume;
 mod rpc;
 mod session;
 mod session_helpers;
+mod signing;
 mod steer_hook;
 mod t3;
 mod thread_mcp;

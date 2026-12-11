@@ -43,6 +43,8 @@ pub(crate) enum Kind {
     // keep-sorted start
     Error,
     Question,
+    /// A commit or tag waits for this device's signature.
+    Signature,
     /// An agent in a plain terminal waits for the user.
     TerminalAsking,
     /// An agent in a plain terminal finished what it was doing.
@@ -56,7 +58,10 @@ pub(crate) enum Kind {
 impl Kind {
     /// Whether it asks the user something, so it may not wait.
     pub(crate) fn asks(self) -> bool {
-        matches!(self, Self::Question | Self::TerminalAsking)
+        matches!(
+            self,
+            Self::Question | Self::Signature | Self::TerminalAsking
+        )
     }
 
     /// Whether it is about a terminal tab rather than a chat.
@@ -158,6 +163,28 @@ impl Notification {
         Self { pr, ..self }
     }
 
+    /// A commit or tag waits for this device's signature: request `id` on
+    /// `computer`. It names no pane, so the request stands in for one.
+    pub(crate) fn signature(id: &str, computer: &str, subject: Option<&str>, place: &str) -> Self {
+        let pane = signature_pane(id);
+        Self {
+            body: subject.map(excerpt).unwrap_or_default(),
+            clear: false,
+            kind: Kind::Signature,
+            subtitle: place.to_owned(),
+            title: format!("{computer} needs a signature"),
+            ..Self::cleared(&pane)
+        }
+    }
+
+    /// Closes request `id`'s notification: it was answered or is gone.
+    pub(crate) fn signature_cleared(id: &str) -> Self {
+        Self {
+            kind: Kind::Signature,
+            ..Self::cleared(&signature_pane(id))
+        }
+    }
+
     /// Moves the badge alone: no pane has this notification to close.
     pub(crate) fn badge() -> Self {
         Self::cleared("")
@@ -202,6 +229,10 @@ fn path_segment(text: &str) -> String {
         }
     }
     segment
+}
+
+fn signature_pane(id: &str) -> String {
+    format!("sign:{id}")
 }
 
 /// The notification tag for the chat in `pane`.

@@ -31,6 +31,7 @@ pub mod recent_workspace;
 pub mod relays;
 pub mod sharing;
 pub mod shortcuts;
+pub mod signing;
 pub mod tags;
 pub mod usage;
 pub mod vault;
@@ -524,6 +525,9 @@ pub enum Request {
     /// Owner kill switch: stops every active share and closes guest streams
     /// without touching agents or paired phones.
     ShareStopAll,
+    /// A commit or tag to sign on a paired device (`signing`). An older
+    /// daemon closes without answering.
+    Signing(signing::Ask),
     /// Public identity and relay route of this daemon, for headless server
     /// bootstrapping (`sheprd-remote-control relay-info`).
     RelayInfo,
@@ -636,6 +640,7 @@ pub enum Response {
         asks: Vec<machines::FrameAsk>,
     },
     RelayInfo(Box<RelayInfoReport>),
+    Signing(signing::Answer),
 }
 
 /// Public identity and relay info reported by `sheprd-remote-control relay-info`.

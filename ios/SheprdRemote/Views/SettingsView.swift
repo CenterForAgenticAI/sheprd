@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var showingGitHub = false
     @State private var showingProviders = false
     @State private var showingNotifications = false
+    @State private var showingSigning = false
     #endif
 
     var body: some View {
@@ -87,6 +88,13 @@ struct SettingsView: View {
                     Label { Text("Vault") } icon: { SettingsIcon(symbol: "lock.rectangle.stack.fill", color: .gray) }
                 }
                 .accessibilityIdentifier("vault")
+                // As the vault: no agent sets up what approves its commits.
+                NavigationLink {
+                    SigningSettingsView().makesRoomForConnectionToast().raisesSheet()
+                } label: {
+                    Label { Text("Commit Signing") } icon: { SettingsIcon(symbol: "signature", color: .green) }
+                }
+                .accessibilityIdentifier("signing")
             } footer: {
                 Text("Terminals stay dark in either appearance.")
             }
@@ -111,6 +119,8 @@ struct SettingsView: View {
         .task { if UserDefaults.standard.bool(forKey: "openProviders") { showingProviders = true } }
         .navigationDestination(isPresented: $showingNotifications) { NotificationSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openNotifications") { showingNotifications = true } }
+        .navigationDestination(isPresented: $showingSigning) { SigningSettingsView().makesRoomForConnectionToast() }
+        .task { if UserDefaults.standard.bool(forKey: "openSigning") { showingSigning = true } }
         #endif
     }
 

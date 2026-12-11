@@ -36,6 +36,7 @@ mod share;
 mod shared_files;
 mod shortcuts;
 mod show;
+mod signing;
 mod stream;
 mod tags;
 mod terminal;
@@ -178,6 +179,8 @@ pub(crate) struct State {
     pub(crate) recent_workspace: RecentWorkspaces,
     /// This computer's text shortcuts, which its phones and desktops share.
     pub(crate) shortcuts: Shortcuts,
+    /// Commits and tags waiting for a paired device's signature.
+    pub(crate) signing: crate::signing::Signing,
     /// This computer's tags, which its phones and desktops share.
     pub(crate) tags: Tags,
     /// Panes phones type into, so their screens are read again at once.
@@ -421,6 +424,17 @@ pub(crate) fn router(state: Shared) -> Router {
         .route(
             "/api/v2/uploads",
             post(api::upload_image).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
+        )
+        .route(
+            "/api/v2/signing/key",
+            put(signing::enroll)
+                .delete(signing::forget)
+                .layer(DefaultBodyLimit::max(crate::control::signing::MAX_BODY)),
+        )
+        .route("/api/v2/signing/requests", get(signing::requests))
+        .route(
+            "/api/v2/signing/requests/{id}",
+            post(signing::decide).layer(DefaultBodyLimit::max(crate::control::signing::MAX_BODY)),
         )
         .route("/api/v2/term/{pane}/convert", post(crate::native::convert))
         .route("/api/v2/update", get(update::status).post(update::request))
@@ -698,6 +712,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     SharedRelays(#[from] crate::relay::shared::Error),
     #[error(transparent)]
+    Signing(#[from] crate::signing::Error),
+    #[error(transparent)]
     Source(#[from] crate::native::SourceError),
     #[error("too many connections from this device")]
     TooManyStreams,
@@ -769,9 +785,10 @@ impl IntoResponse for ApiError {
             Self::SharedRelays(crate::relay::shared::Error::Offer(_)) => StatusCode::BAD_REQUEST,
             Self::SharedRelays(crate::relay::shared::Error::Revoked) => StatusCode::UNAUTHORIZED,
             Self::SharedRelays(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::App(_) | Self::Upload(uploads::Error::Write(_)) | Self::Vault(_) => {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
+            Self::App(_)
+            | Self::Signing(_)
+            | Self::Upload(uploads::Error::Write(_))
+            | Self::Vault(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Auth(_) | Self::Folder | Self::Invalid(_) | Self::Push(_) | Self::Upload(_) => {
                 StatusCode::BAD_REQUEST
             }

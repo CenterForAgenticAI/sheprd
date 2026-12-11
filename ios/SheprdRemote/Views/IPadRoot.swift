@@ -115,6 +115,7 @@ struct IPadRoot: View {
             // Forms it opens, such as a new tab with a first prompt, and the
             // nearby card, go over it rather than behind it.
             .sheet(item: Bindable(model).creating) { CreatingSheet(creating: $0).environment(model) }
+            .signingSheet(model, when: true)
             .environment(model)
             .nearbyCard(window)
             .onAppear { window?.panelOpen = true }

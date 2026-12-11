@@ -48,6 +48,8 @@ final class FleetSignals {
     /// The GitHub accounts each computer offers (`github_hosts`), for the
     /// avatar, which changes without the links changing.
     private(set) var gitHubAccounts: [[Home.GitHubAccount]] = []
+    /// The commits waiting for this phone's signature, by computer.
+    private(set) var signatures: [String: [String]] = [:]
     private(set) var gitHubRepositories: [String] = []
     private(set) var filterWorkspaces: [FilterWorkspace] = []
 
@@ -71,6 +73,10 @@ final class FleetSignals {
         if connections != nextConnections { connections = nextConnections }
         let nextAccounts = machines.map { $0.home?.githubHosts ?? [] }
         if gitHubAccounts != nextAccounts { gitHubAccounts = nextAccounts }
+        let nextSignatures = machines.reduce(into: [String: [String]]()) { all, machine in
+            if let waiting = machine.home?.signatures, !waiting.isEmpty { all[machine.id] = waiting }
+        }
+        if signatures != nextSignatures { signatures = nextSignatures }
 
         var repoSet = Set<String>()
         var nextWorkspaces: [FilterWorkspace] = []
