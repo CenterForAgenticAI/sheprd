@@ -469,24 +469,33 @@ private struct PlanList: View {
     }
 }
 
-/// The chat header's button for the panel: hidden until the agent reports
-/// something, and counting what runs.
+/// The chat header's button for the panel, counting what runs. Always there:
+/// before the agent reports anything, the panel says what it will show.
 struct AgentPanelButton: View {
-    let transcript: Transcript
+    let running: Int
     let open: () -> Void
 
     var body: some View {
-        let running = transcript.runningActivities
         Button(action: open) {
-            HStack(spacing: 3) {
-                Image(systemName: "list.bullet.clipboard")
-                    .symbolEffect(.pulse, isActive: running > 0)
-                if running > 0 {
-                    Text("\(running)").font(.subheadline.weight(.semibold)).monospacedDigit()
-                        .contentTransition(.numericText())
+            // The count sits on the icon, so work starting moves nothing.
+            Image(systemName: "list.bullet.clipboard")
+                .symbolEffect(.pulse, isActive: running > 0)
+                .modifier(BarButtonFrame())
+                .overlay(alignment: .topTrailing) {
+                    if running > 0 {
+                        Text(running > 99 ? "99+" : "\(running)")
+                            .font(.system(size: Tokens.Icon.badge, weight: .bold)).monospacedDigit()
+                            .contentTransition(.numericText())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .frame(minWidth: 16, minHeight: 16)
+                            .background(.tint, in: .capsule)
+                            .padding(.top, 4)
+                            .padding(.trailing, 2)
+                    }
                 }
-            }
         }
+        .accessibilityIdentifier("chat-bar-activity")
         .accessibilityLabel("Activity")
         .accessibilityValue(running > 0 ? "\(running) running" : "")
         .accessibilityHint("Shows sub-agents, shells, the plan, changed files, and pull requests")

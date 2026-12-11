@@ -109,3 +109,30 @@ final class PromptTitleRibbonTests: XCTestCase {
         XCTAssertTrue(star.waitForNonExistence(timeout: 5))
     }
 }
+
+/// The prompts, activity, and session buttons are in every chat's bar,
+/// whether or not the agent reported activity or its context use.
+final class ChatBarButtonsTests: XCTestCase {
+    @MainActor
+    func testEveryChatKeepsItsThreeButtons() {
+        // c5 reports no activity, c1 no context use, and c4 runs sub-agents.
+        for chat in ["c5", "c1", "c4"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-demo", "YES", "-demoChat", chat, "-hideDemoBar", "YES", "-provisionalAlerts", "YES"]
+            app.launch()
+            let activity = app.buttons["chat-bar-activity"]
+            XCTAssertTrue(activity.waitForExistence(timeout: 10), chat)
+            for id in ["chat-bar-prompts", "chat-bar-activity", "chat-bar-session"] {
+                XCTAssertTrue(app.buttons[id].isHittable, "\(id) in \(chat)")
+            }
+
+            activity.tap()
+            XCTAssertTrue(app.navigationBars["Activity"].waitForExistence(timeout: 5), chat)
+            app.navigationBars["Activity"].buttons["Close"].tap()
+            XCTAssertTrue(app.navigationBars["Activity"].waitForNonExistence(timeout: 5), chat)
+
+            app.buttons["chat-bar-session"].tap()
+            XCTAssertTrue(app.navigationBars["Session"].waitForExistence(timeout: 5), chat)
+        }
+    }
+}

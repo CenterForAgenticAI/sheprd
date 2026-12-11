@@ -20,9 +20,9 @@ struct ChatScreen: View {
     @State private var machineStream = LiveMachineStream()
     @State private var panelDetent = PresentationDetent.medium
     @State private var filter = TurnFilterState()
+    @State private var barWidth: CGFloat = 0
     @State private var nearby = OpenNearbyModel()
     @AppStorage(OpenNearby.key) private var openNearby = OpenNearby.fallback
-    @Environment(\.horizontalSizeClass) private var width
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
@@ -126,46 +126,9 @@ struct ChatScreen: View {
             ToolbarItem(placement: .principal) {
                 Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
             }
-            if let computer = observer.computer, model.openNearby.showsButton(visit: nearbyVisit, setting: openNearby) {
-                ToolbarItem(placement: .topBarTrailing) {
-                    OpenNearbyButton(key: key, computer: computer, nearby: nearby)
-                }
-            }
-            if let route = terminalRoute {
-                ToolbarItem(placement: .topBarTrailing) {
-                    RouteLink(route) { Image(systemName: "apple.terminal") }
-                        .accessibilityLabel("Open the terminal")
-                }
-            }
-            if let machine = activeMachine {
-                ToolbarItem(placement: .topBarTrailing) {
-                    LiveMachineButton(machine: machine, active: showingMachine) {
-                        withAnimation(.snappy) { showingMachine.toggle() }
-                    }
-                }
-            }
-            if observer.promptCount > 0 {
-                ToolbarItem(placement: .topBarTrailing) {
-                    PromptsFilterButton(active: filter.promptsOnly, count: observer.promptCount) {
-                        withAnimation(.snappy(duration: 0.34)) {
-                            filter.toggleFilter()
-                        }
-                    }
-                }
-            }
-            // The desktop rail's sections: sub-agents, shells, the plan,
-            // changed files, and pull requests, once the agent reports any.
-            if observer.hasActivityPanel, let transcript = store?.transcript {
-                ToolbarItem(placement: .topBarTrailing) {
-                    AgentPanelButton(transcript: transcript) { showingPanel = true }
-                }
-            }
-            if let percent = observer.usagePercent {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingSession = true } label: { ContextRing(percent: percent) }
-                }
-            }
+            ToolbarItem(placement: .topBarTrailing) { barButtons }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .sheet(isPresented: $showingSession) {
             if let store {
                 SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName) {
@@ -289,6 +252,94 @@ struct ChatScreen: View {
     }
     #endif
 
+    /// The computer to offer opening this chat on, while near it.
+    private var nearbyComputer: Computer? {
+        model.openNearby.showsButton(visit: nearbyVisit, setting: openNearby) ? observer.computer : nil
+    }
+
+    /// How many buttons this chat has besides the three every chat keeps.
+    private var extraButtons: Int {
+        [nearbyComputer != nil, terminalRoute != nil, activeMachine != nil].count { $0 }
+    }
+
+    /// Whether the bar has room for every button and the workspace's name.
+    private var roomyBar: Bool { barWidth >= 600 }
+
+    /// The bar's trailing buttons, in one item: the system folds separate
+    /// items into its own menu well before the bar is full, the last first.
+    /// The prompts, the desktop rail's activity, and the session with its
+    /// context are always there and end the row, so each keeps its place;
+    /// what only some chats have comes before them.
+    private var barButtons: some View {
+        HStack(spacing: 0) {
+            Group {
+                if extraButtons > 1, !roomyBar {
+                    Menu { extras(inMenu: true) } label: { Image(systemName: "ellipsis").modifier(BarButtonFrame()) }
+                        .accessibilityLabel("More")
+                } else {
+                    extras(inMenu: false)
+                }
+                PromptsFilterButton(active: filter.promptsOnly, count: observer.promptCount) {
+                    withAnimation(.snappy(duration: 0.34)) {
+                        filter.toggleFilter()
+                    }
+                }
+                .disabled(observer.promptCount == 0 && !filter.promptsOnly)
+                AgentPanelButton(running: observer.runningActivities) { showingPanel = true }
+                    .disabled(!observer.hasTranscript)
+                Button { showingSession = true } label: {
+                    ContextRing(percent: observer.usagePercent).modifier(BarButtonFrame())
+                }
+                .accessibilityIdentifier("chat-bar-session")
+                .accessibilityHint("Shows the agent, model, and context window")
+                .disabled(!observer.hasTranscript)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// The buttons only some chats have: an icon each in the bar, a titled
+    /// row each in the menu.
+    @ViewBuilder
+    private func extras(inMenu: Bool) -> some View {
+        if let nearbyComputer {
+            OpenNearbyButton(key: key, computer: nearbyComputer, nearby: nearby, inMenu: inMenu)
+        }
+        if let route = terminalRoute {
+            if inMenu, let stackPush {
+                // A navigation link does nothing inside a menu.
+                Button("Open the terminal", systemImage: "apple.terminal") { stackPush.push(route) }
+            } else if inMenu {
+                RouteLink(route) { Label("Open the terminal", systemImage: "apple.terminal") }
+            } else {
+                RouteLink(route) { Image(systemName: "apple.terminal").modifier(BarButtonFrame()) }
+                    .fixedSize()
+                    .accessibilityLabel("Open the terminal")
+            }
+        }
+        if let machine = activeMachine {
+            if !inMenu {
+                LiveMachineButton(machine: machine, active: showingMachine, action: toggleMachine)
+            } else {
+                Button(showingMachine ? "Hide \(machine.name)" : "Show \(machine.name)",
+                       systemImage: machine.isAndroid ? "iphone" : "desktopcomputer", action: toggleMachine)
+            }
+        }
+    }
+
+    private func toggleMachine() {
+        withAnimation(.snappy) { showingMachine.toggle() }
+    }
+
+    /// The widest the workspace pill's label may be. The buttons come first:
+    /// short of room, the system folds them all into a menu of its own. 137
+    /// is Back, the margins and gaps, and the pill's and buttons' own padding.
+    private var pillWidth: CGFloat {
+        if roomyBar { return 240 }
+        let buttons = 3 + (extraButtons > 0 ? 1 : 0)
+        return min(150, barWidth - 137 - CGFloat(buttons) * BarButtonFrame.width)
+    }
+
     @ViewBuilder
     private func spacePill(_ workspace: ChatScreenObserver.WorkspacePill) -> some View {
         let workspaceKey = WorkspaceKey(device: key.device, workspace: workspace.id)
@@ -323,28 +374,32 @@ struct ChatScreen: View {
         HStack(spacing: 5) {
             Image(systemName: "square.stack.3d.up")
                 .foregroundStyle(.tint)
-            Text(LockState.shared.hidesNames ? "Space" : workspace.label)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
+            // Under this, a name is two letters and an ellipsis.
+            if pillWidth >= 80 {
+                Text(LockState.shared.hidesNames ? "Space" : workspace.label)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
         }
-        .frame(maxWidth: width == .regular ? 240 : 150, alignment: .leading)
+        .frame(maxWidth: max(24, pillWidth), alignment: .leading)
     }
 }
 
 struct ContextRing: View {
-    var percent: Int
+    /// How full the context is; nil, an empty ring, before the agent says.
+    var percent: Int?
     var size: CGFloat = 20
     var lineWidth: CGFloat = 3
 
     var body: some View {
         ZStack {
             Circle().stroke(.quaternary, lineWidth: lineWidth)
-            Circle().trim(from: 0, to: Double(percent) / 100)
-                .stroke(percent > 80 ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            Circle().trim(from: 0, to: Double(percent ?? 0) / 100)
+                .stroke((percent ?? 0) > 80 ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: size, height: size)
-        .accessibilityLabel("Context \(percent) percent full")
+        .accessibilityLabel(percent.map { "Context \($0) percent full" } ?? "Session")
     }
 }
 
@@ -576,24 +631,29 @@ private struct PromptsFilterButton: View {
         Button(action: toggle) {
             Image(systemName: "line.3.horizontal.decrease")
                 .fontWeight(active ? .semibold : .regular)
+                .foregroundStyle(active ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .background {
+                    if active { Circle().fill(.tint).frame(width: 34, height: 34) }
+                }
+                .modifier(BarButtonFrame())
         }
-        .modifier(ActiveToolbarGlass(active: active))
         .haptic(.selection, trigger: active)
+        .accessibilityIdentifier("chat-bar-prompts")
         .accessibilityLabel("My prompts only")
         .accessibilityValue(active ? "On, \(count) prompt\(count == 1 ? "" : "s")" : "Off")
         .accessibilityHint("Collapses responses so only prompts you sent show")
     }
 }
 
-private struct ActiveToolbarGlass: ViewModifier {
-    let active: Bool
+/// The room each button takes in the chat's bar, all of it to tap.
+struct BarButtonFrame: ViewModifier {
+    static let width: CGFloat = 44
 
     func body(content: Content) -> some View {
-        if active {
-            content.buttonStyle(.glassProminent)
-        } else {
-            content
-        }
+        content
+            .font(.body)
+            .frame(width: Self.width, height: Tokens.Size.tapTargetIOS)
+            .contentShape(.rect)
     }
 }
 
