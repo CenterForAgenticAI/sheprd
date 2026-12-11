@@ -78,20 +78,31 @@ fn only_this_apps_changes_are_listed() -> Result<()> {
 }
 
 #[test]
-fn paging_passes_android_releases_and_stops_once_there_are_enough() -> Result<()> {
+fn paging_passes_android_releases_and_stops_once_a_day_is_whole() -> Result<()> {
     let android = vec![release("android-v20261211.602", true, "### Added\n- Phone\n"); 20];
-    let many: Vec<_> = (1..=20)
-        .map(|run| release(&format!("v20261211.{run}"), true, "### Added\n- Same\n"))
-        .collect();
+    let day = |day: u32, runs: std::ops::RangeInclusive<u32>| -> Vec<_> {
+        runs.map(|run| release(&format!("v{day}.{run}"), true, "### Added\n- Same\n"))
+            .collect()
+    };
+    // As GitHub lists them: same-day tags as text, so `.99` before `.131`.
+    let mut first = day(20261211, 90..=99);
+    first.extend(day(20261211, 100..=109));
+    let pages = [
+        android,
+        first,
+        day(20261211, 130..=131),
+        day(20261210, 1..=20),
+    ];
     let mut asked = 0;
     let listed = collect(UpdateChannel::Beta, |_, _| {
         asked += 1;
-        serde_json::to_vec(if asked == 1 { &android } else { &many }).map_err(Error::ReleaseJson)
+        serde_json::to_vec(pages.get(asked - 1).unwrap_or(&Vec::new())).map_err(Error::ReleaseJson)
     })?;
-    assert_eq!(asked, 2);
-    // The oldest beta read has nothing to be compared with.
-    assert_eq!(listed.len(), 19);
-    assert_eq!(listed[18].version, "20261211.2");
+    // Past enough releases, but not yet past their day, so the next page is
+    // read for `.131`; the one after reaches an earlier day.
+    assert_eq!(asked, 4);
+    assert_eq!(listed[0].version, "20261211.131");
+    assert!(listed.len() <= LISTED);
     Ok(())
 }
 

@@ -33,6 +33,9 @@ pub(crate) struct Reader {
     pub(crate) selected: Option<String>,
     versions: ScrollHandle,
     changes: ScrollHandle,
+    /// The release last scrolled into view, so the first one shown is brought
+    /// into view once, also when the list arrives, and a scroll by hand stays.
+    revealed: std::cell::RefCell<Option<String>>,
 }
 
 /// The newest release that brought something new to this app since the dialog
@@ -187,7 +190,7 @@ impl SheprdWindow {
     }
 
     /// Why the list is missing, with a way to ask again.
-    pub(super) fn render_changelog_failure(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn render_changelog_failure(&self, cx: &Context<Self>) -> Option<Div> {
         let theme = &self.theme;
         let error = Changelog::get(cx)?.failed()?.localize();
         let hover = theme.active;
@@ -226,7 +229,35 @@ impl SheprdWindow {
         )
     }
 
+    /// Brings the release shown into the list's view once. Rows have no
+    /// place until the list has been laid out, so until then another frame
+    /// is asked for.
+    fn reveal_shown(&self, cx: &mut Context<Self>) {
+        let Some(store) = Changelog::get(cx) else {
+            return;
+        };
+        let Some((index, version)) = self.shown_release(store).and_then(|shown| {
+            store
+                .releases()
+                .iter()
+                .position(|release| release.version == shown.version)
+                .map(|index| (index, shown.version.clone()))
+        }) else {
+            return;
+        };
+        let reader = &self.update_reader;
+        if reader.revealed.borrow().as_ref() == Some(&version) {
+            return;
+        }
+        if reader.versions.bounds_for_item(index).is_some() {
+            reader.versions.scroll_to_item(index);
+            reader.revealed.replace(Some(version));
+        }
+        cx.notify();
+    }
+
     pub(super) fn render_update_reader(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        self.reveal_shown(cx);
         let font = &self.config.ui;
         let theme = &self.theme;
         let scale = font.size / 12.;
@@ -294,6 +325,9 @@ impl SheprdWindow {
                             .child(self.app_update_close(cx)),
                     )
                     .children(self.app_update_progress(state))
+                    // A list kept from before still shows when reading it again
+                    // failed, so the failure and a way to retry show with it.
+                    .children(self.render_changelog_failure(cx))
                     // A preview never reaches the updater; say so.
                     .when(self.update_preview.is_some(), |header| {
                         header.child(

@@ -98,8 +98,9 @@ impl Changelog {
 
     /// Holds a list that could not be read, for tests.
     #[cfg(test)]
-    pub(crate) fn hold_failed(cx: &mut App, failure: Failure) {
+    pub(crate) fn hold_failed(cx: &mut App, kept: Vec<ReleaseChanges>, failure: Failure) {
         cx.set_global(Self {
+            releases: kept.into(),
             read: Some((Instant::now(), UpdateChannel::default())),
             failed: Some(failure),
             ..Self::default()

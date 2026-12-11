@@ -104,18 +104,24 @@ fn collect(
             Err(error) => return Err(error),
         };
         ended = listing.is_empty();
+        // GitHub lists a day's releases by tag as text, so `.99` comes before
+        // `.131` and one day can span pages: a day is whole only once a page
+        // reaches an earlier one.
+        let mut earliest_day = u64::MAX;
         for release in listing {
-            if let Some(version) = release.published()
-                // A stable release's notes already hold its betas' changes.
-                && (channel == UpdateChannel::Beta || !release.prerelease)
-                // A release published meanwhile moves the pages along.
+            let Some(version) = release.published() else {
+                continue;
+            };
+            earliest_day = earliest_day.min(version.0);
+            // A stable release's notes already hold its betas' changes; a
+            // release published meanwhile moves the pages along.
+            if (channel == UpdateChannel::Beta || !release.prerelease)
                 && releases.iter().all(|(known, _)| *known != version)
             {
                 releases.push((version, release));
             }
         }
-        // One more than enough, for the oldest to be compared with.
-        if ended || releases.len() > ENOUGH {
+        if ended || whole(&mut releases, earliest_day) {
             break;
         }
     }
@@ -137,6 +143,16 @@ fn collect(
     listed.reverse();
     listed.truncate(LISTED);
     Ok(listed)
+}
+
+/// Whether more than [`ENOUGH`] releases are known, one more than enough for
+/// the oldest to be compared with, and every day down to that one's has been
+/// read in full, the last page having reached `earliest_day`.
+fn whole(releases: &mut [((u64, u64), Release)], earliest_day: u64) -> bool {
+    releases.sort_by_key(|(version, _)| std::cmp::Reverse(*version));
+    releases
+        .get(ENOUGH)
+        .is_some_and(|((day, _), _)| earliest_day < *day)
 }
 
 /// `release`'s changes that no older release listed, adding all of its own

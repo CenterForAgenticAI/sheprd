@@ -191,10 +191,50 @@ fn reading_shows_at_once_and_a_failure_keeps_the_updates_column(cx: &mut TestApp
     assert!(cx.debug_bounds("changelog-loading").is_some());
     assert!(cx.debug_bounds("app-update-footer").is_none());
 
-    cx.update(|_, cx| Changelog::hold_failed(cx, Error::HttpStatus(503).into()));
+    cx.update(|_, cx| Changelog::hold_failed(cx, Vec::new(), Error::HttpStatus(503).into()));
     draw_update_state(cx, &view, &State::Current);
     assert!(cx.debug_bounds("changelog-retry").is_some());
     assert!(cx.debug_bounds("app-update-footer").is_some());
+}
+
+#[gpui::test]
+fn a_failed_read_again_keeps_the_list_and_offers_to_retry(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    cx.update(|_, cx| Changelog::hold_failed(cx, releases(), Error::HttpStatus(503).into()));
+    draw_update_state(cx, &view, &State::Current);
+    assert!(cx.debug_bounds("changelog-versions").is_some());
+    let retry = cx.debug_bounds("changelog-retry").unwrap();
+    let panel = cx.debug_bounds("app-update-panel").unwrap();
+    assert!(panel.contains(&retry.center()));
+}
+
+#[gpui::test]
+fn the_release_opened_on_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    // Many betas that changed nothing, above the one that did.
+    let mut held: Vec<_> = (2..=40)
+        .rev()
+        .map(|run| release(&format!("20261211.{run}"), &[]))
+        .collect();
+    held.push(release("20261211.1", &[(ChangeKind::Fixed, "The change")]));
+    cx.update(|_, cx| Changelog::hold(cx, held, "20261211.40", Some("20261210.1")));
+    draw_update_state(cx, &view, &State::Current);
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    let list = cx.debug_bounds("changelog-versions").unwrap();
+    let row = cx.debug_bounds("changelog-version-39").unwrap();
+    assert!(
+        row.top() >= list.top() && row.bottom() <= list.bottom() + px(1.),
+        "{row:?} outside {list:?}"
+    );
+    // Scrolling by hand afterwards is not undone.
+    cx.simulate_event(gpui::ScrollEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1_000_000.))),
+        ..Default::default()
+    });
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    let top = cx.debug_bounds("changelog-version-0").unwrap();
+    assert!(top.top() >= list.top(), "{top:?} in {list:?}");
 }
 
 #[gpui::test]
