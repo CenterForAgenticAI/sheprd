@@ -51,6 +51,8 @@ mod widgets;
 mod working;
 
 pub(super) use settings::matching;
+#[cfg(test)]
+pub(super) use shortcuts::shortcut_mark;
 mod visuals;
 
 use crate::chat::chats::{ChatInput, ChatPane};
