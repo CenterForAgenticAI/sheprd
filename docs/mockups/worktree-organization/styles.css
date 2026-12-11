@@ -348,6 +348,15 @@ h4 { margin: 0; font-size: 13.5px; font-weight: 640; }
   border-bottom: 1px solid var(--sb-line);
 }
 .sb-tag-bar.hidden { display: none; }
+/* "Inside the 🔍 search popover" placement: the strip floats as a popover card. */
+.sb-tag-bar.as-popover {
+  margin: 4px 6px;
+  border: 1px solid var(--hk-border-strong);
+  border-radius: 8px;
+  background: var(--hk-raised);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.sb-icon-btn:disabled { opacity: 0.45; cursor: default; }
 .filter-pill {
   display: inline-flex;
   align-items: center;
@@ -853,7 +862,7 @@ h4 { margin: 0; font-size: 13.5px; font-weight: 640; }
 .variants-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 980px) {
   .variants-grid.cols-3 { grid-template-columns: 1fr; }
-  .sheprd-frame { grid-template-columns: 36px 260px 1fr; }
+  .sheprd-frame { grid-template-columns: 36px var(--sb-width) 1fr; }
 }
 @media (max-width: 780px) {
   .sheprd-frame { grid-template-columns: 1fr; }

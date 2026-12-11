@@ -121,7 +121,7 @@
         if (w) w.folder = "chat";
       }
       state.recentGroupedIds = new Set(chatIds);
-      state.toast = { text: '✦ Auto-grouped 3 worktrees into "chat" (min=3)', undoSnapshot };
+      groupingToast('✦ Auto-grouped 3 worktrees into "chat" (min=3)', undoSnapshot);
       pushLog(
         '3rd chat worktree triggered auto-folder → 📁 chat',
         "sheprd worktree organize --auto --min-cluster 3",
@@ -143,22 +143,46 @@
     const frame = $("sheprd-frame");
     frame.style.setProperty("--sb-width", `${state.sidebarWidth}px`);
     frame.classList.toggle("is-narrow", state.sidebarWidth <= 230);
-    $("sb-filter-toggle").classList.toggle("active", state.showTagBar);
+    syncFilterToggle();
+  }
+
+  // The header button follows the chosen filter placement: a # strip toggle,
+  // a 🔍 search popover opener, or disabled when the strip is always shown.
+  function syncFilterToggle() {
+    const btn = $("sb-filter-toggle");
+    const placement = state.decisions.filter_bar_placement;
+    const always = placement === "always_visible";
+    btn.textContent = placement === "search_popover" ? "🔍" : "#";
+    btn.title = always
+      ? "Tag filters are always visible while ≥2 tags are in use"
+      : placement === "search_popover"
+        ? "Search · tag filters"
+        : "Toggle tag filter strip";
+    btn.disabled = always;
+    btn.classList.toggle("active", !always && state.showTagBar);
   }
 
   // ── Section 01: Tag Filter Bar ────────────────────────────────
   function renderTagBar() {
     const bar = $("pg-tag-bar");
-    const hideForDecision = state.decisions.filter_bar_placement === "search_popover" && state.filterInclude.size === 0 && state.filterExclude.size === 0;
-    const show = state.scenario !== "flat" && state.showTagBar && !hideForDecision;
-    bar.classList.toggle("hidden", !show);
-    if (!show) return;
-
+    const placement = state.decisions.filter_bar_placement;
+    const hasActiveFilter = state.filterInclude.size > 0 || state.filterExclude.size > 0;
     const tags = activeTags();
     const counts = {};
     for (const wt of state.worktrees) {
       for (const tid of wt.tags) counts[tid] = (counts[tid] || 0) + 1;
     }
+    const tagsInUse = tags.filter((t) => counts[t.id] > 0).length;
+
+    let visible;
+    if (placement === "always_visible") visible = tagsInUse >= 2 || hasActiveFilter;
+    else if (placement === "search_popover") visible = state.showTagBar || hasActiveFilter;
+    else visible = state.showTagBar;
+    const show = state.scenario !== "flat" && visible;
+    syncFilterToggle();
+    bar.classList.toggle("as-popover", placement === "search_popover");
+    bar.classList.toggle("hidden", !show);
+    if (!show) return;
 
     const pillsHtml = tags
       .map((t) => {
@@ -523,8 +547,25 @@
     renderPlayground();
   }
 
+  // Folder membership and tags, ignoring view-only state such as collapse.
+  function layoutSig() {
+    return JSON.stringify({
+      folders: state.folders.map((f) => [f.id, f.name, f.color, f.auto]),
+      worktrees: state.worktrees.map((w) => [w.id, w.name, w.folder, w.manualPin, w.tags]),
+    });
+  }
+
+  // Undo for a grouping restores `undoSnapshot`; it is only offered while the
+  // layout still matches what the grouping produced, so it never drops later edits.
+  function groupingToast(text, undoSnapshot) {
+    state.toast = { text, undoSnapshot, afterSig: layoutSig() };
+  }
+
   function renderToast() {
     const slot = $("pg-toast");
+    if (state.toast && state.toast.undoSnapshot && state.toast.afterSig !== layoutSig()) {
+      state.toast = null;
+    }
     if (!state.toast) {
       slot.innerHTML = "";
       return;
@@ -590,7 +631,7 @@
     }
 
     if (moved.length > 0) {
-      state.toast = { text: `✦ Grouped ${createdNames.join(", ")}`, undoSnapshot };
+      groupingToast(`✦ Grouped ${createdNames.join(", ")}`, undoSnapshot);
       pushLog(
         `Agent organized ${moved.length} worktrees`,
         "sheprd worktree organize --auto --min-cluster 3",
@@ -615,10 +656,38 @@
     state.worktrees.unshift(newWt);
     state.selectedWtId = newWt.id;
     state.recentGroupedIds = new Set([newWt.id]);
-
-    const place = newWt.folder ? `into 📁 ${newWt.folder}` : "at root (below min=3)";
-    state.toast = { text: `✦ Agent created "${newWt.name}" ${place}`, undoSnapshot: null };
     pushLog(`Agent spawned "${newWt.name}"`, tpl.cli, tpl.reason);
+
+    // A root worktree that completes a min=3 cluster forms its folder at once;
+    // Undo keeps the new worktree and reverts only the grouping.
+    const cluster = newWt.folder || !newWt.suggestedFolder
+      ? []
+      : state.worktrees.filter(
+          (w) =>
+            !w.folder &&
+            w.suggestedFolder === newWt.suggestedFolder &&
+            !(state.decisions.manual_override === "pin_placement" && w.manualPin)
+        );
+    if (cluster.length >= 3) {
+      const undoSnapshot = { folders: clone(state.folders), worktrees: clone(state.worktrees) };
+      const folder = ensureFolder(newWt.suggestedFolder, true);
+      for (const w of cluster) {
+        w.folder = folder.id;
+        w.manualPin = false;
+      }
+      state.recentGroupedIds = new Set(cluster.map((w) => w.id));
+      groupingToast(`✦ Agent created "${newWt.name}" → auto-grouped ${cluster.length} into 📁 ${folder.id} (min=3)`, undoSnapshot);
+      pushLog(
+        `${folder.id} cluster reached min=3 → auto-folder 📁 ${folder.id}`,
+        `sheprd worktree folder set ${folder.id} --match-suggested`,
+        `${cluster.length} worktrees suggested for ${folder.id} reached min=3.`
+      );
+    } else {
+      const place = newWt.folder
+        ? `into 📁 ${newWt.folder}`
+        : `at root (${cluster.length} of min=3)`;
+      state.toast = { text: `✦ Agent created "${newWt.name}" ${place}`, undoSnapshot: null };
+    }
     renderPlayground();
   }
 
@@ -1003,8 +1072,8 @@
     });
 
     $("sb-filter-toggle").addEventListener("click", () => {
+      if (state.decisions.filter_bar_placement === "always_visible") return;
       state.showTagBar = !state.showTagBar;
-      $("sb-filter-toggle").classList.toggle("active", state.showTagBar);
       renderTagBar();
     });
 
@@ -1071,8 +1140,8 @@
           btn.classList.add("selected");
           state.decisions[key] = btn.dataset.val;
           if (key === "filter_bar_placement") {
+            // The popover starts closed; the strip starts open.
             state.showTagBar = btn.dataset.val !== "search_popover";
-            $("sb-filter-toggle").classList.toggle("active", state.showTagBar);
           }
           renderPlayground();
         });
