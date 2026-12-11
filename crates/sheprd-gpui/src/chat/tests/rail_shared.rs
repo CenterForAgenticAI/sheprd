@@ -106,8 +106,24 @@ fn a_picture_opens_over_the_chat_and_the_arrows_browse_the_others(cx: &mut TestA
     let tile = |index: usize| -> &'static str {
         Box::leak(format!("chat-rail-shared-{}", ids[index]).into_boxed_str())
     };
+    // Another chat's viewer holds the window's one read: this one waits,
+    // and starts when that read ends.
+    view.update(cx, |view, _| {
+        view.library.picture = Some(view::viewer::Reading::elsewhere());
+    });
     let first = cx.debug_bounds(tile(0)).unwrap();
     cx.simulate_click(first.center(), Modifiers::default());
+    cx.run_until_parked();
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-viewer-loading").is_some());
+    view.update(cx, |view, cx| {
+        let reading = view.library.picture.take();
+        assert!(
+            reading.is_some(),
+            "a waiting viewer leaves another chat's read alone"
+        );
+        view.start_waiting_read("elsewhere", cx);
+    });
     let settle = |cx: &mut gpui::VisualTestContext| {
         cx.run_until_parked();
         poll(&view, &program, cx);

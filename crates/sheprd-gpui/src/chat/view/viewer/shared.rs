@@ -3,7 +3,7 @@
 //! transcript, which may hold only a chat's latest part: each shows its
 //! thumbnail at once, and its full size once read off the UI thread.
 
-use super::{Frame, Show, Showing};
+use super::{Frame, Show, Showing, Viewer};
 use crate::{
     SheprdWindow,
     chat::visual::Drawn,
@@ -34,6 +34,18 @@ pub(crate) struct Reading {
     cancelled: Arc<AtomicBool>,
     id: Uuid,
     pane: String,
+}
+
+#[cfg(test)]
+impl Reading {
+    /// A read for another chat, holding the window's one slot.
+    pub(crate) fn elsewhere() -> Self {
+        Self {
+            cancelled: Arc::default(),
+            id: Uuid::nil(),
+            pane: "elsewhere".into(),
+        }
+    }
 }
 
 /// The pictures browsed, in the rail's order: the newest first.
@@ -222,17 +234,32 @@ impl SheprdWindow {
             pane.prepared.visuals.release(gone);
         }
         if let Some(reading) = &self.library.picture {
-            if reading.pane != pane_id || reading.id != item.id {
+            // A picture this viewer stepped past is called off; whatever
+            // waits, here or over another chat, starts when the read ends.
+            if !known && reading.pane == pane_id && reading.id != item.id {
                 reading.cancelled.store(true, Ordering::Release);
             }
             return;
         }
-        if known {
-            return;
+        self.start_shared_read(pane_id, cx);
+    }
+
+    /// Starts reading the picture shown over `pane_id` when it is not read
+    /// yet and no other read runs. Whether one started.
+    fn start_shared_read(&mut self, pane_id: &str, cx: &mut Context<Self>) -> bool {
+        if self.library.picture.is_some() {
+            return false;
+        }
+        let Some(gallery) = self.chat_gallery(pane_id) else {
+            return false;
+        };
+        let item = gallery.current().clone();
+        if gallery.drawn.contains_key(&item.id) {
+            return false;
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         let Some(read) = self.read_library_picture(&item, cancelled.clone(), cx) else {
-            return;
+            return false;
         };
         self.library.picture = Some(Reading {
             cancelled: cancelled.clone(),
@@ -257,17 +284,32 @@ impl SheprdWindow {
                     if let Some(drawn) = drawn {
                         gallery.drawn.insert(item.id, drawn);
                     }
-                    this.load_shared_picture(&pane, cx);
-                    this.redraw_terminal(cx);
-                    cx.notify();
                 } else if let Some(Ok(drawn)) = drawn
                     && let Some(chat) = this.chats.pane_mut(&pane)
                 {
                     chat.prepared.visuals.release([drawn.texture]);
                 }
+                this.start_waiting_read(&pane, cx);
+                this.redraw_terminal(cx);
+                cx.notify();
             });
         })
         .detach();
+        true
+    }
+
+    /// Starts the next picture a viewer waits for, `pane_id`'s first.
+    pub(in crate::chat) fn start_waiting_read(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let shown: Vec<String> = self
+            .chats
+            .panes()
+            .filter(|chat| chat.viewer.as_ref().is_some_and(Viewer::is_shared))
+            .map(|chat| chat.target.pane_id.clone())
+            .filter(|pane| pane != pane_id)
+            .collect();
+        let _started = std::iter::once(pane_id.to_owned())
+            .chain(shown)
+            .any(|pane| self.start_shared_read(&pane, cx));
     }
 
     /// Calls off the picture read for the viewer over `pane_id`.
