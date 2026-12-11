@@ -5,7 +5,7 @@ import UIKit
 /// Lightweight capsule button backed by a pre-rendered stretchable bitmap:
 /// zero `UIVisualEffectView` / `CABackdropLayer` subviews so cell reuse
 /// (`prepareForReuse`) never walks deep glass hierarchies.
-private final class CardPillButton: UIButton {
+final class CardPillButton: UIButton {
     private var lastTitle: String?
     private var lastProminent: Bool?
     private var lastCompact: Bool?
@@ -17,6 +17,12 @@ private final class CardPillButton: UIButton {
 
     override var isEnabled: Bool {
         didSet { alpha = isEnabled ? (isHighlighted ? 0.65 : 1) : 0.45 }
+    }
+
+    /// At least `Tokens.Size.tapTargetIOS` to tap, around a shorter capsule.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let target = Tokens.Size.tapTargetIOS
+        return bounds.insetBy(dx: min((bounds.width - target) / 2, 0), dy: min((bounds.height - target) / 2, 0)).contains(point)
     }
 
     func configure(title: String, prominent: Bool, compact: Bool, style: HomeRowStyle) {

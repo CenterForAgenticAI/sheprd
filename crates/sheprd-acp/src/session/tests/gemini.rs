@@ -124,7 +124,7 @@ fn gemini_auth_failure_reports_hint_and_reason_without_looping() {
         ),
     );
 
-    let Status::Failed { message } = &harness.transcript().status else {
+    let Status::Failed { message, .. } = &harness.transcript().status else {
         panic!("expected failure");
     };
     assert!(

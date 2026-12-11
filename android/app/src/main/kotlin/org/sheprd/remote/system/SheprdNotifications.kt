@@ -31,7 +31,7 @@ import org.sheprd.remote.data.UserSettings
  * - High-priority Question alerts with inline Permission Answer buttons (never `allow_always` from lock screen)
  * - Direct Reply via `RemoteInput` for finished turns, and the agent's suggested next message
  * - Ongoing Live Progress notifications mirroring iOS Live Activities in all 5 styles
- *   (Private, Minimal, Standard, Complete, Geek)
+ *   (Private, Minimal, Standard, Complete, Geek), promoted to Live Updates on Android 16
  */
 object SheprdNotifications {
     const val CHANNEL_QUESTIONS = "sheprd_questions"
@@ -80,7 +80,17 @@ object SheprdNotifications {
             PackageManager.PERMISSION_GRANTED
     }
 
-    fun buildLiveNotification(context: Context, state: FleetUiState, settings: UserSettings): Notification? {
+    /**
+     * The live agent notification, or null when no chat works or waits. [promote] asks Android 16
+     * to show a working agent as a Live Update; pass false for a copy nothing refreshes, such as
+     * the foreground service's start notification, so a stale chip cannot outlive the work.
+     */
+    fun buildLiveNotification(
+        context: Context,
+        state: FleetUiState,
+        settings: UserSettings,
+        promote: Boolean = true,
+    ): Notification? {
         val focus: ChatItem = state.chatItems.firstOrNull { it.needsYou }
             ?: state.chatItems.firstOrNull { it.working }
             ?: return null
@@ -138,6 +148,26 @@ object SheprdNotifications {
         if (focus.working) {
             val pct = focus.chat.summary?.usagePercent
             builder.setProgress(100, pct ?: 0, pct == null)
+            if (promote) {
+                // Android 16 Live Update: a status bar chip, the top of the shade, and the lock
+                // screen, like an iOS Live Activity. Older versions ignore these calls. It follows
+                // the phone's lock-screen privacy setting: when sensitive content is hidden there,
+                // the lock screen shows a public copy with only the chip text, never chat details.
+                val chip = liveUpdateChipText(state.chatItems.count { it.working })
+                val publicCopy = NotificationCompat.Builder(context, CHANNEL_LIVE)
+                    .setSmallIcon(R.drawable.ic_sheprd_tile)
+                    .setContentTitle("Sheprd")
+                    .setContentText(chip)
+                    .setOngoing(true)
+                    .setRequestPromotedOngoing(true)
+                    .setShortCriticalText(chip)
+                    .build()
+                builder
+                    .setRequestPromotedOngoing(true)
+                    .setShortCriticalText(chip)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicCopy)
+            }
         }
 
         // Inline answer buttons for waiting questions (never `allow_always` from notification)

@@ -271,6 +271,9 @@ sealed class ChatCommand {
     data class SubmitAuthCode(val value: String) : ChatCommand()
     data object CancelAuth : ChatCommand()
 
+    /** Starts a failed agent again; only for a chat whose status says it restarts. */
+    data object Restart : ChatCommand()
+
     fun toJsonObject(): JsonObject = buildJsonObject {
         when (this@ChatCommand) {
             is Prompt -> {
@@ -366,6 +369,7 @@ sealed class ChatCommand {
             }
 
             is CancelAuth -> put("command", "cancel_auth")
+            is Restart -> put("command", "restart")
         }
     }
 }

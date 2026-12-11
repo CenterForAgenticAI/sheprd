@@ -943,6 +943,7 @@ fn herdr_mark(
         .map(|agent| AgentIcon::from_identity(agent.agent.as_deref()));
     Mark::Herdr {
         status: tab.agent_status,
+        mark: None,
         agent,
     }
 }

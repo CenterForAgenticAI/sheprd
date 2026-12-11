@@ -215,7 +215,13 @@ pub enum Status {
     /// A prompt turn is running.
     Working,
     /// The session could not start or the agent stopped answering.
-    Failed { message: String },
+    Failed {
+        message: String,
+        /// Whether [`Command::Restart`](crate::Command::Restart) starts the
+        /// agent again. A program that predates it leaves this out.
+        #[serde(default, skip_serializing_if = "is_false")]
+        restarts: bool,
+    },
     /// The agent process ended.
     Exited {
         message: String,
