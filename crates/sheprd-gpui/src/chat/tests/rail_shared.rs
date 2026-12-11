@@ -2,14 +2,14 @@
 //! a way to the Library narrowed to it.
 
 use super::{
-    overlay::{attach_with, open},
+    overlay::{attach_with, open, poll},
     *,
 };
 use crate::{library::service::Service, sidebar::ActivityPanel};
 use gpui::{Modifiers, TestAppContext};
 use sheprd_chat_protocol::thread::{Thread, ThreadId};
 use sheprd_client::ConnectTarget;
-use sheprd_library::{Host, Library};
+use sheprd_library::{Content, Host, Library};
 
 #[gpui::test]
 fn a_chat_lists_what_it_sent_and_opens_the_library_on_it(cx: &mut TestAppContext) {
@@ -51,4 +51,111 @@ fn a_chat_lists_what_it_sent_and_opens_the_library_on_it(cx: &mut TestAppContext
         assert_eq!(page.filter.session, Some(id.to_string()));
         assert_eq!(page.items().len(), 5);
     });
+}
+
+/// A picture of `width`, which tells it apart once shown.
+fn png(width: u32) -> Vec<u8> {
+    let mut bytes = io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(width, 20, image::Rgba([30, 120, 200, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+#[gpui::test]
+fn a_picture_opens_over_the_chat_and_the_arrows_browse_the_others(cx: &mut TestAppContext) {
+    // More than the rail reads, newest first: the first is 20 wide.
+    const PICTURES: usize = 30;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library").join("library.sqlite3");
+    let id = ThreadId::random();
+    let mut library = Library::open(&path).unwrap();
+    let sample = crate::library::sample::items(&[]).remove(0);
+    let mut ids = Vec::new();
+    for index in 0..PICTURES {
+        let mut new = sample.clone();
+        new.at -= i64::try_from(index).unwrap() * 1_000;
+        new.source.session = id.to_string();
+        new.content = Content::Bytes(match index {
+            // Not a picture, whatever it says.
+            2 => b"broken".to_vec(),
+            _ => png(20 + u32::try_from(index).unwrap()),
+        });
+        if index == 3 {
+            new.mime = Some("image/svg+xml".into());
+        }
+        ids.push(library.record(&Host::default(), new).unwrap());
+    }
+    cx.update(|cx| cx.set_global(Service::new(path)));
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![agent(1, "Here they are.")];
+    transcript.thread = Some(Thread::new(id, sheprd_chat_protocol::Agent::Claude));
+    let snapshot = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    view.update(cx, |view, cx| view.poll_library(cx));
+    cx.run_until_parked();
+    poll(&view, &program, cx);
+
+    let tile = |index: usize| -> &'static str {
+        Box::leak(format!("chat-rail-shared-{}", ids[index]).into_boxed_str())
+    };
+    let first = cx.debug_bounds(tile(0)).unwrap();
+    cx.simulate_click(first.center(), Modifiers::default());
+    let settle = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        poll(&view, &program, cx);
+    };
+    let width = |cx: &mut gpui::VisualTestContext| {
+        cx.debug_bounds("chat-viewer-picture")
+            .map(|picture| f32::from(picture.size.width))
+    };
+    settle(cx);
+    assert_eq!(width(cx), Some(40.));
+    assert!(cx.opened_url().is_none());
+
+    // Right goes on as the rail does, and left comes back.
+    cx.simulate_keystrokes("left right");
+    settle(cx);
+    assert_eq!(width(cx), Some(42.));
+
+    // One that cannot be drawn says so, and can be opened elsewhere.
+    cx.simulate_keystrokes("right");
+    settle(cx);
+    assert_eq!(width(cx), None);
+    assert!(cx.debug_bounds("chat-viewer-failed").is_some());
+    assert!(cx.debug_bounds("chat-viewer-open").is_some());
+
+    // The fourth is no picture the viewer draws, so it is passed over.
+    cx.simulate_keystrokes("right");
+    settle(cx);
+    assert_eq!(width(cx), Some(48.));
+
+    // Browsing goes past what the rail holds, to the chat's last.
+    for _ in 0..PICTURES {
+        cx.simulate_keystrokes("right");
+    }
+    settle(cx);
+    assert_eq!(width(cx), Some(98.));
+    cx.simulate_keystrokes("left");
+    settle(cx);
+    assert_eq!(width(cx), Some(96.));
+
+    cx.simulate_keystrokes("escape");
+    cx.executor().advance_clock(crate::motion::LEAVE * 2);
+    settle(cx);
+    assert!(cx.debug_bounds("chat-viewer").is_none());
+
+    // What the viewer cannot draw opens in its own program, as before.
+    let other = cx.debug_bounds(tile(3)).unwrap();
+    cx.simulate_click(other.center(), Modifiers::default());
+    settle(cx);
+    assert!(cx.debug_bounds("chat-viewer").is_none());
+    assert!(cx.opened_url().unwrap().starts_with("file://"));
 }

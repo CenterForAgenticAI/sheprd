@@ -114,6 +114,10 @@ impl super::Chats {
                 continue;
             }
             pane.prepared.visuals.clear();
+            // The library's pictures are read again when next opened.
+            if let Some(viewer) = pane.viewer.take_if(|viewer| viewer.is_shared()) {
+                pane.prepared.visuals.release(viewer.into_textures());
+            }
             self.released.extend(pane.prepared.visuals.take_released());
             self.closed_pages
                 .extend(pane.pages.drain(..).map(|page| page.id));

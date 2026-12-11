@@ -11,7 +11,8 @@ computer, and the repository. Search looks in all of them. **All**, **Media**,
 **Mockups**, **Files**, and **Links** narrow the list, as do the computer,
 repository, and sender menus. **Show in Chat** goes back to the chat while it
 is still open. A chat's side rail lists its own latest items under **Shared
-here**.
+here**. A picture there opens over the chat, newest first: the left and right
+arrow keys show the chat's others, and Escape closes it.
 
 ## What is kept
 
