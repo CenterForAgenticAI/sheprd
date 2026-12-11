@@ -89,10 +89,10 @@ not hit a foreground timeout.
 ## Beta, then promote
 
 Betas publish themselves: every merge to main that changes the desktop app runs
-`release.yml` as a beta, and a newer merge cancels it. Nothing to dispatch or
-approve. A red beta run usually means CI failed on main (`ci-gate`); the next
+`release.yml` as a beta. A running beta always finishes; merges meanwhile queue,
+and only the newest of them runs next. Nothing to dispatch or approve. A red beta run usually means CI failed on main (`ci-gate`); the next
 merge that passes publishes everything since. `just release-beta` is for a beta
-that later merges must not cancel.
+of a commit later merges would skip.
 
 A beta is a full release published as a GitHub prerelease. Only installs with
 `[updates] channel = "beta"` (Settings > General > Install beta releases) are

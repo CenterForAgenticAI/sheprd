@@ -533,8 +533,8 @@ size, and hash checks and never changes the legacy manifest.
 ### Beta Releases And Promotion
 
 Every merge to `main` that changes the desktop app runs the same workflow as a
-beta, without a dispatch or an approval, and cancels the previous merge's beta if
-it is still running. `just release-beta` dispatches one by hand with
+beta, without a dispatch or an approval. A beta still running is never cancelled:
+it finishes, and of the merges that land meanwhile only the newest runs next. `just release-beta` dispatches one by hand with
 `channel=beta`. Every step above runs unchanged, so a beta is a complete signed, notarized, attested
 release; the draft is created as a GitHub prerelease, titled `(beta)`, not marked
 latest, and the Homebrew job is skipped. Betas take the next calendar version
@@ -576,8 +576,8 @@ which a rerun keeps, so runs side by side never share a version. It refuses a
 version already tagged, and to publish when a tag is dated after that commit. Rerunning
 an older run keeps its older version: a beta no newer installation is offered, while a
 stable release at or below the latest stable one is refused before it publishes.
-The workflow is restricted to `penso`: merges to main, which publish betas and cancel
-the previous one, and dispatches, which are serialized and never cancelled. It refuses existing tags/releases and verifies all
+The workflow is restricted to `penso`: merges to main, which publish betas one at a time,
+the newest waiting merge next, and dispatches, which are serialized and never cancelled. It refuses existing tags/releases and verifies all
 draft assets before immutable publication. Coordinate dispatches: concurrency
 alone does not enforce numeric release ordering, and a valid old signature does
 not prove freshness. HTTPS and GitHub account security remain important.
