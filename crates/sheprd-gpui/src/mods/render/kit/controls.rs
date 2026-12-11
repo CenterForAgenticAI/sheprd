@@ -4,9 +4,10 @@ use super::*;
 use crate::{
     chat::widgets::{bounded_input, slider_value, snap},
     mods::kit::Field,
-    search_input::{Changed, SearchInput},
+    search_input::SearchInput,
 };
 use sheprd_mods::{Choice, Input, Slider, changed};
+use std::{cell::RefCell, rc::Rc};
 
 /// The slider being dragged, by its key.
 #[derive(Clone)]
@@ -414,16 +415,25 @@ impl SheprdWindow {
             entity.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
             entity
         });
-        let typed = cx.subscribe_in(&entity, window, {
-            let (origin, id) = (origin.clone(), input.id.clone());
-            move |view, entity, _: &Changed, window, cx| {
-                if entity.read(cx).is_composing() {
+        let heard = Rc::new(RefCell::new(entity.read(cx).text().to_owned()));
+        // Compares the text rather than listening for `Changed`: an input
+        // method can commit the characters it already shows, which changes
+        // no text but is when the component should hear of them.
+        let typed = cx.observe_in(&entity, window, {
+            let (origin, id, heard) = (origin.clone(), input.id.clone(), heard.clone());
+            move |view, entity, window, cx| {
+                let field = entity.read(cx);
+                if field.is_composing() || field.text() == *heard.borrow() {
                     return;
                 }
-                let value = bounded_input(entity.read(cx).text());
-                if value != entity.read(cx).text() {
+                let value = bounded_input(field.text());
+                if value != field.text() {
                     entity.update(cx, |entity, cx| entity.set_text_quiet(&value, cx));
                 }
+                if value == *heard.borrow() {
+                    return;
+                }
+                value.clone_into(&mut heard.borrow_mut());
                 origin.send(view, changed(&id, Data::String(value)), window, cx);
             }
         });
@@ -431,7 +441,8 @@ impl SheprdWindow {
         let field = Field {
             entity,
             pane: origin.pane.clone(),
-            _changed: typed,
+            heard,
+            _typed: typed,
         };
         self.mods.kit.keep(key, field);
         window.focus(&focus, cx);

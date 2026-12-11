@@ -9,9 +9,9 @@ use crate::chat::{
 };
 use crate::search_input::SearchInput;
 use gpui::{App, Entity, Subscription, Window};
-use std::collections::BTreeMap;
 #[cfg(feature = "diagram")]
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::collections::VecDeque;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 /// Fields kept at once; one past it drops another.
 const MAX_FIELDS: usize = 64;
@@ -32,7 +32,9 @@ pub(super) struct Field {
     pub(super) entity: Entity<SearchInput>,
     /// The chat the field is in, if any.
     pub(super) pane: Option<String>,
-    pub(super) _changed: Subscription,
+    /// The text its component last heard or drew.
+    pub(super) heard: Rc<RefCell<String>>,
+    pub(super) _typed: Subscription,
 }
 
 impl Field {
@@ -43,11 +45,15 @@ impl Field {
     /// refuses an edit.
     pub(super) fn settle(&self, value: &str, cx: &mut App) {
         let entity = self.entity.read(cx);
-        if entity.is_composing() || entity.text() == value {
+        // A field is one line, so it shows a value without its line breaks.
+        let shown = value.chars().filter(|c| !matches!(c, '\r' | '\n'));
+        if entity.is_composing() || shown.eq(entity.text().chars()) {
             return;
         }
-        self.entity
-            .update(cx, |entity, cx| entity.set_text_quiet(value, cx));
+        self.entity.update(cx, |entity, cx| {
+            entity.set_text_quiet(value, cx);
+            entity.text().clone_into(&mut self.heard.borrow_mut());
+        });
     }
 }
 
@@ -95,14 +101,19 @@ impl Kit {
         })
     }
 
+    /// The field with this `id`, for tests.
+    #[cfg(test)]
+    pub(crate) fn entity(&self, id: &str) -> Option<Entity<SearchInput>> {
+        let mut fields = self.fields.iter();
+        let found = fields.find(|(key, _)| key.rsplit('\0').next() == Some(id));
+        found.map(|(_, field)| field.entity.clone())
+    }
+
     /// What the field with this `id` shows, for tests.
     #[cfg(test)]
     pub(crate) fn text(&self, id: &str, cx: &App) -> Option<String> {
-        let field = |(key, field): (&String, &Field)| {
-            let found = key.rsplit('\0').next() == Some(id);
-            found.then(|| field.entity.read(cx).text().to_string())
-        };
-        self.fields.iter().find_map(field)
+        let field = self.entity(id)?;
+        Some(field.read(cx).text().to_owned())
     }
 
     /// `source` parsed once, or `None` when it is no diagram.

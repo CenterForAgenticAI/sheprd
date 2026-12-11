@@ -6,7 +6,7 @@ use super::{
     overlay::{attach_with, open, poll},
     *,
 };
-use gpui::{Modifiers, TestAppContext, VisualTestContext, px};
+use gpui::{EntityInputHandler, Modifiers, TestAppContext, VisualTestContext, px};
 use sheprd_client::ConnectTarget;
 
 const KIT: &str = r##"```sheprd-luau
@@ -166,4 +166,73 @@ fn a_field_drops_an_edit_the_component_refuses(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(typed("free", cx).as_deref(), Some("hello"));
+}
+
+/// Committing the characters an input method already shows changes no text,
+/// but the component still hears of them, so its answer does not erase them.
+#[gpui::test]
+fn a_field_keeps_text_committed_by_an_input_method(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, said(&KIT.replace("LOOK", "card")), cx);
+    until(&view, &program, cx, |cx| {
+        cx.debug_bounds("kit-go").is_some()
+    });
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..20 {
+            poll(&view, &program, cx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        view.read_with(cx, |view, cx| view.mods.kit.text("note", cx))
+    };
+    click("kit-input-note", cx);
+    let field = view.read_with(cx, |view, _| view.mods.kit.entity("note").unwrap());
+    // Either way an input method ends: by committing, or by unmarking.
+    for (text, unmarks) in [("中文", false), ("中文日本", true)] {
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                let all = Some(0..field.text().encode_utf16().count());
+                field.replace_and_mark_text_in_range(all, text, None, window, cx);
+            });
+        });
+        // Still composing, so the drawn value leaves it alone.
+        assert_eq!(settle(cx).as_deref(), Some(text));
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| match unmarks {
+                true => field.unmark_text(window, cx),
+                false => field.replace_text_in_range(None, text, window, cx),
+            });
+        });
+        assert_eq!(settle(cx).as_deref(), Some(text));
+    }
+    click("kit-go", cx);
+    until(&view, &program, cx, |cx| !composer(&view, cx).is_empty());
+    assert_eq!(
+        composer(&view, cx),
+        "The component sent a result: \"List/Merge/2/中文日本/false\""
+    );
+}
+
+#[gpui::test]
+fn a_value_with_line_breaks_leaves_the_caret_alone(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let source = DIGITS.replace("value = state.port", r#"value = "8\n0""#);
+    let _stream = attach_with(&view, &program, said(&source), cx);
+    until(&view, &program, cx, |cx| {
+        cx.debug_bounds("kit-input-port").is_some()
+    });
+    click("kit-input-port", cx);
+    let field = view.read_with(cx, |view, _| view.mods.kit.entity("port").unwrap());
+    // Back to the start, as with the Home key.
+    field.update(cx, |field, cx| field.set_text_at("80", 0, cx));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let caret = cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            assert_eq!(field.text(), "80");
+            field.selected_text_range(false, window, cx).unwrap().range
+        })
+    });
+    assert_eq!(caret, 0..0, "the field was set again as it was drawn");
 }
