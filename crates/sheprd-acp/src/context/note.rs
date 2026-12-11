@@ -48,6 +48,10 @@ const FIND: &str = "<find>\n";
 const FIND_END: &str = "</find>\n";
 const SHORTCUTS: &str = "<shortcuts>\n";
 const SHORTCUTS_END: &str = "</shortcuts>\n";
+/// What the agent is told when the person's device shows no shortcut
+/// suggestions after it heard a list: the list no longer stands.
+pub(super) const NO_SHORTCUTS: &str =
+    "This device shows no shortcut suggestions: write each `::next` in words.\n";
 
 /// What decides the advice a note gives: the device, and whether the
 /// person can open paths on the agent's machine there. A phone moving
@@ -96,6 +100,8 @@ impl Told {
         self.memory |= note.contains(MEMORY);
         if let Some(shortcuts) = shortcuts_of(note) {
             self.shortcuts = Some(shortcuts.to_owned());
+        } else if note.contains(NO_SHORTCUTS) {
+            self.shortcuts = None;
         }
     }
 }

@@ -34,8 +34,3 @@ pub(super) fn body(hints: &[ShortcutHint], sheprd: Option<&Path>) -> Option<Stri
     }
     Some(note::escape(&body))
 }
-
-/// What the agent is told when the person's device shows no shortcut
-/// suggestions after an earlier one did.
-pub(super) const NONE_HERE: &str =
-    "This device shows no shortcut suggestions: write each `::next` in words.\n";

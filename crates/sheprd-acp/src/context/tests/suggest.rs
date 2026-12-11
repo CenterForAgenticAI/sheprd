@@ -111,3 +111,29 @@ fn a_client_without_suggestions_hears_no_shortcuts() {
     let note = context.before_prompt(Some(origin), "one").unwrap();
     assert!(!note.contains("shortcut"), "{note}");
 }
+
+#[test]
+fn the_shortcuts_go_again_after_a_device_without_them() {
+    let mut context = Context::new(Prompts::default(), Facts::default(), Told::default());
+    let ship = || with_shortcuts(&[("ship", "Ship it")]);
+    context.before_prompt(Some(ship()), "one").unwrap();
+    let bare = context
+        .before_prompt(Some(origin(Device::PhoneApp, true)), "two")
+        .unwrap();
+    assert!(bare.contains("no shortcut suggestions"), "{bare}");
+    // Said once, not with every message from that device.
+    let again = context
+        .before_prompt(Some(origin(Device::PhoneApp, true)), "three")
+        .unwrap();
+    assert!(!again.contains("shortcut"), "{again}");
+    let back = context.before_prompt(Some(ship()), "four").unwrap();
+    assert!(back.contains("- `ship`: Ship it\n"), "{back}");
+
+    // A replayed conversation that ended on such a device lists them too.
+    let mut restored = Context::new(Prompts::default(), Facts::default(), Told::default());
+    let mut first = Context::new(Prompts::default(), Facts::default(), Told::default());
+    restored.heard(&first.before_prompt(Some(ship()), "one").unwrap());
+    restored.heard(&bare);
+    let resumed = restored.before_prompt(Some(ship()), "five").unwrap();
+    assert!(resumed.contains("- `ship`: Ship it\n"), "{resumed}");
+}

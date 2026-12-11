@@ -147,7 +147,13 @@ impl SheprdWindow {
             return;
         }
         pane.history.push(text, pane.session.transcript());
-        let origin = Some(pane.target.origin(cx));
+        let mut origin = pane.target.origin(cx);
+        // The agent hears the order this use makes; the count itself is
+        // saved only once the prompt went.
+        if let Some(id) = &chip.shortcut {
+            origin.shortcuts = crate::text_shortcuts::Store::hints_after_use(cx, id);
+        }
+        let origin = Some(origin);
         pane.error = match pane.send(Command::Prompt {
             attachments: Vec::new(),
             origin,

@@ -148,7 +148,19 @@ mod window {
 
     #[gpui::test]
     fn a_shortcut_chip_sends_its_text_and_counts_a_use(cx: &mut TestAppContext) {
-        cx.update(|cx| crate::text_shortcuts::Store::hold(cx, super::ship()));
+        // Another shortcut used once leads until this click's use counts.
+        let mut list = super::ship();
+        list.shortcuts.insert(
+            0,
+            super::TextShortcut {
+                id: "carry-on".into(),
+                title: "Carry on".into(),
+                text: "Please continue".into(),
+                uses: 1,
+                pinned: false,
+            },
+        );
+        cx.update(|cx| crate::text_shortcuts::Store::hold(cx, list));
         let (view, _peer, cx) = open(cx, ConnectTarget::Local);
         let program = Program::new();
         let mut transcript = Transcript::new("Claude");
@@ -173,15 +185,20 @@ mod window {
             }) => {
                 assert_eq!(text, "Commit, push, and open a PR");
                 let hints = origin.expect("an origin").shortcuts;
-                assert_eq!(hints.len(), 1);
-                assert_eq!(
-                    (hints[0].id.as_str(), hints[0].title.as_str()),
-                    ("ship", "Ship it")
-                );
+                let ids: Vec<&str> = hints.iter().map(|hint| hint.id.as_str()).collect();
+                // The agent hears the order this use makes.
+                assert_eq!(ids, ["ship", "carry-on"]);
+                assert_eq!(hints[0].title, "Ship it");
             }
             other => panic!("a prompt, got {other:?}"),
         }
-        let uses = cx.update(|_, cx| crate::text_shortcuts::Store::current(cx).shortcuts[0].uses);
-        assert_eq!(uses, 1);
+        let uses = cx.update(|_, cx| {
+            let list = crate::text_shortcuts::Store::current(cx);
+            list.shortcuts
+                .iter()
+                .find(|shortcut| shortcut.id == "ship")
+                .map(|shortcut| shortcut.uses)
+        });
+        assert_eq!(uses, Some(1));
     }
 }

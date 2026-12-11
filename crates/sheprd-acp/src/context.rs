@@ -448,8 +448,8 @@ impl Context {
 
     /// The person's text shortcuts for a prompt typed at `origin`, a client
     /// that shows suggestions: the list when the agent has not heard this
-    /// one, a word that this device shows none when it heard one, or
-    /// nothing.
+    /// one, a word that this device shows none when it last heard a list,
+    /// or nothing.
     fn shortcuts(&mut self, origin: Option<&Origin>) -> String {
         let hints = origin.map_or(&[][..], |origin| &origin.shortcuts[..]);
         match shortcuts::body(hints, self.launch.as_deref()) {
@@ -459,7 +459,8 @@ impl Context {
                 block
             }
             Some(_) => String::new(),
-            None if self.told.shortcuts.is_some() => shortcuts::NONE_HERE.to_owned(),
+            // Said once; a device with shortcuts later lists them again.
+            None if self.told.shortcuts.take().is_some() => note::NO_SHORTCUTS.to_owned(),
             None => String::new(),
         }
     }
