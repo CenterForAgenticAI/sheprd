@@ -150,6 +150,18 @@ async fn thirty_two_computers_stay_in_step_through_their_anchor() {
     })
     .await;
     let thirty_two = grown.elapsed();
+    // On a loaded machine computers may still be moving to the one they
+    // follow in the full tree, dialing it: wait until none dialed for longer
+    // than each takes to look again, so only the changes' dials count.
+    let mut quiet = (dials(&nodes), Instant::now());
+    until(180, || {
+        let dialed = dials(&nodes);
+        if dialed != quiet.0 {
+            quiet = (dialed, Instant::now());
+        }
+        quiet.1.elapsed() > Duration::from_secs(20)
+    })
+    .await;
     let most = most();
 
     // Ten changes, each signed on another computer, all at once.
