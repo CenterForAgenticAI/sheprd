@@ -15,7 +15,14 @@ fn notes(
     channel: UpdateChannel,
 ) -> Result<Option<String>> {
     let listing = serde_json::to_vec(releases).map_err(Error::ReleaseJson)?;
-    history_notes(&listing, current, target, target_body, channel)
+    let releases = history(current, channel, |url, _| {
+        Ok(if url == HISTORY_URL {
+            listing.clone()
+        } else {
+            b"[]".to_vec()
+        })
+    })?;
+    history_notes(releases, current, target, target_body)
 }
 
 #[test]

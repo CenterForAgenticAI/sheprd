@@ -343,7 +343,15 @@ class ReleaseTargets(unittest.TestCase):
                               "startsWith(github.ref, 'refs/heads/release/')",
                               "github.actor == 'penso'", "github.triggering_actor == 'penso'"):
                 self.assertIn(condition, jobs[name])
-            self.assertNotIn("refs/heads/main", jobs[name])
+            # Main publishes only a merge's beta: a dispatch there is refused,
+            # and the stable-only jobs never run on it.
+            condition = re.search(r"^    if: >-\n((?:      .*\n)+)", jobs[name], re.M)[1]
+            if name in ("homebrew", "winget"):
+                self.assertNotIn("refs/heads/main", condition, name)
+            else:
+                self.assertIn("((github.event_name == 'push' && github.ref == 'refs/heads/main') ||\n"
+                              "       (github.event_name == 'workflow_dispatch' && "
+                              "startsWith(github.ref, 'refs/heads/release/')))", condition, name)
         validate = jobs["validate"]
         self.assertIn('[[ "$GITHUB_REF" == "refs/heads/release/$EXPECTED_SHA" ]]', validate)
         self.assertIn('compare/$EXPECTED_SHA...main" --jq .status)" =~ ^(identical|ahead)$ ]]', validate)
@@ -354,7 +362,7 @@ class ReleaseTargets(unittest.TestCase):
         self.assertEqual([name for name, job in jobs.items() if "environment:" in job],
                          ["windows-sign", "sign", "attest", "publish", "homebrew", "winget"])
         self.assertEqual(re.findall(r"^  (\w+):", workflow.split("permissions:", 1)[0], re.M),
-                         ["workflow_dispatch"])
+                         ["push", "workflow_dispatch"])
 
     def test_release_notes_come_from_history_and_stay_out_of_the_signed_assets(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
@@ -387,10 +395,10 @@ class ReleaseTargets(unittest.TestCase):
         self.assertIn('.isPrerelease == ($channel == "beta")', publish)
         self.assertIn("needs.validate.outputs.channel == 'stable'", jobs["homebrew"])
         # Unpromoted betas fold into the next release's notes.
-        self.assertIn("select(.prerelease and (.draft | not))", jobs["changelog"])
+        self.assertIn("select((.prerelease or .draft) | not)", jobs["changelog"])
         # The listing is a checked assignment: `set -e` ignores a failure inside
         # process substitution, which would silently drop the betas.
-        self.assertIn("prereleases=$(gh api --paginate", jobs["changelog"])
+        self.assertIn("stable=$(gh api --paginate", jobs["changelog"])
         self.assertNotIn("< <(", jobs["changelog"])
 
         promote, promotion = jobs_of("promote.yml")
@@ -435,7 +443,8 @@ class ReleaseTargets(unittest.TestCase):
         self.assertIn("scripts/update-manifest.py validate-public-key", jobs["validate"])
         # The publishable version is derived from GitHub's own tags, never dispatched.
         self.assertNotIn("inputs.VERSION", workflow)
-        self.assertIn('python3 scripts/release/next-version.py "$(date -u +%Y%m%d)"', jobs["validate"])
+        self.assertIn("day=$(TZ=UTC git show -s --date=format-local:%Y%m%d --format=%cd HEAD)", jobs["validate"])
+        self.assertIn('python3 scripts/release/next-version.py "$day" "$GITHUB_RUN_NUMBER"', jobs["validate"])
         self.assertIn('[[ "$version" =~ ^[1-9][0-9]{7}\\.[1-9][0-9]*$ ]]', jobs["validate"])
         for name in ("macos-build", "linux"):
             self.assertIn("HERDR_RELEASE_VERSION: ${{ needs.validate.outputs.version }}", jobs[name])
