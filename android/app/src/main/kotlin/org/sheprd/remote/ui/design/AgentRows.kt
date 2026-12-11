@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,9 +35,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,9 +60,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import org.sheprd.model.ChatDetailKind
 import org.sheprd.model.ChatItem
+import org.sheprd.model.ChatRowState
+import org.sheprd.model.ChatRowStatus
 import org.sheprd.model.Home
 import org.sheprd.model.PlacePart
 import org.sheprd.model.RowText
@@ -70,27 +71,6 @@ import org.sheprd.model.TerminalItem
 import org.sheprd.remote.ui.components.relativeTimeLabel
 import org.sheprd.remote.ui.components.rememberRowMarkdown
 import org.sheprd.remote.ui.theme.SheprdColors
-
-/** Live elapsed turn timer for a working chat row. */
-@Composable
-fun WorkingTimerText(startedMs: Long) {
-    var nowMs by remember(startedMs) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(startedMs) {
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(1_000L)
-        }
-    }
-    Text(
-        text = RowText.elapsedTimerLabel(startedMs, nowMs),
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = FontWeight.Medium,
-            fontFeatureSettings = "tnum",
-        ),
-        color = Tokens.StatusInk.working.current,
-        maxLines = 1,
-    )
-}
 
 /** Quiet `worktree · host` text with merged worktrees tinted in merged purple. */
 @Composable
@@ -236,6 +216,8 @@ internal fun AgentRowCard(
     shape: Shape = MaterialTheme.shapes.medium,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     modifier: Modifier = Modifier,
+    /** Draws the rail dashed: only work left behind by the turn still runs. */
+    dashedRail: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val differentiateWithoutColor = rememberDifferentiateWithoutColor()
@@ -264,6 +246,7 @@ internal fun AgentRowCard(
                     StatusRail(
                         status = status,
                         asking = asking,
+                        dashed = dashedRail,
                         differentiateWithoutColor = true,
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -278,6 +261,7 @@ internal fun AgentRowCard(
                         StatusRail(
                             status = status,
                             asking = asking,
+                            dashed = dashedRail,
                             differentiateWithoutColor = false,
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
@@ -305,8 +289,10 @@ internal fun AgentRowCard(
 
 /**
  * Compact chat row without a leading LLM logo: slim leading status rail,
- * title + inline unread dot + timestamp/timer, full-width preview, and a
- * quiet metadata footer that collapses when grouped by workspace.
+ * title + inline unread dot + timestamp, a [StatusLine], full-width preview,
+ * and a quiet metadata footer that collapses when grouped by workspace. A
+ * chat that waits for a sign-in, or whose agent can be restarted, has the
+ * button for it: signing in is done in the chat, and [onRestart] restarts.
  */
 @Composable
 fun ChatAgentRow(
@@ -321,6 +307,8 @@ fun ChatAgentRow(
     onSummarize: (() -> Unit)? = null,
     onToggleRead: (() -> Unit)? = null,
     onOpenWorkspace: (() -> Unit)? = null,
+    /** Restarts the agent; returns why it could not, or null. */
+    onRestart: (suspend () -> String?)? = null,
     shape: Shape = MaterialTheme.shapes.medium,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     modifier: Modifier = Modifier,
@@ -329,6 +317,8 @@ fun ChatAgentRow(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val hasMenu = onToggleFavorite != null || onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
+    // Only the line's words follow the clock, and it reads that itself.
+    val status = remember(item.chat) { ChatRowStatus.of(item.chat, System.currentTimeMillis()) }
     val detail = RowText.chatDetail(item)
     val detailIcon = when (detail.kind) {
         ChatDetailKind.SUMMARY -> Icons.Rounded.AutoAwesome
@@ -339,8 +329,9 @@ fun ChatAgentRow(
 
     Box(modifier = modifier.fillMaxWidth()) {
         AgentRowCard(
-            status = item.chat.status,
-            asking = item.needsYou,
+            status = status.rail ?: Home.AgentStatus.IDLE,
+            asking = false,
+            dashedRail = status.dashedRail,
             onClick = onClick,
             onLongClick = if (hasMenu) ({ menuOpen = true }) else null,
             shape = shape,
@@ -362,15 +353,13 @@ fun ChatAgentRow(
                     modifier = Modifier.weight(1f),
                 )
                 Row(
-                    modifier = Modifier.padding(top = 2.dp),
+                    // As tall as the time, so an unread dot alone stays level with the title.
+                    modifier = Modifier.padding(top = 2.dp).heightIn(min = Tokens.Icon.sm),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (item.unread) InlineUnreadDot()
-                    val turnStarted = item.chat.summary?.turnStartedMs
-                    if (item.working && turnStarted != null) {
-                        WorkingTimerText(turnStarted)
-                    } else if (!item.needsYou) {
+                    if (!status.tellsTime && status.state != ChatRowState.WORKING) {
                         val time = relativeTimeLabel(item.lastActivityMs)
                         if (time.isNotEmpty()) {
                             Text(
@@ -386,6 +375,8 @@ fun ChatAgentRow(
                     }
                 }
             }
+
+            StatusLine(item.chat)
 
             IconPrefixedPreview(
                 icon = detailIcon,
@@ -403,6 +394,12 @@ fun ChatAgentRow(
                 showsWorkspace = showsWorkspace,
                 showsPullRequest = showsPullRequest,
             )
+
+            val below = Modifier.padding(top = Tokens.Space.s)
+            when {
+                status.state == ChatRowState.SIGN_IN -> SheprdButton("Sign in", onClick = onClick, modifier = below, role = ButtonRole.SECONDARY)
+                status.restarts && onRestart != null -> key(item.id) { RestartButton(onRestart, below) }
+            }
         }
 
         if (hasMenu) {

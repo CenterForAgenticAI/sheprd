@@ -156,6 +156,17 @@ chat stands. `sheprd-acp` reports it, and the window's marks show it:
   seen stays `done` on the tab and workspace, and in the Overview a finished
   turn counts as finished whatever still runs.
 
+- **Detail.** A chat's agent row ends with a word: how long its turn has run
+  (by the minute, as the sidebar is cached), Question, Permission, Sign in,
+  Failed, Starting, how much still runs past the turn, or how long ago it
+  answered. A failed chat, one starting, and one with only background work
+  draw marks of their own in every status set. A tab or workspace draws one
+  only when it holds for each of its agents in that status, so a failure never
+  hides a question.
+- **Restart.** A failed status says whether the agent `restarts`; then
+  `Command::Restart` starts it again in its own session. The phone apps offer
+  it on the chat's row.
+
 Sounds, notifications, the app badge, lock release, waits, and the order of
 the agents list follow the reported status, never the marks.
 
@@ -659,7 +670,7 @@ attach conditions to a button (`pr_ready`, `pr_conflicts`, `checks_failed`,
 workspace follows itself, and shows the button only while one holds, so
 **Merge PR** waits for green checks and **Fix this** appears on a conflict,
 even after the agent stopped.
-An app from before these buttons (chat protocol revision 12) leaves them out.
+An app from before these buttons (chat protocol revision 15) leaves them out.
 Scripts and other programs add the same sections with `sheprd chat rail add`;
 see [Panels in a chat's right sidebar](cli.md#panels-in-a-chats-right-sidebar).
 

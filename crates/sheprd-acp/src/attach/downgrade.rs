@@ -44,7 +44,7 @@ const OUTLINE: u32 = 13;
 /// The revision that added live rail buttons: `RailButton::when` and
 /// `RailAction::MergePullRequest`, which an earlier client's panel would not
 /// decode, so they are left out of its panels.
-const LIVE_BUTTONS: u32 = 14;
+const LIVE_BUTTONS: u32 = 15;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {

@@ -10,6 +10,8 @@ public enum Expected: Hashable, Sendable {
     case answer(PermissionId)
     case unqueue(UUID)
     case agent(String)
+    /// The agent starts again after it stopped.
+    case restart
 
     /// Which setting it changes: a newer command for the same one
     /// replaces an older one still on its way.
@@ -20,6 +22,7 @@ public enum Expected: Hashable, Sendable {
         case answer(PermissionId)
         case unqueue(UUID)
         case agent
+        case restart
     }
 
     public init?(_ command: ChatCommand) {
@@ -30,6 +33,7 @@ public enum Expected: Hashable, Sendable {
         case let .answer(permission, _), let .answerQuestion(permission, _): self = .answer(permission)
         case let .unqueue(id): self = .unqueue(id)
         case let .setAgent(agent): self = .agent(agent)
+        case .restart: self = .restart
         // A scheduled switch shows only once the turn ends, which may take
         // longer than a change is waited for (`NextAgent` shows it meanwhile).
         case .prompt, .cancel, .stopActivity, .sendNow, .setDraft, .startAuth, .submitAuthCode, .cancelAuth, .switchAgentWhenIdle: return nil
@@ -44,6 +48,7 @@ public enum Expected: Hashable, Sendable {
         case let .answer(permission): .answer(permission)
         case let .unqueue(id): .unqueue(id)
         case .agent: .agent
+        case .restart: .restart
         }
     }
 
@@ -67,6 +72,18 @@ public enum Expected: Hashable, Sendable {
             return !transcript.queued.contains { $0.id == id }
         case let .agent(agent):
             return transcript.harnesses?.current == agent
+        case .restart:
+            return !transcript.status.stopped
+        }
+    }
+
+    /// Whether a list's `summary` of the chat already shows the change:
+    /// only what a row can send, an answer or a restart.
+    public func shown(in summary: Home.Summary?) -> Bool {
+        switch self {
+        case let .answer(permission): summary?.question?.id != permission
+        case .restart: summary?.status.stopped == false
+        case .mode, .option, .autoAccept, .unqueue, .agent: false
         }
     }
 
@@ -95,6 +112,8 @@ public enum Expected: Hashable, Sendable {
         case let .agent(agent):
             guard transcript.harnesses?.available.contains(agent) == true else { return }
             transcript.harnesses?.current = agent
+        case .restart:
+            if transcript.status.stopped { transcript.status = .starting }
         }
     }
 }

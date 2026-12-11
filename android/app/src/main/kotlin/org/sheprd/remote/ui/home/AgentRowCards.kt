@@ -146,6 +146,7 @@ internal fun ChatListCard(
     onToggleRead: () -> Unit,
     onSummarize: () -> Unit,
     onOpenWorkspace: () -> Unit,
+    onRestart: suspend () -> String?,
     onAskClose: (CloseRequest) -> Unit,
 ) {
     val hasNextInGroup = position == GroupRowPosition.FIRST || position == GroupRowPosition.MIDDLE
@@ -168,6 +169,7 @@ internal fun ChatListCard(
             onSummarize = onSummarize,
             onToggleRead = onToggleRead,
             onOpenWorkspace = onOpenWorkspace,
+            onRestart = onRestart,
             shape = shape,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             cardModifier = actionsModifier,

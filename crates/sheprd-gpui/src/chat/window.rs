@@ -141,7 +141,6 @@ impl SheprdWindow {
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
-        let marks = self.chat_marks_stamp();
         self.chats
             .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));
         self.chats
@@ -344,7 +343,9 @@ impl SheprdWindow {
         changed |= self.poll_chat_rail(window, cx);
         // The cached sidebar and the tab strip show where each chat stands,
         // which a terminal-only redraw deliberately skips.
-        if self.chat_marks_stamp() != marks {
+        let marks = self.chat_marks_stamp();
+        if self.chats.marks != marks {
+            self.chats.marks = marks;
             cx.notify();
         }
         // The views are drawn with the terminal, so a surface redraw shows

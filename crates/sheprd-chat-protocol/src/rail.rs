@@ -170,14 +170,14 @@ pub enum RailAction {
     OpenUrl { url: String },
     /// Copies `text` to the clipboard.
     Copy { text: String },
-    /// Merges the GitHub pull request at `url` (protocol revision 12). Only a
+    /// Merges the GitHub pull request at `url` (protocol revision 15). Only a
     /// button carries it; clients ask the user to confirm, and merge only a
     /// pull request they see open, green, and free of conflicts.
     MergePullRequest { url: String },
 }
 
 /// A state of a GitHub pull request, or of its review, that a client checks
-/// live (protocol revision 12): a button naming some shows while any holds,
+/// live (protocol revision 15): a button naming some shows while any holds,
 /// even after the agent stopped, and hides while none does or the client
 /// cannot tell.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -264,13 +264,13 @@ pub struct RailButton {
     pub tone: RailTone,
     pub action: RailAction,
     /// Shown only while one of these holds; always shown when empty
-    /// (protocol revision 12).
+    /// (protocol revision 15).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<RailWhen>,
 }
 
 impl RailButton {
-    /// Whether the button needs protocol revision 12 to be read.
+    /// Whether the button needs protocol revision 15 to be read.
     pub fn is_live(&self) -> bool {
         !self.when.is_empty() || matches!(self.action, RailAction::MergePullRequest { .. })
     }
@@ -833,7 +833,7 @@ fn validate_component(component: &RailComponent) -> Result<(), RailError> {
 }
 
 impl RailPanel {
-    /// The panel as a client before protocol revision 12 reads it: without
+    /// The panel as a client before protocol revision 15 reads it: without
     /// the buttons that merge or show on a condition, and without an action
     /// row left empty.
     pub fn without_live_buttons(&mut self) {
@@ -846,7 +846,7 @@ impl RailPanel {
         });
     }
 
-    /// Whether any button needs protocol revision 12.
+    /// Whether any button needs protocol revision 15.
     pub fn has_live_buttons(&self) -> bool {
         self.body.iter().any(|component| {
             matches!(component, RailComponent::Actions { buttons } if buttons.iter().any(RailButton::is_live))
