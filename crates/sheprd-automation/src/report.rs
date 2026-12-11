@@ -385,6 +385,8 @@ pub enum Reason {
     Manual,
     /// A space settled on a new commit (`sheprd.on_commit`).
     Commit,
+    /// GitHub reported a pull request's new state (`sheprd.on_pr`).
+    PullRequest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

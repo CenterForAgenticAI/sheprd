@@ -12,6 +12,7 @@ use crate::{
     steps::{self, StepContext},
     store::{StepRow, Store, Switch},
 };
+pub(crate) use passes::candidate_repos;
 use passes::{Pass, choose_passes, nothing_to_do};
 use sheprd_automation::{
     BatchValues, CommitEvent, End, FileValues, IssueValues, Kind, Limits, PaneValues, Plan,
@@ -129,20 +130,12 @@ pub fn execute(
         agents.set(count + 1);
         Ok(slot)
     };
-    let (passes, mut notes) = match choose_passes(
-        &store,
-        settings,
-        drive,
-        job,
-        trigger.for_each,
-        trigger.batch,
-        deadline,
-    ) {
+    let (passes, mut notes) = match choose_passes(&store, settings, drive, job, trigger, deadline) {
         Ok(Some(chosen)) => chosen,
         Ok(None) => {
             return Ok(Ended {
                 state: RunState::Completed,
-                detail: Some(nothing_to_do(job, trigger.for_each)),
+                detail: Some(nothing_to_do(job, trigger)),
             });
         }
         Err(detail) => {

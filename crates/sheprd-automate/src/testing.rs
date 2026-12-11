@@ -41,6 +41,7 @@ case "$*" in
   *"process-info --pane gone"*) echo '{"id":"1","error":{"code":"pane_not_found","message":"pane not found"}}' >&2; exit 1 ;;
   *"process-info --pane flaky"*) echo '{"id":"1","error":{"code":"server_unavailable","message":"no answer"}}' >&2; exit 1 ;;
   *"pane process-info"*) echo '{"id":"1","result":{"process_info":{"pane_id":"w1p1","shell_pid":1,"foreground_process_group_id":2}}}' ;;
+  *"pane list"*) cat '{calls}.panes' 2>/dev/null || echo '{"id":"1","result":{"panes":[]}}' ;;
   *"pane get"*) echo '{"id":"1","result":{"pane":{"agent":"claude","agent_status":"working"}}}' ;;
   *) echo '{"id":"1","error":{"code":"unknown_command","message":"not faked"}}' >&2; exit 1 ;;
 esac
@@ -116,6 +117,10 @@ impl Fixture {
         .unwrap();
         path
     }
+}
+
+pub fn write_executable(path: &Path, text: &str) {
+    executable::write(path, text, 0o755).unwrap();
 }
 
 pub fn git(repo: &Path, args: &[&str]) {

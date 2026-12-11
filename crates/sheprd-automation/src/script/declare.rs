@@ -1,12 +1,13 @@
 //! `sheprd.action`, `sheprd.at`, `sheprd.every`, `sheprd.cron`, `sheprd.manual`,
-//! `sheprd.on_commit` and `sheprd.caps`: what a script declares at its top level. Declaring is
-//! refused once the load is over, so a handler cannot add triggers while it runs.
+//! `sheprd.on_commit`, `sheprd.on_pr` and `sheprd.caps`: what a script declares at its top
+//! level. Declaring is refused once the load is over, so a handler cannot add triggers while
+//! it runs.
 
 use crate::{
     Caps, Problem, Refusal,
     args::{Site, Text},
     report::InputKind,
-    schedule::{ClockTime, CommitEvent, Cron, Days, Schedule, Zone},
+    schedule::{ClockTime, CommitEvent, Cron, Days, PrEvent, PrScope, Schedule, Zone},
 };
 use mlua::{Function, Lua, MultiValue, Table, UserData, Value};
 use serde::Serialize;
@@ -78,7 +79,10 @@ impl fmt::Display for Trigger {
         write!(f, "{}", self.schedule)?;
         match self.schedule {
             Schedule::At { .. } | Schedule::Cron { .. } => write!(f, " ({})", self.zone),
-            Schedule::Every { .. } | Schedule::Commit { .. } | Schedule::Manual => Ok(()),
+            Schedule::Every { .. }
+            | Schedule::Commit { .. }
+            | Schedule::PullRequest { .. }
+            | Schedule::Manual => Ok(()),
         }?;
         if let Some(for_each) = self.for_each {
             write!(
@@ -101,6 +105,13 @@ pub(crate) fn trigger_input_label(
         Schedule::Commit { .. } => {
             "in the open space whose new commit settled (or the selected spaces when started by hand)"
         }
+        Schedule::PullRequest {
+            prs: PrScope::WithAgent,
+            ..
+        } => "for the open PRs it happened to that have an opened agent, never a fork's",
+        Schedule::PullRequest {
+            prs: PrScope::All, ..
+        } => "for every open PR of the repository it happened to, never a fork's",
         _ => input_label(kind, batch),
     }
 }
@@ -202,6 +213,7 @@ pub(super) fn install(lua: &Lua, declared: &Rc<RefCell<Declared>>) -> mlua::Resu
         Declare::Every,
         Declare::Manual,
         Declare::OnCommit,
+        Declare::OnPr,
     ] {
         let declared = declared.clone();
         let function = lua.create_function(move |lua, args: MultiValue| {
@@ -227,6 +239,7 @@ enum Declare {
     Every,
     Manual,
     OnCommit,
+    OnPr,
 }
 
 impl Declare {
@@ -239,6 +252,7 @@ impl Declare {
             Self::Every => "every",
             Self::Manual => "manual",
             Self::OnCommit => "on_commit",
+            Self::OnPr => "on_pr",
         }
     }
 
@@ -252,6 +266,7 @@ impl Declare {
                 Self::Every => "sheprd.every",
                 Self::Manual => "sheprd.manual",
                 Self::OnCommit => "sheprd.on_commit",
+                Self::OnPr => "sheprd.on_pr",
             },
         }
     }
@@ -282,12 +297,16 @@ impl Declare {
         };
 
         let (spec, options) = match (self, args.as_slice(), trailing_fn.is_some()) {
-            (Self::Action | Self::Manual | Self::OnCommit, [], true) => (None, None),
-            (Self::Action | Self::Manual | Self::OnCommit, [Value::Table(options)], true) => {
+            (Self::Action | Self::Manual | Self::OnCommit | Self::OnPr, [], true) => (None, None),
+            (
+                Self::Action | Self::Manual | Self::OnCommit | Self::OnPr,
+                [Value::Table(options)],
+                true,
+            ) => (None, Some(options.clone())),
+            // `sheprd.on_commit { action = handle }` reuses an action's handler.
+            (Self::OnCommit | Self::OnPr, [Value::Table(options)], false) => {
                 (None, Some(options.clone()))
             }
-            // `sheprd.on_commit { action = handle }` reuses an action's handler.
-            (Self::OnCommit, [Value::Table(options)], false) => (None, Some(options.clone())),
             (Self::At | Self::Cron | Self::Every, [spec], true) => (Some(spec.clone()), None),
             (Self::At | Self::Cron | Self::Every, [spec, Value::Table(options)], _) => {
                 (Some(spec.clone()), Some(options.clone()))
@@ -307,6 +326,9 @@ impl Declare {
                         Self::Manual => "sheprd.manual([options,] function)",
                         Self::OnCommit => {
                             "sheprd.on_commit([options,] function) or sheprd.on_commit { action = handle }"
+                        }
+                        Self::OnPr => {
+                            "sheprd.on_pr([options,] function) or sheprd.on_pr { action = handle }"
                         }
                         _ => "a schedule, optional options (with `action` or a trailing function)",
                     },
@@ -330,6 +352,9 @@ impl Declare {
             Self::OnCommit => &[
                 "name", "title", "on", "debounce", "accepts", "for_each", "action",
             ],
+            Self::OnPr => &[
+                "name", "title", "on", "prs", "accepts", "for_each", "batch", "action",
+            ],
             Self::Caps => &[],
         };
         site.only(&options, allowed)?;
@@ -351,7 +376,7 @@ impl Declare {
 
         let name = site.optional_text(&options, Text::name("name"))?;
         let title = site.optional_text(&options, Text::name("title"))?;
-        let (mut for_each, batch) = read_input_options(site, &options)?;
+        let (mut for_each, batch) = read_input_options(self, site, &options)?;
         if let Self::OnCommit = self {
             // Each firing is about one space's new commit.
             if for_each.is_some_and(|kind| kind != InputKind::Space) {
@@ -362,6 +387,17 @@ impl Declare {
             }
             if !has_action {
                 for_each = Some(InputKind::Space);
+            }
+        }
+        if let Self::OnPr = self {
+            if for_each.is_some_and(|kind| kind != InputKind::Pr) {
+                return Err(site.refuse(Problem::Range {
+                    field: "accepts",
+                    range: "`pr`, the only input `sheprd.on_pr` gives",
+                }));
+            }
+            if !has_action {
+                for_each = Some(InputKind::Pr);
             }
         }
         let zone = match site.optional_text(&options, Text::name("tz"))? {
@@ -390,6 +426,12 @@ impl Declare {
                 return Err(site.refuse(Problem::Shape {
                     field: "action",
                     rule: "declared with `accepts = \"space\"` and no `batch` when `sheprd.on_commit` binds it: each commit is one space's",
+                }));
+            }
+            if matches!(self, Self::OnPr) && base.for_each != Some(InputKind::Pr) {
+                return Err(site.refuse(Problem::Shape {
+                    field: "action",
+                    rule: "declared with `accepts = \"pr\"` when `sheprd.on_pr` binds it",
                 }));
             }
             let action_scheduled = declared.actions[action_id].scheduled;
@@ -477,7 +519,11 @@ impl Declare {
     }
 }
 
-fn read_input_options(site: Site, options: &Table) -> mlua::Result<(Option<InputKind>, bool)> {
+fn read_input_options(
+    declare: Declare,
+    site: Site,
+    options: &Table,
+) -> mlua::Result<(Option<InputKind>, bool)> {
     let accepts = site.optional_text(options, Text::name("accepts"))?;
     let for_each = site.optional_text(options, Text::name("for_each"))?;
     if accepts.is_some() && for_each.is_some() {
@@ -503,7 +549,8 @@ fn read_input_options(site: Site, options: &Table) -> mlua::Result<(Option<Input
         _ => None,
     };
     let batch = site.optional_bool(options, "batch")?.unwrap_or(false);
-    if batch && kind.is_none() {
+    // `sheprd.on_pr` names its kind itself.
+    if batch && kind.is_none() && !matches!(declare, Declare::OnPr) {
         return Err(site.refuse(Problem::Shape {
             field: "batch",
             rule: "requires `accepts` (or `for_each`) to name an input kind",
@@ -568,6 +615,27 @@ fn parse_schedule(
                 on,
                 debounce: debounce.as_secs(),
             })
+        }
+        (Declare::OnPr, _) => {
+            let on = match site.optional_text(options, Text::name("on"))? {
+                Some(text) => PrEvent::parse(&text).ok_or_else(|| {
+                    site.refuse(Problem::Range {
+                        field: "on",
+                        range: "`ci_failed`, `check_failed`, `ci_passed`, `changes_requested`, `approved` or `conflicts`",
+                    })
+                })?,
+                None => PrEvent::default(),
+            };
+            let prs = match site.optional_text(options, Text::name("prs"))? {
+                Some(text) => PrScope::parse(&text).ok_or_else(|| {
+                    site.refuse(Problem::Range {
+                        field: "prs",
+                        range: "`with_agent` or `all`",
+                    })
+                })?,
+                None => PrScope::default(),
+            };
+            Ok(Schedule::PullRequest { on, prs })
         }
         _ => Ok(Schedule::Manual),
     }

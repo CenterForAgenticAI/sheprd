@@ -74,6 +74,7 @@ and 2 for a usage error.
 | `sheprd.every("6h", { action? }, fn?)` | Every interval, from 1m to 30d |
 | `sheprd.cron("*/15 9-17 * * mon-fri", { tz?, action? }, fn?)` | On a five-field cron expression |
 | `sheprd.on_commit({ on?, debounce?, name?, title?, action? }, fn?)` | Once per open space whose new commit settled (below) |
+| `sheprd.on_pr({ on?, prs?, name?, title?, batch?, action? }, fn?)` | Once per commit of an open pull request that GitHub reports failed, passed, approved and so on (below) |
 | `sheprd.manual(fn)` | Only when someone starts it |
 
 Every trigger and action can also be started by hand. Each takes an optional
@@ -147,6 +148,59 @@ end)
 
 sheprd.on_commit { action = review, on = "commit", debounce = "2m" }
 ```
+
+## When a pull request comes back failed (`sheprd.on_pr`)
+
+`sheprd.on_pr` fires when GitHub reports that an open pull request of the
+repository reached the state `on` names:
+
+| `on` | The pull request |
+| --- | --- |
+| `ci_failed` (default) | has a failed check, and no check still running, so `{failed_checks}` names them all; checks that were only cancelled do not count |
+| `check_failed` | has a failed check, even while others still run: sooner, but `{failed_checks}` may grow later |
+| `ci_passed` | has checks, and every one passed |
+| `changes_requested`, `approved` | has that review decision |
+| `conflicts` | conflicts with its base |
+
+```lua
+sheprd.on_pr({ on = "ci_failed" }, function(fire)
+  prompt_agent {
+    target = fire.pr.agent, idle_only = false,
+    prompt = "CI failed on PR #{pr_number}: {failed_checks}. Fix it and push.",
+  }
+end)
+
+sheprd.on_pr({ on = "ci_failed", prs = "all", name = "tell-me" }, function(fire)
+  notify("CI failed on #{pr_number} {pr_title}: {failed_checks}")
+end)
+```
+
+It watches the pull requests that have an opened agent
+(`prs = "with_agent"`, the default), or every open one with `prs = "all"`,
+where `fire.pr.agent` is empty for those without an agent. Pull requests from
+forks never fire it, as anyone can open one. One that failed while no agent
+was opened on it fires once an agent is.
+
+It fires once per commit: running the failed checks again on the same commit
+does not fire it twice, a push does. Turning it on does not fire for the pull
+requests already in that state, nor does resuming it for what happened while
+the script was paused; what happened while only the daemon was down does fire.
+Since it does not fire again, pass `idle_only = false` to `prompt_agent`, so a
+busy agent is prompted too; the default fails the step instead.
+
+The handler gets `fire.pr`, as a `pr` trigger does, and runs once for each
+pull request that reached the state, or once for all with `batch = true`. One
+run takes no more pull requests than `agents_per_run` and the host's
+`max_agents` allow (16 for a batch, or a script that starts no agent); the
+rest wait for the next. Started by hand with none selected, it goes
+through the watched ones that are in the state now.
+
+The daemon asks GitHub about each watched repository once a minute with that
+host's signed-in `gh`, whether or not Sheprd is open. After an error, such as
+a rate limit, it waits longer each time, up to 15 minutes; the daemon's log
+(`sheprd-automate log --daemon`) names the error.
+
+The built-in `pr-fix-ci` sample is the first of the two above.
 
 ## Reusable inputs (`accepts` / `for_each`) and `batch = true`
 

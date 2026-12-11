@@ -83,6 +83,7 @@ at the top level: 0 to 16 agents, up to 1,000,000,000 tokens a day, `1m` to
 | `sheprd.every("6h", fn)` | Every interval, `1m` to `30d` |
 | `sheprd.cron("*/15 9-17 * * mon-fri", { tz = ... }, fn)` | Five-field cron |
 | `sheprd.on_commit({ on = "commit", debounce = "90s" }, fn)` | Once per open space whose new commit (or push, `on = "push"`) stayed put for `debounce` (`10s` to `1h`) |
+| `sheprd.on_pr({ on = "ci_failed", prs = "with_agent" }, fn)` | Once per commit of an open PR that GitHub reports `ci_failed` (every check done), `check_failed` (the first red check, sooner), `ci_passed`, `changes_requested`, `approved` or `conflicts`; `prs = "all"` also covers PRs with no opened agent |
 | `sheprd.manual(fn)` | Only by hand |
 
 Every trigger can also be run by hand. Each takes `{ name = "..." }`
@@ -97,6 +98,14 @@ user starts it from the chat's automations button (`run-now --pane PANE`).
 `prompt_agent { target = fire.pr.agent, ... }` prompts that PR's agent. Prefer
 `pr_check` gates over prompting an agent to check: a green PR then costs no
 agent turn.
+
+To react when a PR comes back failed, approved or conflicting ("when CI
+fails, have its agent fix it", "tell me when a PR goes red"), use
+`sheprd.on_pr` rather than polling with `sheprd.every`. It gives `fire.pr`
+like a `pr` trigger and fires once per commit, so pass `idle_only = false` to
+`prompt_agent`: the default fails on a busy agent and the event is gone. Use
+`prs = "all"` only for steps that need no agent, such as `notify`, or that
+start one. The `pr-fix-ci` sample prompts the PR's agent when CI fails.
 
 To spend spare plan quota ("when Claude is on pace to leave room this
 week, take the next issue"), gate a step on `usage_check` with

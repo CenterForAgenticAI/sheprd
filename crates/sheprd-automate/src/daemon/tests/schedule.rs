@@ -3,7 +3,9 @@ use super::*;
 
 /// A daemon over the fixture, without the serve loop, and where its runs
 /// report when they end.
-fn daemon(fixture: &Fixture) -> (Daemon<'_>, mpsc::Receiver<(String, i64, Result<Ended>)>) {
+pub(super) fn daemon(
+    fixture: &Fixture,
+) -> (Daemon<'_>, mpsc::Receiver<(String, i64, Result<Ended>)>) {
     let (done, finished) = mpsc::channel();
     let settings = fixture.settings();
     let daemon = Daemon {
@@ -19,6 +21,7 @@ fn daemon(fixture: &Fixture) -> (Daemon<'_>, mpsc::Receiver<(String, i64, Result
         done,
         commit_watch: crate::commits::Watch::default(),
         next_commit_poll: 0,
+        pr_polls: crate::daemon::prs::Polls::default(),
     };
     (daemon, finished)
 }

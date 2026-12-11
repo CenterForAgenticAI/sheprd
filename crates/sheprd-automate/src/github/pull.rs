@@ -4,7 +4,7 @@
 
 use super::{MAX_PR_PAGES, Result, graphql, next_cursor, repo_slug};
 use serde_json::Value;
-use sheprd_automation::{PrCheck, PrCondition};
+use sheprd_automation::{PrCheck, PrCondition, PrEvent};
 use sheprd_core_client::agent::Until;
 use std::path::Path;
 
@@ -16,8 +16,8 @@ const GREPTILE_BOT_LOGINS: &[&str] = &[
     "greptile-apps[bot]",
 ];
 
-/// What every query reads of a pull request.
-macro_rules! pr_fields {
+/// What a pull request is and where it stands, without its conversation.
+macro_rules! pr_state_fields {
     () => {
         r#"
         number
@@ -47,6 +47,14 @@ macro_rules! pr_fields {
             }
           }
         }
+"#
+    };
+}
+
+/// What a query that needs Greptile's review reads too.
+macro_rules! pr_conversation_fields {
+    () => {
+        r#"
         comments(last: 30) {
           nodes {
             id
@@ -69,22 +77,33 @@ macro_rules! pr_fields {
     };
 }
 
-const OPEN_PRS_QUERY: &str = concat!(
-    r#"query($owner: String!, $repo: String!, $after: String) {
+macro_rules! open_prs_query {
+    ($($fields:expr),+) => {
+        concat!(
+            r#"query($owner: String!, $repo: String!, $after: String) {
   repository(owner: $owner, name: $repo) {
     pullRequests(first: 50, after: $after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {"#,
-    pr_fields!(),
-    "      }\n    }\n  }\n}"
-);
+            $($fields,)+
+            "      }\n    }\n  }\n}"
+        )
+    };
+}
+
+const OPEN_PRS_QUERY: &str = open_prs_query!(pr_state_fields!(), pr_conversation_fields!());
+
+/// [`OPEN_PRS_QUERY`] without comments and reviews: asked every minute, so
+/// it leaves out what makes up most of the answer.
+const OPEN_PR_STATES_QUERY: &str = open_prs_query!(pr_state_fields!());
 
 const PR_QUERY: &str = concat!(
     r#"query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       state"#,
-    pr_fields!(),
+    pr_state_fields!(),
+    pr_conversation_fields!(),
     "    }\n  }\n}"
 );
 
@@ -146,6 +165,25 @@ pub fn list_open_prs(
     gh: Option<&Path>,
     until: Until<'_>,
 ) -> Result<(String, Vec<PullRequest>)> {
+    list_prs(repo, gh, OPEN_PRS_QUERY, until)
+}
+
+/// [`list_open_prs`] with each one's checks, review decision and merge state
+/// but no Greptile review: what `sheprd.on_pr` polls.
+pub fn list_pr_states(
+    repo: &Path,
+    gh: Option<&Path>,
+    until: Until<'_>,
+) -> Result<(String, Vec<PullRequest>)> {
+    list_prs(repo, gh, OPEN_PR_STATES_QUERY, until)
+}
+
+fn list_prs(
+    repo: &Path,
+    gh: Option<&Path>,
+    query: &str,
+    until: Until<'_>,
+) -> Result<(String, Vec<PullRequest>)> {
     let (owner, name) = repo_slug(repo)?;
     let slug = format!("{owner}/{name}");
     let mut prs = Vec::new();
@@ -154,7 +192,7 @@ pub fn list_open_prs(
         let data = graphql(
             repo,
             gh,
-            OPEN_PRS_QUERY,
+            query,
             &owner,
             &name,
             after.as_deref().map(|after| ("after", after)).as_slice(),
@@ -449,6 +487,30 @@ pub fn matches_pr_condition(pr: &PullRequest, condition: PrCondition) -> Option<
         }
         PrCondition::Any => Some(pr.head_sha.clone()),
     }
+}
+
+/// Whether `pr` is in the state `on` names. But for `CheckFailed`, CI counts once no check is still
+/// running, so a failure comes with every check that failed, and a commit
+/// with no checks neither passed nor failed. Checks that were only cancelled
+/// are no failure: a newer push or a person did that.
+pub fn happened(pr: &PullRequest, on: PrEvent) -> bool {
+    match on {
+        PrEvent::Approved => pr.review_decision.as_deref() == Some("APPROVED"),
+        PrEvent::ChangesRequested => {
+            matches_pr_condition(pr, PrCondition::ChangesRequested).is_some()
+        }
+        PrEvent::CheckFailed => check_failed(pr),
+        PrEvent::CiFailed => pr.pending_checks.is_empty() && check_failed(pr),
+        PrEvent::CiPassed => pr.ci_state.is_some() && matches!(ci_gate(pr), PrGate::Passed(_)),
+        PrEvent::Conflicts => matches_pr_condition(pr, PrCondition::Conflicts).is_some(),
+    }
+}
+
+fn check_failed(pr: &PullRequest) -> bool {
+    // Past the checks the query lists, only GitHub's verdict tells.
+    let unlisted = pr.cancelled_checks.is_empty()
+        && matches!(pr.ci_state.as_deref(), Some("FAILURE" | "ERROR"));
+    !pr.failed_checks.is_empty() || unlisted
 }
 
 /// Reads one pull request afresh; `None` once it is closed or merged.

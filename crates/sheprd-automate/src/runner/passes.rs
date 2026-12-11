@@ -4,10 +4,13 @@
 
 mod resolve;
 
+pub(crate) use resolve::candidate_repos;
+
 use super::Job;
-use crate::{drive::Drive, pr_gate, settings::Settings, spaces, store::Store};
+use crate::{drive::Drive, pr_gate, pr_watch, settings::Settings, spaces, store::Store};
 use sheprd_automation::{
-    BatchValues, FileValues, IssueValues, PaneValues, PrValues, RepoValues, SpaceValues,
+    BatchValues, FileValues, IssueValues, PaneValues, PrValues, RepoValues, Schedule, SpaceValues,
+    TriggerPlan,
     report::{InputKind, ItemRef, RunInput},
 };
 use sheprd_core_client::agent::Until;
@@ -99,11 +102,10 @@ pub(super) fn choose_passes(
     settings: &Settings,
     drive: &Drive,
     job: &Job,
-    for_each: Option<InputKind>,
-    batch: bool,
+    trigger: &TriggerPlan,
     deadline: Instant,
 ) -> Result<Option<Chosen>, String> {
-    let Some(kind) = for_each else {
+    let Some(kind) = trigger.for_each else {
         return Ok(Some((vec![Pass::Once], Vec::new())));
     };
     let until = Until {
@@ -113,7 +115,19 @@ pub(super) fn choose_passes(
     // Bounded as a step's drive is, so a Herdr that does not answer while
     // the items are listed still ends with a stop or the wall time.
     let drive = &drive.bounded(job.stop.clone(), deadline);
-    let wanted: Option<Vec<ItemRef>> = job.input.as_ref().map(|input| normalize_items(kind, input));
+    let mut wanted: Option<Vec<ItemRef>> =
+        job.input.as_ref().map(|input| normalize_items(kind, input));
+    // Started by hand with nothing selected, an `on_pr` trigger goes through
+    // the pull requests that are in its state now, not through every one.
+    if wanted.is_none()
+        && let Schedule::PullRequest { on, prs } = trigger.schedule
+    {
+        let repos = candidate_repos(store, job.repo.as_deref());
+        wanted = Some(
+            pr_watch::matching(&repos, settings.gh.as_deref(), drive, on, prs, until)
+                .map_err(|error| format!("could not list the pull requests: {error}"))?,
+        );
+    }
     let wanted_slice = wanted.as_deref();
     let (passes, notes) = match kind {
         InputKind::Space => {
@@ -153,7 +167,7 @@ pub(super) fn choose_passes(
     if passes.is_empty() {
         return Ok(None);
     }
-    if batch {
+    if trigger.batch {
         return Ok(Some((vec![resolve::fold_batch(kind, passes)], notes)));
     }
     Ok(Some((passes, notes)))
@@ -175,8 +189,13 @@ fn normalize_items(kind: InputKind, input: &RunInput) -> Vec<ItemRef> {
 }
 
 /// Why an input-taking run went through nothing.
-pub(super) fn nothing_to_do(job: &Job, for_each: Option<InputKind>) -> String {
-    match (&job.input, for_each) {
+pub(super) fn nothing_to_do(job: &Job, trigger: &TriggerPlan) -> String {
+    if job.input.is_none()
+        && let Schedule::PullRequest { on, .. } = trigger.schedule
+    {
+        return format!("no watched pull request is in the state {} now", on.name());
+    }
+    match (&job.input, trigger.for_each) {
         (Some(input), Some(InputKind::Pr)) if input.single_pane_id().is_some() => {
             let pane = input.single_pane_id().unwrap_or_default();
             format!("no open pull request has the agent in pane {pane}")

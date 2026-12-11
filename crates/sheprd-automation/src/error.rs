@@ -19,7 +19,7 @@ pub enum Error {
     #[error("the script declares no caps; call sheprd.caps {{ ... }} at its top level")]
     MissingCaps,
     #[error(
-        "the script declares no trigger; add sheprd.at, sheprd.every, sheprd.cron or sheprd.on_commit"
+        "the script declares no trigger; add sheprd.at, sheprd.every, sheprd.cron, sheprd.on_commit or sheprd.on_pr"
     )]
     NoTriggers,
     #[error("could not read {}", path.display())]

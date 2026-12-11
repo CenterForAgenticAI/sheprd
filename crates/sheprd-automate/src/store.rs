@@ -11,9 +11,11 @@ use sheprd_automation::report::{Reason, RunState, Tokens, TriggerStatus};
 use std::path::Path;
 
 mod commits;
+mod prs;
 mod rows;
 mod wal;
 
+pub use prs::PrTrigger;
 pub use rows::{
     AgentRow, DaemonRow, NewRun, Request, RequestKind, RunRow, ScriptRow, StepRow, Switch,
 };

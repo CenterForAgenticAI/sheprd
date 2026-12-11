@@ -2,6 +2,7 @@ use super::*;
 use crate::testing::Fixture;
 use std::time::Instant;
 
+mod prs;
 mod schedule;
 
 /// Waits up to `limit` for `done`, polling.
