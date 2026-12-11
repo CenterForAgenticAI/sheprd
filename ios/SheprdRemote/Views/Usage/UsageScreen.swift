@@ -323,7 +323,9 @@ struct UsageScreen: View {
             let machines = computers.count > 1
                 ? store.allMachines(of: computers.map(\.device))
                 : selectedComputer.flatMap { store.machines[$0.device] } ?? displayed?.machines ?? []
-            if machines.count > 1 {
+            // A picked machine can leave the list when the range changes; the
+            // picker stays so All machines can still clear it.
+            if machines.count > 1 || host != nil {
                 HStack(spacing: 8) {
                     Menu {
                         Picker("Machine", selection: $host) {
@@ -333,7 +335,10 @@ struct UsageScreen: View {
                             }
                         }
                     } label: {
-                        pickerLabel(machines.first { $0.id == host }?.label ?? "All machines", symbol: "server.rack")
+                        pickerLabel(
+                            machines.first { $0.id == host }?.label ?? (host == nil ? "All machines" : "Machine"),
+                            symbol: "server.rack"
+                        )
                     }
                     Spacer(minLength: 0)
                 }
