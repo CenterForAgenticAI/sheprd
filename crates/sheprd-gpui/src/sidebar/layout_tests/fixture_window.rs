@@ -30,6 +30,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         _agent_guidance: agent_guidance_changed,
         _terminal_focus: terminal_focus,
         chrome_region: None,
+        announcement_scroll: Default::default(),
         ci_steps: Default::default(),
         hosted: false,
         hosted_full_header: None,

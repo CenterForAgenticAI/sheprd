@@ -325,6 +325,8 @@ final class AppModel {
     /// This phone as a member of the person's fleet.
     let fleetMembership: FleetMembership
     let nearby = NearbyBrowser()
+    /// The maintainer's message pinned at the top of Home.
+    let announcements = Announcements()
     let collapsed = CollapsedStore()
     let tagFilter = TagFilterStore()
     let asking = AskAgent()

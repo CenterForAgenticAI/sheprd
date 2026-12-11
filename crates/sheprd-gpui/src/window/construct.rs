@@ -182,6 +182,7 @@ impl SheprdWindow {
             agent_read,
             agent_sort: preferences::AgentSort::default(),
             agent_sort_modified: false,
+            announcement_scroll: ScrollHandle::default(),
             app_update_notes: Default::default(),
             app_update_notes_scroll: ScrollHandle::new(),
             arrival: None,

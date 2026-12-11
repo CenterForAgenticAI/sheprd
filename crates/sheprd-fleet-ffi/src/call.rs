@@ -34,6 +34,21 @@ pub enum Call {
         now: u64,
         kept: Option<u64>,
     },
+    /// Checks the downloaded announcements with the same verifier as
+    /// desktop and answers the one message this phone shows: the newest
+    /// for its `platform` and `version` that comes after `closed`, the
+    /// newest message the person closed.
+    CurrentAnnouncement {
+        file: String,
+        openpgp: Option<String>,
+        ed25519: Option<String>,
+        now: u64,
+        kept: Option<u64>,
+        platform: sheprd_announcements::Platform,
+        version: String,
+        #[serde(default)]
+        closed: Option<sheprd_announcements::Closed>,
+    },
     /// Takes `ops` (and an optional pruned `checkpoint`) into the log: what a
     /// computer answered, or what this phone signed before. With no `log` yet,
     /// `ops` must hold the operation that founded `fleet`, or `checkpoint`
@@ -172,6 +187,44 @@ pub fn respond(request: &[u8]) -> Vec<u8> {
     }
 }
 
+/// The answer to [`Call::CurrentAnnouncement`]: the file's stamp, so the
+/// phone keeps its serial, and the message to show, or `null`, with when it
+/// stops showing (`expires`: its own expiry or the file's, whichever is
+/// first), so the phone takes it down on time without downloading again.
+/// Times are capped at `i64::MAX`, which Kotlin's `Long` holds.
+pub(crate) fn current_announcement(
+    file: &[u8],
+    openpgp: Option<&[u8]>,
+    ed25519: Option<&[u8]>,
+    now: u64,
+    kept: Option<u64>,
+    client: sheprd_announcements::Client<'_>,
+    closed: Option<&sheprd_announcements::Closed>,
+) -> Result<Value> {
+    use sheprd_announcements::{Announcements, MAX_ID};
+    use sheprd_relay_directory::signed::Signatures;
+    if closed.is_some_and(|closed| closed.id.len() > MAX_ID) {
+        return Err(Error::Bounds);
+    }
+    let signed = Announcements::verify(file, Signatures { openpgp, ed25519 }, now, kept)?;
+    let list = &signed.announcements;
+    let capped = |time: u64| time.min(i64::MAX.unsigned_abs());
+    let message = list.current(client, now, closed).map(|message| {
+        json!({
+            "id": message.id,
+            "level": message.level,
+            "title": message.title,
+            "body": message.body,
+            "link": message.link,
+            "published": capped(message.published),
+            "expires": capped(message.hides_at(list.expires)),
+        })
+    });
+    Ok(
+        json!({ "serial": capped(list.serial), "expires": capped(list.expires), "message": message }),
+    )
+}
+
 pub(crate) fn refusal(error: &Error) -> Vec<u8> {
     let body = json!({ "error": {
         "kind": error.kind(),
@@ -216,6 +269,27 @@ fn handle(call: Call) -> Result<Value> {
                 .collect();
             json!({ "relays": relays, "serial": list.serial, "expires": list.expires })
         }
+        Call::CurrentAnnouncement {
+            file,
+            openpgp,
+            ed25519,
+            now,
+            kept,
+            platform,
+            version,
+            closed,
+        } => current_announcement(
+            &sync::bytes(&file)?,
+            openpgp.as_deref().map(sync::bytes).transpose()?.as_deref(),
+            ed25519.as_deref().map(sync::bytes).transpose()?.as_deref(),
+            now,
+            kept,
+            sheprd_announcements::Client {
+                platform,
+                version: &version,
+            },
+            closed.as_ref(),
+        )?,
         Call::Apply {
             fleet,
             me,

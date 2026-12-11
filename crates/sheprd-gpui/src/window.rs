@@ -55,6 +55,7 @@ mod reconnecting;
 mod regions;
 mod rename_offer;
 mod render;
+mod sheprd_announcement;
 mod update_actions;
 pub(crate) use notices::NoticeCard;
 mod report_issue;
@@ -156,6 +157,9 @@ pub(crate) struct SheprdWindow {
     /// stored session. Until then the daemon's `ui.agent_panel_sort` decides,
     /// including after a config reload, as upstream's manual override does.
     pub(crate) agent_sort_modified: bool,
+    /// The expanded Sheprd announcement's text, scrolled by the keyboard
+    /// as well as the mouse; see `sheprd_announcement`.
+    pub(crate) announcement_scroll: ScrollHandle,
     /// The App Updates dialog's own notes cache, so scrolling and redraws do not
     /// re-parse the release body.
     pub(crate) app_update_notes: crate::release_notes::Prepared,

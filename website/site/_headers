@@ -24,6 +24,13 @@
   Content-Type: application/json; charset=utf-8
   Cache-Control: public, max-age=300
 
+# Sheprd's announcements, read by Sheprd and the phone apps
+# (crates/sheprd-announcements). Short-lived, so a message reaches clients
+# within minutes of the deploy.
+/announcements.json
+  Content-Type: application/json; charset=utf-8
+  Cache-Control: public, max-age=300
+
 # The relay deploy page sends a DigitalOcean token to api.digitalocean.com
 # only, and reads the relay's files from GitHub; nothing else may load or run.
 /relay/*

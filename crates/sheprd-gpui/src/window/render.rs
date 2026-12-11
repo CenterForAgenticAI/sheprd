@@ -839,6 +839,15 @@ impl Render for SheprdWindow {
             .when(zen, |root| {
                 root.children(crate::titlebar::zen_inset(fill.ground(), window))
             })
+            .when(!self.hosted, |root| {
+                // Under the header; with none above it, clear the traffic lights.
+                let leading = if standalone_header || zen {
+                    12.
+                } else {
+                    crate::titlebar::leading_room(window)
+                };
+                root.children(self.sheprd_announcement(leading, cx))
+            })
             .child(self.render_body(
                 sidebar.map(|(sidebar, width)| (sidebar.into_any_element(), width)),
                 content,

@@ -13,6 +13,7 @@ mod agent_notes;
 mod agent_read;
 mod agent_skill;
 mod ago;
+mod announcements;
 mod app;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 mod app_badge;

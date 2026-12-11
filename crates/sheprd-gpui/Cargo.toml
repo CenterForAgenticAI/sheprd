@@ -29,6 +29,7 @@ gpui_platform                  = { features = ["font-kit", "runtime_shaders", "w
 gix.workspace                  = true
 # Only the reports `sheprd-automate --json` prints: the workspace entry turns
 # default features off, so no Luau is built here.
+sheprd-announcements.workspace  = true
 sheprd-automation.workspace     = true
 sheprd-chat-protocol.workspace  = true
 sheprd-backend.workspace        = true

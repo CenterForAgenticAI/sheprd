@@ -559,6 +559,7 @@ site-deploy *flags:
 # the site workflow adds its own Ed25519 signature when it deploys.
 relays_list := "website/site/relays.json"
 relays_key := "310320A8CC1C5BA86AD09040C0451BADF7649BBF"
+announcements_file := "website/site/announcements.json"
 
 # List a new public relay; its QUIC pin comes from its /v1/info.
 relays-add endpoint region name:
@@ -578,6 +579,25 @@ relays-deploy +regions:
 relays-check +regions:
     bash scripts/public-relays.sh check {{regions}}
 
+# For example: just announce 2026-12-09-relays --level warning --title "Relay maintenance"
+#   --link-label Details --link-url https://sheprd.org/docs/relays/ [--platform ios ...]
+# Show every Sheprd user a message until they close it; only the newest shows.
+[positional-arguments]
+announce id +options:
+    python3 scripts/announcements.py add {{announcements_file}} "$@"
+    just announce-sign
+
+# Take a message off the announcements.
+announce-remove id:
+    python3 scripts/announcements.py remove {{announcements_file}} "{{id}}"
+    just announce-sign
+
+# Re-stamp and re-sign the announcements as they are, before they expire.
+announce-sign:
+    python3 scripts/announcements.py stamp {{announcements_file}}
+    gpg --local-user {{relays_key}} --armor --detach-sign --yes --output {{announcements_file}}.asc {{announcements_file}}
+    cargo run --quiet --locked -p sheprd-announcements --example announcements -- {{announcements_file}} --asc {{announcements_file}}.asc
+
 # Re-stamp and re-sign the list as it is, before it expires.
 relays-sign:
     python3 scripts/relays.py stamp {{relays_list}}
@@ -596,7 +616,11 @@ test-push-relay-deploy:
 test-relays:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_relays.py
 
-ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays
+# The announcements editor behind `just announce*`.
+test-announcements:
+    PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_announcements.py
+
+ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays test-announcements
 
 # Tools are listed in scripts/setup-ci.sh; Docker for lint-linux is only checked.
 # Install the tools local CI-equivalent runs need, on macOS or Ubuntu.

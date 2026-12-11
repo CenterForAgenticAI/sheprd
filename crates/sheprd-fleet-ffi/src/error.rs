@@ -5,6 +5,8 @@ use sheprd_remote_control::control::fleet;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
+    #[error(transparent)]
+    Announcements(#[from] sheprd_announcements::Error),
     #[error("a fleet request is over its bounds")]
     Bounds,
     #[error("the saved fleet log holds operations that no longer check out")]
@@ -31,6 +33,7 @@ impl Error {
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Announcements(_) => "announcements",
             Self::Bounds => "bounds",
             Self::Damaged => "damaged",
             Self::Log(_) => "log",

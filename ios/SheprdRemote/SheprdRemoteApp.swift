@@ -30,6 +30,7 @@ struct SheprdRemoteApp: App {
                         model.tokens.refreshSharedTokens()
                         model.fleet.activate()
                         model.nearby.start()
+                        model.announcements.refresh()
                         // Registering is idempotent: a computer that lost
                         // or never got this phone's tokens has them again.
                         Task { await model.tokens.sync() }

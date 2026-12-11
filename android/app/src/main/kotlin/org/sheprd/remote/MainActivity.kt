@@ -95,6 +95,8 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         val app = SheprdApp.from(this)
         app.fleet.onForeground()
+        // On start and each return to the foreground; the controller keeps it to once an hour.
+        app.announcements.refresh()
         if (app.fleet.settings.value.backgroundSync && !LiveSyncService.isRunning) {
             LiveSyncService.setRunning(this, true)
         }

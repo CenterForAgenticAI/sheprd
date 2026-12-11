@@ -111,8 +111,12 @@ impl Directory {
     }
 }
 
-/// Which signer vouched for `bytes`, the maintainer first.
-fn signer(bytes: &[u8], signatures: Signatures<'_>, now: u64) -> Option<Signer> {
+/// Which signer vouched for `bytes`, the maintainer first. Other signed
+/// files on sheprd.org, such as `sheprd-announcements`, reuse it: each file
+/// names its own kind inside the signed bytes, so a signature over one can
+/// never pass as another.
+#[must_use]
+pub fn signer(bytes: &[u8], signatures: Signatures<'_>, now: u64) -> Option<Signer> {
     let readable = |signature: &[u8]| signature.len() <= MAX_SIGNATURE;
     if signatures
         .openpgp
