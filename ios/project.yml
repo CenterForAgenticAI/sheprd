@@ -30,7 +30,7 @@ packages:
   # app links MoonKit and MoonUI only, never MoonLive: tools/luau_store_audit.sh.
   MoonKit:
     url: https://github.com/moonframehq/moonswift
-    revision: 5c3a2e8579afccfd62bfe2220bb549a6e3d678a8
+    revision: bf66613644a384229b3574ae96afa04b45ddb58b
   SheprdRemoteCore:
     path: SheprdRemoteCore
 

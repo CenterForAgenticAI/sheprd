@@ -941,8 +941,9 @@ The look there is the one the agent picks. A phone allows 400,000 interrupt
 checks and 4 MiB per call, which includes the checks the desktop does in Rust,
 stops a call that takes too long (1 second on iOS, 2 on Android), and shows a
 diagram as its source. Components run on a thread of their own there, never the
-one that draws the app. Their timers only run while the chat is on screen. At most 16 components run at once, in each chat on iOS
-and across all chats on Android. Both load `design/components/kit.luau`, which provides
+one that draws the app. Their timers only run while the chat is on screen. At
+most 16 components run at once, in each chat on iOS and across all chats on
+Android. Both load `design/components/kit.luau`, which provides
 `herdr` and `@herdr/ui`; `design/components/fixtures` holds the cases the
 desktop, iOS, and Android tests replay, and `UPDATE_FIXTURES=1 cargo test -p
 sheprd-mods phone` writes their answers again. Text from elsewhere, such as a
