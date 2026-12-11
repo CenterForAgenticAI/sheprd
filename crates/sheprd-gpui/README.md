@@ -1303,10 +1303,26 @@ each agent's tab label as its row title under the workspace. A distinct pane nam
 is kept next to the tab name so agents in a split tab can be told apart.
 Custom agent row templates continue to control their own text.
 
-A search field at the top of the sidebar finds devices, worktrees, and
-branches by name; while it holds text, results grouped by kind replace the
-spaces list. Up and Down move through them, Enter opens one, and Escape
-clears the search. Set top-level `show_sidebar_search = false`, or turn off
+A search field at the top of the sidebar finds devices, worktrees, branches,
+pull requests, and notes; while it holds text, results grouped by kind replace
+the spaces list. Type a pull request's number (`2206`, `#2206`, or `PR 2206`)
+to find the space that holds it: the one on its branch, a closed one that was,
+or one whose chat worked on it. The command palette's rows and the Overview's
+search match the number too. Only pull requests Sheprd already shows are
+searched; typing asks GitHub nothing. Up and Down move through the results,
+Enter opens one, and Escape clears the search.
+
+When nothing matches, Enter or **Ask an agent** starts a temporary chat in a
+new tab that looks for what you meant: a typo, a half-remembered name, or a
+pull request no open space is on. It is told your search and the spaces and
+agents this window lists on every device, looks further with `sheprd`, `gh`,
+and Git when those do not settle it, and answers with links that open what it
+found. In the command palette, Option+Enter (Alt+Enter) asks one whenever the
+results are not what you want. The chat ends by itself after 30 idle minutes,
+and its tab goes with it in Herdr 2; Herdr 1 keeps the tab's shell. See
+[Asking an agent to find something](../../docs/rich-chat.md#asking-an-agent-to-find-something).
+
+Set top-level `show_sidebar_search = false`, or turn off
 **Show search** in **Settings > Sidebar**, to hide it.
 
 In the Normal, Compact, and Comfortable layouts and in Superset, each space's

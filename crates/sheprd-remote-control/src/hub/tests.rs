@@ -89,6 +89,7 @@ fn chat_lines_run_the_program_without_trusting_its_path_as_shell() {
     let launcher = |program: &str, choice| Launcher {
         program: PathBuf::from(program),
         choice,
+        find: None,
     };
     let fixed = launcher("/bin/herdr-acp", AgentChoice::Fixed);
     assert_eq!(
@@ -103,6 +104,45 @@ fn chat_lines_run_the_program_without_trusting_its_path_as_shell() {
     assert_eq!(
         direct_command_line(&open, Agent::Codex),
         " '/opt/it'\\''s/herdr-acp' --choose codex"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_finders_file_may_have_any_path_in_a_chat_line() {
+    use sheprd_client::agent_choice::AgentChoice;
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("say args");
+    std::fs::write(&program, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+    std::fs::set_permissions(
+        &program,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let file = "/tmp/Jane Doe's $HOME `id`/find.json";
+    let launcher = Launcher {
+        program: program.clone(),
+        choice: AgentChoice::Open,
+        find: Some(file.into()),
+    };
+    for line in [
+        command_line(&launcher, Agent::Claude),
+        direct_command_line(&launcher, Agent::Claude),
+    ] {
+        let output = sheprd_client::new_command("sh")
+            .args(["-c", &line])
+            .env(PROGRAM_ENV, &program)
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!("--choose\n--find-file\n{file}\nclaude\n"),
+            "{line}"
+        );
+    }
+    assert_eq!(
+        powershell_quote(r"C:\Jane's Temp\f"),
+        r"'C:\Jane''s Temp\f'"
     );
 }
 

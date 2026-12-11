@@ -75,8 +75,11 @@ extension AppModel {
 
     /// Asks `device` to make `request` in the background. False when the
     /// computer is too old to, and the caller waits for it instead.
-    /// `choices` are remembered once it is made.
-    func startCreation(_ request: NewWorkspaceRequest, device: String, tabTitle: String, choices: RecentWorkspace.Made? = nil) async throws -> Bool {
+    /// `choices` are remembered once it is made. `moves` is `navigations`
+    /// when the person asked, if that was a while before this call.
+    func startCreation(
+        _ request: NewWorkspaceRequest, device: String, tabTitle: String, choices: RecentWorkspace.Made? = nil, moves: Int? = nil
+    ) async throws -> Bool {
         let accepted: CreationAccepted
         do {
             accepted = try await fleet.call(device) { client, token in
@@ -94,7 +97,7 @@ extension AppModel {
             .first { !$0.isEmpty } ?? "workspace"
         let item = PendingCreation(
             device: device, remote: accepted.id, request: request, tabTitle: tabTitle,
-            name: named, started: .now, navigations: navigations, choices: choices, step: accepted.step
+            name: named, started: .now, navigations: moves ?? navigations, choices: choices, step: accepted.step
         )
         creations.append(item)
         Task {

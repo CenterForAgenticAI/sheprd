@@ -19,6 +19,7 @@ mod machines;
 mod notes;
 mod plugin_selection;
 mod preview_layout;
+mod pulls;
 mod resume;
 mod tour;
 

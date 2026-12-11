@@ -13,6 +13,7 @@ mod context;
 mod display;
 mod error;
 mod files;
+mod find;
 mod harness;
 mod herdr;
 mod history;

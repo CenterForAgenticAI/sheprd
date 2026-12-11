@@ -21,6 +21,9 @@ pub(super) const INLINE_CANDIDATES: usize = 512;
 const MAX_QUERY_CHARS: usize = 256;
 const MAX_TERMS: usize = 16;
 const MAX_HAYSTACK_GRAPHEMES: usize = 512;
+/// Puts the rows whose space holds the pull request a number names above any
+/// its digits merely match.
+const PULL_BOOST: u32 = 1 << 20;
 /// A term found in the name outranks the same term found in the context.
 const NAME_WEIGHT: u32 = 2;
 
@@ -65,7 +68,11 @@ fn bounded(text: &str) -> &str {
 }
 
 /// A parsed, bounded query. Parsing is cheap and done once per keystroke.
-pub(super) struct Query(Pattern);
+pub(super) struct Query {
+    pattern: Pattern,
+    /// The pull request the query names by number.
+    pull: Option<u64>,
+}
 
 impl Query {
     pub(super) fn parse(text: &str) -> Self {
@@ -77,11 +84,14 @@ impl Query {
         let text = text[..end].split_whitespace().collect::<Vec<_>>().join(" ");
         let mut pattern = Pattern::parse(&text, CaseMatching::Ignore, Normalization::Smart);
         pattern.atoms.truncate(MAX_TERMS);
-        Self(pattern)
+        Self {
+            pattern,
+            pull: crate::pull_request::number_query(&text).and_then(|digits| digits.parse().ok()),
+        }
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.0.atoms.is_empty()
+        self.pattern.atoms.is_empty()
     }
 }
 
@@ -121,7 +131,14 @@ pub(super) fn rank(
         .filter_map(|index| {
             let entry = &entries[index];
             // Familiar rows rise among matches; the boost never makes a match.
-            let score = score(&entry.fields, &query.0.atoms, matcher, &mut indices)? + entry.boost;
+            let held = query
+                .pull
+                .is_some_and(|pull| entry.deck.pulls.contains(&pull));
+            let score = match score(&entry.fields, &query.pattern.atoms, matcher, &mut indices) {
+                Some(score) => score + if held { PULL_BOOST } else { 0 },
+                None if held => PULL_BOOST,
+                None => return None,
+            } + entry.boost;
             let highlights = Highlights {
                 label: byte_ranges(&entry.label, &mut indices.name),
                 detail: byte_ranges(&entry.detail, &mut indices.context),
@@ -129,7 +146,7 @@ pub(super) fn rank(
             Some((score, entry.fields.name.len(), index, highlights))
         })
         .collect();
-    if !query.0.atoms.is_empty() {
+    if !query.is_empty() {
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
     }
     let mut visible = vec![false; entries.len()];

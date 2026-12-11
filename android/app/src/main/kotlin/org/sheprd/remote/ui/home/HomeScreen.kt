@@ -35,8 +35,6 @@ import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.FilterListOff
-import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +84,7 @@ import org.sheprd.model.PaneKey
 import org.sheprd.model.RowLines
 import org.sheprd.model.RowText
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.model.matchesSearch
 import org.sheprd.model.sessionGroups
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.ui.account.LocalTabChrome
@@ -137,6 +137,8 @@ fun HomeScreen(
     onOpenDeployServer: () -> Unit,
     onOpenVoice: () -> Unit,
     onNewWorkspace: () -> Unit,
+    onSearch: (String) -> Unit,
+    place: () -> String,
 ) {
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
@@ -156,6 +158,7 @@ fun HomeScreen(
         searching = false
     }
     BackHandler(enabled = searching) { closeSearch() }
+    LaunchedEffect(searching, query) { onSearch(if (searching) query.trim() else "") }
     val found = rememberLibraryFound(fleet, if (searching) query else "")
     var openedItem by rememberSaveable(stateSaver = jsonSaver(LibraryEntry.serializer().nullable)) { mutableStateOf<LibraryEntry?>(null) }
     openedItem?.let { entry ->
@@ -169,6 +172,7 @@ fun HomeScreen(
     }
     var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDevice by rememberSaveable { mutableStateOf<String?>(null) }
+    val askAgent = rememberAskAgentOffer(fleet, state, query, selectedDevice, place)
     var selectedScope by rememberSaveable(stateSaver = jsonSaver(AgentFilterScope.serializer().nullable)) {
         mutableStateOf<AgentFilterScope?>(null)
     }
@@ -236,27 +240,17 @@ fun HomeScreen(
     }
 
     val filteredChats = remember(state.chatItems, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query) {
-        val q = query.trim().lowercase()
         state.chatItems.filter { item ->
             matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
                 (!settings.unreadOnly || item.unread) &&
-                (q.isEmpty() ||
-                    q in item.chat.title.lowercase() ||
-                    q in item.workspace.label.lowercase() ||
-                    q in item.computer.name.lowercase() ||
-                    q in item.chat.summary?.lastText.orEmpty().lowercase())
+                item.matchesSearch(query)
         }
     }
     val filteredAgents = remember(state.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query) {
-        val q = query.trim().lowercase()
         state.agentTerminals.filter { item ->
             matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
                 (!settings.unreadOnly || item.unread) &&
-                (q.isEmpty() ||
-                    q in item.title.lowercase() ||
-                    q in item.workspace.label.lowercase() ||
-                    q in item.computer.name.lowercase() ||
-                    q in item.agent?.preview.orEmpty().lowercase())
+                item.matchesSearch(query)
         }
     }
 
@@ -605,43 +599,33 @@ fun HomeScreen(
 
                 if (sections.isEmpty() && found?.any == true) {
                     item(key = "home-no-agents", contentType = "no_agents") {
-                        Text(
-                            "No matching agents",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
-                        )
+                        NoAgentsMatched(askAgent)
                     }
                 } else if (sections.isEmpty()) {
                     item(key = "home-empty", contentType = "empty") {
-                        val filtering = query.isNotBlank() || hasActiveFilter
-                        EmptyStateView(
-                            title = if (filtering) "No matching agents" else "No chats yet",
-                            subtitle = if (filtering) {
-                                "Try clearing your search or active filter to see all running chats and agents."
-                            } else {
-                                "Chats and terminal agents running in Sheprd on your paired computers appear here."
-                            },
-                            icon = if (filtering) Icons.Rounded.SearchOff else Icons.Rounded.ChatBubbleOutline,
-                            accent = if (filtering) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                            primaryActionLabel = if (filtering) "Show All Agents" else "New Workspace",
-                            primaryActionIcon = if (filtering) Icons.Rounded.FilterListOff else Icons.Rounded.Add,
-                            onPrimaryAction = if (filtering) {
-                                {
+                        if (query.isNotBlank() || hasActiveFilter) {
+                            NothingMatched(
+                                askAgent,
+                                onShowAll = {
                                     query = ""
                                     selectedTag = null
                                     selectedDevice = null
                                     selectedScope = null
                                     scope.launch { fleet.repository.updateSettings { it.copy(unreadOnly = false) } }
-                                    Unit
-                                }
-                            } else {
-                                onNewWorkspace
-                            },
-                            prominentPrimary = !filtering,
-                            compact = true,
-                            modifier = Modifier.padding(vertical = 24.dp),
-                        )
+                                },
+                            )
+                        } else {
+                            EmptyStateView(
+                                title = "No chats yet",
+                                subtitle = "Chats and terminal agents running in Sheprd on your paired computers appear here.",
+                                icon = Icons.Rounded.ChatBubbleOutline,
+                                primaryActionLabel = "New Workspace",
+                                primaryActionIcon = Icons.Rounded.Add,
+                                onPrimaryAction = onNewWorkspace,
+                                compact = true,
+                                modifier = Modifier.padding(vertical = 24.dp),
+                            )
+                        }
                     }
                 } else {
                     sections.forEachIndexed { sectionIndex, section ->

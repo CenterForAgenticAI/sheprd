@@ -161,6 +161,11 @@ pub(super) async fn close(
     act(&state, workspace, Action::Close).await
 }
 
+/// Closes `workspace` as a phone's close does, for the daemon's own work.
+pub(crate) async fn close_for_daemon(state: &Shared, workspace: String) -> Result<(), ApiError> {
+    act(state, workspace, Action::Close).await.map(drop)
+}
+
 /// The query of a deletion; a phone that predates it sends none.
 #[derive(serde::Deserialize, Default)]
 pub(super) struct Removal {

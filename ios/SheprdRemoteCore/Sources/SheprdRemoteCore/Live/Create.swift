@@ -195,6 +195,19 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
     /// outside any project asks for; left out, a new workspace in a folder
     /// joins the one the computer keeps there.
     public var separate: Bool?
+    /// What a chat looking for something a search missed may find
+    /// (`AgentFind`); left out of every other request, and ignored by a
+    /// computer too old for it.
+    public var find: Find?
+
+    public struct Find: Codable, Hashable, Sendable {
+        /// One place a line, each ending in a `ScreenLink`.
+        public var places: String
+
+        public init(places: String) {
+            self.places = places
+        }
+    }
 
     /// A worktree the computer finds: a pull request of
     /// `NewSources.repository`, whose head it fetches, or a checkout
@@ -240,7 +253,7 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
         case chat, shell
     }
 
-    public init(cwd: String, branch: String = "", agent: String, prompt: String = "", attachments: [String]? = nil, start: ChatStart? = nil, session: String? = nil, title: String? = nil, source: Source? = nil, opens: Opens? = nil, separate: Bool? = nil) {
+    public init(cwd: String, branch: String = "", agent: String, prompt: String = "", attachments: [String]? = nil, start: ChatStart? = nil, session: String? = nil, title: String? = nil, source: Source? = nil, opens: Opens? = nil, separate: Bool? = nil, find: Find? = nil) {
         self.cwd = cwd
         self.branch = branch
         self.agent = agent
@@ -252,6 +265,7 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
         self.source = source
         self.opens = opens
         self.separate = separate
+        self.find = find
     }
 
     /// The name of a workspace in no project: the title typed, or else the
@@ -266,15 +280,20 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
             .map { plain(String($0)) }
             .first { !$0.isEmpty }
         guard let line else { return nil }
-        guard line.count > looseTitleLength else { return line }
-        return line.prefix(looseTitleLength - 1).trimmingCharacters(in: .whitespaces) + "…"
+        return clipped(line, to: looseTitleLength)
     }
 
     static let looseTitleLength = 40
 
+    /// `line` in at most `limit` characters, ending in `…` when cut.
+    static func clipped(_ line: String, to limit: Int) -> String {
+        guard line.count > limit else { return line }
+        return line.prefix(limit - 1).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
     /// `text` on one line, its control characters as spaces, and its words
     /// one space apart.
-    private static func plain(_ text: String) -> String {
+    static func plain(_ text: String) -> String {
         let spaced = String(String.UnicodeScalarView(text.unicodeScalars.map {
             CharacterSet.controlCharacters.contains($0) ? " " : $0
         }))

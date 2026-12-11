@@ -75,6 +75,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         find: None,
         copy_mode: None,
         core_terminals: crate::core_terminals::CoreTerminals::shared(cx),
+        finder_starting: false,
         find_memory: Default::default(),
         flash: None,
         flash_motion: Default::default(),

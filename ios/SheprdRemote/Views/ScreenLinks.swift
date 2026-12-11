@@ -3,8 +3,9 @@ import SwiftUI
 
 extension View {
     /// Opens a tapped `ScreenLink` on the computer `device`, the one whose
-    /// chat shows it, and leaves every other link to the handler further
-    /// out, so put it inside `browsesLinks`.
+    /// chat shows it, or the other paired one it names, and leaves every
+    /// other link to the handler further out, so put it inside
+    /// `browsesLinks`.
     func opensScreenLinks(on device: String) -> some View {
         modifier(ScreenLinkOpening(device: device))
     }
@@ -39,23 +40,28 @@ private struct ScreenLinkOpening: ViewModifier {
                 outer(url)
                 return .handled
             }
+            let computers = model.fleet.machines.map(\.computer)
+            guard let target = ScreenLink.device(url, own: device, among: computers) else {
+                model.message = "That is on a computer this phone is not paired with."
+                return .handled
+            }
             // The person's own tap: no banner, and no need for "Let agents
             // open screens", which is about agents acting on their own.
             let opened: Bool
             if let windowRoutes {
-                let route = AgentControl.route(for: screen, on: device, fleet: model.fleet)
+                let route = AgentControl.route(for: screen, on: target, fleet: model.fleet)
                 if let route { windowRoutes.push(route) }
                 opened = route != nil
             } else {
-                opened = model.agents.open(screen, on: device, model: model)
+                opened = model.agents.open(screen, on: target, model: model)
             }
-            if !opened { model.message = "That is no longer on \(computerName)." }
+            if !opened { model.message = "That is no longer on \(computerName(target))." }
             return .handled
         })
         .sheet(item: $file) { SharedFileViewer(file: $0, device: device) }
     }
 
-    private var computerName: String {
+    private func computerName(_ device: String) -> String {
         model.fleet.machines.first { $0.id == device }?.computer.name ?? "your computer"
     }
 }

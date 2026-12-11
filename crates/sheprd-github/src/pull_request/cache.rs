@@ -568,6 +568,14 @@ impl Cache {
         self.peek_input(view, &input)
     }
 
+    /// Changes whenever any window's lookup may have changed an answer, for
+    /// a view that prepared its text from them.
+    pub fn revision(&self) -> u64 {
+        self.store
+            .try_borrow()
+            .map_or(self.seen, |store| store.revision)
+    }
+
     /// Pure cache read of exactly `input`'s pull request, as `peek` is for a
     /// row named by daemon metadata. A local space without that metadata is
     /// looked up by its directory, which only its own input matches.

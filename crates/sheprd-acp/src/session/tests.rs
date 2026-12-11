@@ -22,6 +22,7 @@ mod commands;
 mod continued;
 mod delta_snapshot;
 mod drafts;
+mod find;
 mod flow;
 mod gemini;
 mod guests;

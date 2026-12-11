@@ -18,6 +18,7 @@ fn brief() -> Brief {
     Brief {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
+        find: false,
         copy: None,
         file: PathBuf::from("/tmp/sheprd-brief-1.md"),
         from: Some(Agent::Claude),
@@ -42,6 +43,7 @@ fn a_brief_rides_in_the_tab_and_its_line(cx: &mut gpui::TestAppContext) {
             );
             view.chats.brief = Some(Brief {
                 parent: Some(parent.clone()),
+                find: false,
                 ..brief()
             });
             view.start_chat_with_focus(Agent::Codex, None, None, false)

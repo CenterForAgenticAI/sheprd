@@ -40,6 +40,8 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         case library(LibraryEntry)
         /// Everything the Library finds for the query.
         case wholeLibrary(query: String)
+        /// Nothing running matched: an agent can look for it.
+        case askAgent(query: String)
     }
 
     /// The most pull requests, and issues, a search lists.
@@ -79,6 +81,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
     private static let messageCellID = "SearchMessage"
     private static let terminalCellID = "SearchTerminal"
     private static let libraryCellID = "SearchLibrary"
+    private static let askAgentCellID = "SearchAskAgent"
     /// Items listed here; the Library itself has the rest.
     private static let libraryShown = 5
 
@@ -108,6 +111,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         table.register(PullRequestRowCell.self, forCellReuseIdentifier: PullRequestRowCell.reuseID)
         table.register(IssueRowCell.self, forCellReuseIdentifier: IssueRowCell.reuseID)
         table.register(UITableViewCell.self, forCellReuseIdentifier: Self.libraryCellID)
+        table.register(UITableViewCell.self, forCellReuseIdentifier: Self.askAgentCellID)
 
         let source = TitledSearchDataSource(tableView: table) { [unowned self] table, indexPath, id in
             makeCell(table, indexPath, id)
@@ -252,20 +256,13 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
 
     private func readModel() {
         guard isViewLoaded else { return }
-        let needle = query.lowercased()
+        let search = ListSearch(query)
         let now = Date.now
 
-        let chats = model.fleet.chatItems.filter {
-            needle.isEmpty || $0.chat.title.lowercased().contains(needle) || $0.workspace.label.lowercased().contains(needle)
-        }
-        let terminals = model.fleet.terminalItems.filter {
-            needle.isEmpty || $0.title.lowercased().contains(needle) || $0.terminal.label.lowercased().contains(needle)
-                || $0.workspace.label.lowercased().contains(needle)
-        }
+        let chats = model.fleet.chatItems.filter { Self.finds(search, [$0.chat.title], in: $0.workspace) }
+        let terminals = model.fleet.terminalItems.filter { Self.finds(search, [$0.title, $0.terminal.label], in: $0.workspace) }
         let workspaces = model.fleet.machines.flatMap { machine in
-            (machine.home?.workspaces ?? []).filter {
-                $0.label.lowercased().contains(needle) || ($0.branch?.lowercased().contains(needle) ?? false)
-            }
+            (machine.home?.workspaces ?? []).filter { Self.finds(search, [], in: $0) }
             .map { (machine: machine, workspace: $0) }
         }
 
@@ -363,15 +360,24 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             nextSections.append(SectionModel(id: "library", title: "Library", rows: ids))
         }
 
-        if includesGitHub, !needle.isEmpty {
+        if includesGitHub, !query.isEmpty {
             appendGitHub(to: &nextSections, rows: &nextRows, unseparated: &nextUnseparated, now: now)
+        }
+
+        let searched = !searching && librarySearchDone
+        let isEmpty = nextSections.isEmpty && searched
+        let agentIDs: Set = ["workspaces", "chats", "terminals"]
+        if searched, !isEmpty, !nextSections.contains(where: { agentIDs.contains($0.id) }), model.canAskAgent(toFind: query) {
+            let id = "s/ask"
+            nextRows[id] = .askAgent(query: query)
+            nextUnseparated.insert(id)
+            nextSections.append(SectionModel(id: "ask", title: "No Agents Matched", rows: [id]))
         }
 
         sections = nextSections
         rowsByID = nextRows
         unseparated = nextUnseparated
 
-        let isEmpty = sections.isEmpty && !searching && librarySearchDone
         if lastEmpty != isEmpty {
             lastEmpty = isEmpty
             onEmptyChanged?(isEmpty)
@@ -385,6 +391,13 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         }
         snapshot.reconfigureItems(snapshot.itemIdentifiers)
         dataSource.apply(snapshot, animatingDifferences: false)
+    }
+
+    /// Whether `search` finds something called one of `names` in
+    /// `workspace`, by its name, its workspace's, its branch, or the number
+    /// of its pull request.
+    private static func finds(_ search: ListSearch, _ names: [String], in workspace: Home.Workspace) -> Bool {
+        search.matches(names + [workspace.label, workspace.branch], pullRequest: GitHubDirect.shared.badge(for: workspace)?.number)
     }
 
     /// The pull requests, then the issues, matching the query among those
@@ -484,6 +497,12 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             cell.contentConfiguration = config
             cell.accessoryType = .disclosureIndicator
             return cell
+        case let .askAgent(query):
+            let cell = table.dequeueReusableCell(withIdentifier: Self.askAgentCellID, for: indexPath)
+            cell.contentConfiguration = UIHostingConfiguration { AskAgentRow(query: query).environment(model) }
+            // Its button takes the taps.
+            cell.selectionStyle = .none
+            return cell
         }
     }
 
@@ -504,7 +523,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             return PullRequestRowCell.height(for: data, width: rowWidth, style: gitHubStyle)
         case let .issue(data):
             return IssueRowCell.height(for: data, width: rowWidth, style: gitHubStyle)
-        case .message, .library:
+        case .message, .library, .askAgent:
             return UITableView.automaticDimension
         }
     }
@@ -514,6 +533,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         switch row {
         case .message: return 74
         case .library: return 88
+        case .askAgent: return 66
         default: return self.tableView(tableView, heightForRowAt: indexPath)
         }
     }
@@ -538,6 +558,8 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             actions.openLibrary(LibraryOpening(entry: entry, among: library))
         case let .wholeLibrary(query):
             actions.openRoute(.library(LibraryQuery(words: query)))
+        case .askAgent:
+            break
         }
     }
 

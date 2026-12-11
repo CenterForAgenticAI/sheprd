@@ -25,6 +25,7 @@ mod repositories;
 mod reset;
 mod sign_in;
 mod steer;
+mod temporary;
 mod thread;
 mod watchdog;
 mod worktree_rail;
@@ -332,6 +333,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// takes them or they go as the next prompt.
     steering: HashMap<CommandId, commands::Outgoing>,
     subscribers: Vec<Subscriber>,
+    temporary: temporary::Temporary,
     thread: thread::Thread,
     transcript: Transcript,
     turn: Option<i64>,
@@ -472,6 +474,7 @@ impl<R: FnMut(Update)> Session<R> {
             shared: library::Shared::default(),
             steering: HashMap::new(),
             subscribers: Vec::new(),
+            temporary: temporary::Temporary::default(),
             thread,
             transcript,
             turn: None,
@@ -517,6 +520,9 @@ impl<R: FnMut(Update)> Session<R> {
 
     pub(crate) fn handle(&mut self, input: Input) -> Flow {
         let turning = self.turn.is_some();
+        if turning || matches!(input, Input::Command { .. }) {
+            self.temporary.used(std::time::Instant::now());
+        }
         match input {
             Input::Agent(harness, inbound) if harness == self.harness => self.agent(inbound),
             Input::AgentExited {
@@ -573,6 +579,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.sign_in.next_tick())
             .chain(self.auth_poll_deadline())
             .chain(self.worktree_rail.next_tick())
+            .chain(self.temporary.deadline())
             .min()
     }
 

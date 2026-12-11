@@ -103,6 +103,24 @@ class CreationTracker(
         return true
     }
 
+    /** Adds one its computer made while the caller waited, to open or be offered as a followed one is. */
+    fun made(device: String, request: NewWorkspaceRequest, origin: String, created: Created) {
+        val item = synchronized(this) {
+            PendingCreation(
+                id = nextId++,
+                device = device,
+                remote = "",
+                request = request,
+                name = nameOf(request),
+                startedAtMs = now(),
+                origin = origin,
+                step = "done",
+                outcome = CreationOutcome.Ready(created),
+            )
+        }
+        _items.update { it + item }
+    }
+
     /** Tries a failed one again, from [origin], when the computer confirmed it failed. */
     fun retry(id: Long, origin: String) {
         val item = _items.value.firstOrNull { it.id == id } ?: return

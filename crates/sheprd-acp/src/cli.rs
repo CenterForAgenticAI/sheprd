@@ -129,6 +129,10 @@ pub(crate) struct Options {
     /// prompt reaches this one.
     pub choose: bool,
     pub cwd: Option<PathBuf>,
+    /// A file holding a search that found nothing and what its client
+    /// knows, which this program reads, removes, and looks with; the chat
+    /// is temporary.
+    pub find_file: Option<PathBuf>,
     /// Run without the in-pane chat view.
     pub headless: bool,
     /// The agent's session to continue instead of starting a new one.
@@ -158,6 +162,7 @@ impl Options {
             brief_from: None,
             choose: false,
             cwd: None,
+            find_file: None,
             headless: false,
             load: None,
             mcp_servers: Vec::new(),
@@ -346,6 +351,9 @@ Options:
                  agent's brief, then remove FILE (sheprd chat new --prompt)
   --brief-from AGENT
                  The agent that wrote the brief
+  --find-file FILE
+                 Look for what a search in FILE did not find, then remove
+                 FILE; the chat ends by itself after 30 idle minutes
   --headless     Draw nothing; clients such as Sheprd drive the session
   --no-attach    Do not listen for Sheprd
   -h, --help     Show this help
@@ -507,6 +515,13 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                 options.brief_file = Some(
                     args.next()
                         .ok_or(Error::MissingValue("--brief-file"))?
+                        .into(),
+                );
+            }
+            Some("--find-file") => {
+                options.find_file = Some(
+                    args.next()
+                        .ok_or(Error::MissingValue("--find-file"))?
                         .into(),
                 );
             }

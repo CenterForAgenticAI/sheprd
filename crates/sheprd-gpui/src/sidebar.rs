@@ -29,6 +29,9 @@ mod reorder;
 mod repository;
 mod row;
 mod search;
+#[cfg(test)]
+pub(crate) use search::Pull as SpacePull;
+pub(crate) use search::Pulls as SpacePulls;
 pub(crate) mod slide;
 mod space_selection;
 mod sticky;
