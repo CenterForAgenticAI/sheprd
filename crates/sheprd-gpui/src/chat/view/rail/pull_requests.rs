@@ -15,7 +15,6 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::PullRequest;
-use crate::chat::rail_merge::{MERGE_NOW, MergeButton};
 use sheprd_github::pull_request::MergeState;
 
 /// What a row shows of a pull request beyond its number.
@@ -111,67 +110,6 @@ impl SheprdWindow {
                 tone: state_tone(&item.state),
             })
             .unwrap_or_default()
-    }
-
-    /// The branch's own pull request's Merge now button: shown while it is
-    /// ready (open, green, clean) and not already queued, or while its
-    /// confirmation or merge runs. Like an agent's merge button, the first
-    /// click arms it and the second merges.
-    fn render_chat_rail_merge_now(
-        &self,
-        chat: &ChatPane,
-        pr: &crate::pull_request::PullRequest,
-        cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
-        let theme = &self.theme;
-        let hues = super::super::Hues::of(theme);
-        let pane = chat.target.pane_id.clone();
-        let label = if pr.merge_queue {
-            fl!("chat-rail-merge-queue")
-        } else {
-            fl!("chat-rail-merge-now")
-        };
-        let (state, label) = self.rail_merge_button(&pane, MERGE_NOW, &pr.url, &label);
-        if state == MergeButton::Blocked || (pr.is_in_merge_queue && state == MergeButton::Ready) {
-            return None;
-        }
-        let (bg, border, text) = match state {
-            MergeButton::Confirm => (
-                rgb(hues.yellow).opacity(0.16),
-                rgb(hues.yellow).opacity(0.45),
-                rgb(hues.yellow),
-            ),
-            _ => {
-                let fill = theme.primary();
-                (rgb(fill), rgb(fill), rgb(theme.text_on(fill)))
-            }
-        };
-        let url = pr.url.clone();
-        Some(
-            div()
-                .id(MERGE_NOW)
-                .debug_selector(|| MERGE_NOW.into())
-                .h(px(26.))
-                .px(px(8.))
-                .rounded(px(corners::CONTROL))
-                .border_1()
-                .border_color(border)
-                .bg(bg)
-                .text_color(text)
-                .text_size(self.chat_small_text())
-                .font_weight(FontWeight::SEMIBOLD)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .when(state == MergeButton::Merging, |button| button.opacity(0.55))
-                .child(div().truncate().child(label))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.click_rail_merge(&pane, MERGE_NOW, &url, window, cx);
-                })),
-        )
     }
 
     pub(super) fn render_chat_rail_pull_requests(

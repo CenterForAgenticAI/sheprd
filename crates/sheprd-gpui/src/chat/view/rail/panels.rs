@@ -228,7 +228,7 @@ impl SheprdWindow {
     /// A `send` button's confirmed prompt, which showed in full above the
     /// confirmation, goes to the agent as the user's next turn, queued while
     /// it works. It says so only once the chat took it.
-    pub(super) fn send_rail_prompt(&mut self, pane_id: &str, prompt: &str, cx: &mut Context<Self>) {
+    pub(crate) fn send_rail_prompt(&mut self, pane_id: &str, prompt: &str, cx: &mut Context<Self>) {
         let Some(origin) = self.chats.pane(pane_id).map(|chat| chat.target.origin()) else {
             return;
         };

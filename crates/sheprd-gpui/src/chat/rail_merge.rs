@@ -14,9 +14,12 @@ use crate::{
 use gpui::{Context, Window};
 use std::time::{Duration, Instant};
 
+mod auto;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
+
+pub(crate) use auto::Auto;
 
 /// How long an armed confirmation waits for its second click.
 pub(crate) const CONFIRM_FOR: Duration = Duration::from_secs(5);
@@ -24,6 +27,8 @@ pub(crate) const CONFIRM_FOR: Duration = Duration::from_secs(5);
 /// The Pull requests section's Merge now button's id, which arms its
 /// confirmation apart from any agent button merging the same pull request.
 pub(crate) const MERGE_NOW: &str = "chat-rail-merge-now";
+/// Its Merge when ready button's id.
+pub(crate) const AUTO_MERGE: &str = "chat-rail-auto-merge";
 
 #[derive(Default)]
 pub(crate) struct RailMerge {
@@ -36,6 +41,8 @@ pub(crate) struct RailMerge {
     /// The send button whose prompt shows for the user to confirm: its chat
     /// and its place in its panel.
     send: Option<(String, String)>,
+    /// The pull requests merge when ready follows.
+    auto: Vec<Auto>,
 }
 
 /// A merge button's first click, waiting for its second. It holds what the
@@ -302,8 +309,13 @@ impl SheprdWindow {
     /// Drains the rail's merge worker; says how a finished merge went.
     /// Called from the window's poll task.
     pub(crate) fn update_rail_merge(&mut self, cx: &mut Context<Self>) -> bool {
-        let changed = self.rail_merge.actions.poll();
+        let changed = self.rail_merge.actions.poll() | self.drive_auto_merge(cx);
         if self.rail_merge.actions.take_settled() {
+            if let Some(url) = self.rail_merge.url.clone() {
+                let merged = self.rail_merge.actions.outcome().is_some();
+                let error = self.rail_merge.actions.error().map(str::to_owned);
+                self.rail_merge.auto_settled(&url, merged, error.as_deref());
+            }
             let flash = match (
                 self.rail_merge.actions.outcome(),
                 self.rail_merge.actions.error(),
