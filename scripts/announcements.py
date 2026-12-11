@@ -22,6 +22,7 @@ import json
 import re
 import sys
 import time
+import unicodedata
 
 DAY = 24 * 60 * 60
 KIND = "sheprd-announcements"
@@ -35,7 +36,8 @@ MAX_BODY = 600
 MAX_LABEL = 40
 ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 VERSION = re.compile(r"^v?\d+(\.\d+){0,3}$")
-LINK = re.compile(r"^https://((([a-z0-9-]+\.)+)?sheprd\.org([/?#].*)?|github\.com/sheprd-labs/.*)$", re.I)
+MAX_URL = 512
+LABEL = re.compile(r"^[a-z0-9-]+$", re.I)
 
 
 def load(path):
@@ -68,11 +70,44 @@ def stamp(data, days):
     data["expires"] = now + days * DAY
 
 
-def checked(text, limit, what):
+def checked(text, limit, what, lines=False):
+    """`text` trimmed, refused as clients refuse it: blank, longer than
+    `limit`, or holding a control character (a body may hold line breaks)."""
     text = text.strip()
     if not text or len(text) > limit:
         sys.exit(f"{what} must be 1 to {limit} characters")
+    if any(unicodedata.category(c) == "Cc" and not (lines and c == "\n") for c in text):
+        allowed = "line breaks but no other" if lines else "no line breaks or other"
+        sys.exit(f"{what} may hold {allowed} control characters")
     return text
+
+
+def allowed_link(url):
+    """Whether `url` is https on sheprd.org, a subdomain, or under
+    github.com/sheprd-labs, as `allowed_link` in crates/sheprd-announcements
+    decides it: a GitHub path may not hold `.` or `..` segments, backslashes,
+    or percent escapes, which a browser could resolve outside the organization."""
+    if not url.startswith("https://") or len(url) > MAX_URL:
+        return False
+    if any(c.isspace() or unicodedata.category(c) == "Cc" for c in url):
+        return False
+    rest = url[len("https://"):]
+    end = min((i for i in (rest.find(c) for c in "/?#") if i >= 0), default=len(rest))
+    host, path = rest[:end].lower(), rest[end:]
+    if host == "sheprd.org":
+        return True
+    if host == "github.com":
+        path = re.split(r"[?#]", path, maxsplit=1)[0]
+        if not path.startswith("/sheprd-labs/"):
+            return False
+        inside = path[len("/sheprd-labs/"):]
+        return "\\" not in inside and "%" not in inside and all(
+            part not in (".", "..") for part in inside.split("/")
+        )
+    if host.endswith(".sheprd.org"):
+        labels = host[: -len(".sheprd.org")].split(".")
+        return all(LABEL.match(label) for label in labels)
+    return False
 
 
 def message(args):
@@ -86,13 +121,13 @@ def message(args):
         "title": checked(args.title, MAX_TITLE, "the title"),
     }
     if args.body:
-        entry["body"] = checked(args.body, MAX_BODY, "the body")
+        entry["body"] = checked(args.body, MAX_BODY, "the body", lines=True)
     if args.for_days:
         entry["expires"] = now + args.for_days * DAY
     if bool(args.link_label) != bool(args.link_url):
         sys.exit("a link needs both --link-label and --link-url")
     if args.link_url:
-        if not LINK.match(args.link_url) or any(c.isspace() for c in args.link_url):
+        if not allowed_link(args.link_url):
             sys.exit(f"{args.link_url}: links go to https on sheprd.org or github.com/sheprd-labs only")
         entry["link"] = {"label": checked(args.link_label, MAX_LABEL, "the link label"), "url": args.link_url}
     if args.platform:

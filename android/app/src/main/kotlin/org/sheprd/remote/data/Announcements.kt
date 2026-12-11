@@ -5,8 +5,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -41,8 +41,27 @@ data class Announcement(
     val body: String = "",
     val link: AnnouncementLink? = null,
     val published: Long = 0L,
+    /** When it stops showing, in Unix seconds: its own expiry or the file's, whichever is first. */
+    val expires: Long = Long.MAX_VALUE,
 ) {
     val level: AnnouncementLevel get() = AnnouncementLevel.parse(levelName)
+
+    /** Its place in the order messages show in, kept once it is closed. */
+    val place: AnnouncementClosed get() = AnnouncementClosed(published, id)
+
+    /** Whether it has stopped showing at [nowMillis]. */
+    fun expired(nowMillis: Long): Boolean = expires != Long.MAX_VALUE && nowMillis / 1000L >= expires
+}
+
+/**
+ * The place of the newest message the person closed: `published`, then `id`,
+ * as `sheprd_announcements::Closed` orders them. Neither it nor an older
+ * message shows again, even once it expires or leaves the file.
+ */
+@Serializable
+data class AnnouncementClosed(val published: Long, val id: String) : Comparable<AnnouncementClosed> {
+    override fun compareTo(other: AnnouncementClosed): Int =
+        compareValuesBy(this, other, AnnouncementClosed::published, AnnouncementClosed::id)
 }
 
 /** A verified file's stamp and the message to show, if any. */
@@ -72,9 +91,6 @@ object AnnouncementRules {
     const val MAX_OPENPGP_BYTES = 16 * 1024
     const val ED25519_BYTES = 64
 
-    /** Closed ids kept, so the list sent with each call stays small. */
-    const val MAX_DISMISSED = 64
-
     /** The least time between two downloads. */
     const val REFRESH_INTERVAL_MILLIS = 60L * 60L * 1000L
 
@@ -84,12 +100,13 @@ object AnnouncementRules {
     fun nextKept(kept: Long?, serial: Long): Long =
         if (kept == null || serial > kept) serial else kept
 
-    /** [dismissed] with [id] closed last, the oldest dropped past [MAX_DISMISSED]. */
-    fun dismiss(dismissed: List<String>, id: String): List<String> =
-        (dismissed - id + id).takeLast(MAX_DISMISSED)
+    /** What is kept after closing [message]: the newer of [closed] and its place. */
+    fun close(closed: AnnouncementClosed?, message: Announcement): AnnouncementClosed =
+        message.place.let { place -> if (closed == null || place > closed) place else closed }
 
-    /** [dismissed] with [id] opened again, as Undo asks. */
-    fun undo(dismissed: List<String>, id: String): List<String> = dismissed - id
+    /** Whether [message] is the closed one or older. */
+    fun hides(closed: AnnouncementClosed?, message: Announcement): Boolean =
+        closed != null && message.place <= closed
 
     /** The version the file's ranges compare against: `20261209.1` of `20261209.1-debug`. */
     fun clientVersion(versionName: String): String = versionName.substringBefore('-').trim()
@@ -100,7 +117,7 @@ object AnnouncementRules {
         nowSeconds: Long,
         kept: Long?,
         version: String,
-        dismissed: List<String>,
+        closed: AnnouncementClosed?,
     ): String = buildJsonObject {
         put("call", "current_announcement")
         put("file", base64Url.encodeToString(files.file))
@@ -110,7 +127,7 @@ object AnnouncementRules {
         put("kept", kept?.let { JsonPrimitive(it) } ?: JsonNull)
         put("platform", "android")
         put("version", version)
-        put("dismissed", buildJsonArray { dismissed.forEach { add(JsonPrimitive(it)) } })
+        put("closed", closed?.let { SheprdJson.encodeToJsonElement(it) } ?: JsonNull)
     }.toString()
 
     /** Reads the call's `{"ok": …}` answer; throws [AnnouncementRefused] on `{"error": …}` or bad JSON. */

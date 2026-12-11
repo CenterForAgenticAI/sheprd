@@ -5,23 +5,22 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.sheprd.model.SheprdJson
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Where the newest accepted serial and the closed message ids are kept. */
+/** Where the newest accepted serial and the newest closed message's place are kept. */
 interface AnnouncementStore {
     var kept: Long?
-    var dismissed: List<String>
+    var closed: AnnouncementClosed?
 }
 
 /** Downloads the announcements file and its signatures; null when none is published. */
@@ -32,7 +31,8 @@ fun interface AnnouncementSource {
 /**
  * The maintainer's message pinned at the top of Home: downloaded at most
  * once an hour, checked by the Rust verifier behind [call], and closed by the
- * person until Undo. Any failure shows nothing and is only logged.
+ * person until Undo. It is taken down when it expires, without another
+ * download. Any failure shows nothing and is only logged.
  */
 class AnnouncementsController(
     private val scope: CoroutineScope,
@@ -56,6 +56,12 @@ class AnnouncementsController(
     private val lock = Any()
     private var lastAttempt: Long? = null
     private var fetched: Announcement? = null
+
+    /** What was closed before the message Undo offers, which Undo puts back. */
+    private var closedBefore: AnnouncementClosed? = null
+
+    /** Takes [fetched] down when it expires. */
+    private var expiry: Job? = null
     private var demo = false
     private var demoClosed = false
 
@@ -67,6 +73,8 @@ class AnnouncementsController(
         val now = nowMillis()
         synchronized(lock) {
             if (demo) return null
+            // Back in front after it expired: take it down first.
+            fetched?.takeIf { it.expired(now) }?.let { setFetched(null) }
             val last = lastAttempt
             if (last != null && now >= last && now - last < AnnouncementRules.REFRESH_INTERVAL_MILLIS) return null
             lastAttempt = now
@@ -94,11 +102,11 @@ class AnnouncementsController(
             return
         }
         val kept = store.kept
-        val request = AnnouncementRules.request(files, now / 1000L, kept, version, store.dismissed)
+        val request = AnnouncementRules.request(files, now / 1000L, kept, version, store.closed)
         val answer = AnnouncementRules.answer(call(request))
         store.kept = AnnouncementRules.nextKept(kept, answer.serial)
-        // Closed while the download ran: the request still listed it open.
-        setFetched(answer.message?.takeUnless { it.id in store.dismissed })
+        // It, or a newer one, was closed while the download ran.
+        setFetched(answer.message?.takeUnless { AnnouncementRules.hides(store.closed, it) || it.expired(nowMillis()) })
     }
 
     /** Shows the fixed demo message instead of the downloaded one while [on]. */
@@ -110,38 +118,55 @@ class AnnouncementsController(
         publish()
     }
 
-    /** Hides the shown message and remembers its id, offering Undo. */
+    /** Hides the shown message and remembers its place, offering Undo. */
     fun close() = synchronized(lock) {
         val shown = _message.value ?: return@synchronized
         if (demo) {
             demoClosed = true
         } else {
-            store.dismissed = AnnouncementRules.dismiss(store.dismissed, shown.id)
-            fetched = null
+            closedBefore = store.closed
+            store.closed = AnnouncementRules.close(store.closed, shown)
+            setFetched(null)
         }
         _closed.value = shown
         publish()
     }
 
-    /** Brings back the message just closed. */
+    /**
+     * Opens the message just closed again. It shows only while nothing newer
+     * arrived meanwhile and it has not expired, so Undo never hides a newer
+     * message.
+     */
     fun undo() = synchronized(lock) {
         val message = _closed.value ?: return@synchronized
         if (demo) {
             demoClosed = false
         } else {
-            store.dismissed = AnnouncementRules.undo(store.dismissed, message.id)
-            fetched = message
+            store.closed = closedBefore
+            if (fetched == null && !message.expired(nowMillis())) setFetched(message)
         }
+        closedBefore = null
         _closed.value = null
         publish()
     }
 
     /** Drops the Undo offer, once it has been shown long enough. */
-    fun forgetUndo() {
+    fun forgetUndo() = synchronized(lock) {
+        closedBefore = null
         _closed.value = null
     }
 
-    private fun setFetched(message: Announcement?) = synchronized(lock) {
+    private fun setFetched(message: Announcement?): Unit = synchronized(lock) {
+        if (message != fetched) {
+            expiry?.cancel()
+            expiry = message?.takeIf { it.expires != Long.MAX_VALUE }?.let { shown ->
+                val wait = shown.expires * 1000L - nowMillis()
+                scope.launch {
+                    delay(wait.coerceAtLeast(0L))
+                    synchronized(lock) { if (fetched == shown) setFetched(null) }
+                }
+            }
+        }
         fetched = message
         publish()
     }
@@ -154,10 +179,9 @@ class AnnouncementsController(
     }
 }
 
-/** Keeps the serial and closed ids in the app's private preferences. */
+/** Keeps the serial and the closed place in the app's private preferences. */
 class PrefsAnnouncementStore(context: Context) : AnnouncementStore {
     private val prefs = context.getSharedPreferences("sheprd_announcements", Context.MODE_PRIVATE)
-    private val idsSerializer = ListSerializer(String.serializer())
 
     override var kept: Long?
         get() = if (prefs.contains(KEPT)) prefs.getLong(KEPT, 0L) else null
@@ -165,17 +189,18 @@ class PrefsAnnouncementStore(context: Context) : AnnouncementStore {
             prefs.edit().apply { if (value == null) remove(KEPT) else putLong(KEPT, value) }.apply()
         }
 
-    override var dismissed: List<String>
-        get() = prefs.getString(DISMISSED, null)
-            ?.let { runCatching { SheprdJson.decodeFromString(idsSerializer, it) }.getOrNull() }
-            .orEmpty()
+    override var closed: AnnouncementClosed?
+        get() = prefs.getString(CLOSED, null)
+            ?.let { runCatching { SheprdJson.decodeFromString(AnnouncementClosed.serializer(), it) }.getOrNull() }
         set(value) {
-            prefs.edit().putString(DISMISSED, SheprdJson.encodeToString(idsSerializer, value)).apply()
+            prefs.edit().apply {
+                if (value == null) remove(CLOSED) else putString(CLOSED, SheprdJson.encodeToString(AnnouncementClosed.serializer(), value))
+            }.apply()
         }
 
     private companion object {
         const val KEPT = "kept_serial"
-        const val DISMISSED = "dismissed_ids"
+        const val CLOSED = "closed_place"
     }
 }
 

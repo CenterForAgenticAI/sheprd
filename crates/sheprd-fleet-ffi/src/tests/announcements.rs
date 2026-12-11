@@ -17,7 +17,7 @@ fn request(platform: &str) -> Value {
         "kept": null,
         "platform": platform,
         "version": "20261209.1",
-        "dismissed": [],
+        "closed": null,
     })
 }
 
@@ -34,4 +34,11 @@ fn an_unsigned_file_shows_nothing_and_says_why() {
 #[test]
 fn an_unknown_platform_is_not_a_call() {
     assert_eq!(refused(&request("toaster"))["kind"], "request");
+}
+
+#[test]
+fn an_oversized_closed_id_is_out_of_bounds() {
+    let mut call = request("ios");
+    call["closed"] = json!({ "published": 1, "id": "x".repeat(sheprd_announcements::MAX_ID + 1) });
+    assert_eq!(refused(&call)["kind"], "bounds");
 }

@@ -30,11 +30,27 @@ fn mac(version: &str) -> Client<'_> {
     }
 }
 
-fn shown(bytes: &[u8], client: Client<'_>, dismissed: &[&str]) -> Option<String> {
+/// The id `client` sees, having closed the newest of `closed` by id.
+fn shown(bytes: &[u8], client: Client<'_>, closed: &[&str]) -> Option<String> {
+    shown_at(bytes, client, NOW, closed_mark(bytes, closed).as_ref())
+}
+
+fn shown_at(bytes: &[u8], client: Client<'_>, now: u64, closed: Option<&Closed>) -> Option<String> {
     Announcements::parse(bytes)
         .unwrap()
-        .current(client, NOW, |id| dismissed.contains(&id))
+        .current(client, now, closed)
         .map(|message| message.id.clone())
+}
+
+/// What a client keeps after closing each of `ids`: the newest's place.
+fn closed_mark(bytes: &[u8], ids: &[&str]) -> Option<Closed> {
+    Announcements::parse(bytes)
+        .unwrap()
+        .messages
+        .iter()
+        .filter(|message| ids.contains(&message.id.as_str()))
+        .map(Message::closed)
+        .max()
 }
 
 #[test]
@@ -64,6 +80,40 @@ fn shows_only_the_newest_message_and_never_an_older_one_after_closing_it() {
     assert_eq!(shown(&bytes, mac("1"), &["new"]), None);
     // Closing the older one changes nothing.
     assert_eq!(shown(&bytes, mac("1"), &["old"]).as_deref(), Some("new"));
+}
+
+#[test]
+fn an_older_message_stays_hidden_once_the_closed_one_expires_or_is_removed() {
+    let mut newer = message("new", NOW - 50);
+    newer["expires"] = json!(NOW + 10);
+    let bytes = file(json!([message("old", NOW - 100), newer]));
+    let closed = closed_mark(&bytes, &["new"]);
+    assert_eq!(shown_at(&bytes, mac("1"), NOW, closed.as_ref()), None);
+    // The closed one expired: the older one still does not come back.
+    assert_eq!(shown_at(&bytes, mac("1"), NOW + 10, closed.as_ref()), None);
+    // A later file without the closed one: the same.
+    let later = file(json!([message("old", NOW - 100)]));
+    assert_eq!(shown_at(&later, mac("1"), NOW, closed.as_ref()), None);
+    // A message published later still shows.
+    let newest = file(json!([
+        message("old", NOW - 100),
+        message("newest", NOW - 1)
+    ]));
+    assert_eq!(
+        shown_at(&newest, mac("1"), NOW, closed.as_ref()).as_deref(),
+        Some("newest")
+    );
+}
+
+#[test]
+fn a_message_hides_at_its_own_or_the_files_expiry_whichever_is_first() {
+    let mut early = message("early", NOW);
+    early["expires"] = json!(NOW + 5);
+    let bytes = file(json!([early, message("plain", NOW)]));
+    let parsed = Announcements::parse(&bytes).unwrap();
+    assert_eq!(parsed.messages[0].hides_at(parsed.expires), NOW + 5);
+    assert_eq!(parsed.messages[1].hides_at(parsed.expires), parsed.expires);
+    assert_eq!(parsed.messages[0].hides_at(NOW + 1), NOW + 1);
 }
 
 #[test]
@@ -193,6 +243,8 @@ fn links_go_only_to_sheprd_hosts_over_https() {
         "https://SHEPRD.org/?a=b",
         "https://docs.sheprd.org/x",
         "https://github.com/sheprd-labs/sheprd/releases",
+        "https://github.com/sheprd-labs/sheprd/releases?q=a/../b#x/../y",
+        "https://github.com/sheprd-labs/sheprd/blob/main/a.b..c",
     ] {
         assert!(allowed_link(url), "{url}");
     }
@@ -204,6 +256,14 @@ fn links_go_only_to_sheprd_hosts_over_https() {
         "https://evil.com/#sheprd.org",
         "https://github.com/evil/sheprd",
         "https://github.com/sheprd-labs",
+        "https://github.com/sheprd-labs/../attacker/phish",
+        "https://github.com/sheprd-labs/./../attacker",
+        "https://github.com/sheprd-labs/sheprd/../../attacker",
+        "https://github.com/sheprd-labs/%2e%2e/attacker",
+        "https://github.com/sheprd-labs/%2E./attacker",
+        "https://github.com/sheprd-labs/..%2fattacker",
+        "https://github.com/sheprd-labs/..\\attacker",
+        "https://github.com/sheprd-labs\\..\\attacker",
         "https://.sheprd.org/",
         "https://sheprd.org:8443/",
         "https://sheprd.org/a b",

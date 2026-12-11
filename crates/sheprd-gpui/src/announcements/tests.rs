@@ -41,8 +41,14 @@ fn store(messages: Vec<Message>) -> Announcements {
 fn shows_the_newest_until_closed_and_never_an_older_one_instead() {
     let mut store = store(vec![message("old", 10), message("new", 20)]);
     assert_eq!(store.shown(100).unwrap().id, "new");
-    store.close("new");
+    store.close(&message("new", 20));
     assert!(store.shown(100).is_none());
+    // The closed one left the file: the older one still stays hidden.
+    store.file = Some(file(vec![message("old", 10)]));
+    assert!(store.shown(100).is_none());
+    // A newer one shows.
+    store.file = Some(file(vec![message("old", 10), message("newer", 30)]));
+    assert_eq!(store.shown(100).unwrap().id, "newer");
 }
 
 #[test]
@@ -53,30 +59,25 @@ fn an_expired_file_shows_nothing() {
 }
 
 #[test]
-fn closed_ids_are_kept_once_newest_last_and_capped() {
+fn closing_keeps_the_newest_place_only() {
     let mut store = Announcements::default();
-    for index in 0..MAX_DISMISSED + 5 {
-        store.close(&format!("id-{index}"));
-    }
-    store.close("id-10");
-    assert_eq!(store.dismissed.len(), MAX_DISMISSED);
-    assert_eq!(store.dismissed.last().unwrap(), "id-10");
-    assert_eq!(
-        store.dismissed.iter().filter(|id| *id == "id-10").count(),
-        1
-    );
-    assert!(!store.dismissed.contains(&"id-0".to_owned()));
+    store.close(&message("b", 20));
+    store.close(&message("a", 10));
+    assert_eq!(store.closed, Some(message("b", 20).closed()));
+    store.close(&message("c", 30));
+    assert_eq!(store.closed, Some(message("c", 30).closed()));
 }
 
 #[test]
-fn closed_ids_survive_a_restart_and_a_damaged_file_closes_nothing() {
+fn the_closed_place_survives_a_restart_and_a_damaged_file_closes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(DISMISSED_FILE);
-    crate::state_file::write(&path, &["a", "b"]).unwrap();
-    assert_eq!(read_dismissed(&path), ["a", "b"]);
+    let path = dir.path().join(CLOSED_FILE);
+    let closed = message("a", 10).closed();
+    crate::state_file::write(&path, &closed).unwrap();
+    assert_eq!(read_closed(&path), Some(closed));
     std::fs::write(&path, b"{not json").unwrap();
-    assert!(read_dismissed(&path).is_empty());
-    assert!(read_dismissed(&dir.path().join("missing.json")).is_empty());
+    assert_eq!(read_closed(&path), None);
+    assert_eq!(read_closed(&dir.path().join("missing.json")), None);
 }
 
 #[test]
@@ -100,7 +101,7 @@ fn the_strip_shows_under_the_header_and_closing_it_hides_it_and_keeps_it_closed(
     cx: &mut TestAppContext,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(DISMISSED_FILE);
+    let path = dir.path().join(CLOSED_FILE);
     let mut shown = message("2026-12-09-notice", 0);
     shown.expires = None;
     let mut held = file(vec![shown]);
@@ -120,5 +121,30 @@ fn the_strip_shows_under_the_header_and_closing_it_hides_it_and_keeps_it_closed(
     draw(cx);
     assert!(cx.debug_bounds("sheprd-announcement").is_none());
     cx.run_until_parked();
-    assert_eq!(read_dismissed(&path), ["2026-12-09-notice"]);
+    assert_eq!(
+        read_closed(&path).map(|closed| closed.id).as_deref(),
+        Some("2026-12-09-notice")
+    );
+}
+
+#[gpui::test]
+fn a_long_title_and_link_leave_close_inside_a_narrow_window(cx: &mut TestAppContext) {
+    let mut long = message("long", 0);
+    long.title = "W".repeat(sheprd_announcements::MAX_TITLE);
+    long.link = Some(sheprd_announcements::Link {
+        label: "L".repeat(sheprd_announcements::MAX_LABEL),
+        url: "https://sheprd.org/".into(),
+    });
+    let mut held = file(vec![long]);
+    held.expires = u64::MAX;
+    cx.update(|cx| Announcements::hold(cx, held, None));
+    let (_view, cx) = cx.add_window_view(fixture_window);
+    cx.simulate_resize(size(px(640.), px(500.)));
+    draw(cx);
+    let strip = cx.debug_bounds("sheprd-announcement").unwrap();
+    let dismiss = cx.debug_bounds("sheprd-announcement-dismiss").unwrap();
+    assert!(
+        dismiss.right() <= strip.right() && dismiss.size.width > px(20.),
+        "close at {dismiss:?} in {strip:?}"
+    );
 }

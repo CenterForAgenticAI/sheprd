@@ -20,9 +20,9 @@
 //!
 //! A client shows one message at most: the newest one meant for its
 //! platform and version that has been published and has not expired
-//! ([`Announcements::current`]). Closing it keeps its id, so it never comes
-//! back and an older message does not take its place; only a newer one
-//! shows. An empty `messages` list is valid and shows nothing.
+//! ([`Announcements::current`]). Closing it keeps its place in that order
+//! ([`Closed`]), so neither it nor any older message shows again, even after
+//! it expires or leaves the file; only a newer one shows. An empty `messages` list is valid and shows nothing.
 //!
 //! Clients take the file only when it is signed ([`Announcements::verify`])
 //! by one of the relay list's two signers, over the exact bytes served, and
@@ -159,6 +159,18 @@ pub struct Message {
     pub max_version: Option<Version>,
 }
 
+/// Where the newest message a client closed sits in the order messages
+/// show in: a client shows only messages after it. Keeping the place rather
+/// than the id means an older message never takes a closed one's place,
+/// even once the closed one expires or leaves the file.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Deserialize, serde::Serialize)]
+pub struct Closed {
+    /// The closed message's `published`; compared first.
+    pub published: u64,
+    /// The closed message's id, which breaks ties.
+    pub id: String,
+}
+
 /// Who is asking: a client shows only messages meant for it.
 #[derive(Clone, Copy, Debug)]
 pub struct Client<'a> {
@@ -169,6 +181,31 @@ pub struct Client<'a> {
 }
 
 impl Message {
+    /// Its place in the order messages show in, kept when it is closed.
+    #[must_use]
+    pub fn closed(&self) -> Closed {
+        Closed {
+            published: self.published,
+            id: self.id.clone(),
+        }
+    }
+
+    /// Whether it comes after `closed`, the newest message a client closed.
+    #[must_use]
+    pub fn after(&self, closed: Option<&Closed>) -> bool {
+        closed.is_none_or(|closed| {
+            (self.published, self.id.as_str()) > (closed.published, closed.id.as_str())
+        })
+    }
+
+    /// When it stops showing: its own expiry or the file's, whichever is
+    /// first.
+    #[must_use]
+    pub fn hides_at(&self, file_expires: u64) -> u64 {
+        self.expires
+            .map_or(file_expires, |expires| expires.min(file_expires))
+    }
+
     /// Whether the message is meant for `client` and showing at `now`.
     #[must_use]
     pub fn shows_for(&self, client: Client<'_>, now: u64) -> bool {
@@ -312,19 +349,20 @@ impl Announcements {
     }
 
     /// The message `client` shows at `now`: the newest one meant for it,
-    /// unless `dismissed` says it was closed. An older message never takes
-    /// a closed one's place.
+    /// when it comes after `closed`, the newest message the client closed.
+    /// An older message never takes a closed one's place.
+    #[must_use]
     pub fn current(
         &self,
         client: Client<'_>,
         now: u64,
-        dismissed: impl Fn(&str) -> bool,
+        closed: Option<&Closed>,
     ) -> Option<&Message> {
         self.messages
             .iter()
             .filter(|message| message.shows_for(client, now))
             .max_by(|a, b| (a.published, &a.id).cmp(&(b.published, &b.id)))
-            .filter(|message| !dismissed(&message.id))
+            .filter(|message| message.after(closed))
     }
 }
 
@@ -416,7 +454,7 @@ pub fn allowed_link(url: &str) -> bool {
     let host = host.to_ascii_lowercase();
     match host.as_str() {
         "sheprd.org" => true,
-        "github.com" => path.starts_with("/sheprd-labs/"),
+        "github.com" => github_path(path),
         _ => host.strip_suffix(".sheprd.org").is_some_and(|label| {
             !label.is_empty()
                 && label.split('.').all(|part| {
@@ -424,6 +462,20 @@ pub fn allowed_link(url: &str) -> bool {
                 })
         }),
     }
+}
+
+/// Whether `path` stays inside Sheprd's GitHub organization once a browser
+/// resolves it: under `/sheprd-labs/`, with no `..` or `.` segment, no
+/// backslash, and no percent escape that could hide either.
+fn github_path(path: &str) -> bool {
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let Some(rest) = path.strip_prefix("/sheprd-labs/") else {
+        return false;
+    };
+    !rest.contains(['\\', '%'])
+        && rest
+            .split('/')
+            .all(|segment| segment != "." && segment != "..")
 }
 
 #[cfg(test)]

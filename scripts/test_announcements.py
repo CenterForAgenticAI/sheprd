@@ -68,10 +68,28 @@ class AnnouncementsTest(unittest.TestCase):
             ["a", "--title", "T", "--link-label", "Go", "--link-url", "http://sheprd.org/"],
             ["a", "--title", "T", "--link-url", "https://sheprd.org/"],
             ["a", "--title", "T", "--max-version", "latest"],
+            ["a", "--title", "Two\nlines"],
+            ["a", "--title", "T", "--body", "tab\there"],
+            ["a", "--title", "T", "--body", "escape \x1b[31m"],
+            ["a", "--title", "T", "--link-label", "G\no","--link-url", "https://sheprd.org/x"],
+            ["a", "--title", "T", "--link-label", "Go", "--link-url", "https://github.com/sheprd-labs/../evil"],
+            ["a", "--title", "T", "--link-label", "Go", "--link-url", "https://github.com/sheprd-labs/%2e%2e/evil"],
+            ["a", "--title", "T", "--link-label", "Go", "--link-url", "https://github.com/sheprd-labs/..\\evil"],
+            ["a", "--title", "T", "--link-label", "Go", "--link-url", "https://sheprd.org.evil.com/"],
         ):
             result = run("add", self.path, *args)
             self.assertNotEqual(result.returncode, 0, args)
         self.assertFalse(os.path.exists(self.path))
+
+    def test_a_body_keeps_its_line_breaks_and_github_links_inside_the_organization_pass(self):
+        result = run(
+            "add", self.path, "a", "--title", "T", "--body", "One\nTwo",
+            "--link-label", "Releases", "--link-url", "https://github.com/sheprd-labs/sheprd/releases",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        message = self.read()["messages"][0]
+        self.assertEqual(message["body"], "One\nTwo")
+        self.assertEqual(message["link"]["url"], "https://github.com/sheprd-labs/sheprd/releases")
 
 
 if __name__ == "__main__":

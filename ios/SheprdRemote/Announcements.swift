@@ -9,15 +9,23 @@ import SheprdFleetLog
 /// It is fetched on launch and each time the app comes to the front, at
 /// most once an hour, off the main actor. Anything that goes wrong, from
 /// the network to a missing or stale signature, shows nothing and is only
-/// logged. The newest serial accepted and the closed ids are kept between
-/// launches (`AnnouncementMemory`).
+/// logged. The newest serial accepted and the newest closed message's place
+/// are kept between launches (`AnnouncementMemory`). A message is taken down
+/// when it expires, without waiting for another fetch.
 @MainActor
 @Observable
 final class Announcements {
     /// The message Home shows, if any.
     private(set) var shown: Announcement.Message?
+
     /// The message just closed, which the toast offers to bring back.
     private(set) var closed: Announcement.Message?
+
+    /// What was closed before `closed` was, which Undo puts back.
+    @ObservationIgnored private var closedBefore: AnnouncementMemory.Closed?
+    /// Takes `shown` down when it expires.
+    @ObservationIgnored private var expiry: Task<Void, Never>?
+    @ObservationIgnored private let clock: () -> Date
 
     @ObservationIgnored private(set) var memory: AnnouncementMemory
     @ObservationIgnored private var lastFetch: Date?
@@ -31,8 +39,9 @@ final class Announcements {
     static let interval: TimeInterval = 60 * 60
     private static let log = Logger(subsystem: "so.pen.herdr.remote", category: "announcements")
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, clock: @escaping () -> Date = { .now }) {
         self.defaults = defaults
+        self.clock = clock
         // `-demo YES`: a fixed message, without the network, for screenshots.
         demo = defaults.bool(forKey: "demo")
         memory = defaults.data(forKey: Self.memoryKey)
@@ -51,6 +60,8 @@ final class Announcements {
             if shown == nil, closed == nil { shown = Self.sample }
             return
         }
+        // Back in front after it expired: take it down before anything else.
+        takeDownIfExpired()
         guard !fetching, Self.due(last: lastFetch, now: now) else { return }
         fetching = true
         lastFetch = now
@@ -68,41 +79,73 @@ final class Announcements {
     }
 
     /// Takes a fetch's outcome: a newer serial is kept, and the message is
-    /// shown unless closed meanwhile. A failure shows nothing.
+    /// shown unless it, or a newer one, was closed meanwhile, or it already
+    /// expired. A failure shows nothing.
     func received(_ result: Result<Announcement, any Error>) {
         fetching = false
         switch result {
         case let .success(answer):
             memory.accept(serial: answer.serial)
             save()
-            shown = answer.message.flatMap { memory.dismissed.contains($0.id) ? nil : $0 }
+            let now = clock()
+            show(answer.message.flatMap { memory.hides($0) || $0.expired(at: now) ? nil : $0 })
         case let .failure(error):
             Self.log.info("No announcement: \(String(describing: error), privacy: .public)")
-            shown = nil
+            show(nil)
         }
     }
 
-    /// Closes the message shown, keeping its id, so the toast can undo it.
+    /// Closes the message shown, keeping its place, so the toast can undo it.
     func close() {
         guard let message = shown else { return }
-        memory.dismiss(message.id)
+        closedBefore = memory.closed
+        memory.close(message)
         save()
-        shown = nil
+        show(nil)
         closed = message
     }
 
-    /// Brings back the message just closed.
+    /// Opens the message just closed again. It shows only while nothing
+    /// newer arrived meanwhile and it has not expired, so Undo never hides a
+    /// newer message.
     func undo() {
         guard let message = closed else { return }
-        memory.undo(message.id)
+        memory.restore(closedBefore)
         save()
         closed = nil
-        shown = message
+        closedBefore = nil
+        if shown == nil, !message.expired(at: clock()) { show(message) }
     }
 
     /// Puts the toast away, leaving the message closed.
     func forgetClosed() {
         closed = nil
+        closedBefore = nil
+    }
+
+    /// Takes the shown message down if it has expired.
+    func takeDownIfExpired() {
+        if let message = shown, message.expired(at: clock()) { show(nil) }
+    }
+
+    /// Shows `message`, waking when it expires to take it down, so a phone
+    /// left open does not keep showing it until the next fetch.
+    private func show(_ message: Announcement.Message?) {
+        guard message != shown else { return }
+        shown = message
+        expiry?.cancel()
+        expiry = nil
+        guard let message, message.expires != .max else { return }
+        let seconds = Double(message.expires) - clock().timeIntervalSince1970
+        guard seconds > 0 else {
+            shown = nil
+            return
+        }
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.takeDownIfExpired()
+        }
     }
 
     private func save() {

@@ -7,6 +7,10 @@ use crate::{announcements::Announcements, i18n::fl, notifications::safe_text};
 use gpui::{prelude::*, *};
 use sheprd_announcements::{Level, MAX_BODY, MAX_LABEL, MAX_TITLE, Message};
 
+/// The widest the link may grow, leaving the title and Close room in a
+/// narrow window.
+const LINK_MAX_WIDTH: f32 = 200.;
+
 /// The ANSI palette slot each level takes its color from, and its glyph.
 fn look(level: Level) -> (usize, &'static str) {
     match level {
@@ -43,7 +47,7 @@ impl SheprdWindow {
             Level::Critical => fl!("window-sheprd-announcement-critical"),
         };
         let body = safe_text(&message.body.replace('\n', " "), MAX_BODY);
-        let id = message.id.clone();
+        let closing = message.clone();
         div()
             .id("sheprd-announcement")
             .debug_selector(|| "sheprd-announcement".into())
@@ -78,8 +82,11 @@ impl SheprdWindow {
                     .child(glyph),
             )
             .child(
+                // Shrinks and truncates, so a long title never pushes Close
+                // out of a narrow window.
                 div()
-                    .flex_none()
+                    .min_w_0()
+                    .truncate()
                     .debug_selector(|| "sheprd-announcement-title".into())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(safe_text(&message.title, MAX_TITLE)),
@@ -102,7 +109,9 @@ impl SheprdWindow {
                     .id("sheprd-announcement-link")
                     .debug_selector(|| "sheprd-announcement-link".into())
                     .role(Role::Link)
-                    .flex_none()
+                    .min_w_0()
+                    .max_w(px(LINK_MAX_WIDTH))
+                    .truncate()
                     .px(px(6.))
                     .rounded(px(crate::config::corners::CONTROL))
                     .cursor_pointer()
@@ -139,7 +148,7 @@ impl SheprdWindow {
                     )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
-                        Announcements::dismiss(&id, cx);
+                        Announcements::dismiss(&closing, cx);
                     })),
             )
             .into_any_element()

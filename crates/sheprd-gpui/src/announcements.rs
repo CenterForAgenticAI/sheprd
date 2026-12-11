@@ -8,7 +8,8 @@
 //! [`EVERY`], and keeps it only when one of the relay list's signers
 //! vouched for it (`sheprd_announcements`). Which message shows is decided
 //! when drawing, so one that expires or starts while the app runs comes and
-//! goes on time. Closing one keeps its id on disk, so it never comes back.
+//! goes on time. Closing one keeps its place on disk ([`Closed`]), so
+//! neither it nor an older one ever comes back.
 //! A failed download keeps what was shown and only logs.
 
 mod error;
@@ -18,25 +19,23 @@ mod tests;
 
 pub use error::Error;
 use gpui::{App, BorrowAppContext, Global, Task};
-use sheprd_announcements::{Announcements as File, Client, Message, Platform};
+use sheprd_announcements::{Announcements as File, Client, Closed, Message, Platform};
 use std::{path::PathBuf, time::Duration};
 
 /// How often the file is downloaded again.
 const EVERY: Duration = Duration::from_secs(60 * 60);
-/// The closed ids, newest last.
-const DISMISSED_FILE: &str = "announcements-dismissed.json";
+/// The newest closed message's place.
+const CLOSED_FILE: &str = "announcements-closed.json";
 /// The newest file's serial, so an older signed file is not taken again.
 const SERIAL_FILE: &str = "announcements-serial.json";
-/// Closed ids kept: far more than the file ever holds at once.
-const MAX_DISMISSED: usize = 64;
-/// The dismissed file's size limit: [`MAX_DISMISSED`] ids and their quotes.
-const DISMISSED_MAX_BYTES: u64 = 8 * 1024;
+/// The closed file's size limit: one id and a number, with room to spare.
+const CLOSED_MAX_BYTES: u64 = 1024;
 
 #[derive(Default)]
 pub(crate) struct Announcements {
     file: Option<File>,
-    dismissed: Vec<String>,
-    dismissed_path: Option<PathBuf>,
+    closed: Option<Closed>,
+    closed_path: Option<PathBuf>,
     /// The loop that downloads the file; dropping it stops the loop.
     _refresh: Option<Task<()>>,
 }
@@ -48,11 +47,8 @@ impl Announcements {
     /// downloads nothing; native test modes install nothing, so no strip.
     pub(crate) fn install(cx: &mut App) {
         let state = crate::preferences::state_dir();
-        let dismissed_path = state.as_ref().map(|dir| dir.join(DISMISSED_FILE));
-        let dismissed = dismissed_path
-            .as_deref()
-            .map(read_dismissed)
-            .unwrap_or_default();
+        let closed_path = state.as_ref().map(|dir| dir.join(CLOSED_FILE));
+        let closed = closed_path.as_deref().and_then(read_closed);
         if crate::demo::active() {
             cx.set_global(Self {
                 file: Some(demo_file()),
@@ -94,19 +90,19 @@ impl Announcements {
         });
         cx.set_global(Self {
             file: None,
-            dismissed,
-            dismissed_path,
+            closed,
+            closed_path,
             _refresh: Some(refresh),
         });
     }
 
-    /// Holds `file` without downloading, closing ids into `dismissed_path`,
-    /// for tests of what draws it.
+    /// Holds `file` without downloading, keeping what is closed in
+    /// `closed_path`, for tests of what draws it.
     #[cfg(test)]
-    pub(crate) fn hold(cx: &mut App, file: File, dismissed_path: Option<PathBuf>) {
+    pub(crate) fn hold(cx: &mut App, file: File, closed_path: Option<PathBuf>) {
         cx.set_global(Self {
             file: Some(file),
-            dismissed_path,
+            closed_path,
             ..Self::default()
         });
     }
@@ -125,30 +121,26 @@ impl Announcements {
         self.file
             .as_ref()
             .filter(|file| now < file.expires)?
-            .current(client, now, |id| {
-                self.dismissed.iter().any(|closed| closed == id)
-            })
+            .current(client, now, self.closed.as_ref())
             .cloned()
     }
 
-    /// Hides `id` in every window at once and keeps it closed.
-    pub(crate) fn dismiss(id: &str, cx: &mut App) {
+    /// Hides `message` in every window at once and keeps it, and every
+    /// older message, closed.
+    pub(crate) fn dismiss(message: &Message, cx: &mut App) {
         if cx.try_global::<Self>().is_none() {
             return;
         }
         let saved = cx.update_global::<Self, _>(|store, _| {
-            store.close(id);
-            store
-                .dismissed_path
-                .clone()
-                .zip(Some(store.dismissed.clone()))
+            store.close(message);
+            store.closed_path.clone().zip(store.closed.clone())
         });
         // Gone from every window in this frame; the disk follows.
         cx.refresh_windows();
-        if let Some((path, ids)) = saved {
+        if let Some((path, closed)) = saved {
             cx.background_executor()
                 .spawn(async move {
-                    if let Err(error) = crate::state_file::write(&path, &ids) {
+                    if let Err(error) = crate::state_file::write(&path, &closed) {
                         tracing::warn!(%error, "Could not keep the closed announcement");
                     }
                 })
@@ -156,27 +148,22 @@ impl Announcements {
         }
     }
 
-    fn close(&mut self, id: &str) {
-        self.dismissed.retain(|closed| closed != id);
-        self.dismissed.push(id.to_owned());
-        let over = self.dismissed.len().saturating_sub(MAX_DISMISSED);
-        self.dismissed.drain(..over);
+    /// Keeps the newer of what was closed and `message`'s place.
+    fn close(&mut self, message: &Message) {
+        let closed = message.closed();
+        if self.closed.as_ref().is_none_or(|kept| closed > *kept) {
+            self.closed = Some(closed);
+        }
     }
 }
 
-/// The ids closed before; a damaged file closes nothing.
-fn read_dismissed(path: &std::path::Path) -> Vec<String> {
-    crate::state_file::read(path, DISMISSED_MAX_BYTES)
+/// The place closed before; a damaged file closes nothing.
+fn read_closed(path: &std::path::Path) -> Option<Closed> {
+    crate::state_file::read(path, CLOSED_MAX_BYTES)
         .inspect_err(|error| tracing::warn!(%error, "Could not read closed announcements"))
         .ok()
         .flatten()
-        .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
-        .map(|mut ids| {
-            let over = ids.len().saturating_sub(MAX_DISMISSED);
-            ids.drain(..over);
-            ids
-        })
-        .unwrap_or_default()
+        .and_then(|bytes| serde_json::from_slice::<Closed>(&bytes).ok())
 }
 
 /// What the demo shows, so screenshots have a strip without the network.

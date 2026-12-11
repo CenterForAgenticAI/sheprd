@@ -328,6 +328,12 @@ final class HomeListController: UIViewController, UITableViewDelegate {
                 }
             }
         }
+        // A corrected announcement keeps its id, so the snapshot alone would
+        // leave its card showing the old text, level, or link.
+        if let old = state.announcement, let new = next.announcement, old.id == new.id, old != new {
+            reload.append(HomeListState.announcementID(new))
+            heights = true
+        }
         return (reconfigure, reload, heights)
     }
 

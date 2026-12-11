@@ -36,7 +36,8 @@ pub enum Call {
     },
     /// Checks the downloaded announcements with the same verifier as
     /// desktop and answers the one message this phone shows: the newest
-    /// for its `platform` and `version` whose id is not in `dismissed`.
+    /// for its `platform` and `version` that comes after `closed`, the
+    /// newest message the person closed.
     CurrentAnnouncement {
         file: String,
         openpgp: Option<String>,
@@ -46,7 +47,7 @@ pub enum Call {
         platform: sheprd_announcements::Platform,
         version: String,
         #[serde(default)]
-        dismissed: Vec<String>,
+        closed: Option<sheprd_announcements::Closed>,
     },
     /// Takes `ops` (and an optional pruned `checkpoint`) into the log: what a
     /// computer answered, or what this phone signed before. With no `log` yet,
@@ -187,7 +188,10 @@ pub fn respond(request: &[u8]) -> Vec<u8> {
 }
 
 /// The answer to [`Call::CurrentAnnouncement`]: the file's stamp, so the
-/// phone keeps its serial, and the message to show, or `null`.
+/// phone keeps its serial, and the message to show, or `null`, with when it
+/// stops showing (`expires`: its own expiry or the file's, whichever is
+/// first), so the phone takes it down on time without downloading again.
+/// Times are capped at `i64::MAX`, which Kotlin's `Long` holds.
 pub(crate) fn current_announcement(
     file: &[u8],
     openpgp: Option<&[u8]>,
@@ -195,30 +199,30 @@ pub(crate) fn current_announcement(
     now: u64,
     kept: Option<u64>,
     client: sheprd_announcements::Client<'_>,
-    dismissed: &[String],
+    closed: Option<&sheprd_announcements::Closed>,
 ) -> Result<Value> {
-    use sheprd_announcements::Announcements;
+    use sheprd_announcements::{Announcements, MAX_ID};
     use sheprd_relay_directory::signed::Signatures;
-    if dismissed.len() > MAX_HEADS {
+    if closed.is_some_and(|closed| closed.id.len() > MAX_ID) {
         return Err(Error::Bounds);
     }
     let signed = Announcements::verify(file, Signatures { openpgp, ed25519 }, now, kept)?;
     let list = &signed.announcements;
-    let message = list
-        .current(client, now, |id| {
-            dismissed.iter().any(|closed| closed == id)
+    let capped = |time: u64| time.min(i64::MAX.unsigned_abs());
+    let message = list.current(client, now, closed).map(|message| {
+        json!({
+            "id": message.id,
+            "level": message.level,
+            "title": message.title,
+            "body": message.body,
+            "link": message.link,
+            "published": capped(message.published),
+            "expires": capped(message.hides_at(list.expires)),
         })
-        .map(|message| {
-            json!({
-                "id": message.id,
-                "level": message.level,
-                "title": message.title,
-                "body": message.body,
-                "link": message.link,
-                "published": message.published,
-            })
-        });
-    Ok(json!({ "serial": list.serial, "expires": list.expires, "message": message }))
+    });
+    Ok(
+        json!({ "serial": capped(list.serial), "expires": capped(list.expires), "message": message }),
+    )
 }
 
 pub(crate) fn refusal(error: &Error) -> Vec<u8> {
@@ -273,7 +277,7 @@ fn handle(call: Call) -> Result<Value> {
             kept,
             platform,
             version,
-            dismissed,
+            closed,
         } => current_announcement(
             &sync::bytes(&file)?,
             openpgp.as_deref().map(sync::bytes).transpose()?.as_deref(),
@@ -284,7 +288,7 @@ fn handle(call: Call) -> Result<Value> {
                 platform,
                 version: &version,
             },
-            &dismissed,
+            closed.as_ref(),
         )?,
         Call::Apply {
             fleet,
