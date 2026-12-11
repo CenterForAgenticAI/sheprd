@@ -30,6 +30,8 @@ data class YouSummary(
     val hours: List<Long> = emptyList(),
     @SerialName("median_words") val medianWords: Long = 0L,
     val streak: YouStreak = YouStreak(),
+    /** Averages per day since your history began; older computers omit it (all zero). */
+    val daily: YouDaily = YouDaily(),
     val devices: List<YouCount> = emptyList(),
     val agents: List<YouCount> = emptyList(),
     val models: List<YouCount> = emptyList(),
@@ -145,6 +147,39 @@ data class YouDay(
     @SerialName("active_ms") val activeMs: Long = 0L,
     @SerialName("agent_ms") val agentMs: Long = 0L,
 )
+
+/**
+ * Averages per day over [days], counted from the day your history began (today
+ * included), so days before you started never pull them down. Zero without history.
+ */
+@Serializable
+data class YouDaily(
+    val days: Long = 0L,
+    @SerialName("active_ms") val activeMs: Long = 0L,
+    @SerialName("agent_ms") val agentMs: Long = 0L,
+)
+
+/**
+ * The computer-drawn share card's looks (`GET /api/v2/usage/you/card?design=…`).
+ * [width] and [height] are the PNG's pixels; older computers ignore the design and draw [CLASSIC].
+ */
+enum class YouCardDesign(val wire: String, val label: String, val blurb: String, val width: Int, val height: Int) {
+    CLASSIC("classic", "Classic", "Leverage, tiles, a bar per day", 1200, 675),
+    RECEIPT("receipt", "Receipt", "A till receipt of your span", 1080, 1350),
+    STORY("story", "Story", "Portrait, for stories", 1080, 1920),
+    GRID("grid", "Grid", "A square per day", 1200, 675),
+    ;
+
+    /** Width over height, for placeholders drawn at the card's shape. */
+    val aspectRatio: Float
+        get() = width.toFloat() / height
+
+    companion object {
+        val DEFAULT = CLASSIC
+
+        fun of(wire: String?): YouCardDesign? = entries.firstOrNull { it.wire == wire }
+    }
+}
 
 @Serializable
 data class YouStreak(val current: Long = 0L, val longest: Long = 0L)
