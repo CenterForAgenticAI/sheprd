@@ -1,11 +1,14 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// Settings > Usage: what the agents on one computer, or on all of them,
-/// spent over a range, by estimated cost or tokens, every computer's plan
-/// limits under Limits, and the person's own prompts and hours under You.
-/// Each computer is read on its own; a summary already read shows at once,
-/// and the last one stays, dimmed, while another is read.
+/// Settings > Usage: what the agents on all computers, or on one machine
+/// among them, spent over a range, by estimated cost or tokens, every
+/// computer's plan limits under Limits, and the person's own prompts and
+/// hours under You. Cost and Tokens have one Machine picker: all machines
+/// adds every computer up, and one machine is read from the computer that
+/// counts it, since computers sync each other's traces. You reads one
+/// computer's history, picked on its own. A summary already read shows at
+/// once, and the last one stays, dimmed, while another is read.
 struct UsageScreen: View {
     enum Tab: String, CaseIterable, Identifiable {
         case cost = "Cost"
@@ -29,11 +32,9 @@ struct UsageScreen: View {
     @State private var range: UsageSummary.Range = .month
     /// The You page's range; it reaches a year, which Cost and Tokens don't.
     @State private var youRange: YouSummary.Range = .month
-    /// The picked computer; nil follows the first online one.
+    /// The computer You reads; nil follows the first online one.
     @State private var device: String?
-    /// Whether every computer is added up instead of one picked.
-    @State private var allComputers = Self.launchAll
-    /// The picked machine's host id; nil for all of them.
+    /// The picked machine's host id, across all computers; nil for all.
     @State private var host: String?
     /// The last summary shown, kept while another is read.
     @State private var shown: (key: UsageSummaryStore.Key, summary: UsageSummary)?
@@ -93,7 +94,7 @@ struct UsageScreen: View {
                     } else if machineAcross, selectedComputer == nil {
                         ownerlessMachine
                     } else if let computer = selectedComputer, let metric = tab.metric {
-                        if !allComputers, let usage = limits.entries[computer.device]?.usage, usage.enabled {
+                        if !combining, !machineAcross, let usage = limits.entries[computer.device]?.usage, usage.enabled {
                             UsageLimitsStrip(usage: usage, now: context.date) { tab = .limits }
                         }
                         summaryContent(computer, metric: metric)
@@ -295,37 +296,35 @@ struct UsageScreen: View {
         .padding(.top, 8)
     }
 
+    /// You's computer picker, or Cost and Tokens' one Machine picker: all
+    /// machines, or one of every computer's machines, each listed once.
     @ViewBuilder
     private var sourcePickers: some View {
         let computers = model.shownComputers
-        // You counts the person, not a machine, so it has no machine filter.
-        let machines = tab == .you
-            ? []
-            : allComputers
-                ? store.allMachines(of: computers.map(\.device))
-                : selectedComputer.flatMap { store.machines[$0.device] } ?? displayed?.machines ?? []
-        if computers.count > 1 || machines.count > 1 {
-            HStack(spacing: 8) {
-                if computers.count > 1 {
+        if tab == .you {
+            if computers.count > 1 {
+                HStack(spacing: 8) {
                     Menu {
                         Picker("Computer", selection: computerBinding) {
-                            // You reads one computer's history, which already
-                            // holds the machines it connects to.
-                            if tab != .you {
-                                Text("All computers").tag(Self.allTag)
-                            }
                             ForEach(computers) { computer in
                                 Text(model.displayName(computer)).tag(computer.device)
                             }
                         }
                     } label: {
                         pickerLabel(
-                            showsAll ? "All computers" : selectedComputer.map(model.displayName) ?? "Computer",
+                            selectedComputer.map(model.displayName) ?? "Computer",
                             symbol: "desktopcomputer"
                         )
                     }
+                    Spacer(minLength: 0)
                 }
-                if machines.count > 1 {
+            }
+        } else {
+            let machines = computers.count > 1
+                ? store.allMachines(of: computers.map(\.device))
+                : selectedComputer.flatMap { store.machines[$0.device] } ?? displayed?.machines ?? []
+            if machines.count > 1 {
+                HStack(spacing: 8) {
                     Menu {
                         Picker("Machine", selection: $host) {
                             Text("All machines").tag(String?.none)
@@ -336,8 +335,8 @@ struct UsageScreen: View {
                     } label: {
                         pickerLabel(machines.first { $0.id == host }?.label ?? "All machines", symbol: "server.rack")
                     }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
             }
         }
     }
@@ -354,45 +353,37 @@ struct UsageScreen: View {
         .background(Color(.secondarySystemGroupedBackground), in: Capsule())
     }
 
-    /// Whether the computer picker reads "All computers"; You always names one.
-    private var showsAll: Bool {
-        allComputers && tab != .you
-    }
-
-    /// The computer picker's tag for all of them; no device id is empty.
-    private static let allTag = ""
-
+    /// The You computer picker's binding: the picked computer, else the
+    /// one followed.
     private var computerBinding: Binding<String> {
         Binding {
-            showsAll ? Self.allTag : selectedComputer?.device ?? Self.allTag
+            selectedComputer?.device ?? ""
         } set: { picked in
-            if picked == Self.allTag {
-                guard !allComputers else { return }
-                allComputers = true
-            } else {
-                guard allComputers || picked != selectedComputer?.device else { return }
-                allComputers = false
-                device = picked
-            }
-            host = nil
+            device = picked
         }
     }
 
     // MARK: State
 
-    /// Whether the all-computers sum shows: all of them, no machine picked.
+    /// Whether Cost or Tokens shows, which read across all computers.
+    private var acrossComputers: Bool {
+        tab.metric != nil && model.shownComputers.count > 1
+    }
+
+    /// Whether the all-computers sum shows: no machine picked.
     private var combining: Bool {
-        allComputers && host == nil && model.shownComputers.count > 1
+        acrossComputers && host == nil
     }
 
     /// Whether one machine is picked among all computers' machines.
     private var machineAcross: Bool {
-        allComputers && host != nil && model.shownComputers.count > 1
+        acrossComputers && host != nil
     }
 
-    /// The one computer read: the picked one, or, with all of them and a
-    /// machine picked, the computer that counts that machine in this range,
-    /// nil until the computers' summaries of the range are read.
+    /// The one computer read: with a machine picked across computers, the
+    /// one that counts it in this range (nil until the computers'
+    /// summaries of the range are read); else You's picked computer, or the
+    /// first online one.
     private var selectedComputer: Computer? {
         let computers = model.shownComputers
         if machineAcross, let host {
@@ -490,14 +481,5 @@ struct UsageScreen: View {
         }
         #endif
         return .cost
-    }
-
-    /// `-usageAll YES` opens on all computers, for screenshots.
-    private static var launchAll: Bool {
-        #if DEBUG
-        return UserDefaults.standard.bool(forKey: "usageAll")
-        #else
-        return false
-        #endif
     }
 }
