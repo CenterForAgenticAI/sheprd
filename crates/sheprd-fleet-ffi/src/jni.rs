@@ -48,7 +48,11 @@ pub unsafe extern "C" fn Java_org_sheprd_fleetlog_FleetLogNative_nativeCall(
         let get: ByteArrayRegion = std::mem::transmute(slot(GET_BYTE_ARRAY_REGION));
         let set: ByteArrayRegion = std::mem::transmute(slot(SET_BYTE_ARRAY_REGION));
 
-        let len = if request.is_null() { 0 } else { length(env, request) };
+        let len = if request.is_null() {
+            0
+        } else {
+            length(env, request)
+        };
         let len = usize::try_from(len).unwrap_or(0);
         let answer = if len > MAX_REQUEST {
             crate::call::refusal(&crate::Error::Bounds)

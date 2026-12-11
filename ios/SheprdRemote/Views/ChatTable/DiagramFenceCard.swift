@@ -8,20 +8,54 @@ import WebKit
 /// the desktop's card has. Tapping the picture opens it full screen to
 /// zoom. It keeps the diagram's proportions at the column's width, at most
 /// `maxHeight` points tall, so it never grows once shown. Callers route
-/// here only fences `FenceDiagram.draws` accepts; the palette follows the
-/// light or dark appearance.
+/// here fences `FenceDiagram.draws` accepts; the drawing runs off the main
+/// thread, the fence showing as code until it is ready, and for good when
+/// the library refuses it. The palette follows the light or dark appearance.
 struct DiagramFenceCard: View {
     static let maxHeight: CGFloat = 480
     @Environment(\.colorScheme) private var colorScheme
     let language: String
     let text: String
+    @State private var drawn: Drawn?
+
+    /// What one fence in one palette drew; nil `diagram` stays code.
+    private struct Drawn: Equatable {
+        let text: String
+        let dark: Bool
+        let diagram: FenceDiagram?
+    }
 
     var body: some View {
-        if let diagram = FenceDiagram.render(language: language, source: text, dark: colorScheme == .dark) {
-            DiagramCard(language: language, text: text, diagram: diagram)
-        } else {
-            CodeBlock(language: language, text: text)
+        let dark = colorScheme == .dark
+        let diagram = shown(dark: dark)
+        Group {
+            if let diagram {
+                DiagramCard(language: language, text: text, diagram: diagram)
+            } else {
+                CodeBlock(language: language, text: text)
+            }
         }
+        .task(id: "\(dark)\n\(text)") { await draw(dark: dark) }
+    }
+
+    /// The diagram drawn for this text and palette, by this card or kept
+    /// from an earlier one, so a row scrolled back draws at once.
+    private func shown(dark: Bool) -> FenceDiagram? {
+        if let drawn, drawn.text == text, drawn.dark == dark { return drawn.diagram }
+        return FenceDiagram.kept(language: language, source: text, dark: dark) ?? nil
+    }
+
+    private func draw(dark: Bool) async {
+        if let kept = FenceDiagram.kept(language: language, source: text, dark: dark) {
+            drawn = Drawn(text: text, dark: dark, diagram: kept)
+            return
+        }
+        let (language, text) = (language, text)
+        let diagram = await Task.detached(priority: .userInitiated) {
+            FenceDiagram.render(language: language, source: text, dark: dark)
+        }.value
+        guard !Task.isCancelled else { return }
+        drawn = Drawn(text: text, dark: dark, diagram: diagram)
     }
 }
 

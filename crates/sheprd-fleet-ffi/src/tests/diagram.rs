@@ -60,4 +60,3 @@ fn a_fence_past_the_caps_stays_code() {
     }));
     assert_eq!(refusal["kind"], "diagram");
 }
-

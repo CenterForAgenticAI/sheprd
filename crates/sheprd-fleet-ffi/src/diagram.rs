@@ -39,7 +39,11 @@ pub(crate) fn render(language: &str, source: &str, dark: bool) -> Result<Value> 
         .ok_or(Error::Diagram)?;
     let options = Options::default();
     let laid = layout::layout(&diagram, &Approx, &options, None);
-    let mut colors = if dark { Colors::dark() } else { Colors::light() };
+    let mut colors = if dark {
+        Colors::dark()
+    } else {
+        Colors::light()
+    };
     colors.background = "none".into();
     let mut measure = |text: &str, size: f32| Approx.width(text, size);
     let drawn = svg(&diagram, &laid, &colors, "", &[], &mut measure);
@@ -51,9 +55,7 @@ pub(crate) fn render(language: &str, source: &str, dark: bool) -> Result<Value> 
 fn within_caps(diagram: Diagram) -> Option<Diagram> {
     let nodes = diagram.nodes.len() + diagram.groups.len();
     let lines = diagram.edges.len() + diagram.messages.len() + diagram.notes.len();
-    let over = nodes > MAX_NODES
-        || lines > MAX_LINES
-        || layout::cost(&diagram, None) > MAX_COST;
+    let over = nodes > MAX_NODES || lines > MAX_LINES || layout::cost(&diagram, None) > MAX_COST;
     (!over && nodes + lines > 0).then_some(diagram)
 }
 
