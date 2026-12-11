@@ -16,7 +16,7 @@ getrandom.workspace              = true
 httparse                         = { optional = true, workspace = true }
 sheprd-backend.workspace          = true
 sheprd-client.workspace           = true
-sheprd-control-protocol.workspace = true
+sheprd-control-protocol = { optional = true, workspace = true }
 sheprd-core-client.workspace      = true
 sheprd-credentials.workspace      = true
 sheprd-session.workspace          = true
@@ -41,7 +41,7 @@ webpki-roots                     = { optional = true, workspace = true }
 zeroize.workspace                = true
 
 [target.'cfg(unix)'.dependencies]
-nix.workspace    = true
+nix = { optional = true, workspace = true }
 rustix.workspace = true
 
 [dev-dependencies]
@@ -53,7 +53,7 @@ tmux = ["dep:sheprd-tmux"]
 # Machines from cloud providers as devices: the saved device list, the
 # connector, and running scripts on them. Turned on by each provider below;
 # not useful alone.
-cloud = ["sheprd-client/cloud", "sheprd-vcs/cloud"]
+cloud = ["sheprd-client/cloud", "sheprd-vcs/cloud", "dep:sheprd-control-protocol"]
 # Azure VMs and Container Apps sandboxes, reached over the data plane's exec stream.
 azure = ["cloud", "sheprd-client/azure", "dep:rustls", "dep:tungstenite", "dep:webpki-roots"]
 boat = ["cloud", "sheprd-client/boat"]
@@ -65,7 +65,7 @@ container = ["cloud", "sheprd-client/container"]
 daytona = ["cloud", "sheprd-client/daytona"]
 # Sandboxes on a self-hosted OpenSandbox server, with this app as their exec relay.
 opensandbox = ["cloud", "sheprd-client/opensandbox", "dep:rustls", "dep:tungstenite", "dep:webpki-roots"]
-railway = ["cloud", "sheprd-client/railway"]
+railway = ["cloud", "sheprd-client/railway", "dep:nix"]
 # Fly Sprites, with this app as their exec relay.
 sprites = ["cloud", "sheprd-client/sprites", "dep:rustls", "dep:tungstenite", "dep:webpki-roots"]
 # Shared fixtures (provider settings, a mock server) for the app's own tests.
