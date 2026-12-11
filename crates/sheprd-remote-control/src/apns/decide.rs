@@ -131,7 +131,7 @@ pub(crate) fn decide(
             })
         }
         Change::Status {
-            status: Status::Failed { message },
+            status: Status::Failed { message, .. },
         } if running => {
             let mut state = state(before, Phase::Failed, now(before, &before.plan));
             state.summary = Some(excerpt(message));

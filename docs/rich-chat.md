@@ -137,6 +137,39 @@ after a restart and appears in every window that shows the pane.
 `sheprd-acp` reports its status to herdr-core with OSC 7501, so the pane's
 activity dot behaves as it does in Herdr.
 
+### Status marks
+
+`Transcript::standing` in `sheprd-chat-protocol` is the one reading of where a
+chat stands. `sheprd-acp` reports it, and the window's marks show it:
+
+- **Reports.** A permission request, a question, a sign-in, and a failed
+  session all reach Herdr 1 as `blocked`; a chat still starting is `idle`, so
+  its start is not announced as a finished turn. An agent that exited is `idle`
+  too, unless it quit signed out: signing in is what starts it again. A report Herdr does not take
+  is sent again every two seconds until it does.
+- **Marks.** While the window is attached to a chat, its agent row, tab,
+  workspace, and Overview row show the chat's own standing
+  (`sidebar/agents/live.rs`). The daemon's status stands for agents with no
+  chat here, for observed agents, and for whether a finished turn was seen.
+- **Work past the turn.** A background shell or sub-agent keeps an idle
+  agent's row, tab, and workspace on the working mark. A finished turn not yet
+  seen stays `done` on the tab and workspace, and in the Overview a finished
+  turn counts as finished whatever still runs.
+
+- **Detail.** A chat's agent row ends with a word: how long its turn has run
+  (by the minute, as the sidebar is cached), Question, Permission, Sign in,
+  Failed, Starting, how much still runs past the turn, or how long ago it
+  answered. A failed chat, one starting, and one with only background work
+  draw marks of their own in every status set. A tab or workspace draws one
+  only when it holds for each of its agents in that status, so a failure never
+  hides a question.
+- **Restart.** A failed status says whether the agent `restarts`; then
+  `Command::Restart` starts it again in its own session. The phone apps offer
+  it on the chat's row.
+
+Sounds, notifications, the app badge, lock release, waits, and the order of
+the agents list follow the reported status, never the marks.
+
 The window attaches to this computer's core and cores on saved SSH, cloud,
 and WSL hosts. The host's own ACP opens its endpoint through the existing
 authenticated transport; identical terminal IDs on different hosts keep

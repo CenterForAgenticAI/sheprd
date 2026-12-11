@@ -482,7 +482,7 @@ impl RowLayout for Orca {
                 line.keep(
                     div()
                         .debug_selector(|| format!("status-{key}"))
-                        .text_color(rgb(cx.indicators.color(agent.status))),
+                        .text_color(rgb(cx.indicators.word_color(agent.status))),
                     text,
                     glyph_at(font, font.size),
                     0.3,

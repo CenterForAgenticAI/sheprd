@@ -72,6 +72,8 @@ pub(crate) enum Mark {
     /// it, if any runs in it.
     Herdr {
         status: AgentStatus,
+        /// Drawn in place of the status's own mark, for a chat that says more.
+        mark: Option<crate::sidebar::ChatMark>,
         agent: Option<AgentIcon>,
     },
     /// A browser tab's kind: a globe, a diff, a file, or an editor's mark.
@@ -92,6 +94,17 @@ impl Mark {
             Self::Herdr { .. } => Lead::Status,
             Self::Icon(_) | Self::Favicon(_) => Lead::Icon,
         }
+    }
+
+    /// A Herdr tab's mark showing `shown` instead.
+    pub(crate) fn with_status(
+        mut self,
+        (shown, drawn): (AgentStatus, Option<crate::sidebar::ChatMark>),
+    ) -> Self {
+        if let Self::Herdr { status, mark, .. } = &mut self {
+            (*status, *mark) = (shown, drawn);
+        }
+        self
     }
 }
 
@@ -388,8 +401,12 @@ fn lead_mark(
     cx: &TabContext<'_>,
 ) -> Option<AnyElement> {
     match mark {
-        Mark::Herdr { status, .. } => (mark.lead() == Lead::Status).then(|| {
-            status_indicator(*status, cx.font, cx.indicators)
+        Mark::Herdr {
+            status,
+            mark: drawn,
+            ..
+        } => (mark.lead() == Lead::Status).then(|| {
+            status_indicator(*status, cx.font, cx.indicators.marked(*drawn))
                 .mt_0()
                 .debug_selector(probe.status(cx.slot))
                 .into_any_element()

@@ -27,7 +27,7 @@ sheprd-memory.workspace        = true
 sheprd-core-client.workspace   = true
 sheprd-t3.workspace            = true
 sheprd-tmux = { optional = true, workspace = true }
-sheprd-traces.workspace        = true
+sheprd-traces                  = { features = ["card"], workspace = true }
 ratatui.workspace             = true
 serde.workspace               = true
 serde_json.workspace          = true

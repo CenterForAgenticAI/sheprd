@@ -243,7 +243,7 @@ fn an_agent_that_cannot_start_leaves_the_choice_open() {
         source: std::io::Error::from(std::io::ErrorKind::NotFound),
     };
     harness.session.launch_failed(&error);
-    let Status::Failed { message } = &harness.transcript().status else {
+    let Status::Failed { message, .. } = &harness.transcript().status else {
         panic!("expected a failure");
     };
     assert!(message.starts_with("could not start the agent `codex-acp`: "));

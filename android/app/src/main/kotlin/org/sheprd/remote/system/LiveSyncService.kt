@@ -19,7 +19,13 @@ import org.sheprd.remote.SheprdApp
 class LiveSyncService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = SheprdApp.from(this)
-        val notif = SheprdNotifications.buildLiveNotification(this, app.fleet.state.value, app.fleet.settings.value)
+        val notif = SheprdNotifications.buildLiveNotification(
+            this,
+            app.fleet.state.value,
+            app.fleet.settings.value,
+            // Nothing refreshes this copy, so it must not hold a Live Update chip.
+            promote = false,
+        )
             ?: NotificationCompat.Builder(this, SheprdNotifications.CHANNEL_LIVE)
                 .setSmallIcon(R.drawable.ic_sheprd_tile)
                 .setContentTitle("Sheprd connected")

@@ -396,6 +396,7 @@ impl SheprdWindow {
             updater: updater::Updater::default(),
             usage: Default::default(),
             usage_activity: Default::default(),
+            usage_you: Default::default(),
             version_notice_shown: false,
             viewer: Default::default(),
             viewport_width: 0.,

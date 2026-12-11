@@ -60,12 +60,12 @@ class AccountModelsTests {
     }
 
     @Test
-    fun `usage lists the accounts nearest their limit, one on two computers once`() {
+    fun `usage lists every account with a limit, tightest first, one on two computers once`() {
         fun reading(id: String, used: Double) =
             ProviderReading(id = id, name = id, email = "$id@example.org", windows = listOf(UsageWindow(label = "Weekly", usedPercent = used)))
         val first = ProviderUsage(providers = listOf(reading("codex", 20.0), reading("claude", 80.0), ProviderReading("openrouter", "OpenRouter")))
         val second = ProviderUsage(providers = listOf(reading("claude", 80.0), reading("gemini", 50.0)))
-        assertEquals(listOf("claude", "gemini"), tightestAccounts(listOf(first, second), nowMs = 0).map { it.id })
+        assertEquals(listOf("claude", "gemini", "codex"), tightestAccounts(listOf(first, second), nowMs = 0).map { it.id })
     }
 
     private fun lease(login: String, host: String = "github.com") = GitHubLeaseInfo(host = host, login = login, computerName = "studio")
