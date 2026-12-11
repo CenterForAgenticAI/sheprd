@@ -279,9 +279,8 @@ impl Store {
         });
     }
 
-    /// Holds `list` without any computer to share it with, for tests of
-    /// what draws it.
-    #[cfg(test)]
+    /// Holds `list` without any computer to share it with, for tests and
+    /// the native chat preview (`chat::preview`) of what draws it.
     pub(crate) fn hold(cx: &mut App, list: TextShortcuts) {
         cx.set_global(Self {
             list: Arc::new(list),
