@@ -259,3 +259,71 @@ fn only_the_branchs_pull_request_leads_and_the_rest_are_mentioned(cx: &mut TestA
     assert_eq!(opens("chat-rail-pull-request-0", cx).as_deref(), Some(OWN));
     assert_eq!(opens("chat-rail-pull-request-1", cx).as_deref(), Some(URL));
 }
+
+#[gpui::test]
+fn the_branchs_ready_pull_request_offers_merge_now(cx: &mut TestAppContext) {
+    use crate::chat::rail_merge::{Armed, MERGE_NOW, MergeButton};
+    use std::time::Instant;
+    const OWN: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1400";
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let tree = snapshot.workspaces[0].worktree.as_mut().unwrap();
+        tree.key = crate::sidebar::layout_tests::REPO_KEY.into();
+    });
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = idle(vec![agent(1, "Opened it.")])
+    else {
+        unreachable!("idle is a snapshot");
+    };
+    let mut pull = PullRequest::parse(OWN).unwrap();
+    pull.actions = vec![PullRequestAction::Created];
+    transcript.pull_requests = vec![pull];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    let seed = |pr: crate::pull_request::PullRequest, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.seed_chat_own_pull_request("w1:p1", pr);
+            cx.notify();
+        });
+        poll(&view, &program, cx);
+    };
+
+    // Its checks have not all passed: nothing to merge yet.
+    let mut pr = crate::pull_request::fixture().unwrap();
+    pr.url = OWN.into();
+    seed(pr, cx);
+    assert!(cx.debug_bounds("chat-rail-pull-request-0").is_some());
+    assert!(cx.debug_bounds(MERGE_NOW).is_none(), "not ready");
+
+    // Green and clean, it offers the merge; the first click only arms it.
+    let mut pr = crate::pull_request::green_fixture().unwrap();
+    pr.url = OWN.into();
+    seed(pr, cx);
+    let button = cx.debug_bounds(MERGE_NOW).expect("merge now");
+    let state = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |window, _| {
+            let pr = window.rail_pull_request(OWN);
+            let armed = Armed {
+                pane: "w1:p1",
+                button: MERGE_NOW,
+                url: OWN,
+            };
+            window
+                .rail_merge
+                .button(armed, pr.as_deref(), Instant::now())
+        })
+    };
+    assert_eq!(state(cx), MergeButton::Ready);
+    cx.simulate_click(button.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert_eq!(state(cx), MergeButton::Confirm);
+    assert!(cx.debug_bounds(MERGE_NOW).is_some(), "it waits for the second");
+}

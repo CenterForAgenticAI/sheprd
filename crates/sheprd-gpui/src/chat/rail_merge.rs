@@ -21,6 +21,10 @@ mod tests;
 /// How long an armed confirmation waits for its second click.
 pub(crate) const CONFIRM_FOR: Duration = Duration::from_secs(5);
 
+/// The Pull requests section's Merge now button's id, which arms its
+/// confirmation apart from any agent button merging the same pull request.
+pub(crate) const MERGE_NOW: &str = "chat-rail-merge-now";
+
 #[derive(Default)]
 pub(crate) struct RailMerge {
     actions: pr_actions::Actions,

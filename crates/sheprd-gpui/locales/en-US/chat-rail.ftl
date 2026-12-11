@@ -55,6 +55,10 @@ chat-rail-send-failed = Could not send: { $error }
 chat-rail-send-confirm = Send this to the agent as your message?
 chat-rail-send-go = Send
 chat-rail-send-cancel = Cancel
+# The Pull requests section's button on the branch's own pull request once
+# it is ready: it merges, or adds it to its base's merge queue.
+chat-rail-merge-now = Merge now
+chat-rail-merge-queue = Add to merge queue
 chat-rail-merge-confirm = Confirm merge #{ $number }
 chat-rail-merge-running = Merging…
 chat-rail-merge-not-ready = Not ready to merge: it needs passing checks and no conflicts
