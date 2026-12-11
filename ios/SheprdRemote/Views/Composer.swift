@@ -213,7 +213,7 @@ struct Composer: View {
                 Task { await dictation.start() }
             } label: {
                 Image(systemName: "mic").font(.title3).foregroundStyle(.secondary)
-                    .frame(width: 40, height: 44).contentShape(.rect)
+                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .disabled(readOnly)

@@ -44,7 +44,7 @@ struct IconCircleButton: View {
         if inline {
             Button(action: action) {
                 Image(systemName: systemImage).font(.title3)
-                    .frame(width: 40, height: Tokens.Size.tapTargetIOS)
+                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -85,7 +85,7 @@ struct ComposerCircleStyle: ButtonStyle {
             .frame(width: Tokens.Size.iconCircle, height: Tokens.Size.iconCircle)
             .background(fill, in: .circle)
             .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.35)
-            .frame(width: 40, height: Tokens.Size.tapTargetIOS)
+            .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
             .contentShape(.rect)
     }
 }
