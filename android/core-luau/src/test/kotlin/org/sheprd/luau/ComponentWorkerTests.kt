@@ -11,9 +11,13 @@ import org.junit.Test
 
 class ComponentWorkerTests {
     private val outcomes = LinkedBlockingQueue<Any>()
+    private val answered = LinkedBlockingQueue<Boolean>()
     private val sent = LinkedBlockingQueue<String>()
     private val worker = ComponentWorker<String>(
-        onShown = { owner, run, shown -> outcomes.add(Triple(owner, run, shown)) },
+        onShown = { owner, run, shown, answers ->
+            outcomes.add(Triple(owner, run, shown))
+            answered.add(answers)
+        },
         onSent = { _, _, text -> sent.add(text) },
     )
 
@@ -59,6 +63,7 @@ class ComponentWorkerTests {
         worker.send("a", JsonPrimitive("later"))
         assertEquals("0", text(next()))
         assertEquals("10", text(next()))
+        assertEquals("only the timer's view answers nothing", listOf(true, true, false), answered.toList())
         assertNull(outcomes.poll(1500, TimeUnit.MILLISECONDS))
         assertTrue(sent.isEmpty())
     }
@@ -100,5 +105,60 @@ class ComponentWorkerTests {
         worker.send("0", JsonPrimitive("add"))
         worker.send("1", JsonPrimitive("add"))
         assertEquals("1", (next() as Triple<*, *, *>).first)
+    }
+
+    @Test
+    fun aTimerWaitsUntilItsChatShows() {
+        worker.load("a", 1, counter)
+        next()
+        worker.show { it != "a" }
+        worker.send("a", JsonPrimitive("later"))
+        assertEquals("0", text(next()))
+        assertNull(outcomes.poll(1500, TimeUnit.MILLISECONDS))
+        // A tap still works, and leaves it the one timer it has.
+        worker.send("a", JsonPrimitive("later"))
+        assertEquals("0", text(next()))
+        worker.show { true }
+        assertEquals("10", text(next()))
+        assertNull(outcomes.poll(1500, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun timersCannotKeepAComponentRunning() {
+        val most = 300_000_000L
+        val views = LinkedBlockingQueue<Long>()
+        ComponentWorker<String>(
+            onShown = { _, _, shown, _ ->
+                assertTrue("$shown", shown is Shown.Drawn)
+                views.add(System.nanoTime())
+            },
+            onSent = { _, _, _ -> },
+            maxUntouched = most,
+        ).use { worker ->
+            // Works for a while each time, and always sets another timer.
+            worker.load(
+                "a", 1,
+                """
+                local text = string.rep("x", 100000)
+                return herdr.mod {
+                  update = function(state, msg)
+                    if msg == "tick" then for _ = 1, 400 do text:upper() end end
+                    return state, { herdr.timer(1, "tick") }
+                  end,
+                  view = function() return nil end,
+                }
+                """,
+            )
+            worker.send("a", JsonPrimitive("go"))
+            repeat(3) { assertTrue(views.poll(10, TimeUnit.SECONDS) != null) }
+            var ticks = 1
+            while (views.poll(3, TimeUnit.SECONDS) != null) {
+                ticks += 1
+                assertTrue("it never stopped", ticks < 60)
+            }
+            // It is still there: a tap answers, and its timers run again.
+            worker.send("a", JsonPrimitive("go"))
+            repeat(2) { assertTrue(views.poll(10, TimeUnit.SECONDS) != null) }
+        }
     }
 }

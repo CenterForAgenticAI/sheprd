@@ -218,7 +218,13 @@ sealed interface Node {
 
     @Serializable
     @SerialName("input")
-    data class Input(val id: String, val label: String? = null, val value: String, val placeholder: String) : Node
+    data class Input(
+        val id: String,
+        val label: String? = null,
+        /** What the field shows; without one it keeps what is typed. */
+        val value: String? = null,
+        val placeholder: String,
+    ) : Node
 
     /** A select's or tabs' fields, which are the same. */
     interface Choice {

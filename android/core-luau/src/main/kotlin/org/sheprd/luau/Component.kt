@@ -16,7 +16,7 @@ internal data class Limits(
     val interrupts: Long = 400_000,
     val memory: Long = 4L * 1024 * 1024,
     /** Wall time, which the checks do not bound when each does much. */
-    val milliseconds: Long = 5_000,
+    val milliseconds: Long = 2_000,
 )
 
 /**

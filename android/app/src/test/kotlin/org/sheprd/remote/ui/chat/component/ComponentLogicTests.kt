@@ -10,34 +10,25 @@ import org.sheprd.luau.Tone
 
 class ComponentLogicTests {
     @Test
-    fun lateEchoesLeaveWhatIsTyped() {
+    fun whatIsTypedStaysUntilTheComponentAnsweredAllOfIt() {
         val field = Field("")
         field.change("a")
         field.change("ab")
-        field.change("abc")
-        field.drew("a")
-        assertEquals("abc", field.value)
-        field.drew("abc")
-        assertEquals("abc", field.value)
+        field.drew("a", busy = true)
+        assertEquals("ab", field.value)
+        field.drew("ab", busy = false)
+        assertEquals("ab", field.value)
     }
 
     @Test
-    fun aValueTheComponentChoseReplacesWhatIsTyped() {
-        val field = Field("")
-        field.change("abc")
-        field.drew("ABC")
-        assertEquals("ABC", field.value)
-        // Its old echoes are forgotten, so it may choose the typed value too.
-        field.drew("abc")
-        assertEquals("abc", field.value)
-    }
-
-    @Test
-    fun clearingAFieldAfterSendingIsTheComponentsChoice() {
-        val field = Field("")
-        field.change("note")
-        field.drew("note")
-        field.drew("")
+    fun theComponentsAnswerReplacesWhatIsTyped() {
+        val field = Field("80")
+        field.change("80x")
+        // It refuses the edit, so it draws what it drew before.
+        field.drew("80", busy = false)
+        assertEquals("80", field.value)
+        field.change("808")
+        field.drew("", busy = false)
         assertEquals("", field.value)
     }
 

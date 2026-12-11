@@ -11,7 +11,9 @@ import UIKit
 ///
 /// A component is the agent's, so it is untrusted: it sees nothing of the
 /// app, has no files or network, and only a tap lets it put a result in the
-/// message box, for the person to send.
+/// message box, for the person to send. It runs on MoonKit's thread for
+/// background programs, never the main one, and its timers only run while
+/// the chat shows, for so long between taps.
 @MainActor
 @Observable
 final class ChatComponents {
@@ -24,6 +26,11 @@ final class ChatComponents {
     /// Row ids, the one shown last at the end.
     @ObservationIgnored private var shown: [String] = []
 
+    /// Whether the chat is on screen; timers wait until it is.
+    var onScreen = true {
+        didSet { if onScreen, !oldValue { components.values.forEach { $0.fireLate() } } }
+    }
+
     nonisolated init() {}
 
     /// The component the row `id` shows, started first when `source` is new
@@ -32,7 +39,12 @@ final class ChatComponents {
         shown.removeAll { $0 == id }
         shown.append(id)
         if let component = components[id], component.source == source { return component }
-        let component = ChatComponent(source: source) { [weak self] in self?.results.append($0) }
+        let component = ChatComponent(
+            source: source,
+            sent: { [weak self] in self?.results.append($0) },
+            onScreen: { [weak self] in self?.onScreen ?? false },
+            restart: { [weak self] in self?.restart(id) }
+        )
         components[id]?.pause()
         components[id] = component
         if settling { component.startSoon() } else { component.start() }
@@ -44,6 +56,27 @@ final class ChatComponents {
     func takeResults() -> [String] {
         defer { results = [] }
         return results
+    }
+
+    /// Runs the component at `id` again from the start, making room for it.
+    private func restart(_ id: String) {
+        guard let component = components[id] else { return }
+        shown.removeAll { $0 == id }
+        shown.append(id)
+        component.start()
+        makeRoom()
+    }
+
+    var isEmpty: Bool { components.isEmpty }
+
+    /// Drops the components whose messages the chat no longer holds. One
+    /// that is only filtered or scrolled away is still held.
+    func retain(_ held: (String) -> Bool) {
+        for (id, component) in components where !held(id) {
+            component.pause()
+            components[id] = nil
+            shown.removeAll { $0 == id }
+        }
     }
 
     private func makeRoom() {
@@ -69,17 +102,29 @@ final class ChatComponent {
     /// The person asked for its source rather than its view.
     var showsCode = false
 
+    /// Runs it again from the start, after a pause or a problem.
+    @ObservationIgnored let restart: () -> Void
     @ObservationIgnored private let sent: (String) -> Void
+    @ObservationIgnored private let onScreen: () -> Bool
     /// The wait to start, then the one timer it may have.
     @ObservationIgnored private var waiting: Task<Void, Never>?
-    /// A timer is calling it, not a tap.
-    @ObservationIgnored private var untouched = false
+    /// What its timer says, once that fired with the chat off screen.
+    @ObservationIgnored private var late: LuauValue??
+    /// How long it has run since the last tap.
+    @ObservationIgnored private var untouched = Duration.zero
+    /// The last message that put a result in the message box.
+    @ObservationIgnored private var lastSent: Int?
     /// Opens a page a tap asked for.
     @ObservationIgnored var open: (URL) -> Void = { _ in }
 
-    init(source: String, sent: @escaping (String) -> Void) {
+    fileprivate init(
+        source: String, sent: @escaping (String) -> Void,
+        onScreen: @escaping () -> Bool, restart: @escaping () -> Void
+    ) {
         self.source = source
         self.sent = sent
+        self.onScreen = onScreen
+        self.restart = restart
     }
 
     isolated deinit { waiting?.cancel() }
@@ -91,22 +136,25 @@ final class ChatComponent {
     /// Why it does not draw, for a person and the agent to read.
     var problem: String? {
         guard case let .running(workspace) = state else { return nil }
-        return workspace.problem(of: Workspace.shell)?.message ?? workspace.problems["messages"]?.message
+        return workspace.problem(of: Workspace.shell)?.message
     }
 
     /// Runs it from the start.
-    func start() {
-        waiting?.cancel()
-        waiting = nil
+    fileprivate func start() {
+        stop()
         guard let dialect = Self.dialect else {
             state = .paused
             return
         }
-        let workspace = Workspace(program: source, style: Self.style, dialect: dialect, limits: Self.limits)
-        workspace.answer = { [weak self] what, message, _ in self?.answer(what, message) ?? false }
-        untouched = true
+        let workspace = Workspace(program: source, style: Self.style, dialect: dialect, limits: Self.limits, background: true)
+        workspace.answer = { [weak self, unowned workspace] what, message, _ in
+            self?.answer(what, message, to: workspace.cause) ?? false
+        }
+        workspace.ran = { [weak self] cause, took in
+            guard let self else { return }
+            untouched = Self.tapped(cause) ? .zero : untouched + took
+        }
         workspace.reload()
-        untouched = false
         state = .running(workspace)
     }
 
@@ -119,27 +167,43 @@ final class ChatComponent {
     }
 
     fileprivate func pause() {
-        waiting?.cancel()
-        waiting = nil
+        stop()
         state = .paused
     }
 
-    private func answer(_ what: String, _ message: LuauValue) -> Bool {
+    private func stop() {
+        waiting?.cancel()
+        waiting = nil
+        late = nil
+        untouched = .zero
+        lastSent = nil
+        if case let .running(workspace) = state { workspace.stop() }
+    }
+
+    /// Whether a tap, rather than a timer or its start, made it run. Only
+    /// `timerFired` marks a message so: MoonUI makes the others itself.
+    private static func tapped(_ cause: Workspace.Cause) -> Bool {
+        cause.message.map { $0["timer"] == nil } ?? false
+    }
+
+    private func answer(_ what: String, _ message: LuauValue, to cause: Workspace.Cause) -> Bool {
         switch what {
         case "send":
-            // Only a tap sends, so a timer cannot fill the message box.
-            if !untouched {
+            // Only a tap sends, so a timer cannot fill the message box. One
+            // result per tap: a newer one would only bury it.
+            if Self.tapped(cause), lastSent != cause.number {
+                lastSent = cause.number
                 sent(ComponentFence.sent(summary: message["summary"]?.string ?? "", json: message["data"].flatMap(Self.json)))
             }
         case "timer":
-            guard waiting == nil, let after = message["after"]?.number, after.isFinite else { break }
+            guard waiting == nil, late == nil, let after = message["after"]?.number, after.isFinite else { break }
             let msg = message["msg"]
             waiting = Task { [weak self] in
                 guard (try? await Task.sleep(for: .seconds(min(max(after, 1), 86_400)))) != nil else { return }
                 self?.timerFired(msg)
             }
         case "open":
-            guard !untouched, let text = message["url"]?.string, text.utf8.count <= 2048,
+            guard Self.tapped(cause), let text = message["url"]?.string, text.utf8.count <= 2048,
                   let url = URL(string: text), url.scheme?.lowercased() == "https", url.host() != nil
             else { break }
             open(url)
@@ -151,22 +215,37 @@ final class ChatComponent {
 
     private func timerFired(_ msg: LuauValue?) {
         waiting = nil
-        guard case let .running(workspace) = state else { return }
-        untouched = true
-        defer { untouched = false }
-        var event: [String: LuauValue] = [:]
+        guard case let .running(workspace) = state, problem == nil else { return }
+        guard onScreen() else {
+            late = .some(msg)
+            return
+        }
+        // It keeps what it drew; a tap lets its timers run again.
+        guard untouched < Self.maxUntouched else { return }
+        var event: [String: LuauValue] = ["timer": .bool(true)]
         event["msg"] = msg
         workspace.send(.fields(event), to: Workspace.shell)
     }
 
+    /// Fires the timer that came due while the chat was off screen.
+    fileprivate func fireLate() {
+        guard let msg = late else { return }
+        late = nil
+        timerFired(msg)
+    }
+
     // MARK: What every component runs with
+
+    /// How long its timers may keep it running, all together, before it
+    /// needs a tap: each run is bounded, but every one can set another off.
+    static let maxUntouched = Duration.seconds(5)
 
     /// Tighter than the app's own screens, as the desktop holds these
     /// tighter than mods a person installed.
     private static var limits: Limits {
         var limits = Limits()
         limits.budget = 400_000
-        // It runs on the main thread.
+        // All components take turns on one thread.
         limits.seconds = 1
         limits.memory = 4 * 1024 * 1024
         return limits

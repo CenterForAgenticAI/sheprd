@@ -9,6 +9,8 @@ use serde_json::{Value as Json, json};
 use sheprd_luau::{Meter, Policy};
 use std::{fs, path::PathBuf};
 
+mod tree;
+
 const KIT: &str = include_str!("../../../../design/components/kit.luau");
 
 struct Phone {
@@ -128,8 +130,16 @@ fn fixtures_draw_as_recorded_and_on_the_desktop() {
                 drawn.insert("send".into(), msg.clone());
                 drawn.insert("effects".into(), effects);
             }
-            desktop.module.view(&State::default(), now).unwrap();
-            drawn.insert("view".into(), phone.view().unwrap());
+            let view = phone.view().unwrap();
+            let desktop = desktop.module.view(&State::default(), now).unwrap();
+            assert_eq!(
+                view,
+                desktop.as_ref().map_or(Json::Null, tree::drawn),
+                "{} after {:?}: the phone's tree, then the desktop's",
+                path.display(),
+                step.get("send")
+            );
+            drawn.insert("view".into(), view);
             found.push(Json::Object(drawn));
         }
         if std::env::var_os("UPDATE_FIXTURES").is_some() {
@@ -142,11 +152,12 @@ fn fixtures_draw_as_recorded_and_on_the_desktop() {
     assert!(seen >= 3, "{seen} fixtures");
 }
 
+fn plain(data: &Data) -> Json {
+    let lua = Lua::new();
+    json(&data.to_lua(&lua).unwrap())
+}
+
 fn effect(effect: &Effect) -> Json {
-    let plain = |data: &Data| {
-        let lua = Lua::new();
-        json(&data.to_lua(&lua).unwrap())
-    };
     let mut found = match effect {
         Effect::Send { summary, data } => {
             json!({ "effect": "send", "summary": summary, "data": plain(data) })

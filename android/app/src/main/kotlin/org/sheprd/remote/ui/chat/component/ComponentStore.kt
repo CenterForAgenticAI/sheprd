@@ -59,11 +59,14 @@ internal class ComponentStore(private val onSent: (ComponentKey, String) -> Unit
     /** The keys in [slots], the one shown anew longest ago first. */
     private val order = LinkedHashSet<ComponentKey>()
     private var runs = 0L
+
+    /** The chats a screen shows, once for each that does. */
+    private val onScreen = mutableListOf<PaneKey>()
     private val worker = ComponentWorker<ComponentKey>(
-        onShown = { key, run, shown ->
+        onShown = { key, run, shown, answers ->
             current(key, run) { slot ->
                 slot.shown = shown
-                slot.waiting = (slot.waiting - 1).coerceAtLeast(0)
+                if (answers) slot.waiting -= 1 else if (shown !is Shown.Drawn) slot.waiting = 0
             }
         },
         onSent = { key, run, text -> current(key, run) { onSent(key, text) } },
@@ -87,6 +90,23 @@ internal class ComponentStore(private val onSent: (ComponentKey, String) -> Unit
         val slot = slots[key] ?: return
         slot.waiting += 1
         worker.send(key, msg)
+    }
+
+    /** A screen shows [chat] now, so its components' timers run. */
+    fun enter(chat: PaneKey) {
+        onScreen += chat
+        tellWorker()
+    }
+
+    /** That screen went; timers wait until another shows [chat]. */
+    fun leave(chat: PaneKey) {
+        onScreen -= chat
+        tellWorker()
+    }
+
+    private fun tellWorker() {
+        val chats = onScreen.toSet()
+        worker.show { it.chat in chats }
     }
 
     /** Drops [chat]'s components that are not in [rows] any more. */

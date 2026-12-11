@@ -204,11 +204,13 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         super.viewWillAppear(animated)
         claimBars(for: table)
         follower.resume()
+        store.components.onScreen = true
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         follower.pause()
+        store.components.onScreen = false
     }
 
     override func didMove(toParent parent: UIViewController?) {
@@ -395,6 +397,19 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             append("problem", .problem(problem), signature: problem.hashValue)
         }
 
+        // Components go with their messages, not when a filter hides them.
+        if !store.components.isEmpty {
+            let entries = Set(transcript.entries.map { "\($0.id)" })
+            let drawn = Set(nextIDs.compactMap(Self.markdownEntry))
+            store.components.retain { id in
+                guard let entry = Self.markdownEntry(id), entries.contains(entry) else { return false }
+                if case let .markdownBlock(.code(language, text))? = nextRows[id]?.kind {
+                    return ComponentFence.runs(language, text)
+                }
+                return !drawn.contains(entry)
+            }
+        }
+
         let oldIDs = orderedIDs
         let oldRows = rowsByID
         var reconfigureIDs: [String] = []
@@ -460,6 +475,12 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         var ds = dataSource.snapshot()
         ds.reloadItems(ds.itemIdentifiers)
         dataSource.applySnapshotUsingReloadData(ds)
+    }
+
+    /// The message a Markdown block's row is part of.
+    private static func markdownEntry(_ id: String) -> String? {
+        let parts = id.split(separator: "/")
+        return parts.count == 3 && parts[0] == "md" ? String(parts[1]) : nil
     }
 
     private static func idString(_ id: ChatTurnRow.ID) -> String {

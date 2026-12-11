@@ -72,8 +72,9 @@ private const val MAX_INPUT = 2048
 /** The control's value for [id]: what the person last set, until the component chooses another. */
 @Composable
 private fun <T : Any> field(id: String, drawn: T): Field<T> {
-    val field = LocalComponentActions.current.slot.field(id, drawn)
-    LaunchedEffect(field, drawn) { field.drew(drawn) }
+    val slot = LocalComponentActions.current.slot
+    val field = slot.field(id, drawn)
+    LaunchedEffect(field, drawn, slot.busy) { field.drew(drawn, slot.busy) }
     return field
 }
 
@@ -118,7 +119,8 @@ private fun Modifier.face(): Modifier {
 @Composable
 internal fun InputElement(input: Node.Input) {
     val actions = LocalComponentActions.current
-    val field = field(input.id, input.value)
+    val drawn = input.value
+    val field = if (drawn == null) actions.slot.field(input.id, "") else field(input.id, drawn)
     val text = TextScale.NORMAL.style
     BasicTextField(
         value = field.value,

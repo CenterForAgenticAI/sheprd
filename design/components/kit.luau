@@ -443,7 +443,7 @@ local elements: { [string]: (props: any, at: string, depth: number) -> Map } = {
 		return {
 			id = id(props, at),
 			label = optional(props.label, `{at}.label`, MAX_LABEL),
-			value = optional(props.value, `{at}.value`, 2048) or "",
+			value = optional(props.value, `{at}.value`, 2048),
 			placeholder = optional(props.placeholder, `{at}.placeholder`, MAX_LABEL) or "",
 		}
 	end,

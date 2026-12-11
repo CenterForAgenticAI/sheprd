@@ -59,6 +59,8 @@ struct ChatComponentCard: View {
                         .font(.footnote).foregroundStyle(Tokens.ToneInk.attention)
                         .textSelection(.enabled)
                 }
+            } else if workspace.drawing(of: Workspace.shell).tree == nil {
+                note("Starting…")
             } else {
                 MoonInline().environment(workspace)
             }
@@ -72,11 +74,18 @@ struct ChatComponentCard: View {
     private func again(@ViewBuilder _ reason: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
             reason().frame(maxWidth: .infinity, alignment: .leading)
-            Button("Run Again") { component.start() }.buttonStyle(.bordered)
+            Button("Run Again") { component.restart() }.buttonStyle(.bordered)
         }
     }
 
     private func toggle(_ title: LocalizedStringKey, _ symbol: String) -> some View {
+        HStack(spacing: Tokens.Space.s) {
+            if case let .running(workspace) = component.state { LateSpinner(busy: workspace.isAnswering) }
+            toggleButton(title, symbol)
+        }
+    }
+
+    private func toggleButton(_ title: LocalizedStringKey, _ symbol: String) -> some View {
         Button { component.showsCode.toggle() } label: {
             Label(title, systemImage: symbol)
                 .font(.caption).foregroundStyle(.secondary)
@@ -84,5 +93,22 @@ struct ChatComponentCard: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Shows that a component's answer is late; most come within a frame.
+private struct LateSpinner: View {
+    let busy: Bool
+    @State private var late = false
+
+    var body: some View {
+        Group {
+            if late { ProgressView().controlSize(.small).accessibilityLabel("Working") }
+        }
+        .task(id: busy) {
+            late = false
+            guard busy, (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
+            late = true
+        }
     }
 }

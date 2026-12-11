@@ -85,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.LifecycleStartEffect
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -335,6 +336,11 @@ fun ChatScreen(
     // Components whose message went stop; "prompts only" hides them without ending them.
     LaunchedEffect(flatItems) {
         if (flatItems.isNotEmpty() && !promptsOnly) ChatComponents.store.retain(key, componentRows(flatItems))
+    }
+    // Their timers only run while the chat shows.
+    LifecycleStartEffect(key) {
+        ChatComponents.store.enter(key)
+        onStopOrDispose { ChatComponents.store.leave(key) }
     }
     // A result a component put in the message box is the person's to send.
     LaunchedEffect(key) {

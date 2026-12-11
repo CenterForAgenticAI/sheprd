@@ -71,14 +71,16 @@ final class ChatComponentTests: XCTestCase {
         }
     }
 
-    func testATapPutsItsResultInTheMessageBox() throws {
+    func testATapPutsItsResultInTheMessageBox() async throws {
         let components = ChatComponents()
         let component = components.component("md/1/0", source: try source("merge"))
+        let workspace = try await settled(component)
         XCTAssertNil(component.problem)
-        let workspace = try running(component)
         workspace.send(.fields(["id": .string("note"), "value": .string("after lunch")]), to: Workspace.shell)
+        try await settled(component)
         XCTAssertEqual(components.results, [])
         workspace.send(.fields(["msg": .string("go")]), to: Workspace.shell)
+        try await settled(component)
         XCTAssertEqual(components.takeResults(), ["""
             The component sent a result: "Merge #12"
             ```json
@@ -90,20 +92,38 @@ final class ChatComponentTests: XCTestCase {
         XCTAssertTrue(components.component("md/1/0", source: try source("merge")) === component)
     }
 
-    func testATimerRunsButCannotSend() async throws {
+    func testOneTapSendsOneResult() async throws {
         let components = ChatComponents()
         let component = components.component("a", source: """
             return herdr.mod {
-              init = function() return { n = 0 } end,
-              update = function(state, msg)
-                if msg == "go" then return state, { herdr.timer(1, "tick"), herdr.timer(1, "tick") } end
-                state.n += 1
-                return state, { herdr.send("unasked") }
-              end,
-              view = function(state) return require("@herdr/ui").text("n" .. state.n) end,
+              init = function() return {} end,
+              update = function(state, msg) return state, { herdr.send(msg), herdr.send("again") } end,
+              view = function() return require("@herdr/ui").text("x") end,
             }
             """)
-        let workspace = try running(component)
+        let workspace = try await settled(component)
+        workspace.send(.fields(["msg": .string("one")]), to: Workspace.shell)
+        workspace.send(.fields(["msg": .string("two")]), to: Workspace.shell)
+        try await settled(component)
+        XCTAssertEqual(components.results, ["one", "two"].map { "The component sent a result: \"\($0)\"" })
+    }
+
+    private let ticking = """
+        return herdr.mod {
+          init = function() return { n = 0 } end,
+          update = function(state, msg)
+            if msg == "go" then return state, { herdr.timer(1, "tick"), herdr.timer(1, "tick") } end
+            state.n += 1
+            return state, { herdr.send("unasked") }
+          end,
+          view = function(state) return require("@herdr/ui").text("n" .. state.n) end,
+        }
+        """
+
+    func testATimerRunsButCannotSend() async throws {
+        let components = ChatComponents()
+        let component = components.component("a", source: ticking)
+        let workspace = try await settled(component)
         workspace.send(.fields(["msg": .string("go")]), to: Workspace.shell)
         try await Task.sleep(for: .seconds(1.6))
         XCTAssertNil(component.problem)
@@ -111,7 +131,68 @@ final class ChatComponentTests: XCTestCase {
         XCTAssertEqual(components.results, [])
     }
 
-    func testWhatItMayNotDoSaysWhy() throws {
+    func testATimerWaitsForTheChatToShow() async throws {
+        let components = ChatComponents()
+        let component = components.component("a", source: ticking)
+        let workspace = try await settled(component)
+        workspace.send(.fields(["msg": .string("go")]), to: Workspace.shell)
+        try await settled(component)
+        components.onScreen = false
+        try await Task.sleep(for: .seconds(1.6))
+        XCTAssertEqual(workspace.drawing(of: Workspace.shell).tree?.text, "n0")
+        components.onScreen = true
+        try await settled(component)
+        XCTAssertEqual(workspace.drawing(of: Workspace.shell).tree?.text, "n1")
+    }
+
+    /// One that works nearly as long as it may and always sets another timer
+    /// stops by itself, and the main thread never waits for it.
+    func testTimersCannotKeepItRunning() async throws {
+        let components = ChatComponents()
+        let component = components.component("a", source: """
+            return herdr.mod {
+              init = function() return { n = 0 } end,
+              update = function(state, msg)
+                if msg ~= "look" then
+                  local text = string.rep("x", 100000)
+                  state.n += 1
+                  for _ = 1, 1500 do text:upper() end
+                end
+                return state, { herdr.timer(1, "tick") }
+              end,
+              view = function(state) return require("@herdr/ui").text("n" .. state.n) end,
+            }
+            """)
+        let workspace = try await settled(component)
+        var ran = Duration.zero
+        let hears = workspace.ran
+        workspace.ran = { cause, took in
+            hears?(cause, took)
+            if cause.message?["timer"] != nil { ran += took }
+        }
+        workspace.send(.fields(["msg": .string("look")]), to: Workspace.shell)
+        let end = ContinuousClock.now + .seconds(60)
+        var longest = Duration.zero
+        var quiet = ContinuousClock.now
+        while ContinuousClock.now < end, ContinuousClock.now - quiet < .seconds(3) {
+            let start = ContinuousClock.now
+            let before = ran
+            try await Task.sleep(for: .milliseconds(20))
+            longest = max(longest, ContinuousClock.now - start)
+            if workspace.isAnswering || ran != before { quiet = ContinuousClock.now }
+        }
+        XCTAssertNil(component.problem, "each run was within its limits")
+        XCTAssertGreaterThanOrEqual(ran, ChatComponent.maxUntouched)
+        XCTAssertLessThan(ran, ChatComponent.maxUntouched + .seconds(1))
+        XCTAssertLessThan(longest, .milliseconds(200), "the main thread waited")
+        // It still shows, and a tap lets its timers run again.
+        ran = .zero
+        workspace.send(.fields(["msg": .string("look")]), to: Workspace.shell)
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertGreaterThan(ran, .zero)
+    }
+
+    func testWhatItMayNotDoSaysWhy() async throws {
         let components = ChatComponents()
         let refused = [
             ("return herdr.mod {", "main.luau"),
@@ -122,42 +203,76 @@ final class ChatComponentTests: XCTestCase {
             ("mod.list = nil", "nil"),
         ]
         for (index, (source, says)) in refused.enumerated() {
-            let problem = components.component("\(index)", source: source).problem
-            XCTAssertTrue(problem?.contains(says) == true, "\(source): \(problem ?? "nothing")")
+            let component = components.component("\(index)", source: source)
+            try await settled(component)
+            XCTAssertTrue(component.problem?.contains(says) == true, "\(source): \(component.problem ?? "nothing")")
         }
     }
 
-    /// Luau reads nested source on the main thread's stack: it must refuse
-    /// what is too deep before that runs out.
-    func testDeeplyNestedSourceDoesNotCrash() {
+    /// Luau reads nested source on the stack: it must refuse what is too
+    /// deep before that runs out.
+    func testDeeplyNestedSourceDoesNotCrash() async throws {
         let components = ChatComponents()
         for (open, close) in [("(", ")"), ("{", "}"), ("(function() return ", " end)()"), ("-", ""), ("if a then b else ", ""),
                               ("f(", ")"), ("not ", ""), ("`{", "}`")] {
             for depth in [150, 900, 1100] {
                 let source = "return " + String(repeating: open, count: depth) + "1" + String(repeating: close, count: depth)
-                XCTAssertNotNil(components.component("\(open)\(depth)", source: source).problem, "\(open) \(depth)")
+                let component = components.component("\(open)\(depth)", source: source)
+                try await settled(component)
+                XCTAssertNotNil(component.problem, "\(open) \(depth)")
             }
         }
         for depth in [150, 900, 1100] {
             let source = String(repeating: "do ", count: depth) + String(repeating: " end", count: depth)
-            XCTAssertNotNil(components.component("do\(depth)", source: source).problem)
+            let component = components.component("do\(depth)", source: source)
+            try await settled(component)
+            XCTAssertNotNil(component.problem)
         }
     }
 
-    func testTheFirstShownMakesRoom() throws {
+    func testOnlySoManyRunHoweverTheyStart() throws {
         let components = ChatComponents()
         let source = try source("nothing")
-        let first = components.component("first", source: source)
-        for index in 0..<ChatComponents.maxRunning { _ = components.component("\(index)", source: source) }
-        guard case .paused = first.state else { return XCTFail("still running") }
-        first.start()
-        XCTAssertNoThrow(try running(first))
+        let all = (0...ChatComponents.maxRunning).map { components.component("\($0)", source: source) }
+        func paused() -> [Int] {
+            all.indices.filter { if case .paused = all[$0].state { true } else { false } }
+        }
+        XCTAssertEqual(paused(), [0], "the first shown made room")
+        all[0].restart()
+        XCTAssertEqual(paused(), [1], "and so does the next when it runs again")
+        all[1].restart()
+        XCTAssertEqual(paused(), [2])
+    }
+
+    func testAComponentGoesWithItsMessage() async throws {
+        let components = ChatComponents()
+        let gone = components.component("md/1/0", source: ticking)
+        let kept = components.component("md/2/0", source: ticking)
+        let workspace = try await settled(gone)
+        try await settled(kept)
+        workspace.send(.fields(["msg": .string("go")]), to: Workspace.shell)
+        components.retain { $0 == "md/2/0" }
+        guard case .paused = gone.state else { return XCTFail("still running") }
+        XCTAssertTrue(components.component("md/2/0", source: ticking) === kept)
+        XCTAssertFalse(components.component("md/1/0", source: ticking) === gone)
+        try await Task.sleep(for: .seconds(1.3))
+        XCTAssertEqual(workspace.drawing(of: Workspace.shell).tree?.text, "n0", "its timer went too")
     }
 
     // MARK: Parts
 
-    private func running(_ component: ChatComponent) throws -> Workspace {
-        guard case let .running(workspace) = component.state else { throw XCTSkip("not running") }
+    /// Its workspace, once it answered everything.
+    @discardableResult
+    private func settled(_ component: ChatComponent) async throws -> Workspace {
+        guard case let .running(workspace) = component.state else { throw CancellationError() }
+        let end = ContinuousClock.now + .seconds(15)
+        while workspace.isAnswering {
+            guard ContinuousClock.now < end else {
+                XCTFail("it never answered")
+                break
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
         return workspace
     }
 

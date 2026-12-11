@@ -122,6 +122,30 @@ class ComponentCardTests {
     }
 
     @Test
+    fun aFieldDropsAnEditTheComponentRefuses() {
+        show(
+            """
+            local ui = require("@herdr/ui")
+            return herdr.mod {
+              init = function() return { port = "" } end,
+              update = function(state, msg)
+                if not string.find(msg.value, "%D") then state.port = msg.value end
+                return state
+              end,
+              view = function(state) return ui.input { id = "port", value = state.port } end,
+            }
+            """,
+        )
+        compose.onNode(hasSetTextAction()).performTextInput("80")
+        settle()
+        compose.onNode(hasText("80")).assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("x")
+        settle()
+        compose.waitForIdle()
+        compose.onNode(hasText("80")).assertExists()
+    }
+
+    @Test
     fun controlsNameThemselves() {
         show(TestComponents.PLAIN)
         compose.onNodeWithContentDescription("More Jobs at once").assertTouchHeightIsEqualTo(48.dp).performClick()

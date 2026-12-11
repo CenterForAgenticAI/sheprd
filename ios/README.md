@@ -226,11 +226,13 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   components, below, do run in store builds.
 - **Agents' components:** a `sheprd-luau` fence in a chat runs as a view
   (`docs/rich-chat.md`): `ChatComponent.swift` runs it in a sandboxed MoonKit
-  `Workspace` through a dialect of two bundled chunks,
+  `Workspace`, on MoonKit's background thread, through a dialect of two bundled chunks,
   `design/components/kit.luau`, shared with Android and tested against the
   desktop, and `Luau/chat/moonui.luau`, which draws its tree with MoonUI. It
   can draw in its message, keep one timer, open an `https` page from a tap,
-  and put a result in the message box from a tap, and nothing else.
+  and put a result in the message box from a tap, and nothing else. Timers
+  wait while the chat is off screen and stop once they ran it for 5 seconds
+  since the last tap; a component goes when its message does.
   `-sampleChat components` opens one, and the Design Catalog's Agent Views
   page shows each look.
 - **Measuring:** `tools/prs_bench.sh SIMULATOR_UDID [RUNS]` builds optimized,
