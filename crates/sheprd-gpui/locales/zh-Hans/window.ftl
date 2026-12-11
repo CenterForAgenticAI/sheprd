@@ -8,4 +8,6 @@ window-dismiss = 关闭
 window-sheprd-announcement-info = Sheprd 公告
 window-sheprd-announcement-warning = Sheprd 警告
 window-sheprd-announcement-critical = Sheprd 重要通知
+window-sheprd-announcement-expand = 显示完整公告
+window-sheprd-announcement-collapse = 将公告显示为一行
 window-dismiss-announcement-failed = 关闭公告失败：{ $error }

@@ -36,6 +36,8 @@ pub(crate) struct Announcements {
     file: Option<File>,
     closed: Option<Closed>,
     closed_path: Option<PathBuf>,
+    /// The message whose whole text shows, rather than one line.
+    expanded: Option<String>,
     /// The loop that downloads the file; dropping it stops the loop.
     _refresh: Option<Task<()>>,
 }
@@ -92,6 +94,7 @@ impl Announcements {
             file: None,
             closed,
             closed_path,
+            expanded: None,
             _refresh: Some(refresh),
         });
     }
@@ -123,6 +126,27 @@ impl Announcements {
             .filter(|file| now < file.expires)?
             .current(client, now, self.closed.as_ref())
             .cloned()
+    }
+
+    /// Whether `id`'s whole text shows, rather than one line.
+    pub(crate) fn expanded(id: &str, cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .and_then(|store| store.expanded.as_deref())
+            .is_some_and(|expanded| expanded == id)
+    }
+
+    /// Shows all of `id`'s text in every window, or one line again.
+    pub(crate) fn toggle_expanded(id: &str, cx: &mut App) {
+        if cx.try_global::<Self>().is_none() {
+            return;
+        }
+        cx.update_global::<Self, _>(|store, _| {
+            store.expanded = match store.expanded.take() {
+                Some(expanded) if expanded == id => None,
+                _ => Some(id.to_owned()),
+            };
+        });
+        cx.refresh_windows();
     }
 
     /// Hides `message` in every window at once and keeps it, and every

@@ -25,5 +25,7 @@ window-dismiss = Dismiss
 window-sheprd-announcement-info = Announcement from Sheprd
 window-sheprd-announcement-warning = Warning from Sheprd
 window-sheprd-announcement-critical = Important notice from Sheprd
+window-sheprd-announcement-expand = Show the whole notice
+window-sheprd-announcement-collapse = Show the notice on one line
 # $error is why the daemon could not mark the announcement seen.
 window-dismiss-announcement-failed = Dismiss announcement: { $error }

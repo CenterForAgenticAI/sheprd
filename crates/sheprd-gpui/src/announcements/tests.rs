@@ -148,3 +148,32 @@ fn a_long_title_and_link_leave_close_inside_a_narrow_window(cx: &mut TestAppCont
         "close at {dismiss:?} in {strip:?}"
     );
 }
+
+#[gpui::test]
+fn clicking_the_text_shows_all_of_it_and_clicking_again_one_line(cx: &mut TestAppContext) {
+    let mut long = message("long", 0);
+    long.body = format!("{}\nSecond line", "word ".repeat(100));
+    let mut held = file(vec![long]);
+    held.expires = u64::MAX;
+    cx.update(|cx| Announcements::hold(cx, held, None));
+    let (_view, cx) = cx.add_window_view(fixture_window);
+    cx.simulate_resize(size(px(900.), px(700.)));
+    draw(cx);
+    let one_line = cx.debug_bounds("sheprd-announcement").unwrap().size.height;
+
+    let text = cx.debug_bounds("sheprd-announcement-text").unwrap();
+    cx.simulate_click(text.center(), Default::default());
+    draw(cx);
+    let expanded = cx.debug_bounds("sheprd-announcement").unwrap().size.height;
+    assert!(expanded > one_line * 2., "{one_line:?} -> {expanded:?}");
+    let dismiss = cx.debug_bounds("sheprd-announcement-dismiss").unwrap();
+    assert!(dismiss.size.width > px(20.));
+
+    let text = cx.debug_bounds("sheprd-announcement-text").unwrap();
+    cx.simulate_click(text.center(), Default::default());
+    draw(cx);
+    assert_eq!(
+        cx.debug_bounds("sheprd-announcement").unwrap().size.height,
+        one_line
+    );
+}

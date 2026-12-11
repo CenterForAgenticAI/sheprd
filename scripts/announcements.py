@@ -30,6 +30,7 @@ FORMAT = 1
 LEVELS = ("info", "warning", "critical")
 PLATFORMS = ("macos", "windows", "linux", "ios", "android")
 # The limits clients enforce; a longer message would hide the whole file.
+MAX_BYTES = 64 * 1024
 MAX_MESSAGES = 32
 MAX_TITLE = 120
 MAX_BODY = 600
@@ -59,9 +60,13 @@ def save(path, data):
         "expires": data["expires"],
         "messages": data["messages"],
     }
+    text = json.dumps(ordered, indent=2, ensure_ascii=False) + "\n"
+    size = len(text.encode("utf-8"))
+    # Clients refuse a larger file, so the working one is left as it was.
+    if size > MAX_BYTES:
+        sys.exit(f"{path} would be {size} bytes; clients take at most {MAX_BYTES}: remove or shorten a message")
     with open(path, "w", encoding="utf-8") as file:
-        json.dump(ordered, file, indent=2, ensure_ascii=False)
-        file.write("\n")
+        file.write(text)
 
 
 def stamp(data, days):

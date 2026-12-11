@@ -1,8 +1,10 @@
 //! Sheprd's own announcement (`crate::announcements`), drawn as a full-width
 //! strip under the title bar of every window until closed: hard to miss, and
 //! it never covers a terminal. Closing it hides it in every window at once.
+//! One line until its text is clicked, which shows all of it; its controls
+//! are tab stops of the title bar's keyboard region, just above it.
 // i18n: migrated
-use super::SheprdWindow;
+use super::{SheprdWindow, chrome_focus::Region};
 use crate::{announcements::Announcements, i18n::fl, notifications::safe_text};
 use gpui::{prelude::*, *};
 use sheprd_announcements::{Level, MAX_BODY, MAX_LABEL, MAX_TITLE, Message};
@@ -46,8 +48,9 @@ impl SheprdWindow {
             Level::Warning => fl!("window-sheprd-announcement-warning"),
             Level::Critical => fl!("window-sheprd-announcement-critical"),
         };
-        let body = safe_text(&message.body.replace('\n', " "), MAX_BODY);
+        let expanded = Announcements::expanded(&message.id, cx);
         let closing = message.clone();
+        let toggled = message.id.clone();
         div()
             .id("sheprd-announcement")
             .debug_selector(|| "sheprd-announcement".into())
@@ -56,7 +59,8 @@ impl SheprdWindow {
             .flex_none()
             .w_full()
             .flex()
-            .items_center()
+            .when(expanded, |strip| strip.items_start())
+            .when(!expanded, |strip| strip.items_center())
             .gap(px(10.))
             .pl(px(leading))
             .pr(px(8.))
@@ -82,33 +86,35 @@ impl SheprdWindow {
                     .child(glyph),
             )
             .child(
-                // Shrinks and truncates, so a long title never pushes Close
-                // out of a narrow window.
+                // Clicking the text shows all of it, or one line again.
                 div()
+                    .id("sheprd-announcement-text")
+                    .debug_selector(|| "sheprd-announcement-text".into())
+                    .role(Role::Button)
+                    .aria_expanded(expanded)
+                    .aria_label(if expanded {
+                        fl!("window-sheprd-announcement-collapse")
+                    } else {
+                        fl!("window-sheprd-announcement-expand")
+                    })
+                    .map(|control| self.chrome_stop(Region::TitleBar, control))
                     .min_w_0()
-                    .truncate()
-                    .debug_selector(|| "sheprd-announcement-title".into())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(safe_text(&message.title, MAX_TITLE)),
+                    .flex_1()
+                    .cursor_pointer()
+                    .rounded(px(crate::config::corners::CONTROL))
+                    .child(announcement_text(message, expanded, theme.muted))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        Announcements::toggle_expanded(&toggled, cx);
+                    }),
             )
-            .when(!body.is_empty(), |strip| {
-                strip.child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .debug_selector(|| "sheprd-announcement-body".into())
-                        .text_color(rgb(theme.muted))
-                        .child(body),
-                )
-            })
-            .when(message.body.is_empty(), |strip| strip.child(div().flex_1()))
             .children(message.link.as_ref().map(|link| {
                 let url = link.url.clone();
                 div()
                     .id("sheprd-announcement-link")
                     .debug_selector(|| "sheprd-announcement-link".into())
                     .role(Role::Link)
+                    .map(|control| self.chrome_stop(Region::TitleBar, control))
                     .min_w_0()
                     .max_w(px(LINK_MAX_WIDTH))
                     .truncate()
@@ -132,6 +138,7 @@ impl SheprdWindow {
                     .debug_selector(|| "sheprd-announcement-dismiss".into())
                     .role(Role::Button)
                     .aria_label(fl!("window-dismiss"))
+                    .map(|control| self.chrome_stop(Region::TitleBar, control))
                     .flex_none()
                     .size(px(24.))
                     .rounded(px(crate::config::corners::CONTROL))
@@ -153,4 +160,41 @@ impl SheprdWindow {
             )
             .into_any_element()
     }
+}
+
+/// The title and body: on one line, each shrinking and truncated so Close
+/// stays in a narrow window, or all of them wrapped, line breaks kept.
+fn announcement_text(message: &Message, expanded: bool, muted: u32) -> Div {
+    let title = div()
+        .debug_selector(|| "sheprd-announcement-title".into())
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(safe_text(&message.title, MAX_TITLE));
+    let body = div()
+        .debug_selector(|| "sheprd-announcement-body".into())
+        .text_color(rgb(muted));
+    if expanded {
+        let lines = message
+            .body
+            .split('\n')
+            .map(|line| div().min_h(px(8.)).child(safe_text(line, MAX_BODY)));
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .whitespace_normal()
+            .child(title)
+            .when(!message.body.is_empty(), |text| {
+                text.child(body.flex().flex_col().children(lines))
+            });
+    }
+    let line = safe_text(&message.body.replace('\n', " "), MAX_BODY);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .min_w_0()
+        .child(title.min_w_0().truncate())
+        .when(!line.is_empty(), |text| {
+            text.child(body.min_w_0().flex_1().truncate().child(line))
+        })
 }

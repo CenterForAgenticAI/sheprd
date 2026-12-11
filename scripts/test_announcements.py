@@ -91,6 +91,21 @@ class AnnouncementsTest(unittest.TestCase):
         self.assertEqual(message["body"], "One\nTwo")
         self.assertEqual(message["link"]["url"], "https://github.com/sheprd-labs/sheprd/releases")
 
+    def test_a_file_too_large_for_clients_leaves_the_working_file_alone(self):
+        long_title, long_body = "标" * 120, "文" * 600
+        # Each message is about 2 KiB of UTF-8, so the file outgrows 64 KiB
+        # before it reaches 32 messages.
+        for index in range(32):
+            before = self.read() if os.path.exists(self.path) else None
+            result = run("add", self.path, f"m{index}", "--title", long_title, "--body", long_body)
+            if result.returncode != 0:
+                break
+        else:
+            self.fail("every message was taken")
+        self.assertIn("bytes", result.stderr)
+        self.assertEqual(self.read(), before)
+        self.assertLessEqual(os.path.getsize(self.path), 64 * 1024)
+
 
 if __name__ == "__main__":
     unittest.main()
