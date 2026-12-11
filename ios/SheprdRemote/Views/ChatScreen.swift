@@ -527,7 +527,7 @@ private struct ChatDocument: View {
                         return error.localizedDescription
                     }
                 }
-                return await fleet.send(.prompt(text: text, attachments: []), to: key)
+                return await fleet.send(.prompt(text: text, shortcuts: model.shortcuts.hints), to: key)
             }
         )
     }

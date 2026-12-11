@@ -63,10 +63,12 @@ struct CatalogControls: View {
                 .padding(2)
                 .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
             }
-            CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit.") {
+            CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit. A suggested text shortcut shows its label and sends its text.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
+                NextStepPill(text: TextShortcut.proceed.label, shortcut: true, send: {}, edit: {}, dismiss: {})
                 NextStepCard(
-                    texts: ["Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"],
+                    suggestions: ["Commit and open a PR", "shortcut:\(TextShortcut.proceed.id)", "Apply the fix to iOS too"]
+                        .compactMap { NextStep.Suggestion(text: $0, shortcuts: [.proceed]) },
                     send: { _ in }, edit: { _ in }, dismiss: {}
                 )
             }

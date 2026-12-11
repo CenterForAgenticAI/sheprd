@@ -1,5 +1,6 @@
-use crate::chat::next_steps::{offer, steps};
+use crate::chat::next_steps::{Chip, chips, offer, steps};
 use sheprd_chat_protocol::{Entry, EntryId, EntryKind, Status, Transcript};
+use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
 
 fn agent(id: u64, text: &str) -> Entry {
     Entry {
@@ -52,6 +53,39 @@ fn only_the_last_reply_of_a_finished_turn_offers_them() {
     let mut working = idle(vec![reply]);
     working.status = Status::Working;
     assert_eq!(offer(&working, None), None);
+}
+
+fn ship() -> TextShortcuts {
+    TextShortcuts::new(
+        [TextShortcut {
+            id: "ship".into(),
+            title: "Ship it".into(),
+            text: "Commit, push, and open a PR".into(),
+            uses: 0,
+            pinned: false,
+        }],
+        1,
+    )
+}
+
+#[test]
+fn a_suggested_shortcut_shows_its_title_and_sends_its_text() {
+    let steps = steps("Done.\n::next shortcut:ship\n::next Run it\n::next shortcut:gone");
+    assert_eq!(
+        chips(steps, &ship()),
+        [
+            Chip {
+                label: "Ship it".into(),
+                text: "Commit, push, and open a PR".into(),
+                shortcut: Some("ship".into()),
+            },
+            Chip {
+                label: "Run it".into(),
+                text: "Run it".into(),
+                shortcut: None,
+            },
+        ]
+    );
 }
 
 mod window {
@@ -110,5 +144,44 @@ mod window {
         });
         poll(&view, &program, cx);
         assert!(cx.debug_bounds("chat-next-steps").is_none());
+    }
+
+    #[gpui::test]
+    fn a_shortcut_chip_sends_its_text_and_counts_a_use(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::text_shortcuts::Store::hold(cx, super::ship()));
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let mut transcript = Transcript::new("Claude");
+        transcript.status = Status::Idle;
+        transcript.entries = vec![agent(1, "Done.\n::next shortcut:ship")];
+        let mut stream = attach_with(
+            &view,
+            &program,
+            ServerMessage::Snapshot {
+                cursor: cursor(1, 0),
+                transcript: Box::new(transcript),
+            },
+            cx,
+        );
+        poll(&view, &program, cx);
+        let chip = cx.debug_bounds("chat-next-0").expect("the shortcut's chip");
+        cx.simulate_click(chip.center(), Modifiers::default());
+        match read(&mut stream) {
+            Some(ClientMessage::Command {
+                command: Command::Prompt { text, origin, .. },
+                ..
+            }) => {
+                assert_eq!(text, "Commit, push, and open a PR");
+                let hints = origin.expect("an origin").shortcuts;
+                assert_eq!(hints.len(), 1);
+                assert_eq!(
+                    (hints[0].id.as_str(), hints[0].title.as_str()),
+                    ("ship", "Ship it")
+                );
+            }
+            other => panic!("a prompt, got {other:?}"),
+        }
+        let uses = cx.update(|_, cx| crate::text_shortcuts::Store::current(cx).shortcuts[0].uses);
+        assert_eq!(uses, 1);
     }
 }

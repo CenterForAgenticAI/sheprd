@@ -1136,6 +1136,31 @@ plan](ios-app-plan.md#notifications-exactly)). `more` is dropped before
 notification, so the other suggestions take whatever buttons the main
 suggestion, Reply, and Open PR leave.
 
+#### Suggesting a text shortcut
+
+A suggestion may name one of the person's [text shortcuts](#messages-and-controls)
+instead of spelling a message out, as `::next shortcut:ID`. Its chip shows
+the shortcut's title and sends its whole text, so a long prompt the person
+keeps for a recurring step fits in one tap. Sending it counts as a use, as
+picking it from the composer does, so the shortcuts the person sends from
+suggestions rise in the list the agent hears next.
+
+- The desktop app, the iPhone and iPad app, and the Android app send the
+  shortcuts they show this way with each prompt, in the origin's
+  `shortcuts`: each one's `id` and `title`, never its text, pinned first and
+  then most used, ten at most (`sheprd_chat_protocol::shortcut_hint`). The
+  daemon keeps a phone's list, bounded, as it keeps `suggests`.
+- The agent's note lists them in a `<shortcuts>` block with the first
+  prompt that carries them, and again only when the list changes; a prompt
+  from a device that sends none after one that did says to write each
+  `::next` in words. `sheprd chat shortcuts --json` gives the agent each
+  one's text when it wants to read it.
+- `ID` is 1 to 64 letters, digits, `-`, `_`, or `.`. A client that holds no
+  shortcut with that id leaves the suggestion out.
+- A finished turn's push replaces a shortcut suggestion with the
+  shortcut's text from the daemon's copy, and drops it when the daemon holds
+  no such shortcut or its text is longer than a suggestion may be.
+
 ### Action buttons
 
 When a reply hands the person something to open, such as an over-the-air
@@ -1252,6 +1277,9 @@ agent for a `::next` line when the next message is obvious. It goes with
 every such message, since the person may switch to a client without the
 button at any message. An older client omits the field and its agent is
 never asked.
+When that origin also names the person's text shortcuts, the note follows
+`suggest.md` with a `<shortcuts>` block listing them, once and again when
+the list changes, so the agent can [suggest one](#suggesting-a-text-shortcut).
 The transcript shows only the person's words, and keeps what went ahead of
 them in the user entry's optional `note`: the note and, on a live prompt, a
 handed-over conversation; on a replay or a restored log, the note alone. The
