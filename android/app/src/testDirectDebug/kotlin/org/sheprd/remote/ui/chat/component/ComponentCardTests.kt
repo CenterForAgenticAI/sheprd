@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import org.junit.After
@@ -44,6 +46,7 @@ import org.sheprd.model.EntryKind
 import org.sheprd.model.PaneKey
 import org.sheprd.remote.ui.chat.componentRows
 import org.sheprd.remote.ui.chat.flattenChatTurns
+import org.sheprd.remote.ui.chat.heldComponents
 import org.sheprd.remote.ui.design.catalog.AgentViewsPage
 import org.sheprd.remote.ui.theme.SheprdTheme
 
@@ -224,6 +227,40 @@ class ComponentCardTests {
         compose.setContent { SheprdTheme { Column(Modifier.verticalScroll(rememberScrollState())) { AgentViewsPage() } } }
         compose.awaits { compose.onAllNodes(hasText("Nightly")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Nightly").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun aNarrowRangeOfLargeNumbersSlides() {
+        show(
+            """
+            local ui = require("@herdr/ui")
+            return herdr.mod {
+              init = function() return { at = 1700000000 } end,
+              update = function(state, msg) state.at = msg.value return state end,
+              view = function(state)
+                return ui.column {
+                  ui.slider { id = "at", label = "When", min = 1700000000, max = 1700000060, value = state.at },
+                  ui.text("got " .. state.at),
+                }
+              end,
+            }
+            """.trimIndent(),
+        )
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress)).performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        settle()
+        compose.onNodeWithText("got 1700000030").assertExists()
+    }
+
+    @Test
+    fun aClearedChatKeepsNoComponents() {
+        val entries = listOf(Entry(1, EntryKind.User("go")), Entry(2, EntryKind.Agent("```sheprd-luau\nreturn 1\n```")))
+        val items = flattenChatTurns(entries, promptsOnly = false)
+        assertEquals(1, heldComponents(entries, items, promptsOnly = false)?.size)
+        assertEquals("cleared", emptySet<String>(), heldComponents(emptyList(), items, promptsOnly = false))
+        assertEquals("cleared, filtered", emptySet<String>(), heldComponents(emptyList(), emptyList(), promptsOnly = true))
+        assertNull("not loaded", heldComponents(null, emptyList(), promptsOnly = false))
+        assertNull("not laid out", heldComponents(entries, emptyList(), promptsOnly = false))
+        assertNull("only filtered", heldComponents(entries, flattenChatTurns(entries, promptsOnly = true), promptsOnly = true))
     }
 
     @Test

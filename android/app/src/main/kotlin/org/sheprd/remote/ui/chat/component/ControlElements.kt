@@ -304,9 +304,9 @@ internal fun SliderElement(slider: Node.Slider) {
                 Icon(Icons.Rounded.Remove, contentDescription = "Less $name", modifier = Modifier.size(Tokens.Icon.md))
             }
             Slider(
-                value = field.value.toFloat(),
-                onValueChange = { set(it.toDouble()) },
-                valueRange = slider.min.toFloat()..slider.max.toFloat(),
+                // Compose counts in floats, too coarse for a narrow range of large numbers.
+                value = ((field.value - slider.min) / (slider.max - slider.min)).toFloat(),
+                onValueChange = { set(slider.min + it.toDouble() * (slider.max - slider.min)) },
                 colors = SliderDefaults.colors(inactiveTrackColor = wash(0.12f)),
                 modifier = Modifier.weight(1f).semantics {
                     contentDescription = name

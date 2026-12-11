@@ -334,8 +334,8 @@ fun ChatScreen(
     }
 
     // Components whose message went stop; "prompts only" hides them without ending them.
-    LaunchedEffect(flatItems) {
-        if (flatItems.isNotEmpty() && !promptsOnly) ChatComponents.store.retain(key, componentRows(flatItems))
+    LaunchedEffect(flatItems, transcript?.entries?.isEmpty()) {
+        heldComponents(transcript?.entries, flatItems, promptsOnly)?.let { ChatComponents.store.retain(key, it) }
     }
     // Their timers only run while the chat shows.
     LifecycleStartEffect(key) {
