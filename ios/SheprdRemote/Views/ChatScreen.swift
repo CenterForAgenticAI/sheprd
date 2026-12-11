@@ -48,6 +48,27 @@ struct ChatScreen: View {
             .liveTarget(forPane: key.pane, workspace: observer.workspacePill?.id)
     }
 
+    /// How many buttons the bar's trailing side shows. The space pill gives
+    /// them room on a phone: when they do not fit, iOS folds the last ones
+    /// into a "•••" menu, so even one icon would take an extra tap.
+    private var trailingButtonCount: Int {
+        [
+            observer.computer != nil && model.openNearby.showsButton(visit: nearbyVisit, setting: openNearby),
+            terminalRoute != nil,
+            activeMachine != nil,
+            observer.promptCount > 0,
+            observer.hasActivityPanel && store?.transcript != nil,
+            observer.usagePercent != nil,
+        ].filter { $0 }.count
+    }
+
+    /// The space pill's widest label: narrower on a phone for each trailing
+    /// button past the first, so the bar never overflows into a menu.
+    private var spacePillMaxWidth: CGFloat {
+        guard width != .regular else { return 240 }
+        return max(64, 150 - CGFloat(max(0, trailingButtonCount - 1)) * 40)
+    }
+
     /// The phone's stay near the chat's computer (presence); `nil` away.
     private var nearbyVisit: Int? {
         observer.computer.flatMap { model.nearbyVisit($0) }
@@ -326,7 +347,7 @@ struct ChatScreen: View {
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
         }
-        .frame(maxWidth: width == .regular ? 240 : 150, alignment: .leading)
+        .frame(maxWidth: spacePillMaxWidth, alignment: .leading)
     }
 }
 
