@@ -26,7 +26,7 @@ final class ChatComponents {
     /// Row ids, the one shown last at the end.
     @ObservationIgnored private var shown: [String] = []
 
-    /// Whether the chat is on screen; timers wait until it is.
+    /// Whether the chat is on screen, in an app in use; timers wait until it is.
     var onScreen = true {
         didSet { if onScreen, !oldValue { components.values.forEach { $0.fireLate() } } }
     }
@@ -34,8 +34,8 @@ final class ChatComponents {
     nonisolated init() {}
 
     /// The component the row `id` shows, started first when `source` is new
-    /// there. `settling` waits for a pause in a message still being written.
-    func component(_ id: String, source: String, settling: Bool = false) -> ChatComponent {
+    /// there.
+    func component(_ id: String, source: String) -> ChatComponent {
         shown.removeAll { $0 == id }
         shown.append(id)
         if let component = components[id], component.source == source { return component }
@@ -47,7 +47,7 @@ final class ChatComponents {
         )
         components[id]?.pause()
         components[id] = component
-        if settling { component.startSoon() } else { component.start() }
+        component.start()
         makeRoom()
         return component
     }
@@ -106,7 +106,7 @@ final class ChatComponent {
     @ObservationIgnored let restart: () -> Void
     @ObservationIgnored private let sent: (String) -> Void
     @ObservationIgnored private let onScreen: () -> Bool
-    /// The wait to start, then the one timer it may have.
+    /// The one timer it may have.
     @ObservationIgnored private var waiting: Task<Void, Never>?
     /// What its timer says, once that fired with the chat off screen.
     @ObservationIgnored private var late: LuauValue??
@@ -156,14 +156,6 @@ final class ChatComponent {
         }
         workspace.reload()
         state = .running(workspace)
-    }
-
-    /// Starts it once its message has stopped growing for a moment.
-    fileprivate func startSoon() {
-        waiting = Task { [weak self] in
-            guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
-            self?.start()
-        }
     }
 
     fileprivate func pause() {

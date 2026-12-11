@@ -11,8 +11,10 @@ public enum ComponentFence {
     static let maxData = 8 * 1024
     private static let maxSummary = 300
 
-    public static func runs(_ language: String?, _ source: String) -> Bool {
-        language == Self.language && source.utf8.count <= maxSource
+    /// Whether a fence runs, rather than shows as code: only once it is
+    /// `closed`, so an answer still being written never runs half of one.
+    public static func runs(_ language: String?, _ source: String, closed: Bool) -> Bool {
+        closed && language == Self.language && source.utf8.count <= maxSource
     }
 
     /// The message-box text for a result, as the desktop writes it: for the

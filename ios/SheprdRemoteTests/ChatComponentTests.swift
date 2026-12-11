@@ -145,6 +145,22 @@ final class ChatComponentTests: XCTestCase {
         XCTAssertEqual(workspace.drawing(of: Workspace.shell).tree?.text, "n1")
     }
 
+    /// Leaving the app does not make the chat disappear, but its timers wait.
+    func testAChatIsOffScreenWhileTheAppIsNotInUse() {
+        let store = ChatStore(key: .sample, sample: .sample)
+        let controller = ChatTableController(key: .sample, store: store, model: AppModel())
+        controller.loadViewIfNeeded()
+        controller.viewWillAppear(false)
+        XCTAssertTrue(store.components.onScreen)
+        controller.active = false
+        XCTAssertFalse(store.components.onScreen)
+        controller.viewDidDisappear(false)
+        controller.active = true
+        XCTAssertFalse(store.components.onScreen)
+        controller.viewWillAppear(false)
+        XCTAssertTrue(store.components.onScreen)
+    }
+
     /// One that works nearly as long as it may and always sets another timer
     /// stops by itself, and the main thread never waits for it.
     func testTimersCannotKeepItRunning() async throws {

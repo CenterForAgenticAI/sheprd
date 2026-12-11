@@ -9,7 +9,8 @@ import Foundation
 public enum MarkdownBlock: Hashable, Sendable {
     case paragraph(String)
     case heading(level: Int, text: String)
-    case code(language: String?, text: String)
+    /// `closed` is false while its end is not written yet.
+    case code(language: String?, text: String, closed: Bool = true)
     case list(ordered: Bool, start: Int, items: [MarkdownListItem])
     case quote(String)
     case table(header: [String], rows: [[String]])
@@ -98,14 +99,16 @@ private struct Parser {
     private mutating func code(_ fence: (marker: Character, length: Int, language: String?)) -> MarkdownBlock {
         index += 1
         var body: [String] = []
+        var closed = false
         let open = OpenFence(marker: fence.marker, length: fence.length)
         while index < lines.count {
             let line = lines[index]
             index += 1
-            if open.closes(line) { break }
+            closed = open.closes(line)
+            if closed { break }
             body.append(line)
         }
-        return .code(language: fence.language, text: body.joined(separator: "\n"))
+        return .code(language: fence.language, text: body.joined(separator: "\n"), closed: closed)
     }
 
     private mutating func quote() -> MarkdownBlock {

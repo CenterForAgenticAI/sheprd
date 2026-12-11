@@ -114,6 +114,14 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var hostedHeights: [String: CGFloat] = [:]
     private var heightCacheWidth: CGFloat = 0
 
+    /// Whether the app is in use, as leaving it does not make the chat disappear.
+    var active = true {
+        didSet { store.components.onScreen = appeared && active }
+    }
+    private var appeared = false {
+        didSet { store.components.onScreen = appeared && active }
+    }
+
     private var didInitialScroll = false
     private var atLatest = true
     private var overshot = false
@@ -204,13 +212,13 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         super.viewWillAppear(animated)
         claimBars(for: table)
         follower.resume()
-        store.components.onScreen = true
+        appeared = true
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         follower.pause()
-        store.components.onScreen = false
+        appeared = false
     }
 
     override func didMove(toParent parent: UIViewController?) {
@@ -403,8 +411,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             let drawn = Set(nextIDs.compactMap(Self.markdownEntry))
             store.components.retain { id in
                 guard let entry = Self.markdownEntry(id), entries.contains(entry) else { return false }
-                if case let .markdownBlock(.code(language, text))? = nextRows[id]?.kind {
-                    return ComponentFence.runs(language, text)
+                if case let .markdownBlock(.code(language, text, closed))? = nextRows[id]?.kind {
+                    return ComponentFence.runs(language, text, closed: closed)
                 }
                 return !drawn.contains(entry)
             }
@@ -517,8 +525,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             switch block {
             case .paragraph, .heading, .list: ChatTextBlockCell.reuseID
             case .quote: ChatQuoteCell.reuseID
-            case let .code(language, text):
-                HTMLFence.isHTML(language) || ComponentFence.runs(language, text) ? Self.hostedID : ChatCodeCell.reuseID
+            case let .code(language, text, closed):
+                HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed) ? Self.hostedID : ChatCodeCell.reuseID
             case .rule: ChatDividerCell.reuseID
             case .table: Self.hostedID
             }
@@ -601,18 +609,16 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let attr = style.attributedMarkdown(text, color: .secondaryLabel)
                 (cell as? ChatQuoteCell)?.show(attributed: attr, bottomPadding: gap, onOpenURL: openURL)
                 return cell
-            case let .code(language, text) where HTMLFence.isHTML(language):
+            case let .code(language, text, _) where HTMLFence.isHTML(language):
                 return hostedCell(table, indexPath, id: id) {
                     HTMLFenceCard(code: text)
                 }
-            case let .code(language, text) where ComponentFence.runs(language, text):
-                // Still being written: wait for a pause before running it.
-                let growing = store.transcript?.status == .working && id == orderedIDs.last
-                let component = store.components.component(id, source: text, settling: growing)
+            case let .code(language, text, closed) where ComponentFence.runs(language, text, closed: closed):
+                let component = store.components.component(id, source: text)
                 return hostedCell(table, indexPath, id: id) {
                     ChatComponentCard(component: component)
                 }
-            case let .code(language, text):
+            case let .code(language, text, _):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatCodeCell.reuseID, for: indexPath)
                 (cell as? ChatCodeCell)?.show(language: language, text: text, bottomPadding: gap, style: style)
                 return cell
@@ -804,9 +810,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .quote(text):
                 let attr = style.attributedMarkdown(text, color: .secondaryLabel)
                 computed = style.measureTextView(attr, width: max(width - 13, 20)) + gap
-            case let .code(language, text) where HTMLFence.isHTML(language) || ComponentFence.runs(language, text):
+            case let .code(language, text, closed) where HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed):
                 computed = nil
-            case let .code(_, text):
+            case let .code(_, text, _):
                 computed = ChatCodeCell.height(text: text, bottomPadding: gap, style: style)
             case .rule:
                 computed = 9 + gap

@@ -3,11 +3,24 @@ import Testing
 
 @Suite struct ComponentFenceTests {
     @Test func runsOnlyItsOwnFenceUpToItsLimit() {
-        #expect(ComponentFence.runs("sheprd-luau", "return 1"))
-        #expect(!ComponentFence.runs("luau", "return 1"))
-        #expect(!ComponentFence.runs(nil, "return 1"))
-        #expect(ComponentFence.runs("sheprd-luau", String(repeating: "x", count: ComponentFence.maxSource)))
-        #expect(!ComponentFence.runs("sheprd-luau", String(repeating: "x", count: ComponentFence.maxSource + 1)))
+        #expect(ComponentFence.runs("sheprd-luau", "return 1", closed: true))
+        #expect(!ComponentFence.runs("luau", "return 1", closed: true))
+        #expect(!ComponentFence.runs(nil, "return 1", closed: true))
+        #expect(ComponentFence.runs("sheprd-luau", String(repeating: "x", count: ComponentFence.maxSource), closed: true))
+        #expect(!ComponentFence.runs("sheprd-luau", String(repeating: "x", count: ComponentFence.maxSource + 1), closed: true))
+    }
+
+    @Test func anAnswerStillBeingWrittenNeverRuns() throws {
+        func runs(_ text: String) -> Bool {
+            MarkdownBlock.parse(text).contains { block in
+                guard case let .code(language, source, closed) = block else { return false }
+                return ComponentFence.runs(language, source, closed: closed)
+            }
+        }
+        let message = "Here:\n```sheprd-luau\nlocal a = 1\nreturn a\n```"
+        for end in message.indices { #expect(!runs(String(message[..<end]))) }
+        #expect(runs(message))
+        #expect(runs(message + "\nDone"))
     }
 
     @Test func aResultReadsAsTheDesktopWritesIt() {

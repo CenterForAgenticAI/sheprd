@@ -15,8 +15,9 @@ class ComponentWorkerTests {
     private val sent = LinkedBlockingQueue<String>()
     private val worker = ComponentWorker<String>(
         onShown = { owner, run, shown, answers ->
-            outcomes.add(Triple(owner, run, shown))
+            // First, as a test reads it once the outcome is there.
             answered.add(answers)
+            outcomes.add(Triple(owner, run, shown))
         },
         onSent = { _, _, text -> sent.add(text) },
     )
