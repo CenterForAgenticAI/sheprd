@@ -23,7 +23,9 @@ pub(crate) use kept::{
 };
 
 const MAX_TABS: usize = 256;
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
+/// As large as any reader of the saved tabs reads, so the workspaces the
+/// app's caps allow always read back after a restart.
+const MAX_FILE_BYTES: u64 = sheprd_session::MAX_SAVED_BYTES as u64;
 const MAX_TITLE_CHARS: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

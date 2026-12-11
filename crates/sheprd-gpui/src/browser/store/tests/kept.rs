@@ -517,3 +517,32 @@ fn folder_and_label_checks_follow_the_writes_rules() {
     );
     assert!(!store.relabels(&scope, &herdr_app_id("space"), "other"));
 }
+
+/// Every workspace the caps allow reads back after a restart, by the app and
+/// by the remote control daemon, even with the longest folder paths and
+/// every byte of them escaped in the file.
+#[test]
+fn the_most_workspaces_the_caps_allow_read_back() {
+    use sheprd_session::saved::{MAX_CWD_BYTES, MAX_LABEL_CHARS};
+    let cwd = format!("/{}", "\u{1}".repeat(MAX_CWD_BYTES - 1));
+    let workspaces = (0..MAX_WORKSPACES)
+        .map(|index| SavedWorkspace {
+            cwd: cwd.clone(),
+            custom: true,
+            id: format!("space-{index}"),
+            label: "\u{1}".repeat(MAX_LABEL_CHARS),
+            scope: format!("ssh:host-{}", index / MAX_HOST_WORKSPACES),
+        })
+        .collect::<Vec<_>>();
+    assert!(workspaces.iter().all(SavedWorkspace::valid));
+    let bytes = serde_json::to_vec_pretty(&Saved {
+        synced: Default::default(),
+        tabs: Vec::new(),
+        workspaces: workspaces.clone(),
+    })
+    .unwrap();
+    assert!(bytes.len() as u64 <= MAX_FILE_BYTES, "{}", bytes.len());
+    assert_eq!(parse(&bytes).unwrap().workspaces, workspaces);
+    let theirs = sheprd_session::SavedTabs::parse(&bytes).unwrap();
+    assert_eq!(theirs.workspaces("ssh:host-3").count(), MAX_HOST_WORKSPACES);
+}

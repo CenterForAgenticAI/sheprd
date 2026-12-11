@@ -151,7 +151,6 @@ impl SheprdWindow {
     pub(super) fn render_flash(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         use ClipboardToastPosition::*;
         let (flash, shown) = self.flash_shown()?;
-        let sticky = flash.sticky;
         let position = self.config.clipboard_toast.position;
         // It comes in from the edge it sits by and goes back to it.
         let edge = px(12. - (1. - shown) * SLIDE);
@@ -175,37 +174,72 @@ impl SheprdWindow {
                 .px(px(12.))
                 .flex()
                 .overflow_hidden()
-                .child(
-                    div()
-                        .debug_selector(|| "flash".into())
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .px(px(12.))
-                        .py(px(6.))
-                        .rounded(px(crate::config::corners::CONTROL))
-                        .border_1()
-                        .border_color(rgb(flash.accent(&self.theme)))
-                        .bg(rgb(self.theme.surface))
-                        .text_color(rgb(self.theme.foreground))
-                        .child(
-                            div()
-                                .size(px(6.))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(rgb(flash.accent(&self.theme))),
-                        )
-                        // A sticky one asks for a read: it wraps rather than
-                        // cutting the text short.
-                        .child(if sticky {
-                            div().min_w_0().child(flash.text.clone())
-                        } else {
-                            div().truncate().child(flash.text.clone())
-                        })
-                        .when(sticky, |row| row.child(self.render_flash_close(cx))),
-                ),
+                .child(self.flash_pill(flash, cx)),
         )
+    }
+
+    /// The flash's bordered pill. A sticky one asks for a read: it wraps
+    /// rather than cutting the text short, and carries a close button.
+    fn flash_pill(&self, flash: &Flash, cx: &mut Context<Self>) -> gpui::Div {
+        let sticky = flash.sticky;
+        div()
+            .debug_selector(|| "flash".into())
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(px(crate::config::corners::CONTROL))
+            .border_1()
+            .border_color(rgb(flash.accent(&self.theme)))
+            .bg(rgb(self.theme.surface))
+            .text_color(rgb(self.theme.foreground))
+            .child(
+                div()
+                    .size(px(6.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(rgb(flash.accent(&self.theme))),
+            )
+            .child(if sticky {
+                div().min_w_0().child(flash.text.clone())
+            } else {
+                div().truncate().child(flash.text.clone())
+            })
+            .when(sticky, |row| row.child(self.render_flash_close(cx)))
+    }
+
+    /// A sticky flash in `slot` as a full-width bar, for a page's toolbar or
+    /// a stand-in, whose own one-line flash would cut it short and offer no
+    /// close button. None when the flash up is not sticky or not this slot's.
+    pub(crate) fn render_sticky_flash(
+        &self,
+        slot: crate::browser::Slot,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (flash, shown) = self
+            .flash_shown()
+            .filter(|(flash, _)| flash.sticky && self.flash_in_slot(slot))?;
+        Some(
+            div()
+                .flex_none()
+                .w_full()
+                .px(px(12.))
+                .py(px(6.))
+                .flex()
+                .justify_center()
+                .opacity(shown)
+                .child(self.flash_pill(flash, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// The flash a one-line display shows in `slot`: a non-sticky one, as a
+    /// sticky one shows in [`Self::render_sticky_flash`] instead.
+    pub(crate) fn inline_flash_shown(&self, slot: crate::browser::Slot) -> Option<(&Flash, f32)> {
+        self.flash_shown()
+            .filter(|(flash, _)| !flash.sticky && self.flash_in_slot(slot))
     }
 
     /// The sticky flash's close button.
