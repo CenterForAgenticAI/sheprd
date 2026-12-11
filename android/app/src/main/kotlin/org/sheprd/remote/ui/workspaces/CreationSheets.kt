@@ -201,10 +201,9 @@ fun NewWorkspaceSheet(
     var waits by remember { mutableStateOf(state.machines.none { it.status == MachineLinkState.ONLINE }) }
     var folder by remember { mutableStateOf(initialFolder.orEmpty()) }
     var step by remember { mutableStateOf(NewWorkspaceStep.FORM) }
-    var startMode by remember {
-        val worktree = initialFolder != null || recent?.workspace?.start != RecentWorkspace.START_FOLDER
-        mutableStateOf(if (worktree) WorkspaceStartMode.WORKTREE else WorkspaceStartMode.FOLDER)
-    }
+    // Always a new worktree when the form opens, whatever the last one started from: a
+    // workspace in the folder itself shares its checkout, which is rarely what was meant.
+    var startMode by remember { mutableStateOf(WorkspaceStartMode.WORKTREE) }
     var branchOrTitle by remember { mutableStateOf("") }
     val proposedBranch = remember { NewWorkspaceRequest.proposedBranch() }
     var selectedAgent by remember { mutableStateOf("") }

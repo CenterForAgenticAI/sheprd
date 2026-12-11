@@ -21,13 +21,13 @@ struct NewWorkspaceSheet: View {
     /// folder picker, which restarts `load`; this keeps the chosen folder.
     @State private var loadedFrom: String?
     @State private var folder: String?
-    @State private var start: WorkspaceStart.Kind
+    /// Always a new branch when the form opens, whatever the last
+    /// workspace started from: a workspace in the folder itself shares its
+    /// checkout, which is rarely what was meant.
+    @State private var start = WorkspaceStart.Kind.newBranch
     /// The last workspace made when the form opened: another phone making
     /// one meanwhile does not change the form under the person.
     @State private var recent: RecentWorkspace.Made?
-    /// The last workspace's start, until the folder's repository says
-    /// whether it offers that, or the person chooses one.
-    @State private var recentStart: WorkspaceStart.Kind?
     /// The last workspace's choices were put in the form, which reappears
     /// after each list it pushes.
     @State private var restored = false
@@ -67,7 +67,6 @@ struct NewWorkspaceSheet: View {
 
     init(device: String?, folder: String? = nil, session: String? = nil) {
         _device = State(initialValue: device)
-        _start = State(initialValue: folder != nil ? .newBranch : .folder)
         preset = device.flatMap { device in folder.map { (device, $0) } }
         self.session = session
     }
@@ -183,7 +182,7 @@ struct NewWorkspaceSheet: View {
                 }
             }
             .disabled(options == nil)
-            Picker("Start from", selection: startChoice.animation()) {
+            Picker("Start from", selection: $start.animation()) {
                 ForEach(offered, id: \.self) { kind in
                     Label(kind.title, systemImage: kind.symbol).tag(kind)
                 }
@@ -208,8 +207,6 @@ struct NewWorkspaceSheet: View {
             EmptyView()
         case .newBranch:
             TextField("Branch", text: $branch)
-                // Typing one settles on a new branch.
-                .onChange(of: branch) { recentStart = nil }
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .font(.body.monospaced())
         case .branch:
@@ -277,16 +274,6 @@ struct NewWorkspaceSheet: View {
         return "Least busy: \(model.displayName(machine.computer))"
     }
 
-    /// The picker's selection: a start the person chose is not replaced by
-    /// the last workspace's once the sources are read.
-    private var startChoice: Binding<WorkspaceStart.Kind> {
-        Binding {
-            start
-        } set: { choice in
-            recentStart = nil
-            start = choice
-        }
-    }
 
     /// The picker's selection: a computer, or nil for the least busy one.
     private var computerChoice: Binding<String?> {
@@ -316,23 +303,15 @@ struct NewWorkspaceSheet: View {
     /// Sources are read again for each computer and folder.
     private var sourcesKey: String { "\(device ?? "")\n\(folder ?? "")" }
 
-    /// Puts the last workspace's choices in the form, once. A checkout the
-    /// person came from keeps its computer, folder, and new branch.
+    /// Puts the last workspace's choices in the form, once, except what it
+    /// started from (`start`). A checkout the person came from keeps its
+    /// computer and folder.
     private func restore() {
         guard !restored else { return }
         restored = true
         recent = model.recentWorkspace
         guard let last = recent?.workspace else { return }
         opens = NewWorkspaceRequest.Opens(rawValue: last.opens) ?? .chat
-        if preset == nil, let kind = WorkspaceStart.Kind(rawValue: last.start) {
-            switch kind {
-            case .folder, .newBranch:
-                start = kind
-            case .branch, .pull, .issue, .checkout:
-                start = .newBranch
-                recentStart = kind
-            }
-        }
         if device == nil, last.leastBusy {
             let best = ranked(for: last.project)
             if best.count > 1 {
@@ -392,8 +371,6 @@ struct NewWorkspaceSheet: View {
             sourcesKnown = true
         }
         sourcesFrom = sourcesKey
-        if let recentStart { start = recentStart }
-        recentStart = nil
         if !offered.contains(start) { start = .newBranch }
         if !sourcesKnown { opens = .chat }
     }
