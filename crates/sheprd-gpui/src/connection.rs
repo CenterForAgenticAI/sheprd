@@ -245,6 +245,11 @@ impl ConnectionBridge {
                                 state.local_peer_warning = Some(warning);
                                 false
                             }
+                            #[cfg(target_os = "macos")]
+                            crate::daemon::LocalPeer::Orphaned(warning) => {
+                                state.local_peer_warning = Some(warning);
+                                true
+                            }
                             crate::daemon::LocalPeer::Unverified => false,
                         };
                         state.dirty = true;
