@@ -25,9 +25,9 @@ use std::{
 use worker::{Job, Outcome, Run};
 
 /// The fence that holds a component.
-pub(crate) const FENCE: &str = "sheprd-luau";
+pub(crate) const FENCE: &str = sheprd_chat_protocol::component::FENCE;
 /// Bytes of a component's source; a longer fence stays code.
-pub(crate) const MAX_SOURCE: usize = 32 * 1024;
+pub(crate) const MAX_SOURCE: usize = sheprd_chat_protocol::component::MAX_SOURCE;
 /// Bytes of a result's data, as JSON, that reach the message box, as for a
 /// page's `herdr.send`; larger data is left out.
 const MAX_DATA: usize = 8 * 1024;

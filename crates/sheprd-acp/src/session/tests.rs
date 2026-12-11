@@ -19,6 +19,7 @@ mod briefs;
 mod carry;
 mod checkpoint;
 mod commands;
+mod component;
 mod continued;
 mod drafts;
 mod flow;

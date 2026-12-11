@@ -56,6 +56,7 @@ mod history_pagination;
 mod ia;
 mod imessage;
 mod jump;
+mod kit;
 mod layouts;
 mod link;
 mod list;

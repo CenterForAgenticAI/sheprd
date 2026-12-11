@@ -117,3 +117,35 @@ fn rail_mcp_rejects_unknown_scope() {
     let result = handler.upsert(&args);
     assert!(result.is_error);
 }
+
+fn shown(id: &str, source: &str) -> Result<(String, String), String> {
+    let args = json!({ "id": id, "source": source });
+    show::checked(args.as_object().expect("an object"))
+}
+
+#[test]
+fn the_show_tool_documents_every_element_and_its_example_works() {
+    shown("example", show::EXAMPLE).expect("the example");
+    let tool = show::tool();
+    for element in sheprd_mods::Element::NAMES {
+        assert!(tool.description.contains(element), "{element}");
+    }
+}
+
+#[test]
+fn a_component_that_fails_is_explained_to_the_agent() {
+    let error = shown(
+        "a",
+        "return herdr.mod { view = function() return nope.x end }",
+    )
+    .expect_err("an undefined global");
+    assert!(error.contains("main.luau:1"), "{error}");
+    let broken_click = show::EXAMPLE.replace("state[msg.id] = msg.value", "error(\"oops\")");
+    let error = shown("a", &broken_click).expect_err("a control that fails");
+    assert!(
+        error.contains("after the message") && error.contains("oops"),
+        "{error}"
+    );
+    assert!(shown("a", "return herdr.mod { view = function() end }").is_err());
+    assert!(shown("not an id", show::EXAMPLE).is_err());
+}

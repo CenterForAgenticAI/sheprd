@@ -13,6 +13,7 @@ mod activity;
 pub(crate) mod chat_rail;
 mod config;
 mod error;
+pub(crate) mod kit;
 mod panel;
 mod render;
 mod scan;
@@ -60,6 +61,8 @@ pub(crate) struct Mods {
     pub(crate) changes: crate::changes_panel::ChangesPanel,
     /// The Luau chat rail worker and per-pane trees.
     pub(crate) chat_rail: chat_rail::ChatRailHost,
+    /// Fields being typed in and diagrams that trees drew.
+    pub(crate) kit: kit::Kit,
 }
 
 impl Default for Mods {
@@ -77,6 +80,7 @@ impl Default for Mods {
             panel: panel::PanelState::default(),
             changes: crate::changes_panel::ChangesPanel::default(),
             chat_rail: chat_rail::ChatRailHost::default(),
+            kit: kit::Kit::default(),
         }
     }
 }

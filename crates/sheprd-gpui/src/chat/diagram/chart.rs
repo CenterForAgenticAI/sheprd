@@ -134,12 +134,22 @@ impl Charts {
         language: &str,
         source: &str,
     ) -> Option<Rc<Chart>> {
+        Some(self.chart_counted(id, language, source)?.0)
+    }
+
+    /// As [`Self::chart`], and whether it was parsed just now.
+    pub(crate) fn chart_counted(
+        &mut self,
+        id: VisualId,
+        language: &str,
+        source: &str,
+    ) -> Option<(Rc<Chart>, bool)> {
         if let Some(chart) = self.charts.get(&id) {
-            return Some(chart.clone());
+            return Some((chart.clone(), false));
         }
         let chart = Rc::new(Chart::parse(language, source)?);
         self.charts.insert(id, chart.clone());
-        Some(chart)
+        Some((chart, true))
     }
 
     /// Forgets the charts no entry draws any more.

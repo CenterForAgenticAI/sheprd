@@ -16,7 +16,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::EntryId;
-use sheprd_mods::Data;
+use sheprd_mods::{Data, Look, Node};
 
 /// Characters of a component's error shown; the rest is cut.
 const MAX_ERROR: usize = 600;
@@ -60,8 +60,26 @@ impl SheprdWindow {
                 .into_any_element();
         }
         let shown = chat.widgets.luau.show((entry, part), &code.source);
+        // A card frames itself, so its switch to the code sits under it.
+        let framed = matches!(&shown, Shown::Drawn(Some(Node::Card(_))));
         let body = self.render_luau_body(pane_id, (entry, part), shown, cx);
         let theme = &self.theme;
+        if framed {
+            return div()
+                .debug_selector(move || format!("chat-luau-{part}"))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .min_w_0()
+                .child(body)
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .child(self.show_code_button(pane_id, key, false, cx)),
+                )
+                .into_any_element();
+        }
         div()
             .debug_selector(move || format!("chat-luau-{part}"))
             .flex()
@@ -113,6 +131,8 @@ impl SheprdWindow {
             Shown::Drawn(None) => div().into_any_element(),
             Shown::Drawn(Some(tree)) => {
                 let painter = Painter {
+                    view: self,
+                    look: Look::Quiet,
                     theme,
                     name: CHAT_COMPONENT_TARGET,
                     pane: Some(pane_id),

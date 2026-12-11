@@ -437,6 +437,7 @@ impl SheprdWindow {
                     .as_ref()
                     .is_some_and(|(search, _)| search.read(cx).focus.is_focused(window))
                 || pane.widgets.focused(window, cx)
+                || self.mods.kit.focused(&pane.target.pane_id, window, cx)
         })
     }
 
@@ -572,7 +573,7 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
-        if pane.widgets.focused(window, cx) {
+        if pane.widgets.focused(window, cx) || self.mods.kit.focused(pane_id, window, cx) {
             return;
         }
         match pane.input() {
@@ -659,7 +660,9 @@ impl SheprdWindow {
             return;
         }
         if self.chats.pane(pane_id).is_some_and(|pane| {
-            pane.widgets.focused(window, cx) || pane.input() != ChatInput::Composer
+            pane.widgets.focused(window, cx)
+                || self.mods.kit.focused(pane_id, window, cx)
+                || pane.input() != ChatInput::Composer
         }) {
             return;
         }

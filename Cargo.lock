@@ -11480,6 +11480,7 @@ dependencies = [
  "sheprd-library",
  "sheprd-mcp",
  "sheprd-memory",
+ "sheprd-mods",
  "sheprd-t3",
  "sheprd-tmux",
  "sheprd-traces",

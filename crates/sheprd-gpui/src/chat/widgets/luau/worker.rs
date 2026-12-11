@@ -5,7 +5,7 @@
 //! chat-component budgets, so they take turns without starving one another.
 
 use super::{Key, Owner};
-use sheprd_mods::{Data, Effect, Limits, Mod, Node, Sources, State};
+use sheprd_mods::{Component, Data, Effect, Mod, Node, State};
 use std::{
     collections::HashMap,
     sync::{
@@ -20,18 +20,6 @@ use std::{
 pub(super) const MAX_RUNNING: usize = 16;
 /// Timers one component may have waiting.
 pub(super) const MAX_TIMERS: usize = 1;
-/// Tighter budgets for untrusted agent-written chat components than for
-/// user-installed mods, keeping total memory and per-call CPU work small
-/// while chats stay open.
-pub(super) fn chat_limits() -> Limits {
-    let mut limits = Limits::default();
-    limits.luau.interrupts = 100_000;
-    limits.luau.memory = 2 * 1024 * 1024;
-    limits.nodes = 120;
-    limits
-}
-/// The manifest every component runs under: no places, no app state.
-const MANIFEST: &str = "name = \"chat\"\napi = 1\n";
 
 pub(super) enum Job {
     /// Loads `source` and draws it, replacing what `owner` ran before.
@@ -167,18 +155,9 @@ impl Worker {
         {
             let _ = paused.reply.send(Outcome::Paused((oldest.key, paused.run)));
         }
-        let files = [
-            ("mod.toml".to_owned(), MANIFEST.as_bytes().to_vec()),
-            ("main.luau".to_owned(), source.as_bytes().to_vec()),
-        ];
         let now = SystemTime::now();
-        let loaded = Sources::new(files).and_then(|sources| {
-            let mut module = Mod::load(&sources, chat_limits(), now)?;
-            let tree = module.view(&State::default(), now)?;
-            Ok((module, tree))
-        });
-        match loaded {
-            Ok((module, tree)) => {
+        match Component::load(source, now) {
+            Ok(Component { module, tree }) => {
                 let _ = reply.send(Outcome::Drawn((owner.key, run), Ok(tree)));
                 self.loads += 1;
                 self.running.insert(

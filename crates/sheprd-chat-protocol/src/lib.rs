@@ -8,6 +8,7 @@ pub mod assist;
 pub mod auth;
 pub mod brief;
 mod change;
+pub mod component;
 pub mod directive;
 pub mod display;
 mod draft;

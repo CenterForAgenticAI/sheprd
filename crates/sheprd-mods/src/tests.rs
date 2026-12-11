@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime};
 mod budgets;
 mod data;
 mod effects;
+mod kit;
 mod manifest;
 mod pace;
 mod runtime;

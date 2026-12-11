@@ -4,7 +4,10 @@
 use super::{SettingsWindow, on_value, ui};
 use crate::settings_window::inputs::NumberField;
 use crate::{
-    config::{ChatLauncher, ChatLayoutMode, ChatRailMode, HtmlRender, preferences::Preference},
+    config::{
+        ChatLauncher, ChatLayoutMode, ChatRailMode, ComponentLook, HtmlRender,
+        preferences::Preference,
+    },
     i18n::fl,
 };
 use gpui::{prelude::*, *};
@@ -51,6 +54,10 @@ impl SettingsWindow {
         let launchers: Vec<_> = ChatLauncher::ALL
             .iter()
             .map(|&launcher| (launcher, launcher.label()))
+            .collect();
+        let looks: Vec<_> = ComponentLook::ALL
+            .iter()
+            .map(|&look| (look, look.label()))
             .collect();
         let renders: Vec<_> = HtmlRender::ALL
             .iter()
@@ -179,6 +186,25 @@ impl SettingsWindow {
             .when(chat.message_effects, |card| {
                 card.child(self.wizz_shake_row(cx))
             })
+            .child(
+                ui::row(
+                    theme,
+                    "chat-component-look",
+                    fl!("settings-chat-component-look"),
+                )
+                .description(fl!("settings-chat-component-look-description"))
+                .stacked()
+                .control(ui::segmented(
+                    theme,
+                    "chat-component-look-control",
+                    &looks,
+                    Some(chat.component_look),
+                    enabled,
+                    on_value(cx, |this, look, _, cx| {
+                        this.save_preference(Preference::ChatComponentLook(look), cx)
+                    }),
+                )),
+            )
             .child(
                 ui::row(
                     theme,

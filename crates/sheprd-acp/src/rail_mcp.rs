@@ -20,6 +20,7 @@ use sheprd_client::private_endpoint::Connection;
 use sheprd_mcp::{Annotations, Call, Handler, ServerInfo, Tool, ToolResult, UnknownTool};
 
 mod schema;
+mod show;
 #[cfg(test)]
 mod tests;
 
@@ -46,7 +47,7 @@ pub(crate) fn run(id: EndpointId) -> anyhow::Result<()> {
     let handler = RailHandler { address };
     let info = ServerInfo {
         name: NAME.to_owned(),
-        title: Some("Sheprd right sidebar".to_owned()),
+        title: Some("Sheprd chat views and right sidebar".to_owned()),
         version: env!("CARGO_PKG_VERSION").to_owned(),
     };
     sheprd_mcp::serve(info, BufReader::new(io::stdin()), io::stdout(), handler)?;
@@ -60,7 +61,9 @@ pub(crate) struct RailHandler {
 impl Handler for RailHandler {
     fn instructions(&mut self) -> Option<String> {
         Some(
-            "These tools manage structured panels in the chat right sidebar (beside Pull \
+            "Use `show` to show the person an interactive view in the chat itself: a table to \
+             pick from, a chart, a comparison, a diagram, or a form, drawn natively. The other \
+             tools manage structured panels in the chat right sidebar (beside Pull \
              requests, TODO, Shells, and Changed files). Use `rail_upsert` with a stable `id` \
              to create or update a live progress tracker, interactive checklist, metric grid, \
              findings list, key-value metadata, score bar, table, or log tail in place without \
@@ -87,6 +90,7 @@ impl Handler for RailHandler {
             open_world_hint: false,
         });
         vec![
+            show::tool(),
             Tool {
                 name: UPSERT.to_owned(),
                 title: Some("Add or update a right-sidebar panel".to_owned()),
@@ -139,6 +143,7 @@ impl Handler for RailHandler {
 
     fn call(&mut self, call: Call) -> Result<ToolResult, UnknownTool> {
         match call.name.as_str() {
+            show::NAME => Ok(self.show(&call.arguments)),
             UPSERT => Ok(self.upsert(&call.arguments)),
             REMOVE => Ok(self.remove(&call.arguments)),
             LIST => Ok(self.list(&call.arguments)),
