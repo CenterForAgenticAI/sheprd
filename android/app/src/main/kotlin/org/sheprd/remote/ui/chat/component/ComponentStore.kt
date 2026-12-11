@@ -33,6 +33,12 @@ internal class ComponentSlot(val source: String, internal val run: Long, showsCo
     internal var waiting by mutableIntStateOf(0)
     val busy: Boolean get() = waiting > 0
 
+    /**
+     * Counts its answers, so a control retakes what was drawn even when the
+     * component was busy and done again within one frame.
+     */
+    internal var answered by mutableIntStateOf(0)
+
     /** The controls a person changes, by `id`; kept here so scrolling away loses nothing. */
     private val fields = HashMap<String, Field<*>>()
 
@@ -66,7 +72,10 @@ internal class ComponentStore(private val onSent: (ComponentKey, String) -> Unit
         onShown = { key, run, shown, answers ->
             current(key, run) { slot ->
                 slot.shown = shown
-                if (answers) slot.waiting -= 1 else if (shown !is Shown.Drawn) slot.waiting = 0
+                if (answers) {
+                    slot.waiting -= 1
+                    slot.answered += 1
+                } else if (shown !is Shown.Drawn) slot.waiting = 0
             }
         },
         onSent = { key, run, text -> current(key, run) { onSent(key, text) } },
