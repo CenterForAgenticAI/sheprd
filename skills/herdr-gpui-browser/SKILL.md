@@ -142,7 +142,7 @@ description lists the elements, it returns your mistakes before the person
 sees anything, and the same `id` updates the view in place. Without it, put a mod's main chunk in a closed `sheprd-luau` fence: it runs in
 the message with the mod elements (`ui.row`, `ui.text`, `ui.button`,
 `ui.table`, `ui.chart`, ...), sends control messages to its
-`update`, and can return `herdr.send(summary, data)` as an effect after a
+`update`, and can return `sheprd.send(summary, data)` as an effect after a
 click (not from a timer). It sees no
 app state and cannot run app commands. See `docs/rich-chat.md`.
 Existing CLI transcript mirrors are read-only; their controls can be explored,

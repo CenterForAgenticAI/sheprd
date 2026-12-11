@@ -36,7 +36,7 @@ fn a_closed_html_fence_becomes_a_page_and_an_open_one_stays_code() {
 
 #[test]
 fn an_agent_luau_fence_becomes_a_component_and_a_plain_one_stays_code() {
-    let fence = "```sheprd-luau\nreturn herdr.mod { view = function() end }\n```";
+    let fence = "```sheprd-luau\nreturn sheprd.mod { view = function() end }\n```";
     let (_, shape) = message(&format!("Try it:\n{fence}\nDone."));
     assert_eq!(shape, ["text:Try it:", "luau", "text:Done."]);
     let (_, shape) = message("```luau\nlocal x = 1\n```");

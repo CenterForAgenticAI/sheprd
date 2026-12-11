@@ -30,19 +30,19 @@ struct CatalogComponentViews: View {
 enum ComponentSamples {
     static func release(look: String) -> String {
         """
-        local ui = require("@herdr/ui")
+        local ui = require("@sheprd/ui")
         local prs = {
           { number = "#2201", title = "Voice notes keep their timing", ci = "Passed", tone = "success", size = "+214" },
           { number = "#2203", title = "Faster sync on slow links", ci = "Running", tone = "warning", size = "+1,092" },
           { number = "#2206", title = "Status marks in the sidebar", ci = "Failed", tone = "danger", size = "+87" },
         }
-        return herdr.mod {
+        return sheprd.mod {
           init = function() return { picked = { true, false, false }, how = "Merge", note = "", tab = "Open" } end,
           update = function(state, msg)
             if msg == "go" then
               local chosen = {}
               for i, pr in prs do if state.picked[i] then table.insert(chosen, pr.number) end end
-              return state, { herdr.send(state.how .. " " .. table.concat(chosen, ", "), { prs = chosen, how = state.how, note = state.note }) }
+              return state, { sheprd.send(state.how .. " " .. table.concat(chosen, ", "), { prs = chosen, how = state.how, note = state.note }) }
             elseif type(msg) == "number" then state.picked[msg] = not state.picked[msg]
             else state[msg.id] = msg.value end
             return state
@@ -74,8 +74,8 @@ enum ComponentSamples {
     }
 
     static let loose = """
-    local ui = require("@herdr/ui")
-    return herdr.mod {
+    local ui = require("@sheprd/ui")
+    return sheprd.mod {
       init = function() return { count = 3, on = true } end,
       update = function(state, msg)
         if msg == "toggle" then state.on = not state.on else state[msg.id] = msg.value end
@@ -94,8 +94,8 @@ enum ComponentSamples {
     """
 
     static let broken = """
-    local ui = require("@herdr/ui")
-    return herdr.mod {
+    local ui = require("@sheprd/ui")
+    return sheprd.mod {
       view = function()
         return ui.text { text = missing.name }
       end,

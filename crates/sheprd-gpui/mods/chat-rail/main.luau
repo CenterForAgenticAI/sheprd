@@ -2,7 +2,7 @@
 -- The default ACP chat right pane: CI on the default branch, TODO progress, pull requests, sub-agents,
 -- background shells, monitors, tasks, and changed files. Copy this folder into
 -- <config>/sheprd/gpui-mods/<your-name>/ to customize it in Luau.
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 
 local MAX_ROWS = 24
 local AUTO_SHOW_ENDED = 5
@@ -631,7 +631,7 @@ local function changed_section(state, chat)
 	return section
 end
 
-return herdr.mod({
+return sheprd.mod({
 	watch = { "chat" },
 
 	init = function()
