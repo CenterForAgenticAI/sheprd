@@ -13,6 +13,10 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Stdio},
 };
 
+/// How much is read, more than once for a folder named in several places:
+/// without a limit, a few small trees could name files without end.
+const MAX_READ: usize = 2 * MAX_PROOF;
+
 /// `None` when the objects cannot be read or are more than [`MAX_PROOF`].
 pub(super) fn collect(signable: &Signable<'_>) -> Option<Vec<GitObject>> {
     let Kind::Commit { tree, parents, .. } = &signable.kind else {
@@ -78,6 +82,7 @@ struct Reader {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     left: usize,
+    unread: usize,
     seen: HashSet<String>,
     taken: Vec<GitObject>,
 }
@@ -97,6 +102,7 @@ impl Reader {
             input,
             output: BufReader::new(output),
             left: MAX_PROOF,
+            unread: MAX_READ,
             seen: HashSet::new(),
             taken: Vec::new(),
         })
@@ -121,6 +127,7 @@ impl Reader {
         if size > self.left {
             return None;
         }
+        self.unread = self.unread.checked_sub(size)?;
         let mut content = vec![0; size + 1];
         self.output.read_exact(&mut content).ok()?;
         content.pop();

@@ -95,10 +95,16 @@ fn id(text: &str) -> Option<&str> {
     (matches!(text.len(), 40 | 64) && text.bytes().all(hex)).then_some(text)
 }
 
-/// `Name <email>`, from `Name <email> SECONDS ZONE`.
+/// `Name <email>`, from `Name <email> SECONDS ZONE`, with the only angle
+/// brackets there: Git writes no others, and a second email would be read
+/// differently by whoever else reads the commit.
 fn person(text: &str) -> Option<&str> {
-    let (who, when) = text.rsplit_once("> ")?;
+    let (who, when) = text.split_once("> ")?;
+    let (name, email) = who.split_once('<')?;
     let (seconds, zone) = when.split_once(' ')?;
-    let dated = seconds.parse::<i64>().is_ok() && zone.len() >= 5;
-    (who.contains('<') && dated).then(|| &text[..=who.len()])
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let dated = (1..=18).contains(&seconds.len()) && digits(seconds);
+    let zoned = zone.len() == 5 && zone.strip_prefix(['+', '-']).is_some_and(digits);
+    let alone = ![name, email].iter().any(|part| part.contains(['<', '>']));
+    (alone && dated && zoned).then(|| &text[..=who.len()])
 }

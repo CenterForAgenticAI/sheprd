@@ -7,7 +7,7 @@ import Foundation
 public struct SigningObject: Hashable, Sendable {
     public enum Kind: Hashable, Sendable {
         case commit(tree: String, parents: [String])
-        case tag(name: String)
+        case tag(name: String, target: String, type: String)
     }
 
     public struct Person: Hashable, Sendable {
@@ -57,9 +57,9 @@ public struct SigningObject: Hashable, Sendable {
             self.author = author
             self.committer = committer
         } else {
-            guard let object = take("object"), Self.isID(object), take("type") != nil, let name = take("tag"),
+            guard let object = take("object"), Self.isID(object), let type = take("type"), let name = take("tag"),
                   let tagger = take("tagger").flatMap(Self.person), lines.isEmpty else { return nil }
-            kind = .tag(name: name)
+            kind = .tag(name: name, target: object, type: type)
             author = tagger
             committer = tagger
         }
@@ -83,15 +83,23 @@ public struct SigningObject: Hashable, Sendable {
         [40, 64].contains(text.utf8.count) && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
-    /// `Name <email> SECONDS ZONE`.
+    /// `Name <email> SECONDS ZONE`, with the only angle brackets there: Git
+    /// writes no others, and a second email would be read differently by
+    /// whoever else reads the commit. Read as bytes, as the daemon does.
     private static func person(_ text: String) -> Person? {
-        guard let close = text.range(of: "> ", options: .backwards), let open = text[..<close.lowerBound].lastIndex(of: "<")
+        let bytes = Array(text.utf8)
+        let (less, more) = (UInt8(ascii: "<"), UInt8(ascii: ">"))
+        guard bytes.count(where: { $0 == less }) == 1, bytes.count(where: { $0 == more }) == 1,
+              let open = bytes.firstIndex(of: less), let close = bytes.firstIndex(of: more), open < close,
+              bytes[(close + 1)...].first == UInt8(ascii: " ") else { return nil }
+        let when = bytes[(close + 2)...].split(separator: UInt8(ascii: " "), omittingEmptySubsequences: false)
+        func digits(_ text: ArraySlice<UInt8>) -> Bool { text.allSatisfy { (48...57).contains($0) } }
+        guard when.count == 2, (1...18).contains(when[0].count), digits(when[0]), when[1].count == 5,
+              [UInt8(ascii: "+"), UInt8(ascii: "-")].contains(when[1][when[1].startIndex]), digits(when[1].dropFirst())
         else { return nil }
-        let when = text[close.upperBound...].split(separator: " ")
-        guard when.count == 2, Int64(when[0]) != nil, when[1].count >= 5 else { return nil }
         return Person(
-            name: visible(text[..<open].trimmingCharacters(in: .whitespaces)),
-            email: visible(String(text[text.index(after: open)..<close.lowerBound]))
+            name: visible(String(decoding: bytes[..<open], as: UTF8.self).trimmingCharacters(in: .whitespaces)),
+            email: visible(String(decoding: bytes[(open + 1)..<close], as: UTF8.self))
         )
     }
 

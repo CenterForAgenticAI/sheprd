@@ -4,7 +4,8 @@ import Foundation
 import SheprdRemoteCore
 
 /// Commits to draw without a computer, for the simulator loop:
-/// `-signingDemo checked`, `files` (its files listed) and `doubtful`. They
+/// `-signingDemo checked`, `files` (its files listed), `doubtful`, `merge`
+/// (of someone else's work) and `tag`. They
 /// cannot be signed. `-signingDemo key` has a key and nothing waiting.
 extension SigningStore {
     func showDemo() {
@@ -19,10 +20,13 @@ extension SigningStore {
         let tree = ["pairing.rs", "redial.rs", "serve.rs", "tests.rs"].reduce(into: Data()) {
             $0 += Data("100644 \($1)\0".utf8) + blob
         }
-        let id = doubtful ? empty : SigningProof.treeID(tree)
+        let id = doubtful ? empty : SigningProof.objectID("tree", tree)
+        let merge = name == "merge"
+        let parent = Data("tree \(SigningProof.objectID("tree", Data()))\n".utf8)
+        let parents = merge ? "parent \(SigningProof.objectID("commit", parent))\nparent \(empty)\n" : ""
         let text = """
         tree \(id)
-        author \(who) 1765200000 +0100
+        \(parents)author \(merge ? "Grace Example <grace@example.com>" : who) 1765200000 +0100
         committer \(who) 1765200000 +0100
 
         fix(relay): retry a dropped pairing dial once
@@ -30,10 +34,21 @@ extension SigningStore {
         A relay that restarts mid-pairing closed the dial and the phone gave up. Dial again once, with the same claim.
 
         """
+        if name == "tag" {
+            let text = "object \(empty)\ntype commit\ntag v2.1.0\ntagger \(who) 1765200000 +0100\n\nVersion 2.1.0\n"
+            let request = SigningRequest(
+                id: "demo", object: Data(text.utf8).base64EncodedString(), computer: "studio", folder: "/home/user/code/app",
+                repository: "org/app", branch: "main", remainingMs: 522_000, proof: []
+            )
+            return show(demo: [PendingSignature(device: "demo", request: request)].compactMap(\.self))
+        }
         let request = SigningRequest(
             id: "demo", object: Data(text.utf8).base64EncodedString(), computer: "studio", folder: "/home/user/code/app",
             repository: "org/app", branch: "fix/relay-retry", remainingMs: doubtful ? 72_000 : 522_000,
-            proof: doubtful ? [] : [.init(kind: "tree", data: tree.base64EncodedString())]
+            proof: doubtful ? [] : [
+                .init(kind: "tree", data: tree.base64EncodedString()), .init(kind: "tree", data: ""),
+                .init(kind: "commit", data: parent.base64EncodedString()),
+            ]
         )
         show(demo: [PendingSignature(device: "demo", request: request)].compactMap(\.self))
     }

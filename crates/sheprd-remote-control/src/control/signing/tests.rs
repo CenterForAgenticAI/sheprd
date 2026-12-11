@@ -54,6 +54,12 @@ fn anything_else_is_refused() {
         commit(" continues nothing\n"),
         commit("").replace(TREE, "xyz"),
         commit("").replace("author", "writer"),
+        // Two emails, and dates Git does not write.
+        commit("").replace(PERSON, "A <me@example.com> 1 +0000 <x@example.com>"),
+        commit("").replace(PERSON, "A <me@example.com> <x@example.com>"),
+        commit("").replace("1765200000", "-1"),
+        commit("").replace("+0100", "+01000"),
+        commit("").replace("+0100", " +0100"),
         commit("").replace("Why", "\0"),
         commit(&"x".repeat(super::MAX_OBJECT)),
     ];

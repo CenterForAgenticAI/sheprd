@@ -77,10 +77,38 @@ struct SigningTests {
             text.replacingOccurrences(of: "\n\n", with: "\ngpgsig x\n\n"),
             text.replacingOccurrences(of: "\n\n", with: "\ntree x\n\n"),
             text.replacingOccurrences(of: "\n\nfix", with: "\n\n\0fix"),
+            // Two emails, and dates Git does not write.
+            text.replacingOccurrences(of: "<a@example.com>", with: "<a@example.com> 1 +0000 <x@example.com>"),
+            text.replacingOccurrences(of: "<a@example.com>", with: "<a@example.com> <x@example.com>"),
+            text.replacingOccurrences(of: "1765200060", with: "-1"),
+            text.replacingOccurrences(of: "+0100", with: "+01000"),
+            text.replacingOccurrences(of: "+0100", with: " +0100"),
         ]
         for text in bad { #expect(SigningObject(Data(text.utf8)) == nil, "\(text)") }
         let tag = "object \(String(repeating: "a", count: 40))\ntype commit\ntag v1\ntagger A <a@b> 1 +0000\n\nOne\n"
-        #expect(SigningObject(Data(tag.utf8))?.kind == .tag(name: "v1"))
+        #expect(SigningObject(Data(tag.utf8))?.kind
+            == .tag(name: "v1", target: String(repeating: "a", count: 40), type: "commit"))
+    }
+
+    /// Thirty folders that each name the next one twice: a few bytes, and a
+    /// billion files.
+    @Test(.timeLimit(.minutes(1))) func foldersNamedOverAndOverAreNotListed() throws {
+        func id(_ data: Data) -> Data { Data(Insecure.SHA1.hash(data: Data("tree \(data.count)\0".utf8) + data)) }
+        func commit(_ tree: Data) throws -> SigningObject {
+            let who = "A <a@example.com> 1 +0000"
+            return try #require(SigningObject(Data("tree \(tree.hexString)\nauthor \(who)\ncommitter \(who)\n\nx\n".utf8)))
+        }
+        var tree = Data("100644 file\0".utf8) + Data(repeating: 1, count: 20)
+        var proof = [SigningRequest.GitObject(kind: "tree", data: tree.base64EncodedString())]
+        for depth in 1...30 {
+            let below = id(tree)
+            tree = Data("40000 a\0".utf8) + below + Data("40000 b\0".utf8) + below
+            proof.append(.init(kind: "tree", data: tree.base64EncodedString()))
+            guard depth == 3 || depth == 30 else { continue }
+            let changes = try SigningProof.changes(of: commit(id(tree)), proof: proof)
+            if depth == 3 { #expect(changes?.count == 8) }
+            if depth == 30 { #expect(changes == nil) }
+        }
     }
 
     @Test func showsWhatWouldHideText() {

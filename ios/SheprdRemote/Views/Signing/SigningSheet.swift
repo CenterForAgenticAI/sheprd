@@ -28,7 +28,12 @@ struct SigningSheet: View {
     private var busy: Bool { store.step == .unlocking || store.step == .sending }
     /// An email is only wrong once the right one is known.
     private var stranger: Bool { !store.emails.isEmpty && !store.isKnown(object.committer) }
-    private var doubtful: Bool { stranger || (one.changes == nil && !one.isTag) }
+    /// Written by someone else than who commits it: a cherry-pick, or not.
+    private var authored: Bool { object.author != object.committer }
+    private var strangeAuthor: Bool { authored && !store.emails.isEmpty && !store.isKnown(object.author) }
+    /// A tag names a commit this device has not seen, so it is never sure.
+    private var doubtful: Bool { stranger || strangeAuthor || one.changes == nil }
+    private var parents: [String] { if case let .commit(_, parents) = object.kind { parents } else { [] } }
 
     var body: some View {
         ScrollView {
@@ -48,9 +53,24 @@ struct SigningSheet: View {
                     Text("Committed by \(object.committer.name), \(object.committer.email)")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                if strangeAuthor {
+                    warning("person.fill.questionmark", "The author is not you",
+                            "\(object.author.name), \(object.author.email)")
+                } else if authored {
+                    Text("Written by \(object.author.name), \(object.author.email)")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if let changes = one.changes {
                     files(changes)
-                } else if !one.isTag {
+                    if parents.count > 1 {
+                        Text("Merges \(parents.dropFirst().map(short).formatted(.list(type: .and))) into \(short(parents[0])). The files are those that change in \(short(parents[0])).")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else if case let .tag(_, target, type) = object.kind {
+                    warning("tag", "Contents not checked",
+                            String(localized: "It tags \(SigningObject.visible(type)) \(short(target)). This \(UIDevice.current.model) cannot show what is in it."))
+                } else {
                     warning("doc.questionmark", "Files not checked",
                             String(localized: "\(one.request.computer) did not send all the changes, so this \(UIDevice.current.model) cannot list them."))
                 }
@@ -84,8 +104,10 @@ struct SigningSheet: View {
                 .background(.tint.opacity(0.15), in: .rect(cornerRadius: 12))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                if case let .tag(name) = object.kind {
+                if case let .tag(name, _, _) = object.kind {
                     Text("Sign the tag \(SigningObject.visible(name))?").font(.headline)
+                } else if parents.count > 1 {
+                    Text("Sign this merge?").font(.headline)
                 } else {
                     Text("Sign this commit?").font(.headline)
                 }
@@ -131,6 +153,9 @@ struct SigningSheet: View {
         }
         .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 16))
     }
+
+    /// Enough of an id to compare with what Git prints.
+    private func short(_ id: String) -> String { String(id.prefix(12)) }
 
     private func summary(_ changes: [SignedChange]) -> String {
         let names = changes.prefix(3).map(\.name).joined(separator: ", ")

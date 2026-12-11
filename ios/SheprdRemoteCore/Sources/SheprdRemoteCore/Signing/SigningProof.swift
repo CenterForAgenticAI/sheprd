@@ -27,7 +27,24 @@ public enum SigningProof {
         var isFolder: Bool { mode == "40000" }
     }
 
-    /// `nil` when the objects sent do not prove every change.
+    /// What one check may cost. Folders are sent once but may be named many
+    /// times, so a small request could otherwise list files without end.
+    private struct Budget {
+        static let depth = 100
+        /// What each changed entry costs besides its path.
+        static let entry = 100
+        /// Bytes of folders read and of paths made: room for some 50,000
+        /// changed files.
+        var left = 8 * 1024 * 1024
+
+        mutating func spend(_ count: Int) -> Bool {
+            left -= count
+            return left >= 0
+        }
+    }
+
+    /// `nil` when the objects sent do not prove every change, or would take
+    /// too long to.
     public static func changes(of object: SigningObject, proof: [SigningRequest.GitObject]) -> [SignedChange]? {
         guard case let .commit(tree, parents) = object.kind else { return nil }
         var trees: [String: Data] = [:]
@@ -45,20 +62,27 @@ public enum SigningProof {
             before = String(line.dropFirst(5))
         }
         var changes: [SignedChange] = []
-        guard walk(before, tree, path: "", trees: trees, into: &changes) else { return nil }
+        var budget = Budget()
+        guard walk(before, tree, path: "", depth: 0, trees: trees, budget: &budget, into: &changes) else { return nil }
         return changes.sorted { $0.path < $1.path }
     }
 
-    private static func walk(_ old: String?, _ new: String?, path: String, trees: [String: Data], into changes: inout [SignedChange]) -> Bool {
+    private static func walk(
+        _ old: String?, _ new: String?, path: String, depth: Int, trees: [String: Data],
+        budget: inout Budget, into changes: inout [SignedChange]
+    ) -> Bool {
         guard old != new else { return true }
+        let size = [old, new].compactMap { $0.flatMap { trees[$0]?.count } }.reduce(0, +)
+        guard depth < Budget.depth, budget.spend(size) else { return false }
         guard let before = entries(old, trees), let after = entries(new, trees) else { return false }
         for name in Set(before.keys).union(after.keys) {
             let (was, now) = (before[name], after[name])
             guard was != now else { continue }
+            guard budget.spend(Budget.entry + path.utf8.count + name.utf8.count) else { return false }
             let full = path.isEmpty ? name : "\(path)/\(name)"
             let folders = (was.flatMap { $0.isFolder ? $0.id : nil }, now.flatMap { $0.isFolder ? $0.id : nil })
             if folders.0 != nil || folders.1 != nil,
-               !walk(folders.0, folders.1, path: full, trees: trees, into: &changes) { return false }
+               !walk(folders.0, folders.1, path: full, depth: depth + 1, trees: trees, budget: &budget, into: &changes) { return false }
             switch (was.flatMap { $0.isFolder ? nil : $0 }, now.flatMap { $0.isFolder ? nil : $0 }) {
             case (nil, nil): break
             case (nil, _): changes.append(SignedChange(mark: .added, path: full))
@@ -88,8 +112,8 @@ public enum SigningProof {
         return entries
     }
 
-    /// The SHA-1 id of a tree with this content.
-    public static func treeID(_ data: Data) -> String { id(kind: "tree", data, like: "") }
+    /// The SHA-1 id of a tree or commit with this content.
+    public static func objectID(_ kind: String, _ data: Data) -> String { id(kind: kind, data, like: "") }
 
     /// Git's id for `data`, with the hash the ids of this repository use.
     private static func id(kind: String, _ data: Data, like id: String) -> String {

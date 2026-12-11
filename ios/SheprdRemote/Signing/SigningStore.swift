@@ -114,7 +114,13 @@ final class SigningStore {
                 waiting.requests = []
             }
             enrollments[device] = .enrolled
-            take(waiting.requests, from: device)
+            // Off the main thread: proving a large commit's files takes a while.
+            let held = Set(pending.map(\.id))
+            let new = waiting.requests.filter { !held.contains($0.id) }
+            let read = await Task.detached(priority: .userInitiated) {
+                new.compactMap { PendingSignature(device: device, request: $0) }
+            }.value
+            take(waiting.requests, read: read, from: device)
         } catch is CancellationError {
         } catch RemoteError.status(404, _) {
             enrollments[device] = .unsupported
@@ -123,17 +129,16 @@ final class SigningStore {
         }
     }
 
-    private func take(_ requests: [SigningRequest], from device: String) {
+    private func take(_ requests: [SigningRequest], read: [PendingSignature], from device: String) {
         let now = Date.now
         for gone in pending where gone.device == device && !requests.contains(where: { $0.id == gone.id }) {
             // Answered requests were logged as they were answered.
             if gone.deadline.timeIntervalSince(now) < 5, !gone.isTag { record(gone, .unsigned) }
         }
         let kept = pending.filter { $0.device != device }
-        let held = Dictionary(pending.map { ($0.id, $0) }) { first, _ in first }
         // Read once: the same request keeps its deadline and its checks.
-        let read = requests.compactMap { held[$0.id] ?? PendingSignature(device: device, request: $0, now: now) }
-        let next = (kept + read).sorted { $0.deadline < $1.deadline }
+        let known = Dictionary((pending + read).map { ($0.id, $0) }) { first, _ in first }
+        let next = (kept + requests.compactMap { known[$0.id] }).sorted { $0.deadline < $1.deadline }
         if next != pending { pending = next }
         putOff.formIntersection(next.map(\.id))
     }
