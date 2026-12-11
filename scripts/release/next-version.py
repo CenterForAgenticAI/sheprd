@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Derive a release's calendar version from its workflow run.
 
-Versions are `YYYYMMDD.COUNTER`: the UTC release date and the release workflow's
-run number. GitHub gives each run its own number and a rerun keeps it, so two
+Versions are `YYYYMMDD.COUNTER`: the UTC date of the released commit and the
+release workflow's run number. GitHub gives each run its own number and a rerun keeps both, so two
 runs side by side never derive the same version, whichever publishes first.
 Existing tag names arrive on stdin, one per line, as either `v20260920.1` or
 `refs/tags/v20260920.1`; anything else is ignored so unrelated tags cannot
@@ -27,7 +27,7 @@ def published(lines):
 
 def next_version(today, run, lines):
     if not DATE.fullmatch(today):
-        raise ValueError("today must be an eight-digit YYYYMMDD date")
+        raise ValueError("the date must be an eight-digit YYYYMMDD date")
     if not COUNTER.fullmatch(run) or int(run) > 2**64 - 1:
         raise ValueError("the run number must be a positive unsigned 64-bit integer")
     version = int(today), int(run)

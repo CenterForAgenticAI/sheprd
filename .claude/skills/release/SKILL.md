@@ -17,7 +17,7 @@ dispatch one that was not asked for.
 ## Choose the version? No.
 
 You do not pick a version and you cannot. The workflow derives
-`vYYYYMMDD.COUNTER` from today's UTC date and the tags already published. A
+`vYYYYMMDD.COUNTER` from the commit's UTC date and the tags already published. A
 counter is the workflow's run number, so it grows but skips. Do not invent a tag, do
 not pass one, and do not create a tag locally.
 

@@ -10,7 +10,13 @@ fn release(tag: &str, prerelease: bool) -> serde_json::Value {
 }
 
 fn newest(releases: &[serde_json::Value]) -> Result<Release> {
-    parse_releases(&serde_json::to_vec(releases).map_err(Error::ReleaseJson)?)
+    newest_release(|url, _| {
+        if url == RELEASES_URL {
+            page(releases)
+        } else {
+            page(&[])
+        }
+    })
 }
 
 #[test]
@@ -90,7 +96,7 @@ fn a_beta_behind_pages_of_android_releases_is_found() -> anyhow::Result<()> {
         if requests.len() < 3 {
             page(&android)
         } else {
-            page(&[release("v20261209.2", true), release("v20261209.1", false)])
+            page(&[release("v20261209.2", true), release("v20261208.1", false)])
         }
     })?;
     assert_eq!(found.version, "20261209.2");
@@ -103,12 +109,12 @@ fn a_beta_behind_pages_of_android_releases_is_found() -> anyhow::Result<()> {
         ]
     );
 
-    // The usual check stays one request, and a listing without any desktop
-    // release ends instead of following every page GitHub has.
+    // A page reaching back to an earlier day settles it, and a listing without
+    // any desktop release ends instead of following every page GitHub has.
     let mut calls = 0;
     newest_release(|_, _| {
         calls += 1;
-        page(&[release("v20261209.2", true)])
+        page(&[release("v20261209.2", true), release("v20261208.1", true)])
     })?;
     assert_eq!(calls, 1);
     let mut calls = 0;
@@ -160,5 +166,31 @@ fn history_reads_back_to_the_installed_version_past_android_releases() -> anyhow
         versions,
         ["v20261210.9", "v20261209.2", "v20261208.1", "v20261207.1"]
     );
+    Ok(())
+}
+
+/// GitHub orders one day's releases by tag name as text, so `.99` is listed
+/// before `.131`, and an older run can also publish last.
+#[test]
+fn a_newer_beta_of_the_same_day_on_the_next_page_is_found() -> anyhow::Result<()> {
+    let pages = [
+        vec![
+            release("android-v20261210.501", true),
+            release("v20261209.99", true),
+        ],
+        vec![release("android-v20261209.397", true)],
+        vec![
+            release("v20261209.131", true),
+            release("v20261209.120", true),
+        ],
+        vec![release("v20261208.90", true)],
+    ];
+    let mut calls = 0;
+    let found = newest_release(|_, _| {
+        calls += 1;
+        page(&pages[calls - 1])
+    })?;
+    assert_eq!(found.version, "20261209.131");
+    assert_eq!(calls, pages.len());
     Ok(())
 }

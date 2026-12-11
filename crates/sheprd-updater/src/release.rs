@@ -43,8 +43,8 @@ pub const RELEASES_PAGE: &str = "https://github.com/sheprd-labs/sheprd/releases"
 /// GitHub's latest release is never a prerelease: this is the stable channel.
 const LATEST_URL: &str = "https://api.github.com/repos/sheprd-labs/sheprd/releases/latest";
 /// The newest published releases of both kinds, for the beta channel. Android
-/// releases share this listing, so later pages are read when one has no desktop
-/// release (see `newest_release`).
+/// releases share this listing, so later pages are read until one reaches back
+/// past the newest desktop release's day (see `newest_release`).
 const RELEASES_URL: &str = "https://api.github.com/repos/sheprd-labs/sheprd/releases?per_page=10";
 /// The listing the grouped notes are read from, a page at a time. A page is sized
 /// to the cap, so a full one can be held under its own budget below.
@@ -478,20 +478,15 @@ fn parse_release(bytes: &[u8]) -> Result<Release> {
 }
 
 /// The beta channel: the highest-versioned published release, beta or stable.
-/// GitHub lists newest-created first, but a promoted beta keeps its creation
-/// date, so every listed release is compared by version rather than position.
-/// Releases whose tags are not calendar versions are never candidates.
-fn parse_releases(bytes: &[u8]) -> Result<Release> {
+/// GitHub lists them by the day of their commit and then by tag name as text,
+/// which puts `.99` ahead of `.131`, so a page is read for the versions on it
+/// and never for their position. Releases whose tags are not calendar versions
+/// are never candidates.
+fn parse_releases(bytes: &[u8]) -> Result<Vec<Release>> {
     if bytes.len() > RELEASE_LIST_LIMIT {
         return Err(Error::MetadataLimit);
     }
-    let releases: Vec<Release> = serde_json::from_slice(bytes).map_err(Error::ReleaseJson)?;
-    let (_, newest) = releases
-        .into_iter()
-        .filter_map(|release| Some((release.published()?, release)))
-        .max_by_key(|(version, _)| *version)
-        .ok_or(Error::NoPublishedRelease)?;
-    validate_release(newest, UpdateChannel::Beta)
+    serde_json::from_slice(bytes).map_err(Error::ReleaseJson)
 }
 
 /// The address of one page of a listing; the first is the listing itself.
@@ -502,20 +497,39 @@ fn page_url(listing: &str, page: usize) -> String {
     }
 }
 
-/// The beta channel's release, from the first page that lists a desktop one: a
-/// day of Android releases can fill whole pages ahead of it.
+/// The beta channel's release. A day of Android releases can fill whole pages
+/// ahead of it, and a page can end between two desktop releases of one day with
+/// the newer one second, so pages are read until one lists a desktop release of
+/// an earlier day than the newest found, or the listing ends.
 fn newest_release(mut fetch: impl FnMut(&str, usize) -> Result<Vec<u8>>) -> Result<Release> {
+    let mut newest: Option<((u64, u64), Release)> = None;
+    let mut oldest_day = u64::MAX;
     for page in 1..=RELEASES_MAX_PAGES {
-        match parse_releases(&fetch(&page_url(RELEASES_URL, page), RELEASE_LIST_LIMIT)?) {
-            Err(Error::NoPublishedRelease) => {}
-            found => return found,
+        let listing = parse_releases(&fetch(&page_url(RELEASES_URL, page), RELEASE_LIST_LIMIT)?)?;
+        let ended = listing.is_empty();
+        for release in listing {
+            let Some(version) = release.published() else {
+                continue;
+            };
+            oldest_day = oldest_day.min(version.0);
+            if newest.as_ref().is_none_or(|(found, _)| version > *found) {
+                newest = Some((version, release));
+            }
+        }
+        let passed = newest
+            .as_ref()
+            .is_some_and(|((day, _), _)| oldest_day < *day);
+        if ended || passed {
+            break;
         }
     }
-    Err(Error::NoPublishedRelease)
+    let (_, newest) = newest.ok_or(Error::NoPublishedRelease)?;
+    validate_release(newest, UpdateChannel::Beta)
 }
 
-/// The releases the grouped notes come from: pages until one reaches back to the
-/// installed version, or there are as many as the notes can show.
+/// The releases the grouped notes come from: pages until one reaches back past
+/// the installed version's day, since that day's own releases are not listed in
+/// version order, or there are as many as the notes can show.
 fn history(
     current: (u64, u64),
     channel: UpdateChannel,
@@ -528,7 +542,7 @@ fn history(
             || listing.iter().any(|release| {
                 release
                     .published()
-                    .is_some_and(|version| version <= current)
+                    .is_some_and(|version| version.0 < current.0)
             });
         releases.extend(listing.into_iter().filter(|release| {
             release.published().is_some()

@@ -138,12 +138,12 @@ jobs:
             [[ "$GITHUB_REF" == "refs/heads/release/$EXPECTED_SHA" ]]
           fi
           [[ "$(gh api "repos/sheprd-labs/sheprd/compare/$EXPECTED_SHA...main" --jq .status)" =~ ^(identical|ahead)$ ]]
-          # The calendar version is derived here, never dispatched: today's UTC
-          # date and this run's number, which no other run has and a rerun
-          # keeps. A dispatched release and a merge's beta running side by
-          # side therefore never pick the same version.
+          # The calendar version is derived here, never dispatched: the commit's
+          # UTC date and this run's number, which no other run has. A rerun keeps
+          # both, so one on a later day never puts an older commit ahead.
+          day=$(TZ=UTC git show -s --date=format-local:%Y%m%d --format=%cd HEAD)
           version=$(gh api --paginate repos/sheprd-labs/sheprd/git/matching-refs/tags/v --jq '.[].ref' |
-            python3 scripts/release/next-version.py "$(date -u +%Y%m%d)" "$GITHUB_RUN_NUMBER")
+            python3 scripts/release/next-version.py "$day" "$GITHUB_RUN_NUMBER")
           [[ "$version" =~ ^[1-9][0-9]{7}\.[1-9][0-9]*$ ]]
           if [[ "$CHANNEL" == stable ]]; then
             latest=$(gh api repos/sheprd-labs/sheprd/releases/latest --jq .tag_name)

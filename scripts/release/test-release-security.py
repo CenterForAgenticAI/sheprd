@@ -443,7 +443,8 @@ class ReleaseTargets(unittest.TestCase):
         self.assertIn("scripts/update-manifest.py validate-public-key", jobs["validate"])
         # The publishable version is derived from GitHub's own tags, never dispatched.
         self.assertNotIn("inputs.VERSION", workflow)
-        self.assertIn('python3 scripts/release/next-version.py "$(date -u +%Y%m%d)" "$GITHUB_RUN_NUMBER"', jobs["validate"])
+        self.assertIn("day=$(TZ=UTC git show -s --date=format-local:%Y%m%d --format=%cd HEAD)", jobs["validate"])
+        self.assertIn('python3 scripts/release/next-version.py "$day" "$GITHUB_RUN_NUMBER"', jobs["validate"])
         self.assertIn('[[ "$version" =~ ^[1-9][0-9]{7}\\.[1-9][0-9]*$ ]]', jobs["validate"])
         for name in ("macos-build", "linux"):
             self.assertIn("HERDR_RELEASE_VERSION: ${{ needs.validate.outputs.version }}", jobs[name])

@@ -158,8 +158,9 @@ The client discovers the latest stable release through
 never resolves to a prerelease. With `[updates] channel = "beta"` (Settings >
 General > Install beta releases) it instead reads the newest releases, ten at a time, from
 `https://api.github.com/repos/sheprd-labs/sheprd/releases?per_page=10` until a page
-lists a desktop release (at most ten pages: the Android app's releases share this
-listing and can fill several), and on that page picks the
+lists a desktop release of an earlier day than the newest one found (at most ten
+pages: the Android app's releases share this listing and can fill several, and
+GitHub lists one day's releases by tag name as text, `.99` before `.131`), and picks the
 highest calendar version among published releases of either kind, ignoring drafts
 and non-calendar tags; each page is bounded at 8 MiB. A beta carries the same
 signed manifest as any release, so the channel changes which release is offered,
@@ -570,9 +571,9 @@ update each other normally.
 
 ### Publication Security
 
-The workflow derives `YYYYMMDD.COUNTER` from the run's UTC date and its run number,
+The workflow derives `YYYYMMDD.COUNTER` from the commit's UTC date and the run number,
 which a rerun keeps, so runs side by side never share a version. It refuses a
-version already tagged, and to publish when a tag is dated after that run. Rerunning
+version already tagged, and to publish when a tag is dated after that commit. Rerunning
 an older run keeps its older version: a beta no newer installation is offered, while a
 stable release at or below the latest stable one is refused before it publishes.
 The workflow is restricted to `penso`: merges to main, which publish betas and cancel
