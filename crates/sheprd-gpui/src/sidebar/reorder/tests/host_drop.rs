@@ -12,8 +12,7 @@ fn landing(
     after: bool,
 ) -> Option<MoveBlock> {
     let live = |row: &Workspace| workspaces[..live_len].iter().any(|w| w.id == row.id);
-    MixedPlan::new(workspaces, live, roots, workspace)?
-        .landing(target, after)
+    MixedPlan::new(workspaces, live, roots, workspace)?.landing(target, after)
 }
 
 #[test]
