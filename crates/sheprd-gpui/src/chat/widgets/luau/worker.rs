@@ -279,6 +279,7 @@ mod tests {
 
     #[test]
     fn timers_stop_once_they_ran_a_component_for_long_enough() {
+        // i18n: data
         let source = r#"
             local ui = require("@herdr/ui")
             return herdr.mod {
