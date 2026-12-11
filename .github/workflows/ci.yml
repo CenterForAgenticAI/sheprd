@@ -387,6 +387,11 @@ jobs:
             echo "CARGO_BUILD_JOBS=2"
             echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld"
           } >> "$GITHUB_ENV"
+      # Only a release builds the static host binaries, so check before merge
+      # that nothing they depend on needs the C++ compiler musl lacks.
+      - name: Check the static host builds' dependencies
+        if: runner.os == 'Linux' && matrix.features == 'default'
+        run: bash scripts/release/check-host-deps.sh
       - name: Lint every target and feature
         if: matrix.features == 'all' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo clippy --locked "${scope[@]}" --all-targets --all-features -- -D warnings
