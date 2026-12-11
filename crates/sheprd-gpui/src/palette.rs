@@ -374,6 +374,8 @@ pub(super) struct Palette {
     /// clears and edits its history itself, whatever Herdr 1 supports, and
     /// takes the keyboard back to run the command chosen.
     pub(crate) core_view: Option<Entity<crate::core_terminals::CoreTerminalView>>,
+    /// The pull request cache's revision the entries were prepared from.
+    pulls_revision: u64,
     /// The notes revision the entries were prepared from.
     notes_revision: Option<u64>,
     /// Paints Go To's preview at its own size, apart from the terminal's
@@ -659,6 +661,7 @@ impl SheprdWindow {
             onboarding_tour: self.config.features.onboarding_tour,
             core_rows: Vec::new(),
             core_view,
+            pulls_revision: 0,
             notes_revision: None,
             restore: None,
             preview_painter: Default::default(),

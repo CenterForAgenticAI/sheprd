@@ -4,7 +4,7 @@
 //! host.
 
 use super::{Row, Sections, State};
-use crate::SheprdWindow;
+use crate::{SheprdWindow, pull_request::number_query};
 use gpui::*;
 
 /// Which status pill narrows the Overview.
@@ -48,12 +48,14 @@ fn row_matches(row: &Row, words: &[String]) -> bool {
     if words.is_empty() {
         return true;
     }
-    let pull = row
-        .pr
-        .map(|pr| format!("#{}", pr.number))
-        .unwrap_or_default();
+    // `PR 2206` names one thing, whatever words it was typed as.
+    if let Some(pr) = row.pr
+        && number_query(&words.join(" "))
+            .is_some_and(|digits| pr.number.to_string().starts_with(digits))
+    {
+        return true;
+    }
     let fields = [
-        pull.as_str(),
         row.title.as_str(),
         row.detail.as_str(),
         row.doing.as_deref().unwrap_or_default(),

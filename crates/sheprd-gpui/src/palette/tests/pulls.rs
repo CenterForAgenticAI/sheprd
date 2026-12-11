@@ -46,11 +46,13 @@ fn a_number_finds_a_herdr_2_space_by_its_pull_request(cx: &mut TestAppContext) {
             view.core_terminals.place_for_test(tab, scope, &id);
             view.refresh_core_session(cx);
             view.sync_pr_scope();
+            view.open_palette(Filter::All, window, cx);
+            // A lookup that finishes under an open palette is found too.
             let input = pull_request::key_input(KEY, Some("feature")).unwrap();
             view.menu
                 .pr_cache
                 .seed(input, pull_request::fixture().unwrap(), Instant::now());
-            view.open_palette(Filter::All, window, cx);
+            view.refresh_palette(window, cx);
             for query in ["8", "#8", "PR 8", "context menus"] {
                 view.filter_palette(query, cx);
                 let palette = view.menu.palette.as_ref().unwrap();
