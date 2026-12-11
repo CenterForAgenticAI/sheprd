@@ -77,7 +77,7 @@ import org.sheprd.remote.ui.design.AnswerCard
 import org.sheprd.remote.ui.design.BannerCard
 import org.sheprd.remote.ui.design.ButtonRole
 import org.sheprd.remote.ui.design.ChatAgentRow
-import org.sheprd.remote.ui.design.ComposerBar
+import org.sheprd.remote.ui.design.ComposerBarSamples
 import org.sheprd.remote.ui.design.EdgeIndexStrip
 import org.sheprd.remote.ui.design.EmptyState
 import org.sheprd.remote.ui.design.CompactSwitch
@@ -370,10 +370,7 @@ internal fun ControlsPage() {
             onEdit = {},
             onDismiss = {},
         )
-        var empty by remember { mutableStateOf("") }
-        ComposerBar(empty, { empty = it }, "Message Claude", onAttach = {}, onSend = {}, onDictate = {})
-        var draft by remember { mutableStateOf("Ship it") }
-        ComposerBar(draft, { draft = it }, "Message Claude", onAttach = {}, onSend = {}, onDictate = {})
+        ComposerBarSamples()
     }
 }
 
