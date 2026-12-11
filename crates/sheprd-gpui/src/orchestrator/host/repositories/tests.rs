@@ -29,6 +29,7 @@ fn core_only_repositories_need_no_herdr_1_snapshot() {
         core: Some(kept()),
         core_answers: true,
         herdr_1: None,
+        marks: Default::default(),
     };
     let found: Vec<_> = repositories("local", &sessions).collect();
     assert_eq!(found.len(), 1);
@@ -48,6 +49,7 @@ fn mixed_sessions_preserve_order_and_share_keys_across_worktrees() {
         core: Some(kept()),
         core_answers: true,
         herdr_1: Some(Arc::new(herdr_1)),
+        marks: Default::default(),
     };
     let found: Vec<_> = repositories("local", &sessions).collect();
     assert_eq!(

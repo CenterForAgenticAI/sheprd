@@ -261,7 +261,7 @@ pub(crate) fn decide(
         },
         Change::Status { status } if *status != before.status => {
             let (title, message) = match status {
-                Status::Failed { message } => (format!("{} failed", chat.agent), message),
+                Status::Failed { message, .. } => (format!("{} failed", chat.agent), message),
                 // An agent that quits while it waits on a question leaves it
                 // unanswerable; any other exit is the user's doing.
                 Status::Exited { message, .. } if before.is_blocked() => {

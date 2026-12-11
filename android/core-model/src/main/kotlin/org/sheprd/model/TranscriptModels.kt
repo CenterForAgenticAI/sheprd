@@ -188,7 +188,11 @@ sealed class TranscriptStatus {
     data object Working : TranscriptStatus()
 
     @Serializable
-    data class Failed(val message: String) : TranscriptStatus()
+    data class Failed(
+        val message: String = "",
+        /** Whether [ChatCommand.Restart] starts the agent again; false from older computers. */
+        val restarts: Boolean = false,
+    ) : TranscriptStatus()
 
     @Serializable
     data class Exited(val message: String) : TranscriptStatus()

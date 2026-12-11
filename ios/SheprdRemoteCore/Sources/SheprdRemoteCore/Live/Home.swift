@@ -409,6 +409,9 @@ public struct Home: Codable, Hashable, Sendable {
     public struct Summary: Codable, Hashable, Sendable {
         public var connected: Bool
         public var status: Status
+        /// Where the chat stands, which says what `status` cannot: that it
+        /// asks, or needs a sign-in; absent from older computers.
+        public var standing: Standing? = nil
         /// The oldest question waiting.
         public var question: Permission?
         public var questions: Int
@@ -434,13 +437,27 @@ public struct Home: Codable, Hashable, Sendable {
         public var stillRunning: Bool { (running ?? 0) > 0 }
 
         enum CodingKeys: String, CodingKey {
-            case connected, status, question, questions, running
+            case connected, status, standing, question, questions, running
             case lastText = "last_text"
             case firstPrompt = "first_prompt"
             case rowSummary = "row_summary"
             case turnStartedMs = "turn_started_ms"
             case lastTurnEndedMs = "last_turn_ended_ms"
             case usagePercent = "usage_percent"
+        }
+    }
+
+    /// What a chat is doing, or needs from the person, as its computer reads
+    /// it (`sheprd_chat_protocol::Standing`).
+    public enum Standing: String, Codable, Hashable, Sendable {
+        case starting, idle, working, asking
+        case signIn = "sign_in"
+        case failed, exited
+        /// A standing from a newer computer.
+        case other
+
+        public init(from decoder: Decoder) throws {
+            self = (try? decoder.singleValueContainer().decode(String.self)).flatMap(Self.init(rawValue:)) ?? .other
         }
     }
 

@@ -31,6 +31,7 @@ fn starting_and_stopped_agents_do_not_promise_they_are_ready() {
         (
             Status::Failed {
                 message: "Connection refused".into(),
+                restarts: false,
             },
             "No conversation yet",
         ),
