@@ -38,8 +38,8 @@ automations-sample-pr-greptile-five-schedule = 15분마다
 automations-sample-pr-greptile-five-description = 에이전트 탭이 열려 있는 열린 풀 리퀘스트를 모두 확인합니다. Greptile 리뷰 점수가 5/5보다 낮으면 그 에이전트에게 프롬프트를 보냅니다. 에이전트는 5/5에 도달하도록 고치고, 모든 대화를 해결하고, Greptile을 다시 실행하기를 5/5가 될 때까지 반복합니다.
 automations-sample-pr-fix-ci-name = PR CI 실패 고치기
 automations-sample-pr-fix-ci-category = 풀 리퀘스트
-automations-sample-pr-fix-ci-schedule = 15분마다
-automations-sample-pr-fix-ci-description = 에이전트 탭이 열려 있는 열린 풀 리퀘스트를 모두 확인합니다. 현재 커밋에서 CI 검사가 실패하면 실패한 검사 이름을 그 에이전트에게 보냅니다. 에이전트는 로그를 살피고, 실패를 고치고, push합니다.
+automations-sample-pr-fix-ci-schedule = PR의 CI가 실패할 때
+automations-sample-pr-fix-ci-description = GitHub가 CI 실패를 알리면 그 풀 리퀘스트에 열려 있는 에이전트에게 바로 프롬프트를 보냅니다. 커밋의 검사가 모두 끝나고 하나라도 실패했으면 실패한 검사 이름을 보냅니다. 에이전트는 로그를 살피고, 실패를 고치고, push합니다. 커밋마다 한 번만 보내며, 작업 중인 에이전트는 현재 턴이 끝난 뒤 프롬프트를 받습니다.
 automations-sample-triage-issues-name = 이슈를 분류해 PR 만들기
 automations-sample-triage-issues-category = 이슈
 automations-sample-triage-issues-schedule = 평일 09:00
@@ -146,6 +146,8 @@ automations-log-truncated = 긴 로그의 끝부분입니다. 나머지는 호�
 automations-run-started = { $when } 시작, { $why ->
     [schedule] 일정에 따라
     [late] 데몬이 꺼져 있던 뒤 늦게
+    [commit] 새 커밋에 따라
+    [pull-request] 풀 리퀘스트 상태가 바뀌어
    *[manual] 직접 실행
 }
 automations-run-trigger = 트리거 { $name }

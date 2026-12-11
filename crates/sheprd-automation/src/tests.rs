@@ -10,6 +10,7 @@ mod declare;
 mod for_each;
 mod next;
 mod plan;
+mod pr;
 mod rail;
 mod samples;
 mod sandbox;

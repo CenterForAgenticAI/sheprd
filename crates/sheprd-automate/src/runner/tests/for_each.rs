@@ -164,6 +164,7 @@ fn run_gate(host: &Host, pane: Option<&str>) -> (i64, Ended) {
         .unwrap()
         .unwrap();
     let job = Job {
+        on_pr: false,
         run,
         path,
         repo: Some(host.repo.clone()),
@@ -312,6 +313,7 @@ fn selected_spaces_each_get_a_new_tab_with_the_agent() {
         .unwrap()
         .unwrap();
     let job = Job {
+        on_pr: false,
         run,
         path,
         repo: Some(repo),

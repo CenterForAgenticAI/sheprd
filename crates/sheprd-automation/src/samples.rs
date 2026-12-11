@@ -97,18 +97,16 @@ end)
         name: "Fix PR CI failures",
         filename: "pr-fix-ci.luau",
         category: "Pull requests",
-        schedule: "every 15m",
-        summary: "Prompt opened PR agents whenever CI checks fail.",
-        description: "Checks every open pull request that has an opened agent tab. Whenever a CI check fails on the current commit, sends the failing check names to that opened agent so it can inspect the logs, fix the failure, and push.",
+        schedule: "when CI fails on a PR",
+        summary: "Prompt a PR's opened agent as soon as its CI fails.",
+        description: "Prompts a pull request's opened agent as soon as GitHub reports that CI failed on it: once the checks of a commit have finished and at least one failed, it sends the failing check names to that agent so it can inspect the logs, fix the failure, and push. Each commit prompts once, and an agent that is busy gets the prompt after its current turn.",
         source: r#"sheprd.caps { agents_per_run = 4, tokens_per_day = 4_000_000, wall_time = "2h" }
 
-sheprd.every("15m", function()
-  pr_agents {
-    when = "ci_failed",
+sheprd.on_pr({ on = "ci_failed" }, function(fire)
+  prompt_agent {
+    target = fire.pr.agent,
     prompt = "CI failed on PR #{pr_number} ({pr_url}). Failing checks: {failed_checks}. Inspect the failure logs, fix the root cause, verify tests pass, and push your fix.",
-    limit = 4,
-    idle_only = true,
-    once_per = "commit",
+    idle_only = false,
   }
 end)
 "#,

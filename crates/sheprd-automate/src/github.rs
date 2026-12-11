@@ -26,7 +26,10 @@ mod pull;
 
 #[cfg(test)]
 pub(crate) use pull::GreptileReview;
-pub use pull::{PrGate, PullRequest, fetch_pr, gate, list_open_prs, matches_pr_condition};
+pub use pull::{
+    PrGate, PullRequest, fetch_pr, gate, happened, list_open_prs, list_pr_states,
+    matches_pr_condition,
+};
 #[cfg(test)]
 use pull::{parse_greptile_score, parse_open_prs_page};
 
