@@ -163,15 +163,16 @@ internal suspend fun prepareSharedImage(context: Context, uri: Uri): SharedImage
             } else {
                 decoded
             }
+            val upright = uprighted(scaled, raw)
             var quality = 88
             var jpeg: ByteArray
             do {
                 val out = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                upright.compress(Bitmap.CompressFormat.JPEG, quality, out)
                 jpeg = out.toByteArray()
                 quality -= 12
             } while (jpeg.size > 3_200_000 && quality >= 40)
-            SharedImageItem(uri = uri, preview = scaled.asImageBitmap(), jpegBytes = jpeg)
+            SharedImageItem(uri = uri, preview = upright.asImageBitmap(), jpegBytes = jpeg)
         }.getOrNull()
     }
 

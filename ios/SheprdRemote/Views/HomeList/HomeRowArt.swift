@@ -20,6 +20,7 @@ final class HomeRowArt {
     private var discs: [Home.AgentStatus: UIImage] = [:]
     private var pills: [PillKey: UIImage] = [:]
     private var symbols: [String: UIImage] = [:]
+    private var glyphs: [String: UIImage] = [:]
 
     init(traits: UITraitCollection) {
         self.traits = traits
@@ -101,6 +102,47 @@ final class HomeRowArt {
         }
         symbols[key] = painted
         return painted
+    }
+
+    /// A status line's mark as `StatusGlyph` draws it, the orbit at the top
+    /// of its turn: its track is even all round, so turning the picture
+    /// turns only the arc.
+    func statusGlyph(_ glyph: ChatStatusLine.Glyph, side: CGFloat, symbols: Bool) -> UIImage {
+        let key = "\(glyph.rawValue)/\(side)/\(symbols)"
+        if let image = glyphs[key] { return image }
+        let color = UIColor(glyph.color).resolvedColor(with: traits)
+        let symbol = symbols ? glyph.symbol.flatMap {
+            UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: side, weight: .semibold))
+        } : nil
+        let size = CGSize(width: side, height: side)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            if let symbol, symbol.size.width > 0, symbol.size.height > 0 {
+                let scale = min(side / symbol.size.width, side / symbol.size.height)
+                let fitted = CGSize(width: symbol.size.width * scale, height: symbol.size.height * scale)
+                let origin = CGPoint(x: (side - fitted.width) / 2, y: (side - fitted.height) / 2)
+                symbol.withTintColor(color, renderingMode: .alwaysOriginal).draw(in: CGRect(origin: origin, size: fitted))
+                return
+            }
+            let context = renderer.cgContext
+            for mark in glyph.marks(side: side) {
+                let ink = color.withAlphaComponent(mark.opacity).cgColor
+                context.saveGState()
+                context.addPath(mark.path)
+                if let stroke = mark.stroke {
+                    context.setStrokeColor(ink)
+                    context.setLineWidth(stroke.lineWidth)
+                    context.setLineCap(stroke.lineCap)
+                    if !stroke.dash.isEmpty { context.setLineDash(phase: stroke.dashPhase, lengths: stroke.dash) }
+                    context.strokePath()
+                } else {
+                    context.setFillColor(ink)
+                    context.fillPath()
+                }
+                context.restoreGState()
+            }
+        }
+        glyphs[key] = image
+        return image
     }
 
     /// A question's card: rounded, edged in the color of an agent that

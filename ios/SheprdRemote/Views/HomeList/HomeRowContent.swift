@@ -18,6 +18,10 @@ final class HomeRowContent {
         var unread: Bool
         /// The leading status rail's status, none while idle or unknown.
         var rail: Home.AgentStatus?
+        /// The rail is dashed: only background work goes on.
+        var dashedRail = false
+        /// A chat's status line and button; a terminal agent has none.
+        var line: ChatStatusLine?
         var drafted = false
         var trailing = Trailing.none
         /// The symbol starting the preview line.
@@ -39,9 +43,6 @@ final class HomeRowContent {
 
     enum Trailing: Equatable {
         case none
-        /// The turn running since then, counting up; `long` once past an
-        /// hour, which needs room for hours.
-        case timer(Date, long: Bool)
         /// How long ago it last answered (`LastAnswer.label`).
         case time(String, unread: Bool)
     }
@@ -150,22 +151,19 @@ final class HomeRowContent {
         let (symbol, said) = RowText.detail(of: item)
         let detail = said ?? RowText.emptyLine(item)
         let place = Self.place(item.computer, item.workspace, shows: !grouped)
-        let rail = Self.rail(item.question != nil ? .blocked : item.chat.status)
+        let line = item.statusLine
         var trailing = Trailing.none
-        if item.working, let started = item.chat.summary?.turnStartedMs {
-            let start = Date(timeIntervalSince1970: Double(started) / 1000)
-            trailing = .timer(start, long: now.timeIntervalSince(start) >= 3600)
-        } else if !item.needsYou, let date = item.lastAnswer {
+        if !line.carriesTime, let date = item.lastAnswer {
             trailing = .time(LastAnswer.label(date, now: now), unread: item.unread)
         }
         let tags = item.workspace.rowLabels(agent: item.chat.labels)
         let face = Face(
-            title: title, unread: item.unread, rail: rail,
+            title: title, unread: item.unread, rail: line.rail, dashedRail: line.dashedRail, line: line,
             drafted: item.drafted, trailing: trailing, symbol: symbol, detail: detail, place: place,
             detailPrimary: item.unread, pill: pill, tags: tags,
             accessibility: spoken(
-                unread: item.unread, title: RowMarkdown.plain(title), rail: rail, drafted: item.drafted,
-                lastAnswer: trailing == .none || item.working ? nil : item.lastAnswer,
+                unread: item.unread, title: RowMarkdown.plain(title), status: line.spoken, drafted: item.drafted,
+                lastAnswer: trailing == .none ? nil : item.lastAnswer,
                 detail: RowMarkdown.plain(detail), place: place, pill: pill, tags: tags
             ),
             markdown: true
@@ -191,7 +189,7 @@ final class HomeRowContent {
             trailing: trailing, symbol: "apple.terminal", detail: detail, place: place,
             detailPrimary: item.unread, pill: pill, tags: tags,
             accessibility: spoken(
-                unread: item.unread, title: item.title, rail: rail, drafted: false,
+                unread: item.unread, title: item.title, status: rail?.label, drafted: false,
                 lastAnswer: trailing == .none ? nil : item.changed,
                 detail: String(localized: "Terminal: \(detail)"), place: place, pill: pill, tags: tags
             )
@@ -217,13 +215,13 @@ final class HomeRowContent {
     }
 
     private static func spoken(
-        unread: Bool, title: String, rail: Home.AgentStatus?, drafted: Bool, lastAnswer: Date?,
+        unread: Bool, title: String, status: String?, drafted: Bool, lastAnswer: Date?,
         detail: String, place: [Part], pill: Pill?, tags: [String]
     ) -> String {
         var words: [String] = []
         if unread { words.append(String(localized: "Unread")) }
         words.append(title)
-        if let rail { words.append(rail.label) }
+        if let status { words.append(status) }
         if drafted { words.append(String(localized: "Draft not sent")) }
         if let lastAnswer {
             words.append(String(localized: "Last answered \(lastAnswer.formatted(.relative(presentation: .named)))"))
@@ -273,23 +271,12 @@ final class HomeRowContent {
         return (title, detail, place)
     }
 
-    /// The text of the trailing time at `now`.
-    func trailingText(now: Date) -> String? {
+    /// The text of the trailing time.
+    var trailingText: String? {
         switch face.trailing {
         case .none: nil
-        case let .timer(start, _): Self.elapsed(now.timeIntervalSince(start))
         case let .time(text, _): text
         }
-    }
-
-    /// A running turn's time as `Text(timerInterval:)` shows it: "0:42",
-    /// "12:05", "1:02:03".
-    static func elapsed(_ seconds: TimeInterval) -> String {
-        let total = max(Int(seconds), 0)
-        let hours = total / 3600, minutes = total / 60 % 60, rest = total % 60
-        return hours > 0
-            ? String(format: "%d:%02d:%02d", hours, minutes, rest)
-            : String(format: "%d:%02d", minutes, rest)
     }
 
     /// Where everything sits in a row `width` wide whose content starts
@@ -330,10 +317,15 @@ struct HomeRowLayout {
     var title = CGRect.zero
     var draft = CGRect.zero
     var time = CGRect.zero
+    /// The status line's glyph and words, empty without one.
+    var glyph = CGRect.zero
+    var status = CGRect.zero
     var detail = CGRect.zero
     var place = CGRect.zero
     var pill = CGRect.zero
     var tags: [CGRect] = []
+    /// The button last in the row, empty without one.
+    var button = CGRect.zero
     var chevron = CGRect.zero
     /// Where the separator under the row starts: under the text.
     var separator: CGFloat = 0
@@ -355,7 +347,6 @@ struct HomeRowLayout {
         let timeFont = Self.timeFont(face, style)
         switch face.trailing {
         case .none: break
-        case let .timer(_, long): timeWidth = TextMeasure.width(long ? "00:00:00" : "00:00", font: timeFont)
         case let .time(text, _): timeWidth = TextMeasure.width(text, font: timeFont)
         }
         let dotSide = HomeRowStyle.dotSide
@@ -370,6 +361,11 @@ struct HomeRowLayout {
         if face.drafted { used += draftSize.width + HomeRowStyle.itemGap }
         let titleWidth = max(available - used, 0)
         let titleHeight = TextMeasure.height(text.title, width: titleWidth, lines: style.titleLines)
+
+        // One line whatever it says, so a turn's time counts up without
+        // measuring the row again.
+        let glyphSide = style.glyphSide
+        let statusHeight = face.line == nil ? 0 : max(ceil(style.status.lineHeight), glyphSide)
 
         // The preview runs the full width.
         let detailHeight = TextMeasure.height(text.detail, width: available, lines: style.detailLines)
@@ -399,9 +395,13 @@ struct HomeRowLayout {
         }
         let tagsHeight = tagFrames.isEmpty ? 0 : origin.y + lineHeight
 
+        let buttonSize: CGSize = face.line?.action.map { style.buttonSize($0.title, prominent: false, width: .greatestFiniteMagnitude) } ?? .zero
+
         var column = titleHeight + HomeRowStyle.lineGap + detailHeight
         if hasFooter { column += HomeRowStyle.lineGap + 1 + footerHeight }
+        if statusHeight > 0 { column += statusHeight + HomeRowStyle.lineGap }
         if tagsHeight > 0 { column += HomeRowStyle.lineGap + 2 + tagsHeight }
+        if buttonSize.height > 0 { column += HomeRowStyle.buttonGap + buttonSize.height }
         height = ceil(max(HomeRowStyle.minimumHeight, column + HomeRowStyle.verticalPadding * 2))
         let top = floor((height - column) / 2)
 
@@ -444,7 +444,13 @@ struct HomeRowLayout {
             x -= draftSize.width
             draft = CGRect(x: x, y: round(top + (style.title.lineHeight - draftSize.height) / 2), width: draftSize.width, height: draftSize.height)
         }
-        let detailY = top + titleHeight + HomeRowStyle.lineGap
+        var detailY = top + titleHeight + HomeRowStyle.lineGap
+        if statusHeight > 0 {
+            glyph = CGRect(x: textX, y: round(detailY + (statusHeight - glyphSide) / 2), width: glyphSide, height: glyphSide)
+            let statusX = glyph.maxX + HomeRowStyle.glyphGap
+            status = CGRect(x: statusX, y: detailY, width: max(right - statusX, 0), height: statusHeight)
+            detailY += statusHeight + HomeRowStyle.lineGap
+        }
         detail = CGRect(x: textX, y: detailY, width: available, height: detailHeight)
         var cursorY = detailY + detailHeight
         if hasFooter {
@@ -469,6 +475,12 @@ struct HomeRowLayout {
         }
         let tagsY = cursorY + HomeRowStyle.lineGap + 2
         tags = tagFrames.map { $0.offsetBy(dx: textX, dy: tagsY) }
+        if buttonSize.height > 0 {
+            let contentEnd = tagsHeight > 0 ? tagsY + tagsHeight : cursorY
+            button = CGRect(
+                x: textX, y: contentEnd + HomeRowStyle.buttonGap, width: min(buttonSize.width, available), height: buttonSize.height
+            )
+        }
         chevron = CGRect(
             x: chevronX, y: floor((height - chevronSize.height) / 2), width: chevronSize.width, height: chevronSize.height
         )
@@ -480,7 +492,6 @@ struct HomeRowLayout {
     static func timeFont(_ face: HomeRowContent.Face, _ style: HomeRowStyle) -> UIFont {
         switch face.trailing {
         case .time(_, unread: true): style.timeBold
-        case .timer: style.timeMedium
         case .time(_, unread: false), .none: style.time
         }
     }

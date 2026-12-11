@@ -149,6 +149,7 @@ fn the_strip_shows_a_core_tabs_agent_and_zoom(cx: &mut TestAppContext) {
                 Some(Mark::Herdr {
                     status: AgentStatus::Working,
                     agent: Some(AgentIcon::Claude),
+                    mark: None,
                 })
             ));
             assert!(!face.zoomed && !face.muted);
