@@ -47,15 +47,15 @@ fn signer(format: Option<&str>) -> String {
         .unwrap_or_else(|| usual.to_owned())
 }
 
-fn code(status: ExitStatus) -> ExitCode {
+fn code(status: ExitStatus) -> u8 {
     let code = status.code().and_then(|code| u8::try_from(code).ok());
-    code.map_or(ExitCode::FAILURE, ExitCode::from)
+    code.unwrap_or(1)
 }
 
 /// Runs the person's `ssh-keygen` with `args`, on this process's own pipes.
 pub(super) fn pass(args: &[OsString]) -> ExitCode {
     match command(&keygen()).args(args).status() {
-        Ok(status) => code(status),
+        Ok(status) => ExitCode::from(code(status)),
         Err(error) => {
             eprintln!("Sheprd: could not run ssh-keygen: {error}");
             ExitCode::FAILURE
@@ -64,7 +64,7 @@ pub(super) fn pass(args: &[OsString]) -> ExitCode {
 }
 
 /// Signs `buffer` as Git would have without Sheprd.
-pub(super) fn sign(args: &[OsString], buffer: &Path, object: &[u8]) -> Result<ExitCode, Error> {
+pub(super) fn sign(args: &[OsString], buffer: &Path, object: &[u8]) -> Result<u8, Error> {
     let key = config("user.signingKey");
     let format = config("gpg.format");
     if format.as_deref() == Some("ssh") {
@@ -83,9 +83,7 @@ pub(super) fn sign(args: &[OsString], buffer: &Path, object: &[u8]) -> Result<Ex
     }
     let signed = child.wait_with_output()?;
     if signed.status.success() {
-        let mut name = buffer.as_os_str().to_owned();
-        name.push(".sig");
-        fs::write(Path::new(&name), signed.stdout)?;
+        fs::write(super::signature_file(buffer), signed.stdout)?;
     }
     Ok(code(signed.status))
 }
@@ -95,7 +93,7 @@ fn committer() -> Option<String> {
     ident.rsplit_once("> ").map(|(who, _)| format!("{who}>"))
 }
 
-fn ssh(args: &[OsString], key: Option<String>) -> Result<ExitCode, Error> {
+fn ssh(args: &[OsString], key: Option<String>) -> Result<u8, Error> {
     let key = match key {
         Some(key) => key,
         None => default_key().ok_or(Error::NoKey)?,

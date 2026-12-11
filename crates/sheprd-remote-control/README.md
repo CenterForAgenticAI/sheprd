@@ -484,7 +484,8 @@ and drops one whose helper stops polling. It asks phones by a sealed push and
 over `/api/v2/signing/requests`, checks the signature against the enrolled
 key and that object, and only then gives it to Git. After 10 minutes of
 silence a commit is made unsigned and a tag fails; until a phone next looks,
-later commits go unsigned at once. A denial always fails. With no enrolled
+later commits go unsigned at once. A denial always fails: Git before 2.45
+would make such a tag unsigned, so the helper stops it, without the reason. With no enrolled
 phone, or no daemon, the helper signs as the person's own Git settings say;
 so do requests already waiting when the last phone's key goes.
 
