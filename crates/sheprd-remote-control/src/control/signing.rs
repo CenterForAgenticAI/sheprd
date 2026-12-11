@@ -44,8 +44,8 @@ pub struct Submission {
     /// The chat it was asked from (`AGENT_CHAT_ENV`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
-    /// The first parent and the trees that differ from it, or empty when
-    /// they are more than [`MAX_PROOF`].
+    /// A commit's first parent and the trees that differ from it, or the
+    /// commit a tag names. Empty when they are more than [`MAX_PROOF`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proof: Vec<GitObject>,
 }

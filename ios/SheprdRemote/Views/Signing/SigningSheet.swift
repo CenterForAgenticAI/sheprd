@@ -31,7 +31,7 @@ struct SigningSheet: View {
     /// Written by someone else than who commits it: a cherry-pick, or not.
     private var authored: Bool { object.author != object.committer }
     private var strangeAuthor: Bool { authored && !store.emails.isEmpty && !store.isKnown(object.author) }
-    /// A tag names a commit this device has not seen, so it is never sure.
+    /// A tag covers files this device has not seen, so it is never sure.
     private var doubtful: Bool { stranger || strangeAuthor || one.changes == nil }
     private var parents: [String] { if case let .commit(_, parents) = object.kind { parents } else { [] } }
 
@@ -67,6 +67,9 @@ struct SigningSheet: View {
                             .font(.footnote).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                } else if case let .tag(_, target, _) = object.kind, let tagged = one.tagged {
+                    warning("tag", "Check the commit it tags",
+                            String(localized: "\(short(target)), “\(tagged.subject)”, committed by \(tagged.committer.name), \(tagged.committer.email). Its files were not checked."))
                 } else if case let .tag(_, target, type) = object.kind {
                     warning("tag", "Contents not checked",
                             String(localized: "It tags \(SigningObject.visible(type)) \(short(target)). This \(UIDevice.current.model) cannot show what is in it."))

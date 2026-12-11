@@ -1,6 +1,7 @@
 //! The Git objects a device needs to list a commit's changed files itself:
 //! its first parent, and the trees that differ. Their contents are not
-//! sent, as a tree already names each file's hash.
+//! sent, as a tree already names each file's hash. For a tag, the commit it
+//! names.
 
 use crate::control::signing::{
     GitObject, MAX_PROOF,
@@ -19,11 +20,14 @@ const MAX_READ: usize = 2 * MAX_PROOF;
 
 /// `None` when the objects cannot be read or are more than [`MAX_PROOF`].
 pub(super) fn collect(signable: &Signable<'_>) -> Option<Vec<GitObject>> {
-    let Kind::Commit { tree, parents, .. } = &signable.kind else {
-        return None;
-    };
     let mut reader = Reader::start()?;
-    let collected = walk(&mut reader, tree, parents.first().copied());
+    let collected = match &signable.kind {
+        Kind::Commit { tree, parents, .. } => walk(&mut reader, tree, parents.first().copied()),
+        // `None` for a tag of something else, which the device then says.
+        Kind::Tag { object, .. } => reader
+            .take(object, "commit")
+            .map(|_| std::mem::take(&mut reader.taken)),
+    };
     reader.stop();
     collected
 }

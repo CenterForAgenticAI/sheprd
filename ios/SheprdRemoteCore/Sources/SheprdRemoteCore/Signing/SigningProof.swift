@@ -8,11 +8,26 @@ public struct SignedChange: Hashable, Sendable, Identifiable {
     }
 
     public var mark: Mark
-    public var path: String
-    public var id: String { path }
+    /// The path's own bytes, which tell two files apart that show alike.
+    public let raw: Data
+    /// The path as shown.
+    public let path: String
+    public var id: Data { raw }
+
+    init(mark: Mark, raw: Data) {
+        self.mark = mark
+        self.raw = raw
+        path = SigningObject.visible(String(decoding: raw, as: UTF8.self))
+    }
 
     public var name: String { path.split(separator: "/").last.map(String.init) ?? path }
     public var folder: String { path.split(separator: "/").dropLast().joined(separator: "/") }
+}
+
+/// The commit a tag names, read from bytes that hash to the id it names.
+public struct TaggedCommit: Hashable, Sendable {
+    public var committer: SigningObject.Person
+    public var subject: String
 }
 
 /// The files a commit changes, worked out on this device from Git's own
@@ -63,12 +78,30 @@ public enum SigningProof {
         }
         var changes: [SignedChange] = []
         var budget = Budget()
-        guard walk(before, tree, path: "", depth: 0, trees: trees, budget: &budget, into: &changes) else { return nil }
-        return changes.sorted { $0.path < $1.path }
+        guard walk(before, tree, path: Data(), depth: 0, trees: trees, budget: &budget, into: &changes) else { return nil }
+        return changes.sorted { $0.raw.lexicographicallyPrecedes($1.raw) }
+    }
+
+    /// The commit the tag `object` names, or `nil` when it is not among
+    /// `proof`. It may be signed or hold headers no new commit would, so it
+    /// is read less strictly than what is signed here.
+    public static func tagged(by object: SigningObject, proof: [SigningRequest.GitObject]) -> TaggedCommit? {
+        guard case let .tag(_, target, "commit") = object.kind else { return nil }
+        for item in proof where item.kind == "commit" {
+            guard let data = Data(base64Encoded: item.data), id(kind: "commit", data, like: target) == target else { continue }
+            guard let gap = data.range(of: Data("\n\n".utf8)) else { return nil }
+            let head = data[..<gap.lowerBound].split(separator: UInt8(ascii: "\n")).map { String(decoding: $0, as: UTF8.self) }
+            guard let line = head.first(where: { $0.hasPrefix("committer ") }),
+                  let committer = SigningObject.person(String(line.dropFirst("committer ".count))) else { return nil }
+            let message = String(decoding: data[gap.upperBound...], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let subject = message.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
+            return TaggedCommit(committer: committer, subject: SigningObject.visible(subject))
+        }
+        return nil
     }
 
     private static func walk(
-        _ old: String?, _ new: String?, path: String, depth: Int, trees: [String: Data],
+        _ old: String?, _ new: String?, path: Data, depth: Int, trees: [String: Data],
         budget: inout Budget, into changes: inout [SignedChange]
     ) -> Bool {
         guard old != new else { return true }
@@ -78,34 +111,36 @@ public enum SigningProof {
         for name in Set(before.keys).union(after.keys) {
             let (was, now) = (before[name], after[name])
             guard was != now else { continue }
-            guard budget.spend(Budget.entry + path.utf8.count + name.utf8.count) else { return false }
-            let full = path.isEmpty ? name : "\(path)/\(name)"
+            guard budget.spend(Budget.entry + path.count + name.count) else { return false }
+            let full = path.isEmpty ? name : path + Data("/".utf8) + name
             let folders = (was.flatMap { $0.isFolder ? $0.id : nil }, now.flatMap { $0.isFolder ? $0.id : nil })
             if folders.0 != nil || folders.1 != nil,
                !walk(folders.0, folders.1, path: full, depth: depth + 1, trees: trees, budget: &budget, into: &changes) { return false }
             switch (was.flatMap { $0.isFolder ? nil : $0 }, now.flatMap { $0.isFolder ? nil : $0 }) {
             case (nil, nil): break
-            case (nil, _): changes.append(SignedChange(mark: .added, path: full))
-            case (_, nil): changes.append(SignedChange(mark: .deleted, path: full))
-            default: changes.append(SignedChange(mark: .modified, path: full))
+            case (nil, _): changes.append(SignedChange(mark: .added, raw: full))
+            case (_, nil): changes.append(SignedChange(mark: .deleted, raw: full))
+            default: changes.append(SignedChange(mark: .modified, raw: full))
             }
         }
         return true
     }
 
-    private static func entries(_ id: String?, _ trees: [String: Data]) -> [String: Entry]? {
+    /// A tree's entries by the bytes of their names: as text, two names can
+    /// be equal that Git keeps apart.
+    private static func entries(_ id: String?, _ trees: [String: Data]) -> [Data: Entry]? {
         guard let id else { return [:] }
         guard let tree = trees[id] else { return nil }
         let width = id.utf8.count / 2
-        var entries: [String: Entry] = [:]
+        var entries: [Data: Entry] = [:]
         var rest = tree[...]
         while !rest.isEmpty {
             guard let space = rest.firstIndex(of: 0x20), let end = rest[space...].firstIndex(of: 0) else { return nil }
             let bytes = rest[rest.index(after: end)...]
             guard bytes.count >= width else { return nil }
-            let name = SigningObject.visible(String(decoding: rest[rest.index(after: space)..<end], as: UTF8.self))
+            let name = Data(rest[rest.index(after: space)..<end])
             let entry = Entry(mode: String(decoding: rest[..<space], as: UTF8.self), id: Data(bytes.prefix(width)).hexString)
-            // Two names that show alike would hide one of them.
+            // Git never lists a name twice, and one would hide the other.
             guard entries.updateValue(entry, forKey: name) == nil else { return nil }
             rest = bytes.dropFirst(width)
         }

@@ -374,7 +374,8 @@ whether the person was away or the agent never asked; the device's log does.
 ### Losing a device
 
 1. Remove it in Settings > Fleet, or unpair it. The daemon stops asking it
-   and forgets its key.
+   and forgets its key. With no device left, commits and tags already waiting
+   are signed as the person's own Git settings say.
 2. Remove its signing key on GitHub, from the link shown then. **This is the
    step that matters**, and Sheprd cannot do it silently.
 3. Commits already pushed stay Verified. A thief could sign only with the
@@ -407,7 +408,8 @@ and 1 MiB per opened file. Past those the device says "Files not checked".
 
 **The person's own configuration is never edited.** In Sheprd's chats the
 environment selects the helper. The fallback reads their normal signing
-settings without those variables and runs them as they are. Using it in
+settings without those variables and runs them as they are: `ssh`, `openpgp`
+and `x509` each with the program Git would pick. Using it in
 every terminal means two lines in their Git config, which they add
 themselves.
 

@@ -90,6 +90,61 @@ struct SigningTests {
             == .tag(name: "v1", target: String(repeating: "a", count: 40), type: "commit"))
     }
 
+    private func id(_ kind: String, _ data: Data) -> String { SigningProof.objectID(kind, data) }
+
+    /// A file renamed to what its name looks like is two changes, as Git
+    /// has it: escaped, normalized, or not text at all.
+    @Test(arguments: [
+        (Data("a\\u{202e}b".utf8), Data("a\u{202E}b".utf8)),
+        (Data("e\u{301}".utf8), Data("\u{E9}".utf8)),
+        (Data([0x61, 0xFF]), Data([0x61, 0xFE])),
+    ])
+    func namesThatShowAlikeAreTwoFiles(_ old: Data, _ new: Data) throws {
+        func tree(_ name: Data) -> Data { Data("100644 ".utf8) + name + Data([0]) + Data(repeating: 1, count: 20) }
+        let who = "A <a@example.com> 1 +0000"
+        let parent = Data("tree \(id("tree", tree(old)))\nauthor \(who)\ncommitter \(who)\n\nx\n".utf8)
+        let commit = "tree \(id("tree", tree(new)))\nparent \(id("commit", parent))\nauthor \(who)\ncommitter \(who)\n\ny\n"
+        let object = try #require(SigningObject(Data(commit.utf8)))
+        let changes = try #require(SigningProof.changes(of: object, proof: [
+            .init(kind: "commit", data: parent.base64EncodedString()),
+            .init(kind: "tree", data: tree(old).base64EncodedString()),
+            .init(kind: "tree", data: tree(new).base64EncodedString()),
+        ]))
+        #expect(changes.count == 2)
+        #expect(Set(changes.map(\.id)) == [old, new])
+        #expect(changes.first { $0.raw == old }?.mark == .deleted)
+        #expect(changes.first { $0.raw == new }?.mark == .added)
+    }
+
+    /// A tag's sheet names the very commit it points to, even a signed one.
+    @Test func readsTheCommitATagNames() throws {
+        let commit = Data("""
+        tree \(String(repeating: "b", count: 40))
+        author A <a@example.com> 1 +0000
+        committer B <b@example.com> 1 +0000
+        gpgsig -----BEGIN SSH SIGNATURE-----
+         AAAA
+         -----END SSH SIGNATURE-----
+
+        fix: one\u{202E}
+
+        Why.
+
+        """.utf8)
+        func tag(_ type: String) throws -> SigningObject {
+            let text = "object \(id("commit", commit))\ntype \(type)\ntag v1\ntagger A <a@b> 1 +0000\n\nOne\n"
+            return try #require(SigningObject(Data(text.utf8)))
+        }
+        let sent = SigningRequest.GitObject(kind: "commit", data: commit.base64EncodedString())
+        #expect(SigningProof.tagged(by: try tag("commit"), proof: [sent])
+            == TaggedCommit(committer: .init(name: "B", email: "b@example.com"), subject: "fix: one\\u{202e}"))
+        let other = SigningRequest.GitObject(kind: "commit", data: (commit + Data("x".utf8)).base64EncodedString())
+        #expect(SigningProof.tagged(by: try tag("commit"), proof: [other]) == nil)
+        #expect(SigningProof.tagged(by: try tag("commit"), proof: []) == nil)
+        #expect(SigningProof.tagged(by: try tag("tree"), proof: [sent]) == nil)
+        #expect(SigningProof.tagged(by: object, proof: [sent]) == nil)
+    }
+
     /// Thirty folders that each name the next one twice: a few bytes, and a
     /// billion files.
     @Test(.timeLimit(.minutes(1))) func foldersNamedOverAndOverAreNotListed() throws {

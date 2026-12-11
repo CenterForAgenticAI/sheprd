@@ -35,6 +35,18 @@ fn keygen() -> String {
     config("gpg.ssh.program").unwrap_or_else(|| "ssh-keygen".to_owned())
 }
 
+/// The program that signs in `format`, any but `ssh`, as Git picks it.
+fn signer(format: Option<&str>) -> String {
+    let (names, usual) = match format {
+        Some("x509") => (r"^gpg\.x509\.program$", "gpgsm"),
+        // Two names for one setting: the last one given wins.
+        _ => (r"^gpg\.(openpgp\.)?program$", "gpg"),
+    };
+    output(command("git").args(["config", "--type=path", "--get-regexp", names]))
+        .and_then(|all| Some(all.lines().last()?.split_once(' ')?.1.to_owned()))
+        .unwrap_or_else(|| usual.to_owned())
+}
+
 fn code(status: ExitStatus) -> ExitCode {
     let code = status.code().and_then(|code| u8::try_from(code).ok());
     code.map_or(ExitCode::FAILURE, ExitCode::from)
@@ -54,15 +66,15 @@ pub(super) fn pass(args: &[OsString]) -> ExitCode {
 /// Signs `buffer` as Git would have without Sheprd.
 pub(super) fn sign(args: &[OsString], buffer: &Path, object: &[u8]) -> Result<ExitCode, Error> {
     let key = config("user.signingKey");
-    if config("gpg.format").as_deref() == Some("ssh") {
+    let format = config("gpg.format");
+    if format.as_deref() == Some("ssh") {
         return ssh(args, key);
     }
-    // Git keeps whatever the signature file holds, so an OpenPGP one works
-    // through its SSH door.
+    // Git keeps whatever the signature file holds, so an OpenPGP or X.509
+    // one works through its SSH door.
     let key = key.or_else(committer).ok_or(Error::NoKey)?;
-    let program = config("gpg.program").unwrap_or_else(|| "gpg".to_owned());
-    let mut child = command(&program)
-        .args(["-bsau", &key])
+    let mut child = command(&signer(format.as_deref()))
+        .args(["--status-fd=2", "-bsau", &key])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;

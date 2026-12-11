@@ -28,6 +28,8 @@ use std::{
     time::Duration,
 };
 
+mod fallback;
+
 const ARGS: &str = "SHEPRD_TEST_SIGN_ARGS";
 
 /// What the script below runs: the helper itself, in a process of its own.
@@ -436,6 +438,11 @@ async fn silence_leaves_a_commit_unsigned_and_the_next_ones_at_once() {
         .spawn()
         .unwrap();
     let request = computer.waiting().await;
+    // The commit it names comes along, so the phone can say which it is.
+    assert_eq!(request.proof.len(), 1);
+    assert_eq!(request.proof[0].kind, "commit");
+    let named = STANDARD.decode(&request.proof[0].data).unwrap();
+    assert!(named.ends_with(b"feat: one\n"));
     assert_eq!(computer.decide(&request.id, Decision::Deny).await, "denied");
     assert!(!finish(tag).await.status.success());
 }
@@ -461,38 +468,4 @@ async fn only_enrolled_paired_phones_are_asked_and_only_commits() {
     computer.state.auth().revoke(&computer.device).unwrap();
     assert_eq!(computer.submit(&commit_text("one")), Answer::Off);
     assert!(!computer.dir.path().join("signing/keys.json").exists());
-}
-
-/// With no device, the person's own settings sign.
-#[tokio::test(flavor = "multi_thread")]
-async fn without_a_device_git_signs_as_it_would() {
-    let computer = Computer::new();
-    let key = computer.dir.path().join("own");
-    let made = new_command("ssh-keygen")
-        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
-        .arg(&key)
-        .status()
-        .unwrap();
-    assert!(made.success());
-    config(computer.dir.path(), &key);
-    let output = computer
-        .git(&["commit", "-q", "-m", "feat: one"])
-        // A key given here would win over the one in the settings file.
-        .env("GIT_CONFIG_PARAMETERS", computer.without_key())
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let commit = computer.text(&["cat-file", "commit", "HEAD"]);
-    assert!(commit.contains("gpgsig -----BEGIN SSH SIGNATURE-----"));
-}
-
-fn config(home: &Path, key: &Path) {
-    std::fs::write(
-        home.join(".gitconfig"),
-        format!(
-            "[gpg]\n\tformat = ssh\n[user]\n\tsigningKey = {}.pub\n",
-            key.display()
-        ),
-    )
-    .unwrap();
 }

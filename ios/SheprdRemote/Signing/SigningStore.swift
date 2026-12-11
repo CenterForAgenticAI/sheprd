@@ -9,6 +9,8 @@ struct PendingSignature: Identifiable, Equatable {
     let object: SigningObject
     /// The changed files, when the objects sent prove them.
     let changes: [SignedChange]?
+    /// The commit a tag names, when it was sent.
+    let tagged: TaggedCommit?
     /// When the computer stops waiting, by this device's clock.
     let deadline: Date
 
@@ -21,6 +23,7 @@ struct PendingSignature: Identifiable, Equatable {
         self.request = request
         self.object = object
         changes = SigningProof.changes(of: object, proof: request.proof)
+        tagged = SigningProof.tagged(by: object, proof: request.proof)
         deadline = now.addingTimeInterval(Double(request.remainingMs) / 1000)
     }
 }
@@ -54,6 +57,12 @@ final class SigningStore {
     /// them again.
     private var putOff: Set<String> = []
     private static let emailsKey = "signing.emails"
+    /// Computers that may hold this device's key, kept across launches: one
+    /// that is away when the key is deleted is told once it is back.
+    private var holders: Set<String> = Set(UserDefaults.standard.stringArray(forKey: holdersKey) ?? []) {
+        didSet { UserDefaults.standard.set(holders.sorted(), forKey: Self.holdersKey) }
+    }
+    private static let holdersKey = "signing.holders"
 
     init() {
         key = (try? SigningKey.publicKey()) ?? nil
@@ -87,10 +96,8 @@ final class SigningStore {
     /// its waiting commits changed.
     func follow(_ fleet: Fleet, computers: [String], waiting: [String: [String]]) async {
         guard let key else {
-            // Away when signing ended here: it still asks for a key that is gone.
-            for device in computers where waiting[device] != nil {
-                try? await fleet.call(device) { client, token in try await client.forgetSigningKey(bearer: token) }
-            }
+            // Away when signing ended here: it still has a key that is gone.
+            await withdraw(from: computers.filter { holders.contains($0) || waiting[$0] != nil }, fleet: fleet)
             return
         }
         let mine = Base64URL.encode(key.x963Representation)
@@ -101,17 +108,50 @@ final class SigningStore {
         }
     }
 
+    /// Has each of `computers` forget this device's key. One that does not
+    /// answer stays among `holders`, to be told when it is next online.
+    private func withdraw(from computers: [String], fleet: Fleet) async {
+        await withTaskGroup(of: Void.self) { group in
+            for device in computers {
+                group.addTask { await self.withdraw(from: device, fleet: fleet) }
+            }
+        }
+    }
+
+    private func withdraw(from device: String, fleet: Fleet) async {
+        guard key == nil else { return }
+        do {
+            try await fleet.call(device) { client, token in try await client.forgetSigningKey(bearer: token) }
+        } catch RemoteError.status(404, _) {
+            // Too old to hold a key.
+        } catch {
+            return
+        }
+        // A key made meanwhile may be there by now.
+        if key == nil { holders.remove(device) }
+    }
+
     private func read(_ device: String, mine: String, fleet: Fleet) async {
         if enrollments[device] != .enrolled { enrollments[device] = .sending }
         do {
             var waiting = try await fleet.call(device) { client, token in
                 try await client.signingRequests(bearer: token)
             }
+            // Deleted or made anew while this asked: the old key goes nowhere.
+            guard key.map({ Base64URL.encode($0.x963Representation) }) == mine else { return }
+            // Before it is sent: the answer may be lost though the key arrived.
+            holders.insert(device)
             if waiting.key != mine {
                 try await fleet.call(device) { client, token in
                     try await client.enrollSigningKey(mine, bearer: token)
                 }
                 waiting.requests = []
+                // Deleted while it was on its way, perhaps after this
+                // computer was told to forget it.
+                guard key != nil else {
+                    holders.insert(device)
+                    return await withdraw(from: device, fleet: fleet)
+                }
             }
             enrollments[device] = .enrolled
             // Off the main thread: proving a large commit's files takes a while.
@@ -120,6 +160,8 @@ final class SigningStore {
             let read = await Task.detached(priority: .userInitiated) {
                 new.compactMap { PendingSignature(device: device, request: $0) }
             }.value
+            // Deleted meanwhile: nothing here can sign them.
+            guard key != nil else { return }
             take(waiting.requests, read: read, from: device)
         } catch is CancellationError {
         } catch RemoteError.status(404, _) {
@@ -223,15 +265,13 @@ final class SigningStore {
     }
 
     /// Ends signing from this device: each computer online forgets the key
-    /// now, and one that is away when it next asks (`follow`).
+    /// now, and one that is away once it is back (`follow`).
     func removeKey(_ fleet: Fleet, computers: [String]) async throws {
         try SigningKey.delete()
         key = nil
         pending = []
-        for device in computers where enrollments[device] == .enrolled {
-            try? await fleet.call(device) { client, token in try await client.forgetSigningKey(bearer: token) }
-        }
         enrollments = [:]
+        await withdraw(from: computers.filter(holders.contains), fleet: fleet)
     }
 
     #if DEBUG

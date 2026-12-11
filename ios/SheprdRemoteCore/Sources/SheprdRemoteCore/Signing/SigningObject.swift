@@ -86,7 +86,7 @@ public struct SigningObject: Hashable, Sendable {
     /// `Name <email> SECONDS ZONE`, with the only angle brackets there: Git
     /// writes no others, and a second email would be read differently by
     /// whoever else reads the commit. Read as bytes, as the daemon does.
-    private static func person(_ text: String) -> Person? {
+    static func person(_ text: String) -> Person? {
         let bytes = Array(text.utf8)
         let (less, more) = (UInt8(ascii: "<"), UInt8(ascii: ">"))
         guard bytes.count(where: { $0 == less }) == 1, bytes.count(where: { $0 == more }) == 1,

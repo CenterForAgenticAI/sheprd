@@ -177,8 +177,11 @@ fn parent() -> Option<rustix::process::Pid> {
     rustix::process::getppid()
 }
 
+/// Windows has no such answer, and chats there do not use this helper.
 #[cfg(not(unix))]
-fn parent() {}
+fn parent() -> u32 {
+    0
+}
 
 /// `origin`'s repository, as `owner/name`, or else the working tree's name.
 fn repository() -> Option<String> {

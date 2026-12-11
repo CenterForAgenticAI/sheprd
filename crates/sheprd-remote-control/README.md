@@ -485,7 +485,8 @@ over `/api/v2/signing/requests`, checks the signature against the enrolled
 key and that object, and only then gives it to Git. After 10 minutes of
 silence a commit is made unsigned and a tag fails; until a phone next looks,
 later commits go unsigned at once. A denial always fails. With no enrolled
-phone, or no daemon, the helper signs as the person's own Git settings say.
+phone, or no daemon, the helper signs as the person's own Git settings say;
+so do requests already waiting when the last phone's key goes.
 
 `STATE_DIR/signing/keys.json` holds the public keys and
 `STATE_DIR/signing/audit.jsonl` what was asked and answered, both readable

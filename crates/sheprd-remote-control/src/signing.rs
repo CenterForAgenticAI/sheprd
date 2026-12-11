@@ -119,7 +119,7 @@ impl Signing {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Signing {
     /// Request `id`, as if it had waited `by` already.
     pub(crate) fn age(&self, id: &str, by: Duration) {
@@ -270,6 +270,9 @@ fn submit(state: &State, submission: Submission) -> Answer {
 }
 
 fn wait(state: &State, id: &str) -> Answer {
+    // The helper asks every few seconds, so this also sees a device that
+    // was unpaired while it waited.
+    release_unless_signed(state);
     let signing = &state.signing;
     let until = Instant::now() + ASK_WAIT;
     let mut inner = signing.inner();
@@ -304,6 +307,29 @@ fn wait(state: &State, id: &str) -> Answer {
             .wait_timeout(inner, left)
             .unwrap_or_else(PoisonError::into_inner)
             .0;
+    }
+}
+
+/// With no device left to sign, what waits is signed as Git normally would:
+/// nobody could answer it.
+fn release_unless_signed(state: &State) {
+    if !signers(state).is_empty() {
+        return;
+    }
+    let mut released = Vec::new();
+    for one in &mut state.signing.inner().waiting {
+        if one.open() {
+            one.answer = Some(Answer::Off);
+            released.push((one.wire.id.clone(), one.subject.clone()));
+        }
+    }
+    if released.is_empty() {
+        return;
+    }
+    state.signing.answered.notify_all();
+    for (id, subject) in released {
+        record(state, "released", None, &id, &subject);
+        clear(state, &id);
     }
 }
 
@@ -427,6 +453,7 @@ pub(crate) fn enroll(state: &State, device: &DeviceId, key: &str) -> Result<bool
 pub(crate) fn forget(state: &State, device: &DeviceId) -> Result<(), Error> {
     state.signing.keys().retain(|one| one != device)?;
     record(state, "forgotten", Some(device), "", "");
+    release_unless_signed(state);
     Ok(())
 }
 

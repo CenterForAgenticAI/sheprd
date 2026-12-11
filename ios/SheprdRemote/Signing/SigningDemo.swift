@@ -35,10 +35,12 @@ extension SigningStore {
 
         """
         if name == "tag" {
-            let text = "object \(empty)\ntype commit\ntag v2.1.0\ntagger \(who) 1765200000 +0100\n\nVersion 2.1.0\n"
+            let commit = Data(text.utf8)
+            let text = "object \(SigningProof.objectID("commit", commit))\ntype commit\ntag v2.1.0\ntagger \(who) 1765200000 +0100\n\nVersion 2.1.0\n"
             let request = SigningRequest(
                 id: "demo", object: Data(text.utf8).base64EncodedString(), computer: "studio", folder: "/home/user/code/app",
-                repository: "org/app", branch: "main", remainingMs: 522_000, proof: []
+                repository: "org/app", branch: "main", remainingMs: 522_000,
+                proof: [.init(kind: "commit", data: commit.base64EncodedString())]
             )
             return show(demo: [PendingSignature(device: "demo", request: request)].compactMap(\.self))
         }
