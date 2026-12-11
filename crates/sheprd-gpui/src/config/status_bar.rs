@@ -105,6 +105,8 @@ pub struct StatusBar {
     /// Every other device's link as a dot, with how many are connected,
     /// while the window lists two or more.
     pub hosts: bool,
+    /// The suggestions chip, while suggestions wait.
+    pub suggestions: bool,
     /// How device tags stand with paired phones ("Tags synced · 2 phones").
     pub device_tags: bool,
     pub keep_awake: bool,
@@ -128,6 +130,7 @@ impl Default for StatusBar {
             gpu_detail: Detail::default(),
             disk_detail: Detail::default(),
             hosts: true,
+            suggestions: true,
             device_tags: true,
             keep_awake: true,
             keep_awake_scope: AwakeScope::default(),
@@ -148,6 +151,7 @@ pub(crate) enum Edit {
     GpuDetail(Detail),
     DiskDetail(Detail),
     Hosts(bool),
+    Suggestions(bool),
     DeviceTags(bool),
     KeepAwake(bool),
     KeepAwakeScope(AwakeScope),
@@ -166,6 +170,7 @@ impl Edit {
             Self::GpuDetail(detail) => ("gpu_detail", detail.name().into()),
             Self::DiskDetail(detail) => ("disk_detail", detail.name().into()),
             Self::Hosts(shown) => ("hosts", shown.into()),
+            Self::Suggestions(shown) => ("suggestions", shown.into()),
             Self::DeviceTags(shown) => ("device_tags", shown.into()),
             Self::KeepAwake(shown) => ("keep_awake", shown.into()),
             Self::KeepAwakeScope(scope) => ("keep_awake_scope", scope.name().into()),

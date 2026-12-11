@@ -11,6 +11,8 @@ fn messages_use_stable_tagged_json() {
         version: VERSION,
         drafts: false,
         auth: false,
+        initial_tail: 0,
+        lazy_media: false,
         viewed: false,
     };
     assert_eq!(

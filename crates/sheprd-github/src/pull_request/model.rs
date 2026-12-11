@@ -387,7 +387,7 @@ pub(super) struct Check {
     #[serde(default)]
     status: CheckStatus,
     #[serde(default)]
-    conclusion: Outcome,
+    conclusion: Conclusion,
     /// A check run's id. For a GitHub Actions check it is also its job's id,
     /// which is how the job's log is read.
     #[serde(default, rename = "databaseId")]
@@ -411,8 +411,46 @@ impl Check {
     pub(super) fn outcome(&self) -> Outcome {
         match self.kind {
             CheckKind::StatusContext => self.state,
-            CheckKind::CheckRun if self.status == CheckStatus::Completed => self.conclusion,
+            CheckKind::CheckRun if self.status == CheckStatus::Completed => self.conclusion.outcome,
             CheckKind::CheckRun => Outcome::Pending,
+        }
+    }
+
+    /// How a failed check run was stopped, when it did not fail on its own.
+    fn stopped(&self) -> Option<Stopped> {
+        (self.outcome() == Outcome::Failed && self.kind == CheckKind::CheckRun)
+            .then_some(self.conclusion.stopped)
+            .flatten()
+    }
+}
+
+/// Why a check that counts as failed did not fail on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// Someone, or a newer push, cancelled it.
+    Cancelled,
+    /// It ran past its time limit.
+    TimedOut,
+}
+
+/// A check run's conclusion: its [`Outcome`], and for a stopped run, why.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(from = "Option<String>")]
+struct Conclusion {
+    outcome: Outcome,
+    stopped: Option<Stopped>,
+}
+
+impl From<Option<String>> for Conclusion {
+    fn from(value: Option<String>) -> Self {
+        let stopped = match value.as_deref() {
+            Some("CANCELLED") => Some(Stopped::Cancelled),
+            Some("TIMED_OUT") => Some(Stopped::TimedOut),
+            _ => None,
+        };
+        Self {
+            outcome: value.into(),
+            stopped,
         }
     }
 }
@@ -430,6 +468,8 @@ fn actions_url(url: &str, web: &str) -> bool {
 pub struct CheckDetail<'a> {
     pub name: &'a str,
     pub outcome: Outcome,
+    /// Why a failed check stopped, when it did not fail on its own.
+    pub stopped: Option<Stopped>,
     /// The GitHub Actions job whose log can be read, if it has one.
     pub job: Option<u64>,
     pub url: Option<&'a str>,
@@ -657,6 +697,7 @@ impl PullRequest {
             .map(|check| CheckDetail {
                 name: &check.name,
                 outcome: check.outcome(),
+                stopped: check.stopped(),
                 job: check.job(web),
                 url: check.url.as_deref(),
             })
@@ -817,6 +858,47 @@ pub fn fixture() -> crate::Result<PullRequest> {
         pr
     })
     .ok_or(super::Error::Repository.into())
+}
+
+/// [`fixture`] ready to merge: every check passed and GitHub merges it
+/// cleanly.
+#[cfg(any(test, feature = "test-support"))]
+pub fn green_fixture() -> crate::Result<PullRequest> {
+    let mut pr = fixture()?;
+    pr.merge_state_status = MergeState::Clean;
+    pr.status_check_rollup = serde_json::from_value(serde_json::json!([
+        {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}
+    ]))
+    .map_err(crate::Error::json)?;
+    Ok(pr)
+}
+
+/// [`fixture`] with GitHub Actions checks: one timed out, one failed, one
+/// running, and three passed.
+#[cfg(any(test, feature = "test-support"))]
+pub fn ci_fixture() -> crate::Result<PullRequest> {
+    let job =
+        |id: u64| format!("https://github.com/example/project/actions/runs/48213734697/job/{id}");
+    let run = |name: &str, status: &str, conclusion: Option<&str>, id: u64| {
+        serde_json::json!({"__typename": "CheckRun", "name": name, "status": status,
+            "conclusion": conclusion, "databaseId": id, "detailsUrl": job(id)})
+    };
+    let mut pr = fixture()?;
+    pr.status_check_rollup = serde_json::from_value(serde_json::json!([
+        run("lint", "COMPLETED", Some("SUCCESS"), 101),
+        run(
+            "Windows / test (x86_64-pc-windows-msvc)",
+            "COMPLETED",
+            Some("TIMED_OUT"),
+            102
+        ),
+        run("macOS / test", "COMPLETED", Some("SUCCESS"), 103),
+        run("CI gate", "COMPLETED", Some("FAILURE"), 104),
+        run("Android", "IN_PROGRESS", None, 105),
+        run("format", "COMPLETED", Some("SUCCESS"), 106),
+    ]))
+    .map_err(crate::Error::json)?;
+    Ok(pr)
 }
 
 /// The pull request number a `pr/<number>` fork branch name carries, if it is one.

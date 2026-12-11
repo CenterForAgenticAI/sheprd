@@ -23,7 +23,8 @@ use crate::{
     },
     machine::{
         live::StreamMode,
-        stream::{StreamSpec, texture},
+        picture::{self, LivePicture},
+        stream::StreamSpec,
     },
     notifications::safe_text,
 };
@@ -60,7 +61,7 @@ struct DisplayWatch {
     mode: StreamMode,
     resume_mode: StreamMode,
     lease_task_running: bool,
-    frame: Option<Arc<RenderImage>>,
+    picture: LivePicture,
     frame_size: (u32, u32),
     frame_bytes: usize,
     backend: Option<String>,
@@ -84,7 +85,7 @@ impl DisplayWatch {
             mode: StreamMode::Live,
             resume_mode: StreamMode::Live,
             lease_task_running: false,
-            frame: None,
+            picture: LivePicture::default(),
             frame_size: (0, 0),
             frame_bytes: 0,
             backend: None,
@@ -94,8 +95,9 @@ impl DisplayWatch {
         }
     }
 
-    /// Points the viewer at another display, returning the texture of the
-    /// one it stops showing.
+    /// Points the viewer at another display, returning the texture no longer
+    /// drawn, for [`picture::release`].
+    #[must_use = "pass it to `picture::release`, or its texture is never freed"]
     fn switch_target(
         &mut self,
         route: Route,
@@ -107,7 +109,7 @@ impl DisplayWatch {
             self.route = route;
             self.target_id = target_id;
             self.dismissed = false;
-            released = self.frame.take();
+            released = self.picture.clear();
             self.frame_size = (0, 0);
             self.frame_bytes = 0;
             self.backend = None;
@@ -173,12 +175,6 @@ fn watch_mut<'a>(pane_id: &str, cx: &'a mut App) -> Option<&'a mut DisplayWatch>
     cx.default_global::<ChatDisplayWatches>()
         .watches
         .get_mut(pane_id)
-}
-
-fn retire(released: Option<Arc<RenderImage>>, cx: &mut App) {
-    if let Some(texture) = released {
-        texture::retire(texture, cx);
-    }
 }
 
 fn viewer_id(pane_id: &str) -> String {
@@ -307,7 +303,7 @@ impl SheprdWindow {
             watch.mode = watch.resume_mode;
         }
         let after = watch.anchor;
-        retire(released, cx);
+        picture::release(released, cx);
         self.remeasure_display_rows(pane_id, [before, after]);
         self.ensure_display_lease_timer(pane_id, cx);
         cx.notify();
@@ -437,7 +433,7 @@ impl SheprdWindow {
                     let released = watch_mut(pane_id, cx).and_then(|w| {
                         w.switch_target(effective_route.clone(), picked.id.clone(), false)
                     });
-                    retire(released, cx);
+                    picture::release(released, cx);
                 }
                 picked
             }

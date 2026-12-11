@@ -77,7 +77,9 @@ fn sibling_chats_in_same_worktree_share_panels_and_see_automation_updates() {
         sample_worktree_panel("security-findings", "Security Findings", RailSource::Agent);
     let (tx_b, rx_b) = bounded(16);
     tab_b.session.handle(Input::Attach(Attach {
+        caps: ClientCaps::default(),
         conn: ConnId(1),
+        delta: false,
         local: false,
         outbox: tx_b,
         since: None,
@@ -195,7 +197,9 @@ fn worktree_rail_panels_survive_agent_switch() {
 
     let (tx, rx) = bounded(16);
     harness.session.handle(Input::Attach(Attach {
+        caps: ClientCaps::default(),
         conn: ConnId(1),
+        delta: false,
         local: false,
         outbox: tx,
         since: None,

@@ -78,9 +78,72 @@ All values are points on iOS and dp on Android.
 - **Touch targets:** at least 44 pt on iOS (`Tokens.Size.tapTargetIOS`) and
   48 dp on Android (`Tokens.Size.tapTargetAndroid`), each platform's own
   minimum, even when the visible control is smaller.
-- **Motion:** quick (0.25 s, chrome and toggles), arrive (0.35 s spring,
-  toasts and banners), push (0.22 s), and the working orbit (one turn every
-  0.9 s on a shared clock). All of them hold still under Reduce Motion.
+- **Motion:** durations in `motion` and curves in `easing`; see
+  [Motion](#motion) for which interaction uses which.
+
+## Motion
+
+Motion shows where something came from and where it went. It is never
+decoration. Both platform guides say the same: add motion only with a
+purpose, keep frequent interactions brief, let people cancel motion, and
+make it optional. Apple's guide is
+[Motion](https://developer.apple.com/design/human-interface-guidelines/motion).
+Material's is
+[Motion](https://m3.material.io/styles/motion/overview), with
+[predictive back](https://developer.android.com/design/ui/mobile/guides/patterns/predictive-back).
+
+### Tokens
+
+| Token | Value | Use |
+|---|---|---|
+| `motion.press` | 0.1 s | A control's pressed state |
+| `motion.leave` | 0.15 s | Anything dismissed: a toast, menu, or card that goes away |
+| `motion.push` | 0.22 s | Android push and pop (shared axis X) |
+| `motion.quick` | 0.25 s | Chrome, toggles, section folds, list inserts, moves, and removals, status changes |
+| `motion.fadeThrough` | 0.3 s | Android's switch between top-level tabs |
+| `motion.arrive` | 0.35 s | Toasts and banners arriving: a spring with no bounce |
+| `motion.orbitPeriod` | 0.9 s | One turn of the working orbit, on a shared clock |
+| `easing.standard` | (0.2, 0, 0, 1) | Something that moves and stays on screen |
+| `easing.enter` | (0.05, 0.7, 0.1, 1) | Something arriving (Material's emphasized decelerate) |
+| `easing.exit` | (0.3, 0, 0.8, 0.15) | Something leaving for good (emphasized accelerate) |
+| `easing.backProgress` | (0, 0, 0, 1) | Mapping a predictive back gesture's progress (standard decelerate) |
+
+Leaving is faster than arriving. The curves are Material 3's own
+(`androidx.compose.material3.tokens.MotionTokens`). iOS uses them through
+`Animation.timingCurve(Tokens.Easing.enter, duration:)` wherever it does
+not use a system transition. `arrive` is a spring: on iOS
+`.spring(duration: Tokens.Motion.arrive)` (no bounce), on Android
+`spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)`.
+
+### Interactions
+
+| Interaction | iOS | Android |
+|---|---|---|
+| Open a screen from a row (push) | The system push of `NavigationStack`, with an interactive edge swipe back. Never replace it. | Shared axis X over `motion.push`: the new screen enters from the end edge by about 30 dp while fading in with `easing.enter`; the old one moves about 30 dp toward the start while fading out with `easing.exit`. Back runs it in reverse. |
+| Go back by gesture | The edge swipe follows the finger and can be cancelled. Never block it with a full-width horizontal gesture. | Predictive back (Android 14 and later): while the gesture runs, the leaving screen scales from 100% to 90% with 8 dp margins and the screen beneath scales from 110% to 100%. Progress maps through `easing.backProgress`; it fades through at 35%. Cancelling returns everything quickly. Use `PredictiveBackHandler` for in-app stacks, never a plain `BackHandler`, which turns the system animation off. |
+| Switch tabs | Instant, as the system tab bar does. | Fade through over `motion.fadeThrough`, as the navigation bar does: the old tab fades out in its first third, the new one fades in after. No sliding. |
+| Open a sheet, alert, or menu | System presentation. | System `ModalBottomSheet`, dialog, and menu motion, including their predictive back. |
+| Fold or unfold a section | The chevron turns and rows insert over `motion.quick`. | The same: `animateContentSize`, or `AnimatedVisibility` with expand and shrink, over `motion.quick`. |
+| Rows change: arrive, move, leave | Diffable data source with animated differences. | `Modifier.animateItem()` on every `LazyColumn` item with a stable key. Rows must never jump. |
+| A status changes | The rail and glyph cross-fade over `motion.quick`; working starts the orbit. | The same. |
+| Toast or banner | Arrives from the bottom edge with the `arrive` spring and leaves with a fade over `motion.leave`. | The same. |
+| Needs-you card answered | The card collapses over `motion.quick` once the answer is acknowledged. A spinner or step shows within 50 ms before that. | The same. |
+| Press a control | System button styles. | Material's ripple, plus the pressed state over `motion.press`. |
+| Message effects (confetti, slam, …) | Their own timings, outside these tokens. | The same. |
+
+### Reduce Motion
+
+On iOS, `accessibilityReduceMotion` is the signal. On Android, an animator
+duration scale of 0 or Remove animations is the signal; Compose's own
+animations follow it, and custom loops must check it. Under Reduce Motion:
+
+- Slides, scales, and the shared axis become cross-fades of the same
+  duration, and the predictive back preview stays flat.
+- Springs lose any bounce.
+- The working orbit holds still and shows its static arc.
+- Nothing animates into or out of a blur.
+- Message effects play as their static end state.
+
 
 ## Type roles
 
@@ -141,7 +204,13 @@ the same change.
   pages open inside it. An iPhone also has a Search tab, apart at the bottom
   right as iOS places it (`Tab(role: .search)`), instead of a search field
   on each tab; it is not one of the four. A full view opens as a pushed
-  screen or a sheet.
+  screen or a sheet, with the push of [Motion](#motion). The tabs are labeled
+  the same on iPhone, iPad, and Android.
+- A screen's state survives what the platform throws at it: rotation,
+  appearance and font changes, and a trip to another screen and back keep
+  the open screen, the scroll position, filters, and any typed draft.
+- Every new interaction takes its row in the [Motion](#motion) table; a new
+  kind of motion is added there, with its tokens, before it ships.
 - A list under the `FloatingTabBar` adds `LocalTabChrome.current.bottomInset`
   to its bottom padding, so its last row scrolls clear of the bar.
 - Sheets fit short choices to their content and open forms large.
@@ -183,8 +252,9 @@ silent.
 - **Spoken names:** every control has a VoiceOver or TalkBack label naming
   its purpose ("Send", not "Send button"), unique within a list, and
   decorative images have none.
-- **Motion:** Reduce Motion and Remove animations stop repeating animations
-  (the orbit holds still) and turn slides into fades.
+- **Motion:** with a purpose only, brief for frequent interactions, and
+  cancellable; Reduce Motion and Remove animations stop repeating animations
+  (the orbit holds still) and turn slides into fades. See [Motion](#motion).
 - **Haptics:** only the system's own patterns, for their meaning, paired
   with something visible, and behind the haptics setting.
 - **Buttons:** labels are verbs; a destructive action is never the default
@@ -199,6 +269,10 @@ silent.
 | Lists | Inset grouped, disclosure chevron to drill in, checkmark for a choice | Grouped cards, radio for a choice |
 | Sheets | System sheet, grabber, Cancel leading and Done trailing | Bottom sheet with a drag handle; full-screen dialog with a close icon for long forms |
 | Wide windows | Sidebar at 600 pt | Navigation rail at 600 dp, never a bottom bar on large screens |
+| Layout | Safe areas and the system layout margins; lay out by size class, never by device or orientation | Edge to edge, padded for system bars, cutouts, and the keyboard (`imePadding`); window size classes: compact below 600 dp, medium to 840, expanded from 840 |
+| Back | The edge swipe, interactive and cancellable; never blocked by a full-width horizontal gesture | System Back always works and goes one level up, then to Home, before it leaves the app; predictive back previews it |
+| Haptics | Selection while a value changes, light impact for a tap, success, warning, or error notifications for an outcome | `HapticFeedbackConstants` by meaning: `CONFIRM`, `REJECT`, `CLOCK_TICK`, `CONTEXT_CLICK`, `LONG_PRESS`, `TOGGLE_ON`, `TOGGLE_OFF` |
+| Testing | VoiceOver, Voice Control, Full Keyboard Access, the largest accessibility text size, Increase Contrast | TalkBack, Switch Access, the largest font scale, the Accessibility Scanner |
 
 ### Deliberate differences
 

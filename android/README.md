@@ -87,7 +87,7 @@ To enable live FCM delivery in a release APK, place your Firebase `google-servic
 
 ## Installing & CI Releases
 
-`.github/workflows/android.yml` builds and tests Android on pull requests and publishes installable GitHub prereleases (`android-v<YYYYMMDD>.<run>`) from `main`:
+`.github/workflows/android.yml` tests Android, builds the debug APK, and checks the release manifests on pull requests, and builds the release APK and Play bundle and publishes installable GitHub prereleases (`android-v<YYYYMMDD>.<run>`) from `main`:
 
 - **Direct install:** Open the latest `Sheprd Android` prerelease on GitHub Releases from your Android device, tap the `.apk` asset, and install it (or track the repo in Obtainium).
 - **Signed release builds & Play Store `.aab`:** Configure these secrets in the repository's `android` GitHub Environment:

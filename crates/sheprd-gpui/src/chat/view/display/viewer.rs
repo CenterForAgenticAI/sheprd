@@ -1,7 +1,7 @@
 //! The live display drawn in a chat like an image: the device's screen at
 //! its own aspect, with a caption line naming it and holding its controls.
 
-use super::{STREAM_LEASE_TTL, retire, stream_spec, target_icon, viewer_id, watch, watch_mut};
+use super::{STREAM_LEASE_TTL, stream_spec, target_icon, viewer_id, watch, watch_mut};
 use crate::{
     SheprdWindow,
     chat::{
@@ -16,16 +16,14 @@ use crate::{
     i18n::fl,
     machine::{
         live::{ActionKind, StreamMode},
+        picture,
         stream::StreamStatus,
     },
     notifications::safe_text,
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::screen::{DisplayDescriptor, DisplayKind};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 /// Screen heights, compact and expanded. The width follows the screen.
 const COMPACT_HEIGHT: f32 = 320.;
@@ -72,7 +70,7 @@ impl SheprdWindow {
             (
                 watch.tall,
                 watch.mode,
-                watch.frame.clone(),
+                watch.picture.current(),
                 watch.frame_size,
                 watch.frame_bytes,
                 watch.backend.clone(),
@@ -124,12 +122,9 @@ impl SheprdWindow {
                             w.frame_bytes = frame_bytes;
                             w.backend = backend.clone();
                             w.problem = None;
-                            std::mem::replace(&mut w.frame, frame.clone())
+                            w.picture.show(streamed.texture.clone())
                         });
-                        retire(
-                            released.filter(|old| !Arc::ptr_eq(old, &streamed.texture)),
-                            cx,
-                        );
+                        picture::release(released, cx);
                     }
                 }
                 StreamStatus::Unsupported => {

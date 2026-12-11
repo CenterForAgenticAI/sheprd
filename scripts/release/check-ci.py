@@ -22,7 +22,7 @@ WATCH_RETRY_DELAY = 10
 # the macOS release builds run before merge only, since the release
 # workflow builds those targets itself.
 REQUIRED_JOBS = frozenset({
-    "Workflow Security", "Commit messages", "Format, lint, and test",
+    "Workflow Security", "Commit messages", "Source and script checks", "Format, lint, and test",
     *(f"Format, lint, and test ({runner}, {features})" for runner in
       ("macos-15", "ubuntu-24.04", "ubuntu-24.04-arm") for features in ("default", "all")),
     *(f"Windows check ({runner}, {features})" for runner in ("windows-2025", "windows-11-arm")

@@ -466,9 +466,15 @@ impl Prepared {
                     }
                 }
             }
-            Body::Tool(summary) if opened => {
-                for preview in &summary.previews {
-                    preview.request_visible(&self.visuals);
+            Body::Image(id) => self.visuals.mark_image_visible(*id),
+            Body::Tool(summary) => {
+                for id in &summary.images {
+                    self.visuals.mark_image_visible(*id);
+                }
+                if opened {
+                    for preview in &summary.previews {
+                        preview.request_visible(&self.visuals);
+                    }
                 }
             }
             _ => {}
@@ -523,11 +529,7 @@ impl Prepared {
                         None => Body::Message(message(text, Author::Agent, self.diagrams, visuals)),
                     }
                 }
-                EntryKind::Image { image, .. } => {
-                    let id = VisualId::of(&image.data);
-                    visuals.want(id, Source::Image(image.clone()));
-                    Body::Image(id)
-                }
+                EntryKind::Image { image, .. } => Body::Image(visuals.want_image(image)),
                 EntryKind::Tool(tool) => Body::Tool(summarize(&tool.content, tool.kind, visuals)),
                 _ => {
                     self.bodies.remove(&entry.id);
@@ -934,9 +936,7 @@ pub(crate) fn summarize(
             ToolContent::Diff { .. } => {}
             ToolContent::Image { image } => {
                 if summary.images.len() < TOOL_IMAGES {
-                    let id = VisualId::of(&image.data);
-                    visuals.want(id, Source::Image(image.clone()));
-                    summary.images.push(id);
+                    summary.images.push(visuals.want_image(image));
                 }
             }
             ToolContent::Terminal { .. } => summary.terminals += 1,

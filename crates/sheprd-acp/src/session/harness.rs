@@ -400,6 +400,7 @@ impl<R: FnMut(Update)> Session<R> {
         let cursor = Cursor::new_epoch();
         self.epoch = cursor.epoch;
         self.seq = cursor.seq;
+        self.entry_seqs.clear();
         self.log.clear();
         self.log_bytes = 0;
         let snapshot = ServerMessage::Snapshot {

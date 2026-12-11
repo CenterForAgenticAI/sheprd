@@ -593,9 +593,10 @@ zizmor --offline .github/workflows/release.yml .github/workflows/promote.yml .gi
 git diff --check
 ```
 
-On Linux use `OPENSSL=/usr/bin/openssl`. `.github/workflows/updater.yml` runs these
-Python tests and the updater-only Rust harness on Linux and macOS without secrets
-or a desktop:
+On Linux use `OPENSSL=/usr/bin/openssl`. `.github/workflows/ci.yml` runs these
+Python tests on Linux, and on macOS on `main` and in the merge queue.
+`.github/workflows/updater.yml` runs the updater-only Rust harness on Linux and
+macOS without secrets or a desktop:
 
 ```sh
 python3 scripts/test-updater.py

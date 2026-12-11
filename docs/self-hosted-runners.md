@@ -21,8 +21,8 @@ When it is set, `.github/workflows/ci.yml` sends the `checks` macOS legs,
 `ubuntu-24.04-arm`, for example with
 `["self-hosted", "Linux", "ARM64", "tart-linux"]`, on Ubuntu 24.04 VMs. The
 x86_64 `ubuntu-24.04` legs stay hosted. Lightweight metadata and gate jobs
-(`zizmor`, `commits`, `website`, and `checks-passed`) stay on GitHub-hosted
-`ubuntu-24.04` runners: they take ~2–10 seconds, need no warm `target/`
+(`zizmor`, `commits`, `source-checks`, `website`, and `checks-passed`) stay on
+GitHub-hosted `ubuntu-24.04` runners: they take seconds to a few minutes, need no warm `target/`
 directory, and previously queued for 6–16 minutes behind 14-minute Rust builds
 on the small self-hosted Linux VM pool (stalling every downstream job on
 `commits` and delaying mergeability on `checks-passed`). Both runner variables
@@ -49,9 +49,10 @@ so they land on our VMs too; x86_64 Linux runs on main and in the merge
 queue. Windows, hosted and the slowest platform, runs on a pull request only
 for what a Windows build reads (`scripts/ci-scope.py`).
 
-Every pull request runs the macOS default-features leg. One that needs every
-platform (`scripts/ci-scope.py`) also runs the all-features leg on our Macs;
-a fork's skips it, as it runs on the account's few hosted macOS runners.
+Every pull request runs the macOS default-features leg. The all-features leg
+runs on `main`, in the merge queue, and on a member's pull request labeled
+`full-ci`; a fork's never runs it, as its jobs use the account's few hosted
+macOS runners.
 
 Unset or empty, every job uses hosted runners, so deleting the variable is
 the way back.

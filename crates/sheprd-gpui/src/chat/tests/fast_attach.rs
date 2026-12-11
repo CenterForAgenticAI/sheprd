@@ -125,8 +125,8 @@ fn remote_background_chats_wait_for_on_screen_then_stagger_within_cap() {
         chats.reconcile_prioritized(
             targets.clone(),
             &targets,
-            |pane| pane == visible,
             now,
+            |target| target.pane_id == visible,
             &mut |target, since, resend| {
                 dialed.push(target.pane_id.clone());
                 Link::start(path.clone(), since, resend)
@@ -196,8 +196,8 @@ fn local_chats_are_not_gated_behind_each_other() {
     chats.reconcile_prioritized(
         targets.clone(),
         &targets,
-        |pane| pane == "p1",
         now,
+        |target| target.pane_id == "p1",
         &mut |target, since, resend| {
             dialed.push(target.pane_id.clone());
             Link::start(path.clone(), since, resend)
@@ -219,8 +219,8 @@ fn local_loading_grace_prevents_flash_while_remote_loads_immediately() {
     chats.reconcile_prioritized(
         targets.clone(),
         &targets,
-        |_| true,
         t0,
+        |_| true,
         &mut |_, since, resend| Link::start(path.clone(), since, resend),
     );
     let _s1 = program.accept();

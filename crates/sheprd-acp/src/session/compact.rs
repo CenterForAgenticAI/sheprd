@@ -160,6 +160,7 @@ fn action_size(action: &RailAction) -> usize {
         RailAction::Draft { prompt } | RailAction::Send { prompt } => prompt.len() + 16,
         RailAction::OpenUrl { url } => url.len() + 16,
         RailAction::Copy { text } => text.len() + 16,
+        RailAction::MergePullRequest { url } => url.len() + 16,
     }
 }
 
@@ -239,7 +240,15 @@ fn component_size(component: &RailComponent) -> usize {
         RailComponent::Toggle { id, label, .. } => 24 + id.len() + label.len(),
         RailComponent::Actions { buttons } => buttons
             .iter()
-            .map(|btn| 16 + btn.label.len() + action_size(&btn.action))
+            .map(|btn| {
+                16 + btn.label.len()
+                    + action_size(&btn.action)
+                    + btn
+                        .when
+                        .iter()
+                        .map(|when| when.url().len() + 24)
+                        .sum::<usize>()
+            })
             .sum(),
         RailComponent::Table { columns, rows } => {
             24 + columns.iter().map(String::len).sum::<usize>()

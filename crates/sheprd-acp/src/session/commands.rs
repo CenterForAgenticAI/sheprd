@@ -55,6 +55,10 @@ impl<R: FnMut(Update)> Session<R> {
             );
             return;
         }
+        if let Command::LoadMedia { id: media_id } = command {
+            self.load_media(conn, id, media_id);
+            return;
+        }
         if let Command::LoadOutline { before } = command {
             self.load_outline(conn, id, before);
             self.send_to(
@@ -116,6 +120,7 @@ impl<R: FnMut(Update)> Session<R> {
             Command::RemoveWorktreeRailPanel { id } => self.remove_worktree_rail_panel(&id),
             // Answered above.
             Command::LoadHistory { .. }
+            | Command::LoadMedia { .. }
             | Command::LoadOutline { .. }
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
