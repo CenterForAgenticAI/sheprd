@@ -41,4 +41,10 @@ final class WindowState {
     var asking = false
     /// Home is on screen, with a card for each unpaired computer.
     var home = false
+
+    /// A sheet, card, or alert covers what the window shows.
+    func covered(_ model: AppModel) -> Bool {
+        pairing || nearby != nil || panelOpen || account || model.creating != nil || model.voice != nil
+            || model.pendingPullRequest != nil || model.notice != nil || model.signing.shown != nil
+    }
 }

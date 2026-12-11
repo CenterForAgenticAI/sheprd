@@ -54,4 +54,51 @@ final class QuickAskTests: XCTestCase {
         model.followAnswer(in: answer(link, entry: 4), of: key)
         XCTAssertNotNil(model.pendingWorkspace)
     }
+
+    func testALinkWaitsForATapWhenAgentsMayNotOpenScreens() throws {
+        let model = AppModel()
+        model.startDemo()
+        let machine = try XCTUnwrap(model.fleet.machines.first { $0.home?.workspaces.isEmpty == false })
+        let workspace = try XCTUnwrap(machine.home?.workspaces.first)
+        let segment = try XCTUnwrap(workspace.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics))
+        let key = PaneKey(device: machine.id, pane: "ask")
+        let created = try JSONDecoder().decode(Created.self, from: Data(#"{"pane":"ask","prompted":true}"#.utf8))
+        model.noteAsked(created, of: asked, device: machine.id)
+        model.agents.set(false, for: machine.computer, fleet: model.fleet)
+        defer { model.agents.set(true, for: machine.computer, fleet: model.fleet) }
+        model.followAnswer(in: answer("[It](sheprd://workspace/\(segment))"), of: key)
+        XCTAssertNil(model.pendingWorkspace)
+    }
+
+    /// The demo refuses every question: it says why and keeps the words.
+    func testAQuestionThatDoesNotGoKeepsItsWords() async throws {
+        let model = AppModel()
+        model.startDemo()
+        let device = try XCTUnwrap(model.fleet.machines.first?.id)
+        let options = try await model.fleet.newOptions(device)
+        let agent = try XCTUnwrap(options.agents.first)
+        model.quick.draft = "Which flags? "
+        model.sendQuestion(on: device, options: options, agent: agent, project: nil)
+        XCTAssertTrue(model.quick.sending)
+        for _ in 0..<200 where model.quick.sending { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(model.quick.sending)
+        XCTAssertNotNil(model.quick.problem)
+        XCTAssertEqual(model.quick.sent, 0)
+        XCTAssertEqual(model.quick.draft, "Which flags? ")
+    }
+
+    func testOnlyTheSameWordsAreLetGoAndANewDraftIsNeverReplaced() {
+        let quick = QuickAsk()
+        quick.draft = "Which flags?\n"
+        quick.took("Which flags?")
+        XCTAssertEqual(quick.draft, "")
+        // Its chat could not be made.
+        quick.restore("Which flags?")
+        XCTAssertEqual(quick.draft, "Which flags?")
+        quick.draft = "Another"
+        quick.took("Which flags?")
+        XCTAssertEqual(quick.draft, "Another")
+        quick.restore("Which flags?")
+        XCTAssertEqual(quick.draft, "Another")
+    }
 }

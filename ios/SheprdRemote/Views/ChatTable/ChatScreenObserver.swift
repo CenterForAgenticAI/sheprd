@@ -51,6 +51,11 @@ final class ChatScreenObserver {
     @ObservationIgnored private var dismissedQuestion: PermissionId?
     @ObservationIgnored private var lastPushedGeneration = 0
     @ObservationIgnored private var lastLearnedChoices: [OfferedMode]?
+    /// The chat is in front, with nothing over it: what a quick question
+    /// found opens only then, and waits for it otherwise.
+    @ObservationIgnored var reading = false {
+        didSet { if reading, !oldValue { refresh() } }
+    }
     @ObservationIgnored private var queued = false
     @ObservationIgnored private var active = false
     @ObservationIgnored private weak var store: ChatStore?
@@ -214,7 +219,7 @@ final class ChatScreenObserver {
 
         if !hasTranscript { hasTranscript = true }
         if auth != live.auth { auth = live.auth }
-        model.followAnswer(in: live, of: key)
+        if reading { model.followAnswer(in: live, of: key) }
 
         let offered = StartChoice.offered(in: raw)
         if offered != lastLearnedChoices {

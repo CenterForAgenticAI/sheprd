@@ -83,9 +83,12 @@ extension AppModel {
     }
 
     /// Makes `request`'s chat in the background, and opens it as `title`
-    /// once it is made if `navigations` is still `moves`.
-    func startAsked(_ request: NewWorkspaceRequest, on device: String, title: String, moves: Int) async throws {
-        if try await startCreation(request, device: device, tabTitle: title, moves: moves) { return }
+    /// once it is made if `navigations` is still `moves`. A `question` goes
+    /// back to its composer if it cannot be made.
+    func startAsked(
+        _ request: NewWorkspaceRequest, on device: String, title: String, moves: Int, question: Bool = false
+    ) async throws {
+        if try await startCreation(request, device: device, tabTitle: title, moves: moves, question: question) { return }
         // Too old to make it in the background: waited for here.
         let created = try await fleet.call(device) { client, token in
             try await client.createWorkspace(request, bearer: token)

@@ -1390,9 +1390,11 @@ workspace about billing". The agent has the finder's list and its rules. When
 one clearly fits, its whole answer is that one Markdown link, and the phone
 opens it (`AskQuestion.answer(in:)`, `AppModel.followAnswer`): only for a chat
 it asked itself, while that chat is on screen, once for each answer, and only
-a screen it lists. As the person asked for it, this does not need **Let agents
-open screens**. Any word beside the link, or more than one link, and they
-stay links to tap, as they do on every other client.
+a screen it lists. An answer that comes while the app is in the background,
+locked, or covered by a sheet waits until the chat is seen. Names the agent
+read may steer its answer, so this follows **Let agents open screens** for the
+chat's computer. With that off, with any word beside the link, or with more
+than one, they stay links to tap, as they do on every other client.
 
 ## Existing CLI sessions
 

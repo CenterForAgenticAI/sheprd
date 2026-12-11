@@ -12,8 +12,9 @@ struct AskComposer: View {
     @State private var options: NewOptions?
     @State private var agent = ""
     @State private var project: AskQuestion.Project?
+    /// The computer `options` came from.
+    @State private var loadedFrom: String?
     @State private var problem: String?
-    @State private var sending = false
     @State private var dictation = Dictation()
     /// The draft before dictation began, which dictated words follow.
     @State private var beforeDictation = ""
@@ -34,7 +35,11 @@ struct AskComposer: View {
             focused = true
         }
         .onDisappear { Task { await dictation.stop() } }
-        .task(id: device) { await load() }
+        // Sent, perhaps from a composer since closed and opened again.
+        .onChange(of: model.quick.sent) { close() }
+        // One that was not connected when this opened, or came back.
+        .onChange(of: online.map(\.id)) { if device == nil { device = model.findComputer } }
+        .task(id: Reach(device: device, online: connected)) { await load() }
         .onChange(of: dictation.text) { _, words in
             guard dictation.active || !words.isEmpty else { return }
             model.quick.draft = beforeDictation.isEmpty ? words : beforeDictation + " " + words
@@ -64,7 +69,7 @@ struct AskComposer: View {
                     HStack(spacing: Tokens.Space.s) {
                         projectMenu
                         agentMenu
-                        if online.count > 1 { computerMenu }
+                        if online.count > 1 || !connected && !online.isEmpty { computerMenu }
                     }
                     // A menu tints its label; the chips read as text.
                     .buttonStyle(.plain)
@@ -80,13 +85,21 @@ struct AskComposer: View {
         .padding(.horizontal, Tokens.Space.l).padding(.bottom, Tokens.Space.m)
     }
 
+    private struct Reach: Hashable {
+        var device: String?
+        var online: Bool
+    }
+
+    private var sending: Bool { model.quick.sending }
+
     // MARK: What it says
 
     /// Why it did not go, else what sending does.
     private var note: (text: String, failed: Bool)? {
-        if let problem { return (problem, true) }
+        if let problem = model.quick.problem ?? problem { return (problem, true) }
         if case let .failed(reason) = dictation.phase { return (reason, false) }
         if online.isEmpty { return ("No computer is connected.", true) }
+        if !connected { return ("\(name(device)) is not connected.", true) }
         guard let options else { return nil }
         if options.agents.isEmpty { return ("\(name(device)) has no agent to ask.", true) }
         if let project { return ("Starts a new worktree of \(project.label).", false) }
@@ -97,8 +110,10 @@ struct AskComposer: View {
         model.fleet.machines.filter { if case .online = $0.status { true } else { false } }
     }
 
+    private var connected: Bool { online.contains { $0.id == device } }
+
     private func name(_ device: String?) -> String {
-        online.first { $0.id == device }.map { model.displayName($0.computer) } ?? "This computer"
+        model.fleet.machines.first { $0.id == device }.map { model.displayName($0.computer) } ?? "This computer"
     }
 
     private var chosen: AgentChoice? { options?.agents.first { $0.id == agent } }
@@ -197,7 +212,7 @@ struct AskComposer: View {
         } else {
             Button(action: send) { Image(systemName: "arrow.up") }
                 .buttonStyle(ComposerCircleStyle())
-                .disabled(chosen == nil)
+                .disabled(chosen == nil || !connected)
                 .accessibilityLabel("Send")
                 .accessibilityIdentifier("askSend")
         }
@@ -209,9 +224,13 @@ struct AskComposer: View {
     /// now.
     private func load() async {
         problem = nil
-        project = nil
-        options = nil
-        guard let device else { return }
+        // The same computer back again keeps what was picked on it.
+        if loadedFrom != device {
+            loadedFrom = device
+            project = nil
+            options = nil
+        }
+        guard let device, connected else { return }
         if let known = model.voiceOptions[device] { show(known) }
         do {
             let loaded = try await model.fleet.newOptions(device)
@@ -229,20 +248,8 @@ struct AskComposer: View {
     }
 
     private func send() {
-        guard !sending, let device, let options, let choice = chosen, !question.isEmpty else { return }
+        guard !sending, let device, let options, let choice = chosen else { return }
         sends += 1
-        sending = true
-        problem = nil
-        Task {
-            defer { sending = false }
-            do {
-                problem = try await model.ask(question, on: device, options: options, agent: choice, project: project)
-                guard problem == nil else { return }
-                model.quick.draft = ""
-                close()
-            } catch {
-                problem = error.localizedDescription
-            }
-        }
+        model.sendQuestion(on: device, options: options, agent: choice, project: project)
     }
 }
