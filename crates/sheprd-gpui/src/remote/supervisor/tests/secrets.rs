@@ -137,9 +137,26 @@ async fn a_take_the_daemon_cannot_confirm_writes_nothing(cx: &mut TestAppContext
     cx.update(|cx| {
         Supervisor::fixture(cx, on(), silent);
         Supervisor::set_health(cx, Health::Running(Box::new(status(1))), None);
+        // The daemon took an offer before, so phones may have seen it.
+        cx.global_mut::<Supervisor>().secrets.supported = true;
     });
     let taken = cx.update(|cx| Supervisor::take_secret(cx, "cmd-a")).await;
     assert!(matches!(taken, Take::Unknown(_)), "{taken:?}");
+}
+
+#[gpui::test]
+async fn a_daemon_older_than_offers_leaves_the_answer_to_the_desktop(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Supervisor::fixture(cx, on(), silent);
+        Supervisor::set_health(cx, Health::Running(Box::new(status(1))), None);
+    });
+    cx.update(ask);
+    // Its renewal is refused as an older daemon refuses what it cannot read.
+    cx.update(Supervisor::poll_secrets);
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| cx.global::<Supervisor>().secrets.supported));
+    let taken = cx.update(|cx| Supervisor::take_secret(cx, "cmd-a")).await;
+    assert_eq!(taken, Take::Ours);
 }
 
 #[gpui::test]

@@ -19,6 +19,9 @@ pub(super) struct Secrets {
     /// When the next offer is due though nothing changed.
     pub(super) due: Option<Instant>,
     failed: bool,
+    /// Whether the daemon takes offers, so phones may have seen a card. An
+    /// older one, or none, does not: the desktop answers alone.
+    pub(super) supported: bool,
 }
 
 impl Supervisor {
@@ -50,13 +53,20 @@ impl Supervisor {
             cx.update(|cx| {
                 let secrets = &mut cx.global_mut::<Self>().secrets;
                 secrets.sending = false;
-                let Ok(Response::SecretRequests { answered }) = answer else {
-                    secrets.failed = true;
-                    secrets.sent.clear();
-                    secrets.due = Some(Instant::now() + RETRY);
-                    return;
+                let answered = match answer {
+                    Ok(Response::SecretRequests { answered }) => answered,
+                    failed => {
+                        if failed.as_ref().is_err_and(refuses_offers) {
+                            secrets.supported = false;
+                        }
+                        secrets.failed = true;
+                        secrets.sent.clear();
+                        secrets.due = Some(Instant::now() + RETRY);
+                        return;
+                    }
                 };
                 secrets.failed = false;
+                secrets.supported = true;
                 secrets.sent = requests;
                 secrets.due = Some(Instant::now() + RENEW);
                 Self::close_answered(cx, answered);
@@ -95,8 +105,14 @@ impl Supervisor {
             requests,
             taking: Some(id.clone()),
         }));
-        cx.background_executor()
-            .spawn(async move { Take::from_answer(answer.await, &id) })
+        cx.spawn(async move |cx| {
+            let answer = answer.await;
+            let supported = cx.update(|cx| {
+                cx.try_global::<Self>()
+                    .is_some_and(|supervisor| supervisor.secrets.supported)
+            });
+            Take::from_answer(answer, &id, supported)
+        })
     }
 }
 
@@ -113,7 +129,9 @@ pub(crate) enum Take {
 }
 
 impl Take {
-    fn from_answer(answer: Result<Response, control::Error>, id: &str) -> Self {
+    /// What `answer` to a take of `id` means, from a daemon that has taken
+    /// an offer (`supported`) or not.
+    fn from_answer(answer: Result<Response, control::Error>, id: &str, supported: bool) -> Self {
         match answer {
             Ok(Response::SecretRequests { answered }) => answered
                 .into_iter()
@@ -121,13 +139,25 @@ impl Take {
                 .map_or(Self::Ours, |one| Self::Phone(one.summary)),
             // No daemon listens, so none offered it to phones.
             Err(control::Error::Connect(_)) => Self::Ours,
-            // A daemon older than offers never showed it to phones.
-            Err(control::Error::Daemon {
-                code: control::ErrorCode::Unsupported,
-                ..
-            }) => Self::Ours,
+            // A daemon that never took an offer never showed it to phones.
+            Err(error) if !supported && refuses_offers(&error) => Self::Ours,
             Err(error) => Self::Unknown(error.to_string()),
             Ok(_) => Self::Unknown("the remote control daemon answered something else".into()),
         }
     }
+}
+
+/// Whether `error` is how a daemon older than offers answers one: it
+/// refuses the request, or closes the connection on a request it cannot
+/// read.
+fn refuses_offers(error: &control::Error) -> bool {
+    matches!(
+        error,
+        control::Error::Connect(_)
+            | control::Error::NoAnswer
+            | control::Error::Daemon {
+                code: control::ErrorCode::Unsupported,
+                ..
+            }
+    )
 }
