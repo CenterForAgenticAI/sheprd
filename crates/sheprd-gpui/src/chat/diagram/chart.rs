@@ -161,6 +161,11 @@ impl Charts {
         Some(chart)
     }
 
+    /// Forgets one chart, to make room for another.
+    pub(crate) fn forget(&mut self, id: &VisualId) {
+        self.charts.remove(id);
+    }
+
     /// Forgets the charts no entry draws any more.
     pub(crate) fn retain(&mut self, live: &HashSet<VisualId>) {
         self.charts.retain(|id, _| live.contains(id));

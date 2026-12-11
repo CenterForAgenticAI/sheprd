@@ -139,6 +139,15 @@ impl Projector {
         }
     }
 
+    /// A component the agent shows, apart from the text it streams.
+    pub(crate) fn component(&mut self, kind: EntryKind) -> Change {
+        self.close();
+        let id = self.next_id();
+        Change::Push {
+            entry: Entry { id, kind },
+        }
+    }
+
     /// Another agent took over the conversation.
     pub(crate) fn handoff(&mut self, handoff: sheprd_chat_protocol::HandedOver) -> Change {
         self.close();

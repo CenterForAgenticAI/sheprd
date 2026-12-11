@@ -58,6 +58,7 @@ mod history_pagination;
 mod ia;
 mod imessage;
 mod jump;
+mod kit;
 mod layouts;
 mod lazy_media;
 mod link;

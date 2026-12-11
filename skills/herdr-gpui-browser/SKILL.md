@@ -136,10 +136,12 @@ offers **Add result to message**, and the person's click puts it in their
 message box for them to send. Do not promise a page runs
 inline on Linux. Use `sheprd browser open` instead for a page that loads its own files.
 
-For a small live control in Sheprd's own look that works on every desktop
-platform, put a mod's main chunk in a closed `sheprd-luau` fence: it runs in
+To show a table to pick from, a chart, a diagram, a plan, or a form in Sheprd's
+own look on every desktop platform, call the `show` tool when you have it: its
+description lists the elements, it returns your mistakes before the person
+sees anything, and the same `id` updates the view in place. Without it, put a mod's main chunk in a closed `sheprd-luau` fence: it runs in
 the message with the mod elements (`ui.row`, `ui.text`, `ui.button`,
-`ui.toggle`, `ui.meter`, ...), sends button and toggle messages to its
+`ui.table`, `ui.chart`, ...), sends control messages to its
 `update`, and can return `herdr.send(summary, data)` as an effect after a
 click (not from a timer). It sees no
 app state and cannot run app commands. See `docs/rich-chat.md`.

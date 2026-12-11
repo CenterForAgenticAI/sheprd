@@ -40,8 +40,11 @@ fn a_worker_draws_reacts_to_state_and_messages() {
 
     worker.offer(agents(2));
     assert_eq!(text(&next_tree(&worker, &mut seen)), "n=0/2");
+    assert_eq!(seen.last().unwrap().heard, 0);
     worker.send(Data::from("add")).unwrap();
     assert_eq!(text(&next_tree(&worker, &mut seen)), "n=1/2");
+    // Tells the window this tree answers the message it sent.
+    assert_eq!(seen.last().unwrap().heard, worker.sent());
 }
 
 #[test]

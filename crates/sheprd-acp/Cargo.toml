@@ -24,6 +24,7 @@ sheprd-client.workspace        = true
 sheprd-library.workspace       = true
 sheprd-mcp.workspace           = true
 sheprd-memory.workspace        = true
+sheprd-mods.workspace          = true
 sheprd-core-client.workspace   = true
 sheprd-t3.workspace            = true
 sheprd-tmux = { optional = true, workspace = true }

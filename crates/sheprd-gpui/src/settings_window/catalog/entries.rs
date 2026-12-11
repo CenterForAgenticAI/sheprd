@@ -596,6 +596,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     .only(Availability::MessageEffects),
     entry(
         Section::Chat,
+        "chat-component-look",
+        "settings-chat-component-look",
+        "settings-chat-component-look-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-agent-modals",
         "settings-chat-agent-modals",
         "settings-chat-agent-modals-description",

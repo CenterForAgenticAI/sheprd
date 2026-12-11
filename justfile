@@ -440,7 +440,7 @@ android-fleet-ffi:
 
 # Pure-JVM Kotlin module tests against the daemon's Rust fixtures and vectors.
 android-test:
-    cd android && ./gradlew :core-tunnel:test :core-model:test :core-nearby:test :core-relay:test :core-terminal:test :core-github:test :core-voice:test :core-fleet-log:test
+    cd android && ./gradlew :core-tunnel:test :core-model:test :core-nearby:test :core-relay:test :core-terminal:test :core-github:test :core-voice:test :core-fleet-log:test :core-luau:test
 
 # Assemble the Android direct (sideload / OTA) debug APK.
 android-build:

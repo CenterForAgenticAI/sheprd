@@ -12,6 +12,8 @@ if (file("google-services.json").exists()) {
 android {
     namespace = "org.sheprd.remote"
     compileSdk = 36
+    // Strips the libraries it packages; without it they ship with their symbols, ten times the size.
+    ndkVersion = libs.versions.ndk.get()
 
     val ciVersionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
     val ciPlayVersionCode = System.getenv("ANDROID_PLAY_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: ciVersionCode
@@ -128,6 +130,10 @@ android {
         jvmTarget = "21"
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -145,6 +151,9 @@ composeCompiler {
     stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
 }
 
+// Tests that draw run in one variant; the plugin names its configuration only later.
+val testDirectDebugImplementation = configurations.maybeCreate("testDirectDebugImplementation")
+
 dependencies {
     implementation(project(":core-model"))
     implementation(project(":core-tunnel"))
@@ -154,6 +163,7 @@ dependencies {
     implementation(project(":core-github"))
     implementation(project(":core-voice"))
     implementation(project(":core-fleet-log"))
+    implementation(project(":core-luau"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
@@ -201,4 +211,29 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testDirectDebugImplementation(platform(libs.androidx.compose.bom))
+    testDirectDebugImplementation(libs.androidx.compose.ui.test.junit4)
+    testDirectDebugImplementation(libs.robolectric)
+}
+
+// The Design Catalog, in debug builds only, runs the components both apps and
+// the desktop are tested on.
+val stageFixtures = tasks.register<Sync>("stageComponentFixtures") {
+    from(rootDir.resolve("../design/components/fixtures")) { include("*.luau") }
+    into(layout.buildDirectory.dir("generated/fixtures/component-fixtures"))
+}
+android.sourceSets["debug"].assets.srcDir(layout.buildDirectory.dir("generated/fixtures"))
+tasks.named("preBuild") { dependsOn(stageFixtures) }
+
+// Draws components on this computer: Robolectric's graphics and the Luau VM
+// built for it. One variant is enough.
+tasks.withType<Test>().matching { it.name == "testDirectDebugUnitTest" }.configureEach {
+    dependsOn(":core-luau:buildHostLuau")
+    val luau = project(":core-luau").layout.buildDirectory.file("host-luau/${System.mapLibraryName("sheprd_luau")}")
+    systemProperty("sheprd.luau.library", luau.get().asFile.path)
+    // Where to write pictures of them (`-Psheprd.shots=DIR`); none otherwise.
+    (findProperty("sheprd.shots") as String?)?.let {
+        systemProperty("sheprd.shots", it)
+        outputs.upToDateWhen { false }
+    }
 }

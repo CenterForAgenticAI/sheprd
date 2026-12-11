@@ -37,6 +37,7 @@ Native Android client for Sheprd's remote control (`sheprd-remote-control`), bui
 | `core-github/` | Direct GitHub GraphQL/REST client, Device Flow sign-in, leased token support, PR filtering/sorting/search. |
 | `core-voice/` | Real-time rule-based `VoiceParser`, `VoicePlan`, and speech provider configuration. |
 | `core-fleet-log/` | Kotlin/JNI bridge to `crates/sheprd-fleet-ffi` (`tools/build-fleet-ffi.sh`). |
+| `core-luau/` | Runs the Luau components agents show in chats (`docs/rich-chat.md`): Luau's own C++ (`tools/vendor-luau.sh`), its JNI bridge, `design/components/kit.luau`, and their worker thread. No app, Compose, or chat dependencies. `--es sampleChat components` opens one in a debug build, and the catalog's Agent views page shows each look. Needs the NDK and CMake named in `gradle/libs.versions.toml`. |
 | `app/` | Jetpack Compose Material 3 Android application, Pinned TLS, Android Keystore, Glance widget, Quick Settings tile, Share target, and Live Progress notifications. |
 
 ## Build & Test

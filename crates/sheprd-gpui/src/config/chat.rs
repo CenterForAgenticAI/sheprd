@@ -14,6 +14,7 @@
 //! pi_program = "pi" # the pi-family program a Pi chat starts: "pi", "pi-bolt", or "pig"
 //! code_line_numbers = false
 //! code_stripes = false
+//! component_look = "auto" # or "quiet", "card", "tiles", "instrument" for every agent card
 //! render_html = "always" # "always", "never", or "default" (a card)
 //! wrap_code = false
 //! wizz_shake = 30 # percent; 0 holds the chat still when an agent asks for attention
@@ -64,6 +65,7 @@
 mod agents;
 mod html;
 mod launcher;
+mod look;
 mod rail;
 
 use std::collections::BTreeMap;
@@ -74,6 +76,7 @@ pub use agents::ChatAgents;
 pub(crate) use agents::{host_key, route_host_key};
 pub use html::HtmlRender;
 pub use launcher::ChatLauncher;
+pub use look::ComponentLook;
 pub use rail::ChatRailMode;
 pub use sheprd_chat_protocol::PiProgram;
 
@@ -117,6 +120,8 @@ pub struct ChatConfig {
     pub code_line_numbers: bool,
     /// Code blocks alternate their lines' background.
     pub code_stripes: bool,
+    /// Which look the cards agents draw in messages take.
+    pub component_look: ComponentLook,
     pub env: BTreeMap<String, String>,
     pub glide: bool,
     /// Allow urgent agent alerts (such as YubiKey prompts) to float above all apps and Spaces.
@@ -192,6 +197,7 @@ impl Default for ChatConfig {
             auto_rename_spaces: false,
             code_line_numbers: false,
             code_stripes: false,
+            component_look: ComponentLook::default(),
             env: BTreeMap::new(),
             glide: false,
             global_modals: true,

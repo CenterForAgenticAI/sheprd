@@ -21,7 +21,7 @@ import Testing
     private static func words(_ block: MarkdownBlock) -> String {
         switch block {
         case let .paragraph(text): text.replacingOccurrences(of: "\n", with: " ")
-        case let .code(_, text): "code:" + text
+        case let .code(_, text, _): "code:" + text
         default: "\(block)"
         }
     }

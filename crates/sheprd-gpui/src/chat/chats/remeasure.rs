@@ -30,7 +30,12 @@ impl Chats {
                 changed = true;
             }
         }
-        let code = (chat.wrap_code, chat.code_line_numbers, chat.render_html);
+        let code = (
+            chat.wrap_code,
+            chat.code_line_numbers,
+            chat.render_html,
+            chat.component_look,
+        );
         if self.measured_code == code {
             return changed;
         }
