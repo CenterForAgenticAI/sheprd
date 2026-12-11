@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.workspaces
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -66,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,6 +82,8 @@ import org.sheprd.model.NewOptions
 import org.sheprd.model.NewProjectRequest
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PaneKey
+import org.sheprd.remote.system.prepareSharedImage
+import org.sheprd.remote.ui.chat.ClipboardPictures
 import org.sheprd.model.RecentWorkspace
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
@@ -182,6 +186,7 @@ fun NewWorkspaceSheet(
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     val recent = remember { fleet.recentWorkspace() }
 
@@ -204,6 +209,9 @@ fun NewWorkspaceSheet(
     val proposedBranch = remember { NewWorkspaceRequest.proposedBranch() }
     var selectedAgent by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
+    // Sent with the first prompt; uploaded when Create is tapped.
+    var pictures by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var uploading by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -259,11 +267,25 @@ fun NewWorkspaceSheet(
                 else -> proposedBranch
             }
             val device = selectedDevice
+            val ids = if (pictures.isEmpty()) {
+                emptyList()
+            } else {
+                uploading = true
+                val jpegs = pictures.mapNotNull { prepareSharedImage(context, it)?.jpegBytes }
+                val uploaded = fleet.uploadImages(device, jpegs)
+                uploading = false
+                uploaded.getOrElse {
+                    error = it.message ?: "Could not upload the pictures"
+                    busy = false
+                    return@launch
+                }
+            }
             val request = NewWorkspaceRequest(
                 cwd = folder.trim(),
                 branch = branchName,
                 agent = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } },
                 prompt = prompt.trim(),
+                attachments = ids,
                 title = trimmed.takeIf { !worktree && it.isNotEmpty() },
             )
             // Kept only once the workspace exists.
@@ -287,6 +309,8 @@ fun NewWorkspaceSheet(
             // each step and the workspace opens when it is made.
             val background = fleet.startCreation(device, request, origin, onMade = remember)
             if (background.getOrNull() == true) {
+                // Pasted pictures are the app's own copies, not needed once sent.
+                ClipboardPictures.discard(context, pictures)
                 onDismiss()
                 return@launch
             }
@@ -298,6 +322,7 @@ fun NewWorkspaceSheet(
             // An older computer: wait for it here, as before.
             fleet.createWorkspace(device, request).onSuccess { pane ->
                 remember()
+                ClipboardPictures.discard(context, pictures)
                 onCreated(pane)
                 onDismiss()
             }.onFailure {
@@ -402,199 +427,205 @@ fun NewWorkspaceSheet(
                                 )
                                 Spacer(Modifier.width(6.dp))
                             }
-                            Text(if (busy) "Starting…" else "Create")
+                            Text(
+                                when {
+                                    uploading -> "Uploading…"
+                                    busy -> "Starting…"
+                                    else -> "Create"
+                                },
+                            )
                         }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        // Computer section — pushes onto stack nav (works identically for 2 or 50+ hosts)
-                        if (computerOptions.size > 1) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SectionCaption("Computer")
-                                ComputerSelectField(
-                                    options = computerOptions,
-                                    selectedId = selectedDevice,
-                                    enabled = !busy,
-                                    onSelect = { chosen ->
-                                        picked = true
-                                        if (selectedDevice != chosen) {
-                                            selectedDevice = chosen
-                                            loadedFrom = null
-                                            if (initialFolder == null) folder = ""
-                                        }
-                                    },
-                                    onOpenFullPicker = { step = NewWorkspaceStep.COMPUTER },
-                                )
-                            }
-                        }
-
-                        // Project section — single clean tappable card pushing the searchable FolderPicker
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SectionCaption("Project")
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !busy) { step = NewWorkspaceStep.PROJECT },
-                            shape = MaterialTheme.shapes.large,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    // The composer floats over the form's end, which shows through it.
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 14.dp)
+                                .padding(bottom = 96.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            // Computer section — pushes onto stack nav (works identically for 2 or 50+ hosts)
+                            if (computerOptions.size > 1) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SectionCaption("Computer")
+                                    ComputerSelectField(
+                                        options = computerOptions,
+                                        selectedId = selectedDevice,
+                                        enabled = !busy,
+                                        onSelect = { chosen ->
+                                            picked = true
+                                            if (selectedDevice != chosen) {
+                                                selectedDevice = chosen
+                                                loadedFrom = null
+                                                if (initialFolder == null) folder = ""
+                                            }
+                                        },
+                                        onOpenFullPicker = { step = NewWorkspaceStep.COMPUTER },
+                                    )
+                                }
+                            }
+
+                            // Project section — single clean tappable card pushing the searchable FolderPicker
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SectionCaption("Project")
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !busy) { step = NewWorkspaceStep.PROJECT },
+                                shape = MaterialTheme.shapes.large,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                             ) {
-                                when {
-                                    folder.isNotBlank() -> {
-                                        val display = remember(folder) { FolderPaths.describe(folder) }
-                                        RepositoryAvatar(label = display.worktreeRepo ?: display.name, size = 36.dp)
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    when {
+                                        folder.isNotBlank() -> {
+                                            val display = remember(folder) { FolderPaths.describe(folder) }
+                                            RepositoryAvatar(label = display.worktreeRepo ?: display.name, size = 36.dp)
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Text(
+                                                        display.name,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false),
+                                                    )
+                                                    if (display.isWorktree) {
+                                                        WorktreeTagPill()
+                                                    }
+                                                }
                                                 Text(
-                                                    display.name,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    display.shortPath,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false),
                                                 )
-                                                if (display.isWorktree) {
-                                                    WorktreeTagPill()
-                                                }
                                             }
+                                        }
+
+                                        loadingOptions -> {
+                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                             Text(
-                                                display.shortPath,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                "Loading folders…",
+                                                style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+
+                                        else -> {
+                                            Icon(
+                                                Icons.Default.FolderOpen,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(24.dp),
+                                            )
+                                            Text(
+                                                "Choose a project or folder",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f),
                                             )
                                         }
                                     }
-
-                                    loadingOptions -> {
-                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                        Text(
-                                            "Loading folders…",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-
-                                    else -> {
-                                        Icon(
-                                            Icons.Default.FolderOpen,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(24.dp),
-                                        )
-                                        Text(
-                                            "Choose a project or folder",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    Icons.Default.ChevronRight,
-                                    contentDescription = "Choose folder",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            WorkspaceStartMode.entries.forEachIndexed { idx, mode ->
-                                SegmentedButton(
-                                    selected = startMode == mode,
-                                    onClick = { startMode = mode },
-                                    shape = SegmentedButtonDefaults.itemShape(idx, WorkspaceStartMode.entries.size),
-                                    icon = {},
-                                ) {
-                                    Text(mode.label, maxLines = 1)
+                                    Icon(
+                                        Icons.Default.ChevronRight,
+                                        contentDescription = "Choose folder",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
-                        }
 
-                        OutlinedTextField(
-                            value = branchOrTitle,
-                            onValueChange = { branchOrTitle = it },
-                            label = {
-                                Text(
-                                    if (startMode == WorkspaceStartMode.WORKTREE) "Branch name (optional)"
-                                    else "Workspace title (optional)",
-                                )
-                            },
-                            placeholder = {
-                                Text(
-                                    if (startMode == WorkspaceStartMode.WORKTREE) proposedBranch
-                                    else "Auto-named from folder",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            singleLine = true,
-                            textStyle = if (startMode == WorkspaceStartMode.WORKTREE) {
-                                MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
-                            } else {
-                                MaterialTheme.typography.bodyMedium
-                            },
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                WorkspaceStartMode.entries.forEachIndexed { idx, mode ->
+                                    SegmentedButton(
+                                        selected = startMode == mode,
+                                        onClick = { startMode = mode },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, WorkspaceStartMode.entries.size),
+                                        icon = {},
+                                    ) {
+                                        Text(mode.label, maxLines = 1)
+                                    }
+                                }
+                            }
 
-                    // Agent section — branded icon tiles matching iOS AgentGrid
-                    options?.agents?.takeIf { it.isNotEmpty() }?.let { agents ->
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SectionCaption("Agent")
-                            AgentChoiceGrid(
-                                agents = agents,
-                                selectedId = selectedAgent,
-                                onSelect = { selectedAgent = it },
+                            OutlinedTextField(
+                                value = branchOrTitle,
+                                onValueChange = { branchOrTitle = it },
+                                label = {
+                                    Text(
+                                        if (startMode == WorkspaceStartMode.WORKTREE) "Branch name (optional)"
+                                        else "Workspace title (optional)",
+                                    )
+                                },
+                                placeholder = {
+                                    Text(
+                                        if (startMode == WorkspaceStartMode.WORKTREE) proposedBranch
+                                        else "Auto-named from folder",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                singleLine = true,
+                                textStyle = if (startMode == WorkspaceStartMode.WORKTREE) {
+                                    MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+                                } else {
+                                    MaterialTheme.typography.bodyMedium
+                                },
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
+
+                        // Agent section — branded icon tiles matching iOS AgentGrid
+                        options?.agents?.takeIf { it.isNotEmpty() }?.let { agents ->
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SectionCaption("Agent")
+                                AgentChoiceGrid(
+                                    agents = agents,
+                                    selectedId = selectedAgent,
+                                    onSelect = { selectedAgent = it },
+                                )
+                            }
+                        }
+
+                        if (error != null) {
+                            Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+
+                        Spacer(Modifier.height(12.dp))
                     }
 
-                    // First prompt
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionCaption("First prompt")
-                        OutlinedTextField(
-                            value = prompt,
-                            onValueChange = { prompt = it },
-                            placeholder = { Text("What should it do first? (optional)") },
-                            minLines = 2,
-                            maxLines = 4,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth(),
+                        // Pinned at the bottom, as the chat's composer is below the chat.
+                        FirstPromptComposer(
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                            prompt = prompt,
+                            onPromptChange = { prompt = it },
+                            pictures = pictures,
+                            onPicturesChange = { pictures = it },
+                            ready = !busy && selectedDevice.isNotEmpty() && folder.isNotBlank(),
+                            onCreate = ::submit,
                         )
                     }
-
-                    if (error != null) {
-                        Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    }
-
-                    Spacer(Modifier.height(12.dp))
                 }
             }
         }
     }
-}
 }
 
 @Composable

@@ -49,6 +49,10 @@ struct NewWorkspaceSheet: View {
     @State private var opens = NewWorkspaceRequest.Opens.chat
     @State private var agent = ""
     @State private var prompt = ""
+    /// Sent with the first prompt; uploaded when Create is tapped.
+    @State private var pictures: [PreparedImage] = []
+    /// How many pictures are still uploading after Create.
+    @State private var uploading = 0
     @State private var problem: String?
     /// When Create was tapped, while the computer works on it.
     @State private var creatingSince: Date?
@@ -90,25 +94,23 @@ struct NewWorkspaceSheet: View {
                             StartChoiceRow(agent: name)
                         }
                     }
-                    Section {
-                        FirstPromptField(prompt: $prompt)
-                    } header: {
-                        Text("First prompt")
-                    } footer: {
-                        if let problem { problemNote(problem) }
-                    }
-                } else if let problem {
+                }
+                if let problem {
                     Section { problemNote(problem) }
                 }
             }
             .disabled(creating)
-            // Pinned, so it shows wherever the form is scrolled to.
+            // Pinned, so it shows wherever the form is scrolled to: the
+            // chat's composer for the first prompt, as the chat will be.
             .safeAreaInset(edge: .bottom) {
                 if let creatingSince {
-                    CreatingBar(since: creatingSince, kind: start)
+                    CreatingBar(since: creatingSince, kind: start, uploading: uploading)
+                } else if opens == .chat {
+                    FirstPromptComposer(
+                        prompt: $prompt, pictures: $pictures, ready: ready, create: create
+                    )
                 }
             }
-            .followsFirstPrompt(prompt)
             .navigationTitle("New Workspace")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -401,7 +403,7 @@ struct NewWorkspaceSheet: View {
         let chatTitle = opens == .shell ? "Terminal" : options?.agents.first { $0.id == agent }?.name ?? "Chat"
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let picked = picks.request(for: start, branch: branch)
-        let request = NewWorkspaceRequest(
+        let unsent = NewWorkspaceRequest(
             cwd: folder,
             branch: picked.branch,
             agent: agent,
@@ -420,9 +422,13 @@ struct NewWorkspaceSheet: View {
         problem = nil
         let asked = Date.now
         creatingSince = asked
+        let jpegs = opens == .chat ? pictures.map(\.jpeg) : []
         Task {
-            defer { creatingSince = nil }
+            defer { creatingSince = nil; uploading = 0 }
             do {
+                var withPictures = unsent
+                withPictures.attachments = try await upload(jpegs, to: device)
+                let request = withPictures
                 // The computer accepts it at once and the toast follows it;
                 // one too old for that is waited for here.
                 if try await model.startCreation(request, device: device, tabTitle: chatTitle, choices: choices) {
@@ -449,11 +455,31 @@ struct NewWorkspaceSheet: View {
     }
 }
 
+extension NewWorkspaceSheet {
+    /// Uploads the first prompt's pictures before the workspace is asked
+    /// for, so the computer holds them when its chat starts; nil when there
+    /// are none. The demo's computers take none.
+    fileprivate func upload(_ jpegs: [Data], to device: String) async throws -> [String]? {
+        guard !jpegs.isEmpty, !DemoFleet.owns(device) else { return nil }
+        uploading = jpegs.count
+        var ids: [String] = []
+        for jpeg in jpegs {
+            ids.append(try await model.fleet.call(device) { client, token in
+                try await client.uploadImage(jpeg, bearer: token)
+            })
+            uploading -= 1
+        }
+        return ids
+    }
+}
+
 /// Shown from the moment Create is tapped until the computer accepts it,
 /// or, for one too old to create in the background, until Git is done.
 private struct CreatingBar: View {
     let since: Date
     let kind: WorkspaceStart.Kind
+    /// Pictures still uploading, which come before the computer's steps.
+    var uploading = 0
 
     var body: some View {
         TimelineView(.periodic(from: since, by: 1)) { context in
@@ -475,7 +501,8 @@ private struct CreatingBar: View {
     }
 
     private var step: String {
-        switch kind {
+        if uploading > 0 { return uploading == 1 ? "Uploading a picture…" : "Uploading \(uploading) pictures…" }
+        return switch kind {
         case .folder: "Opening the folder…"
         case .newBranch, .branch, .issue: "Git is checking out files…"
         case .pull: "Fetching the pull request, then checking out files…"
