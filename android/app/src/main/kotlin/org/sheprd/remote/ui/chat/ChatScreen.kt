@@ -122,6 +122,7 @@ import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.JumpToLatestFab
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.design.AnswerCard
+import org.sheprd.remote.ui.design.ComposerAction
 import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -299,8 +300,10 @@ fun ChatScreen(
 
     val dismissedNext = NextStepDismissals.of(key)
     val composerEmpty = draft.isBlank() && pickedImages.isEmpty()
-    val nextStep = remember(transcript, composerEmpty, dismissedNext) {
-        NextStep.shown(transcript, composerEmpty = composerEmpty, dismissedEntry = dismissedNext)
+    val (dictation, dictate) = rememberDictation(key, { draft }, { draft = it }, { sendError = it })
+    val composerIdle = composerEmpty && !dictation.active
+    val nextStep = remember(transcript, composerIdle, dismissedNext) {
+        NextStep.shown(transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext)
     }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -744,9 +747,11 @@ fun ChatScreen(
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
-                    ChatComposerCard(
+                    ChatComposer(
                         draft = draft,
                         onDraftChange = { next ->
+                            // Typing takes over from the voice, which would overwrite it.
+                            dictation.cancel()
                             draft = if (next.endsWith(" ")) {
                                 val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
                                 if (matchedId != null) {
@@ -761,15 +766,20 @@ fun ChatScreen(
                                 next
                             }
                         },
-                        placeholder = if (transcript?.readOnly == true) "Send to terminal" else "Message ${transcript?.agent ?: "agent"}",
-                        imageCount = pickedImages.size,
+                        placeholder = when {
+                            dictation.active -> "Listening…"
+                            transcript?.readOnly == true -> "Send to terminal"
+                            else -> "Message ${transcript?.agent ?: "agent"}"
+                        },
+                        images = pickedImages,
                         pasting = pasting,
-                        action = composerAction(answering = transcript?.answering == true, empty = composerEmpty),
+                        action = composerAction(answering = transcript?.answering == true, empty = composerEmpty, dictation = dictation.phase),
                         canSend = !sending && !pasting && !composerEmpty,
                         onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onPaste = ::pastePhotos,
                         shortcuts = remember(settings.shortcuts) { settings.shortcuts.usable() },
                         onUseShortcut = { shortcut ->
+                            dictation.cancel()
                             scope.launch {
                                 fleet.repository.updateSettings { s ->
                                     s.copy(shortcuts = s.shortcuts.recordingUse(shortcut.id, System.currentTimeMillis()))
@@ -785,22 +795,31 @@ fun ChatScreen(
                                 composerFocus.requestFocus()
                             }
                         },
-                        onClearImages = {
-                            val cleared = pickedImages
-                            pickedImages = emptyList()
-                            // A send under way may still be reading them; it discards them itself.
-                            if (!sending) ClipboardPictures.discard(context, cleared)
+                        onRemoveImage = { uri ->
+                            pickedImages = pickedImages - uri
+                            // A send under way may still be reading it; it discards it itself.
+                            if (!sending) ClipboardPictures.discard(context, listOf(uri))
                         },
-                        onSend = {
-                            // Clears only what was sent: words and pictures added meanwhile stay.
-                            val sentDraft = draft
-                            val sentImages = pickedImages
-                            submit(sentDraft.trim(), sentImages) {
-                                draft = draft.removePrefix(sentDraft)
-                                pickedImages = pickedImages - sentImages.toSet()
+                        onAction = {
+                            when (composerAction(transcript?.answering == true, composerEmpty, dictation.phase)) {
+                                ComposerAction.DICTATE -> {
+                                    sendError = null
+                                    dictate()
+                                }
+                                ComposerAction.STOP_DICTATING -> dictation.finish()
+                                ComposerAction.FINISH_DICTATING -> Unit
+                                ComposerAction.STOP -> scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) }
+                                ComposerAction.SEND -> {
+                                    // Clears only what was sent: words and pictures added meanwhile stay.
+                                    val sentDraft = draft
+                                    val sentImages = pickedImages
+                                    submit(sentDraft.trim(), sentImages) {
+                                        draft = draft.removePrefix(sentDraft)
+                                        pickedImages = pickedImages - sentImages.toSet()
+                                    }
+                                }
                             }
                         },
-                        onStop = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) } },
                         focusRequester = composerFocus,
                     )
                 }
