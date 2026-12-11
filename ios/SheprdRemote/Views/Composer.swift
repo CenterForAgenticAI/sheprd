@@ -161,6 +161,7 @@ struct Composer: View {
             saveDraft()
             model.fleet.composerClosed(id, in: key)
         }
+        .onChange(of: store.components.results, initial: true) { takeComponentResults() }
         .onChange(of: transcript.draft) { observeSharedDraft() }
         .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
         .onChange(of: draft) { shareDraftSoon() }
@@ -372,6 +373,15 @@ struct Composer: View {
     private func saveDraft() {
         let saved = draft.isEmpty && pictures.isEmpty ? nil : Cache.Draft(text: draft, pictures: pictures.map(\.jpeg))
         model.fleet.save(draft: saved, for: key, by: id)
+    }
+
+    /// Puts what a component in the chat sent after what is typed, for the
+    /// person to read, change, and send.
+    private func takeComponentResults() {
+        guard destination == .chat, !store.components.results.isEmpty else { return }
+        let results = store.components.takeResults()
+        guard !readOnly else { return }
+        draft = ([draft].filter { !$0.isEmpty } + results).joined(separator: "\n\n")
     }
 
     // MARK: Shared draft

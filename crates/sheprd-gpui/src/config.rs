@@ -86,7 +86,9 @@ pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
 pub use automations::AutomationsConfig;
 pub use backdrop::{Backdrop, Material};
-pub use chat::{ChatAgents, ChatLauncher, ChatLayoutMode, ChatRailMode, HtmlRender, PiProgram};
+pub use chat::{
+    ChatAgents, ChatLauncher, ChatLayoutMode, ChatRailMode, ComponentLook, HtmlRender, PiProgram,
+};
 pub use cloud::CloudConfig;
 #[cfg(test)]
 use daemon::MAX_DAEMON_CONFIG_BYTES;

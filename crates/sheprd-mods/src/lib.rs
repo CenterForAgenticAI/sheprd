@@ -27,6 +27,7 @@
 //!
 //! Nothing here touches GPUI, files outside a mod's folder, or the network.
 
+mod component;
 mod data;
 mod effect;
 mod error;
@@ -38,13 +39,15 @@ mod runtime;
 mod source;
 mod state;
 
+pub use component::{Component, Fault, MAX_COMPONENT_SOURCE};
 pub use data::Data;
 pub use effect::{Effect, MAX_SUMMARY};
 pub use error::{Budget, Error, Problem, Result};
 pub use manifest::{API, Activity, CommandDecl, Manifest, Needs, Panel, Place, identifier};
 pub use node::{
-    Action, Align, Badge, Button, Container, Element, Gap, Icon, IconSource, Link, List, Meter,
-    Node, Progress, Size, Text, Toggle, Tone, Tooltip, Weight,
+    Action, Align, Badge, Button, Card, Chart, ChartKind, Choice, Code, Column, Container, Diagram,
+    Element, Gap, Icon, IconSource, Input, Link, List, Look, Meter, Metric, Node, Point, Progress,
+    Size, Slider, Table, TableRow, Text, Toggle, Tone, Tooltip, Weight, changed,
 };
 pub use pace::Pace;
 pub use runtime::{Limits, LogLine, Mod};

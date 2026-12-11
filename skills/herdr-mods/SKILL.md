@@ -122,13 +122,33 @@ icon = "icon.svg"
 | `list` | children, divided by lines |
 | `text` | `text`, `tone`, `size` (`small`, `normal`, `large`), `weight` (`normal`, `bold`), `truncate` |
 | `badge` | `text`, `tone` |
-| `button` | `label` and/or `name` (an app icon); `command` (an app command) or `msg`; `tone`, `disabled` |
+| `button` | `label` and/or `name` (an app icon); `command` (an app command) or `msg`; `tone`, `filled` (the view's main action), `disabled` |
 | `icon` | `name` (an app icon such as `terminal`, `chevron-right`), `tone` |
 | `toggle` | `label`, `on`, `msg` |
 | `progress`, `meter` | `value` from 0 to 1 (`progress` may omit it), `label` (meter), `tone` |
 | `link` | `label`, `url` (`https://` only) |
 | `tooltip` | `text`, one child |
 | `spacer`, `divider` | none |
+
+These larger elements build a whole card:
+
+| Element | Keys |
+| --- | --- |
+| `card` | `title`, `icon`, `look` (`card`, the default, `quiet`, `tiles`, `instrument`), `footer` (a list of elements), children |
+| `metric` | `value`, `label`, `tone`; several in a `row` share its width |
+| `table` | `columns` (up to 8 titles, or `{ title, align, width }`), `rows` (up to 64 lists of strings or elements; a row with `msg` is clickable, and `selected = true` or `false` gives it a check box) |
+| `chart` | `kind` (`bar`, `column`, `line`), `label`, `unit`, `points` (up to 48 `{ label, value, tone }`) |
+| `diagram` | `source` (up to 16 KB), `language` (`mermaid` or `dot`) |
+| `code` | `text` (up to 8 KB), `language` |
+| `input` | `id`, `label`, `value`, `placeholder` |
+| `select`, `tabs` | `id`, `label`, `value`, `options` (up to 12 strings) |
+| `slider` | `id`, `label`, `value`, `min`, `max`, `step` |
+
+`input`, `select`, `tabs`, and `slider` send `update` a message
+`{ id = id, value = value }`. Keep the value in the state and pass it back as
+`value`: once `update` answered, an `input` shows the `value` you draw, so
+keeping the old one refuses the edit. Without a `value` it keeps what is
+typed. A button, toggle, or table row sends its `msg` as it is.
 
 Tones: `normal`, `muted`, `accent`, `success`, `warning`, `danger`,
 `attention` (the color of an agent waiting on the user). A bare string in a
@@ -141,7 +161,7 @@ container is text, and `ui.text("x")` works too.
 - Unknown elements and keys are errors, reported with their place in the
   tree, such as `view: column[2].button: unknown key` followed by the key.
 - Each call gets 2 million instruction checks and 16 MiB; a view has at most
-  200 elements, nested 16 deep. A mod past a limit fails that call and keeps
+  600 elements, nested 16 deep. A mod past a limit fails that call and keeps
   its last drawing.
 - A broken save keeps the last working version drawn; `sheprd mod`
   shows the error. Check the mod again after every change.

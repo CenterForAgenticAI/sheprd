@@ -144,3 +144,30 @@ pub(crate) fn string(
     }
     Ok(text.to_owned())
 }
+
+/// As Lua writes it, for messages to whoever wrote the mod.
+impl std::fmt::Display for Data {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Nil => f.write_str("nil"),
+            Self::Bool(value) => write!(f, "{value}"),
+            Self::Integer(value) => write!(f, "{value}"),
+            Self::Number(value) => write!(f, "{value}"),
+            Self::String(value) => write!(f, "{value:?}"),
+            Self::List(items) => {
+                f.write_str("{ ")?;
+                for item in items {
+                    write!(f, "{item}, ")?;
+                }
+                f.write_str("}")
+            }
+            Self::Map(entries) => {
+                f.write_str("{ ")?;
+                for (key, value) in entries {
+                    write!(f, "{key} = {value}, ")?;
+                }
+                f.write_str("}")
+            }
+        }
+    }
+}

@@ -28,7 +28,7 @@ return herdr.mod {\n\
   end,\n\
 }\n```";
 
-fn said(text: &str) -> ServerMessage {
+pub(super) fn said(text: &str) -> ServerMessage {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Idle;
     transcript.entries = vec![agent(1, text)];
@@ -40,7 +40,7 @@ fn said(text: &str) -> ServerMessage {
 
 /// Polls the chat until `done` holds, as the component runs on its own
 /// thread; fails the test after a few seconds.
-fn until(
+pub(super) fn until(
     view: &Entity<SheprdWindow>,
     program: &Program,
     cx: &mut VisualTestContext,
@@ -58,7 +58,7 @@ fn until(
     }
 }
 
-fn composer(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> String {
+pub(super) fn composer(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |view, cx| {
         let pane = view.chats.panes().next().unwrap();
         pane.composer.as_ref().unwrap().read(cx).text().to_string()

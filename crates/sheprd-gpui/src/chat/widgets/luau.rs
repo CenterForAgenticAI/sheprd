@@ -25,9 +25,9 @@ use std::{
 use worker::{Job, Outcome, Run};
 
 /// The fence that holds a component.
-pub(crate) const FENCE: &str = "sheprd-luau";
+pub(crate) const FENCE: &str = sheprd_chat_protocol::component::FENCE;
 /// Bytes of a component's source; a longer fence stays code.
-pub(crate) const MAX_SOURCE: usize = 32 * 1024;
+pub(crate) const MAX_SOURCE: usize = sheprd_chat_protocol::component::MAX_SOURCE;
 /// Bytes of a result's data, as JSON, that reach the message box, as for a
 /// page's `herdr.send`; larger data is left out.
 const MAX_DATA: usize = 8 * 1024;
@@ -63,6 +63,10 @@ struct Slot {
     shown: Shown,
     /// Its latest load; outcomes of earlier ones are stale.
     run: u64,
+    /// Messages sent to that load, and how many it heard before it drew
+    /// what shows.
+    sent: u64,
+    heard: u64,
 }
 
 /// One chat's components.
@@ -119,6 +123,8 @@ impl Components {
                 source: source.clone(),
                 shown: Shown::Starting,
                 run,
+                sent: 0,
+                heard: 0,
             },
         );
         Shown::Starting
@@ -133,6 +139,7 @@ impl Components {
         };
         slot.shown = Shown::Starting;
         slot.run = self.load(key, &slot.source);
+        (slot.sent, slot.heard) = (0, 0);
     }
 
     /// Hands a control's message to the component at `key`.
@@ -141,7 +148,16 @@ impl Components {
             chat: self.chat,
             key,
         };
+        if let Some(slot) = self.slots.borrow_mut().get_mut(&key) {
+            slot.sent += 1;
+        }
         let _ = worker::jobs().send(Job::Message { owner, msg });
+    }
+
+    /// Whether what shows at `key` was drawn after its latest message.
+    pub(crate) fn answered(&self, key: Key) -> bool {
+        let slots = self.slots.borrow();
+        slots.get(&key).is_some_and(|slot| slot.heard >= slot.sent)
     }
 
     /// Starts a load of `source` at `key` and returns its number.
@@ -161,7 +177,7 @@ impl Components {
     }
 
     /// Applies what the components did since the last poll: the messages
-    /// whose components drew anew, and the results they sent, as text for
+    /// whose components drew anew or answered, and the results they sent, as text for
     /// the chat's message box.
     pub(crate) fn poll(&mut self) -> (Vec<EntryId>, Vec<String>) {
         let mut drawn = Vec::new();
@@ -169,11 +185,12 @@ impl Components {
         let slots = self.slots.get_mut();
         for outcome in self.outcomes.try_iter() {
             let current = |(key, run): Run| slots.get(&key).is_some_and(|slot| slot.run == run);
-            let ((key, _), shown) = match outcome {
-                Outcome::Drawn(run, _) | Outcome::Paused(run) if !current(run) => continue,
-                Outcome::Drawn(run, Ok(tree)) => (run, Shown::Drawn(tree)),
-                Outcome::Drawn(run, Err(error)) => (run, Shown::Failed(error)),
-                Outcome::Paused(run) => (run, Shown::Paused),
+            let ((key, _), heard, shown) = match outcome {
+                Outcome::Drawn { run, .. } | Outcome::Paused(run) if !current(run) => continue,
+                Outcome::Drawn { run, heard, tree } => {
+                    (run, heard, tree.map_or_else(Shown::Failed, Shown::Drawn))
+                }
+                Outcome::Paused(run) => (run, 0, Shown::Paused),
                 Outcome::Sent { run, summary, data } => {
                     if current(run) {
                         sent.push(sent_text(&summary, &data));
@@ -182,9 +199,10 @@ impl Components {
                 }
             };
             if let Some(slot) = slots.get_mut(&key)
-                && slot.shown != shown
+                && (slot.shown != shown || slot.heard < heard)
             {
                 slot.shown = shown;
+                slot.heard = heard;
                 if !drawn.contains(&key.0) {
                     drawn.push(key.0);
                 }

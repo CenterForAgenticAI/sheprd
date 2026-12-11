@@ -37,6 +37,8 @@ final class ChatStore {
     /// The message effects of this chat: a transcript from the cache or a
     /// snapshot only notes them, and live changes play the new ones.
     let effects = ChatEffectsModel()
+    /// The Luau components its messages show.
+    @ObservationIgnored let components = ChatComponents()
     /// Caches flattened `LazyVStack` rows and parsed agent replies across
     /// scroll and filter updates.
     @ObservationIgnored let rowCache = ChatRowCache()

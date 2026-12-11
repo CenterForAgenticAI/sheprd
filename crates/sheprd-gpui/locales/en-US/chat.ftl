@@ -19,6 +19,12 @@ chat-launcher-button = One button
 chat-launcher-off = Off
 
 # How an agent's HTML block starts out (Settings > Chat).
+# The looks of the views agents show in a chat.
+chat-component-look-auto = Auto
+chat-component-look-quiet = Quiet
+chat-component-look-card = Card
+chat-component-look-tiles = Tiles
+chat-component-look-instrument = Instrument
 chat-html-render-always = Always
 chat-html-render-never = Never
 chat-html-render-default = On click

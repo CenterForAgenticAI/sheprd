@@ -265,6 +265,17 @@ class FleetController(
         }
     }
 
+    /** A chat debug builds show in place of the demo's own ([showSampleChat]). */
+    private var sampleChat: Pair<PaneKey, Transcript>? = null
+
+    /** Starts the demo with [transcript] as its first chat, and returns where that is. */
+    fun showSampleChat(transcript: Transcript): PaneKey {
+        startDemo()
+        val key = PaneKey(DemoData.computers.first().device, "sample")
+        sampleChat = key to transcript
+        return key
+    }
+
     fun startDemo() {
         stopAllLinks()
         val demoMachines = DemoData.computers.map { pc ->
@@ -443,7 +454,7 @@ class FleetController(
         paneViewOwners.acquire(LiveView.Chat(key.pane) to key.device)
         val flow = chats.getOrPut(key) { MutableStateFlow(ChatViewState(key)) }
         if (DemoData.owns(key.device)) {
-            val transcript = DemoData.transcript(key.pane)
+            val transcript = sampleChat?.takeIf { it.first == key }?.second ?: DemoData.transcript(key.pane)
             flow.value = ChatViewState(
                 key = key,
                 transcript = transcript,

@@ -12194,6 +12194,7 @@ dependencies = [
  "sheprd-library",
  "sheprd-mcp",
  "sheprd-memory",
+ "sheprd-mods",
  "sheprd-t3",
  "sheprd-tmux",
  "sheprd-traces",
@@ -12667,6 +12668,7 @@ version = "0.1.0"
 dependencies = [
  "mlua",
  "serde",
+ "serde_json",
  "sha2 0.11.3",
  "sheprd-commands",
  "sheprd-luau",

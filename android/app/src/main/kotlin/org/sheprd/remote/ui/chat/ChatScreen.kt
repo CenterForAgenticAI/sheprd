@@ -87,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.LifecycleStartEffect
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -114,6 +115,8 @@ import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.chat.component.ChatComponents
+import org.sheprd.remote.ui.chat.component.ComponentKey
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.JumpToLatestFab
@@ -348,6 +351,23 @@ fun ChatScreen(
         }
     }
 
+    // Components whose message went stop; "prompts only" hides them without ending them.
+    LaunchedEffect(flatItems, transcript?.entries?.isEmpty()) {
+        heldComponents(transcript?.entries, flatItems, promptsOnly)?.let { ChatComponents.store.retain(key, it) }
+    }
+    // Their timers only run while the chat shows.
+    LifecycleStartEffect(key) {
+        ChatComponents.store.enter(key)
+        onStopOrDispose { ChatComponents.store.leave(key) }
+    }
+    // A result a component put in the message box is the person's to send.
+    LaunchedEffect(key) {
+        ChatComponents.offered(key).collect {
+            composerFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
+
     // The latest prompt pins over the chat once scrolled above it; a title that only repeats
     // its start merges the two into the session ribbon, as on iOS.
     val latestPromptIndex = remember(flatItems) { flatItems.indexOfLast { it is ChatListItem.Prompt } }
@@ -573,7 +593,7 @@ fun ChatScreen(
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 
-                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block, openChatLink)
+                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block, openChatLink, ComponentKey(key, row.id), settling = transcript.answering)
 
                                     is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks, openChatLink)
 

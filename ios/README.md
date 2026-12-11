@@ -223,9 +223,21 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   `--reset` goes back to the bundle. In the simulator loop,
   `tools/remote_control.py STATE phone '{"command":"snapshot"}'` asks the
   sandbox daemon directly.
-- **Store builds:** the app links MoonKit and MoonUI, never MoonLive, so only
-  the bundled Luau runs. `tools/luau_store_audit.sh` (in CI) builds Release
-  and fails on any trace of live editing.
+- **Store builds:** the app links MoonKit and MoonUI, never MoonLive, so the
+  app's own screens are only the bundled Luau. `tools/luau_store_audit.sh`
+  (in CI) builds Release and fails on any trace of live editing. Agents'
+  components, below, do run in store builds.
+- **Agents' components:** a `sheprd-luau` fence in a chat runs as a view
+  (`docs/rich-chat.md`): `ChatComponent.swift` runs it in a sandboxed MoonKit
+  `Workspace`, on MoonKit's background thread, through a dialect of two bundled chunks,
+  `design/components/kit.luau`, shared with Android and tested against the
+  desktop, and `Luau/chat/moonui.luau`, which draws its tree with MoonUI. It
+  can draw in its message, keep one timer, open an `https` page from a tap,
+  and put a result in the message box from a tap, and nothing else. Timers
+  wait while the chat is off screen and stop once they ran it for 5 seconds
+  since the last tap; a component goes when its message does.
+  `-sampleChat components` opens one, and the Design Catalog's Agent Views
+  page shows each look.
 - **Measuring:** `tools/prs_bench.sh SIMULATOR_UDID [RUNS]` builds optimized,
   then launches with `-gitHubDemo bench` (50 pull requests in each section)
   and `-prsBench YES`, once per engine and run. Each run opens the tab, times

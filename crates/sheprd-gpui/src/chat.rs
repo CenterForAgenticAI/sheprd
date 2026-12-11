@@ -25,7 +25,7 @@ pub(crate) mod code_block;
 mod code_choices;
 mod convert;
 pub(crate) mod core_pane;
-mod diagram;
+pub(crate) mod diagram;
 mod discovery;
 pub(crate) mod drafts;
 mod earlier;
