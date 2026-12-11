@@ -759,8 +759,9 @@ private struct ChatTopChromeOverlay: View {
     var body: some View {
         let barsVisible = !chrome.topBarsHidden
         // A title cut from the latest prompt opens a panel with the whole
-        // prompt, so the prompt is not pinned under it as well.
-        let titlePrompt = chrome.latestPrompt.flatMap { ChatTitle.repeats(title, prompt: $0) ? $0 : nil }
+        // prompt, so the prompt is not pinned under it as well. A brief's
+        // title repeats its goal; the panel still shows all of it.
+        let titlePrompt = chrome.latestPrompt.flatMap { ChatTitle.repeats(title, prompt: $0) ? chrome.latestPromptFull ?? $0 : nil }
         let promptVisible = barsVisible && !promptsOnly && chrome.promptAbove && titlePrompt == nil
             && chrome.latestPrompt != nil && chrome.latestTurnId != nil
         VStack(spacing: 6) {
