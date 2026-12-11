@@ -50,6 +50,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -94,6 +96,12 @@ import org.sheprd.remote.ui.design.TagPill
 import org.sheprd.remote.ui.design.TerminalAgentRow
 import org.sheprd.remote.ui.design.UncommittedMark
 import org.sheprd.remote.ui.theme.SheprdColors
+
+/** Said of a load that failed without a reason. */
+private const val NO_ANSWER = "The computer did not answer."
+
+/** How long a pull shows while it redials a computer, as Home's does. */
+private const val REDIAL_SHOWN_MS = 650L
 
 @Immutable
 private data class WorkspaceDetailSlice(
@@ -132,6 +140,7 @@ fun WorkspaceDetailScreen(
 
     var agents by remember { mutableStateOf<List<AgentChoice>>(emptyList()) }
     var agentsProblem by remember { mutableStateOf<String?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
     var changedCount by remember { mutableStateOf<Int?>(null) }
     var renaming by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
@@ -146,14 +155,38 @@ fun WorkspaceDetailScreen(
         if (!online || agents.isNotEmpty()) return@LaunchedEffect
         agents = retryUntilLoaded(
             load = { fleet.newOptions(key.device).map { it.agents } },
-            onFailure = { agentsProblem = it.message ?: "The computer did not answer." },
+            // A pull can have loaded them while this try was under way.
+            onFailure = { if (agents.isEmpty()) agentsProblem = it.message ?: NO_ANSWER },
         )
         agentsProblem = null
     }
-    // Apart from the agents, so neither waits for the other.
-    LaunchedEffect(key, machine?.status) {
+    suspend fun loadChangedCount() {
         if (workspace?.branch != null) {
             fleet.loadChanges(key.device, key.workspace, ChangeScope.UNCOMMITTED).onSuccess { changedCount = it.total }
+        }
+    }
+    // Apart from the agents, so neither waits for the other.
+    LaunchedEffect(key, machine?.status) { loadChangedCount() }
+
+    /** Reads again what the computer does not push, or redials it when it is not connected. */
+    fun refresh() {
+        if (refreshing) return
+        refreshing = true
+        scope.launch {
+            if (online) {
+                launch { loadChangedCount() }
+                fleet.newOptions(key.device)
+                    .onSuccess {
+                        agents = it.agents
+                        agentsProblem = null
+                    }
+                    .onFailure { agentsProblem = it.message ?: NO_ANSWER }
+            } else {
+                fleet.retry(listOf(key.device))
+                // The computer's badge follows the redial from here.
+                delay(REDIAL_SHOWN_MS)
+            }
+            refreshing = false
         }
     }
 
@@ -187,167 +220,173 @@ fun WorkspaceDetailScreen(
             return
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = ::refresh,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
-            // Summary card
-            item(key = "ws-summary", contentType = "summary") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(workspace.cwd, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            workspace.branch?.let { TagPill(it) }
-                            if (workspace.uncommitted == true) UncommittedMark()
-                            workspace.pullRequest?.let { pr ->
-                                Box(modifier = Modifier.clickable { openWebLink(context, pr.url, settings.linkOpening) }) {
-                                    PullRequestPill(pr)
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Summary card
+                item(key = "ws-summary", contentType = "summary") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(workspace.cwd, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                workspace.branch?.let { TagPill(it) }
+                                if (workspace.uncommitted == true) UncommittedMark()
+                                workspace.pullRequest?.let { pr ->
+                                    Box(modifier = Modifier.clickable { openWebLink(context, pr.url, settings.linkOpening) }) {
+                                        PullRequestPill(pr)
+                                    }
                                 }
                             }
-                        }
-                        ListItem(
-                            headlineContent = { Text(machine.computer.name) },
-                            leadingContent = { Icon(Icons.Default.Computer, contentDescription = null) },
-                            trailingContent = { MachineStatusBadge(machine.presentedStatus) },
-                            modifier = Modifier.clickable { onOpenComputer(machine.computer.device) },
-                        )
-                        if (workspace.branch != null) {
                             ListItem(
-                                headlineContent = { Text("Review Changes") },
-                                supportingContent = { Text(changedCount?.let { "$it changed file(s)" } ?: "Uncommitted & branch diff") },
-                                leadingContent = { Icon(Icons.Default.Difference, contentDescription = null) },
-                                modifier = Modifier.clickable { onOpenChanges(key) },
+                                headlineContent = { Text(machine.computer.name) },
+                                leadingContent = { Icon(Icons.Default.Computer, contentDescription = null) },
+                                trailingContent = { MachineStatusBadge(machine.presentedStatus) },
+                                modifier = Modifier.clickable { onOpenComputer(machine.computer.device) },
                             )
+                            if (workspace.branch != null) {
+                                ListItem(
+                                    headlineContent = { Text("Review Changes") },
+                                    supportingContent = { Text(changedCount?.let { "$it changed file(s)" } ?: "Uncommitted & branch diff") },
+                                    leadingContent = { Icon(Icons.Default.Difference, contentDescription = null) },
+                                    modifier = Modifier.clickable { onOpenChanges(key) },
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            // Tabs section
-            item(key = "ws-tabs-hdr", contentType = "header") {
-                val count = workspace.chats.size + workspace.terminals.size
-                Text(
-                    if (count == 1) "1 tab" else "$count tabs",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
+                // Tabs section
+                item(key = "ws-tabs-hdr", contentType = "header") {
+                    val count = workspace.chats.size + workspace.terminals.size
+                    Text(
+                        if (count == 1) "1 tab" else "$count tabs",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
 
-            items(workspace.chats, key = { "c:${it.pane}" }, contentType = { "chat_row" }) { chat ->
-                val item = ChatItem(machine.computer, workspace, chat)
-                ChatAgentRow(
-                    item = item,
-                    titleLines = RowLines.clamp(settings.titleLines),
-                    detailLines = RowLines.clamp(settings.detailLines),
-                    showsComputer = false,
-                    showsWorkspace = false,
-                    showsPullRequest = false,
-                    onClick = { onOpenChat(item.key, chat.title) },
-                    onToggleFavorite = { fleet.setFavorite(item.key, !item.favorite) },
-                    onSummarize = { fleet.summarizeChat(item.key) },
-                    onToggleRead = { fleet.setRead(key.device, listOf(chat.pane), item.unread) },
-                )
-            }
-
-            items(workspace.terminals, key = { "t:${it.tab}" }, contentType = { "term_row" }) { term ->
-                val pane = term.agentPane?.pane ?: return@items
-                if (term.agent != null) {
-                    val item = TerminalItem(machine.computer, workspace, term)
-                    val favPane = item.agent?.pane
-                    TerminalAgentRow(
+                items(workspace.chats, key = { "c:${it.pane}" }, contentType = { "chat_row" }) { chat ->
+                    val item = ChatItem(machine.computer, workspace, chat)
+                    ChatAgentRow(
                         item = item,
                         titleLines = RowLines.clamp(settings.titleLines),
                         detailLines = RowLines.clamp(settings.detailLines),
                         showsComputer = false,
                         showsWorkspace = false,
                         showsPullRequest = false,
-                        onClick = {
-                            val paneKey = PaneKey(key.device, pane)
-                            if (item.opensAsChat) onOpenChat(paneKey, item.title)
-                            else onOpenTerm(paneKey, item.title)
-                        },
-                        onToggleFavorite = favPane?.let { targetPane ->
-                            { fleet.setFavorite(PaneKey(key.device, targetPane), !item.favorite) }
-                        },
+                        onClick = { onOpenChat(item.key, chat.title) },
+                        onToggleFavorite = { fleet.setFavorite(item.key, !item.favorite) },
+                        onSummarize = { fleet.summarizeChat(item.key) },
+                        onToggleRead = { fleet.setRead(key.device, listOf(chat.pane), item.unread) },
                     )
-                } else {
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenTerm(PaneKey(key.device, pane), term.label) },
-                        shape = MaterialTheme.shapes.medium,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 15.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                }
+
+                items(workspace.terminals, key = { "t:${it.tab}" }, contentType = { "term_row" }) { term ->
+                    val pane = term.agentPane?.pane ?: return@items
+                    if (term.agent != null) {
+                        val item = TerminalItem(machine.computer, workspace, term)
+                        val favPane = item.agent?.pane
+                        TerminalAgentRow(
+                            item = item,
+                            titleLines = RowLines.clamp(settings.titleLines),
+                            detailLines = RowLines.clamp(settings.detailLines),
+                            showsComputer = false,
+                            showsWorkspace = false,
+                            showsPullRequest = false,
+                            onClick = {
+                                val paneKey = PaneKey(key.device, pane)
+                                if (item.opensAsChat) onOpenChat(paneKey, item.title)
+                                else onOpenTerm(paneKey, item.title)
+                            },
+                            onToggleFavorite = favPane?.let { targetPane ->
+                                { fleet.setFavorite(PaneKey(key.device, targetPane), !item.favorite) }
+                            },
+                        )
+                    } else {
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable { onOpenTerm(PaneKey(key.device, pane), term.label) },
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                         ) {
-                            Icon(
-                                Icons.Default.Terminal,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(term.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    term.cwd ?: "Terminal",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                            Row(
+                                modifier = Modifier.padding(start = 15.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    Icons.Default.Terminal,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
                                 )
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(term.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        term.cwd ?: "Terminal",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Start new tab launcher
-            item {
-                WorkspaceLauncher(
-                    agents = agents,
-                    loadingAgents = online && agents.isEmpty(),
-                    agentsProblem = agentsProblem,
-                    recentAgent = settings.recentAgent,
-                    enabled = starting == null,
-                    starting = starting,
-                    onTerminal = {
-                        starting = TERMINAL_LAUNCH_ID
-                        scope.launch {
-                            fleet.startTerminal(key.device, key.workspace)
-                                .onSuccess { onOpenTerm(it, "Terminal") }
-                                .onFailure { error = it.message }
-                            starting = null
-                        }
-                    },
-                    onAgent = { agent ->
-                        starting = agent.id
-                        scope.launch {
-                            fleet.startChat(key.device, key.workspace, NewChatRequest(agent = agent.id))
-                                .onSuccess { pane -> if (pane != null) onOpenChat(pane, agent.name) }
-                                .onFailure { error = it.message }
-                            starting = null
-                        }
-                    },
-                )
-            }
+                // Start new tab launcher
+                item {
+                    WorkspaceLauncher(
+                        agents = agents,
+                        loadingAgents = online && agents.isEmpty(),
+                        agentsProblem = agentsProblem,
+                        recentAgent = settings.recentAgent,
+                        enabled = starting == null,
+                        starting = starting,
+                        onTerminal = {
+                            starting = TERMINAL_LAUNCH_ID
+                            scope.launch {
+                                fleet.startTerminal(key.device, key.workspace)
+                                    .onSuccess { onOpenTerm(it, "Terminal") }
+                                    .onFailure { error = it.message }
+                                starting = null
+                            }
+                        },
+                        onAgent = { agent ->
+                            starting = agent.id
+                            scope.launch {
+                                fleet.startChat(key.device, key.workspace, NewChatRequest(agent = agent.id))
+                                    .onSuccess { pane -> if (pane != null) onOpenChat(pane, agent.name) }
+                                    .onFailure { error = it.message }
+                                starting = null
+                            }
+                        },
+                    )
+                }
 
-            if (error != null) {
-                item { Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            }
+                if (error != null) {
+                    item { Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
 
-            // Close Workspace / Delete Linked Worktree
-            item {
-                WorkspaceEndings(
-                    linked = workspace.worktree?.linked == true,
-                    enabled = starting == null,
-                    onClose = { confirmingClose = true },
-                    onDelete = { confirmingDelete = true },
-                )
+                // Close Workspace / Delete Linked Worktree
+                item {
+                    WorkspaceEndings(
+                        linked = workspace.worktree?.linked == true,
+                        enabled = starting == null,
+                        onClose = { confirmingClose = true },
+                        onDelete = { confirmingDelete = true },
+                    )
+                }
             }
         }
     }

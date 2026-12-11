@@ -70,6 +70,12 @@ class RetryUntilLoadedTests {
     }
 
     @Test
+    fun saysItTriesAgainOnlyWhileItDoes() {
+        assertEquals("Couldn't load agents, trying again: timeout", agentsProblemText(loading = true, "timeout"))
+        assertEquals("Couldn't refresh agents: timeout", agentsProblemText(loading = false, "timeout"))
+    }
+
+    @Test
     fun saysNothingOfALoadThatWasCancelled() = runTest {
         val problems = mutableListOf<Throwable>()
         val job = launch { retryUntilLoaded<Unit>({ runCatching { awaitCancellation() } }, { problems += it }) }

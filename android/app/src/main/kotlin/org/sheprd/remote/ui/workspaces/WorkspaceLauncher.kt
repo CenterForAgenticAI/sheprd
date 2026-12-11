@@ -115,12 +115,16 @@ internal suspend fun <T> retryUntilLoaded(load: suspend () -> Result<T>, onFailu
     }
 }
 
+/** Says why the agents did not load, and whether they are tried again without a pull. */
+internal fun agentsProblemText(loading: Boolean, problem: String): String =
+    if (loading) "Couldn't load agents, trying again: $problem" else "Couldn't refresh agents: $problem"
+
 private val GroupShape = RoundedCornerShape(20.dp)
 
 /**
  * One tap starts a terminal or the agent last started, as the two most likely tabs, with the
  * other agents folded below them, as the iOS app's launcher does. While [loadingAgents], a tile
- * holds the agent's place, with [agentsProblem] below it once a try has failed.
+ * holds the agent's place. [agentsProblem] shows below the tiles once a load has failed.
  */
 @Composable
 internal fun WorkspaceLauncher(
@@ -155,9 +159,9 @@ internal fun WorkspaceLauncher(
                 BigTile("Agents", busy = true, enabled = false, {}, Modifier.weight(1f), description = "Loading agents") {}
             }
         }
-        if (loadingAgents && agentsProblem != null) {
+        if (agentsProblem != null) {
             Text(
-                "Couldn't load agents, trying again: $agentsProblem",
+                agentsProblemText(loadingAgents, agentsProblem),
                 Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
