@@ -23,6 +23,7 @@ mod push_status_verb;
 mod relay_enroll;
 mod relay_info_verb;
 mod relay_options;
+mod share_open_verb;
 mod shutdown;
 #[cfg(unix)]
 mod signing;
