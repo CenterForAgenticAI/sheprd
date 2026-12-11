@@ -148,6 +148,9 @@ pub(crate) struct Sessions {
     /// installed is online by.
     pub(crate) core_answers: bool,
     pub(crate) herdr_1: Option<Arc<Session>>,
+    /// The workspaces whose chats say more than a status does, by id; filled
+    /// only as the window shows them (`SheprdWindow::shown_sessions`).
+    pub(crate) marks: HashMap<String, crate::sidebar::ChatMark>,
 }
 
 impl Sessions {
@@ -216,6 +219,19 @@ impl Sessions {
 
     pub(crate) fn workspace(&self, id: &str) -> Option<&Workspace> {
         self.workspaces().find(|workspace| workspace.id == id)
+    }
+
+    /// The mark `workspace`'s row draws. The head of a `folded` group shows
+    /// the status of everything under it, so it draws that status's own: its
+    /// own failure would hide a question further down.
+    pub(crate) fn mark(
+        &self,
+        workspace: &Workspace,
+        folded: bool,
+    ) -> Option<crate::sidebar::ChatMark> {
+        (!folded)
+            .then(|| self.marks.get(&workspace.id).copied())
+            .flatten()
     }
 
     pub(crate) fn is_empty(&self) -> bool {

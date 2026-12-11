@@ -67,6 +67,41 @@ private struct AgentLabels: View {
     }
 }
 
+/// The button under a chat row that waits on the person: Sign in opens the
+/// chat, where the sign-in card is, and Restart agent starts an agent that
+/// stopped again, off while the restart is on its way.
+private struct StatusActionButton: View {
+    @Environment(AppModel.self) private var model: AppModel?
+    @Environment(\.routeOpener) private var opener
+    @Environment(\.stackPush) private var stack
+    @Environment(\.appFont) private var appFont
+    var item: ChatItem
+    var action: ChatStatusLine.Action
+
+    var body: some View {
+        switch action {
+        case .signIn:
+            // Off a stack's path the row itself is the only link.
+            if let push = opener?.open ?? stack?.push {
+                button { push(.chat(item.key, title: item.chat.title)) }
+            }
+        case .restart, .restarting:
+            button { Task { await model?.restart(item.key) } }
+        }
+    }
+
+    private func button(_ run: @escaping @MainActor () -> Void) -> some View {
+        Button(action: run) {
+            Text(action.title).font(appFont.font(for: .subheadline, weight: .semibold))
+        }
+        .buttonKind(.secondary)
+        .disabled(!action.isEnabled)
+        .frame(minHeight: Tokens.Size.tapTargetIOS)
+        .contentShape(.rect)
+        .padding(.top, Tokens.Space.xxs)
+    }
+}
+
 struct ChatRowLabel: View {
     @Environment(\.appFont) private var appFont
     @AppStorage(RowLines.key) private var lines = RowLines.detailDefault
@@ -81,8 +116,10 @@ struct ChatRowLabel: View {
     var showsPullRequest = true
 
     var body: some View {
-        // Pure typographic hierarchy: title + time, full-width preview,
-        // and a quiet worktree · host footer with the pull request pill.
+        let line = item.statusLine
+        // Pure typographic hierarchy: title + time, status line, full-width
+        // preview, and a quiet worktree · host footer with the pull request
+        // pill.
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 RowMarkdownText.text(title).lineLimit(RowLines.clamped(titleLines))
@@ -95,16 +132,12 @@ struct ChatRowLabel: View {
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if item.unread { InlineUnreadDot() }
-                    if item.working, let started = item.chat.summary?.turnStartedMs {
-                        Text(timerInterval: Date(timeIntervalSince1970: Double(started) / 1000)...Date.distantFuture, countsDown: false)
-                            .font(.footnote.monospacedDigit().weight(.medium))
-                            .foregroundStyle(Home.AgentStatus.working.ink)
-                            .fixedSize()
-                    } else if !item.needsYou, let date = item.lastAnswer {
+                    if !line.carriesTime, let date = item.lastAnswer {
                         LastAnswer(date: date, unread: item.unread)
                     }
                 }
             }
+            StatusLine(line: line)
             detail
                 .font(appFont.font(for: .subheadline))
                 .foregroundStyle(item.unread ? .primary : .secondary)
@@ -118,10 +151,11 @@ struct ChatRowLabel: View {
                 showsWorkspace: showsWorkspace,
                 showsPullRequest: showsPullRequest
             )
+            if let action = line.action { StatusActionButton(item: item, action: action) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // In the row's leading margin, so active and idle rows share one text edge.
-        .leadingStatusRail(status: item.chat.status, asking: item.question != nil)
+        .leadingStatusRail(status: line.rail ?? .idle, dashed: line.dashedRail, spoken: false)
     }
 
     private var title: String { RowText.title(of: item) }
@@ -441,6 +475,21 @@ extension AppModel {
         guard await OwnerCheck.allows(option) else { return nil }
         Feedback.shared.touch(.send)
         return await fleet.send(.answer(permission: question.id, option: option.id), to: key)
+    }
+}
+
+extension AppModel {
+    /// Starts `key`'s stopped agent again and tells why when it was not;
+    /// the row says it is on its way until the chat shows it. Whether the
+    /// computer took it.
+    @discardableResult
+    func restart(_ key: PaneKey) async -> Bool {
+        guard !fleet.pending.restarting(key) else { return true }
+        Feedback.shared.touch(.tap)
+        guard let problem = await fleet.send(.restart, to: key) else { return true }
+        noticeTitle = String(localized: "Agent not restarted")
+        notice = problem
+        return false
     }
 }
 

@@ -284,6 +284,7 @@ impl Chat {
                 self.apply(Change::Status {
                     status: Status::Failed {
                         message: "Turn failed".to_owned(),
+                        restarts: false,
                     },
                 });
             }

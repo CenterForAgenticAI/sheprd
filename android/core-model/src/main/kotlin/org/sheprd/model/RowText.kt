@@ -1,6 +1,7 @@
 package org.sheprd.model
 
 import java.util.Locale
+import kotlin.math.abs
 
 /** How a chat row's preview line should be adorned. */
 enum class ChatDetailKind {
@@ -147,6 +148,18 @@ object RowText {
         }
         if (showsComputer && computerName.isNotBlank()) {
             add(PlacePart(text = computerName, merged = false))
+        }
+    }
+
+    /** How long ago [timestampMs] was, as a row's trailing time: `now`, `3m`, `2h`, `5d`; empty without one. */
+    fun age(timestampMs: Long, nowMs: Long): String {
+        if (timestampMs <= 0L) return ""
+        val seconds = abs(nowMs - timestampMs) / 1000L
+        return when {
+            seconds < 60L -> "now"
+            seconds < 3600L -> "${seconds / 60L}m"
+            seconds < 86_400L -> "${seconds / 3600L}h"
+            else -> "${seconds / 86_400L}d"
         }
     }
 

@@ -722,6 +722,7 @@ fun HomeScreen(
                                                 onToggleRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), row.item.unread) },
                                                 onSummarize = { fleet.summarizeChat(row.item.key) },
                                                 onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
+                                                onRestart = { fleet.restartAgent(row.item.key) },
                                                 onAskClose = { closing = it },
                                             )
                                         }

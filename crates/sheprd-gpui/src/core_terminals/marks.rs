@@ -41,7 +41,7 @@ impl SheprdWindow {
             return None;
         };
         let host = Host::of(&tab.scope);
-        let status = self.core_tab_status(
+        let (status, drawn) = self.core_tab_status(
             &host,
             self.core_terminals.tab_status(&host, panes),
             &panes.terminals(),
@@ -56,6 +56,7 @@ impl SheprdWindow {
         };
         let mark = (status != AgentStatus::Unknown).then(|| Mark::Herdr {
             status,
+            mark: drawn,
             agent: self.core_agent_icon(&host, active, &panes.terminals()),
         });
         Some(CoreFace {

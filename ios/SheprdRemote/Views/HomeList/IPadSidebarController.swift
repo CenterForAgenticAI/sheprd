@@ -51,6 +51,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
     private var sections: [SectionModel] = []
     private var itemsByID: [String: SidebarItem] = [:]
     private var unseparated: Set<String> = []
+    private var ticker: Timer?
 
     private static let shellCellID = "SidebarShell"
 
@@ -119,11 +120,26 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
         super.viewWillAppear(animated)
         claimBars(for: table)
         follower.resume()
+        guard self.ticker == nil else { return }
+        // Moves the status lines' times on, also while the list scrolls.
+        let ticker = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        ticker.tolerance = 0.1
+        RunLoop.main.add(ticker, forMode: .common)
+        self.ticker = ticker
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         follower.pause()
+        ticker?.invalidate()
+        ticker = nil
+    }
+
+    private func tick() {
+        let now = Date.now
+        for case let cell as HomeRowCell in table.visibleCells { cell.tick(now) }
     }
 
     override func didMove(toParent parent: UIViewController?) {
@@ -232,6 +248,8 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
             var snapshot = dataSource.snapshot()
             snapshot.reconfigureItems(changedIDs)
             dataSource.apply(snapshot, animatingDifferences: false)
+            // Rows asked their heights again: a button may have come or gone.
+            if changedIDs.contains(where: { height(oldItems[$0]) != height(nextItems[$0]) }) { table.performBatchUpdates(nil) }
         }
         syncSelection()
     }
@@ -263,8 +281,10 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
         switch item {
         case let .agent(content):
             let cell = table.dequeueReusableCell(withIdentifier: HomeRowCell.reuseID, for: indexPath)
-            (cell as? HomeRowCell)?.show(content, style: style, last: unseparated.contains(id), now: .now)
-            return cell
+            guard let row = cell as? HomeRowCell else { return cell }
+            row.act = { [weak self] in self?.act($0, on: content) }
+            row.show(content, style: style, last: unseparated.contains(id), now: .now)
+            return row
         case let .shell(title, _):
             let cell = table.dequeueReusableCell(withIdentifier: Self.shellCellID, for: indexPath)
             var config = cell.defaultContentConfiguration()
@@ -277,14 +297,28 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        guard let id = dataSource?.itemIdentifier(for: indexPath), let item = itemsByID[id] else { return 44 }
+        height(dataSource?.itemIdentifier(for: indexPath).flatMap { itemsByID[$0] })
+    }
+
+    private func height(_ item: SidebarItem?) -> CGFloat {
         switch item {
         case let .agent(content):
             let margins = table.layoutMargins
             let w = max(table.bounds.width - margins.left - margins.right, 260)
             return content.layout(style, width: w, leading: RowGeometry.inset, trailing: RowGeometry.inset).height
-        case .shell:
+        case .shell, nil:
             return 44
+        }
+    }
+
+    /// Does what a row's button offers: opens the chat to sign in, or starts
+    /// its agent again.
+    private func act(_ action: ChatStatusLine.Action, on content: HomeRowContent) {
+        guard let route = content.route else { return }
+        if action == .signIn {
+            actions.select(route)
+        } else if case let .chat(key, _) = route {
+            Task { await model.restart(key, row: content.id, in: table) }
         }
     }
 

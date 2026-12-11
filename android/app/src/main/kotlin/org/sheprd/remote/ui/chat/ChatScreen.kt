@@ -85,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -209,6 +210,8 @@ fun ChatScreen(
     var draft by draftText
     var pickedImages by draftImages
     var sending by remember { mutableStateOf(false) }
+    // A copied photo is still being read; nothing is sent until it has joined the message.
+    var pasting by remember(key) { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
     val composerFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -268,6 +271,7 @@ fun ChatScreen(
             } else {
                 sendError = err
             }
+            ClipboardPictures.discard(context, uris - pickedImages.toSet())
             sending = false
         }
     }
@@ -279,8 +283,25 @@ fun ChatScreen(
     }
 
     val photoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4),
-    ) { uris -> if (uris.isNotEmpty()) pickedImages = uris }
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_CHAT_PICTURES),
+    ) { uris -> if (uris.isNotEmpty()) pickedImages = withPictures(pickedImages, uris) }
+
+    fun pastePhotos() {
+        if (pasting) return
+        pasting = true
+        sendError = null
+        scope.launch {
+            try {
+                val pasted = ClipboardPictures.paste(context, MAX_CHAT_PICTURES - pickedImages.size)
+                pickedImages = withPictures(pickedImages, pasted)
+                ClipboardPictures.discard(context, pasted - pickedImages.toSet())
+            } catch (e: IOException) {
+                sendError = e.message
+            } finally {
+                pasting = false
+            }
+        }
+    }
 
     // Split turns and parse Markdown blocks off the UI thread so streaming multi-MB transcripts
     // never block frames, and flatten into per-block LazyColumn items for silky 120Hz scrolling.
@@ -703,9 +724,11 @@ fun ChatScreen(
                         },
                         placeholder = if (transcript?.readOnly == true) "Send to terminal" else "Message ${transcript?.agent ?: "agent"}",
                         imageCount = pickedImages.size,
+                        pasting = pasting,
                         action = composerAction(answering = transcript?.answering == true, empty = composerEmpty),
-                        canSend = !sending && !composerEmpty,
+                        canSend = !sending && !pasting && !composerEmpty,
                         onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onPaste = ::pastePhotos,
                         shortcuts = remember(settings.shortcuts) { settings.shortcuts.usable() },
                         onUseShortcut = { shortcut ->
                             scope.launch {
@@ -716,18 +739,26 @@ fun ChatScreen(
                             // Sent at once into an empty, idle composer; otherwise added, so typed words and
                             // photos go with it. The draft was never touched, so nothing is cleared after the
                             // send: words typed while it is in flight stay.
-                            if (draft.isEmpty() && pickedImages.isEmpty() && !sending) {
+                            if (draft.isEmpty() && pickedImages.isEmpty() && !sending && !pasting) {
                                 submit(shortcut.expansion, emptyList()) {}
                             } else {
                                 draft = shortcut.appendedTo(draft)
                                 composerFocus.requestFocus()
                             }
                         },
-                        onClearImages = { pickedImages = emptyList() },
+                        onClearImages = {
+                            val cleared = pickedImages
+                            pickedImages = emptyList()
+                            // A send under way may still be reading them; it discards them itself.
+                            if (!sending) ClipboardPictures.discard(context, cleared)
+                        },
                         onSend = {
-                            submit(draft.trim(), pickedImages) {
-                                draft = ""
-                                pickedImages = emptyList()
+                            // Clears only what was sent: words and pictures added meanwhile stay.
+                            val sentDraft = draft
+                            val sentImages = pickedImages
+                            submit(sentDraft.trim(), sentImages) {
+                                draft = draft.removePrefix(sentDraft)
+                                pickedImages = pickedImages - sentImages.toSet()
                             }
                         },
                         onStop = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) } },
