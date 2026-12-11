@@ -128,7 +128,7 @@ async fn page(
             "Confirm Install in the alert, then check your Home Screen. Switching from TestFlight? Delete Sheprd first — your pairings stay in Keychain.",
         ),
         Platform::Android => (
-            format!("{base}/app.apk"),
+            format!("{base}/app.apk?{}", app.query()),
             "Download APK",
             "Android",
             "Open the downloaded APK to install. Allow app installs from this browser if asked.",
@@ -361,7 +361,7 @@ async fn package_ipa(
         secret,
         headers,
         "application/octet-stream",
-        "attachment; filename=\"app.ipa\"",
+        "attachment; filename=\"app.ipa\"".to_owned(),
     )
     .await
 }
@@ -370,8 +370,13 @@ async fn package_apk(
     State(shared): State<Shared>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path((route, secret)): Path<(String, String)>,
+    app: Result<Query<App>, QueryRejection>,
     headers: HeaderMap,
 ) -> Response {
+    let name = app
+        .ok()
+        .filter(|Query(app)| app.is_valid())
+        .map_or_else(|| "app".to_owned(), |Query(app)| apk_stem(&app.title));
     package(
         shared,
         peer,
@@ -379,9 +384,33 @@ async fn package_apk(
         secret,
         headers,
         "application/vnd.android.package-archive",
-        "attachment; filename=\"app.apk\"",
+        format!("attachment; filename=\"{name}.apk\""),
     )
     .await
+}
+
+/// The downloaded APK's name without `.apk`, from the link's title: each
+/// build saves under its own name rather than `app (2).apk`. Anything but
+/// ASCII letters, digits, `.`, `-`, and `_` becomes `-`, so the header
+/// needs no quoting.
+fn apk_stem(title: &str) -> String {
+    let stem: String = title
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let stem = stem.trim_matches(['.', '-']);
+    if stem.is_empty() {
+        "app".to_owned()
+    } else {
+        stem.to_owned()
+    }
 }
 
 async fn package(
@@ -391,7 +420,7 @@ async fn package(
     secret: String,
     headers: HeaderMap,
     content_type: &'static str,
-    content_disposition: &'static str,
+    content_disposition: String,
 ) -> Response {
     let hub = &shared.hub;
     let address = shared.address(peer, &headers);
@@ -437,7 +466,7 @@ async fn package(
         [
             (header::CONTENT_LENGTH, length.to_string()),
             (header::CONTENT_TYPE, content_type.to_owned()),
-            (header::CONTENT_DISPOSITION, content_disposition.to_owned()),
+            (header::CONTENT_DISPOSITION, content_disposition),
             (header::CACHE_CONTROL, "no-store".to_owned()),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
         ],
@@ -464,4 +493,20 @@ fn chunks(
         bytes.truncate(n);
         Ok(Some((Bytes::from(bytes), (pipe, left - n as u64))))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apk_stem;
+
+    #[test]
+    fn apk_stem_keeps_safe_characters_and_falls_back_to_app() {
+        assert_eq!(
+            apk_stem("Sheprd-android-202612091639-debug"),
+            "Sheprd-android-202612091639-debug"
+        );
+        assert_eq!(apk_stem("Sheprd \"beta\"/1.0"), "Sheprd--beta--1.0");
+        assert_eq!(apk_stem("..éé.."), "app");
+        assert_eq!(apk_stem("  "), "app");
+    }
 }

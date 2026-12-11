@@ -357,10 +357,10 @@ optional `p` (`ios`, the default when absent, or `android`).
 
 | Route | Answer |
 | --- | --- |
-| `GET /install/{route}/{secret}?b&v&t[&p=android]` | A page with an Install button: the `itms-services` link to the manifest for iOS, or `…/app.apk` for Android |
+| `GET /install/{route}/{secret}?b&v&t[&p=android]` | A page with an Install button: the `itms-services` link to the manifest for iOS, or `…/app.apk` with the same query for Android |
 | `GET /install/{route}/{secret}/manifest.plist?b&v&t` | The iOS manifest, written by the relay from the query, naming `…/app.ipa` |
 | `GET /install/{route}/{secret}/app.ipa` | The iOS app, fetched from the listener (`application/octet-stream`) |
-| `GET /install/{route}/{secret}/app.apk` | The Android app, fetched from the listener (`application/vnd.android.package-archive`) |
+| `GET /install/{route}/{secret}/app.apk[?b&v&t&p=android]` | The Android app, fetched from the listener (`application/vnd.android.package-archive`), saved as the title with characters other than ASCII letters, digits, `.`, `-` and `_` turned to `-` (`app.apk` without a valid query) |
 
 For `app.ipa` and `app.apk` the relay dials `route` with the derived key,
 signing `"sheprd-relay/install-dial/signed/v1\0" ‖ route`, through the
