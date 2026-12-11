@@ -1,0 +1,21 @@
+[package]
+description            = "Messages for every Sheprd user from sheprd.org, shown only when the relay list's signers vouched for them"
+edition.workspace      = true
+license.workspace      = true
+name                   = "sheprd-announcements"
+publish.workspace      = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace      = true
+serde_json.workspace = true
+# Only its signers and signature check: the same two keys vouch for both files.
+sheprd-relay-directory.workspace = true
+thiserror.workspace              = true
+
+[dev-dependencies]
+anyhow.workspace = true

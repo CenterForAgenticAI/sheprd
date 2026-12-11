@@ -55,6 +55,7 @@ mod reconnecting;
 mod regions;
 mod rename_offer;
 mod render;
+mod sheprd_announcement;
 mod update_actions;
 pub(crate) use notices::NoticeCard;
 mod report_issue;

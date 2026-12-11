@@ -7,9 +7,9 @@ struct SurfaceAction {
 }
 
 /// An offer, a notice, or a tip in a list: a tile with its glyph, a title,
-/// a sentence, up to two actions, and a way to put it away. Its `tint`
-/// says what kind: the accent for offers, orange for warnings, green for
-/// good news.
+/// a sentence (left out when empty), up to two actions, and a way to put
+/// it away. Its `tint` says what kind: the accent for offers, orange for
+/// warnings, red for critical notices, green for good news.
 struct BannerCard: View {
     let symbol: String
     var tint: Color = .accentColor
@@ -27,8 +27,10 @@ struct BannerCard: View {
                 GlyphTile(symbol: symbol, color: tint, side: tile)
                 VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
                     Text(title).font(.headline)
-                    Text(message).font(.subheadline).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !message.isEmpty {
+                        Text(message).font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let dismiss {

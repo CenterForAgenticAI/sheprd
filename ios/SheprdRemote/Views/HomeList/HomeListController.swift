@@ -1,4 +1,5 @@
 import Observation
+import SheprdFleetLog
 import SheprdRemoteCore
 import SwiftUI
 import UIKit
@@ -33,6 +34,8 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         var close: (CloseTarget) -> Void = { _ in }
         var forget: (Computer) -> Void = { _ in }
         var refresh: () -> Void = {}
+        /// Opens a web link, as the app opens others.
+        var openURL: (URL) -> Void = { _ in }
     }
 
     typealias DataSource = UITableViewDiffableDataSource<String, String>
@@ -266,7 +269,8 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             }
             return builder.state(
                 sections, sort: feed.sort, folded: model.collapsed.home.contains,
-                unpaired: machines.filter { $0.status == .revoked }.map(\.computer), now: .now,
+                unpaired: machines.filter { $0.status == .revoked }.map(\.computer),
+                announcement: model.announcements.shown, now: .now,
                 pullRequest: GitHubDirect.shared.badge(for:)
             )
         } onChange: { [weak self] in
@@ -368,6 +372,10 @@ final class HomeListController: UIViewController, UITableViewDelegate {
 
     private func snapshot() -> NSDiffableDataSourceSnapshot<String, String> {
         var snapshot = NSDiffableDataSourceSnapshot<String, String>()
+        if let announcement = state.announcement {
+            snapshot.appendSections([HomeListState.announcementSection])
+            snapshot.appendItems([HomeListState.announcementID(announcement)], toSection: HomeListState.announcementSection)
+        }
         if !state.unpaired.isEmpty {
             snapshot.appendSections([HomeListState.unpairedSection])
             snapshot.appendItems(state.unpaired.map(HomeListState.unpairedID), toSection: HomeListState.unpairedSection)
@@ -468,6 +476,14 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     }
 
     private func cell(_ table: UITableView, _ indexPath: IndexPath, _ id: String) -> UITableViewCell {
+        if let message = state.announcement, HomeListState.announcementID(message) == id {
+            return card(table, indexPath) {
+                AnnouncementBanner(
+                    message: message, open: { [weak self] in self?.actions.openURL($0) },
+                    close: { [weak self] in self?.closeAnnouncement() }
+                )
+            }
+        }
         if let computer = state.unpaired.first(where: { HomeListState.unpairedID($0) == id }) {
             return card(table, indexPath) {
                 UnpairedCard(computer: computer, forget: { [weak self] in self?.actions.forget($0) })
@@ -493,8 +509,16 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         return row
     }
 
-    /// A SwiftUI card as a row, for a computer that unpaired this phone:
-    /// rare, so it keeps its SwiftUI buttons and glass.
+    /// Closes the announcement and takes its row away at once, with the
+    /// banners' spring, or without moving under Reduce Motion.
+    private func closeAnnouncement() {
+        model.announcements.close()
+        guard !UIAccessibility.isReduceMotionEnabled else { return refresh() }
+        UIView.animate(springDuration: Tokens.Motion.arrive) { refresh() }
+    }
+
+    /// A SwiftUI card as a row, for a computer that unpaired this phone, or
+    /// the announcement: rare, so it keeps its SwiftUI buttons and glass.
     private func card(_ table: UITableView, _ indexPath: IndexPath, @ViewBuilder _ view: () -> some View) -> UITableViewCell {
         let cell = table.dequeueReusableCell(withIdentifier: Self.cardID, for: indexPath)
         let model = model

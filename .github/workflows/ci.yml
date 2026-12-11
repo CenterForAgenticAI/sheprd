@@ -119,6 +119,10 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/test_relays.py
+      - name: Test the announcements editor
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/test_announcements.py
       - name: Test CI platform and crate selection
         env:
           PYTHONDONTWRITEBYTECODE: '1'

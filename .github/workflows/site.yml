@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Signs the exact relays.json bytes this deploy publishes with the site
+  # Signs the exact relays.json (and announcements.json) bytes this deploy publishes with the site
   # workflow's Ed25519 key, which only this job of the protected `relays`
   # environment receives (allow it main only). Clients take the list when
   # this signature or the maintainer's OpenPGP one (relays.json.asc,
@@ -70,10 +70,22 @@ jobs:
           openssl pkeyutl -verify -rawin -pubin -inkey "$KEY_DIR/public.pem" \
             -in website/site/relays.json -sigfile signed/relays.json.sig
           test "$(wc -c < signed/relays.json.sig | tr -d ' ')" = 64
+          # The announcements, by the same key: the file names its own
+          # kind inside the signed bytes, so neither signature passes as
+          # the other (crates/sheprd-announcements).
+          if [ -f website/site/announcements.json ]; then
+            openssl pkeyutl -sign -rawin -inkey "$KEY_DIR/private.pem" \
+              -in website/site/announcements.json -out signed/announcements.json.sig
+            openssl pkeyutl -verify -rawin -pubin -inkey "$KEY_DIR/public.pem" \
+              -in website/site/announcements.json -sigfile signed/announcements.json.sig
+            test "$(wc -c < signed/announcements.json.sig | tr -d ' ')" = 64
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: relays-signature
-          path: signed/relays.json.sig
+          path: |
+            signed/relays.json.sig
+            signed/announcements.json.sig
           retention-days: 1
           if-no-files-found: error
 
@@ -117,7 +129,7 @@ jobs:
         run: |
           if [ "$SIGNED" != true ]; then
             echo "::warning::sign-relays failed; publishing without relays.json.sig"
-            rm -f website/site/relays.json.sig
+            rm -f website/site/relays.json.sig website/site/announcements.json.sig
           fi
           for attempt in 1 2 3; do
             netlify deploy --prod --dir=website/site --no-build && exit 0

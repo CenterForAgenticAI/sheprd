@@ -152,7 +152,10 @@ private struct ConnectionToastHost: ViewModifier {
                 VStack(spacing: 0) {
                     // New workspaces being made share the slot, and stay
                     // away from chats and terminals as it does.
-                    if (window?.typing ?? 0) == 0 { CreationToast() }
+                    if (window?.typing ?? 0) == 0 {
+                        AnnouncementToast()
+                        CreationToast()
+                    }
                     ConnectionToast(pairing: $pairing)
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { space.height = $0 }

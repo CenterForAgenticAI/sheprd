@@ -25,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -56,7 +58,9 @@ fun SettingsIconTile(
 
 /**
  * An offer, notice or tip: the tone at 12% with a 30% border (radius lg), a
- * 40 icon tile, a title, a body, up to two actions, and an optional dismiss.
+ * 40 icon tile, a title, a body (left out when blank), up to two actions, and
+ * an optional dismiss. [iconLabel] speaks what the glyph means, such as a
+ * level, so it is never carried by the tone alone.
  */
 @Composable
 fun BannerCard(
@@ -70,6 +74,8 @@ fun BannerCard(
     secondaryActionLabel: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
+    dismissLabel: String = "Dismiss",
+    iconLabel: String? = null,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -79,13 +85,19 @@ fun BannerCard(
     ) {
         Column(modifier = Modifier.padding(Tokens.Space.xl), verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
-                SettingsIconTile(icon = icon, tint = tone)
+                SettingsIconTile(
+                    icon = icon,
+                    tint = tone,
+                    modifier = if (iconLabel != null) Modifier.semantics { contentDescription = iconLabel } else Modifier,
+                )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
                     Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                    Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (body.isNotBlank()) {
+                        Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 if (onDismiss != null) {
-                    IconCircleButton(Icons.Rounded.Close, "Dismiss", onClick = onDismiss, modifier = Modifier.padding(0.dp))
+                    IconCircleButton(Icons.Rounded.Close, dismissLabel, onClick = onDismiss, modifier = Modifier.padding(0.dp))
                 }
             }
             if (actionLabel != null && onAction != null) {

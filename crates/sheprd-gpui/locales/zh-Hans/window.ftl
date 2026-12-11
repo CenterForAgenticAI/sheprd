@@ -5,4 +5,7 @@ window-device-being-removed = 正在移除此设备。
 window-announcement = Sheprd { $version }
 window-announcement-preview = Sheprd { $version } · 预览版
 window-dismiss = 关闭
+window-sheprd-announcement-info = Sheprd 公告
+window-sheprd-announcement-warning = Sheprd 警告
+window-sheprd-announcement-critical = Sheprd 重要通知
 window-dismiss-announcement-failed = 关闭公告失败：{ $error }
