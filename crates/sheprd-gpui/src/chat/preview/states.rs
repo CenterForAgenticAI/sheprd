@@ -5,8 +5,8 @@
 //! stopped turn after which another agent took over the conversation.
 
 use sheprd_chat_protocol::{
-    Agent, Entry, EntryId, EntryKind, HandedOver, NoticeLevel, Permission, PermissionId, PermissionKind, PermissionOption, Status,
-    Tokens, Transcript, Turn, TurnEnd, TurnSummary,
+    Agent, Entry, EntryId, EntryKind, HandedOver, NoticeLevel, Permission, PermissionId,
+    PermissionKind, PermissionOption, Status, Tokens, Transcript, Turn, TurnEnd, TurnSummary,
 };
 
 fn ended(end: TurnEnd, ended_ms: u64) -> Entry {
