@@ -368,7 +368,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Status(caller) => incoming.respond(app::status(&caller, cx)),
         Request::App(call) => incoming.respond(app::app(call, cx)),
         Request::Window(call) => incoming.respond(app::window(call, cx)),
-        Request::Ui(call) => incoming.respond(app::ui(call, cx)),
+        Request::Ui(call) => app::serve_ui(call, incoming, cx),
         Request::Command(call) => incoming.respond(app::command(call, cx)),
         Request::Tab(call) => tabs::serve(call, incoming, &mut state.watches, cx),
         Request::Work(call) => work::serve(call, incoming, &mut state.watches, cx),

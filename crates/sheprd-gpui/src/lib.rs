@@ -140,6 +140,7 @@ mod navigation;
 mod network_quality;
 mod notification_mutes;
 mod notifications;
+mod opening;
 mod orchestrator;
 mod osc52;
 mod overview;
@@ -148,6 +149,8 @@ mod palette;
 mod pane_menu;
 mod pane_move;
 mod panel_resize;
+#[cfg(test)]
+mod path_extent;
 mod plugin_values;
 mod port_forward;
 mod preferences;

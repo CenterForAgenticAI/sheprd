@@ -3,9 +3,10 @@
 //! whole translated message, so text the app writes without one, or a label
 //! clipped short, fails.
 //!
-//! GPUI shapes each line once and reuses it while it is unchanged, so a
-//! recording text system sees what each step newly draws. A surface is
-//! checked by what it adds over the frame before it. Each window keeps its
+//! A recording text system sees the lines GPUI shapes. GPUI reuses most while
+//! they are unchanged but shapes some again when the layout around them
+//! changes, so each step counts only lines no earlier step shaped. A surface
+//! is checked by what it adds over the frames before it. Each window keeps its
 //! own test in its module's `tests/en_xa.rs`, opening its surfaces through
 //! [`under_en_xa`] and checking each with [`assert_translated`].
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -19,6 +20,7 @@ use gpui::{
 use sheprd_i18n::Pseudo;
 use std::{
     borrow::Cow,
+    collections::HashSet,
     sync::{Arc, Mutex},
 };
 
@@ -26,6 +28,8 @@ use std::{
 pub(crate) struct Recorder {
     inner: NoopTextSystem,
     lines: Mutex<Vec<String>>,
+    /// Every line earlier calls to [`Self::take`] covered.
+    seen: Mutex<HashSet<String>>,
 }
 
 impl Recorder {
@@ -33,12 +37,18 @@ impl Recorder {
         Self {
             inner: NoopTextSystem,
             lines: Mutex::default(),
+            seen: Mutex::default(),
         }
     }
 
-    /// The lines shaped since the last call.
+    /// The lines first shaped since the last call, and any message shaped
+    /// again, which shows the surface drew one.
     pub(crate) fn take(&self) -> Vec<String> {
+        let mut seen = self.seen.lock().unwrap();
         std::mem::take(&mut *self.lines.lock().unwrap())
+            .into_iter()
+            .filter(|line| seen.insert(line.clone()) || sheprd_i18n::pseudo::is_marked(line.trim()))
+            .collect()
     }
 }
 
