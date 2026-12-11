@@ -13,6 +13,7 @@ fn a_relay_status_carries_its_label_beside_its_state() {
             error: "unreachable".into(),
         },
         token: false,
+        static_share_max_secs: None,
     };
     let wire = json!({
         "state": "failed", "error": "unreachable",
@@ -49,6 +50,7 @@ fn a_listening_relays_round_trip_sits_beside_its_label() {
         },
         state: RelayState::Listening { rtt_ms: Some(42) },
         token: false,
+        static_share_max_secs: None,
     };
     let wire = json!({"state": "listening", "rtt_ms": 42, "name": "fra3"});
     assert_eq!(serde_json::to_value(&status).unwrap(), wire);

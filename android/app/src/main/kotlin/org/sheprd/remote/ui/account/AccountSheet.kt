@@ -1,6 +1,11 @@
 package org.sheprd.remote.ui.account
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -151,7 +156,12 @@ internal fun AccountSheet(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item(key = "account") {
-                AccountHeader(person, machines, onPair = { leaving(actions.onPair) })
+                AccountHeader(
+                    person,
+                    machines,
+                    onPair = { leaving(actions.onPair) },
+                    onComputers = { hubActions.onNavigate(SettingsPage.COMPUTERS) },
+                )
             }
             settingsPushAlert(hub, hubActions)
             item(key = "computers") {
@@ -198,27 +208,55 @@ internal fun SheetSystemBars() {
     }
 }
 
+/**
+ * The avatar, who it is, how the computers stand, and Pair. When the avatar's
+ * exclamation mark shows, the line under the name says why, and a tap on
+ * either opens Computers, where each says what it needs.
+ */
 @Composable
-private fun AccountHeader(person: AccountPerson?, machines: List<MachineState>, onPair: () -> Unit) {
+private fun AccountHeader(person: AccountPerson?, machines: List<MachineState>, onPair: () -> Unit, onComputers: () -> Unit) {
+    val trouble = troubleLine(machines)
     Row(
         modifier = Modifier.padding(bottom = Tokens.Space.l),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l),
     ) {
-        AccountAvatar(person, accountLink(machines), size = 48.dp)
-        Column(Modifier.weight(1f)) {
-            Text(
-                person?.login ?: "Your computers",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                SettingsFormatting.computersSummary(machines),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(Tokens.Radius.md))
+                .clickable(onClickLabel = "Open Computers", role = Role.Button, onClick = onComputers),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l),
+        ) {
+            AccountAvatar(person, accountLink(machines), size = 48.dp)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    person?.login ?: "Your computers",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (trouble == null) {
+                    Text(
+                        SettingsFormatting.computersSummary(machines),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        buildAnnotatedString {
+                            append(if (machines.size == 1) "1 paired · " else "${machines.size} paired · ")
+                            withStyle(SpanStyle(color = Tokens.Tone.held.current)) { append("$trouble ›") }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
         IconCircleButton(Icons.Rounded.QrCodeScanner, "Pair computer", onClick = onPair)
     }
@@ -337,7 +375,7 @@ private fun TilePair(content: @Composable (Modifier) -> Unit) {
 private fun ComputerCard(machine: MachineState, onClick: () -> Unit) {
     val dot = when (machine.presentedStatus) {
         MachineLinkState.ONLINE -> Tokens.Status.idle
-        MachineLinkState.CONNECTING -> Tokens.Status.unknown
+        MachineLinkState.CONNECTING, MachineLinkState.OFFLINE -> Tokens.Status.unknown
         else -> Tokens.Tone.held
     }.current
     Surface(onClick = onClick, shape = RoundedCornerShape(Tokens.Radius.md), color = MaterialTheme.colorScheme.surfaceContainer) {

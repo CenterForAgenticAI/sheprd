@@ -106,6 +106,7 @@ fn waiting_outranks_working_but_not_a_dead_agent() {
     let failed = with(
         Status::Failed {
             message: "gone".into(),
+            restarts: false,
         },
         Vec::new(),
     );

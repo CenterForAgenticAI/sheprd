@@ -40,6 +40,9 @@ struct WorkspacesTab: View {
     @Environment(AppModel.self) private var model
     @Environment(WindowState.self) private var window: WindowState?
     @Environment(\.stackPush) private var stackPush
+    /// A phone's tabs put New Workspace under the thumb instead.
+    @Environment(\.newWorkspaceInBar) private var newWorkspaceInBar
+    @Environment(\.searchInTab) private var searchInTab
     /// Shared with the iPad sidebar's Chats tab, so one search follows
     /// the person across both.
     @Binding var query: String
@@ -59,8 +62,9 @@ struct WorkspacesTab: View {
         }
         // The rows' pull request badges; the lists have a tab of their own.
         .gitHubRefresh(showsLists: false)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Workspaces, chats, terminals")
-        // No title, as Home and Settings have none; the search names it.
+        // A phone searches in its Search tab instead.
+        .searchable($query, prompt: "Workspaces, chats, terminals", when: searchInTab)
+        // No title, as Home and Settings have none.
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
         .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
@@ -90,10 +94,13 @@ struct WorkspacesTab: View {
                     }
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
-                    .disabled(!summary.hasMachines)
+            if newWorkspaceInBar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
+                        .disabled(!summary.hasMachines)
+                }
             }
+            AccountToolbarItem()
         }
     }
 

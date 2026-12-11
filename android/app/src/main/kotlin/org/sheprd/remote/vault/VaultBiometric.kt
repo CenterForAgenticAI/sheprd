@@ -79,6 +79,7 @@ object VaultBiometric {
                 VaultPurpose.CREATE -> "Create Vault" to "Your fingerprint or face seals the vault key on this phone."
                 VaultPurpose.SAVE -> "Save Secret" to "Confirm it's you to seal this value."
                 VaultPurpose.VIEW -> "Show Secret" to "Confirm it's you to show this value for 30 seconds."
+                VaultPurpose.DELIVER -> "Send Secret" to "Confirm it's you to send this value to the computer."
             }
             val info = BiometricPrompt.PromptInfo.Builder()
                 .setTitle(title)

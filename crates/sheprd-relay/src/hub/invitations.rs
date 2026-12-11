@@ -67,6 +67,10 @@ impl Invitations {
         self.retain(|held| held.route != *route);
     }
 
+    pub(super) fn has(&self, id: &InvitationId, now: Instant) -> bool {
+        self.held.get(id).is_some_and(|held| held.expires > now)
+    }
+
     fn retain(&mut self, mut keep: impl FnMut(&Held) -> bool) {
         let mut freed = 0;
         self.held.retain(|_, held| {
@@ -110,8 +114,11 @@ impl Hub {
             return false;
         }
         let (per_listener, budget) = kind.limits();
-        let store = state.store(kind);
         let now = Instant::now();
+        if kind == Kind::Card && state.snapshots.has_card(&id, now) {
+            return false;
+        }
+        let store = state.store(kind);
         store.retain(|held| held.expires > now);
         let mine = |held: &Held| held.route == route && held.generation == generation;
         match store.held.get(&id) {
@@ -158,10 +165,12 @@ impl Hub {
         self.published(Kind::Invitation, id)
     }
 
-    /// The card held under `id`, on the same terms as an invitation.
+    /// The card held under `id`, from either a live listener or an unexpired
+    /// static snapshot.
     #[must_use]
     pub fn card(&self, id: &InvitationId) -> Option<Arc<[u8]>> {
         self.published(Kind::Card, id)
+            .or_else(|| self.state().snapshots.card(id, Instant::now()))
     }
 
     /// The budget large listener messages are read within.

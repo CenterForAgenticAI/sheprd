@@ -12,7 +12,7 @@ final class HomeUnreadTests: XCTestCase {
         app.launchArguments = [
             "-demo", "YES", "-hideDemoBar", "YES", "-provisionalAlerts", "YES", "-AppleLanguages", "(en)",
             "-collapsedHomeSections", "()", "-agentSort", "priority", "-agentScope", "<>",
-            "-computerTagFilter", "", "-computerDeviceFilter", "", "-homeSearch", ""
+            "-computerTagFilter", "", "-computerDeviceFilter", ""
         ]
         app.launch()
 

@@ -28,8 +28,44 @@ class NextStepTests {
     }
 
     @Test
-    fun lastSuggestionWinsAndEmptyOrLongOnesAreHiddenButIgnored() {
-        assertEquals("Second", AgentMessage.parse("::next First\nText\n::next Second").next)
+    fun offersUpToThreeSuggestionsInTheOrderWritten() {
+        val message = AgentMessage.parse(
+            "Tests pass.\n::next Commit and open a PR\n::next Run it 50 times to confirm\n::next Apply the fix to iOS too",
+        )
+        assertEquals(
+            listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"),
+            message.nextSteps,
+        )
+        assertEquals("Commit and open a PR", message.next)
+        assertFalse(visibleText(message).contains("::next"))
+        assertFalse(visibleText(message).contains("50 times"))
+
+        // More than three keeps the first three; every line stays hidden.
+        val four = AgentMessage.parse("Done.\n::next A\n::next B\n::next C\n::next Fourth")
+        assertEquals(listOf("A", "B", "C"), four.nextSteps)
+        assertFalse(visibleText(four).contains("Fourth"))
+
+        // Exact duplicates are dropped before counting; case differs, so it is kept.
+        assertEquals(
+            listOf("A", "B", "a"),
+            AgentMessage.parse("::next A\n::next  A \n::next B\n::next A\n::next a\n::next C").nextSteps,
+        )
+
+        // Fenced lines never count, even between offered ones.
+        assertEquals(
+            listOf("A", "B"),
+            AgentMessage.parse("::next A\n```\n::next Code\n```\n::next B").nextSteps,
+        )
+
+        // A single suggestion is exactly as before.
+        assertEquals(listOf("Only"), AgentMessage.parse("Done.\n::next Only").nextSteps)
+        assertEquals(emptyList<String>(), AgentMessage.parse("Done.").nextSteps)
+    }
+
+    @Test
+    fun firstSuggestionIsTheMainOneAndEmptyOrLongOnesAreHiddenButIgnored() {
+        assertEquals("First", AgentMessage.parse("::next First\nText\n::next Second").next)
+        assertEquals(listOf("First", "Second"), AgentMessage.parse("::next First\nText\n::next Second").nextSteps)
         val bare = AgentMessage.parse("Done.\n::next Push it\n::next")
         assertEquals("Push it", bare.next)
         assertFalse(visibleText(bare).contains("::next"))
@@ -38,7 +74,8 @@ class NextStepTests {
         val tooLong = AgentMessage.parse("Done.\n::next $long")
         assertNull(tooLong.next)
         assertFalse(visibleText(tooLong).contains("xxx"))
-        assertEquals("Keep", AgentMessage.parse("::next Keep\n::next $long").next)
+        assertEquals(listOf("Keep"), AgentMessage.parse("::next Keep\n::next $long").nextSteps)
+        assertEquals(listOf("Keep"), AgentMessage.parse("::next\n::next $long\n::next Keep").nextSteps)
 
         // The limit counts characters, not UTF-16 units.
         val emoji = "🚀".repeat(NextStep.MAX_CHARS)
@@ -99,10 +136,10 @@ class NextStepTests {
     @Test
     fun latestTakesTheLastAgentMessageUnlessThePersonAnswered() {
         val suggested = agent(2, "Done.\n::next Commit")
-        assertEquals(NextStep(2, "Commit"), NextStep.latest(listOf(user(1, "Fix"), suggested)))
+        assertEquals(NextStep(2, listOf("Commit")), NextStep.latest(listOf(user(1, "Fix"), suggested)))
         // Tool calls, thoughts, and turn ends after it are fine.
         assertEquals(
-            NextStep(2, "Commit"),
+            NextStep(2, listOf("Commit")),
             NextStep.latest(
                 listOf(
                     suggested,
@@ -124,13 +161,13 @@ class NextStepTests {
     @Test
     fun shownOnlyWhenTheTurnEndedAndTheComposerIsEmpty() {
         val chat = idle(user(1, "Fix"), agent(2, "Done.\n::next Commit"))
-        assertEquals(NextStep(2, "Commit"), NextStep.shown(chat, composerEmpty = true))
+        assertEquals(NextStep(2, listOf("Commit")), NextStep.shown(chat, composerEmpty = true))
 
         assertNull(NextStep.shown(null, composerEmpty = true))
         assertNull(NextStep.shown(chat, composerEmpty = false))
         assertNull(NextStep.shown(chat, composerEmpty = true, dictating = true))
         assertNull(NextStep.shown(chat, composerEmpty = true, dismissedEntry = 2))
-        assertEquals(NextStep(2, "Commit"), NextStep.shown(chat, composerEmpty = true, dismissedEntry = 1))
+        assertEquals(NextStep(2, listOf("Commit")), NextStep.shown(chat, composerEmpty = true, dismissedEntry = 1))
 
         assertNull(NextStep.shown(chat.copy(status = TranscriptStatus.Working), composerEmpty = true))
         assertNull(NextStep.shown(chat.copy(status = TranscriptStatus.Starting), composerEmpty = true))
@@ -140,6 +177,16 @@ class NextStepTests {
             NextStep.shown(chat.copy(permissions = listOf(Permission(id = 7, title = "Push?"))), composerEmpty = true),
         )
         assertNull(NextStep.shown(chat.copy(queued = listOf(Queued(id = "q", text = "Next"))), composerEmpty = true))
+    }
+
+    @Test
+    fun theOfferCarriesEverySuggestionMainFirst() {
+        val chat = idle(user(1, "Fix"), agent(2, "Done.\n::next Commit\n::next Push\n::next Deploy"))
+        val shown = NextStep.shown(chat, composerEmpty = true)
+        assertEquals(NextStep(2, listOf("Commit", "Push", "Deploy")), shown)
+        assertEquals("Commit", shown?.text)
+        // One dismissal hides them all.
+        assertNull(NextStep.shown(chat, composerEmpty = true, dismissedEntry = 2))
     }
 
     @Test
@@ -175,6 +222,49 @@ class NextStepTests {
                 """{"v":1,"kind":"turn_ended","computer":"9E92","pane":"w1"}""",
             ).nextStep,
         )
+    }
+
+    @Test
+    fun sealedAlertOffersMoreSuggestionsAfterTheMainOne() {
+        fun alert(json: String) = SheprdJson.decodeFromString(SealedAlert.serializer(), json)
+        val three = alert(
+            """{"v":1,"kind":"turn_ended","computer":"9E92","pane":"w1","next":"Commit","more":["Push"," Deploy ","Push","Fourth"]}""",
+        )
+        assertEquals("Commit", three.nextStep)
+        assertEquals(listOf("Commit", "Push", "Deploy"), three.nextSteps)
+        val long = "x".repeat(NextStep.MAX_CHARS + 1)
+        assertEquals(
+            listOf("Commit", "Push"),
+            alert("""{"v":1,"kind":"turn_ended","computer":"9E92","pane":"w1","next":"Commit","more":["","$long","Push"]}""").nextSteps,
+        )
+        // Older computers send no `more`: a single suggestion, as before.
+        assertEquals(
+            listOf("Commit"),
+            alert("""{"v":1,"kind":"turn_ended","computer":"9E92","pane":"w1","next":"Commit"}""").nextSteps,
+        )
+        assertEquals(
+            emptyList<String>(),
+            alert("""{"v":1,"kind":"question","computer":"9E92","pane":"w1","next":"Commit","more":["Push"]}""").nextSteps,
+        )
+    }
+
+    @Test
+    fun notificationGivesTheMainSuggestionAndOtherActionsRoomFirst() {
+        // Reply only: the main suggestion, Reply, then one other suggestion.
+        assertEquals(2, NextStep.notificationSuggestions(offered = 3, otherActions = 1))
+        // Reply and Open PR: only the main suggestion.
+        assertEquals(1, NextStep.notificationSuggestions(offered = 3, otherActions = 2))
+        assertEquals(1, NextStep.notificationSuggestions(offered = 1, otherActions = 1))
+        assertEquals(3, NextStep.notificationSuggestions(offered = 3, otherActions = 0))
+        assertEquals(1, NextStep.notificationSuggestions(offered = 2, otherActions = 5))
+        assertEquals(0, NextStep.notificationSuggestions(offered = 0, otherActions = 1))
+        assertEquals(
+            "Done.\nNext: Commit\nOr: Push",
+            NextStep.notificationBody("Done.", listOf("Commit", "Push")),
+        )
+        val long = "y".repeat(NextStep.ACTION_TITLE_CHARS + 1)
+        assertEquals("↑ Send suggestion 2", NextStep.actionTitle(long, index = 1))
+        assertEquals("↑ Push", NextStep.actionTitle("Push", index = 2))
     }
 
     @Test

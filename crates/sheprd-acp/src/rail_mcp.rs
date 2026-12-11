@@ -67,7 +67,8 @@ impl Handler for RailHandler {
              spamming the transcript. Pass `\"scope\": \"worktree\"` to share panels (such as \
              security findings or review checklists) across every chat tab in the same worktree; \
              omit `scope` (or pass `\"tab\"`) for this chat tab only. Use `rail_remove` when \
-             finished."
+             finished. To show tests live while they run, which a tool call between commands \
+             cannot, run them with `sheprd chat rail run --name NAME -- COMMAND` instead."
                 .to_owned(),
         )
     }

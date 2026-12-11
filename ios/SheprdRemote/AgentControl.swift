@@ -412,9 +412,9 @@ final class AgentControl {
         case let .term(key, _)?: return key.device == device ? .term(pane: key.pane) : nil
         case let .workspace(key)?: return key.device == device ? .workspace(key.workspace) : nil
         case let .changes(key)?: return key.device == device ? .changes(workspace: key.workspace) : nil
-        // Agents cannot name a browser tab or the worktrees list yet: the
-        // phone says no screen.
-        case .browser?, .worktrees?: return nil
+        // Agents cannot name a browser tab, the worktrees list, or the
+        // Library yet: the phone says no screen.
+        case .browser?, .worktrees?, .library?: return nil
         case nil: break
         }
         return switch front.tab {
@@ -422,6 +422,8 @@ final class AgentControl {
         case .workspaces: .workspaces
         case .pullRequests: .pullRequests
         case .settings: front.settingsPage.map(AgentScreen.settingsPage) ?? .settings
+        // Agents cannot name the search yet: the phone says no screen.
+        case .search: nil
         }
     }
 }

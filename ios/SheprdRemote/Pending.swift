@@ -98,6 +98,12 @@ final class PendingCommands {
         items.contains { $0.key == key && $0.expected == .answer(permission) && !$0.failed }
     }
 
+    /// Whether this phone asked the agent to start again and the chat does
+    /// not show it yet.
+    func restarting(_ key: PaneKey) -> Bool {
+        items.contains { $0.key == key && $0.expected == .restart && !$0.failed }
+    }
+
     func dismissFailures() {
         items.removeAll(where: \.failed)
     }
@@ -128,6 +134,7 @@ extension Expected {
         case .answer: "Answer"
         case .unqueue: "Removing a queued prompt"
         case .agent: "Switching agent"
+        case .restart: "Restarting the agent"
         }
     }
 }

@@ -14,6 +14,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod error;
+pub mod habits;
 mod host;
 mod location;
 mod model;

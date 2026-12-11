@@ -38,6 +38,9 @@ const WORKTREE_RAIL_PANELS: u32 = 11;
 /// reads that as an action it does not know, and so a pull request the
 /// agent only read as one it works on, which an automation may then run for.
 const VIEWED: u32 = 12;
+/// The revision that added the conversation's outline: `Command::LoadOutline`
+/// and `ServerMessage::Outline`.
+const OUTLINE: u32 = 13;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -142,6 +145,7 @@ impl Downgrade {
                 Some(ServerMessage::Change { change, cursor })
             }
             ServerMessage::History { .. } if self.revision < HISTORY => None,
+            ServerMessage::Outline { .. } if self.revision < OUTLINE => None,
             message => Some(message),
         }
     }

@@ -10,6 +10,7 @@ use rusqlite::{
 use sheprd_automation::report::{Reason, RunState, Tokens, TriggerStatus};
 use std::path::Path;
 
+mod commits;
 mod rows;
 mod wal;
 

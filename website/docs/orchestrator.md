@@ -55,7 +55,7 @@ glab config set ssh_host gitlab-ssh.example.com --host gitlab.example.com
 
 ## Issues
 
-**Issues** lists open GitHub or GitLab issues and beads together, grouped by priority. A bead's children sit under it. **Filters** narrows to items with a run, blocked ones, one source, or one label; five sorts are offered. Search matches every word you type across title, ID, author, labels, state, and body, case-insensitively unless a word has a capital.
+**Issues** lists open GitHub or GitLab issues and beads together, grouped by priority: a bead's own, else the most urgent priority label an issue carries, such as `P0-critical`, `priority/p1`, or a team's `hp:P0`. A bead's children sit under it. **Filters** narrows to items with a run, blocked ones, one source, or one label; tabs above the list switch between **Assigned to me**, **Opened by me**, **Unassigned**, and **Everyone**, and the list opens on your assigned issues while you have any; five sorts are offered. Search matches every word you type across title, ID, author, labels, state, and body, case-insensitively unless a word has a capital.
 
 An issue's page shows its description, its runs, and its details. **Start agent** on a row opens the dispatch dialog.
 

@@ -56,6 +56,21 @@ impl Favorites {
     }
 }
 
+/// What an agent's row says at its end, and whether muted: the status text
+/// the daemon's config asks for, label included, else its chat's `word`.
+fn trailing_word<'a>(
+    configured: Option<std::borrow::Cow<'a, str>>,
+    word: Option<&'a crate::sidebar::agents::live::Word>,
+) -> (Option<std::borrow::Cow<'a, str>>, bool) {
+    if configured.is_some() {
+        return (configured, false);
+    }
+    (
+        word.map(|word| word.text.as_str().into()),
+        word.is_some_and(|word| word.quiet),
+    )
+}
+
 impl SheprdWindow {
     /// Appends a row for each agent `panel_agents` lists, in that order, and
     /// returns the list with how many rows it painted and where the selected
@@ -97,7 +112,7 @@ impl SheprdWindow {
                 host: (multi && endpoint.id != crate::endpoint::LOCAL)
                     .then_some(endpoint.label.as_str()),
             };
-            let Some(lines) = self.configured_agent_lines(&agent, row_cx.host) else {
+            let Some(lines) = self.configured_agent_lines(index, &agent, row_cx.host) else {
                 continue;
             };
             match favorites.next(self.favorite_agent(index, &agent)) {
@@ -126,6 +141,7 @@ impl SheprdWindow {
     /// None when the configured rows leave this agent out.
     pub(super) fn configured_agent_lines(
         &self,
+        index: usize,
         agent: &Listed<'_>,
         host: Option<&str>,
     ) -> Option<Vec<Vec<tokens::ResolvedToken>>> {
@@ -133,9 +149,23 @@ impl SheprdWindow {
             return Some(Vec::new());
         }
         let layout = &self.config.sidebar_layout.agents;
+        let shown = self.listed_status(index, agent);
         match agent {
+            Listed::Herdr1 { agent, snapshot } if agent.agent_status != shown => {
+                let mut agent = (*agent).clone();
+                agent.agent_status = shown;
+                tokens::agent_rows(layout, &agent, snapshot, host)
+            }
             Listed::Herdr1 { agent, snapshot } => tokens::agent_rows(layout, agent, snapshot, host),
-            Listed::Core(core) => Some(tokens::core_agent_rows(layout, core, host)),
+            Listed::Core(core) => {
+                let mut agent = core.agent.clone();
+                agent.status = shown;
+                let core = crate::sidebar::CoreAgent {
+                    agent: &agent,
+                    ..*core
+                };
+                Some(tokens::core_agent_rows(layout, &core, host))
+            }
         }
     }
 
@@ -195,12 +225,29 @@ impl SheprdWindow {
         let place = (!nested).then(|| agent.place()).flatten();
         // Working while its chat still runs something after the turn; the
         // integration's own words name the status the daemon reported.
-        let shown = self.listed_status(index, &agent);
+        let reading = self.listed_reading(index, &agent);
+        let shown = reading.row();
+        let word = reading.word(crate::sidebar::agents::live::now_ms());
         let status = status_text(shown);
         let state = if shown == agent.status() {
             agent.state_label(&status)
         } else {
             std::borrow::Cow::Borrowed(status.as_str())
+        };
+        let (status_text, quiet) = trailing_word(
+            self.config
+                .sidebar_layout
+                .agents
+                .shows_status_text(agent.identity())
+                .then(|| state.clone()),
+            word.as_ref(),
+        );
+        // A label the integration chose names its state better than a word.
+        let state = match &word {
+            Some(word) if !word.time && state == status.as_str() => {
+                std::borrow::Cow::Borrowed(word.text.as_str())
+            }
+            _ => state,
         };
         let spoken = crate::sidebar::accessibility::agent_name(
             agent_name,
@@ -250,6 +297,7 @@ impl SheprdWindow {
         } else {
             row_cx
         };
+        let row_cx = &row_cx.marked(reading.row_mark(), quiet);
         Cell::new(
             rows,
             RowData::Agent(AgentRow {
@@ -259,12 +307,7 @@ impl SheprdWindow {
                 status: shown,
                 place,
                 pane,
-                status_text: self
-                    .config
-                    .sidebar_layout
-                    .agents
-                    .shows_status_text(agent.identity())
-                    .then_some(state),
+                status_text,
                 lines,
             }),
             row_cx,

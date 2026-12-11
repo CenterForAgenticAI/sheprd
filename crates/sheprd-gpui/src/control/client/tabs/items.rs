@@ -20,10 +20,12 @@ pub(super) struct ItemInfo {
     pub state: String,
     pub url: Option<String>,
     pub author: Option<String>,
-    /// Who a Beads task is assigned to.
+    /// Who a Beads task is assigned to, or a GitHub or GitLab issue's
+    /// assignees, joined by `, `.
     pub assignee: Option<String>,
     pub labels: Vec<String>,
-    /// Beads' priority, P0 the most urgent.
+    /// Beads' priority, else the most urgent `P<n>` label's, such as
+    /// `hp:P0`; P0 the most urgent.
     pub priority: Option<i64>,
     /// The tasks a Beads task waits on.
     pub blocked_by: Vec<String>,
@@ -47,6 +49,7 @@ pub(super) fn select(mut items: Vec<Item>, which: Items) -> Vec<ItemInfo> {
     items
         .into_iter()
         .map(|item| ItemInfo {
+            priority: item.urgency(),
             pull_request: item.pull_request.as_ref().map(|pr| pr.number),
             identifier: item.identifier,
             title: item.title,
@@ -55,7 +58,6 @@ pub(super) fn select(mut items: Vec<Item>, which: Items) -> Vec<ItemInfo> {
             author: item.author,
             assignee: item.assignee,
             labels: item.labels,
-            priority: item.priority,
             blocked_by: item.blocked_by,
         })
         .collect()

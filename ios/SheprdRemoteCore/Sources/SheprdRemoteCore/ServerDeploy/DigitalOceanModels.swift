@@ -179,10 +179,22 @@ public struct DropletSize: Codable, Equatable, Identifiable, Sendable {
         return "Basic"
     }
 
-    public var displayLabel: String {
-        let hourly = String(format: "$%.2f/hr", priceHourly)
-        let monthly = String(format: "$%.0f/mo", priceMonthly)
-        return "\(vcpus) vCPU · \(memoryGB) GB · \(diskGB) GB NVMe (\(hourly) · \(monthly))"
+    /// The named preset this size is, if it is one.
+    public var preset: ServerPreset? {
+        ServerPreset.allCases.first { $0.slug == slug }
+    }
+
+    /// "8 vCPU · 16 GB · 100 GB NVMe".
+    public var specs: String {
+        "\(vcpus) vCPU · \(memoryGB) GB · \(diskGB) GB NVMe"
+    }
+
+    /// "$1,008/mo", in dollars as DigitalOcean bills, whatever the phone's locale.
+    public var monthlyPrice: String {
+        let dollars = priceMonthly.formatted(
+            .currency(code: "USD").precision(.fractionLength(0)).locale(Locale(identifier: "en_US"))
+        )
+        return "\(dollars)/mo"
     }
 }
 
@@ -197,6 +209,20 @@ public enum DropletSizing {
                 if a.priceMonthly != b.priceMonthly { return a.priceMonthly < b.priceMonthly }
                 return a.slug < b.slug
             }
+    }
+
+    /// The sizes matching what a person typed: a slug, a preset's name, a
+    /// tier, or an amount of vCPU or GB.
+    public static func search(_ sizes: [DropletSize], query: String) -> [DropletSize] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return sizes }
+        return sizes.filter { size in
+            size.slug.lowercased().contains(q)
+                || size.tier.lowercased().contains(q)
+                || (size.preset?.title.lowercased().contains(q) ?? false)
+                || "\(size.vcpus) vcpu".contains(q)
+                || "\(size.memoryGB) gb".contains(q)
+        }
     }
 
     public static func resolve(desiredSlug: String, in region: String, from live: [DropletSize]) -> String? {

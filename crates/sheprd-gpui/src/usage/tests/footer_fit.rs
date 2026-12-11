@@ -55,6 +55,8 @@ fn the_footer_fits_more_than_two_and_follows_resize_in_both_directions(cx: &mut 
         view.config.usage.show = true;
         // The buttons stay in the bar, so usage alone gives way.
         view.config.status_bar.overflow = crate::config::status_bar::Overflow::Shrink;
+        view.config.status_bar.theme = crate::config::status_bar::Button::Label;
+        view.config.status_bar.shortcuts = crate::config::status_bar::Button::Label;
         view.usage = super::super::Usage::showing(super::super::Host::Local, readings());
         view
     });

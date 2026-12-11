@@ -79,22 +79,6 @@ fn by_workspace<'a>(
 }
 
 impl SheprdWindow {
-    /// Each attached chat that currently runs at least one monitor, keyed by
-    /// pane id and sorted so pane reordering in `reconcile_within` never
-    /// registers as a change. Empty (no allocation) when no monitor runs.
-    pub(crate) fn running_monitor_counts(&self) -> Vec<(String, usize)> {
-        let mut counts: Vec<(String, usize)> = self
-            .chats
-            .panes()
-            .filter_map(|chat| {
-                let count = running(chat.session.transcript());
-                (count > 0).then(|| (chat.target.pane_id.clone(), count))
-            })
-            .collect();
-        counts.sort_unstable();
-        counts
-    }
-
     /// The monitors the chats this window attaches to run in each workspace
     /// of `sessions`, the host at `index`'s. Only a running chat's key is
     /// built, so a window with no monitor running walks no agent.

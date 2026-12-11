@@ -7,6 +7,7 @@ mod agents;
 mod approve;
 mod chat;
 mod cli;
+mod commits;
 mod daemon;
 mod drive;
 mod error;

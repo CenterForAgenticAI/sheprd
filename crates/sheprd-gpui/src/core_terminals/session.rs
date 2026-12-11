@@ -484,6 +484,7 @@ impl SheprdWindow {
             core,
             core_answers,
             herdr_1: live.session(),
+            marks: Default::default(),
         }
     }
 }

@@ -17,6 +17,7 @@ import org.sheprd.remote.ui.account.accountLink
 import org.sheprd.remote.ui.account.accountPerson
 import org.sheprd.remote.ui.account.computerLine
 import org.sheprd.remote.ui.account.tightestAccounts
+import org.sheprd.remote.ui.account.troubleLine
 import org.sheprd.remote.ui.account.usageLine
 import org.sheprd.remote.ui.design.AccountFace
 import org.sheprd.remote.ui.design.AccountLink
@@ -31,9 +32,25 @@ class AccountModelsTests {
     fun `the avatar's dot shows the computer that needs a look over one connecting`() {
         assertEquals(AccountLink.CONNECTED, accountLink(machines(MachineLinkState.ONLINE)))
         assertEquals(AccountLink.CONNECTING, accountLink(machines(MachineLinkState.ONLINE, MachineLinkState.CONNECTING)))
-        for (trouble in listOf(MachineLinkState.OFFLINE, MachineLinkState.REVOKED, MachineLinkState.OUTDATED)) {
+        for (trouble in listOf(MachineLinkState.REVOKED, MachineLinkState.OUTDATED)) {
             assertEquals(AccountLink.ATTENTION, accountLink(machines(MachineLinkState.CONNECTING, trouble)))
         }
+    }
+
+    @Test
+    fun `a computer merely offline needs no look`() {
+        assertEquals(AccountLink.CONNECTED, accountLink(machines(MachineLinkState.ONLINE, MachineLinkState.OFFLINE, MachineLinkState.OFFLINE)))
+        assertEquals(AccountLink.CONNECTING, accountLink(machines(MachineLinkState.CONNECTING, MachineLinkState.OFFLINE)))
+        assertEquals(AccountLink.OFFLINE, accountLink(machines(MachineLinkState.OFFLINE, MachineLinkState.OFFLINE)))
+        assertEquals(AccountLink.ATTENTION, accountLink(machines(MachineLinkState.OFFLINE, MachineLinkState.REVOKED)))
+    }
+
+    @Test
+    fun `the sheet says what the exclamation mark is about`() {
+        assertNull(troubleLine(machines(MachineLinkState.ONLINE, MachineLinkState.CONNECTING)))
+        assertNull(troubleLine(machines(MachineLinkState.OFFLINE, MachineLinkState.OFFLINE, MachineLinkState.ONLINE)))
+        assertEquals("1 needs an update", troubleLine(machines(MachineLinkState.OFFLINE, MachineLinkState.OUTDATED)))
+        assertEquals("1 unpaired · 2 need an update", troubleLine(machines(MachineLinkState.REVOKED, MachineLinkState.OUTDATED, MachineLinkState.OUTDATED)))
     }
 
     @Test
@@ -43,12 +60,12 @@ class AccountModelsTests {
     }
 
     @Test
-    fun `usage lists the accounts nearest their limit, one on two computers once`() {
+    fun `usage lists every account with a limit, tightest first, one on two computers once`() {
         fun reading(id: String, used: Double) =
             ProviderReading(id = id, name = id, email = "$id@example.org", windows = listOf(UsageWindow(label = "Weekly", usedPercent = used)))
         val first = ProviderUsage(providers = listOf(reading("codex", 20.0), reading("claude", 80.0), ProviderReading("openrouter", "OpenRouter")))
         val second = ProviderUsage(providers = listOf(reading("claude", 80.0), reading("gemini", 50.0)))
-        assertEquals(listOf("claude", "gemini"), tightestAccounts(listOf(first, second), nowMs = 0).map { it.id })
+        assertEquals(listOf("claude", "gemini", "codex"), tightestAccounts(listOf(first, second), nowMs = 0).map { it.id })
     }
 
     private fun lease(login: String, host: String = "github.com") = GitHubLeaseInfo(host = host, login = login, computerName = "studio")

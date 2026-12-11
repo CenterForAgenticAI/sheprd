@@ -329,6 +329,8 @@ pub(crate) struct SheprdWindow {
     /// Herdr's panes. Pointer motion, wheels, clicks, and focus changes are
     /// not typing.
     pub(crate) last_typed: Option<crate::chat::Typed>,
+    /// What chats sent, for the Library section and the chats' rails.
+    pub(crate) library: crate::library::State,
     /// The status line text the last link this window failed to follow
     /// left, so following the next one can clear it without touching an
     /// unrelated error.
@@ -542,6 +544,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) updater: updater::Updater,
     pub(crate) usage: crate::usage::Usage,
     pub(crate) usage_activity: crate::usage::activity::Activity,
+    pub(crate) usage_you: crate::usage::you::You,
     /// Whether the selected endpoint's refused handshake was announced. Reset
     /// once it has none, so a later refusal is announced again.
     pub(crate) version_notice_shown: bool,
@@ -881,6 +884,9 @@ impl SheprdWindow {
             if self.usage_activity_shown() {
                 self.poll_usage_activity(cx);
             }
+            if self.usage_you_shown() {
+                self.poll_usage_you(cx);
+            }
         }
         self.poll_devices_overview(cx);
         self.poll_demo_journal(cx);
@@ -889,6 +895,7 @@ impl SheprdWindow {
         self.poll_security(cx);
         self.poll_traces(cx);
         self.poll_memory(cx);
+        self.poll_library(cx);
         self.poll_automations(cx);
         self.poll_remote_updates(window, cx);
         if self.update_system_load() {

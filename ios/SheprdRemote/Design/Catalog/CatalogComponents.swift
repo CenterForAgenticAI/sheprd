@@ -25,6 +25,11 @@ enum CatalogSamples {
 
     static let pullRequests: [Home.PullRequest] = [Home.PullRequest.Tone.attention, .held, .waiting, .queued, .ready, .merged, .other]
         .enumerated().map { Home.PullRequest(number: UInt64(400 + $0.offset), url: "https://github.com", tone: $0.element) }
+
+    /// The demo's Library, for its tiles, cards, and rows.
+    static func library(_ kind: LibraryKind) -> [LibraryEntry] {
+        DemoData.library(LibraryQuery(kind: kind)).items.map { LibraryEntry(item: $0, sources: [DemoData.studio.device]) }
+    }
 }
 
 /// Agent icons, status marks, pills, and tiles in every state.
@@ -58,7 +63,7 @@ struct CatalogIdentity: View {
                     }
                 }
             }
-            CatalogSection(title: "Status rail", note: "Differentiate Without Color swaps the capsule for its glyph.") {
+            CatalogSection(title: "Status rail", note: "Dashed while only background work goes on. Differentiate Without Color swaps the capsule for its glyph.") {
                 HStack(spacing: Tokens.Space.xxxl) {
                     ForEach([Home.AgentStatus.blocked, .working, .done], id: \.self) { status in
                         HStack(spacing: Tokens.Space.m) {
@@ -66,8 +71,13 @@ struct CatalogIdentity: View {
                             StatusRail(status: status, glyph: true)
                         }
                     }
+                    HStack(spacing: Tokens.Space.m) {
+                        StatusRail(status: .working, dashed: true).frame(height: 36)
+                        StatusRail(status: .working, dashed: true, glyph: true)
+                    }
                 }
             }
+            CatalogStatusLine()
             CatalogSection(title: "Pills") {
                 PillFlow {
                     TagPill(tag: "ios")
@@ -135,6 +145,11 @@ struct CatalogLists: View {
             } footer: {
                 Text("Swipe right to read, star, or summarize; left to close. Every action is also in the long-press menu.")
             }
+            Section("Chat rows by standing") {
+                ForEach(CatalogSamples.standings) { ChatRowLabel(item: $0) }
+                    // Where Sign in would open the chat.
+                    .environment(\.stackPush, StackPush { _ in })
+            }
             Section("Section headers") {
                 // Stacked on the list's background, as Home draws them
                 // above their rows, not as cells of their own.
@@ -147,6 +162,24 @@ struct CatalogLists: View {
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: Tokens.Space.xs, bottom: 0, trailing: Tokens.Space.xs))
                 .listRowBackground(Color.clear)
+            }
+            Section {
+                HStack(spacing: Tokens.Space.l) {
+                    LibraryTile(kind: .media, count: 612) {}
+                    LibraryTile(kind: .link) {}
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                HStack(alignment: .top, spacing: Tokens.Space.l) {
+                    ForEach(CatalogSamples.library(.media).prefix(2)) { LibraryCard(entry: $0) }
+                }
+                ForEach(LibraryKind.allCases) { kind in
+                    ForEach(CatalogSamples.library(kind).suffix(1)) { LibraryRow(entry: $0) }
+                }
+            } header: {
+                Text("Library")
+            } footer: {
+                Text("Kind tiles, with a count when it is known; a card in grids and strips; a row in lists. A purged file keeps its preview.")
             }
             Section {
                 HStack {

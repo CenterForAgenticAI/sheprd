@@ -10,6 +10,7 @@
 //! launcher = "plus"
 //! layout = "cards"
 //! max_width = 800 # logical pixels; 0 uses the full available width
+//! rail_starts_open = true # false keeps the right-hand pane closed until opened
 //! pi_program = "pi" # the pi-family program a Pi chat starts: "pi", "pi-bolt", or "pig"
 //! code_line_numbers = false
 //! code_stripes = false
@@ -135,6 +136,9 @@ pub struct ChatConfig {
     pub progress_pill: bool,
     /// What draws the right-hand pane beside a native ACP chat (`"luau"`, `"classic"`, or a mod name).
     pub rail: ChatRailMode,
+    /// Whether a chat's right-hand pane starts open; false keeps it closed
+    /// until its header button opens it.
+    pub rail_starts_open: bool,
     /// Show running Codex/Claude conversations over their existing terminal.
     /// Discovery is opt-in and never starts or resumes an agent.
     pub render_existing: bool,
@@ -199,6 +203,7 @@ impl Default for ChatConfig {
             pi_program: PiProgram::default(),
             progress_pill: true,
             rail: ChatRailMode::default(),
+            rail_starts_open: true,
             render_existing: false,
             render_html: HtmlRender::default(),
             wrap_code: false,

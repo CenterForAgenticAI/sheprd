@@ -19,6 +19,8 @@ final class FleetSignals {
         let computer: Computer
         let presentedStatus: LinkStatus
         let isOnline: Bool
+        /// A fresh `home` says the computer's Sheprd is too old for this app.
+        let needsUpdate: Bool
         /// Set only when offline, so online heartbeat timestamps never invalidate.
         let offlineSince: Date?
 
@@ -27,6 +29,7 @@ final class FleetSignals {
                 && lhs.computer.name == rhs.computer.name
                 && lhs.presentedStatus == rhs.presentedStatus
                 && lhs.isOnline == rhs.isOnline
+                && lhs.needsUpdate == rhs.needsUpdate
                 && lhs.offlineSince == rhs.offlineSince
         }
     }
@@ -42,6 +45,9 @@ final class FleetSignals {
 
     private(set) var waiting = 0
     private(set) var connections: [MachineConnection] = []
+    /// The GitHub accounts each computer offers (`github_hosts`), for the
+    /// avatar, which changes without the links changing.
+    private(set) var gitHubAccounts: [[Home.GitHubAccount]] = []
     private(set) var gitHubRepositories: [String] = []
     private(set) var filterWorkspaces: [FilterWorkspace] = []
 
@@ -58,10 +64,13 @@ final class FleetSignals {
                 computer: machine.computer,
                 presentedStatus: presented,
                 isOnline: isOnline,
+                needsUpdate: machine.needsUpdate,
                 offlineSince: offlineSince
             )
         }
         if connections != nextConnections { connections = nextConnections }
+        let nextAccounts = machines.map { $0.home?.githubHosts ?? [] }
+        if gitHubAccounts != nextAccounts { gitHubAccounts = nextAccounts }
 
         var repoSet = Set<String>()
         var nextWorkspaces: [FilterWorkspace] = []

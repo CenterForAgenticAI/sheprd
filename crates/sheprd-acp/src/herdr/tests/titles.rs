@@ -107,7 +107,7 @@ fn with_failures(
         None,
     )
     .unwrap();
-    reporter.handle().report(Activity::Idle);
+    reporter.handle().report(Standing::Idle);
     let fake = Fake {
         label,
         workspace_label,

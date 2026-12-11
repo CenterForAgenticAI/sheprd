@@ -645,7 +645,7 @@ pub(super) fn row(
     } else {
         0.
     };
-    let status_color = indicators.color(status);
+    let status_color = indicators.word_color(status);
     let glyph = glyph_width(font);
     // A workspace's second line carries the counts after its branch, as the
     // TUI does. A one-line row has no branch line, so a trailing column keeps

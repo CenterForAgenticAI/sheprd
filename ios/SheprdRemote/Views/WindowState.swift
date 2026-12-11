@@ -29,8 +29,11 @@ final class WindowState {
         case .idle, .paired, .failed: false
         }
     }
-    /// A Workspaces or Settings sheet covers an iPad window.
+    /// A Workspaces or Settings sheet covers an iPad window, or the
+    /// account sheet a phone's.
     var panelOpen = false
+    /// The account sheet, with Settings, is open over a phone's tabs.
+    var account = false
     /// Chats and terminals on screen: their input is at the bottom, where
     /// the connection toast would cover it.
     var typing = 0
