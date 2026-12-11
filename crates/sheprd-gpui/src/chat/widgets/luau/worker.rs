@@ -12,7 +12,7 @@ use std::{
         OnceLock,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Components loaded at once across the app; loading another pauses the
@@ -20,6 +20,9 @@ use std::{
 pub(super) const MAX_RUNNING: usize = 16;
 /// Timers one component may have waiting.
 pub(super) const MAX_TIMERS: usize = 1;
+/// How long timers may keep a component running, all together, before it
+/// needs a click: each run is bounded, but every one can set another off.
+const MAX_UNTOUCHED: Duration = Duration::from_secs(5);
 
 pub(super) enum Job {
     /// Loads `source` and draws it, replacing what `owner` ran before.
@@ -83,6 +86,8 @@ struct Running {
     run: u64,
     /// Messages from controls so far.
     heard: u64,
+    /// How long it ran since the last click.
+    untouched: Duration,
 }
 
 #[derive(Default)]
@@ -146,7 +151,18 @@ impl Worker {
             })
             .collect();
         for (owner, msg) in due {
+            let Some(running) = self.running.get(&owner) else {
+                continue;
+            };
+            // It keeps what it drew; a click lets its timers run again.
+            if running.untouched >= MAX_UNTOUCHED {
+                continue;
+            }
+            let started = Instant::now();
             self.update(&owner, &msg, false);
+            if let Some(running) = self.running.get_mut(&owner) {
+                running.untouched += started.elapsed();
+            }
         }
     }
 
@@ -180,6 +196,7 @@ impl Worker {
                         loaded: self.loads,
                         run,
                         heard: 0,
+                        untouched: Duration::ZERO,
                     },
                 );
             }
@@ -201,7 +218,10 @@ impl Worker {
         };
         let now = SystemTime::now();
         let run = (owner.key, running.run);
-        running.heard += u64::from(from_user);
+        if from_user {
+            running.heard += 1;
+            running.untouched = Duration::ZERO;
+        }
         let heard = running.heard;
         let effects = match running.module.update(msg, now) {
             Ok(effects) => effects,
@@ -248,5 +268,49 @@ impl Worker {
             running.timers.clear();
         }
         let _ = running.reply.send(Outcome::Drawn { run, heard, tree });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use sheprd_chat_protocol::EntryId;
+
+    #[test]
+    fn timers_stop_once_they_ran_a_component_for_long_enough() {
+        let source = r#"
+            local ui = require("@herdr/ui")
+            return herdr.mod {
+              init = function() return { n = 0 } end,
+              update = function(state) state.n += 1 return state, { herdr.timer(1, "tick") } end,
+              view = function(state) return ui.text(tostring(state.n)) end,
+            }"#;
+        let owner = Owner {
+            chat: 0,
+            key: (EntryId(1), 0),
+        };
+        let mut worker = Worker::default();
+        let (reply, outcomes) = mpsc::channel();
+        worker.load((owner, 1), source, reply);
+        // Fires its timer now, as if it had run for `untouched` already.
+        let tick = |worker: &mut Worker, untouched| {
+            let running = worker.running.get_mut(&owner).unwrap();
+            running.untouched = untouched;
+            for (due, _) in &mut running.timers {
+                *due = Instant::now();
+            }
+            outcomes.try_iter().for_each(drop);
+            worker.fire_timers();
+            outcomes.try_iter().count()
+        };
+        worker.update(&owner, &Data::from("go"), true);
+        assert_eq!(tick(&mut worker, Duration::ZERO), 1);
+        assert!(worker.running[&owner].untouched > Duration::ZERO);
+        assert_eq!(tick(&mut worker, MAX_UNTOUCHED), 0);
+        assert!(worker.running[&owner].timers.is_empty());
+        worker.update(&owner, &Data::from("go"), true);
+        assert_eq!(worker.running[&owner].untouched, Duration::ZERO);
+        assert_eq!(tick(&mut worker, Duration::ZERO), 1, "a click starts over");
     }
 }
