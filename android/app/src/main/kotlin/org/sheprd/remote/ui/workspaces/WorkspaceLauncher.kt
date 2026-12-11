@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -112,6 +113,42 @@ internal suspend fun <T> retryUntilLoaded(load: suspend () -> Result<T>, onFailu
         currentCoroutineContext().ensureActive()
         result.onSuccess { return it }.onFailure(onFailure)
         delay(LOAD_RETRY_MS)
+    }
+}
+
+/** Said of a load that failed without a reason. */
+private const val NO_ANSWER = "The computer did not answer."
+
+/** The agents a workspace's launcher offers, kept while [load] reads them again. */
+@Stable
+internal class LauncherAgentsLoad(private val load: suspend () -> Result<List<AgentChoice>>) {
+    var agents by mutableStateOf<List<AgentChoice>>(emptyList())
+        private set
+
+    /** Why the last load failed, until one succeeds. */
+    var problem by mutableStateOf<String?>(null)
+        private set
+
+    /** Reads the agents on a new connection, trying again until it can; quiet while some are offered. */
+    suspend fun follow() = loaded(retryUntilLoaded(load) { if (agents.isEmpty()) failed(it) })
+
+    /** Reads the agents once, as a pull asks, saying why when it cannot. */
+    suspend fun refresh() {
+        load().onSuccess(::loaded).onFailure(::failed)
+    }
+
+    /** Drops the problem: the computer's own status says why nothing loads now. */
+    fun disconnected() {
+        problem = null
+    }
+
+    private fun loaded(read: List<AgentChoice>) {
+        agents = read
+        problem = null
+    }
+
+    private fun failed(reason: Throwable) {
+        problem = reason.message ?: NO_ANSWER
     }
 }
 

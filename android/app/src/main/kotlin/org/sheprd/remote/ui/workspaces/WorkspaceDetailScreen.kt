@@ -72,7 +72,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import org.sheprd.model.AgentChoice
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
 import org.sheprd.model.ChatItem
@@ -96,9 +95,6 @@ import org.sheprd.remote.ui.design.TagPill
 import org.sheprd.remote.ui.design.TerminalAgentRow
 import org.sheprd.remote.ui.design.UncommittedMark
 import org.sheprd.remote.ui.theme.SheprdColors
-
-/** Said of a load that failed without a reason. */
-private const val NO_ANSWER = "The computer did not answer."
 
 /** How long a pull shows while it redials a computer, as Home's does. */
 private const val REDIAL_SHOWN_MS = 650L
@@ -138,8 +134,7 @@ fun WorkspaceDetailScreen(
     val machine = detail.machine
     val workspace = detail.workspace
 
-    var agents by remember { mutableStateOf<List<AgentChoice>>(emptyList()) }
-    var agentsProblem by remember { mutableStateOf<String?>(null) }
+    val launcher = remember(fleet, key) { LauncherAgentsLoad { fleet.newOptions(key.device).map { it.agents } } }
     var refreshing by remember { mutableStateOf(false) }
     var changedCount by remember { mutableStateOf<Int?>(null) }
     var renaming by remember { mutableStateOf(false) }
@@ -151,15 +146,8 @@ fun WorkspaceDetailScreen(
     var error by remember { mutableStateOf<String?>(null) }
 
     val online = machine?.status == MachineLinkState.ONLINE
-    LaunchedEffect(key, online) {
-        if (!online || agents.isNotEmpty()) return@LaunchedEffect
-        agents = retryUntilLoaded(
-            load = { fleet.newOptions(key.device).map { it.agents } },
-            // A pull can have loaded them while this try was under way.
-            onFailure = { if (agents.isEmpty()) agentsProblem = it.message ?: NO_ANSWER },
-        )
-        agentsProblem = null
-    }
+    // On every connection, as agents can be installed or removed while it is away.
+    LaunchedEffect(launcher, online) { if (online) launcher.follow() else launcher.disconnected() }
     suspend fun loadChangedCount() {
         if (workspace?.branch != null) {
             fleet.loadChanges(key.device, key.workspace, ChangeScope.UNCOMMITTED).onSuccess { changedCount = it.total }
@@ -175,12 +163,7 @@ fun WorkspaceDetailScreen(
         scope.launch {
             if (online) {
                 launch { loadChangedCount() }
-                fleet.newOptions(key.device)
-                    .onSuccess {
-                        agents = it.agents
-                        agentsProblem = null
-                    }
-                    .onFailure { agentsProblem = it.message ?: NO_ANSWER }
+                launcher.refresh()
             } else {
                 fleet.retry(listOf(key.device))
                 // The computer's badge follows the redial from here.
@@ -347,9 +330,9 @@ fun WorkspaceDetailScreen(
                 // Start new tab launcher
                 item {
                     WorkspaceLauncher(
-                        agents = agents,
-                        loadingAgents = online && agents.isEmpty(),
-                        agentsProblem = agentsProblem,
+                        agents = launcher.agents,
+                        loadingAgents = online && launcher.agents.isEmpty(),
+                        agentsProblem = launcher.problem,
                         recentAgent = settings.recentAgent,
                         enabled = starting == null,
                         starting = starting,

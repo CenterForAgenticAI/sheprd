@@ -85,6 +85,63 @@ class RetryUntilLoadedTests {
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
+class LauncherAgentsLoadTests {
+    private val claude = listOf(AgentChoice(id = "claude", name = "Claude"))
+    private val codex = listOf(AgentChoice(id = "codex", name = "Codex"))
+
+    private fun answering(answers: List<Result<List<AgentChoice>>>): LauncherAgentsLoad {
+        val left = ArrayDeque(answers)
+        return LauncherAgentsLoad { left.removeFirst() }
+    }
+
+    @Test
+    fun readsTheAgentsAgainOnEachConnection() = runTest {
+        val launcher = answering(listOf(Result.success(claude), Result.success(codex)))
+        launcher.follow()
+        assertEquals(claude, launcher.agents)
+        launcher.disconnected()
+        assertEquals(claude, launcher.agents)
+        launcher.follow()
+        assertEquals(codex, launcher.agents)
+    }
+
+    @Test
+    fun saysWhyTheFirstLoadFailsUntilItSucceeds() = runTest {
+        val launcher = answering(listOf(Result.failure(IOException("timeout")), Result.success(claude)))
+        val job = launch { launcher.follow() }
+        runCurrent()
+        assertEquals("timeout", launcher.problem)
+        job.join()
+        assertNull(launcher.problem)
+        assertEquals(claude, launcher.agents)
+    }
+
+    @Test
+    fun staysQuietWhenAReconnectFailsWithAgentsOffered() = runTest {
+        val launcher = answering(listOf(Result.success(claude), Result.failure(IOException("reset")), Result.success(codex)))
+        launcher.follow()
+        val job = launch { launcher.follow() }
+        runCurrent()
+        assertNull(launcher.problem)
+        assertEquals(claude, launcher.agents)
+        job.join()
+        assertEquals(codex, launcher.agents)
+    }
+
+    @Test
+    fun aFailedPullKeepsTheAgentsAndSaysWhy() = runTest {
+        val launcher = answering(listOf(Result.success(claude), Result.failure(IOException()), Result.success(codex)))
+        launcher.refresh()
+        launcher.refresh()
+        assertEquals(claude, launcher.agents)
+        assertEquals("The computer did not answer.", launcher.problem)
+        launcher.refresh()
+        assertEquals(codex, launcher.agents)
+        assertNull(launcher.problem)
+    }
+}
+
 class WorktreeDeletionTests {
     @Test
     fun discardsOnlyWhenThereAreChanges() {
