@@ -19,8 +19,8 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   apart at the bottom right: one search across your computers' workspaces,
   chats, messages, and terminals, then pull requests and issues. The avatar at
   the top right of each opens the account sheet: at half height it shows your
-  computers, Mark All Read, Reconnect, Speak Results, Appearance, and the plan
-  limits closest to running out; scrolling up raises it into every setting.
+  computers, Mark All Read, Reconnect, Speak Results, Appearance, and each
+  account's plan limit, tightest first; scrolling up raises it into every setting.
   The avatar is your GitHub picture, and its dot is green when every computer
   is connected, gray while one connects, and orange when one needs a look. New
   Workspace sits in the bar above the tabs and folds into a + beside them as

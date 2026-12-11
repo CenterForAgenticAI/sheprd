@@ -54,7 +54,7 @@ struct AccountStatusTests {
         #expect(AccountSummary.computerLine(status: online, needsUpdate: false, home: nil) == "Idle")
     }
 
-    @Test func usageListsTheAccountsNearestTheirLimitOneOnTwoComputersOnce() {
+    @Test func usageListsEveryAccountWithALimitTightestFirstOneOnTwoComputersOnce() {
         func reading(_ id: String, _ used: Double) -> ProviderReading {
             ProviderReading(id: id, name: id, email: "\(id)@example.org",
                             windows: [UsageWindow(kind: .weekly, label: "Weekly", usedPercent: used)])
@@ -62,7 +62,7 @@ struct AccountStatusTests {
         let first = ProviderUsage(providers: [reading("codex", 20), reading("claude", 80), ProviderReading(id: "openrouter", name: "OpenRouter")])
         let second = ProviderUsage(providers: [reading("claude", 80), reading("gemini", 50)])
         let now = Date(timeIntervalSince1970: 0)
-        #expect(AccountSummary.tightest([first, second], at: now).map(\.reading.id) == ["claude", "gemini"])
+        #expect(AccountSummary.tightest([first, second], at: now).map(\.reading.id) == ["claude", "gemini", "codex"])
     }
 
     @Test func twoAccountsOfOneProviderKeepTheirOwnRows() {

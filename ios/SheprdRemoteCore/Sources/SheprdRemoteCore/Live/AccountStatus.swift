@@ -86,9 +86,9 @@ public enum AccountSummary {
         public let window: UsageWindow
     }
 
-    /// The `limit` accounts closest to their plan's limit, an account
-    /// signed in on several computers counted once.
-    public static func tightest(_ snapshots: [ProviderUsage], at now: Date = .now, limit: Int = 2) -> [Limit] {
+    /// Every account with a plan limit, the closest to running out first,
+    /// an account signed in on several computers counted once.
+    public static func tightest(_ snapshots: [ProviderUsage], at now: Date = .now) -> [Limit] {
         ProviderAccounts.merge(snapshots)
             .compactMap { account -> Limit? in
                 guard let window = account.reading.tightestWindow else { return nil }
@@ -96,8 +96,6 @@ public enum AccountSummary {
                 return Limit(id: "\(account.reading.id)/\(who)", reading: account.reading, window: window)
             }
             .sorted { $0.reading.urgency(at: now) > $1.reading.urgency(at: now) }
-            .prefix(limit)
-            .map { $0 }
     }
 
     /// Where a plan limit stands: "62% used · resets in 2h 18m".

@@ -128,7 +128,7 @@ fn authentication_errors_say_how_to_sign_in() {
     harness.respond(id, json!({"protocolVersion": 1, "agentCapabilities": {}}));
     let id = harness.last_request("session/new")["id"].as_i64().unwrap();
     harness.fail(id, wire::Error::auth_required());
-    let Status::Failed { message } = &harness.transcript().status else {
+    let Status::Failed { message, .. } = &harness.transcript().status else {
         panic!("expected failure");
     };
     assert!(message.contains("/login"), "{message}");

@@ -250,6 +250,8 @@ data class Home(
     data class Summary(
         val connected: Boolean = false,
         val status: TranscriptStatus = TranscriptStatus.Starting,
+        /** Where the chat stands; absent from older computers, which only send [status] and [question]. */
+        val standing: Standing? = null,
         val question: Permission? = null,
         val questions: Int = 0,
         @SerialName("last_text") val lastText: String? = null,
@@ -258,7 +260,33 @@ data class Home(
         @SerialName("turn_started_ms") val turnStartedMs: Long? = null,
         @SerialName("last_turn_ended_ms") val lastTurnEndedMs: Long? = null,
         @SerialName("usage_percent") val usagePercent: Int? = null,
+        /** Work its agent started that runs on past its turn, such as a background shell. */
+        val running: Int = 0,
     )
+
+    /** What a chat is doing, or needs from the person, as the computer reads its transcript. */
+    @Serializable(with = Standing.Serializer::class)
+    enum class Standing(val wire: String) {
+        STARTING("starting"),
+        IDLE("idle"),
+        WORKING("working"),
+        ASKING("asking"),
+        SIGN_IN("sign_in"),
+        FAILED("failed"),
+        EXITED("exited"),
+
+        /** One a newer computer added; a row reads the status instead. */
+        OTHER("");
+
+        object Serializer : KSerializer<Standing> {
+            override val descriptor = PrimitiveSerialDescriptor("Standing", PrimitiveKind.STRING)
+            override fun serialize(encoder: Encoder, value: Standing) = encoder.encodeString(value.wire)
+            override fun deserialize(decoder: Decoder): Standing {
+                val raw = decoder.decodeString()
+                return entries.firstOrNull { it.wire == raw } ?: OTHER
+            }
+        }
+    }
 
     @Serializable(with = RowSummary.Serializer::class)
     sealed class RowSummary {
