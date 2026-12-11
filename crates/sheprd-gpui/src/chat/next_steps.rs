@@ -1,12 +1,13 @@
 //! When the desktop chat offers its agent's suggested next messages
 //! (`::next`, `docs/rich-chat.md`, Suggested next message) as chips above
 //! the composer, as the phone apps do. While an agent that took over the
-//! chat waits for a prompt to receive the conversation, a chip sends one.
+//! chat waits for a prompt to receive the conversation, or after the person
+//! stopped a turn, perhaps by a stray click, a chip offers to continue.
 
 use super::rich::Fence;
 use crate::i18n::fl;
 use sheprd_chat_protocol::{
-    Author, EntryId, EntryKind, Status, Transcript,
+    Author, EntryId, EntryKind, Status, Transcript, TurnEnd,
     directive::{self, Directive},
     next_step::{collect, next_line},
 };
@@ -55,7 +56,8 @@ pub(crate) fn steps(text: &str) -> Vec<String> {
 /// nothing was said after it, the turn is over with nothing waiting on the
 /// person, and it is not the one `dismissed`. An agent that took over
 /// and has not had a prompt since offers one to continue with, as it is
-/// handed the conversation only with a prompt. The composer offers them
+/// handed the conversation only with a prompt, and so does a turn the
+/// person stopped, in case they did not mean to. The composer offers them
 /// only while empty.
 pub(crate) fn offer(transcript: &Transcript, dismissed: Option<EntryId>) -> Option<Offer> {
     if transcript.status != Status::Idle
@@ -83,17 +85,25 @@ pub(crate) fn offer(transcript: &Transcript, dismissed: Option<EntryId>) -> Opti
                     steps,
                 });
             }
-            EntryKind::Handoff(handoff) => {
-                if handoff.kept == 0 || Some(entry.id) == dismissed {
-                    return None;
-                }
-                return Some(Offer {
-                    entry: entry.id,
-                    steps: vec![fl!("chat-next-continue")],
-                });
+            EntryKind::Handoff(handoff) if handoff.kept > 0 => {
+                return continuing(entry.id, dismissed);
+            }
+            // Nothing handed over: nothing to continue.
+            EntryKind::Handoff(_) => return None,
+            EntryKind::Turn(summary) if summary.end == TurnEnd::Cancelled => {
+                return continuing(entry.id, dismissed);
             }
             _ => {}
         }
     }
     None
+}
+
+/// The one suggestion to carry on with, offered by `entry` unless it is the
+/// one `dismissed`.
+fn continuing(entry: EntryId, dismissed: Option<EntryId>) -> Option<Offer> {
+    (Some(entry) != dismissed).then(|| Offer {
+        entry,
+        steps: vec![fl!("chat-next-continue")],
+    })
 }

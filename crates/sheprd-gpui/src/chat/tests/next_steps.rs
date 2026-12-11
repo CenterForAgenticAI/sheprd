@@ -82,7 +82,7 @@ fn an_agent_that_took_over_offers_to_continue_until_prompted() {
     let entries = vec![reply.clone(), handed_over(2, 2), switched];
     let offered = offer(&idle(entries.clone()), None).expect("offered");
     assert_eq!(offered.entry, EntryId(2));
-    assert_eq!(offered.steps, ["Continue where we left off"]);
+    assert_eq!(offered.steps, ["Continue where you left off"]);
     // Dismissed, it offers nothing, not even the earlier reply's.
     assert_eq!(offer(&idle(entries.clone()), Some(EntryId(2))), None);
     // Prompted since, the conversation went with that prompt.
@@ -99,6 +99,32 @@ fn an_agent_that_took_over_offers_to_continue_until_prompted() {
     assert_eq!(offer(&idle(prompted), None), None);
     // With nothing handed over, there is nothing to continue.
     assert_eq!(offer(&idle(vec![reply, handed_over(2, 0)]), None), None);
+}
+
+fn turn(id: u64, end: sheprd_chat_protocol::TurnEnd) -> Entry {
+    Entry {
+        id: EntryId(id),
+        kind: EntryKind::Turn(sheprd_chat_protocol::TurnSummary {
+            duration_ms: 2_000,
+            ended_ms: None,
+            end,
+            tokens: None,
+        }),
+    }
+}
+
+#[test]
+fn a_stopped_turn_offers_to_continue_in_case_it_was_a_stray_click() {
+    use sheprd_chat_protocol::TurnEnd;
+    let reply = agent(1, "Reading the code.\n::next Commit");
+    let stopped = vec![reply.clone(), turn(2, TurnEnd::Cancelled)];
+    let offered = offer(&idle(stopped.clone()), None).expect("offered");
+    assert_eq!(offered.entry, EntryId(2));
+    assert_eq!(offered.steps, ["Continue where you left off"]);
+    assert_eq!(offer(&idle(stopped), Some(EntryId(2))), None);
+    // A turn that ended by itself offers its reply's suggestions instead.
+    let done = offer(&idle(vec![reply, turn(2, TurnEnd::Done)]), None).expect("offered");
+    assert_eq!((done.entry, done.steps), (EntryId(1), vec!["Commit".to_owned()]));
 }
 
 mod window {
