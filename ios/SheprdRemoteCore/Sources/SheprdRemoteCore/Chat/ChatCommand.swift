@@ -41,6 +41,9 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     case submitAuthCode(value: String)
     /// Cancels an in-flight agent sign-in flow.
     case cancelAuth
+    /// Starts an agent that stopped again, continuing its session; only for
+    /// a chat whose `Status.restarts` says it can.
+    case restart
 
     /// Whether the sync bar follows it until the chat shows it: not a
     /// prompt, which shows as sending itself, nor a draft, which is no
@@ -139,6 +142,8 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
             try c.encode(value, forKey: .value)
         case .cancelAuth:
             try c.encode("cancel_auth", forKey: .command)
+        case .restart:
+            try c.encode("restart", forKey: .command)
         }
     }
 }

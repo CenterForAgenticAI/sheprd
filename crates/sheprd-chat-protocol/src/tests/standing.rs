@@ -21,6 +21,7 @@ fn with(status: Status) -> Transcript {
 fn failed() -> Status {
     Status::Failed {
         message: "no answer".into(),
+        restarts: false,
     }
 }
 

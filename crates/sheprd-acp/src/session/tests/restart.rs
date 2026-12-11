@@ -230,3 +230,61 @@ fn history_replayed_before_an_exit_is_replayed_once() {
     respond_as(&mut harness, 1, open["id"].as_i64().unwrap(), json!({}));
     assert_eq!(replayed(&harness), 1);
 }
+
+fn ask_restart(harness: &mut Harness) -> (Flow, CommandId) {
+    let id = CommandId::random();
+    let flow = harness.input(Input::Command {
+        command: Command::Restart,
+        conn: ConnId(1),
+        id,
+    });
+    (flow, id)
+}
+
+#[test]
+fn a_failed_agent_starts_again_when_asked() {
+    let mut harness = harness_with(Config {
+        choices: Some(vec![Agent::Claude, Agent::Codex]),
+        ..config()
+    });
+    harness.session.start();
+    let id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.fail(id, wire::Error::internal_error());
+    assert!(matches!(
+        harness.transcript().status,
+        Status::Failed { restarts: true, .. }
+    ));
+    let client = harness.subscribe(1, false, None);
+    let (flow, id) = ask_restart(&mut harness);
+    assert_eq!(rejection(&drain(&client), id), None);
+    assert!(matches!(
+        flow,
+        Flow::Launch {
+            agent: Agent::Claude,
+            ..
+        }
+    ));
+    assert_eq!(harness.transcript().status, Status::Starting);
+
+    // A second tap finds it starting already.
+    let (_, id) = ask_restart(&mut harness);
+    assert_eq!(rejection(&drain(&client), id), Some(Rejection::NotReady));
+}
+
+#[test]
+fn a_restart_the_chat_cannot_do_is_refused_and_never_offered() {
+    let mut harness = harness_with(config());
+    harness.session.start();
+    let id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.fail(id, wire::Error::internal_error());
+    assert!(matches!(
+        harness.transcript().status,
+        Status::Failed {
+            restarts: false,
+            ..
+        }
+    ));
+    let client = harness.subscribe(1, false, None);
+    let (_, id) = ask_restart(&mut harness);
+    assert_eq!(rejection(&drain(&client), id), Some(Rejection::Unsupported));
+}

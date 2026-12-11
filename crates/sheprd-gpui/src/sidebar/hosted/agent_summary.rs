@@ -305,7 +305,7 @@ fn transcript_activity(transcript: &Transcript, status: AgentStatus) -> Option<S
     }
 
     match &transcript.status {
-        Status::Failed { message } => {
+        Status::Failed { message, .. } => {
             return clean_line(message, MAX_ACTIVITY).or_else(|| Some(fl!("chat-status-failed")));
         }
         Status::Exited { message, .. } => {
