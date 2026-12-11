@@ -14,6 +14,11 @@ ask before something risky such as a push. This plan adds three things:
 
 Read `AGENTS.md` and `docs/automations.md` first.
 
+Mockups: `docs/mockups/automation-visibility/` (`sidebar`, `overview`,
+`confirm`, and `phone`, each an HTML page and its PNG). They are HTML
+sketches in Sheprd's colours, not native captures; existing UI is dimmed
+and what this plan adds is outlined.
+
 ## Why not a coordinator agent
 
 A Moshi-style "Chief" (one agent session that answers other agents'
