@@ -274,11 +274,7 @@ impl SheprdWindow {
         self.navigate_endpoint(&endpoint, NavigationTarget::Workspace(&opened), cx);
     }
 
-    pub(in crate::menu) fn submit_workspace_dialog(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn submit_workspace_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Page::Dialog(action)) = self.menu.page else {
             return;
         };

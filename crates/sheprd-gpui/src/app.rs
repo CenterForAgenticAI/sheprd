@@ -184,6 +184,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         crate::agent_favorites::AgentFavorites::install(cx);
         crate::agent_read::AgentRead::install(cx);
         if !demo {
+            crate::changelog::Changelog::install(cx);
             crate::relay_sharing::RelaySharing::install(cx);
             crate::fleet::Fleet::install(cx);
         }

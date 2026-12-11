@@ -250,10 +250,12 @@ impl Context {
     }
 
     /// Makes this a finder's chat: its first note says how to look, and
-    /// which `places` the person's search knew. Its prompt is no work the
-    /// next chat should hear of.
-    pub(crate) fn find(&mut self, sheprd: Option<&Path>, places: &str) {
-        self.find = Some(note::escape(&find::guide(sheprd, places)));
+    /// which `places` the person's search knew, or, for a quick question
+    /// (`ask`), how to answer it. Its prompt is no work the next chat should
+    /// hear of.
+    pub(crate) fn find(&mut self, sheprd: Option<&Path>, places: &str, ask: bool) {
+        let guide = if ask { find::ask } else { find::guide };
+        self.find = Some(note::escape(&guide(sheprd, places)));
         self.starts = None;
     }
 

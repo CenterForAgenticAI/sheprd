@@ -30,7 +30,7 @@ final class ChatScreenObserver {
     private(set) var name: String
     private(set) var subtitle = ""
     private(set) var promptCount = 0
-    private(set) var hasActivityPanel = false
+    private(set) var runningActivities = 0
     private(set) var usagePercent: Int?
     private(set) var isWorking = false
     private(set) var workingTools: [Tool] = []
@@ -51,6 +51,11 @@ final class ChatScreenObserver {
     @ObservationIgnored private var dismissedQuestion: PermissionId?
     @ObservationIgnored private var lastPushedGeneration = 0
     @ObservationIgnored private var lastLearnedChoices: [OfferedMode]?
+    /// The chat is in front, with nothing over it: what a quick question
+    /// found opens only then, and waits for it otherwise.
+    @ObservationIgnored var reading = false {
+        didSet { if reading, !oldValue { refresh() } }
+    }
     @ObservationIgnored private var queued = false
     @ObservationIgnored private var active = false
     @ObservationIgnored private weak var store: ChatStore?
@@ -214,6 +219,7 @@ final class ChatScreenObserver {
 
         if !hasTranscript { hasTranscript = true }
         if auth != live.auth { auth = live.auth }
+        if reading { model.followAnswer(in: live, of: key) }
 
         let offered = StartChoice.offered(in: raw)
         if offered != lastLearnedChoices {
@@ -227,8 +233,8 @@ final class ChatScreenObserver {
         let nextPrompts = ChatTurns.promptCount(in: raw.entries)
         if promptCount != nextPrompts { promptCount = nextPrompts }
 
-        let nextPanel = raw.hasActivityPanel
-        if hasActivityPanel != nextPanel { hasActivityPanel = nextPanel }
+        let nextRunning = raw.runningActivities
+        if runningActivities != nextRunning { runningActivities = nextRunning }
 
         let nextUsage = raw.usage?.percent
         if usagePercent != nextUsage { usagePercent = nextUsage }

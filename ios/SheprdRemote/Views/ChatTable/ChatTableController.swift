@@ -12,7 +12,10 @@ final class ChatChromeState {
     private(set) var away = false
     private(set) var promptAbove = false
     private(set) var topBarsHidden = false
+    /// The latest prompt as pinned: a brief's goal alone.
     private(set) var latestPrompt: String?
+    /// The latest prompt whole, a brief included, as the prompt panel shows it.
+    private(set) var latestPromptFull: String?
     private(set) var latestTurnId: EntryId?
     @ObservationIgnored weak var controller: ChatTableController?
 
@@ -26,9 +29,17 @@ final class ChatChromeState {
         controller?.showTopBars()
     }
 
-    func updateLatest(prompt: String?, turnId: EntryId?) {
+    func updateLatest(prompt: String?, full: String?, turnId: EntryId?) {
         if latestPrompt != prompt { latestPrompt = prompt }
+        if latestPromptFull != full { latestPromptFull = full }
         if latestTurnId != turnId { latestTurnId = turnId }
+    }
+
+    /// A prompt's plain text as pinned, a brief's goal alone, and whole.
+    nonisolated static func prompt(_ text: String, brief: Bool) -> (pinned: String, full: String) {
+        let full = String(InlineMarkdown.plainSized(PastedEnvelope.unwrap(text)).characters)
+        guard brief else { return (full, full) }
+        return (String(InlineMarkdown.plainSized(BriefOutline(text).goal).characters), full)
     }
 
     func scrollToBottom(animated: Bool) {
@@ -287,16 +298,12 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         interactionStates = snapshot.interactionStates(queued: transcript.queued)
         chatPictures = transcript.pictures.map(GalleryPicture.init)
 
-        let latestPromptText: String? = if case let .user(text, _) = snapshot.turns.last?.first?.kind {
-            if let id = snapshot.latestTurnId, transcript.brief(id) != nil {
-                String(InlineMarkdown.plainSized(BriefOutline(text).goal).characters)
-            } else {
-                String(InlineMarkdown.plainSized(PastedEnvelope.unwrap(text)).characters)
-            }
+        let latest: (pinned: String, full: String)? = if case let .user(text, _) = snapshot.turns.last?.first?.kind {
+            ChatChromeState.prompt(text, brief: snapshot.latestTurnId.flatMap(transcript.brief) != nil)
         } else {
             nil
         }
-        chrome?.updateLatest(prompt: latestPromptText, turnId: snapshot.latestTurnId)
+        chrome?.updateLatest(prompt: latest?.pinned, full: latest?.full, turnId: snapshot.latestTurnId)
 
         var nextIDs: [String] = []
         var nextRows: [String: RowModel] = [:]
