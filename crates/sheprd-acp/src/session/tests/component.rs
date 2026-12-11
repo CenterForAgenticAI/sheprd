@@ -41,6 +41,24 @@ fn a_component_is_updated_in_place_until_the_next_prompt() {
 }
 
 #[test]
+fn a_component_after_linked_pictures_is_updated_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    std::fs::write(dir.path().join("chart.png"), png).unwrap();
+    let mut harness = ready();
+    harness.session.config.cwd = dir.path().to_owned();
+    prompt(&mut harness, 1, "draw it");
+    let text = "Here it is: ![Sales](chart.png)";
+    harness.agent_says(text);
+    show(&mut harness, "table", "one");
+    show(&mut harness, "table", "two");
+    assert_eq!(said(&harness), [text.to_owned(), component::message("two")]);
+    let images = |entry: &&Entry| matches!(entry.kind, EntryKind::Image { .. });
+    let entries = &harness.session.transcript().entries;
+    assert_eq!(entries.iter().filter(images).count(), 1);
+}
+
+#[test]
 fn an_empty_or_oversized_component_is_refused() {
     let mut harness = ready();
     show(&mut harness, "a", " ");

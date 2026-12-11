@@ -178,7 +178,7 @@ impl Props {
         Ok(Input {
             id: self.control_id()?,
             label: self.text("label", MAX_LABEL)?,
-            value: self.text("value", MAX_INPUT)?.unwrap_or_default(),
+            value: self.text("value", MAX_INPUT)?,
             placeholder: self.text("placeholder", MAX_LABEL)?.unwrap_or_default(),
         })
     }

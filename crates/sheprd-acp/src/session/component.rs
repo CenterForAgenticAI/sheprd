@@ -43,6 +43,9 @@ impl<R: FnMut(Update)> Session<R> {
             return Ok(());
         }
         let pushed = self.projector.component(kind);
+        // Pictures the message before it links go first, which gives the
+        // component a later id.
+        let pushed = self.pictures_before(pushed);
         if let Change::Push { entry } = &pushed
             && self.components.len() < MAX_KNOWN
         {

@@ -102,7 +102,8 @@ pub struct Diagram {
 pub struct Input {
     pub id: String,
     pub label: Option<String>,
-    pub value: String,
+    /// What the field shows; without one it keeps what is typed.
+    pub value: Option<String>,
     pub placeholder: String,
 }
 
