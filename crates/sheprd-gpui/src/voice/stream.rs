@@ -1,7 +1,7 @@
 //! Decode incoming MP3 bytes, or a WAV file, on the network worker. The
 //! audio device only consumes decoded samples, so a stalled socket cannot
 //! block its callback.
-use super::{Error, http_agent, wav};
+use super::{Error, http_agent_lenient, wav};
 use rodio::{Player, Source, buffer::SamplesBuffer};
 use std::{
     io::{self, Read, Seek, SeekFrom},
@@ -45,7 +45,7 @@ impl Session {
         }
         let next = Arc::new(Playback {
             kind,
-            agent: http_agent(300),
+            agent: http_agent_lenient(300),
             cancelled: AtomicBool::new(false),
         });
         *active = Some(next.clone());
@@ -217,6 +217,9 @@ pub(super) const LIMIT: u64 = 8 * 1024 * 1024;
 /// The same for bare samples: 24 kHz needs four times MP3's room for the
 /// longest message read, about 11 minutes.
 pub(super) const PCM_LIMIT: u64 = 32 * 1024 * 1024;
+/// The same for the WAV a service of the user's own answers with: at 48 kHz,
+/// the longest message read needs twice the room bare 24 kHz samples do.
+pub(super) const WAV_LIMIT: u64 = 64 * 1024 * 1024;
 
 fn play_to(
     audio: impl Read + Send + Sync + 'static,

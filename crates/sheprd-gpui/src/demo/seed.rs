@@ -95,8 +95,31 @@ pub(super) fn install(
         tracing::warn!(%error, "Could not seed demo trace transcripts");
     }
     seed_memory(&projects_dir, local_projects);
+    seed_library(local_host, local_projects);
     if let Err(error) = seed_sample_mod(&profile.root().join("config")) {
         tracing::warn!(%error, "Could not seed demo sample mod");
+    }
+}
+
+/// Gives the demo's library a few made-up things its agents sent.
+fn seed_library(local_host: &str, projects: &[String]) {
+    let Some(path) = sheprd_library::path() else {
+        return;
+    };
+    if path.exists() {
+        return;
+    }
+    let Ok(mut library) = sheprd_library::Library::open(&path) else {
+        return;
+    };
+    let host = sheprd_library::Host {
+        id: "demo".to_owned(),
+        label: local_host.to_owned(),
+    };
+    for new in crate::library::sample::items(projects) {
+        if let Err(error) = library.record(&host, new) {
+            tracing::warn!(%error, "Could not seed the demo library");
+        }
     }
 }
 

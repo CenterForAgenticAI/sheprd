@@ -42,7 +42,7 @@ enum Outcome {
 impl SheprdWindow {
     /// Set the WSL form's error, which stays with that form.
     fn set_wsl_error(&mut self, error: Option<String>) {
-        if let Some(setup) = &mut self.menu.wsl_setup {
+        if let Some(setup) = &mut self.menu.add.wsl_setup {
             setup.error = error;
         }
     }
@@ -62,7 +62,7 @@ impl SheprdWindow {
             let result = background.await;
             let _ = this.update(cx, |this, cx| {
                 let saved = this.saved_distros();
-                let Some(setup) = &mut this.menu.wsl_setup else {
+                let Some(setup) = &mut this.menu.add.wsl_setup else {
                     return;
                 };
                 setup.distros = match result {
@@ -79,7 +79,7 @@ impl SheprdWindow {
                 cx.notify();
             });
         });
-        self.menu.wsl_setup = Some(WslSetup {
+        self.menu.add.wsl_setup = Some(WslSetup {
             distros: Distros::Loading,
             selected: None,
             session,
@@ -88,7 +88,7 @@ impl SheprdWindow {
             error: None,
         });
         self.set_wsl_error(None);
-        self.menu.page = Some(Page::AddWsl);
+        self.show_add_device(Page::AddWsl, window, cx);
     }
 
     /// The distributions already saved as devices.
@@ -107,15 +107,15 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         let saved = self.saved_distros();
-        let Some(setup) = &mut self.menu.wsl_setup else {
+        let Some(setup) = &mut self.menu.add.wsl_setup else {
             return;
         };
         if setup.session.read(cx).is_composing() {
             return;
         }
         match event.keystroke.key.as_str() {
-            "enter" => self.submit_add_wsl(window, cx),
-            "escape" => self.dismiss_menu(window, cx),
+            "enter" => self.submit_add_wsl(cx),
+            "escape" => self.close_add_device(cx),
             key @ ("up" | "down") => {
                 let Distros::Ready(distros) = &setup.distros else {
                     return;
@@ -147,9 +147,9 @@ impl SheprdWindow {
         window.prevent_default();
     }
 
-    fn submit_add_wsl(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_add_wsl(&mut self, cx: &mut Context<Self>) {
         let saved = self.saved_distros();
-        let Some(setup) = &mut self.menu.wsl_setup else {
+        let Some(setup) = &mut self.menu.add.wsl_setup else {
             return;
         };
         if setup.step != Step::Form {
@@ -178,21 +178,21 @@ impl SheprdWindow {
         let background = cx
             .background_executor()
             .spawn(async move { add(&distro, &session, tmux) });
-        setup.task = Some(cx.spawn_in(window, async move |this, cx| {
+        setup.task = Some(cx.spawn(async move |this, cx| {
             let outcome = background.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let Some(setup) = &mut this.menu.wsl_setup else {
+            let _ = this.update(cx, |this, cx| {
+                let Some(setup) = &mut this.menu.add.wsl_setup else {
                     return;
                 };
                 setup.task = None;
                 match outcome {
                     // The catalog poll shows the device; nothing is left to
                     // say. While a cloud source shows, only this form goes.
-                    Outcome::Saved if this.menu.page != Some(Page::AddWsl) => {
-                        this.menu.wsl_setup = None;
+                    Outcome::Saved if this.menu.add.page != Some(Page::AddWsl) => {
+                        this.menu.add.wsl_setup = None;
                         cx.notify();
                     }
-                    Outcome::Saved => this.dismiss_menu(window, cx),
+                    Outcome::Saved => this.close_add_device(cx),
                     Outcome::Refused(message) => {
                         setup.step = Step::Form;
                         setup.error = Some(message);
@@ -213,7 +213,7 @@ impl SheprdWindow {
         let frame = |pane: Div, cx: &mut Context<Self>| {
             self.add_device_frame("wsl-setup-dialog", "wsl-setup-close", compact, pane, cx)
         };
-        let Some(setup) = &self.menu.wsl_setup else {
+        let Some(setup) = &self.menu.add.wsl_setup else {
             return frame(div(), cx);
         };
         let saved = self.saved_distros();
@@ -275,7 +275,7 @@ impl SheprdWindow {
                                 if added {
                                     return;
                                 }
-                                if let Some(setup) = &mut this.menu.wsl_setup {
+                                if let Some(setup) = &mut this.menu.add.wsl_setup {
                                     setup.selected = Some(pick.clone());
                                     cx.notify();
                                 }
@@ -353,7 +353,7 @@ impl SheprdWindow {
                         Step::Form => fl!("devices-wsl-add"),
                         Step::Checking(_) => fl!("devices-wsl-add-checking"),
                     })
-                    .on_click(cx.listener(|this, _, window, cx| this.submit_add_wsl(window, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.submit_add_wsl(cx))),
             );
         frame(
             div()

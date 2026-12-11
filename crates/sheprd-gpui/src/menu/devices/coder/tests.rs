@@ -17,12 +17,12 @@ fn the_setup_script_defaults_on_for_new_workspaces_only(cx: &mut gpui::TestAppCo
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.open_coder_fixture(window, cx);
-            let wizard = view.menu.coder.as_ref().unwrap();
+            let wizard = view.menu.add.coder.as_ref().unwrap();
             assert_eq!(wizard.choice, Some(Choice::Template("t1".into())));
             assert!(wizard.setup);
             let workspace = wizard.account.as_ref().unwrap().workspaces[0].clone();
             view.choose_coder_workspace(&workspace, cx);
-            assert!(!view.menu.coder.as_ref().unwrap().setup);
+            assert!(!view.menu.add.coder.as_ref().unwrap().setup);
         })
     });
 }

@@ -125,10 +125,12 @@ impl SheprdWindow {
         {
             return;
         }
+        self.observe_nav_history(None, cx);
         let left = self.activity.panel;
         self.activity.pick(ActivityPanel::Workspaces);
         self.activity.return_to = Some(left);
         self.save_chrome();
+        self.observe_nav_history(None, cx);
         cx.notify();
     }
 
@@ -201,6 +203,7 @@ pub(crate) fn list_of(section: ActivityPanel) -> Option<List> {
         | ActivityPanel::Workspaces
         | ActivityPanel::Usage
         | ActivityPanel::Traces
-        | ActivityPanel::Memory => None,
+        | ActivityPanel::Memory
+        | ActivityPanel::Library => None,
     }
 }

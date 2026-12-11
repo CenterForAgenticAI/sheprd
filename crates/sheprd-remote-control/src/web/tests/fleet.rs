@@ -145,6 +145,7 @@ pub(crate) fn admit(state: &Shared, phone: &Phone) {
                 bundle,
                 signature,
                 method: Method::Qr,
+                level: crate::control::fleet::exchange::LEVEL,
             }
         ),
         Answer::Done
@@ -444,6 +445,7 @@ async fn a_join_waits_for_a_person() {
                 bundle: joins[0].bundle.clone(),
                 signature: joins[0].signature.clone(),
                 method: Method::Qr,
+                level: crate::control::fleet::exchange::LEVEL,
             }
         ),
         Answer::Done

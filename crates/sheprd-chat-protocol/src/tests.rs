@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod action_button;
 mod activities;
 mod agents;
 mod assist;
@@ -27,6 +28,7 @@ mod rail;
 mod revisions;
 mod sent_notes;
 mod settings;
+mod standing;
 mod switch;
 mod threads;
 mod wire;

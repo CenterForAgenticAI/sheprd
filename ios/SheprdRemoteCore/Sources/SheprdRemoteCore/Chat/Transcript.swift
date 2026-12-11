@@ -185,18 +185,52 @@ public enum Status: Codable, Hashable, Sendable {
     case starting
     case idle
     case working
-    case failed(message: String)
-    case exited(message: String)
+    /// `restarts` when `ChatCommand.restart` starts the agent again; older
+    /// programs leave it out.
+    case failed(message: String, restarts: Bool = false)
+    case exited(message: String, restarts: Bool = false)
 
-    enum CodingKeys: String, CodingKey { case state, message }
+    enum CodingKeys: String, CodingKey { case state, message, restarts }
+
+    /// The agent failed or its process ended.
+    public var stopped: Bool {
+        switch self {
+        case .failed, .exited: true
+        case .starting, .idle, .working: false
+        }
+    }
+
+    /// Why it stopped; `nil` while it has not.
+    public var message: String? {
+        switch self {
+        case let .failed(message, _), let .exited(message, _): message
+        case .starting, .idle, .working: nil
+        }
+    }
+
+    /// Whether the agent stopped and `ChatCommand.restart` starts it again.
+    public var restarts: Bool {
+        switch self {
+        case let .failed(_, restarts), let .exited(_, restarts): restarts
+        case .starting, .idle, .working: false
+        }
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(String.self, forKey: .state) {
         case "idle": self = .idle
         case "working": self = .working
-        case "failed": self = .failed(message: try c.decode(String.self, forKey: .message))
-        case "exited": self = .exited(message: try c.decode(String.self, forKey: .message))
+        case "failed":
+            self = .failed(
+                message: try c.decode(String.self, forKey: .message),
+                restarts: try c.decodeIfPresent(Bool.self, forKey: .restarts) ?? false
+            )
+        case "exited":
+            self = .exited(
+                message: try c.decode(String.self, forKey: .message),
+                restarts: try c.decodeIfPresent(Bool.self, forKey: .restarts) ?? false
+            )
         default: self = .starting
         }
     }
@@ -207,12 +241,14 @@ public enum Status: Codable, Hashable, Sendable {
         case .starting: try c.encode("starting", forKey: .state)
         case .idle: try c.encode("idle", forKey: .state)
         case .working: try c.encode("working", forKey: .state)
-        case let .failed(message):
+        case let .failed(message, restarts):
             try c.encode("failed", forKey: .state)
             try c.encode(message, forKey: .message)
-        case let .exited(message):
+            if restarts { try c.encode(true, forKey: .restarts) }
+        case let .exited(message, restarts):
             try c.encode("exited", forKey: .state)
             try c.encode(message, forKey: .message)
+            if restarts { try c.encode(true, forKey: .restarts) }
         }
     }
 }

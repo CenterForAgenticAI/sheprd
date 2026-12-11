@@ -120,47 +120,182 @@ async fn page(
     if !app.is_valid() {
         return not_found();
     }
-    let (link, button, hint) = match app.platform {
+    let (link, button, platform_label, hint) = match app.platform {
         Platform::Ios => (
             itms_services(&format!("{base}/manifest.plist?{}", app.query())),
             "Install",
-            "",
+            "iOS",
+            "Confirm Install in the alert, then check your Home Screen. Switching from TestFlight? Delete Sheprd first — your pairings stay in Keychain.",
         ),
         Platform::Android => (
             format!("{base}/app.apk"),
             "Download APK",
-            "<p class=\"hint\">Open the downloaded APK to install.</p>",
+            "Android",
+            "Open the downloaded APK to install. Allow app installs from this browser if asked.",
         ),
     };
     let title = escape(&app.title);
     let version = escape(&app.version);
+    let bundle = escape(&app.bundle);
     let html = format!(
-        r#"<!doctype html>
+        r##"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b0c" media="(prefers-color-scheme: dark)">
 <meta name="robots" content="noindex, nofollow">
 <title>Install {title}</title>
 <style>
-body {{ font: -apple-system-body; font-family: -apple-system, system-ui, sans-serif; margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #111; color: #eee; }}
-main {{ text-align: center; padding: 2rem; }}
-h1 {{ font-size: 1.6rem; margin: 0 0 .25rem; }}
-p {{ color: #aaa; margin: 0 0 2rem; }}
-p.hint {{ font-size: .9rem; margin: 1.25rem 0 0; }}
-a {{ display: inline-block; padding: .9rem 2.4rem; border-radius: 999px; background: #0a84ff; color: #fff; text-decoration: none; font-weight: 600; font-size: 1.1rem; }}
+:root {{
+  color-scheme: light dark;
+  --bg: #f2f2f7;
+  --card: #ffffff;
+  --border: rgba(0, 0, 0, .08);
+  --shadow: 0 12px 32px rgba(0, 0, 0, .08);
+  --fg: #111113;
+  --muted: #6e6e73;
+  --pill-bg: rgba(0, 0, 0, .06);
+  --accent: #007aff;
+  --accent-active: #0062cc;
+}}
+@media (prefers-color-scheme: dark) {{
+  :root {{
+    --bg: #0b0b0c;
+    --card: #1c1c1e;
+    --border: rgba(255, 255, 255, .1);
+    --shadow: 0 16px 40px rgba(0, 0, 0, .45);
+    --fg: #f5f5f7;
+    --muted: #98989d;
+    --pill-bg: rgba(255, 255, 255, .1);
+    --accent: #0a84ff;
+    --accent-active: #006be0;
+  }}
+}}
+* {{ box-sizing: border-box; }}
+body {{
+  margin: 0;
+  min-height: 100svh;
+  padding: max(1.5rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+}}
+main {{
+  width: 100%;
+  max-width: 360px;
+  padding: 2rem 1.5rem 1.75rem;
+  border-radius: 28px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  text-align: center;
+}}
+.icon {{
+  width: 80px;
+  height: 80px;
+  margin: 0 auto 1.15rem;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 8px 20px rgba(214, 95, 42, .28);
+}}
+.icon svg {{ display: block; width: 100%; height: 100%; }}
+h1 {{
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  margin: 0 0 .5rem;
+}}
+.meta {{
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  margin: 0 0 .35rem;
+  color: var(--muted);
+  font-size: .95rem;
+}}
+.pill {{
+  display: inline-block;
+  padding: .15rem .55rem;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  font-size: .78rem;
+  font-weight: 600;
+  color: var(--fg);
+}}
+.bundle {{
+  margin: 0 0 1.6rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .78rem;
+  color: var(--muted);
+  word-break: break-all;
+}}
+a.install {{
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 52px;
+  padding: .85rem 1.5rem;
+  border-radius: 16px;
+  background: var(--accent);
+  color: #fff;
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 1.0625rem;
+  transition: transform .12s ease, background-color .12s ease;
+}}
+a.install:active {{
+  transform: scale(.985);
+  background: var(--accent-active);
+}}
+.hint {{
+  margin: 1.15rem 0 0;
+  color: var(--muted);
+  font-size: .85rem;
+  line-height: 1.45;
+}}
+.expiry {{
+  margin: .9rem 0 0;
+  padding-top: .9rem;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: .78rem;
+}}
 </style>
 </head>
 <body>
 <main>
+<div class="icon" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<defs><linearGradient id="g" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#f39a5a"/><stop offset="1" stop-color="#d65f2a"/></linearGradient></defs>
+<rect width="100" height="100" fill="url(#g)"/>
+<g fill="#fff8f0">
+<path d="M50 50 C60 50 70 60 72 68 C74 76 68 80 61 79 C56 78 54 76 50 76 C46 76 44 78 39 79 C32 80 26 76 28 68 C30 60 40 50 50 50Z"/>
+<ellipse cx="27" cy="45" rx="7" ry="9" transform="rotate(-25 27 45)"/>
+<ellipse cx="41" cy="31" rx="7" ry="10" transform="rotate(-8 41 31)"/>
+<ellipse cx="59" cy="31" rx="7" ry="10" transform="rotate(8 59 31)"/>
+<ellipse cx="73" cy="45" rx="7" ry="9" transform="rotate(25 73 45)"/>
+</g>
+</svg>
+</div>
 <h1>{title}</h1>
-<p>Version {version}</p>
-<a href="{link}">{button}</a>
-{hint}
+<p class="meta"><span>Version {version}</span><span class="pill">{platform_label}</span></p>
+<p class="bundle">{bundle}</p>
+<a class="install" href="{link}">{button}</a>
+<p class="hint">{hint}</p>
+<p class="expiry">Over-the-air link · expires 1 hour after creation or refresh on the computer</p>
 </main>
 </body>
 </html>
-"#,
+"##,
         link = escape(&link),
     );
     (

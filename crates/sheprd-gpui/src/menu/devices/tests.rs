@@ -64,25 +64,27 @@ fn only_a_present_herdr_is_saved_without_a_terminal() {
 }
 
 fn open_form(view: &mut SheprdWindow, step: Step, cx: &mut Context<SheprdWindow>) {
-    view.menu.device_setup = Some(Setup::fixture(step, cx));
-    view.menu.page = Some(Page::AddDevice);
+    view.menu.add.device_setup = Some(Setup::fixture(step, cx));
+    view.menu.add.page = Some(Page::AddDevice);
 }
 
 fn step(view: &SheprdWindow) -> &Step {
-    &view.menu.device_setup.as_ref().unwrap().step
+    &view.menu.add.device_setup.as_ref().unwrap().step
 }
 
 #[gpui::test]
 fn a_saved_device_closes_the_dialog_by_itself(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|window, cx| {
+        // The main window keeps the focus it had: Add Device never took it.
+        let focused = window.focused(cx);
         view.update(cx, |view, cx| {
             open_form(view, Step::Saved, cx);
             view.poll_device_setup(window, cx);
-            assert!(view.menu.page.is_none());
-            assert!(view.menu.device_setup.is_none());
-            assert!(view.focus.is_focused(window));
+            assert!(view.menu.add.page.is_none());
+            assert!(view.menu.add.device_setup.is_none());
         });
+        assert_eq!(window.focused(cx), focused);
     });
 }
 
@@ -160,7 +162,7 @@ fn a_host_already_saved_or_being_added_returns_to_the_form(cx: &mut gpui::TestAp
                 view.device_probed(Err(error), cx);
                 assert!(matches!(step(view), Step::Form));
                 assert_eq!(
-                    view.menu.device_setup.as_ref().unwrap().error(),
+                    view.menu.add.device_setup.as_ref().unwrap().error(),
                     Some(message)
                 );
             }

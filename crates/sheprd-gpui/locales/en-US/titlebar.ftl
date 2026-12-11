@@ -3,6 +3,8 @@
 
 titlebar-back = Back
 titlebar-forward = Forward
+titlebar-back-to = Back: { $target }
+titlebar-forward-to = Forward: { $target }
 # The button that shows or hides the sidebar, as a screen reader names it.
 titlebar-sidebar = Sidebar
 # The button that shows or hides the details pane beside the terminals.

@@ -50,6 +50,7 @@
 //! another relay, and it costs no round trip.
 
 use crate::RouteId;
+use sha2::{Digest, Sha256};
 
 /// The ALPN protocol id peers and relay agree on.
 pub const ALPN: &[u8] = b"sheprd-relay/1";
@@ -73,6 +74,17 @@ pub const MAX_INVITATION_SECS: u16 = 12 * 60 * 60;
 pub const MAX_INVITATION: usize = 4096;
 /// The most bytes one link-preview card may hold.
 pub const MAX_CARD: usize = 384 * 1024;
+/// The most bytes one sealed static session snapshot may hold (1 MiB).
+pub const MAX_STATIC_SHARE: usize = 1024 * 1024;
+/// The longest lifetime a static session snapshot may ask for on the wire:
+/// 7 days. Each relay enforces its own configured maximum on top of this.
+pub const MAX_STATIC_SHARE_SECS: u32 = 7 * 24 * 60 * 60;
+/// A static snapshot's owner delete token length.
+pub const DELETE_TOKEN_LEN: usize = 32;
+/// A random secret allowing the publisher to delete a static snapshot early.
+pub type DeleteToken = [u8; DELETE_TOKEN_LEN];
+/// Domain separator for hashing a static snapshot's delete token.
+pub const STATIC_DELETE_DOMAIN: &[u8] = b"sheprd-relay/static-delete/v1\0";
 /// An invitation's public id.
 pub type InvitationId = [u8; INVITATION_ID_LEN];
 pub const INVITATION_ID_LEN: usize = 16;
@@ -84,17 +96,24 @@ pub type Signature = [u8; SIGNATURE_LEN];
 
 const LISTEN: u8 = 0x01;
 const DIAL: u8 = 0x02;
+const PUBLISH_STATIC: u8 = 0x03;
+const DELETE_STATIC: u8 = 0x04;
 const DIAL_KEYS: u8 = 0x20;
 const PAIRING_KEY: u8 = 0x21;
 const INVITATION: u8 = 0x22;
 const INVITATION_HEADER: usize = 1 + INVITATION_ID_LEN + 2 + 2;
 const CARD: u8 = 0x23;
 const CARD_HEADER: usize = 1 + INVITATION_ID_LEN + 2 + 4;
+const PUBLISH_STATIC_HEADER: usize =
+    1 + INVITATION_ID_LEN + 4 + DELETE_TOKEN_LEN + 4 + INVITATION_ID_LEN + 4 + 1;
+const DELETE_STATIC_HEADER: usize = 1 + INVITATION_ID_LEN + DELETE_TOKEN_LEN + 1;
 pub const KEY_LEN: usize = 33;
 pub const SIGNATURE_LEN: usize = 64;
 const DIAL_LEN: usize = 1 + 32 + KEY_LEN + SIGNATURE_LEN;
 /// The longest request: a listen with a 255-byte token.
 pub const MAX_REQUEST: usize = 1 + KEY_LEN + SIGNATURE_LEN + 1 + 255;
+const _: () = assert!(MAX_REQUEST >= PUBLISH_STATIC_HEADER + 255);
+const _: () = assert!(MAX_REQUEST >= DELETE_STATIC_HEADER + 255);
 /// The longest listener message: a card of the longest length.
 pub const MAX_MESSAGE: usize = CARD_HEADER + MAX_CARD;
 /// The longest listener message other than a card. Past it, a relay holds
@@ -116,6 +135,26 @@ pub enum Request {
         key: Key,
         route: RouteId,
         signature: Signature,
+    },
+    /// Publish an encrypted static session snapshot (and optional PNG card)
+    /// that stays on the relay for `seconds` even after the publisher disconnects.
+    /// After the relay answers `Status::Ok` to this header, the client writes
+    /// `payload_len` sealed bytes followed by `card_len` PNG bytes.
+    PublishStatic {
+        id: InvitationId,
+        seconds: u32,
+        delete_hash: [u8; DELETE_TOKEN_LEN],
+        payload_len: u32,
+        card_id: InvitationId,
+        card_len: u32,
+        token: Vec<u8>,
+    },
+    /// Delete a previously published static snapshot (and its card) early by
+    /// proving its `delete_token`.
+    DeleteStatic {
+        id: InvitationId,
+        delete_token: DeleteToken,
+        token: Vec<u8>,
     },
 }
 
@@ -155,6 +194,8 @@ pub enum Malformed {
     Invitation,
     /// A card is empty or longer than [`MAX_CARD`].
     Card,
+    /// A static snapshot is empty or longer than [`MAX_STATIC_SHARE`].
+    StaticShare,
     /// A token longer than 255 bytes cannot be encoded.
     Token,
 }
@@ -204,6 +245,53 @@ impl Request {
                 bytes.extend_from_slice(signature);
                 Ok(bytes)
             }
+            Self::PublishStatic {
+                id,
+                seconds,
+                delete_hash,
+                payload_len,
+                card_id,
+                card_len,
+                token,
+            } => {
+                if *seconds == 0 || *seconds > MAX_STATIC_SHARE_SECS {
+                    return Err(Malformed::Lifetime);
+                }
+                let payload = usize::try_from(*payload_len).map_err(|_| Malformed::StaticShare)?;
+                if payload == 0 || payload > MAX_STATIC_SHARE {
+                    return Err(Malformed::StaticShare);
+                }
+                let card = usize::try_from(*card_len).map_err(|_| Malformed::Card)?;
+                if card > MAX_CARD || (card == 0 && *card_id != [0; INVITATION_ID_LEN]) {
+                    return Err(Malformed::Card);
+                }
+                let token_len = u8::try_from(token.len()).map_err(|_| Malformed::Token)?;
+                let mut bytes = Vec::with_capacity(PUBLISH_STATIC_HEADER + token.len());
+                bytes.push(PUBLISH_STATIC);
+                bytes.extend_from_slice(id);
+                bytes.extend_from_slice(&seconds.to_be_bytes());
+                bytes.extend_from_slice(delete_hash);
+                bytes.extend_from_slice(&payload_len.to_be_bytes());
+                bytes.extend_from_slice(card_id);
+                bytes.extend_from_slice(&card_len.to_be_bytes());
+                bytes.push(token_len);
+                bytes.extend_from_slice(token);
+                Ok(bytes)
+            }
+            Self::DeleteStatic {
+                id,
+                delete_token,
+                token,
+            } => {
+                let token_len = u8::try_from(token.len()).map_err(|_| Malformed::Token)?;
+                let mut bytes = Vec::with_capacity(DELETE_STATIC_HEADER + token.len());
+                bytes.push(DELETE_STATIC);
+                bytes.extend_from_slice(id);
+                bytes.extend_from_slice(delete_token);
+                bytes.push(token_len);
+                bytes.extend_from_slice(token);
+                Ok(bytes)
+            }
         }
     }
 
@@ -242,6 +330,72 @@ impl Request {
                     Self::Listen {
                         key: array(&bytes[1..=KEY_LEN]),
                         signature: array(&bytes[1 + KEY_LEN..header - 1]),
+                        token: token.to_vec(),
+                    },
+                    total,
+                ))
+            }
+            PUBLISH_STATIC => {
+                let Some(header) = bytes.get(..PUBLISH_STATIC_HEADER) else {
+                    return Ok(Parse::Need(PUBLISH_STATIC_HEADER));
+                };
+                let id = array(&header[1..1 + INVITATION_ID_LEN]);
+                let mut at = 1 + INVITATION_ID_LEN;
+                let seconds = u32::from_be_bytes(array(&header[at..at + 4]));
+                at += 4;
+                if seconds == 0 || seconds > MAX_STATIC_SHARE_SECS {
+                    return Err(Malformed::Lifetime);
+                }
+                let delete_hash = array(&header[at..at + DELETE_TOKEN_LEN]);
+                at += DELETE_TOKEN_LEN;
+                let payload_len = u32::from_be_bytes(array(&header[at..at + 4]));
+                at += 4;
+                let payload = usize::try_from(payload_len).map_err(|_| Malformed::StaticShare)?;
+                if payload == 0 || payload > MAX_STATIC_SHARE {
+                    return Err(Malformed::StaticShare);
+                }
+                let card_id = array(&header[at..at + INVITATION_ID_LEN]);
+                at += INVITATION_ID_LEN;
+                let card_len = u32::from_be_bytes(array(&header[at..at + 4]));
+                at += 4;
+                let card = usize::try_from(card_len).map_err(|_| Malformed::Card)?;
+                if card > MAX_CARD || (card == 0 && card_id != [0; INVITATION_ID_LEN]) {
+                    return Err(Malformed::Card);
+                }
+                let token_len = usize::from(header[at]);
+                let total = PUBLISH_STATIC_HEADER + token_len;
+                let Some(token) = bytes.get(PUBLISH_STATIC_HEADER..total) else {
+                    return Ok(Parse::Need(total));
+                };
+                Ok(Parse::Done(
+                    Self::PublishStatic {
+                        id,
+                        seconds,
+                        delete_hash,
+                        payload_len,
+                        card_id,
+                        card_len,
+                        token: token.to_vec(),
+                    },
+                    total,
+                ))
+            }
+            DELETE_STATIC => {
+                let Some(header) = bytes.get(..DELETE_STATIC_HEADER) else {
+                    return Ok(Parse::Need(DELETE_STATIC_HEADER));
+                };
+                let id = array(&header[1..1 + INVITATION_ID_LEN]);
+                let at = 1 + INVITATION_ID_LEN;
+                let delete_token = array(&header[at..at + DELETE_TOKEN_LEN]);
+                let token_len = usize::from(header[at + DELETE_TOKEN_LEN]);
+                let total = DELETE_STATIC_HEADER + token_len;
+                let Some(token) = bytes.get(DELETE_STATIC_HEADER..total) else {
+                    return Ok(Parse::Need(total));
+                };
+                Ok(Parse::Done(
+                    Self::DeleteStatic {
+                        id,
+                        delete_token,
                         token: token.to_vec(),
                     },
                     total,
@@ -493,4 +647,13 @@ pub fn listen_signed(exported: &[u8; EXPORTER_LEN]) -> Vec<u8> {
 #[must_use]
 pub fn dial_signed(exported: &[u8; EXPORTER_LEN], route: &RouteId) -> Vec<u8> {
     [DIAL_CONTEXT, exported, route.as_bytes()].concat()
+}
+
+/// Domain-separated SHA-256 digest of a static snapshot's delete token.
+#[must_use]
+pub fn static_delete_hash(token: &DeleteToken) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(STATIC_DELETE_DOMAIN);
+    hasher.update(token);
+    hasher.finalize().into()
 }

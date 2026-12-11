@@ -308,6 +308,18 @@ fn program_status_follows_the_transcript() {
         ..Transcript::default()
     };
     assert_eq!(program_status(&idle), "idle");
+    let signing_in = Transcript {
+        auth: Some(sheprd_chat_protocol::AuthPrompt {
+            agent: "claude".into(),
+            agent_name: "Claude".into(),
+            methods: Vec::new(),
+            state: sheprd_chat_protocol::AuthState::Required {
+                message: "Sign in".into(),
+            },
+        }),
+        ..idle
+    };
+    assert_eq!(program_status(&signing_in), "blocked:kind=auth");
 }
 
 #[test]

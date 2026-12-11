@@ -254,7 +254,7 @@ impl fmt::Display for Plan {
                 writeln!(
                     f,
                     "    {}",
-                    crate::script::input_label(for_each, trigger.batch)
+                    crate::script::trigger_input_label(&trigger.schedule, for_each, trigger.batch)
                 )?;
             }
             if trigger.steps.is_empty() {

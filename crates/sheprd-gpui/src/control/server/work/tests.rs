@@ -2,6 +2,7 @@
 use super::*;
 use crate::sidebar::layout_tests::{REPO_KEY, fixture_window, snapshot};
 
+mod closing;
 mod core_only;
 mod dialogs;
 mod identity;

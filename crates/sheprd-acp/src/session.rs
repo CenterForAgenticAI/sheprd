@@ -15,9 +15,11 @@ mod guests;
 mod harness;
 mod keep;
 mod known;
+mod library;
 mod picks;
 mod pictures;
 mod pull_requests;
+mod repositories;
 mod reset;
 mod sign_in;
 mod steer;
@@ -37,7 +39,7 @@ use acp::v1 as wire;
 use crossbeam_channel::{Sender, TrySendError};
 use sheprd_chat_protocol::{
     Agent, ByeReason, Change, Command, CommandId, Cursor, Draft, Harnesses, Origin, PermissionId,
-    Queued, Rejection, ServerMessage, Status, Transcript, VERSION,
+    Queued, Rejection, ServerMessage, Standing, Status, Transcript, VERSION,
 };
 use uuid::Uuid;
 
@@ -144,18 +146,11 @@ pub(crate) enum Flow {
     },
 }
 
-/// What Herdr is told about the pane.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Activity {
-    Idle,
-    Working,
-    Blocked,
-}
-
 /// What the session passes on for Herdr.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Update {
-    Activity(Activity),
+    /// Where the chat stands now, which Herdr shows for the pane.
+    Standing(Standing),
     /// The chat switched to another built-in agent, which starts next.
     Harness(Agent),
     /// The agent's session opened with this id, new or continued.
@@ -246,7 +241,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// What the agent takes in a prompt besides text, from its handshake.
     accepts: crate::files::Accepts,
     acp_session: Option<wire::SessionId>,
-    activity: Option<Activity>,
+    standing: Option<Standing>,
     asked: HashMap<PermissionId, Asked>,
     /// Whether this harness already sent ACP `authenticate`.
     auth_attempted: bool,
@@ -315,7 +310,11 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// for their words that comes next takes.
     replayed_note: Option<String>,
     report: R,
+    /// The repositories of the folders this turn's commands ran in.
+    repositories: repositories::Repositories,
     seq: u64,
+    /// What the chat sends, kept in the host's library.
+    shared: library::Shared,
     /// Prompts steered into the running turn, as sent, until the agent
     /// takes them or they go as the next prompt.
     steering: HashMap<CommandId, commands::Outgoing>,
@@ -412,7 +411,7 @@ impl<R: FnMut(Update)> Session<R> {
             accepts: crate::files::Accepts::default(),
             acp_session: None,
             checkpoint: None,
-            activity: None,
+            standing: None,
             asked: HashMap::new(),
             auth_attempted: false,
             auth_methods: Vec::new(),
@@ -452,7 +451,9 @@ impl<R: FnMut(Update)> Session<R> {
             ready: false,
             replayed_note: None,
             report,
+            repositories: repositories::Repositories::default(),
             seq: 0,
+            shared: library::Shared::default(),
             steering: HashMap::new(),
             subscribers: Vec::new(),
             thread,
@@ -495,7 +496,7 @@ impl<R: FnMut(Update)> Session<R> {
             serde_json::Value::Bool(true),
         )]));
         self.request("initialize", &request, Pending::Initialize);
-        self.report_activity();
+        self.report_standing();
     }
 
     pub(crate) fn handle(&mut self, input: Input) -> Flow {
@@ -710,8 +711,9 @@ impl<R: FnMut(Update)> Session<R> {
                 count: self.remote_clients(),
             });
         }
-        self.report_activity();
+        self.report_standing();
         self.pictures_after(&change);
+        self.share(&change);
         // Clipping an old call is no new work: it announces no pull request.
         if !self.compacting {
             self.find_pull_requests(&change);
@@ -755,17 +757,11 @@ impl<R: FnMut(Update)> Session<R> {
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 
-    fn report_activity(&mut self) {
-        let activity = if self.transcript.is_blocked() {
-            Activity::Blocked
-        } else if matches!(self.transcript.status, Status::Working) {
-            Activity::Working
-        } else {
-            Activity::Idle
-        };
-        if self.activity != Some(activity) {
-            self.activity = Some(activity);
-            (self.report)(Update::Activity(activity));
+    fn report_standing(&mut self) {
+        let standing = self.transcript.standing();
+        if self.standing != Some(standing) {
+            self.standing = Some(standing);
+            (self.report)(Update::Standing(standing));
         }
     }
 
@@ -903,8 +899,10 @@ impl<R: FnMut(Update)> Session<R> {
             .projector
             .notice(sheprd_chat_protocol::NoticeLevel::Error, message);
         self.emit(notice);
+        let restarts = self.restarts();
         self.status(Status::Failed {
             message: message.to_owned(),
+            restarts,
         });
         self.clear_queue();
         self.drop_guests(Rejection::NotReady);

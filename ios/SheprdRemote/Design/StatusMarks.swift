@@ -42,6 +42,18 @@ extension Home.AgentStatus {
         }
     }
 
+    /// The status's color for text (`Tokens.StatusInk`), at least 4.5:1,
+    /// such as "Needs you" or a working timer.
+    var ink: Color {
+        switch self {
+        case .blocked: Tokens.StatusInk.blocked
+        case .working: Tokens.StatusInk.working
+        case .done: Tokens.StatusInk.done
+        case .idle: Tokens.StatusInk.idle
+        case .unknown: Tokens.StatusInk.unknown
+        }
+    }
+
     /// The shape used alongside or in place of color when Differentiate
     /// Without Color is enabled: none while idle or unknown.
     var railSymbol: String? {
@@ -66,32 +78,56 @@ extension Home.AgentStatus {
 
 /// A slim leading status rail on an agent row: red when it needs you,
 /// amber while working, teal when done, and hidden while idle or unknown.
+/// Dashed when the turn ended and only background work goes on.
 /// When Differentiate Without Color is enabled, draws a distinct SF Symbol
 /// instead of a bare colored capsule so status does not rely on color alone.
 struct StatusRail: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     var status: Home.AgentStatus
-    var asking = false
+    var dashed = false
     /// Draws the glyph whatever the setting, as the catalog shows it;
     /// `nil` follows Differentiate Without Color.
     var glyph: Bool?
 
-    private var shown: Home.AgentStatus { asking ? .blocked : status }
+    /// The symbol in place of a dashed rail: the ring and dot its row's
+    /// `StatusGlyph` shows.
+    static let dashedSymbol = "smallcircle.filled.circle"
+    /// A dashed rail's dashes and the gaps between them.
+    static let dash: CGFloat = 5
+
+    private var label: String { dashed ? String(localized: "Still running") : status.label }
 
     var body: some View {
-        if let symbol = shown.railSymbol {
+        if let symbol = dashed ? Self.dashedSymbol : status.railSymbol {
             if glyph ?? differentiateWithoutColor {
                 Image(systemName: symbol)
                     .font(.system(size: Tokens.Icon.xs, weight: .semibold))
-                    .foregroundStyle(shown.color)
+                    .foregroundStyle(status.color)
                     .frame(width: Tokens.Icon.xs, height: Tokens.Icon.xs)
-                    .accessibilityLabel(shown.label)
+                    .accessibilityLabel(label)
+            } else if dashed {
+                RailLine()
+                    .stroke(status.color, style: StrokeStyle(lineWidth: Tokens.Size.statusRail, dash: [Self.dash, Self.dash]))
+                    .frame(width: Tokens.Size.statusRail)
+                    .clipShape(.capsule)
+                    .accessibilityElement()
+                    .accessibilityLabel(label)
             } else {
                 Capsule()
-                    .fill(shown.color)
+                    .fill(status.color)
                     .frame(width: Tokens.Size.statusRail)
-                    .accessibilityLabel(shown.label)
+                    .accessibilityLabel(label)
             }
+        }
+    }
+}
+
+/// A line down the middle of its frame, which a dashed `StatusRail` strokes.
+private struct RailLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
         }
     }
 }
@@ -101,11 +137,13 @@ struct StatusRail: View {
 private struct LeadingStatusRailModifier: ViewModifier {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     var status: Home.AgentStatus
-    var asking = false
+    var dashed: Bool
+    var spoken: Bool
 
     func body(content: Content) -> some View {
         content.overlay(alignment: differentiateWithoutColor ? .topLeading : .leading) {
-            StatusRail(status: status, asking: asking)
+            StatusRail(status: status, dashed: dashed)
+                .accessibilityHidden(!spoken)
                 .padding(.vertical, differentiateWithoutColor ? 4 : 2)
                 .offset(x: differentiateWithoutColor ? -16 : -11)
         }
@@ -113,9 +151,10 @@ private struct LeadingStatusRailModifier: ViewModifier {
 }
 
 extension View {
-    /// A `StatusRail` in this row's leading margin.
-    func leadingStatusRail(status: Home.AgentStatus, asking: Bool = false) -> some View {
-        modifier(LeadingStatusRailModifier(status: status, asking: asking))
+    /// A `StatusRail` in this row's leading margin; not `spoken` in a row
+    /// whose `StatusLine` already says it.
+    func leadingStatusRail(status: Home.AgentStatus, dashed: Bool = false, spoken: Bool = true) -> some View {
+        modifier(LeadingStatusRailModifier(status: status, dashed: dashed, spoken: spoken))
     }
 }
 

@@ -163,6 +163,10 @@ struct Mockup: View {
         case ("nearby", "B"): OpenNearbyCapsule(state: state)
         case ("nearby", "C"): OpenNearbySheet(state: state)
         case ("nearby", "D"): OpenNearbyFollow(state: state)
+        case ("context", "A"): ContextSections(state: state)
+        case ("context", "B"): ContextAttention(state: state)
+        case ("context", "C"): ContextTabs(state: state)
+        case ("context", "D"): ContextHub(state: state)
         default: Text("No mockup \(screen) \(variant)")
         }
     }
@@ -170,6 +174,8 @@ struct Mockup: View {
 
 struct Catalog: View {
     private let entries: [(String, String, Int)] = [
+        ("context", "A", 0), ("context", "A", 1), ("context", "B", 0), ("context", "B", 1),
+        ("context", "C", 0), ("context", "C", 1), ("context", "D", 0), ("context", "D", 1),
         ("pair", "A", 0), ("pair", "A", 1), ("pair", "B", 0), ("pair", "B", 1), ("pair", "C", 0), ("pair", "C", 1),
         ("home", "A", 0), ("home", "B", 0), ("home", "C", 0),
         ("chat", "A", 0), ("chat", "B", 0), ("chat", "C", 0),

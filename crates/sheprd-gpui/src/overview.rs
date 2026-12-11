@@ -264,6 +264,7 @@ impl SheprdWindow {
                 live,
                 &self.overview.since,
                 pr,
+                |agent| self.herdr_reading(index, agent).turn(),
                 crate::notification_mutes::Mutes::any(cx),
             ));
             // This computer's Herdr 2 agents follow its Herdr 1 ones.
@@ -398,9 +399,12 @@ impl SheprdWindow {
             else {
                 continue;
             };
-            self.overview
-                .since
-                .observe(&endpoint.id, &snapshot.agents, now);
+            for agent in &snapshot.agents {
+                let status = self.herdr_reading(index, agent).turn();
+                self.overview
+                    .since
+                    .observe_one(&endpoint.id, &agent.pane_id, status, now);
+            }
             live.insert(
                 &endpoint.id,
                 snapshot

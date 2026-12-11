@@ -387,10 +387,36 @@ fn extras(row: &ChatRow, transcript: &Transcript) -> Markup {
                 }
             }
             @match &transcript.status {
-                Status::Failed { message } | Status::Exited { message, .. } => {
+                Status::Failed { message, .. } | Status::Exited { message, .. } => {
                     div class="card border-red/50 text-sm" { b class="text-red" { "The agent stopped. " } (message) }
                 }
                 _ => {}
+            }
+        }
+    }
+}
+
+/// An agent's reply: its Markdown, with each row of action buttons drawn
+/// as links styled as buttons, the first the primary one.
+pub(super) fn agent_text(text: &str) -> Markup {
+    use crate::push::directives::{Segment, segments};
+    let segments = segments(text, super::safe_href);
+    // Each segment is parsed alone; the whole reply's link definitions let
+    // a `[label][ref]` resolve across a row of buttons.
+    let whole = (segments.len() > 1).then(|| pulldown_cmark::Parser::new_ext(text, super::OPTIONS));
+    let defs = whole
+        .as_ref()
+        .map(pulldown_cmark::Parser::reference_definitions);
+    html! {
+        @for segment in segments {
+            @match segment {
+                Segment::Markdown(text) => (super::markdown_with(&text, defs)),
+                Segment::Buttons(row) => div class="action-row" {
+                    @for (index, button) in row.iter().enumerate() {
+                        a class={ "action-btn" @if index == 0 { " action-btn-primary" } }
+                            href=(button.url) target="_blank" rel="noopener noreferrer" { (button.label) }
+                    }
+                },
             }
         }
     }
@@ -408,7 +434,7 @@ fn entry_view(entry: &Entry, focus: bool) -> Markup {
         },
         EntryKind::Agent { text } => html! {
             div class={ "prose " @if focus { "text-[15.5px]" } } {
-                (markdown(&crate::push::directives::without_next_steps(text)))
+                (agent_text(text))
             }
         },
         EntryKind::Thought { text } => html! {

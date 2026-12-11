@@ -98,18 +98,65 @@ final class HomeListTests: XCTestCase {
         }
     }
 
-    func testAQuestionIsACardAndAWorkingTurnCounts() throws {
+    func testAQuestionIsACardAndAWorkingTurnCountsInItsLine() throws {
         let contents = state(HomeListBuilder(), rows()).contents.values
         for content in contents {
             guard content.id.hasPrefix("chat/"), case let .chat(item)? = rows().first(where: { $0.id == content.id }) else { continue }
             XCTAssertEqual(content.card != nil, item.question != nil, content.id)
             if item.working, item.chat.summary?.turnStartedMs != nil {
-                guard case .timer = content.face.trailing else { return XCTFail("\(content.id) works without its timer") }
+                guard case .running? = content.face.line?.clock else { return XCTFail("\(content.id) works without its time") }
+                XCTAssertEqual(content.face.trailing, .none, "\(content.id) says its time twice")
             }
         }
-        XCTAssertEqual(HomeRowContent.elapsed(42), "0:42")
-        XCTAssertEqual(HomeRowContent.elapsed(12 * 60 + 5), "12:05")
-        XCTAssertEqual(HomeRowContent.elapsed(3723), "1:02:03")
+    }
+
+    /// A demo chat's row with its summary as `change` leaves it.
+    private func content(lastAnswer: Date? = nil, _ change: (inout Home.ChatRow) -> Void) throws -> HomeRowContent {
+        let item = try XCTUnwrap(rows().compactMap { row -> ChatItem? in
+            if case let .chat(item) = row, item.question == nil { item } else { nil }
+        }.first)
+        var chat = item.chat
+        chat.status = .idle
+        chat.unread = nil
+        change(&chat)
+        let row = HomeRow.chat(ChatItem(computer: item.computer, workspace: item.workspace, chat: chat, lastAnswer: lastAnswer))
+        return HomeRowContent.make(row, grouped: false, pullRequest: nil, now: now)
+    }
+
+    func testAStoppedAgentsRowHasItsLineRailAndButton() throws {
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        let style = HomeRowStyle(traits: traits, titleLines: 1, detailLines: 1)
+        let layout = { (content: HomeRowContent) in content.layout(style, width: 360, leading: 20, trailing: 20) }
+        let answered = now.addingTimeInterval(-660)
+        let failed = try content(lastAnswer: answered) {
+            $0.summary?.standing = .failed
+            $0.summary?.status = .failed(message: "agent stopped answering", restarts: true)
+        }
+        XCTAssertEqual(failed.face.line?.words, "Failed · agent stopped answering")
+        XCTAssertEqual(failed.face.rail, .blocked)
+        XCTAssertEqual(failed.face.trailing, .time("11m", unread: false))
+        let shown = layout(failed)
+        XCTAssertGreaterThanOrEqual(shown.status.minY, shown.title.maxY)
+        XCTAssertGreaterThanOrEqual(shown.detail.minY, shown.status.maxY)
+        XCTAssertGreaterThanOrEqual(shown.button.minY, shown.place.maxY)
+        XCTAssertLessThanOrEqual(shown.button.maxY, shown.height)
+
+        let older = try content { $0.summary?.status = .failed(message: "", restarts: false) }
+        XCTAssertNil(older.face.line?.action, "only a computer that can restart it is asked to")
+        XCTAssertEqual(layout(older).button, .zero)
+        XCTAssertLessThan(layout(older).height, shown.height)
+    }
+
+    func testTheLineCarriesTheTimeAndBackgroundWorkDashesTheRail() throws {
+        let answered = now.addingTimeInterval(-180)
+        let finished = try content(lastAnswer: answered) { $0.unread = true }
+        XCTAssertEqual(finished.face.line?.text(at: now), "Finished 3m ago")
+        XCTAssertEqual(finished.face.trailing, .none)
+        XCTAssertTrue(finished.face.unread)
+        let background = try content(lastAnswer: answered) { $0.summary?.running = 1 }
+        XCTAssertEqual(background.face.rail, .working)
+        XCTAssertTrue(background.face.dashedRail)
+        XCTAssertEqual(background.face.trailing, .time("3m", unread: false))
     }
 
     func testARowsLayoutIsWorkedOutOnceAndFitsItsText() throws {

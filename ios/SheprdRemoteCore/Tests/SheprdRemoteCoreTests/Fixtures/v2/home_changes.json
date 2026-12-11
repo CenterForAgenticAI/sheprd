@@ -32,7 +32,16 @@
       ],
       "updated_ms": 1770000000000
     },
-    "shortcuts_ms": 1770000000000
+    "shortcuts_ms": 1770000000000,
+    "recent_workspace": {
+      "folder": "/work",
+      "project": "herdr",
+      "start": "new_branch",
+      "opens": "chat",
+      "agent": "codex",
+      "least_busy": false,
+      "updated_ms": 1770000000000
+    }
   },
   "order": [
     "w1",

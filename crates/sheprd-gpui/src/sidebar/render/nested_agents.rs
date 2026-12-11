@@ -160,8 +160,8 @@ impl SheprdWindow {
         let mut focused = None;
         let mut groups: Vec<(Option<Pick>, Vec<AnyElement>)> = Vec::new();
         let mut row_count = 0;
-        for (_, agent) in agents {
-            let Some(lines) = self.configured_agent_lines(&agent, None) else {
+        for (index, agent) in agents {
+            let Some(lines) = self.configured_agent_lines(index, &agent, None) else {
                 continue;
             };
             let gap = self.agent_row_gap(row_count);

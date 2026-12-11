@@ -7,7 +7,7 @@
 use super::{Error, Result, SourceKey, SyncState, Worker, azure};
 use crate::Checkpoint;
 use chrono::Utc;
-use std::sync::atomic::Ordering;
+use std::{collections::HashSet, sync::atomic::Ordering};
 
 impl Worker {
     /// Syncs Azure DevOps source `key`, storing a complete listing when the
@@ -25,12 +25,24 @@ impl Worker {
         if listing.viewer.is_some() {
             self.snapshot.viewer.clone_from(&listing.viewer);
         }
-        // This source's own pull requests, as the listing matched them.
-        let prefix = format!("{}:", key.canonical());
-        let mut authored = (*self.snapshot.authored).clone();
-        authored.retain(|item| !item.starts_with(&prefix));
-        authored.extend(listing.authored.iter().cloned());
-        self.snapshot.authored = std::sync::Arc::new(authored);
+        // This source's own pull requests and its project's work items, as
+        // the listing matched them; work items are keyed by the project.
+        let prefixes: Vec<String> = std::iter::once(key.clone())
+            .chain(
+                azure::Repository::of(key)
+                    .ok()
+                    .map(|repository| repository.project_source()),
+            )
+            .map(|source| format!("{}:", source.canonical()))
+            .collect();
+        let replace = |kept: &HashSet<String>, read: &HashSet<String>| {
+            let mut kept = kept.clone();
+            kept.retain(|item| !prefixes.iter().any(|prefix| item.starts_with(prefix)));
+            kept.extend(read.iter().cloned());
+            std::sync::Arc::new(kept)
+        };
+        self.snapshot.authored = replace(&self.snapshot.authored, &listing.authored);
+        self.snapshot.assigned = replace(&self.snapshot.assigned, &listing.assigned);
         // Its review verdicts, beside other sources' statuses.
         let mut statuses = (*self.snapshot.pr_status).clone();
         statuses.retain(|(repository, _), _| *repository != key.repository);

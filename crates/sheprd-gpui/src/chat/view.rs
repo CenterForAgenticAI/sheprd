@@ -6,6 +6,8 @@
 
 mod activity;
 mod automations;
+mod buttons;
+pub(crate) use automations::chat_cwd;
 mod composer;
 mod copy;
 pub(crate) mod diagram;
@@ -23,6 +25,7 @@ mod layout;
 mod loading;
 mod luau;
 mod machine;
+mod next_steps;
 #[cfg(feature = "integration-test")]
 pub(super) use machine::seed_preview as seed_machine_preview;
 mod pane_menu;
@@ -33,6 +36,7 @@ pub(crate) mod rail;
 mod resume;
 mod rich;
 pub(crate) mod running;
+mod scrollbar;
 pub(crate) mod selection;
 mod sent;
 mod settings;
@@ -329,7 +333,7 @@ impl SheprdWindow {
             self.render_chat_empty(chat).into_any_element()
         } else {
             let pane_id = pane_id.clone();
-            list(
+            let entries = list(
                 chat.list.clone(),
                 cx.processor(move |this, index: usize, window, cx| {
                     let entry = this.render_chat_entry(&pane_id, index, cx);
@@ -339,10 +343,8 @@ impl SheprdWindow {
             )
             .flex_1()
             .min_h_0()
-            // Margins rather than padding: the list leaves its padding out
-            // of the end it reports, which would stop the glide short.
-            .my(px(8.))
-            .into_any_element()
+            .into_any_element();
+            self.chat_scroll_area(chat, entries, cx).into_any_element()
         };
         let focus_pane = pane_id.clone();
         let key_pane = pane_id.clone();
@@ -774,10 +776,42 @@ impl SheprdWindow {
                 .child(fl!("chat-watching", count = transcript.clients))
         });
         let reconnecting = (!chat.attached()).then(|| {
-            div()
-                .flex_none()
-                .text_color(rgb(hues.yellow))
-                .child(fl!("chat-reconnecting"))
+            if chat.syncing() {
+                let spin_id = ElementId::Name(format!("chat-syncing-spin-{pane_id}").into());
+                div()
+                    .debug_selector(|| "chat-syncing".into())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_color(rgb(theme.subtext()))
+                    .child(
+                        svg()
+                            .path("icons/refresh.svg")
+                            .size(px(11.))
+                            .flex_none()
+                            .text_color(rgb(theme.subtext()))
+                            .with_animation(
+                                spin_id,
+                                Animation::new(crate::motion::duration(
+                                    std::time::Duration::from_millis(900),
+                                ))
+                                .repeat(),
+                                |icon, delta| {
+                                    icon.with_transformation(Transformation::rotate(percentage(
+                                        delta,
+                                    )))
+                                },
+                            ),
+                    )
+                    .child(fl!("chat-syncing"))
+            } else {
+                div()
+                    .debug_selector(|| "chat-reconnecting".into())
+                    .flex_none()
+                    .text_color(rgb(hues.yellow))
+                    .child(fl!("chat-reconnecting"))
+            }
         });
         let share = chat.attached().then(|| {
             let target = chat.target.clone();
@@ -840,7 +874,9 @@ impl SheprdWindow {
                 }))
         };
         let message = match status {
-            Status::Failed { message } | Status::Exited { message, .. } if !message.is_empty() => {
+            Status::Failed { message, .. } | Status::Exited { message, .. }
+                if !message.is_empty() =>
+            {
                 Some(crate::notifications::safe_text(message, 400))
             }
             _ => None,

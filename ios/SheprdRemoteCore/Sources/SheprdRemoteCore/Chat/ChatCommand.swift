@@ -29,6 +29,9 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     /// Hands the chat to another agent its `Harnesses` offers, by name,
     /// keeping the conversation; refused while a turn runs.
     case setAgent(String)
+    /// Hands the chat to another agent once the running turn ends, for the
+    /// next prompt; picking the running agent cancels a scheduled switch.
+    case switchAgentWhenIdle(String)
     /// What this phone's composer now holds unsent (`DraftSync`), shared
     /// with the chat's other composers; empty text clears it.
     case setDraft(text: String, editor: UUID)
@@ -38,6 +41,9 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     case submitAuthCode(value: String)
     /// Cancels an in-flight agent sign-in flow.
     case cancelAuth
+    /// Starts an agent that stopped again, continuing its session; only for
+    /// a chat whose `Status.restarts` says it can.
+    case restart
 
     /// Whether the sync bar follows it until the chat shows it: not a
     /// prompt, which shows as sending itself, nor a draft, which is no
@@ -57,6 +63,7 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey { case command, text, attachments, option, permission, id, value, on, answers, agent, origin, editor
         case callId = "call_id"
         case methodId = "method_id"
+        case whenIdle = "when_idle"
     }
     enum ValueKeys: String, CodingKey { case type, id, value }
     enum AttachmentKeys: String, CodingKey { case path }
@@ -119,6 +126,10 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
         case let .setAgent(agent):
             try c.encode("set_agent", forKey: .command)
             try c.encode(agent, forKey: .agent)
+        case let .switchAgentWhenIdle(agent):
+            try c.encode("switch_agent", forKey: .command)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(true, forKey: .whenIdle)
         case let .setDraft(text, editor):
             try c.encode("set_draft", forKey: .command)
             try c.encode(text, forKey: .text)
@@ -131,6 +142,8 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
             try c.encode(value, forKey: .value)
         case .cancelAuth:
             try c.encode("cancel_auth", forKey: .command)
+        case .restart:
+            try c.encode("restart", forKey: .command)
         }
     }
 }

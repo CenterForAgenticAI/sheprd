@@ -233,7 +233,7 @@ private struct PictureCaption: View {
 /// bounce as Photos has them. SwiftUI's scroll view does not zoom. Pulling
 /// the whole picture down past a threshold closes the viewer; zoomed in, a
 /// drag moves around the picture instead.
-private struct ZoomableImage: UIViewRepresentable {
+struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
     let tapped: () -> Void
     let closed: () -> Void
@@ -330,7 +330,7 @@ private struct ZoomableImage: UIViewRepresentable {
 
 /// A scroll view that reports when its size changes, so the picture can be
 /// fit again.
-private final class FittingScrollView: UIScrollView {
+final class FittingScrollView: UIScrollView {
     var onResize: ((UIScrollView) -> Void)?
     private var laidOutSize: CGSize = .zero
 

@@ -20,6 +20,7 @@ final class HomeRowArt {
     private var discs: [Home.AgentStatus: UIImage] = [:]
     private var pills: [PillKey: UIImage] = [:]
     private var symbols: [String: UIImage] = [:]
+    private var glyphs: [String: UIImage] = [:]
 
     init(traits: UITraitCollection) {
         self.traits = traits
@@ -103,6 +104,47 @@ final class HomeRowArt {
         return painted
     }
 
+    /// A status line's mark as `StatusGlyph` draws it, the orbit at the top
+    /// of its turn: its track is even all round, so turning the picture
+    /// turns only the arc.
+    func statusGlyph(_ glyph: ChatStatusLine.Glyph, side: CGFloat, symbols: Bool) -> UIImage {
+        let key = "\(glyph.rawValue)/\(side)/\(symbols)"
+        if let image = glyphs[key] { return image }
+        let color = UIColor(glyph.color).resolvedColor(with: traits)
+        let symbol = symbols ? glyph.symbol.flatMap {
+            UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: side, weight: .semibold))
+        } : nil
+        let size = CGSize(width: side, height: side)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            if let symbol, symbol.size.width > 0, symbol.size.height > 0 {
+                let scale = min(side / symbol.size.width, side / symbol.size.height)
+                let fitted = CGSize(width: symbol.size.width * scale, height: symbol.size.height * scale)
+                let origin = CGPoint(x: (side - fitted.width) / 2, y: (side - fitted.height) / 2)
+                symbol.withTintColor(color, renderingMode: .alwaysOriginal).draw(in: CGRect(origin: origin, size: fitted))
+                return
+            }
+            let context = renderer.cgContext
+            for mark in glyph.marks(side: side) {
+                let ink = color.withAlphaComponent(mark.opacity).cgColor
+                context.saveGState()
+                context.addPath(mark.path)
+                if let stroke = mark.stroke {
+                    context.setStrokeColor(ink)
+                    context.setLineWidth(stroke.lineWidth)
+                    context.setLineCap(stroke.lineCap)
+                    if !stroke.dash.isEmpty { context.setLineDash(phase: stroke.dashPhase, lengths: stroke.dash) }
+                    context.strokePath()
+                } else {
+                    context.setFillColor(ink)
+                    context.fillPath()
+                }
+                context.restoreGState()
+            }
+        }
+        glyphs[key] = image
+        return image
+    }
+
     /// A question's card: rounded, edged in the color of an agent that
     /// needs you, as `AnswerCard` draws it. It stretches to any size from
     /// its middle, so every card shares one small bitmap.
@@ -155,10 +197,13 @@ final class HomeRowArt {
 
     /// `text` on a capsule tinted with `color`, after `symbol` when given,
     /// as `PullRequestPill`, `UnopenedPill`, and `TagPill` draw it.
-    func pill(_ text: String, font: UIFont, color: UIColor, horizontal: CGFloat, vertical: CGFloat, symbol: String? = nil) -> UIImage {
-        let key = PillKey(text: text, color: color, font: font.fontName, size: font.pointSize, horizontal: horizontal, symbol: symbol)
+    /// A tinted capsule: `color` at `Tokens.Opacity.tint` under words and a
+    /// glyph in `ink`, the color's text shade (the color itself when nil).
+    func pill(_ text: String, font: UIFont, color: UIColor, ink: UIColor? = nil, horizontal: CGFloat, vertical: CGFloat, symbol: String? = nil) -> UIImage {
+        let key = PillKey(text: text, color: color, ink: ink, font: font.fontName, size: font.pointSize, horizontal: horizontal, symbol: symbol)
         if let pill = pills[key] { return pill }
-        let ink = color.resolvedColor(with: traits)
+        let tint = color.resolvedColor(with: traits)
+        let ink = (ink ?? color).resolvedColor(with: traits)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
         let measured = (text as NSString).size(withAttributes: attributes)
         let glyph = symbol.flatMap {
@@ -167,7 +212,7 @@ final class HomeRowArt {
         let glyphWidth = glyph.map { ceil($0.size.width) + 3 } ?? 0
         let size = CGSize(width: glyphWidth + ceil(measured.width) + horizontal * 2, height: ceil(font.lineHeight) + vertical * 2)
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            ink.withAlphaComponent(Tokens.Opacity.tint).setFill()
+            tint.withAlphaComponent(Tokens.Opacity.tint).setFill()
             UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height / 2).fill()
             if let glyph {
                 glyph.withTintColor(ink, renderingMode: .alwaysOriginal)
@@ -195,6 +240,7 @@ final class HomeRowArt {
     private struct PillKey: Hashable {
         let text: String
         let color: UIColor
+        let ink: UIColor?
         let font: String
         let size: CGFloat
         let horizontal: CGFloat

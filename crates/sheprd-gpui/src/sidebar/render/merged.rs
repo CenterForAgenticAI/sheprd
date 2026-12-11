@@ -130,6 +130,7 @@ impl SheprdWindow {
             endpoint: &'a Endpoint,
             selected: bool,
             session: sheprd_session::Session,
+            marks: HashMap<String, crate::sidebar::ChatMark>,
             monitored: HashMap<String, usize>,
             silenced: HashSet<String>,
             entries: Vec<(usize, bool)>,
@@ -185,6 +186,7 @@ impl SheprdWindow {
                 endpoint,
                 selected: index == self.selected_endpoint,
                 session,
+                marks: sessions.marks.clone(),
                 monitored,
                 silenced,
                 entries,
@@ -485,7 +487,7 @@ impl SheprdWindow {
                         ),
                         lines: Vec::new(),
                     })),
-                    &row_cx,
+                    &row_cx.marked(host.marks.get(&id).copied(), false),
                 )
                 .selected(focused)
                 .highlighted(

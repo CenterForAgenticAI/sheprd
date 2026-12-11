@@ -90,6 +90,15 @@ extension HomeListController {
 }
 
 extension AppModel {
+    /// Starts `key`'s agent again from the row `id` of `table`, whose button
+    /// the tap turned off; a refusal, which is told, turns it on again.
+    func restart(_ key: PaneKey, row id: String, in table: UITableView) async {
+        guard await !restart(key) else { return }
+        for case let cell as HomeRowCell in table.visibleCells where cell.content?.id == id { cell.showAction() }
+    }
+}
+
+extension AppModel {
     /// Asks `key`'s computer to summarize the chat; the summary reaches the
     /// row with the computer's next home, so only a refusal is told.
     func summarize(_ key: PaneKey) {

@@ -73,7 +73,6 @@ final class ServerDeployModel {
     private(set) var loadingCatalog = false
     private(set) var catalog = DigitalOceanCatalog()
 
-    var preset: ServerPreset = .fast
     var selectedSizeSlug = ServerPreset.fast.slug
     var region = "nyc3"
     var serverName = ServerCloudInit.defaultServerName(region: "nyc3")
@@ -99,6 +98,7 @@ final class ServerDeployModel {
     private var timerTask: Task<Void, Never>?
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var authAnchor: WebAuthAnchor?
+    private var authSession: ASWebAuthenticationSession?
     private let client = DigitalOceanClient()
     private let oauth = DigitalOceanOAuth()
 
@@ -138,6 +138,19 @@ final class ServerDeployModel {
         availableSizes.first(where: { $0.slug == selectedSizeSlug })
     }
 
+    /// The selected region's name, such as "New York 3".
+    var regionName: String {
+        catalog.regions.first(where: { $0.slug == region })?.name ?? region
+    }
+
+    /// Deploying needs a saved account, not only a typed token.
+    var canDeploy: Bool { tokenSaved && !isDeploying && !signingIn }
+
+    /// The price DigitalOcean lists, or about what it was before its catalog loads.
+    func price(of size: DropletSize) -> String {
+        catalog.sizes.isEmpty ? "~\(size.monthlyPrice)" : size.monthlyPrice
+    }
+
     #if DEBUG
     private var isDemoDeploy: Bool {
         UserDefaults.standard.bool(forKey: "demoServerDeploy")
@@ -148,7 +161,7 @@ final class ServerDeployModel {
         guard !isDeploying else { return }
         #if DEBUG
         if isDemoDeploy {
-            storedAuth = .personalToken("demo-token")
+            applyDemoState()
             return
         }
         #endif
@@ -177,6 +190,10 @@ final class ServerDeployModel {
         let gen = accountGeneration
         signingIn = true
         accountErrorMessage = nil
+        #if DEBUG
+        // The demo never opens DigitalOcean: it stays signing in until cancelled.
+        if isDemoDeploy { return }
+        #endif
         do {
             let authRequest = try await oauth.beginAuthorization()
             guard accountGeneration == gen else { return }
@@ -207,15 +224,35 @@ final class ServerDeployModel {
             loadingCatalog = false
             signingIn = false
             authAnchor = nil
+            authSession = nil
         }
+    }
+
+    /// Stops a sign-in in flight, closing DigitalOcean's page if it is open.
+    func cancelSignIn() {
+        guard signingIn else { return }
+        accountGeneration &+= 1
+        authSession?.cancel()
+        authSession = nil
+        signingIn = false
+        loadingCatalog = false
+        authAnchor = nil
     }
 
     func saveTokenAndRefresh() async {
         accountGeneration &+= 1
         let gen = accountGeneration
         signingIn = false
+        authSession?.cancel()
+        authSession = nil
         authAnchor = nil
         accountErrorMessage = nil
+        #if DEBUG
+        if isDemoDeploy {
+            saveDemoToken()
+            return
+        }
+        #endif
         do {
             let cleaned = try DigitalOceanClient.cleanToken(token)
             token = cleaned
@@ -241,6 +278,10 @@ final class ServerDeployModel {
 
     func refreshCatalog() async {
         guard hasAccount else { return }
+        #if DEBUG
+        // The demo's sample account has nothing to fetch.
+        if isDemoDeploy { return }
+        #endif
         let gen = accountGeneration
         loadingCatalog = true
         accountErrorMessage = nil
@@ -269,6 +310,8 @@ final class ServerDeployModel {
         token = ""
         loadingCatalog = false
         signingIn = false
+        authSession?.cancel()
+        authSession = nil
         authAnchor = nil
         catalog = DigitalOceanCatalog()
         completedServerName = nil
@@ -332,15 +375,15 @@ final class ServerDeployModel {
             }
             session.presentationContextProvider = anchor
             session.prefersEphemeralWebBrowserSession = false
+            authSession = session
             if !session.start() {
                 continuation.resume(throwing: DigitalOceanOAuthError.invalidResponse("Could not start DigitalOcean sign-in sheet."))
             }
         }
     }
 
-    func selectPreset(_ preset: ServerPreset) {
-        self.preset = preset
-        selectedSizeSlug = DropletSizing.resolve(desiredSlug: preset.slug, in: region, from: catalog.sizes) ?? preset.slug
+    func selectSize(_ slug: String) {
+        selectedSizeSlug = slug
     }
 
     func selectRegion(_ newRegion: String) {
@@ -352,7 +395,7 @@ final class ServerDeployModel {
     }
 
     func deploy(into appModel: AppModel) {
-        guard !isDeploying else { return }
+        guard !isDeploying, tokenSaved else { return }
         let currentRegion = region
         let currentSize = selectedSizeSlug
         let currentName = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -559,12 +602,25 @@ final class ServerDeployModel {
         clearDeployUI()
     }
 
+    /// Puts away the server that just went live, back to the form for another.
+    func startAnother() {
+        completedServerName = nil
+        completedRelayURL = nil
+    }
+
     func dismissFailedDeploy() {
         failedDeploy = nil
     }
 
     func destroyDroplet(_ droplet: DropletSummary) async {
         guard !destroyingIDs.contains(droplet.id) else { return }
+        #if DEBUG
+        // The demo's servers are samples: destroying one only removes its row.
+        if isDemoDeploy {
+            catalog.droplets.removeAll { $0.id == droplet.id }
+            return
+        }
+        #endif
         let gen = accountGeneration
         destroyingIDs.insert(droplet.id)
         deployErrorMessage = nil
@@ -643,6 +699,52 @@ final class ServerDeployModel {
         UIApplication.shared.endBackgroundTask(backgroundTaskID)
         backgroundTaskID = .invalid
     }
+
+    #if DEBUG
+    /// `-demoServerDeploy YES` signs in with sample sizes and a running
+    /// server, never reaching DigitalOcean; `-demoServerDeployState`
+    /// `signedOut`, `deploying`, `done`, or `failed` starts in that state.
+    private func applyDemoState() {
+        let state = UserDefaults.standard.string(forKey: "demoServerDeployState")
+        // Applied once: reopening the sheet keeps what the demo did since.
+        guard storedAuth == nil, state != "signedOut" else { return }
+        storedAuth = .personalToken("demo-token")
+        catalog = ServerDeployDemo.catalog
+        switch state {
+        case "deploying":
+            deployGeneration &+= 1
+            deployingName = "sheprd-nyc3-6a9a"
+            elapsedSeconds = 74
+            activeStep = .bootingAndInstalling(
+                ip: "203.0.113.7",
+                relayURL: "https://203-0-113-7.sslip.io",
+                status: ServerDeployDemo.bootstrapStatus
+            )
+        case "done":
+            completedServerName = "sheprd-nyc3-6a9a"
+            completedRelayURL = "https://203-0-113-7.sslip.io"
+        case "failed":
+            let message = DigitalOceanClient.Failure.bootstrapTimeout.localizedDescription
+            deployErrorMessage = message
+            failedDeploy = FailedServerDeploy(
+                id: "deploy-failed/demo", name: "sheprd-nyc3-6a9a", region: region,
+                sizeSlug: selectedSizeSlug, message: message
+            )
+        default:
+            break
+        }
+    }
+
+    /// The demo takes "demo" as a token and rejects any other, as DigitalOcean would.
+    private func saveDemoToken() {
+        guard token.trimmingCharacters(in: .whitespacesAndNewlines) == "demo" else {
+            accountErrorMessage = DigitalOceanClient.Failure.unauthorized.localizedDescription
+            return
+        }
+        storedAuth = .personalToken("demo-token")
+        catalog = ServerDeployDemo.catalog
+    }
+    #endif
 }
 
 private final class WebAuthAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {

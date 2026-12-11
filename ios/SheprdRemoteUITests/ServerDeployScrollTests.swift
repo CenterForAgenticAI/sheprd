@@ -1,86 +1,80 @@
 import XCTest
 
 final class ServerDeployScrollTests: XCTestCase {
+    /// The form's rows open their pages, the next step stays in reach at
+    /// the bottom, and a running deploy shows its steps at the top.
     @MainActor
-    func testServerDeployLayoutAndProgressUnderButton() {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "-demo", "YES",
-            "-openPair", "YES",
-            "-openServerDeploy", "YES",
-            "-demoServerDeploy", "YES",
-            "-provisionalAlerts", "YES",
-        ]
-        app.launch()
+    func testServerDeployPagesAndProgressAtTop() {
+        let app = launch()
 
-        XCTAssertTrue(app.navigationBars["Deploy Server"].waitForExistence(timeout: 10))
-
-        // Browse All Sizes is a dedicated prominent row in Server Size and opens All Droplet Sizes.
-        let allSizesButton = app.buttons["server-deploy-all-sizes"]
-        for _ in 0..<4 where !allSizesButton.isHittable {
-            app.swipeUp()
-        }
-        XCTAssertTrue(allSizesButton.waitForExistence(timeout: 5))
-        XCTAssertTrue(allSizesButton.isHittable)
-
-        let sizesShot = XCTAttachment(screenshot: app.screenshot())
-        sizesShot.name = "All sizes row"
-        sizesShot.lifetime = .keepAlways
-        add(sizesShot)
-
-        allSizesButton.tap()
-        XCTAssertTrue(app.navigationBars["All Droplet Sizes"].waitForExistence(timeout: 5))
-        app.buttons["Done"].tap()
+        // Size: search, choose, and land back on the form showing the choice.
+        app.buttons["server-deploy-all-sizes"].tap()
+        XCTAssertTrue(app.navigationBars["Size"].waitForExistence(timeout: 5))
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("monster")
+        let monster = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Monster")).firstMatch
+        XCTAssertTrue(monster.waitForExistence(timeout: 5))
+        monster.tap()
         XCTAssertTrue(app.navigationBars["Deploy Server"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Monster"].exists, "The size row shows the size chosen")
 
-        // Scroll to the bottom where Deploy and Sign Out live.
+        // Region: choosing one returns to the form, which names it.
+        app.buttons["server-deploy-region"].tap()
+        XCTAssertTrue(app.navigationBars["Region"].waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Frankfurt 1")).firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Deploy Server"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Frankfurt 1"].exists)
+
+        // Deploy sits in the bar, in reach without scrolling.
         let deployButton = app.buttons["server-deploy-button"]
-        for _ in 0..<6 where !deployButton.isHittable {
-            app.swipeUp()
-        }
-        XCTAssertTrue(deployButton.waitForExistence(timeout: 5))
-        XCTAssertTrue(deployButton.isHittable, "Deploy button should be reachable at the bottom")
-
+        XCTAssertTrue(deployButton.isHittable, "Deploy must be in reach at the bottom")
         deployButton.tap()
 
-        // Without scrolling again, the Deploying card and its Cancel button must
-        // appear right under the Deploy button and be visible on screen.
         let cancelButton = app.buttons["Cancel Deploy"]
         XCTAssertTrue(cancelButton.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Creating DigitalOcean droplet…"].exists)
-        XCTAssertTrue(cancelButton.isHittable, "Deploying progress should scroll into view under the button")
-        XCTAssertGreaterThanOrEqual(
-            cancelButton.frame.minY,
-            deployButton.frame.maxY,
-            "Deploying progress must render under the Deploy button, not at the top"
-        )
-
-        let deployShot = XCTAttachment(screenshot: app.screenshot())
-        deployShot.name = "Deploying under button"
-        deployShot.lifetime = .keepAlways
-        add(deployShot)
+        XCTAssertTrue(cancelButton.isHittable, "The steps show at the top while deploying")
+        XCTAssertFalse(app.buttons["server-deploy-all-sizes"].exists, "The steps replace the form")
+        XCTAssertTrue(app.navigationBars["Deploy Server"].buttons["Hide"].exists)
 
         cancelButton.tap()
         XCTAssertFalse(cancelButton.exists)
+        XCTAssertTrue(deployButton.waitForExistence(timeout: 5))
         XCTAssertTrue(deployButton.isEnabled)
 
-        // Sign Out lives all the way at the bottom, below the Deploy button.
+        // The account comes last.
         let signOutButton = app.buttons["server-deploy-sign-out"]
         for _ in 0..<4 where !signOutButton.isHittable {
             app.swipeUp()
         }
-        XCTAssertTrue(signOutButton.waitForExistence(timeout: 5))
         XCTAssertTrue(signOutButton.isHittable)
-        XCTAssertGreaterThanOrEqual(
-            signOutButton.frame.minY,
-            deployButton.frame.maxY,
-            "Sign Out must sit at the bottom below the Deploy button"
-        )
+    }
 
-        let signOutShot = XCTAttachment(screenshot: app.screenshot())
-        signOutShot.name = "Sign out at bottom"
-        signOutShot.lifetime = .keepAlways
-        add(signOutShot)
+    /// A rejected token says why on its own page; a saved one closes it.
+    @MainActor
+    func testTokenPageShowsRejectionThenCloses() {
+        let app = launch(state: "signedOut")
+
+        XCTAssertTrue(app.buttons["server-deploy-sign-in"].isHittable)
+        app.buttons["server-deploy-use-token"].tap()
+        XCTAssertTrue(app.navigationBars["API Token"].waitForExistence(timeout: 5))
+
+        let field = app.secureTextFields["server-deploy-token"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("dop_v1_wrong")
+        app.buttons["server-deploy-save-token"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["server-deploy-token-error"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["API Token"].exists, "A rejected token stays on its page")
+
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16) + "demo")
+        app.buttons["server-deploy-save-token"].tap()
+
+        XCTAssertTrue(app.navigationBars["Deploy Server"].waitForExistence(timeout: 5), "A saved token closes its page")
+        XCTAssertTrue(app.buttons["server-deploy-button"].waitForExistence(timeout: 5))
     }
 
     /// Hiding a running deploy lands on Workspaces, which lists the new server
@@ -103,7 +97,7 @@ final class ServerDeployScrollTests: XCTestCase {
     }
 
     @MainActor
-    private func startDeployThenClose(named name: String, close: (XCUIApplication) -> Void) {
+    private func launch(state: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = [
             "-demo", "YES",
@@ -112,13 +106,18 @@ final class ServerDeployScrollTests: XCTestCase {
             "-demoServerDeploy", "YES",
             "-provisionalAlerts", "YES",
         ]
-        app.launch()
-
-        XCTAssertTrue(app.navigationBars["Deploy Server"].waitForExistence(timeout: 10))
-        let deployButton = app.buttons["server-deploy-button"]
-        for _ in 0..<6 where !deployButton.isHittable {
-            app.swipeUp()
+        if let state {
+            app.launchArguments += ["-demoServerDeployState", state]
         }
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Deploy Server"].waitForExistence(timeout: 10))
+        return app
+    }
+
+    @MainActor
+    private func startDeployThenClose(named name: String, close: (XCUIApplication) -> Void) {
+        let app = launch()
+        let deployButton = app.buttons["server-deploy-button"]
         XCTAssertTrue(deployButton.isHittable)
         deployButton.tap()
         XCTAssertTrue(app.buttons["Cancel Deploy"].waitForExistence(timeout: 5))

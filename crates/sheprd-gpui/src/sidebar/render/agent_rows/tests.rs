@@ -33,3 +33,21 @@ fn each_mark_counts_as_a_row_once() {
     favorites.next(false);
     assert_eq!(favorites.take_marks(), 1);
 }
+
+#[test]
+fn a_status_text_the_person_turned_on_outranks_the_chats_word() {
+    let word = crate::sidebar::agents::live::Word {
+        quiet: true,
+        text: "Starting".into(),
+        time: false,
+    };
+    assert_eq!(
+        trailing_word(Some("deep in the mines".into()), Some(&word)),
+        (Some("deep in the mines".into()), false)
+    );
+    assert_eq!(
+        trailing_word(None, Some(&word)),
+        (Some("Starting".into()), true)
+    );
+    assert_eq!(trailing_word(None, None), (None, false));
+}

@@ -23,7 +23,7 @@ fn asking(pane: &str) -> Notification {
         clear: false,
         event: EventId::new(),
         kind: Kind::Question,
-        next: None,
+        next: Vec::new(),
         pane: pane.to_owned(),
         permission: None,
         subtitle: String::new(),
