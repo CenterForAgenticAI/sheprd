@@ -20,7 +20,8 @@ use windows_sys::Win32::{
         Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT},
         GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
         OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_INFORMATION_CLASS,
-        TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER, TokenIntegrityLevel, TokenUser,
+        TOKEN_MANDATORY_LABEL, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenIntegrityLevel,
+        TokenOwner, TokenUser,
     },
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
@@ -71,6 +72,21 @@ pub fn user_sid() -> io::Result<String> {
     Ok(SID.get_or_init(|| sid).clone())
 }
 
+/// The SID a kernel object this process creates without naming an owner
+/// gets as its owner: the token's default owner. It is the user, except for a
+/// full administrator token (UAC off, or the built-in Administrator), whose
+/// default owner is the `Administrators` group. A token's default owner is
+/// set at logon and only a group the token holds may stand for it, so it is
+/// read once and kept.
+pub(crate) fn default_owner_sid() -> io::Result<String> {
+    static SID: OnceLock<String> = OnceLock::new();
+    if let Some(sid) = SID.get() {
+        return Ok(sid.clone());
+    }
+    let sid = read_default_owner_sid()?;
+    Ok(SID.get_or_init(|| sid).clone())
+}
+
 fn read_user_sid() -> io::Result<String> {
     let buffer = token_information(TokenUser)?;
     // SAFETY: on success the buffer starts with a `TOKEN_USER` whose SID
@@ -78,6 +94,16 @@ fn read_user_sid() -> io::Result<String> {
     unsafe {
         let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
         sid_string(user.User.Sid)
+    }
+}
+
+fn read_default_owner_sid() -> io::Result<String> {
+    let buffer = token_information(TokenOwner)?;
+    // SAFETY: the buffer starts with a `TOKEN_OWNER` whose SID points into
+    // the same buffer, which lives until this function returns.
+    unsafe {
+        let owner = &*buffer.as_ptr().cast::<TOKEN_OWNER>();
+        sid_string(owner.Owner)
     }
 }
 

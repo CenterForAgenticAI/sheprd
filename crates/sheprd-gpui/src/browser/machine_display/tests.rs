@@ -189,10 +189,8 @@ fn render_kvm_display_transitions_from_connecting_to_frame_after_qemu_pseudo_rec
         }
         let _ = second_req_tx.send(req2[0] == 3 && req2[1] == 0);
 
-        // Wait until the test verifies the connecting state, then send real pixels.
-        if send_pixels_rx.recv_timeout(Duration::from_secs(5)).is_err() {
-            return;
-        }
+        // Wait until the test verifies the connecting state, then send real
+        // pixels each time it asks.
         let mut raw = Vec::with_capacity(16 + 4 * 4 * 4);
         raw.push(0);
         raw.push(0);
@@ -205,9 +203,10 @@ fn render_kvm_display_transitions_from_connecting_to_frame_after_qemu_pseudo_rec
         for _ in 0..16 {
             raw.extend_from_slice(&[0x20, 0x80, 0xE0, 0x00]);
         }
-        let _ = s.write_all(&raw);
-        let _ = s.flush();
-        thread::sleep(Duration::from_millis(50));
+        while send_pixels_rx.recv_timeout(Duration::from_secs(5)).is_ok() {
+            let _ = s.write_all(&raw);
+            let _ = s.flush();
+        }
     });
 
     let notified = Arc::new(AtomicBool::new(false));
@@ -230,6 +229,7 @@ fn render_kvm_display_transitions_from_connecting_to_frame_after_qemu_pseudo_rec
         .unwrap();
         cx.global::<Store>().get(id).cloned().unwrap()
     });
+    let tab_id = tab.id;
     let session_for_view = session.clone();
     let (_harness, visual) = cx.add_window_view(move |window, cx| DisplayHarness {
         window: cx.new(|cx| fixture_window(window, cx)),
@@ -264,6 +264,36 @@ fn render_kvm_display_transitions_from_connecting_to_frame_after_qemu_pseudo_rec
     assert!(visual.debug_bounds("kvm-display-frame").is_some());
     assert!(visual.debug_bounds("kvm-display-connecting").is_none());
 
+    // Later frames free the textures of those gone by.
+    let mut shown = vec![session.frame().unwrap().image];
+    for _ in 0..2 {
+        notified.store(false, Ordering::Relaxed);
+        send_pixels_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !notified.load(Ordering::Relaxed) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        shown.push(session.frame().unwrap().image);
+        visual.update(|window, cx| full_draw(window, cx).clear(cx));
+    }
+    let uploaded = |visual: &mut gpui::VisualTestContext| -> Vec<bool> {
+        visual.update(|window, _| {
+            shown
+                .iter()
+                .map(|image| window.has_image_atlas_entry(image))
+                .collect()
+        })
+    };
+    assert_eq!(uploaded(visual), [false, true, true]);
+
+    // An open tab keeps its picture; a closed one frees it all.
+    visual.update(|_, cx| super::forget_closed(cx));
+    assert_eq!(uploaded(visual), [false, true, true]);
+    visual.update(|_, cx| Store::update(cx, |store| store.close(tab_id)));
+    visual.update(|_, cx| super::forget_closed(cx));
+    assert_eq!(uploaded(visual), [false, false, false]);
+
+    drop(send_pixels_tx);
     session.close();
     let _ = server.join();
 }

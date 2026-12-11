@@ -98,6 +98,8 @@ pub enum CliError {
         family: &'static str,
         command: OsString,
     },
+    #[error("the panel is not valid: {0}")]
+    RailPanel(#[source] sheprd_chat_protocol::RailError),
     #[error("arguments must be UTF-8")]
     InvalidEncoding(OsString),
     #[error("invalid link: {0}")]

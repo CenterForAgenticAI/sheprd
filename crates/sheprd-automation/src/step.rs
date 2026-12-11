@@ -901,6 +901,7 @@ fn push_rail_action<'a>(
         RailAction::Send { prompt } => out.push(("send action", prompt.as_str())),
         RailAction::OpenUrl { url } => out.push(("open url", url.as_str())),
         RailAction::Copy { text } => out.push(("copy action", text.as_str())),
+        RailAction::MergePullRequest { url } => out.push(("merge pull request", url.as_str())),
     }
 }
 

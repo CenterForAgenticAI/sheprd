@@ -214,22 +214,47 @@ impl SheprdWindow {
                                                 shown.len(),
                                             ))
                                             .child(div().flex_1())
-                                            .child(look.legend()),
+                                            .child(look.legend())
+                                            .children(view_switch(
+                                                &look,
+                                                page.map_shown,
+                                                slot,
+                                                id,
+                                                cx,
+                                            )),
                                     )
-                                    .child(table::devices(
-                                        &look,
-                                        &shown,
-                                        &self.system_load,
-                                        slot,
-                                        id,
-                                        &page.expanded,
-                                        self.config.gpu_sampled(),
-                                        cx,
-                                    )),
+                                    .child(self.devices_body(&look, &shown, page, slot, id, cx)),
                             ),
                     ),
             )
             .into_any_element()
+    }
+
+    /// The devices as a table, or as the host map when the tab shows it.
+    fn devices_body(
+        &self,
+        look: &Look,
+        shown: &[&Device],
+        page: &super::Page,
+        slot: Slot,
+        id: crate::browser::TabId,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        #[cfg(feature = "diagram")]
+        if page.map_shown {
+            return self.host_map(look, shown, &page.map, slot);
+        }
+        table::devices(
+            look,
+            shown,
+            &self.system_load,
+            slot,
+            id,
+            &page.expanded,
+            self.config.gpu_sampled(),
+            cx,
+        )
+        .into_any_element()
     }
 
     fn overview_header(
@@ -399,4 +424,65 @@ fn totals(look: &Look, devices: &[Device]) -> Div {
                         )
                 }),
         )
+}
+
+/// Table | Map, choosing how the devices show; nothing without the map.
+fn view_switch(
+    look: &Look,
+    map: bool,
+    slot: Slot,
+    id: crate::browser::TabId,
+    cx: &mut Context<SheprdWindow>,
+) -> Option<Div> {
+    if !cfg!(feature = "diagram") {
+        return None;
+    }
+    let theme = look.theme;
+    let option = |key: &'static str, label: String, on: bool, show_map: bool| {
+        div()
+            .id(SharedString::from(slot.selector(key)))
+            .debug_selector(move || slot.selector(key))
+            .px_2()
+            .py(px(1.))
+            .rounded(px(corners::CONTROL))
+            .cursor_pointer()
+            .when(on, |option| {
+                option
+                    .bg(rgb(theme.active))
+                    .text_color(rgb(theme.foreground))
+            })
+            .when(!on, |option| {
+                option.hover(|style| style.text_color(rgb(theme.foreground)))
+            })
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(page) = this.devices_overview.pages.get_mut(&id) {
+                    page.map_shown = show_map;
+                    cx.notify();
+                }
+            }))
+    };
+    Some(
+        div()
+            .flex()
+            .gap_1()
+            .p(px(2.))
+            .rounded(px(corners::CONTROL))
+            .border_1()
+            .border_color(rgb(theme.active))
+            .text_size(look.small())
+            .text_color(rgb(theme.subtext()))
+            .child(option(
+                "devices-view-table",
+                fl!("devices-overview-view-table"),
+                !map,
+                false,
+            ))
+            .child(option(
+                "devices-view-map",
+                fl!("devices-overview-view-map"),
+                map,
+                true,
+            )),
+    )
 }

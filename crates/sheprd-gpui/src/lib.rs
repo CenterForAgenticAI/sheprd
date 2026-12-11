@@ -187,6 +187,7 @@ mod stagger;
 mod state;
 mod state_file;
 mod storage_warning;
+mod suggestions;
 mod system_load;
 mod tab_layout;
 mod tab_menu;

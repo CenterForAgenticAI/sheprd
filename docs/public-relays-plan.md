@@ -31,7 +31,7 @@ Owed by the maintainer, outside the repository:
 2. Create the `relays` environment on `sheprd-labs/sheprd`, deployments
    from `main` only, with a required reviewer, and store
    `RELAYS_SIGNING_KEY` (the Ed25519 key matching
-   `crates/sheprd-relay/keys/actions.ed25519.hex`) in it.
+   `crates/sheprd-relay-directory/keys/actions.ed25519.hex`) in it.
 3. Add the `fra1.relay` and `sfo3.relay` A records at sheprd.org's DNS
    host when `just relays-deploy` prints them (below).
 

@@ -1,0 +1,337 @@
+#![allow(clippy::unwrap_used)]
+
+use super::{Action, Kind, Store, Suggestion, SuggestionsConfig, store::DISMISSED_FOR, usage};
+use crate::{
+    SheprdWindow,
+    menu::Page,
+    sidebar::layout_tests::{fixture_window, full_draw},
+};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use std::time::{Duration, Instant, SystemTime};
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+fn open(key: &str, at: SystemTime) -> Suggestion {
+    Suggestion {
+        key: key.into(),
+        kind: Kind::Command,
+        title: format!("Look at {key}"),
+        reason: "Because".into(),
+        action: Action::Open {
+            panel: crate::sidebar::ActivityPanel::Usage,
+        },
+        at,
+        hidden_until: None,
+    }
+}
+
+fn keys(store: &Store, now: SystemTime) -> Vec<String> {
+    store.shown(now).map(|item| item.key.clone()).collect()
+}
+
+#[test]
+fn offering_a_key_again_replaces_it_and_the_newest_comes_first() {
+    let now = SystemTime::now();
+    let mut store = Store::default();
+    assert!(store.offer(open("a", now)));
+    assert!(store.offer(open("b", now)));
+    assert!(store.offer(open("a", now)));
+    assert_eq!(keys(&store, now), ["a", "b"]);
+    assert_eq!(store.take("a").map(|item| item.key), Some("a".into()));
+    assert_eq!(keys(&store, now), ["b"]);
+}
+
+#[test]
+fn later_hides_a_suggestion_until_then() {
+    let now = SystemTime::now();
+    let mut store = Store::default();
+    store.offer(open("a", now));
+    assert!(store.later("a", now + HOUR));
+    assert!(keys(&store, now).is_empty());
+    assert_eq!(keys(&store, now + 2 * HOUR), ["a"]);
+    assert!(!store.later("missing", now));
+    // Offered again, as the usage check does every 15 minutes, it stays hidden.
+    assert!(store.offer(open("a", now)));
+    assert!(keys(&store, now).is_empty());
+    assert_eq!(keys(&store, now + 2 * HOUR), ["a"]);
+}
+
+#[test]
+fn a_dismissed_key_stays_quiet_for_a_day_across_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("suggestions.json");
+    let now = SystemTime::now();
+    let mut store = Store::at(Some(path.clone()));
+    store.offer(open("deploy", now));
+    assert!(store.dismiss("deploy", now));
+    assert!(!store.offer(open("deploy", now + HOUR)));
+    store.flush();
+
+    let mut restarted = Store::at(Some(path));
+    assert!(!restarted.offer(open("deploy", now + HOUR)));
+    assert!(restarted.offer(open("other", now + HOUR)));
+    assert!(restarted.offer(open("deploy", now + DISMISSED_FOR + HOUR)));
+}
+
+#[test]
+fn an_absence_counts_only_past_the_threshold() {
+    let now = SystemTime::now();
+    let away = Some(4 * HOUR);
+    let mut store = Store::default();
+    assert_eq!(store.seen(now, away), None, "never seen before");
+    assert_eq!(store.seen(now + HOUR, away), None);
+    assert_eq!(store.seen(now + 6 * HOUR, away), Some(5 * HOUR));
+    assert_eq!(store.seen(now + 7 * HOUR, away), None);
+    assert_eq!(
+        store.seen(now + 20 * HOUR, None),
+        None,
+        "absences offer nothing"
+    );
+}
+
+#[test]
+fn kinds_turned_off_are_dropped() {
+    let now = SystemTime::now();
+    let mut store = Store::default();
+    store.offer(open("a", now));
+    store.offer(usage::suggestion(3., 0, now));
+    let revision = store.revision();
+    store.retain_kinds(|kind| kind != Kind::Command);
+    assert_eq!(keys(&store, now), ["usage-spike-0"]);
+    assert!(store.revision() > revision);
+}
+
+#[test]
+fn an_earlier_days_spike_goes_once_the_day_changes() {
+    let now = SystemTime::now();
+    let mut store = Store::default();
+    store.offer(usage::suggestion(3., 0, now));
+    store.offer(open("a", now));
+    assert!(!store.retain_usage_day("usage-spike-0"), "still today");
+    assert!(store.retain_usage_day("usage-spike-86400000"));
+    assert_eq!(keys(&store, now), ["a"]);
+}
+
+#[test]
+fn a_spike_needs_a_usual_day_to_compare_with() {
+    let week = [100_000, 0, 120_000, 80_000, 0, 100_000, 400_000];
+    assert_eq!(usage::spike(&week, 2.), Some(4.));
+    assert_eq!(usage::spike(&week, 5.), None, "below the ratio");
+    // Days without usage do not make a usual day smaller.
+    let quiet_days = [0, 0, 0, 100_000, 100_000, 100_000, 300_000];
+    assert_eq!(usage::spike(&quiet_days, 2.), Some(3.));
+    // Too few days with usage to know what is usual.
+    assert_eq!(
+        usage::spike(&[0, 0, 0, 0, 100_000, 100_000, 900_000], 2.),
+        None
+    );
+    // Too few tokens today, however quiet the week was.
+    assert_eq!(usage::spike(&[10, 10, 10, 10, 10, 10, 150_000], 2.), None);
+    assert_eq!(usage::spike(&[], 2.), None);
+}
+
+#[test]
+fn the_config_reads_its_table_and_clamps_what_it_must() {
+    let config: SuggestionsConfig =
+        toml::from_str("away_hours = 2\nusage_ratio = 0.5\naway_prompt = \"  What now?  \"")
+            .unwrap();
+    assert_eq!(config.away_after(), Some(2 * HOUR));
+    assert_eq!(config.spike_ratio(), Some(1.2));
+    assert_eq!(config.away_prompt(), "What now?");
+    assert!(config.offers(Kind::Command));
+
+    let off = SuggestionsConfig {
+        away_hours: 0.,
+        ..SuggestionsConfig::default()
+    };
+    assert_eq!(off.away_after(), None);
+    let disabled = SuggestionsConfig {
+        enabled: false,
+        ..SuggestionsConfig::default()
+    };
+    assert_eq!(disabled.away_after(), None);
+    assert_eq!(disabled.spike_ratio(), None);
+    assert!(!disabled.offers(Kind::Away));
+    assert!(!SuggestionsConfig::default().away_prompt().is_empty());
+}
+
+fn window(cx: &mut TestAppContext) -> (Entity<SheprdWindow>, &mut VisualTestContext) {
+    cx.add_window_view(fixture_window)
+}
+
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+}
+
+fn press(cx: &mut VisualTestContext, selector: &str) {
+    let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+    let at = cx.debug_bounds(selector).unwrap().center();
+    cx.simulate_click(at, Modifiers::default());
+    draw(cx);
+}
+
+#[gpui::test]
+fn the_chip_shows_while_suggestions_wait_and_lists_them(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    draw(cx);
+    assert!(cx.debug_bounds("suggestions-chip").is_none());
+
+    let now = SystemTime::now();
+    view.update(cx, |view, cx| {
+        view.offer_suggestions(vec![open("a", now), open("b", now)], cx);
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("suggestions-chip").is_some());
+    press(cx, "suggestions-chip");
+    assert!(cx.debug_bounds("suggestions-list").is_some());
+    assert!(cx.debug_bounds("suggestion-list-row-a").is_some());
+    assert!(cx.debug_bounds("suggestion-list-row-b").is_some());
+
+    press(cx, "suggestion-list-dismiss-a");
+    assert!(cx.debug_bounds("suggestion-list-row-a").is_none());
+    assert!(cx.debug_bounds("suggestions-list").is_some());
+
+    // The last one gone, the list and the chip go too.
+    press(cx, "suggestion-list-later-b");
+    assert!(cx.debug_bounds("suggestions-list").is_none());
+    assert!(cx.debug_bounds("suggestions-chip").is_none());
+
+    view.update(cx, |view, cx| {
+        view.config.status_bar.suggestions = false;
+        view.offer_suggestions(vec![open("c", now)], cx);
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("suggestions-chip").is_none(),
+        "left out of the bar"
+    );
+    view.read_with(cx, |view, cx| assert_eq!(view.suggestion_count(cx), 1));
+
+    view.update(cx, |view, cx| {
+        view.config.status_bar.suggestions = true;
+        view.config.suggestions.enabled = false;
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("suggestions-chip").is_none(), "turned off");
+}
+
+#[gpui::test]
+fn coming_back_after_hours_away_shows_the_welcome_back_card(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let then = SystemTime::now() - 6 * HOUR;
+    cx.update(|_, cx| {
+        Store::update(cx, |store| store.seen(then, None));
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.active = true;
+        view.last_input = Some(Instant::now());
+        view.tick_suggestions(window, cx);
+        assert_eq!(view.menu.page, Some(Page::WelcomeBack));
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("welcome-back").is_some());
+    let key = cx.update(|_, cx| {
+        let store = Store::of(cx).unwrap();
+        let away = store.all().first().unwrap();
+        assert_eq!(away.kind, Kind::Away);
+        assert!(matches!(&away.action, Action::Chat { prompt, .. } if !prompt.is_empty()));
+        away.key.clone()
+    });
+    assert!(
+        cx.debug_bounds(Box::leak(
+            format!("suggestion-card-take-{key}").into_boxed_str()
+        ))
+        .is_some()
+    );
+
+    // Later hides the only suggestion, which closes the card.
+    press(cx, &format!("suggestion-card-later-{key}"));
+    view.read_with(cx, |view, _| assert_eq!(view.menu.page, None));
+
+    // Staying, nothing is offered again.
+    view.update_in(cx, |view, window, cx| {
+        view.last_input = Some(Instant::now());
+        view.tick_suggestions(window, cx);
+        assert_eq!(view.menu.page, None);
+    });
+
+    // Another absence replaces the first one's suggestion.
+    cx.update(|_, cx| {
+        Store::update(cx, |store| store.seen(SystemTime::now() - 5 * HOUR, None));
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.last_input = Some(Instant::now());
+        view.tick_suggestions(window, cx);
+    });
+    cx.update(|_, cx| {
+        let store = Store::of(cx).unwrap();
+        let away = store
+            .all()
+            .iter()
+            .filter(|item| item.kind == Kind::Away)
+            .count();
+        assert_eq!(away, 1);
+    });
+}
+
+#[gpui::test]
+fn taking_a_suggestion_removes_it(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let now = SystemTime::now();
+    view.update_in(cx, |view, window, cx| {
+        view.config.sidebar_style.activity_bar = true;
+        view.offer_suggestions(vec![usage::suggestion(3., 0, now)], cx);
+        assert!(view.open_welcome_back(None, window, cx));
+    });
+    draw(cx);
+    press(cx, "suggestion-card-take-usage-spike-0");
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.suggestion_count(cx), 0);
+        assert_eq!(view.menu.page, None);
+        assert_eq!(
+            view.activity_section(),
+            Some(crate::sidebar::ActivityPanel::Usage)
+        );
+    });
+}
+
+#[gpui::test]
+fn a_section_the_window_cannot_show_keeps_its_suggestion(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let now = SystemTime::now();
+    view.update_in(cx, |view, window, cx| {
+        view.config.sidebar_style.activity_bar = false;
+        view.offer_suggestions(vec![usage::suggestion(3., 0, now)], cx);
+        assert!(view.open_welcome_back(None, window, cx));
+    });
+    draw(cx);
+    press(cx, "suggestion-card-take-usage-spike-0");
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.suggestion_count(cx), 1, "kept");
+        assert_eq!(view.menu.page, Some(Page::WelcomeBack), "still open");
+        assert!(
+            view.panel_unavailable(crate::sidebar::ActivityPanel::Usage)
+                .is_some()
+        );
+    });
+}
+
+#[gpui::test]
+fn the_card_closes_when_its_last_suggestion_goes_elsewhere(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let now = SystemTime::now();
+    view.update_in(cx, |view, window, cx| {
+        view.offer_suggestions(vec![open("a", now)], cx);
+        view.tick_suggestions(window, cx);
+        assert!(view.open_welcome_back(None, window, cx));
+    });
+    // As `suggest dismiss` or another window does.
+    cx.update(|_, cx| {
+        Store::update(cx, |store| store.dismiss("a", now));
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.tick_suggestions(window, cx);
+        assert_eq!(view.menu.page, None);
+    });
+}

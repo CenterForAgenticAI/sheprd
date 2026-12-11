@@ -13,7 +13,10 @@
 use super::discovery::{build_remote_command, locate_local_acp, route_key};
 use crate::{
     chat::Route,
-    machine::stream::{StreamFrame, StreamSnapshot, StreamStatus, texture},
+    machine::{
+        picture,
+        stream::{StreamFrame, StreamSnapshot, StreamStatus},
+    },
 };
 use gpui::{App, AsyncApp, Global};
 use sheprd_chat_protocol::screen::{
@@ -840,7 +843,7 @@ fn publish_frame(
         return false;
     };
     // A frame that passed the size checks but does not decode is skipped.
-    let Some(texture) = texture::decode(&jpeg) else {
+    let Ok(texture) = picture::decode(&jpeg, image::ImageFormat::Jpeg) else {
         return true;
     };
     *seq = seq.wrapping_add(1);
@@ -864,3 +867,7 @@ fn set_status(shared: &Arc<SharedStream>, status: StreamStatus, wake: &mpsc::Syn
     *shared.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
     let _ = wake.try_send(());
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests;

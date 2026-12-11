@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sheprd · F1 Virtual Folders + T1 Tag Pills — Refined Spec Mockup</title>
+  <link rel="stylesheet" href="/.herdr/kit.css">
+  <link rel="stylesheet" href="styles.css">
+  <script src="/.herdr/kit.js"></script>
+</head>
+<body class="hk">
+<main class="hk-page org-page">
+
+  <!-- ───────────── Header ───────────── -->
+  <header class="page-head">
+    <div class="page-eyebrow">REFINED SPEC MOCKUP · F1 INLINE TREE FOLDERS + T1 INLINE MICRO-PILLS</div>
+    <div class="page-title-row">
+      <h1>F1 + T1 · Virtual Folders &amp; Automated Worktree Tags</h1>
+      <div class="head-actions">
+        <button class="hk-button" id="reset-all" type="button">Reset</button>
+        <button class="hk-button" id="theme-toggle" type="button">Light / Dark</button>
+      </div>
+    </div>
+    <p class="lede">
+      Refined around your picks: <strong>F1 inline tree folders</strong> nested under <code>sheprd</code>,
+      <strong>T1 inline micro-pills</strong> right-aligned beside PR numbers (hiding the redundant folder tag inside matching folders),
+      <strong>fully automatic agent grouping</strong> at <code>≥3</code> related worktrees, and <strong>auto-discovered tags</strong> seeded with
+      <code>android</code>, <code>ios</code>, <code>macos</code>, <code>linux</code> — synced across your fleet &amp; phones.
+    </p>
+    <div class="picks-strip" aria-label="Locked-in choices">
+      <span class="pick-pill"><strong>Folders:</strong> F1 Inline Tree</span>
+      <span class="pick-pill"><strong>Tag pills:</strong> T1 Inline Micro-Pill</span>
+      <span class="pick-pill"><strong>Grouping:</strong> Fully automatic (min 3)</span>
+      <span class="pick-pill"><strong>Auto-discover tags:</strong> On</span>
+      <span class="pick-pill"><strong>Redundant tag:</strong> Hidden in folder</span>
+      <span class="pick-pill"><strong>Pinned:</strong> android · ios · macos · linux</span>
+      <span class="pick-pill"><strong>Filtered out:</strong> wip</span>
+      <span class="pick-pill"><strong>Sync:</strong> Fleet &amp; phones</span>
+    </div>
+  </header>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       SECTION 01: REFINED F1 + T1 INTERACTIVE PLAYGROUND
+       ═══════════════════════════════════════════════════════════════════ -->
+  <section class="section" id="playground">
+    <div class="section-head">
+      <div class="section-head-row">
+        <span class="section-num">01</span>
+        <h2>Full F1 + T1 lifecycle — interactive preview</h2>
+      </div>
+      <p class="section-sub">
+        Test every state on your real <code>framework / sheprd</code> worktrees using the quick scenarios below, or interact directly:
+        drag worktrees into/out of folders, right-click or click <code>⋯</code>, click <code>✦ Organize</code>, or click/right-click filter pills to include or exclude.
+      </p>
+    </div>
+
+    <div class="playground-card">
+      <!-- Quick scenario presets -->
+      <div class="scenario-strip" id="scenario-strip">
+        <span class="ctrl-label">Scenarios</span>
+        <button type="button" class="scen-btn active" data-scen="default">Default (android grouped)</button>
+        <button type="button" class="scen-btn" data-scen="collapsed">Collapsed folder rollup</button>
+        <button type="button" class="scen-btn" data-scen="narrow">Narrow sidebar (225px)</button>
+        <button type="button" class="scen-btn" data-scen="exclude-android">Exclude −android</button>
+        <button type="button" class="scen-btn" data-scen="auto-cluster">3rd chat wt → auto-folder</button>
+        <button type="button" class="scen-btn" data-scen="flat">Compare: before (flat)</button>
+      </div>
+
+      <!-- Interactive toolbar -->
+      <div class="control-strip">
+        <div class="control-group">
+          <span class="ctrl-label">Sidebar width</span>
+          <div class="seg-group" id="pg-width-seg">
+            <button type="button" data-width="225">225px</button>
+            <button type="button" class="active" data-width="278">278px</button>
+            <button type="button" data-width="320">320px</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label class="inline-check" title="Hide the 'android' pill when the worktree is already inside the 'android' folder">
+            <input type="checkbox" id="pg-elide-dup" checked>
+            <span>Hide redundant folder tag</span>
+          </label>
+        </div>
+
+        <div class="control-group control-actions">
+          <button type="button" class="hk-button accent-btn" id="btn-auto-group">✦ Auto-group with agent</button>
+          <button type="button" class="hk-button" id="btn-sim-agent">+ Simulate agent worktree</button>
+          <button type="button" class="hk-button" id="btn-new-folder">+ New folder</button>
+        </div>
+      </div>
+
+      <!-- Main Sheprd window frame -->
+      <div class="sheprd-frame" id="sheprd-frame">
+        <aside class="activity-rail" aria-hidden="true">
+          <div class="rail-btn active" title="Spaces">&gt;_</div>
+          <div class="rail-btn" title="Activity">∿<span class="rail-badge">1</span></div>
+          <div class="rail-btn" title="Worktrees">⑂<span class="rail-badge">99+</span></div>
+          <div class="rail-btn" title="PRs">⊙<span class="rail-badge">99+</span></div>
+          <div class="rail-btn" title="Memory">◈<span class="rail-badge">14</span></div>
+          <div class="rail-btn" title="Checks">✓<span class="rail-badge">27</span></div>
+          <div class="rail-spacer"></div>
+          <div class="rail-btn" title="Automations">✦</div>
+          <div class="rail-btn" title="Settings">⚙</div>
+        </aside>
+
+        <!-- Spaces sidebar -->
+        <div class="spaces-sidebar" id="pg-sidebar">
+          <div class="sb-top-row">
+            <span class="sb-title">spaces</span>
+            <div class="sb-top-actions">
+              <button type="button" class="sb-icon-btn active" id="sb-filter-toggle" title="Toggle tag filter strip">#</button>
+              <button type="button" class="sb-icon-btn" id="sb-collapse-all" title="Collapse/expand all folders">⇳</button>
+              <span class="sb-groups-label">Groups</span>
+            </div>
+          </div>
+
+          <div class="sb-device-tabs">
+            <span class="dev-tab active">All</span>
+            <span class="dev-tab">Personal</span>
+            <span class="dev-tab">work</span>
+          </div>
+
+          <div class="sb-tag-bar" id="pg-tag-bar"></div>
+          <div class="sb-tree" id="pg-tree"></div>
+          <div class="sb-toast-slot" id="pg-toast"></div>
+
+          <div class="sb-bottom-bar">
+            <span>new</span>
+            <span class="sb-sync-pill" id="sb-sync-pill">Tags synced · 6 phones</span>
+            <span>menu</span>
+          </div>
+        </div>
+
+        <!-- Right pane: Live Inspector + Agent Log -->
+        <div class="inspector-pane">
+          <div class="insp-topbar">
+            <div class="insp-tab active">
+              <span class="tab-glyph">⌘</span>
+              <span>framework / sheprd · F1 + T1 Live Inspector</span>
+            </div>
+            <div class="insp-meta" id="insp-counts"></div>
+          </div>
+
+          <div class="insp-body">
+            <div class="insp-card" id="insp-selected-card"></div>
+
+            <div class="insp-card">
+              <div class="insp-card-head">
+                <h4>Agent Automation Log &amp; CLI</h4>
+                <span class="badge-soft">Auto · min 3 · Fleet synced</span>
+              </div>
+              <p class="insp-hint">
+                Agents group worktrees automatically via <code>sheprd worktree folder set</code> and attach tags via
+                <code>sheprd labels add --worktree</code>. Manual moves are pinned so agents never fight your organization.
+              </p>
+              <div class="agent-log" id="pg-agent-log"></div>
+            </div>
+
+            <div class="insp-tips">
+              <div><strong>Drag &amp; drop:</strong> Drag any worktree onto <code>📁 android</code>, onto another worktree to form a folder, or to the root drop bar to ungroup (pins it against auto-regroup).</div>
+              <div><strong>Include / Exclude:</strong> Click a filter pill to include; right-click or Shift+click to <em>exclude</em> (e.g. <code>−android</code> hides the whole folder).</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       SECTION 02: F1 + T1 EDGE CASES & MICRO-STATES
+       ═══════════════════════════════════════════════════════════════════ -->
+  <section class="section" id="edge-cases">
+    <div class="section-head">
+      <div class="section-head-row">
+        <span class="section-num">02</span>
+        <h2>F1 + T1 edge cases &amp; micro-states</h2>
+      </div>
+      <p class="section-sub">
+        How F1 folders and T1 inline micro-pills stay crisp under narrow sidebars, collapsed folders with active agents, multi-tag overflow, manual overrides, and phone sync.
+      </p>
+    </div>
+
+    <div class="edge-grid" id="edge-grid"></div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       SECTION 03: REFINED SETTINGS & AGENT CLI
+       ═══════════════════════════════════════════════════════════════════ -->
+  <section class="section" id="settings-studio">
+    <div class="section-head">
+      <div class="section-head-row">
+        <span class="section-num">03</span>
+        <h2>Settings → Worktrees &amp; Tags (synced to your picks)</h2>
+      </div>
+      <p class="section-sub">
+        Seeded with <code>android</code>, <code>ios</code>, <code>macos</code>, <code>linux</code>, auto-discovery enabled, and <code>wip</code> filtered out.
+        Add, pin, or filter out tags below — the Playground updates immediately.
+      </p>
+    </div>
+
+    <div class="settings-shell">
+      <div class="settings-nav">
+        <div class="snav-item">General</div>
+        <div class="snav-item">Spaces &amp; Sidebar</div>
+        <div class="snav-item active">Worktrees &amp; Tags</div>
+        <div class="snav-item">Agents &amp; Automations</div>
+        <div class="snav-item">Devices &amp; Sync</div>
+      </div>
+
+      <div class="settings-content">
+        <div class="settings-block">
+          <div class="settings-block-head">
+            <div>
+              <h3>Worktree Tags</h3>
+              <p>Pinned tags always sort first in T1 inline pills. Auto-discovered tags can be pinned or filtered out permanently.</p>
+            </div>
+            <label class="switch-row">
+              <input type="checkbox" id="set-auto-discover" checked>
+              <span class="switch-track"></span>
+              <span>Auto-discover new tags</span>
+            </label>
+          </div>
+
+          <div class="tag-columns">
+            <div class="tag-col">
+              <div class="tag-col-title">Pinned tags <span class="muted">(priority order for T1 pills)</span></div>
+              <div class="tag-list" id="settings-user-tags"></div>
+              <form class="add-tag-form" id="add-tag-form">
+                <input type="text" id="new-tag-input" placeholder="Add tag (e.g. windows, relay, perf)..." maxlength="20">
+                <select id="new-tag-color" aria-label="Tag color">
+                  <option value="green">Green</option>
+                  <option value="blue">Blue</option>
+                  <option value="purple">Purple</option>
+                  <option value="amber">Amber</option>
+                  <option value="cyan">Cyan</option>
+                  <option value="rose">Rose</option>
+                  <option value="teal">Teal</option>
+                </select>
+                <button type="submit" class="hk-button">Add</button>
+              </form>
+            </div>
+
+            <div class="tag-col">
+              <div class="tag-col-title">Agent-discovered tags <span class="muted">(pin, or filter out)</span></div>
+              <div class="tag-list" id="settings-auto-tags"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-block cli-block">
+          <div class="settings-block-head">
+            <div>
+              <h3>Agent CLI &amp; Tool Surface</h3>
+              <p>Extends Sheprd's existing <code>sheprd labels</code> and <code>sheprd worktree</code> commands so every agent works with F1 + T1 automatically.</p>
+            </div>
+          </div>
+          <div class="cli-grid">
+            <div class="cli-item">
+              <code>sheprd worktree folder set android</code>
+              <span>Places current worktree into F1 virtual folder <code>android</code> (creates if needed).</span>
+            </div>
+            <div class="cli-item">
+              <code>sheprd worktree organize --auto</code>
+              <span>Runs agent clustering (respects manual pins &amp; <code>min=3</code> threshold).</span>
+            </div>
+            <div class="cli-item">
+              <code>sheprd labels add android ui --worktree</code>
+              <span>Attaches T1 pills to current worktree (synced across fleet &amp; phones).</span>
+            </div>
+            <div class="cli-item">
+              <code>sheprd labels block wip</code>
+              <span>Permanently filters out a noisy auto-discovered tag.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       SECTION 04: LAST 3 SMALL DETAILS TO CONFIRM BEFORE IMPLEMENTATION
+       ═══════════════════════════════════════════════════════════════════ -->
+  <section class="section" id="final-details">
+    <div class="section-head">
+      <div class="section-head-row">
+        <span class="section-num">04</span>
+        <h2>Last 3 small details to confirm before implementation</h2>
+      </div>
+      <p class="section-sub">
+        Tweak any preference below (the Playground above updates live), or annotate anything on the page and send back.
+      </p>
+    </div>
+
+    <div class="decisions-grid">
+      <div class="dec-card" data-decision="shrink_folder">
+        <h4>When worktrees merge &amp; a folder shrinks</h4>
+        <p>What happens when an auto-created folder drops below 3 worktrees.</p>
+        <div class="dec-choices">
+          <button type="button" class="selected" data-val="keep_until_empty">Keep folder until empty (delete automatically at 0)</button>
+          <button type="button" data-val="dissolve_at_one">Auto-dissolve back to root when ≤1 worktree remains</button>
+        </div>
+      </div>
+
+      <div class="dec-card" data-decision="manual_override">
+        <h4>When you manually drag a worktree out of a folder</h4>
+        <p>How future automatic agent passes treat your manual placement.</p>
+        <div class="dec-choices">
+          <button type="button" class="selected" data-val="pin_placement">Pin placement (auto-group won't move it back)</button>
+          <button type="button" data-val="allow_reorganize">Only keep until you explicitly click ✦ Organize</button>
+        </div>
+      </div>
+
+      <div class="dec-card" data-decision="filter_bar_placement">
+        <h4>Where the tag filter bar lives in the sidebar</h4>
+        <p>Balances instant 1-click filtering against vertical sidebar space.</p>
+        <div class="dec-choices">
+          <button type="button" class="selected" data-val="toggle_strip">Toggleable strip under All | Personal | work (via # button)</button>
+          <button type="button" data-val="always_visible">Always visible whenever ≥2 tags are in use</button>
+          <button type="button" data-val="search_popover">Inside the 🔍 search popover only</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="picks-card" style="margin-top:16px;">
+      <div>
+        <div class="page-eyebrow">READY FOR SPEC &amp; IMPLEMENTATION</div>
+        <h3>Final F1 + T1 specification summary</h3>
+        <div class="picks-summary" id="picks-summary"></div>
+      </div>
+      <div class="picks-actions">
+        <button type="button" class="hk-button" data-primary id="btn-send-picks">Confirm spec &amp; send to agent</button>
+        <span class="picks-note">Or click <strong>Annotate</strong> in Sheprd's toolbar to mark up any detail.</span>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<!-- Popover for manual move-to-folder / edit tags -->
+<div class="row-popover hidden" id="row-popover" role="menu"></div>
+
+<!-- Inline modal for creating a virtual folder -->
+<div class="modal-backdrop hidden" id="folder-modal">
+  <div class="modal-box">
+    <h4>New virtual folder under <code>sheprd</code></h4>
+    <p>Virtual folders live only in Sheprd's sidebar — Git branches and checkout paths never move.</p>
+    <input type="text" id="folder-name-input" placeholder="Folder name (e.g. android, chat, release-2.1)" maxlength="28">
+    <div class="modal-actions">
+      <button type="button" class="hk-button" id="folder-modal-cancel">Cancel</button>
+      <button type="button" class="hk-button" data-primary id="folder-modal-create">Create folder</button>
+    </div>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

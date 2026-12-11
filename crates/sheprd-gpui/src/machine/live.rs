@@ -22,7 +22,7 @@ use crate::{
     teleport::Host,
 };
 use base64::Engine as _;
-use gpui::{App, AsyncApp, Global, Task};
+use gpui::{App, AsyncApp, Global, RenderImage, Task};
 use sheprd_chat_protocol::{EntryKind, ToolKind, Transcript};
 use sheprd_remote_control::control::machines::{
     FrameAnswer, FrameFailure, MAX_ACTION_CHARS, MAX_FRAME_JPEG_BYTES, MAX_LINKS_PER_MACHINE,
@@ -88,6 +88,20 @@ pub(crate) struct CapturedFrame {
     pub(crate) height: u32,
     /// `None` when unchanged since the requested `since` hash.
     pub(crate) jpeg: Option<Arc<[u8]>>,
+}
+
+impl CapturedFrame {
+    /// The frame with its picture decoded, when it has a new one. Slow: run it
+    /// on a worker.
+    pub(crate) fn decode(self) -> Result<(Self, Option<Arc<RenderImage>>), FrameFailure> {
+        let picture = self
+            .jpeg
+            .as_deref()
+            .map(|jpeg| super::picture::decode(jpeg, image::ImageFormat::Jpeg))
+            .transpose()
+            .map_err(|_| FrameFailure::Unavailable)?;
+        Ok((self, picture))
+    }
 }
 
 /// Kind of agent interaction recorded on a VM, used for live Muse-style overlays.

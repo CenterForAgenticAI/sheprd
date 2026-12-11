@@ -88,6 +88,7 @@ pub(super) struct Settings {
     pub(super) ssh: SshConfig,
     pub(super) status_bar: StatusBar,
     pub(super) status_icons: Option<status_icons::SavedIcons>,
+    pub(super) suggestions: crate::suggestions::SuggestionsConfig,
     pub(super) tab_labels: TabLabels,
     pub(super) tab_layout: TabLayoutMode,
     pub(super) tabs: FontSettings,

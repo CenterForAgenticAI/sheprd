@@ -6,7 +6,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.rememberTransition
@@ -40,19 +39,16 @@ enum class PushDirection { FORWARD, BACK, NONE }
 
 /** Material shared axis X, the push and pop between stacked screens. */
 object PushMotion {
-    // Becomes Tokens.Easing.enter (M3 emphasized decelerate).
-    private val enterEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+    private val enterEasing = Tokens.Easing.enter
+    private val exitEasing = Tokens.Easing.exit
 
-    // Becomes Tokens.Easing.exit (M3 emphasized accelerate).
-    private val exitEasing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-
-    // Becomes Tokens.Easing.backProgress: maps the back gesture's progress.
-    val backProgressEasing = CubicBezierEasing(0f, 0f, 0f, 1f)
+    /** Maps the back gesture's progress. */
+    val backProgressEasing = Tokens.Easing.backProgress
 
     /** How far the screens travel along the axis. */
     val travel = 30.dp
 
-    // Becomes Tokens.Motion.fadeThrough: the outgoing screen is gone by this share of the motion.
+    // The outgoing screen is gone by this share of the motion, as predictive back fades through at 35%.
     private const val FADE_THROUGH = 0.35f
     private const val BACK_LEAVING_SCALE = 0.9f
     private const val BACK_BENEATH_SCALE = 1.1f

@@ -147,6 +147,9 @@ pub(crate) struct ChatPane {
     pub(crate) rail: bool,
     /// Which of the rail's sections show.
     pub(crate) rail_folds: super::rail_folds::RailFolds,
+    /// Jobs in the Pull requests section the user opened or closed, against
+    /// the default of opening the first failed one.
+    pub(crate) rail_ci_toggled: HashSet<u64>,
     pub(crate) rail_state: super::rail_state::RailPanelState,
     /// The `/resume` picker's project folders, found when it opens.
     pub(crate) resume: super::resume::Picker,
@@ -325,6 +328,7 @@ impl ChatPane {
             rail: true,
             resume: Default::default(),
             rail_folds: Default::default(),
+            rail_ci_toggled: HashSet::new(),
             rail_state: Default::default(),
             read_only_focus: None,
             retry_at: None,
