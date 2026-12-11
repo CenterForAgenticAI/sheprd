@@ -189,7 +189,9 @@ These larger elements build a whole card:
 
 `input`, `select`, `tabs`, and `slider` send `update` a message
 `{ id = id, value = value }`. Keep the value in the state and pass it back as
-`value`. A button, toggle, or table row sends its `msg` as it is.
+`value`: once `update` answered, an `input` shows the `value` you draw, so
+keeping the old one refuses the edit. Without a `value` it keeps what is
+typed. A button, toggle, or table row sends its `msg` as it is.
 
 Tones are theme roles: `normal`, `muted`, `accent`, `success`, `warning`,
 `danger`, and `attention` (the color of an agent waiting on you). Icons from

@@ -3,7 +3,7 @@
 
 use super::{
     luau::{composer, said, until},
-    overlay::{attach_with, open},
+    overlay::{attach_with, open, poll},
     *,
 };
 use gpui::{Modifiers, TestAppContext, VisualTestContext, px};
@@ -107,4 +107,63 @@ fn controls_carry_their_values_to_update(cx: &mut TestAppContext) {
         composer(&view, cx),
         "The component sent a result: \"Flow/Squash/3/soon/false\""
     );
+}
+
+/// A field that takes digits only, and one whose value is never drawn.
+const DIGITS: &str = r##"```sheprd-luau
+local ui = require("@herdr/ui")
+return herdr.mod {
+  init = function() return { port = "" } end,
+  update = function(state, msg)
+    if msg.id == "port" and not string.find(msg.value, "%D") then state.port = msg.value end
+    return state
+  end,
+  view = function(state)
+    return ui.column {
+      ui.input { id = "port", value = state.port, placeholder = "Port" },
+      ui.input { id = "free", placeholder = "Anything" },
+    }
+  end,
+}
+```"##;
+
+#[gpui::test]
+fn a_field_drops_an_edit_the_component_refuses(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, said(DIGITS), cx);
+    until(&view, &program, cx, |cx| {
+        cx.debug_bounds("kit-input-port").is_some()
+    });
+    let typed = |id: &'static str, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| view.mods.kit.text(id, cx))
+    };
+    click("kit-input-port", cx);
+    cx.simulate_input("80");
+    until(&view, &program, cx, |cx| {
+        let key = (EntryId(1), 0);
+        view.read_with(cx, |view, _| {
+            let pane = view.chats.panes().next().unwrap();
+            pane.widgets.luau.answered(key)
+        })
+    });
+    assert_eq!(typed("port", cx).as_deref(), Some("80"));
+    // The component keeps "80", so what it draws does not change.
+    cx.simulate_input("x");
+    assert_eq!(typed("port", cx).as_deref(), Some("80x"));
+    until(&view, &program, cx, |cx| {
+        typed("port", cx).as_deref() == Some("80")
+    });
+    cx.simulate_input("8");
+    until(&view, &program, cx, |cx| {
+        typed("port", cx).as_deref() == Some("808")
+    });
+    // Without a value of its own, a field keeps what is typed.
+    click("kit-input-free", cx);
+    cx.simulate_input("hello");
+    for _ in 0..20 {
+        poll(&view, &program, cx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(typed("free", cx).as_deref(), Some("hello"));
 }

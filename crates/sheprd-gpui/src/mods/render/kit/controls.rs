@@ -75,23 +75,21 @@ impl Painter<'_> {
                     size: self.size,
                     ..self.view.config.ui.clone()
                 };
-                let chosen = field.drawn(&input.value);
                 field.entity.update(cx, |entity, cx| {
                     entity.set_appearance(font, theme.clone(), cx);
-                    if chosen {
-                        entity.set_text_quiet(&input.value, cx);
-                    }
                 });
+                if let Some(value) = &input.value
+                    && origin.answered(self.view)
+                {
+                    field.settle(value, cx);
+                }
                 face.child(div().flex_1().min_w_0().child(field.entity.clone()))
             }
             None => {
-                let empty = input.value.is_empty();
                 let input = input.clone();
-                let shown = if empty {
-                    &input.placeholder
-                } else {
-                    &input.value
-                };
+                let value = input.value.as_ref().filter(|value| !value.is_empty());
+                let empty = value.is_none();
+                let shown = value.unwrap_or(&input.placeholder);
                 self.stop(face)
                     .role(Role::TextInput)
                     .aria_label(SharedString::from(
@@ -412,12 +410,12 @@ impl SheprdWindow {
             let mut entity = SearchInput::new(cx);
             entity.set_frameless(cx);
             entity.set_placeholder(&input.placeholder, cx);
-            entity.set_text_quiet(&input.value, cx);
+            entity.set_text_quiet(input.value.as_deref().unwrap_or_default(), cx);
             entity.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
             entity
         });
         let typed = cx.subscribe_in(&entity, window, {
-            let (origin, id, key) = (origin.clone(), input.id.clone(), key.clone());
+            let (origin, id) = (origin.clone(), input.id.clone());
             move |view, entity, _: &Changed, window, cx| {
                 if entity.read(cx).is_composing() {
                     return;
@@ -426,14 +424,15 @@ impl SheprdWindow {
                 if value != entity.read(cx).text() {
                     entity.update(cx, |entity, cx| entity.set_text_quiet(&value, cx));
                 }
-                if let Some(field) = view.mods.kit.field(&key) {
-                    field.typed(&value);
-                }
                 origin.send(view, changed(&id, Data::String(value)), window, cx);
             }
         });
         let focus = entity.read(cx).focus.clone();
-        let field = Field::new(entity, origin.pane.clone(), &input.value, typed);
+        let field = Field {
+            entity,
+            pane: origin.pane.clone(),
+            _changed: typed,
+        };
         self.mods.kit.keep(key, field);
         window.focus(&focus, cx);
         cx.notify();

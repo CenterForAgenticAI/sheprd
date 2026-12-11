@@ -44,6 +44,20 @@ impl Origin {
         view.painted_action(target, &Action::Message(msg), window, cx);
     }
 
+    /// Whether what is drawn now answers every message sent so far.
+    fn answered(&self, view: &SheprdWindow) -> bool {
+        match (self.component, self.pane.as_deref()) {
+            (Some(key), Some(pane)) => view
+                .chats
+                .pane(pane)
+                .is_some_and(|chat| chat.widgets.luau.answered(key)),
+            (None, Some(pane)) if self.name == super::CHAT_RAIL_TARGET => {
+                view.mods.chat_rail.answered(pane)
+            }
+            _ => view.mods.answered(&self.name),
+        }
+    }
+
     /// One control of this view by its `id`, whatever else the view draws.
     fn key(&self, id: &str) -> String {
         format!("{}\0{:?}\0{:?}\0{id}", self.name, self.pane, self.component)

@@ -9,20 +9,15 @@ use crate::chat::{
 };
 use crate::search_input::SearchInput;
 use gpui::{App, Entity, Subscription, Window};
+use std::collections::BTreeMap;
 #[cfg(feature = "diagram")]
-use std::rc::Rc;
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, VecDeque},
-};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 /// Fields kept at once; one past it drops another.
 const MAX_FIELDS: usize = 64;
-/// Values typed but not yet drawn back by the component.
-const MAX_PENDING: usize = 64;
-/// Parsed diagrams kept; they are all forgotten past it.
+/// Parsed diagrams kept; one past it drops the one drawn longest ago.
 #[cfg(feature = "diagram")]
-const MAX_CHARTS: usize = 32;
+const MAX_CHARTS: usize = 128;
 
 #[derive(Default)]
 pub(crate) struct Kit {
@@ -30,81 +25,54 @@ pub(crate) struct Kit {
     /// The select whose list shows.
     pub(super) open: Option<String>,
     #[cfg(feature = "diagram")]
-    charts: RefCell<(usize, Charts)>,
+    charts: RefCell<Parsed>,
 }
 
 pub(super) struct Field {
     pub(super) entity: Entity<SearchInput>,
     /// The chat the field is in, if any.
     pub(super) pane: Option<String>,
-    echo: RefCell<Echo>,
     pub(super) _changed: Subscription,
 }
 
 impl Field {
-    pub(super) fn new(
-        entity: Entity<SearchInput>,
-        pane: Option<String>,
-        value: &str,
-        changed: Subscription,
-    ) -> Self {
-        Self {
-            entity,
-            pane,
-            echo: RefCell::new(Echo::new(value)),
-            _changed: changed,
+    /// Shows the `value` the component drew. A field shows what is typed at
+    /// once while the component hears of it and draws a moment later, so
+    /// this only runs once every message was answered: then a value other
+    /// than what was typed is the component's own choice, as when it
+    /// refuses an edit.
+    pub(super) fn settle(&self, value: &str, cx: &mut App) {
+        let entity = self.entity.read(cx);
+        if entity.is_composing() || entity.text() == value {
+            return;
         }
-    }
-
-    pub(super) fn typed(&self, value: &str) {
-        self.echo.borrow_mut().typed(value);
-    }
-
-    /// The text to set when the component drew `value` of its own accord.
-    pub(super) fn drawn(&self, value: &str) -> bool {
-        self.echo.borrow_mut().drawn(value)
+        self.entity
+            .update(cx, |entity, cx| entity.set_text_quiet(value, cx));
     }
 }
 
-/// Tells a value the component drew back late from one it chose itself: a
-/// field shows what is typed at once, while the component hears of it and
-/// draws a moment later.
-struct Echo {
-    seen: String,
-    pending: VecDeque<String>,
+/// Diagrams by their text, the one drawn longest ago first.
+#[cfg(feature = "diagram")]
+#[derive(Default)]
+struct Parsed {
+    charts: Charts,
+    drawn: VecDeque<VisualId>,
 }
 
-impl Echo {
-    fn new(value: &str) -> Self {
-        Self {
-            seen: value.to_owned(),
-            pending: VecDeque::new(),
+#[cfg(feature = "diagram")]
+impl Parsed {
+    fn chart(&mut self, language: &str, source: &str) -> Option<Rc<Chart>> {
+        let id = VisualId::of(("component-diagram", language, source));
+        let chart = self.charts.chart(id, language, source)?;
+        if let Some(index) = self.drawn.iter().position(|drawn| *drawn == id) {
+            self.drawn.remove(index);
+        } else if self.drawn.len() >= MAX_CHARTS
+            && let Some(oldest) = self.drawn.pop_front()
+        {
+            self.charts.forget(&oldest);
         }
-    }
-
-    fn typed(&mut self, value: &str) {
-        if self.pending.len() == MAX_PENDING {
-            self.pending.pop_front();
-        }
-        self.pending.push_back(value.to_owned());
-    }
-
-    /// Whether `value` is new and was not typed, so the field takes it.
-    fn drawn(&mut self, value: &str) -> bool {
-        if self.seen == value {
-            return false;
-        }
-        value.clone_into(&mut self.seen);
-        match self.pending.iter().position(|typed| typed == value) {
-            Some(index) => {
-                self.pending.drain(..=index);
-                false
-            }
-            None => {
-                self.pending.clear();
-                true
-            }
-        }
+        self.drawn.push_back(id);
+        Some(chart)
     }
 }
 
@@ -127,35 +95,44 @@ impl Kit {
         })
     }
 
+    /// What the field with this `id` shows, for tests.
+    #[cfg(test)]
+    pub(crate) fn text(&self, id: &str, cx: &App) -> Option<String> {
+        let field = |(key, field): (&String, &Field)| {
+            let found = key.rsplit('\0').next() == Some(id);
+            found.then(|| field.entity.read(cx).text().to_string())
+        };
+        self.fields.iter().find_map(field)
+    }
+
     /// `source` parsed once, or `None` when it is no diagram.
     #[cfg(feature = "diagram")]
     pub(super) fn chart(&self, language: &str, source: &str) -> Option<Rc<Chart>> {
-        let (kept, charts) = &mut *self.charts.borrow_mut();
-        let id = VisualId::of(("component-diagram", language, source));
-        if *kept >= MAX_CHARTS {
-            *charts = Charts::default();
-            *kept = 0;
-        }
-        let (chart, parsed) = charts.chart_counted(id, language, source)?;
-        *kept += usize::from(parsed);
-        Some(chart)
+        self.charts.borrow_mut().chart(language, source)
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "diagram"))]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use super::Echo;
+    use super::*;
 
     #[test]
-    fn a_field_keeps_what_is_typed_over_late_echoes() {
-        let mut echo = Echo::new("");
-        for typed in ["a", "ab", "abc"] {
-            echo.typed(typed);
+    fn a_full_diagram_cache_drops_only_the_one_drawn_longest_ago() {
+        let kit = Kit::default();
+        let draw = |index: usize| {
+            let source = format!("flowchart LR\n  a{index} --> b{index}");
+            kit.chart("mermaid", &source).unwrap()
+        };
+        let all: Vec<_> = (0..MAX_CHARTS).map(draw).collect();
+        // Full, and every one of them is still there at the next redraw.
+        for (index, chart) in all.iter().enumerate() {
+            assert!(Rc::ptr_eq(chart, &draw(index)), "{index} was parsed again");
         }
-        assert!(!echo.drawn("ab"));
-        assert!(!echo.drawn("abc"));
-        // The component cleared the field itself.
-        assert!(echo.drawn(""));
-        assert!(!echo.drawn(""));
+        draw(0);
+        draw(MAX_CHARTS);
+        assert!(Rc::ptr_eq(&all[0], &draw(0)), "just drawn, so kept");
+        assert!(Rc::ptr_eq(&all[2], &draw(2)), "only one made room");
+        assert!(!Rc::ptr_eq(&all[1], &draw(1)), "drawn longest ago");
     }
 }

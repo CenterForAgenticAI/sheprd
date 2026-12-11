@@ -44,7 +44,12 @@ pub(super) type Run = (Key, u64);
 /// What a component did, for the chat that shows it.
 #[derive(Debug)]
 pub(super) enum Outcome {
-    Drawn(Run, Result<Option<Node>, String>),
+    /// Its view, or why it failed, after `heard` messages.
+    Drawn {
+        run: Run,
+        heard: u64,
+        tree: Result<Option<Node>, String>,
+    },
     Sent {
         run: Run,
         summary: String,
@@ -76,6 +81,8 @@ struct Running {
     timers: Vec<(Instant, Data)>,
     loaded: u64,
     run: u64,
+    /// Messages from controls so far.
+    heard: u64,
 }
 
 #[derive(Default)]
@@ -158,7 +165,11 @@ impl Worker {
         let now = SystemTime::now();
         match Component::load(source, now) {
             Ok(Component { module, tree }) => {
-                let _ = reply.send(Outcome::Drawn((owner.key, run), Ok(tree)));
+                let _ = reply.send(Outcome::Drawn {
+                    run: (owner.key, run),
+                    heard: 0,
+                    tree: Ok(tree),
+                });
                 self.loads += 1;
                 self.running.insert(
                     owner,
@@ -168,11 +179,16 @@ impl Worker {
                         timers: Vec::new(),
                         loaded: self.loads,
                         run,
+                        heard: 0,
                     },
                 );
             }
             Err(error) => {
-                let _ = reply.send(Outcome::Drawn((owner.key, run), Err(error.to_string())));
+                let _ = reply.send(Outcome::Drawn {
+                    run: (owner.key, run),
+                    heard: 0,
+                    tree: Err(error.to_string()),
+                });
             }
         }
     }
@@ -185,12 +201,14 @@ impl Worker {
         };
         let now = SystemTime::now();
         let run = (owner.key, running.run);
+        running.heard += u64::from(from_user);
+        let heard = running.heard;
         let effects = match running.module.update(msg, now) {
             Ok(effects) => effects,
             Err(error) => {
                 running.timers.clear();
-                let failed = Outcome::Drawn(run, Err(error.to_string()));
-                let _ = running.reply.send(failed);
+                let tree = Err(error.to_string());
+                let _ = running.reply.send(Outcome::Drawn { run, heard, tree });
                 return;
             }
         };
@@ -229,6 +247,6 @@ impl Worker {
         if tree.is_err() {
             running.timers.clear();
         }
-        let _ = running.reply.send(Outcome::Drawn(run, tree));
+        let _ = running.reply.send(Outcome::Drawn { run, heard, tree });
     }
 }
