@@ -647,6 +647,10 @@ message_effects = true
 # as each chunk lands. Settings > General edits this while ACP chats are on.
 # glide = false
 #
+# How the cards agents show in chats look: "auto" lets the agent pick, or pin
+# "quiet" (no frame), "card", "tiles", or "instrument" (dense, monospaced).
+# component_look = "auto"
+#
 # Move each terminal agent that starts after the window connected (by you,
 # `herdr agent start`, or another tool) into a chat once it has been idle for
 # 10 seconds, as `sheprd chat convert` does. Herdr 1 panes only; see

@@ -155,6 +155,8 @@ impl SheprdWindow {
         let theme = &self.theme;
         let size = self.config.ui.size;
         let painter = Painter {
+            view: self,
+            look: sheprd_mods::Look::Quiet,
             theme,
             name,
             pane: None,

@@ -1,4 +1,7 @@
 [versions]
+# Both are in GitHub's Ubuntu runner image, so CI has nothing to install.
+ndk = "27.3.13750724"
+cmake = "3.31.5"
 agp = "8.9.1"
 kotlin = "2.1.20"
 coroutines = "1.10.1"
@@ -24,6 +27,7 @@ googleServices = "4.4.2"
 profileinstaller = "1.4.1"
 playReview = "2.0.2"
 junit = "4.13.2"
+robolectric = "4.16"
 material3Adaptive = "1.1.0"
 
 [libraries]
@@ -49,6 +53,7 @@ androidx-datastore-preferences = { module = "androidx.datastore:datastore-prefer
 
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui" }
+androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 androidx-compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
 androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
@@ -75,6 +80,7 @@ androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstall
 play-review-ktx = { module = "com.google.android.play:review-ktx", version.ref = "playReview" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

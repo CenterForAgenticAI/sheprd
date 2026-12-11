@@ -164,7 +164,7 @@ Unknown keys are refused, so a typo is reported where it is.
 | `list` | children, divided by lines |
 | `text` | `text`, `tone`, `size` (`small`, `normal`, `large`), `weight` (`normal`, `bold`), `truncate`, `strike` |
 | `badge` | `text`, `tone` |
-| `button` | `label` and/or `name` (an app icon); `command`, `msg`, `inspect`, `stop`, or `open_url`; `tone`, `disabled`, optional `id`, `aria_label` |
+| `button` | `label` and/or `name` (an app icon); `command`, `msg`, `inspect`, `stop`, or `open_url`; `tone`, `filled` (the view's main action), `disabled`, optional `id`, `aria_label` |
 | `icon` | `name` (an app icon, such as `chevron-right`), `tone` |
 | `toggle` | `label`, `on`, `msg`, optional `id` |
 | `progress` | `value` from 0 to 1, or none while unknown; `tone` |
@@ -172,6 +172,26 @@ Unknown keys are refused, so a typo is reported where it is.
 | `link` | `label`, `url` (`https://` only), optional `id`; opens in a browser tab |
 | `tooltip` | `text`, one child |
 | `spacer`, `divider` | none |
+
+These larger elements build a whole card:
+
+| Element | Keys |
+| --- | --- |
+| `card` | `title`, `icon`, `look` (`card`, the default, `quiet`, `tiles`, `instrument`), `footer` (a list of elements), children |
+| `metric` | `value`, `label`, `tone`; several in a `row` share its width |
+| `table` | `columns` (up to 8 titles, or `{ title, align, width }`), `rows` (up to 64 lists of strings or elements; a row with `msg` is clickable, and `selected = true` or `false` gives it a check box) |
+| `chart` | `kind` (`bar`, `column`, `line`), `label`, `unit`, `points` (up to 48 `{ label, value, tone }`) |
+| `diagram` | `source` (up to 16 KB), `language` (`mermaid` or `dot`) |
+| `code` | `text` (up to 8 KB), `language` |
+| `input` | `id`, `label`, `value`, `placeholder` |
+| `select`, `tabs` | `id`, `label`, `value`, `options` (up to 12 strings) |
+| `slider` | `id`, `label`, `value`, `min`, `max`, `step` |
+
+`input`, `select`, `tabs`, and `slider` send `update` a message
+`{ id = id, value = value }`. Keep the value in the state and pass it back as
+`value`: once `update` answered, an `input` shows the `value` you draw, so
+keeping the old one refuses the edit. Without a `value` it keeps what is
+typed. A button, toggle, or table row sends its `msg` as it is.
 
 Tones are theme roles: `normal`, `muted`, `accent`, `success`, `warning`,
 `danger`, and `attention` (the color of an agent waiting on you). Icons from
@@ -187,7 +207,7 @@ the sidebar's height, which scrolls.
 Mods run in a sandbox: no files, network, processes, `os`, `io`, `print`,
 `load`, or `require` beyond the mod's own modules. Each call (loading,
 `init`, `update`, `view`) gets 2 million instruction checks and 16 MiB of
-memory; a view returns at most 200 elements, nested at most 16 deep.
+memory; a view returns at most 600 elements, nested at most 16 deep.
 A mod past a limit stops that call with an error and keeps running.
 
 ## Checking and debugging

@@ -25,6 +25,8 @@ on:
       - 'crates/sheprd-fleet-ffi/**'
       - 'crates/sheprd-relay/vectors/**'
       - 'ios/SheprdRemoteCore/Tests/**'
+      # What runs a chat's Luau components, and the cases they are tested on.
+      - 'design/components/**'
       - '.github/workflows/android.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -41,6 +43,7 @@ on:
       - 'crates/sheprd-fleet-ffi/**'
       - 'crates/sheprd-relay/vectors/**'
       - 'ios/SheprdRemoteCore/Tests/**'
+      - 'design/components/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 

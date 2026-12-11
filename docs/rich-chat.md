@@ -899,21 +899,55 @@ prompt or answer a permission request. Existing CLI sessions and read-only mirro
 
 A closed `sheprd-luau` fence in an agent message runs a Luau component in place:
 a mod's main chunk, `herdr.mod { init, update, view }`, drawn with the
-[mod elements](mods.md) (rows, text, buttons, toggles, meters, and the rest).
+[mod elements](mods.md#elements) (rows, text, buttons, tables, charts, diagrams,
+fields, and the rest).
 A button's or toggle's `msg` goes to the component's `update`, and
 `herdr.timer` allows at most one pending timer per component (cleared on
-error). `herdr.send(summary, data)` returned from `update` after a click puts
+error). Timers may keep a component running for 5 seconds altogether; after
+that they need a click to run again. `herdr.send(summary, data)` returned from `update` after a click puts
 one result per click in the chat's message box for the person to send (with
 data over 8 KB as JSON left out); one returned after a timer is dropped.
 A component runs in the mods' sandbox under tighter budgets than
 user-installed mods (100,000 interrupt checks and 2 MiB of memory per call,
-and at most 120 elements), on one shared thread, and sees no app state;
+and at most 400 elements), on one shared thread, and sees no app state;
 `herdr.run` does nothing there. A message holds at most four cards and
 components together, and a component's source is at most 32 KB. A component
 that fails shows its error and **Run again**. At most 16 run at once across
 the app: starting another pauses the oldest, which **Run again** starts over.
 **Show code** switches a component to its source, and **Run component**
 switches it back. A plain `luau` fence stays code.
+
+An agent need not write the fence itself: Sheprd's tools give it `show`, which
+takes a short `id` and the component's `source`. The component is tried out in
+the same sandbox first, along with its first 24 controls, and an error goes
+back to the agent instead of into the chat. Whether a diagram's source parses
+is only known once the app draws it; one that does not shows as code. Calling
+`show` again with the same `id` updates the component in place until the
+person's next prompt; after that it appears as a new message.
+
+A `card` sets how everything in it looks: `card` (the default) is framed,
+`quiet` has no frame, `tiles` leads with large numbers, and `instrument` is
+dense and monospaced. The agent picks one, unless you choose one for every
+component in **Settings > Chat > Agent views**, or in `config-gpui.toml`:
+
+```toml
+[chat]
+component_look = "card"   # auto (the default), quiet, card, tiles, instrument
+```
+
+The iPhone and iPad app and the Android app run the same component on the
+phone, in a sandbox of its own, and a result waits in the phone's message box.
+The look there is the one the agent picks. A phone allows 400,000 interrupt
+checks and 4 MiB per call, which includes the checks the desktop does in Rust,
+stops a call that takes too long (1 second on iOS, 2 on Android), and shows a
+diagram as its source. Components run on a thread of their own there, never the
+one that draws the app. Their timers only run while the chat is on screen. At
+most 16 components run at once, in each chat on iOS and across all chats on
+Android. Both load `design/components/kit.luau`, which provides
+`herdr` and `@herdr/ui`; `design/components/fixtures` holds the cases the
+desktop, iOS, and Android tests replay, and `UPDATE_FIXTURES=1 cargo test -p
+sheprd-mods phone` writes their answers again. Text from elsewhere, such as a
+pull request's description, never runs: it shows as code.
 
 ```sheprd-luau
 local ui = require("@herdr/ui")

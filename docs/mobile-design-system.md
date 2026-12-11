@@ -38,7 +38,7 @@ checks job) fails when they differ. Never edit a generated file by hand.
 The catalog follows the font, text size, and appearance chosen in Settings,
 and iOS's Differentiate Without Color or Android's Color Correction, so check
 a component there under each of them. Its pages are Foundations, Status and
-identity, Lists, Controls, Surfaces, and four specimen screens (Home,
+identity, Lists, Controls, Surfaces, Agent views, and four specimen screens (Home,
 Settings, a chat with a needs-you card, a creation sheet) built only from
 catalog parts with the demo data.
 
@@ -191,6 +191,7 @@ the same change.
 | `QuickTile` | One tap on something done often, two to a row in the account sheet. A toggle fills while on; its value line always says where it stands. |
 | `EmptyState` | Plain, no card: symbol, title, one sentence, up to two actions. |
 | `LibraryTile`, `LibraryCard`, `LibraryRow` | The Library: a kind with its count, a picture or page with its caption in grids and strips, and any item as a row with its chat, computer, and time. |
+| `ChatComponentCard`, `ComponentFenceCard` | A view an agent wrote in Luau, in its chat message (iOS and Android names). A card frames itself in one of four looks: card, quiet, tiles, or instrument. Anything else gets a frame that says Component. **Show code** switches to its source; one that stopped says why, with **Run again**. Its elements are `design/components/kit.luau`'s, never an app's own screens'. |
 | `NextStepPill`, `Composer` | The suggested next prompt and the message field with attach, mic, send, and stop. |
 
 ## Rules for new screens

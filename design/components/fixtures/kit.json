@@ -1,0 +1,1677 @@
+[
+  {
+    "view": {
+      "children": [
+        {
+          "align": "center",
+          "children": [
+            {
+              "label": "passed",
+              "tone": "success",
+              "type": "metric",
+              "value": "12"
+            },
+            {
+              "label": "median",
+              "tone": "normal",
+              "type": "metric",
+              "value": "3.5 min"
+            }
+          ],
+          "gap": "small",
+          "type": "row"
+        },
+        {
+          "id": "tab",
+          "options": [
+            "Runs",
+            "Flow"
+          ],
+          "type": "tabs",
+          "value": "Runs"
+        },
+        {
+          "columns": [
+            {
+              "align": "start",
+              "title": "Run",
+              "width": 1
+            },
+            {
+              "align": "end",
+              "title": "Time",
+              "width": 0.5
+            }
+          ],
+          "rows": [
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "main",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "4 min",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ],
+              "msg": {
+                "run": 1
+              },
+              "selected": false
+            },
+            {
+              "cells": [
+                {
+                  "text": "Failed",
+                  "tone": "danger",
+                  "type": "badge"
+                },
+                {
+                  "size": "small",
+                  "strike": false,
+                  "text": "9 min",
+                  "tone": "muted",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ]
+            }
+          ],
+          "type": "table"
+        },
+        {
+          "kind": "bar",
+          "label": "Minutes",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 4
+            },
+            {
+              "label": "Tue",
+              "tone": "danger",
+              "value": 9
+            }
+          ],
+          "tone": "accent",
+          "type": "chart",
+          "unit": "min"
+        },
+        {
+          "kind": "line",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 1.5
+            },
+            {
+              "label": "Tue",
+              "tone": "accent",
+              "value": 0
+            }
+          ],
+          "tone": "accent",
+          "type": "chart"
+        },
+        {
+          "language": "mermaid",
+          "source": "graph LR\n  a --> b",
+          "type": "diagram"
+        },
+        {
+          "language": "sh",
+          "text": "just ci",
+          "type": "code"
+        },
+        {
+          "children": [
+            {
+              "size": "normal",
+              "strike": false,
+              "text": "First",
+              "tone": "normal",
+              "truncate": false,
+              "type": "text",
+              "weight": "normal"
+            },
+            {
+              "size": "normal",
+              "strike": true,
+              "text": "Second",
+              "tone": "normal",
+              "truncate": true,
+              "type": "text",
+              "weight": "bold"
+            }
+          ],
+          "type": "list"
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "tone": "normal",
+              "type": "progress",
+              "value": 0.5
+            },
+            {
+              "tone": "normal",
+              "type": "progress"
+            },
+            {
+              "label": "Disk",
+              "tone": "warning",
+              "type": "meter",
+              "value": 0.9
+            },
+            {
+              "label": "Notify",
+              "msg": "toggle",
+              "on": false,
+              "type": "toggle"
+            },
+            {
+              "id": "count",
+              "label": "Parallel",
+              "max": 4,
+              "min": 1,
+              "step": 1,
+              "type": "slider",
+              "value": 2
+            }
+          ],
+          "gap": "none",
+          "msg": "toggle",
+          "type": "column"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "name": "shield",
+              "tone": "attention",
+              "type": "icon"
+            },
+            {
+              "label": "Docs",
+              "type": "link",
+              "url": "https://sheprd.org/docs"
+            },
+            {
+              "type": "spacer"
+            },
+            {
+              "children": [
+                {
+                  "name": "issue",
+                  "tone": "normal",
+                  "type": "icon"
+                }
+              ],
+              "text": "Why",
+              "type": "tooltip"
+            }
+          ],
+          "gap": "normal",
+          "type": "row"
+        }
+      ],
+      "footer": [
+        {
+          "id": "note",
+          "placeholder": "Add a note",
+          "type": "input",
+          "value": ""
+        },
+        {
+          "id": "how",
+          "options": [
+            "Merge",
+            "Squash"
+          ],
+          "type": "select",
+          "value": "Merge"
+        },
+        {
+          "disabled": false,
+          "filled": true,
+          "label": "Merge",
+          "msg": "send",
+          "tone": "accent",
+          "type": "button"
+        },
+        {
+          "disabled": false,
+          "filled": false,
+          "icon": "more",
+          "msg": "later",
+          "spoken": "Later",
+          "tone": "normal",
+          "type": "button"
+        }
+      ],
+      "icon": "chart",
+      "look": "tiles",
+      "title": "Nightly",
+      "type": "card"
+    }
+  },
+  {
+    "effects": [],
+    "send": "toggle",
+    "view": {
+      "children": [
+        {
+          "align": "center",
+          "children": [
+            {
+              "label": "passed",
+              "tone": "success",
+              "type": "metric",
+              "value": "12"
+            },
+            {
+              "label": "median",
+              "tone": "normal",
+              "type": "metric",
+              "value": "3.5 min"
+            }
+          ],
+          "gap": "small",
+          "type": "row"
+        },
+        {
+          "id": "tab",
+          "options": [
+            "Runs",
+            "Flow"
+          ],
+          "type": "tabs",
+          "value": "Runs"
+        },
+        {
+          "columns": [
+            {
+              "align": "start",
+              "title": "Run",
+              "width": 1
+            },
+            {
+              "align": "end",
+              "title": "Time",
+              "width": 0.5
+            }
+          ],
+          "rows": [
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "main",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "4 min",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ],
+              "msg": {
+                "run": 1
+              },
+              "selected": true
+            },
+            {
+              "cells": [
+                {
+                  "text": "Failed",
+                  "tone": "danger",
+                  "type": "badge"
+                },
+                {
+                  "size": "small",
+                  "strike": false,
+                  "text": "9 min",
+                  "tone": "muted",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ]
+            }
+          ],
+          "type": "table"
+        },
+        {
+          "kind": "bar",
+          "label": "Minutes",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 4
+            },
+            {
+              "label": "Tue",
+              "tone": "danger",
+              "value": 9
+            }
+          ],
+          "tone": "accent",
+          "type": "chart",
+          "unit": "min"
+        },
+        {
+          "kind": "line",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 1.5
+            },
+            {
+              "label": "Tue",
+              "tone": "accent",
+              "value": 0
+            }
+          ],
+          "tone": "accent",
+          "type": "chart"
+        },
+        {
+          "language": "mermaid",
+          "source": "graph LR\n  a --> b",
+          "type": "diagram"
+        },
+        {
+          "language": "sh",
+          "text": "just ci",
+          "type": "code"
+        },
+        {
+          "children": [
+            {
+              "size": "normal",
+              "strike": false,
+              "text": "First",
+              "tone": "normal",
+              "truncate": false,
+              "type": "text",
+              "weight": "normal"
+            },
+            {
+              "size": "normal",
+              "strike": true,
+              "text": "Second",
+              "tone": "normal",
+              "truncate": true,
+              "type": "text",
+              "weight": "bold"
+            }
+          ],
+          "type": "list"
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "tone": "normal",
+              "type": "progress",
+              "value": 0.5
+            },
+            {
+              "tone": "normal",
+              "type": "progress"
+            },
+            {
+              "label": "Disk",
+              "tone": "warning",
+              "type": "meter",
+              "value": 0.9
+            },
+            {
+              "label": "Notify",
+              "msg": "toggle",
+              "on": true,
+              "type": "toggle"
+            },
+            {
+              "id": "count",
+              "label": "Parallel",
+              "max": 4,
+              "min": 1,
+              "step": 1,
+              "type": "slider",
+              "value": 2
+            }
+          ],
+          "gap": "none",
+          "msg": "toggle",
+          "type": "column"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "name": "shield",
+              "tone": "attention",
+              "type": "icon"
+            },
+            {
+              "label": "Docs",
+              "type": "link",
+              "url": "https://sheprd.org/docs"
+            },
+            {
+              "type": "spacer"
+            },
+            {
+              "children": [
+                {
+                  "name": "issue",
+                  "tone": "normal",
+                  "type": "icon"
+                }
+              ],
+              "text": "Why",
+              "type": "tooltip"
+            }
+          ],
+          "gap": "normal",
+          "type": "row"
+        }
+      ],
+      "footer": [
+        {
+          "id": "note",
+          "placeholder": "Add a note",
+          "type": "input",
+          "value": ""
+        },
+        {
+          "id": "how",
+          "options": [
+            "Merge",
+            "Squash"
+          ],
+          "type": "select",
+          "value": "Merge"
+        },
+        {
+          "disabled": false,
+          "filled": true,
+          "label": "Merge",
+          "msg": "send",
+          "tone": "accent",
+          "type": "button"
+        },
+        {
+          "disabled": false,
+          "filled": false,
+          "icon": "more",
+          "msg": "later",
+          "spoken": "Later",
+          "tone": "normal",
+          "type": "button"
+        }
+      ],
+      "icon": "chart",
+      "look": "tiles",
+      "title": "Nightly",
+      "type": "card"
+    }
+  },
+  {
+    "effects": [],
+    "send": {
+      "id": "tab",
+      "value": "Flow"
+    },
+    "view": {
+      "children": [
+        {
+          "align": "center",
+          "children": [
+            {
+              "label": "passed",
+              "tone": "success",
+              "type": "metric",
+              "value": "12"
+            },
+            {
+              "label": "median",
+              "tone": "normal",
+              "type": "metric",
+              "value": "3.5 min"
+            }
+          ],
+          "gap": "small",
+          "type": "row"
+        },
+        {
+          "id": "tab",
+          "options": [
+            "Runs",
+            "Flow"
+          ],
+          "type": "tabs",
+          "value": "Flow"
+        },
+        {
+          "columns": [
+            {
+              "align": "start",
+              "title": "Run",
+              "width": 1
+            },
+            {
+              "align": "end",
+              "title": "Time",
+              "width": 0.5
+            }
+          ],
+          "rows": [
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "main",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "4 min",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ],
+              "msg": {
+                "run": 1
+              },
+              "selected": true
+            },
+            {
+              "cells": [
+                {
+                  "text": "Failed",
+                  "tone": "danger",
+                  "type": "badge"
+                },
+                {
+                  "size": "small",
+                  "strike": false,
+                  "text": "9 min",
+                  "tone": "muted",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ]
+            }
+          ],
+          "type": "table"
+        },
+        {
+          "kind": "bar",
+          "label": "Minutes",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 4
+            },
+            {
+              "label": "Tue",
+              "tone": "danger",
+              "value": 9
+            }
+          ],
+          "tone": "accent",
+          "type": "chart",
+          "unit": "min"
+        },
+        {
+          "kind": "line",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 1.5
+            },
+            {
+              "label": "Tue",
+              "tone": "accent",
+              "value": 0
+            }
+          ],
+          "tone": "accent",
+          "type": "chart"
+        },
+        {
+          "language": "mermaid",
+          "source": "graph LR\n  a --> b",
+          "type": "diagram"
+        },
+        {
+          "language": "sh",
+          "text": "just ci",
+          "type": "code"
+        },
+        {
+          "children": [
+            {
+              "size": "normal",
+              "strike": false,
+              "text": "First",
+              "tone": "normal",
+              "truncate": false,
+              "type": "text",
+              "weight": "normal"
+            },
+            {
+              "size": "normal",
+              "strike": true,
+              "text": "Second",
+              "tone": "normal",
+              "truncate": true,
+              "type": "text",
+              "weight": "bold"
+            }
+          ],
+          "type": "list"
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "tone": "normal",
+              "type": "progress",
+              "value": 0.5
+            },
+            {
+              "tone": "normal",
+              "type": "progress"
+            },
+            {
+              "label": "Disk",
+              "tone": "warning",
+              "type": "meter",
+              "value": 0.9
+            },
+            {
+              "label": "Notify",
+              "msg": "toggle",
+              "on": true,
+              "type": "toggle"
+            },
+            {
+              "id": "count",
+              "label": "Parallel",
+              "max": 4,
+              "min": 1,
+              "step": 1,
+              "type": "slider",
+              "value": 2
+            }
+          ],
+          "gap": "none",
+          "msg": "toggle",
+          "type": "column"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "name": "shield",
+              "tone": "attention",
+              "type": "icon"
+            },
+            {
+              "label": "Docs",
+              "type": "link",
+              "url": "https://sheprd.org/docs"
+            },
+            {
+              "type": "spacer"
+            },
+            {
+              "children": [
+                {
+                  "name": "issue",
+                  "tone": "normal",
+                  "type": "icon"
+                }
+              ],
+              "text": "Why",
+              "type": "tooltip"
+            }
+          ],
+          "gap": "normal",
+          "type": "row"
+        }
+      ],
+      "footer": [
+        {
+          "id": "note",
+          "placeholder": "Add a note",
+          "type": "input",
+          "value": ""
+        },
+        {
+          "id": "how",
+          "options": [
+            "Merge",
+            "Squash"
+          ],
+          "type": "select",
+          "value": "Merge"
+        },
+        {
+          "disabled": false,
+          "filled": true,
+          "label": "Merge",
+          "msg": "send",
+          "tone": "accent",
+          "type": "button"
+        },
+        {
+          "disabled": false,
+          "filled": false,
+          "icon": "more",
+          "msg": "later",
+          "spoken": "Later",
+          "tone": "normal",
+          "type": "button"
+        }
+      ],
+      "icon": "chart",
+      "look": "tiles",
+      "title": "Nightly",
+      "type": "card"
+    }
+  },
+  {
+    "effects": [],
+    "send": {
+      "id": "count",
+      "value": 4
+    },
+    "view": {
+      "children": [
+        {
+          "align": "center",
+          "children": [
+            {
+              "label": "passed",
+              "tone": "success",
+              "type": "metric",
+              "value": "12"
+            },
+            {
+              "label": "median",
+              "tone": "normal",
+              "type": "metric",
+              "value": "3.5 min"
+            }
+          ],
+          "gap": "small",
+          "type": "row"
+        },
+        {
+          "id": "tab",
+          "options": [
+            "Runs",
+            "Flow"
+          ],
+          "type": "tabs",
+          "value": "Flow"
+        },
+        {
+          "columns": [
+            {
+              "align": "start",
+              "title": "Run",
+              "width": 1
+            },
+            {
+              "align": "end",
+              "title": "Time",
+              "width": 0.5
+            }
+          ],
+          "rows": [
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "main",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "4 min",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ],
+              "msg": {
+                "run": 1
+              },
+              "selected": true
+            },
+            {
+              "cells": [
+                {
+                  "text": "Failed",
+                  "tone": "danger",
+                  "type": "badge"
+                },
+                {
+                  "size": "small",
+                  "strike": false,
+                  "text": "9 min",
+                  "tone": "muted",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ]
+            }
+          ],
+          "type": "table"
+        },
+        {
+          "kind": "bar",
+          "label": "Minutes",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 4
+            },
+            {
+              "label": "Tue",
+              "tone": "danger",
+              "value": 9
+            }
+          ],
+          "tone": "accent",
+          "type": "chart",
+          "unit": "min"
+        },
+        {
+          "kind": "line",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 1.5
+            },
+            {
+              "label": "Tue",
+              "tone": "accent",
+              "value": 0
+            }
+          ],
+          "tone": "accent",
+          "type": "chart"
+        },
+        {
+          "language": "mermaid",
+          "source": "graph LR\n  a --> b",
+          "type": "diagram"
+        },
+        {
+          "language": "sh",
+          "text": "just ci",
+          "type": "code"
+        },
+        {
+          "children": [
+            {
+              "size": "normal",
+              "strike": false,
+              "text": "First",
+              "tone": "normal",
+              "truncate": false,
+              "type": "text",
+              "weight": "normal"
+            },
+            {
+              "size": "normal",
+              "strike": true,
+              "text": "Second",
+              "tone": "normal",
+              "truncate": true,
+              "type": "text",
+              "weight": "bold"
+            }
+          ],
+          "type": "list"
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "tone": "normal",
+              "type": "progress",
+              "value": 0.5
+            },
+            {
+              "tone": "normal",
+              "type": "progress"
+            },
+            {
+              "label": "Disk",
+              "tone": "warning",
+              "type": "meter",
+              "value": 0.9
+            },
+            {
+              "label": "Notify",
+              "msg": "toggle",
+              "on": true,
+              "type": "toggle"
+            },
+            {
+              "id": "count",
+              "label": "Parallel",
+              "max": 4,
+              "min": 1,
+              "step": 1,
+              "type": "slider",
+              "value": 4
+            }
+          ],
+          "gap": "none",
+          "msg": "toggle",
+          "type": "column"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "name": "shield",
+              "tone": "attention",
+              "type": "icon"
+            },
+            {
+              "label": "Docs",
+              "type": "link",
+              "url": "https://sheprd.org/docs"
+            },
+            {
+              "type": "spacer"
+            },
+            {
+              "children": [
+                {
+                  "name": "issue",
+                  "tone": "normal",
+                  "type": "icon"
+                }
+              ],
+              "text": "Why",
+              "type": "tooltip"
+            }
+          ],
+          "gap": "normal",
+          "type": "row"
+        }
+      ],
+      "footer": [
+        {
+          "id": "note",
+          "placeholder": "Add a note",
+          "type": "input",
+          "value": ""
+        },
+        {
+          "id": "how",
+          "options": [
+            "Merge",
+            "Squash"
+          ],
+          "type": "select",
+          "value": "Merge"
+        },
+        {
+          "disabled": false,
+          "filled": true,
+          "label": "Merge",
+          "msg": "send",
+          "tone": "accent",
+          "type": "button"
+        },
+        {
+          "disabled": false,
+          "filled": false,
+          "icon": "more",
+          "msg": "later",
+          "spoken": "Later",
+          "tone": "normal",
+          "type": "button"
+        }
+      ],
+      "icon": "chart",
+      "look": "tiles",
+      "title": "Nightly",
+      "type": "card"
+    }
+  },
+  {
+    "effects": [
+      {
+        "after": 2,
+        "effect": "timer",
+        "msg": "toggle"
+      }
+    ],
+    "send": "later",
+    "view": {
+      "children": [
+        {
+          "align": "center",
+          "children": [
+            {
+              "label": "passed",
+              "tone": "success",
+              "type": "metric",
+              "value": "12"
+            },
+            {
+              "label": "median",
+              "tone": "normal",
+              "type": "metric",
+              "value": "3.5 min"
+            }
+          ],
+          "gap": "small",
+          "type": "row"
+        },
+        {
+          "id": "tab",
+          "options": [
+            "Runs",
+            "Flow"
+          ],
+          "type": "tabs",
+          "value": "Flow"
+        },
+        {
+          "columns": [
+            {
+              "align": "start",
+              "title": "Run",
+              "width": 1
+            },
+            {
+              "align": "end",
+              "title": "Time",
+              "width": 0.5
+            }
+          ],
+          "rows": [
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "main",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "4 min",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ],
+              "msg": {
+                "run": 1
+              },
+              "selected": true
+            },
+            {
+              "cells": [
+                {
+                  "text": "Failed",
+                  "tone": "danger",
+                  "type": "badge"
+                },
+                {
+                  "size": "small",
+                  "strike": false,
+                  "text": "9 min",
+                  "tone": "muted",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ]
+            }
+          ],
+          "type": "table"
+        },
+        {
+          "kind": "bar",
+          "label": "Minutes",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 4
+            },
+            {
+              "label": "Tue",
+              "tone": "danger",
+              "value": 9
+            }
+          ],
+          "tone": "accent",
+          "type": "chart",
+          "unit": "min"
+        },
+        {
+          "kind": "line",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 1.5
+            },
+            {
+              "label": "Tue",
+              "tone": "accent",
+              "value": 0
+            }
+          ],
+          "tone": "accent",
+          "type": "chart"
+        },
+        {
+          "language": "mermaid",
+          "source": "graph LR\n  a --> b",
+          "type": "diagram"
+        },
+        {
+          "language": "sh",
+          "text": "just ci",
+          "type": "code"
+        },
+        {
+          "children": [
+            {
+              "size": "normal",
+              "strike": false,
+              "text": "First",
+              "tone": "normal",
+              "truncate": false,
+              "type": "text",
+              "weight": "normal"
+            },
+            {
+              "size": "normal",
+              "strike": true,
+              "text": "Second",
+              "tone": "normal",
+              "truncate": true,
+              "type": "text",
+              "weight": "bold"
+            }
+          ],
+          "type": "list"
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "tone": "normal",
+              "type": "progress",
+              "value": 0.5
+            },
+            {
+              "tone": "normal",
+              "type": "progress"
+            },
+            {
+              "label": "Disk",
+              "tone": "warning",
+              "type": "meter",
+              "value": 0.9
+            },
+            {
+              "label": "Notify",
+              "msg": "toggle",
+              "on": true,
+              "type": "toggle"
+            },
+            {
+              "id": "count",
+              "label": "Parallel",
+              "max": 4,
+              "min": 1,
+              "step": 1,
+              "type": "slider",
+              "value": 4
+            }
+          ],
+          "gap": "none",
+          "msg": "toggle",
+          "type": "column"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "name": "shield",
+              "tone": "attention",
+              "type": "icon"
+            },
+            {
+              "label": "Docs",
+              "type": "link",
+              "url": "https://sheprd.org/docs"
+            },
+            {
+              "type": "spacer"
+            },
+            {
+              "children": [
+                {
+                  "name": "issue",
+                  "tone": "normal",
+                  "type": "icon"
+                }
+              ],
+              "text": "Why",
+              "type": "tooltip"
+            }
+          ],
+          "gap": "normal",
+          "type": "row"
+        }
+      ],
+      "footer": [
+        {
+          "id": "note",
+          "placeholder": "Add a note",
+          "type": "input",
+          "value": ""
+        },
+        {
+          "id": "how",
+          "options": [
+            "Merge",
+            "Squash"
+          ],
+          "type": "select",
+          "value": "Merge"
+        },
+        {
+          "disabled": false,
+          "filled": true,
+          "label": "Merge",
+          "msg": "send",
+          "tone": "accent",
+          "type": "button"
+        },
+        {
+          "disabled": false,
+          "filled": false,
+          "icon": "more",
+          "msg": "later",
+          "spoken": "Later",
+          "tone": "normal",
+          "type": "button"
+        }
+      ],
+      "icon": "chart",
+      "look": "tiles",
+      "title": "Nightly",
+      "type": "card"
+    }
+  },
+  {
+    "effects": [
+      {
+        "data": {
+          "how": "Merge",
+          "note": ""
+        },
+        "effect": "send",
+        "summary": "Merged 4"
+      }
+    ],
+    "send": "send",
+    "view": {
+      "children": [
+        {
+          "align": "center",
+          "children": [
+            {
+              "label": "passed",
+              "tone": "success",
+              "type": "metric",
+              "value": "12"
+            },
+            {
+              "label": "median",
+              "tone": "normal",
+              "type": "metric",
+              "value": "3.5 min"
+            }
+          ],
+          "gap": "small",
+          "type": "row"
+        },
+        {
+          "id": "tab",
+          "options": [
+            "Runs",
+            "Flow"
+          ],
+          "type": "tabs",
+          "value": "Flow"
+        },
+        {
+          "columns": [
+            {
+              "align": "start",
+              "title": "Run",
+              "width": 1
+            },
+            {
+              "align": "end",
+              "title": "Time",
+              "width": 0.5
+            }
+          ],
+          "rows": [
+            {
+              "cells": [
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "main",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                },
+                {
+                  "size": "normal",
+                  "strike": false,
+                  "text": "4 min",
+                  "tone": "normal",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ],
+              "msg": {
+                "run": 1
+              },
+              "selected": true
+            },
+            {
+              "cells": [
+                {
+                  "text": "Failed",
+                  "tone": "danger",
+                  "type": "badge"
+                },
+                {
+                  "size": "small",
+                  "strike": false,
+                  "text": "9 min",
+                  "tone": "muted",
+                  "truncate": false,
+                  "type": "text",
+                  "weight": "normal"
+                }
+              ]
+            }
+          ],
+          "type": "table"
+        },
+        {
+          "kind": "bar",
+          "label": "Minutes",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 4
+            },
+            {
+              "label": "Tue",
+              "tone": "danger",
+              "value": 9
+            }
+          ],
+          "tone": "accent",
+          "type": "chart",
+          "unit": "min"
+        },
+        {
+          "kind": "line",
+          "points": [
+            {
+              "label": "Mon",
+              "tone": "accent",
+              "value": 1.5
+            },
+            {
+              "label": "Tue",
+              "tone": "accent",
+              "value": 0
+            }
+          ],
+          "tone": "accent",
+          "type": "chart"
+        },
+        {
+          "language": "mermaid",
+          "source": "graph LR\n  a --> b",
+          "type": "diagram"
+        },
+        {
+          "language": "sh",
+          "text": "just ci",
+          "type": "code"
+        },
+        {
+          "children": [
+            {
+              "size": "normal",
+              "strike": false,
+              "text": "First",
+              "tone": "normal",
+              "truncate": false,
+              "type": "text",
+              "weight": "normal"
+            },
+            {
+              "size": "normal",
+              "strike": true,
+              "text": "Second",
+              "tone": "normal",
+              "truncate": true,
+              "type": "text",
+              "weight": "bold"
+            }
+          ],
+          "type": "list"
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "tone": "normal",
+              "type": "progress",
+              "value": 0.5
+            },
+            {
+              "tone": "normal",
+              "type": "progress"
+            },
+            {
+              "label": "Disk",
+              "tone": "warning",
+              "type": "meter",
+              "value": 0.9
+            },
+            {
+              "label": "Notify",
+              "msg": "toggle",
+              "on": true,
+              "type": "toggle"
+            },
+            {
+              "id": "count",
+              "label": "Parallel",
+              "max": 4,
+              "min": 1,
+              "step": 1,
+              "type": "slider",
+              "value": 4
+            }
+          ],
+          "gap": "none",
+          "msg": "toggle",
+          "type": "column"
+        },
+        {
+          "align": "stretch",
+          "children": [
+            {
+              "name": "shield",
+              "tone": "attention",
+              "type": "icon"
+            },
+            {
+              "label": "Docs",
+              "type": "link",
+              "url": "https://sheprd.org/docs"
+            },
+            {
+              "type": "spacer"
+            },
+            {
+              "children": [
+                {
+                  "name": "issue",
+                  "tone": "normal",
+                  "type": "icon"
+                }
+              ],
+              "text": "Why",
+              "type": "tooltip"
+            }
+          ],
+          "gap": "normal",
+          "type": "row"
+        }
+      ],
+      "footer": [
+        {
+          "id": "note",
+          "placeholder": "Add a note",
+          "type": "input",
+          "value": ""
+        },
+        {
+          "id": "how",
+          "options": [
+            "Merge",
+            "Squash"
+          ],
+          "type": "select",
+          "value": "Merge"
+        },
+        {
+          "disabled": false,
+          "filled": true,
+          "label": "Merge",
+          "msg": "send",
+          "tone": "accent",
+          "type": "button"
+        },
+        {
+          "disabled": false,
+          "filled": false,
+          "icon": "more",
+          "msg": "later",
+          "spoken": "Later",
+          "tone": "normal",
+          "type": "button"
+        }
+      ],
+      "icon": "chart",
+      "look": "tiles",
+      "title": "Nightly",
+      "type": "card"
+    }
+  }
+]

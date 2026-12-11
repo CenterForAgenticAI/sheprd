@@ -240,6 +240,8 @@ impl SheprdWindow {
                     .child(SharedString::from(title));
                 let body = (!folded).then(|| {
                     let painter = Painter {
+                        view: self,
+                        look: sheprd_mods::Look::Quiet,
                         theme,
                         name,
                         pane: None,

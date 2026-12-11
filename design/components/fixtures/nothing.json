@@ -1,0 +1,34 @@
+[
+  {
+    "view": null
+  },
+  {
+    "effects": [
+      {
+        "after": 1,
+        "effect": "timer",
+        "msg": "show"
+      }
+    ],
+    "send": "start",
+    "view": null
+  },
+  {
+    "effects": [],
+    "send": "show",
+    "view": {
+      "size": "normal",
+      "strike": false,
+      "text": "Ready",
+      "tone": "normal",
+      "truncate": false,
+      "type": "text",
+      "weight": "normal"
+    }
+  },
+  {
+    "effects": [],
+    "send": "hide",
+    "view": null
+  }
+]

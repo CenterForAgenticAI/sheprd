@@ -7,6 +7,8 @@ use mlua::Value;
 use sheprd_commands::COMMANDS;
 use std::collections::BTreeMap;
 
+mod kit;
+
 const MAX_DEPTH: usize = 16;
 const MAX_TEXT: usize = 1024;
 const MAX_LABEL: usize = 120;
@@ -137,6 +139,7 @@ impl Reader {
                     tone: props.tone()?,
                     action: props.action()?,
                     disabled: props.bool("disabled")?.unwrap_or(false),
+                    filled: props.bool("filled")?.unwrap_or(false),
                     id: props.element_id()?,
                     aria_label: props.text("aria_label", MAX_TEXT)?,
                 })
@@ -184,6 +187,16 @@ impl Reader {
             }
             Element::Spacer => Node::Spacer,
             Element::Divider => Node::Divider,
+            Element::Card => Node::Card(self.card(&mut props, depth)?),
+            Element::Table => Node::Table(self.table(&mut props, depth)?),
+            Element::Chart => Node::Chart(props.chart()?),
+            Element::Code => Node::Code(props.code()?),
+            Element::Diagram => Node::Diagram(props.diagram()?),
+            Element::Input => Node::Input(props.input()?),
+            Element::Metric => Node::Metric(props.metric()?),
+            Element::Select => Node::Select(props.choice()?),
+            Element::Tabs => Node::Tabs(props.choice()?),
+            Element::Slider => Node::Slider(props.slider()?),
         };
         props.finish()?;
         Ok(node)

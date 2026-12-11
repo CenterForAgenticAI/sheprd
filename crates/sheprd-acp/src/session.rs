@@ -11,6 +11,7 @@ mod carry;
 mod checkpoint;
 mod commands;
 mod compact;
+mod component;
 mod delta;
 mod guests;
 mod harness;
@@ -341,6 +342,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     turn_pulls: pull_requests::TurnPulls,
     watchdog: watchdog::Watchdog,
     /// Watches and updates host-side worktree-scoped right-sidebar panels.
+    components: component::Shown,
     worktree_rail: worktree_rail::Watcher,
 }
 
@@ -480,6 +482,7 @@ impl<R: FnMut(Update)> Session<R> {
             turn: None,
             turn_pulls: pull_requests::TurnPulls::default(),
             watchdog: watchdog::Watchdog::default(),
+            components: component::Shown::new(),
             worktree_rail,
         }
     }
