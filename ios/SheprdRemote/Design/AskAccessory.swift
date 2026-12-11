@@ -2,10 +2,15 @@ import SheprdRemoteCore
 import SwiftUI
 
 /// The bar above a phone's tabs (`tabViewBottomAccessory`): a quick question
-/// to an agent across it, and New Workspace as the + at its end. While the
-/// tabs are minimized beside it after scrolling down, only Ask shows, with
-/// New Workspace on a long press.
+/// to an agent across it, and New Workspace as a button at its end. While
+/// the tabs are minimized beside it after scrolling down, only Ask shows,
+/// with New Workspace on a long press.
 struct AskAccessory: View {
+    /// A stack, as the Workspaces tab's mark, gaining one. Not a bare +,
+    /// which in a chat's composer, shaped like this bar, attaches pictures
+    /// and text.
+    private static let createSymbol = "rectangle.stack.badge.plus"
+
     /// The agent asked last, whose mark leads the bar.
     var agent: String?
     var enabled = true
@@ -22,7 +27,7 @@ struct AskAccessory: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(.rect)
                 }
-                .contextMenu { Button("New Workspace", systemImage: "plus", action: create) }
+                .contextMenu { Button("New Workspace", systemImage: Self.createSymbol, action: create) }
                 .accessibilityLabel("Ask anything")
                 .accessibilityAction(named: "New Workspace", create)
                 .accessibilityIdentifier("ask")
@@ -43,7 +48,7 @@ struct AskAccessory: View {
                     .accessibilityIdentifier("ask")
                     Divider().padding(.vertical, Tokens.Space.l)
                     Button(action: create) {
-                        Image(systemName: "plus").font(.body.weight(.semibold))
+                        Image(systemName: Self.createSymbol).font(.body.weight(.semibold))
                             .foregroundStyle(Color.accentColor)
                             .frame(width: 52).frame(maxHeight: .infinity)
                             .contentShape(.rect)
