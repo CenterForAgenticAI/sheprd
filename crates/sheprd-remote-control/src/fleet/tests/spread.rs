@@ -23,16 +23,16 @@ async fn a_change_reaches_every_member_through_the_tunnel() {
     until(30, || holds(&a, &d) && holds(&c, &d)).await;
     let heads = |node: &Node| node.view().heads;
     until(30, || heads(&a) == heads(&b) && heads(&b) == heads(&c)).await;
-    // Each one synced over the tunnel.
-    for node in [&a, &b, &c] {
-        assert!(
-            !node
-                .fleet
-                .peers
-                .tunneled(Duration::from_secs(60))
-                .is_empty()
-        );
-    }
+    // Each one synced over the tunnel. A sync counts once the other side says
+    // what it holds, which comes after the logs are alike.
+    let tunneled = |node: &Node| {
+        !node
+            .fleet
+            .peers
+            .tunneled(Duration::from_secs(60))
+            .is_empty()
+    };
+    until(30, || [&a, &b, &c].into_iter().all(tunneled)).await;
 }
 
 fn online(node: &Node) -> usize {
