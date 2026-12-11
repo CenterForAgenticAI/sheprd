@@ -48,6 +48,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         bell: Default::default(),
         updater: crate::updater::Updater::default(),
         update_preview: None,
+        update_reader: Default::default(),
         daemon_text: Default::default(),
         demo_journal: Default::default(),
         app_update_notes: Default::default(),
