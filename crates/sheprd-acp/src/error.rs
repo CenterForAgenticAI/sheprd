@@ -30,6 +30,8 @@ pub enum Error {
     Cli(#[from] crate::cli::Error),
     #[error("could not encode a message for the agent")]
     Encode(#[source] serde_json::Error),
+    #[error(transparent)]
+    Find(#[from] crate::find::Error),
     #[error("Herdr's API answered with an error: {0}")]
     HerdrApi(String),
     #[error("Herdr's answer named no {0}")]

@@ -3,6 +3,7 @@
 use crate::context::*;
 
 mod device;
+mod find;
 mod guest;
 mod launch;
 mod memory;

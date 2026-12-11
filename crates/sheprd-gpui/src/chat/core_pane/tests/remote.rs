@@ -129,6 +129,7 @@ fn a_remote_launch_hands_the_hosts_program_its_brief_copy() {
     let brief = crate::chat::brief::Brief {
         endpoint: endpoint.clone(),
         parent: None,
+        find: false,
         file: std::path::PathBuf::from("/tmp/sheprd-brief-1.md"),
         from: Some(Agent::Claude),
         copy: Some(crate::chat::brief::Copy {

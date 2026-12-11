@@ -47,7 +47,7 @@ pub(crate) mod usage;
 mod usage_activity;
 mod usage_you;
 mod vault;
-mod workspace;
+pub(crate) mod workspace;
 
 pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
 pub(crate) use favorites::{Kept as Favorites, follow_boot as follow_favorite_boot};

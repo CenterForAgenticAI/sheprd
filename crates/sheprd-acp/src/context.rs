@@ -36,6 +36,7 @@ pub(crate) use prompts::{Facts, Kind, Prompts};
 pub(crate) use recall::Recall;
 pub(crate) use starts::Starts;
 
+mod find;
 mod launch;
 mod note;
 mod prompts;
@@ -136,6 +137,9 @@ pub(crate) struct Context {
     /// Antigravity receives each prompt directly, without Sheprd annotations.
     direct: bool,
     facts: Facts,
+    /// How to look for what a search did not find, escaped for the note and
+    /// told once; `None` in any chat but a finder.
+    find: Option<String>,
     /// The `sheprd` command the agent starts a chat like this one with;
     /// `None` leaves what it runs as out of the note.
     launch: Option<PathBuf>,
@@ -182,6 +186,7 @@ impl Context {
         Self {
             direct: false,
             facts,
+            find: None,
             launch: None,
             last: None,
             prompts,
@@ -233,6 +238,14 @@ impl Context {
         self
     }
 
+    /// Makes this a finder's chat: its first note says how to look, and
+    /// which `places` the person's search knew. Its prompt is no work the
+    /// next chat should hear of.
+    pub(crate) fn find(&mut self, sheprd: Option<&Path>, places: &str) {
+        self.find = Some(note::escape(&find::guide(sheprd, places)));
+        self.starts = None;
+    }
+
     /// The chat's settings now, which the next note names when they changed.
     pub(crate) fn running(&mut self, running: Running) {
         self.running = running;
@@ -270,7 +283,9 @@ impl Context {
     /// identified prompt. Only the new turn changes; cached history stays put.
     pub(crate) fn before_prompt(&mut self, origin: Option<Origin>, prompt: &str) -> Option<String> {
         if self.direct {
-            return None;
+            // A finder could not look without its guide, so that still goes.
+            let find = self.find.take()?;
+            return Some(note::wrap(None, None, false, &note::find(&find)));
         }
         // A guest's prompt says nothing of where the person is.
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
@@ -342,6 +357,7 @@ impl Context {
             .as_mut()
             .and_then(|recall| recall.recall(prompt))
             .map(|lines| note::escape(&lines));
+        let find = self.find.take();
         let moved = origin
             .as_ref()
             .filter(|origin| self.told.place != Some(Place::from((*origin).clone())));
@@ -349,6 +365,7 @@ impl Context {
             && chat.is_none()
             && memory.is_none()
             && recalled.is_none()
+            && find.is_none()
             && origin.is_none()
             && guest.is_none()
         {
@@ -377,6 +394,10 @@ impl Context {
         if let Some(recalled) = recalled {
             body.push('\n');
             body.push_str(&note::recalled(&recalled));
+        }
+        if let Some(find) = find {
+            body.push('\n');
+            body.push_str(&note::find(&find));
         }
         let place = origin.clone().map(Place::from);
         if let Some(origin) = moved {

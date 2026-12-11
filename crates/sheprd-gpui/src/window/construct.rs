@@ -245,6 +245,7 @@ impl SheprdWindow {
             file_transfer: None,
             find: None,
             find_memory: Default::default(),
+            finder_starting: false,
             flash: None,
             flash_motion: Default::default(),
             focus,

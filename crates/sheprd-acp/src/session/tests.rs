@@ -21,6 +21,7 @@ mod checkpoint;
 mod commands;
 mod continued;
 mod drafts;
+mod find;
 mod flow;
 mod gemini;
 mod guests;

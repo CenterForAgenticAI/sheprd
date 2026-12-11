@@ -196,7 +196,7 @@ impl SheprdWindow {
         for entry in &mut entries {
             entry.boost = palette.boosts.of(entry.frecency.as_ref());
         }
-        self.enrich_palette_entries(&mut entries, &palette.answered);
+        self.enrich_palette_entries(&mut entries, &palette.answered, cx);
         palette.project_chips = deck::project_chips(&entries);
         palette.chat_revisions = self.palette_chat_revisions();
         palette.base = entries.clone().into();

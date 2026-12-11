@@ -37,13 +37,17 @@ impl SheprdWindow {
             .overflow_y_scroll()
             .track_scroll(&self.sidebar_search.scroll);
         if hits.is_empty() {
-            return list.child(
-                div()
-                    .px(px(content_x))
-                    .text_color(rgb(theme.muted))
-                    .truncate()
-                    .child(label_text(&fl!("sidebar-search-no-matches"))),
-            );
+            return list
+                .child(
+                    div()
+                        .px(px(content_x))
+                        .text_color(rgb(theme.muted))
+                        .truncate()
+                        .child(label_text(&fl!("sidebar-search-no-matches"))),
+                )
+                .when(self.can_ask_agent(), |list| {
+                    list.child(self.ask_agent_row(look, cx))
+                });
         }
         let selected = self.sidebar_search.selected.min(hits.len() - 1);
         let mut section = None;
@@ -61,6 +65,7 @@ impl SheprdWindow {
                             Kind::Device => fl!("sidebar-search-devices"),
                             Kind::Worktree => fl!("sidebar-search-worktrees"),
                             Kind::Branch => fl!("sidebar-search-branches"),
+                            Kind::PullRequest => fl!("sidebar-search-pull-requests"),
                             Kind::Note => fl!("sidebar-search-notes"),
                         })),
                 );
@@ -73,6 +78,7 @@ impl SheprdWindow {
                     .path(match kind {
                         Kind::Device => "icons/devices.svg",
                         Kind::Note => "icons/note.svg",
+                        Kind::PullRequest => "icons/pull-request.svg",
                         Kind::Worktree | Kind::Branch => "icons/git-branch.svg",
                     })
                     .size(px(indicators.width(font).max(scaled(font, 12.))))
@@ -126,6 +132,52 @@ impl SheprdWindow {
             );
         }
         list
+    }
+}
+
+impl SheprdWindow {
+    /// The one thing left to do when nothing matched, which Enter does too.
+    fn ask_agent_row(&self, look: SidebarLook, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = &self.theme;
+        let font = &self.config.sidebar;
+        let content_x = look.content_x();
+        div()
+            .id("sidebar-search-ask")
+            .debug_selector(|| "sidebar-search-ask".into())
+            .role(Role::Button)
+            .aria_label(fl!("finder-ask"))
+            .flex_none()
+            .flex()
+            .items_start()
+            .gap(px(look.density.gap()))
+            .mt(px(6.))
+            .mx(px(4.))
+            .px(px((content_x - 4.).max(0.)))
+            .py(px(4.))
+            .rounded(px(corners::SMALL))
+            .cursor_pointer()
+            .bg(rgb(theme.active))
+            .on_click(cx.listener(|this, _, window, cx| this.ask_agent_from_sidebar(window, cx)))
+            .child(
+                div().h(px(line_height(font))).flex().items_center().child(
+                    svg()
+                        .path("icons/sparkles.svg")
+                        .size(px(scaled(font, 12.)))
+                        .flex_none()
+                        .text_color(rgb(theme.subtext())),
+                ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(label_text(&fl!("finder-ask")))
+                    .child(
+                        div()
+                            .text_color(rgb(theme.muted))
+                            .child(label_text(&fl!("finder-ask-hint"))),
+                    ),
+            )
     }
 }
 

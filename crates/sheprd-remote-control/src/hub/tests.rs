@@ -89,6 +89,7 @@ fn chat_lines_run_the_program_without_trusting_its_path_as_shell() {
     let launcher = |program: &str, choice| Launcher {
         program: PathBuf::from(program),
         choice,
+        find: None,
     };
     let fixed = launcher("/bin/herdr-acp", AgentChoice::Fixed);
     assert_eq!(

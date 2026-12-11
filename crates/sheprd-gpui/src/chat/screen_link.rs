@@ -2,8 +2,9 @@
 //! person opens a workspace, worktree, tab, or agent it just made with a
 //! click: `sheprd://workspace/WORKSPACE`, `sheprd://changes/WORKSPACE`,
 //! `sheprd://chat/PANE`, or `sheprd://term/PANE`, with Herdr's ids. The
-//! iPhone app reads the same links (`ScreenLink.swift`). A link names no
-//! computer: it opens on the one whose chat shows it.
+//! phone apps read the same links (`ScreenLink`). A link that names no
+//! computer opens on the one whose chat shows it; a finder's names the host
+//! it is on, `?on=HOST`, as this window lists it ([`crate::finder`]).
 
 use crate::{NavigationTarget, OwnedNavigationTarget};
 use url::Url;
@@ -35,6 +36,16 @@ pub(crate) fn target(destination: &str) -> Option<OwnedNavigationTarget> {
     }
 }
 
+/// The host `destination` names, for a link [`target`] takes.
+pub(crate) fn host(destination: &str) -> Option<String> {
+    target(destination)?;
+    let url = Url::parse(destination).ok()?;
+    url.query_pairs()
+        .find(|(name, _)| name == "on")
+        .map(|(_, host)| host.into_owned())
+        .filter(|host| !host.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,5 +75,25 @@ mod tests {
         ] {
             assert_eq!(target(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_finders_link_names_the_host_it_opens_on() {
+        use sheprd_chat_protocol::find::{Place, Screen};
+        let line = Place {
+            fields: &[],
+            screen: Screen::Workspace("w 1/2"),
+            on: "ssh:me@studio & co",
+        }
+        .line();
+        let link = line.rsplit(' ').next().unwrap_or_default();
+        assert_eq!(
+            target(link),
+            Some(NavigationTarget::Workspace("w 1/2".into()))
+        );
+        assert_eq!(host(link).as_deref(), Some("ssh:me@studio & co"));
+        assert_eq!(host("sheprd://chat/wF9:p1"), None);
+        assert_eq!(host("sheprd://chat/wF9:p1?on="), None);
+        assert_eq!(host("https://example.org/?on=local"), None);
     }
 }

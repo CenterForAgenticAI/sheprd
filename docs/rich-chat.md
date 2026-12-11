@@ -1006,9 +1006,11 @@ link a screen of its own computer, so the person opens a workspace, worktree,
 tab, or agent the agent just made with a tap or a click: `sheprd://workspace/WORKSPACE`,
 `sheprd://changes/WORKSPACE`, `sheprd://chat/PANE` (its terminal when the
 agent has no chat), or `sheprd://term/PANE`, with Herdr's ids
-(`ScreenLink.swift`). A link names no computer: the chat showing it opens it
-on that chat's computer, so one computer's text never reaches another's
-screens. A Herdr 2 pane goes by the id the desktop and `sheprd chat
+(`ScreenLink`). A link opens on the computer of the chat showing it, unless
+it names another with `?on=ID`, as the list a [finder](#asking-an-agent-to-find-something)
+is given does: a host's id in the desktop app, or on a phone the first 16 hex
+digits (or more) of a paired computer's certificate fingerprint. One that
+names a computer not known there opens nothing. A Herdr 2 pane goes by the id the desktop and `sheprd chat
 list` give it, `core:t7`; the phone matches it to its own `core:TAG-HEX`
 (`ScreenLink.pane(_:isNamed:)`), and the desktop opens its herdr-core tab.
 On an iPad, a link in a chat shown in a window of its own pushes onto that
@@ -1279,6 +1281,33 @@ the copy arrives. When the host's program predates briefs, or the copy fails,
 `chat new` exits 8 and starts nothing. A copy no chat reads, because the
 start failed or the request gave up, is removed. The empty private folder the copy
 leaves stays in the host's temporary folder until the OS clears it.
+
+### Asking an agent to find something
+
+When a search in the desktop app's sidebar or command palette, or in a phone
+app, finds nothing, **Ask an agent** starts a finder: a chat with the first
+prompt `Find “…”. I searched Sheprd and nothing matched.`, started with
+`sheprd-acp --find-file FILE`. FILE is private JSON (`sheprd_chat_protocol::find`),
+`{"prompt"?, "places"}`, removed once read:
+
+- `places` is what the client knows, one line for each space, chat, and agent
+  on every computer it reaches, with its branch, pull requests, and the link
+  that opens it, at most 64 KB. It goes to the agent in the note ahead of the
+  prompt (`<find>`, `context/find.rs`), with how to look further and to change
+  nothing, so the transcript shows only the search.
+- `prompt` is sent as the person's. A phone's request leaves it out and the
+  daemon sends the phone's, once the chat took its mode and model.
+
+A finder is temporary. After 30 minutes in which nobody sent it anything and
+it was not working or waiting for an answer, it ends as if closed. From a
+phone it runs in a workspace of its own in the home folder, which the daemon
+closes once its chat ended, unless something else was opened there; a daemon
+restarted meanwhile leaves that empty workspace to close by hand. Like any
+chat, it stays in the agent's own history. It starts with the agent's usual
+permissions, so it may ask before it runs a command. An older `sheprd-acp`
+on this computer or an SSH host cannot be a finder, and the desktop says so;
+an older computer asked by a phone starts an ordinary chat from the prompt
+alone.
 
 ## Existing CLI sessions
 

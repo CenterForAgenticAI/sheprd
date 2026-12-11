@@ -68,6 +68,23 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
+    /// Makes this a finder's temporary chat, and sends the search as the
+    /// person's own prompt unless the client that started the chat does.
+    pub(crate) fn find(&mut self, find: sheprd_chat_protocol::find::Find) {
+        self.make_temporary(std::time::Instant::now());
+        self.context
+            .find(self.config.sheprd.as_deref(), &find.places);
+        if find.prompt.trim().is_empty() {
+            return;
+        }
+        if let Err(rejection) = self.prompt(CommandId::random(), find.prompt, Vec::new(), None) {
+            self.notice(
+                NoticeLevel::Warning,
+                format!("Your search was not sent: {rejection:?}"),
+            );
+        }
+    }
+
     /// Marks the user entry `change` pushed or added to when its text is a
     /// known brief's.
     pub(super) fn find_brief(&mut self, change: &Change) {

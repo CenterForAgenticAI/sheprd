@@ -14,6 +14,7 @@ mod draft;
 mod endpoint;
 mod error;
 pub mod excerpt;
+pub mod find;
 mod frame;
 mod guest;
 pub mod handoff;

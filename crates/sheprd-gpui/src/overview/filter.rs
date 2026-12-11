@@ -48,7 +48,12 @@ fn row_matches(row: &Row, words: &[String]) -> bool {
     if words.is_empty() {
         return true;
     }
+    let pull = row
+        .pr
+        .map(|pr| format!("#{}", pr.number))
+        .unwrap_or_default();
     let fields = [
+        pull.as_str(),
         row.title.as_str(),
         row.detail.as_str(),
         row.doing.as_deref().unwrap_or_default(),

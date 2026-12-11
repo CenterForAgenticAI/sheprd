@@ -84,6 +84,7 @@ mod fan_out;
 #[cfg(any(target_os = "linux", test))]
 mod file_manager;
 mod find;
+mod finder;
 mod fleet;
 mod font_picker;
 mod fonts;

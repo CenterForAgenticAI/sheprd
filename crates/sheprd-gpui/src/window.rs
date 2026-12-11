@@ -263,8 +263,10 @@ pub(crate) struct SheprdWindow {
     pub(crate) file_transfer: Option<transfers::FileTransfer>,
     /// The find bar, over the pane it searches.
     pub(crate) find: Option<find::FindBar>,
-    /// How the find bar was left over each pane, to bring it back there.
     pub(crate) find_memory: crate::find::memory::Memory,
+    /// How the find bar was left over each pane, to bring it back there.
+    /// An agent asked to look for a search is on its way.
+    pub(crate) finder_starting: bool,
     /// The brief message over the terminal, and when it stops showing.
     pub(crate) flash: Option<(Flash, std::time::Instant)>,
     pub(crate) flash_motion: flash::Motion,

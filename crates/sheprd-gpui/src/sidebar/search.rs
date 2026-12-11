@@ -1,7 +1,10 @@
 //! The search field at the top of the spaces list. While it holds a query,
 //! the list gives way to flat results grouped by what matched: device names,
-//! worktrees, branches, then the notes kept on checkouts. Matching is a case-insensitive substring over
-//! the snapshots the sidebar already holds, so typing never asks a daemon.
+//! worktrees, branches, pull requests, then the notes kept on checkouts; a
+//! pull request's number finds its space first. Matching is a case-insensitive
+//! substring over the snapshots the sidebar already holds, so typing never asks
+//! a daemon. A search that finds nothing can go to an agent
+//! ([`crate::finder`]).
 
 use super::{
     workspace_label,
@@ -21,9 +24,13 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod heading;
+mod pulls;
 mod results;
 
 pub(super) use heading::Heading;
+#[cfg(test)]
+pub(crate) use pulls::Pull;
+pub(crate) use pulls::Pulls;
 
 /// Results kept per query, and per section while scanning: enough for any
 /// real sidebar, bounded for a huge one.
@@ -86,6 +93,7 @@ pub(super) enum Kind {
     Device,
     Worktree,
     Branch,
+    PullRequest,
     Note,
 }
 
@@ -105,6 +113,7 @@ pub(super) struct Hit {
 }
 
 /// A device as search sees it.
+#[derive(Clone)]
 pub(super) struct Device<'a> {
     pub id: &'a str,
     pub label: &'a str,
@@ -112,10 +121,12 @@ pub(super) struct Device<'a> {
     /// both keepers' as one ([`crate::session_model::Sessions::merged`]).
     pub workspaces: Vec<&'a [Workspace]>,
     pub notes: Option<&'a crate::worktree_notes::Notes>,
+    pub pulls: &'a Pulls,
 }
 
 /// Every result for `query` over `devices`, devices first, then worktrees,
-/// branches, and notes. Hosts are named in context only when there is more than one.
+/// branches, pull requests, and notes, unless `query` is a pull request's
+/// number, which comes first. Hosts are named in context only when there is more than one.
 pub(super) fn search(query: &str, devices: &[Device<'_>]) -> Vec<Hit> {
     let multi = devices.len() > 1;
     let place = |device: &Device<'_>, detail: &str| match (multi, detail.is_empty()) {
@@ -125,8 +136,8 @@ pub(super) fn search(query: &str, devices: &[Device<'_>]) -> Vec<Hit> {
     };
     // A section stops matching once full, so a broad query over a huge
     // snapshot builds no more than it can show.
-    let (mut found, mut worktrees, mut branches, mut notes) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut found, mut worktrees, mut branches, mut pulls, mut notes) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let room = |section: &Vec<Hit>| section.len() < RESULT_LIMIT;
     for device in devices {
         if room(&found)
@@ -181,6 +192,20 @@ pub(super) fn search(query: &str, devices: &[Device<'_>]) -> Vec<Hit> {
                     status: Some(workspace.status),
                 });
             }
+            for pull in device.pulls.get(&workspace.id).into_iter().flatten() {
+                if room(&pulls)
+                    && let Some(range) = pull.find(query)
+                {
+                    pulls.push(Hit {
+                        kind: Kind::PullRequest,
+                        target: target(),
+                        text: pull.text(),
+                        range,
+                        context: place(device, label),
+                        status: Some(workspace.status),
+                    });
+                }
+            }
             if room(&notes)
                 && let Some(note) = workspace_note(workspace, device.notes, device.id)
                 && let Some(range) = find(note, query)
@@ -197,8 +222,13 @@ pub(super) fn search(query: &str, devices: &[Device<'_>]) -> Vec<Hit> {
             }
         }
     }
+    if crate::pull_request::number_query(query).is_some() {
+        pulls.append(&mut found);
+        found = std::mem::take(&mut pulls);
+    }
     found.extend(worktrees);
     found.extend(branches);
+    found.extend(pulls);
     found.extend(notes);
     found.truncate(RESULT_LIMIT);
     found
@@ -273,22 +303,27 @@ impl SheprdWindow {
             .displayed_devices()
             .into_iter()
             .filter(|(_, endpoint)| self.device_visible(&endpoint.id))
-            .map(|(index, endpoint)| (endpoint, self.sidebar_sessions(index, cx)))
+            .map(|(index, endpoint)| (index, endpoint, self.sidebar_sessions(index, cx)))
             .collect();
         // Each host's workspaces as the sidebar lays them out: both
         // keepers' as one list.
         let merged: Vec<_> = listed
             .iter()
-            .map(|(_, sessions)| sessions.merged())
+            .map(|(index, _, sessions)| {
+                let session = sessions.merged();
+                let pulls = self.space_pulls(*index, &session, cx);
+                (session, pulls)
+            })
             .collect();
         let devices: Vec<_> = listed
             .iter()
             .zip(&merged)
-            .map(|((endpoint, _), session)| Device {
+            .map(|((_, endpoint, _), (session, pulls))| Device {
                 id: &endpoint.id,
                 label: &endpoint.label,
                 workspaces: vec![session.workspaces.as_slice()],
                 notes,
+                pulls,
             })
             .collect();
         search(query, &devices)
@@ -360,12 +395,26 @@ impl SheprdWindow {
             "enter" => {
                 if let Some(hit) = hits.get(selected) {
                     self.open_search_hit(&hit.target, window, cx);
+                } else {
+                    self.ask_agent_from_sidebar(window, cx);
                 }
             }
             _ => return,
         }
         cx.stop_propagation();
         cx.notify();
+    }
+}
+
+impl SheprdWindow {
+    /// Hands the search to an agent and clears the field.
+    pub(super) fn ask_agent_from_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(query) = self.sidebar_search.query().map(str::to_owned) else {
+            return;
+        };
+        if self.ask_agent_to_find(&query, window, cx) {
+            self.clear_heading_search(Heading::Spaces, window, cx);
+        }
     }
 }
 
