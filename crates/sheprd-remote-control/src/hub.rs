@@ -810,21 +810,29 @@ async fn chat_listed_and_linked(
 /// program comes from the tab's environment, so nothing typed depends on
 /// where it is installed.
 fn command_line(launcher: &Launcher, agent: Agent) -> String {
-    let args = launcher.args(agent).join(" ");
     if cfg!(windows) {
+        let args = launcher.words(agent, powershell_quote);
         format!("& $env:{PROGRAM_ENV} {args}")
     } else {
-        format!(" sh -c 'exec \"${PROGRAM_ENV}\" {args}'")
+        // `sh` reads the words, and the pane's shell the whole script.
+        let args = launcher.words(agent, sheprd_client::shell_quote);
+        let script = format!("exec \"${PROGRAM_ENV}\" {args}");
+        format!(" sh -c {}", sheprd_client::shell_quote(&script))
     }
+}
+
+fn powershell_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "''"))
 }
 
 /// The line for a pane made without the program in its environment.
 fn direct_command_line(launcher: &Launcher, agent: Agent) -> String {
     let program = launcher.program.to_string_lossy();
-    let args = launcher.args(agent).join(" ");
     if cfg!(windows) {
-        format!("& '{}' {args}", program.replace('\'', "''"))
+        let args = launcher.words(agent, powershell_quote);
+        format!("& {} {args}", powershell_quote(&program))
     } else {
+        let args = launcher.words(agent, sheprd_client::shell_quote);
         format!(" {} {args}", sheprd_client::shell_quote(&program))
     }
 }

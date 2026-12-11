@@ -15,13 +15,13 @@ use std::{
 pub(crate) struct Launcher {
     pub(crate) program: PathBuf,
     pub(crate) choice: AgentChoice,
-    /// The file a finder's chat looks with, a [`plain`] path.
+    /// The file a finder's chat looks with.
     pub(crate) find: Option<String>,
 }
 
 impl Launcher {
-    /// The arguments after the program that start `agent`: plain words,
-    /// safe to type into any shell unquoted.
+    /// The arguments after the program that start `agent`, as the program
+    /// takes them; a line typed into a shell takes [`Self::words`].
     pub(crate) fn args(&self, agent: Agent) -> Vec<String> {
         self.choice
             .option()
@@ -34,6 +34,16 @@ impl Launcher {
             )
             .chain([agent.to_string()])
             .collect()
+    }
+
+    /// [`Self::args`] for a line the pane's shell reads, each quoted by
+    /// `quote` unless it is a plain word.
+    pub(super) fn words(&self, agent: Agent, quote: impl Fn(&str) -> String) -> String {
+        self.args(agent)
+            .iter()
+            .map(|arg| if plain(arg) { arg.clone() } else { quote(arg) })
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// The program and [`Self::args`].
@@ -91,7 +101,7 @@ impl Hub {
     /// that predates finders would refuse it, so its chat goes without.
     pub(super) async fn finder(&self, file: Option<&Path>) -> Result<Launcher> {
         let mut launcher = self.launcher().await?;
-        if let Some(file) = file.and_then(Path::to_str).filter(|file| plain(file)) {
+        if let Some(file) = file.and_then(Path::to_str) {
             let program = launcher.program.clone();
             let offers = on_core(move || Ok(agent_choice::offers(&program, find::FILE_OPTION)));
             if offers.await? {
@@ -102,9 +112,9 @@ impl Hub {
     }
 }
 
-/// Whether `path` needs no quoting in any shell a chat's line is typed into.
-fn plain(path: &str) -> bool {
-    path.chars().all(|c| {
+/// Whether `word` needs no quoting in any shell a chat's line is typed into.
+fn plain(word: &str) -> bool {
+    word.chars().all(|c| {
         c.is_ascii_alphanumeric()
             || matches!(c, '/' | '.' | '_' | '-')
             || (cfg!(windows) && matches!(c, '\\' | ':'))
