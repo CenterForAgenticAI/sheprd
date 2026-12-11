@@ -185,6 +185,26 @@ mod window {
     }
 
     #[gpui::test]
+    fn typing_puts_the_continue_chip_away(cx: &mut TestAppContext) {
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let mut transcript = Transcript::new("Claude");
+        transcript.status = Status::Idle;
+        transcript.entries = vec![super::handed_over(1, 2)];
+        let snapshot = ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        };
+        let _stream = attach_with(&view, &program, snapshot, cx);
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-0").is_some());
+        assert!(cx.debug_bounds("chat-next-dismiss").is_none());
+        cx.simulate_input("h");
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+    }
+
+    #[gpui::test]
     fn no_chips_while_files_are_copying(cx: &mut TestAppContext) {
         let (view, _peer, cx) = open(cx, ConnectTarget::Local);
         let program = Program::new();

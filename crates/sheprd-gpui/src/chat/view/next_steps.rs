@@ -1,6 +1,7 @@
 //! The agent's suggested next messages (`::next`) as chips above the
 //! composer: a click sends one as a prompt, an Option-click puts it in the
-//! composer to edit, and ✕ puts them all away until the next reply.
+//! composer to edit, and ✕ puts them all away until the next reply. The
+//! one chip to continue with has no ✕: typing puts it away.
 
 use super::super::{chats::ChatPane, next_steps::offer};
 use crate::i18n::fl;
@@ -103,10 +104,10 @@ impl SheprdWindow {
             .items_center()
             .gap(px(6.))
             .px(px(4.));
-        // Continuing sits over the send button, as the prompt it sends
-        // would: the dismiss control first, then the chip at the edge.
+        // Continuing sits alone over the send button, as the prompt it
+        // sends would; typing anything puts it away, so it needs no ✕.
         if continues {
-            return Some(row.justify_end().child(dismiss).children(chips));
+            return Some(row.justify_end().children(chips));
         }
         Some(
             row.child(
