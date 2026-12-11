@@ -159,6 +159,8 @@ pub(crate) struct Context {
     starts: Option<Starts>,
     /// The chat's settings now, which the agent is told it runs with.
     running: Running,
+    /// Whether a paired device signs the agent's commits.
+    signing: bool,
 }
 
 impl Context {
@@ -191,6 +193,7 @@ impl Context {
             recall: None,
             starts: None,
             running: Running::default(),
+            signing: false,
         }
     }
 
@@ -223,6 +226,13 @@ impl Context {
                 checks_guide(sheprd)
             ))
         });
+        self
+    }
+
+    /// Tells the agent, after where the person is, that a paired device
+    /// signs its commits.
+    pub(crate) fn with_signing(mut self, signing: bool) -> Self {
+        self.signing = signing;
         self
     }
 
@@ -385,6 +395,10 @@ impl Context {
             body.push_str(&self.part(Kind::of(origin.clone()), Some(origin.clone())));
             if let Some(kind) = Kind::after(origin.clone()) {
                 body.push_str(&self.part(kind, Some(origin.clone())));
+            }
+            // After the place's own words on hardware keys, which it changes.
+            if self.signing {
+                body.push_str(crate::signing::GUIDE);
             }
         }
         if let Some(origin) = &origin {

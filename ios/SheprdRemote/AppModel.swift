@@ -318,6 +318,8 @@ final class AppModel {
     /// The vault on this phone, shared by Settings > Vault and the chats'
     /// `:::secret` cards, and by every window, so its changes run one at a time.
     let vault = VaultStore.shared
+    /// Signing agents' commits from this device.
+    let signing = SigningStore()
     /// Pairing with the hosts each computer's Sheprd knows.
     let hostLinks: HostLinks
     /// This phone as a member of the person's fleet.

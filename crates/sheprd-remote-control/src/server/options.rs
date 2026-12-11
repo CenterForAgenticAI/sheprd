@@ -229,6 +229,11 @@ pub enum Invocation {
         state_dir: Option<PathBuf>,
         action: FleetAction,
     },
+    /// Runs as Git's `gpg.ssh.program`, with the `ssh-keygen` arguments
+    /// Git gives it (`crate::signing::helper`).
+    SignGit(Vec<OsString>),
+    /// Prints a key for Git to sign with (`gpg.ssh.defaultKeyCommand`).
+    SigningKey,
     Help,
     Version,
 }
@@ -289,6 +294,8 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control desktop-enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control relay-connect [--state-dir DIR] HOST
        sheprd-remote-control relay-broker [--state-dir DIR]
+       sheprd-remote-control signing-key
+       sheprd-remote-control -Y ... (Git's gpg.ssh.program in Sheprd's chats)
 
 Serves this computer's Herdr chats to paired phones over HTTPS. Sheprd
 starts it when Remote control is on.
@@ -383,7 +390,10 @@ Their state directory defaults to the one Sheprd on this computer uses.
 ";
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, ParseError> {
-    let mut args = args.into_iter().skip(1);
+    let mut args = args.into_iter().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "-Y") {
+        return Ok(Invocation::SignGit(args.collect()));
+    }
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("serve") => {}
         Some(verb @ ("enroll" | "revoke")) => return parse_host(verb == "enroll", args),
@@ -487,6 +497,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
                 offer,
             });
         }
+        Some("signing-key") => return Ok(Invocation::SigningKey),
         Some("fleet") => return parse_fleet(args),
         Some(verb @ ("desktop-pair" | "relay-connect")) => {
             return parse_desktop(verb == "desktop-pair", args);

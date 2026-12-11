@@ -70,6 +70,8 @@ impl Delivery {
         let ttl_s = match (notification.clear, notification.kind) {
             (true, _) => 60 * 60,
             (false, Kind::Question | Kind::TerminalAsking) => 24 * 60 * 60,
+            // After that the commit is made without it.
+            (false, Kind::Signature) => 10 * 60,
             (false, Kind::Error | Kind::TerminalDone | Kind::TurnEnded) => 60 * 60,
             // A test the user waits for on the phone: late is a failure.
             (false, Kind::Test) => 60,

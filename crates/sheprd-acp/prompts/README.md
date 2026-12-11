@@ -25,5 +25,11 @@ hardware key, Touch ID, or a prompt on the agent's computer, so it pushes
 over HTTPS with the GitHub CLI's credentials and never turns signing off.
 `phone-app.md` only adds to `phone.md`, so it does not repeat this.
 
+Where a paired device signs for this computer (Commit Signing in the app's
+Settings), a short note follows the place's text and replaces that part of
+it: commit as usual, waiting up to 10 minutes. It is `GUIDE` in
+`crates/sheprd-acp/src/signing.rs`, not a template, as it has to match what
+the signing helper does.
+
 `{{ name }}` is replaced by its value; an unknown name stays as written
 and the chat warns about it. See `docs/rich-chat.md` for the variables.

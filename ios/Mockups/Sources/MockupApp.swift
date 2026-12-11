@@ -167,6 +167,10 @@ struct Mockup: View {
         case ("context", "B"): ContextAttention(state: state)
         case ("context", "C"): ContextTabs(state: state)
         case ("context", "D"): ContextHub(state: state)
+        case ("sign", "A"): SigningPeek(state: state)
+        case ("sign", "B"): SigningTwoCards(state: state)
+        case ("sign", "C"): SigningReview(state: state)
+        case ("sign", "D"): SigningPage(state: state)
         default: Text("No mockup \(screen) \(variant)")
         }
     }
@@ -221,6 +225,8 @@ struct Catalog: View {
         ("live", "Now", 1), ("live", "A", 1), ("live", "B", 1), ("live", "C", 1), ("live", "D", 1), ("live", "Pick", 0),
         ("effects", "Screen", 0), ("effects", "Screen", 1), ("effects", "Screen", 2), ("effects", "Screen", 3),
         ("csettings", "A", 0), ("csettings", "B", 0), ("csettings", "B", 1), ("csettings", "C", 0), ("csettings", "D", 0),
+        ("sign", "A", 0), ("sign", "A", 1), ("sign", "B", 0), ("sign", "B", 1),
+        ("sign", "C", 0), ("sign", "C", 1), ("sign", "D", 0), ("sign", "D", 1),
     ]
 
     var body: some View {

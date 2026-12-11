@@ -15,6 +15,9 @@ public struct SealedAlert: Codable, Hashable, Sendable {
         case terminalAsking = "terminal_asking"
         case terminalDone = "terminal_done"
         case error
+        /// A commit waits for this phone's signature. Its `pane` names the
+        /// request, not a chat.
+        case signature
         /// A test push the user sent from Settings (`PushTestReceipts`).
         case test
         case other
@@ -25,6 +28,11 @@ public struct SealedAlert: Codable, Hashable, Sendable {
 
         /// Whether it is about an agent in a plain terminal.
         public var isTerminal: Bool { self == .terminalAsking || self == .terminalDone }
+    }
+
+    /// The request a signature alert's `pane` names (`sign:ID`), if it is one.
+    public static func signatureRequest(pane: String) -> String? {
+        pane.hasPrefix("sign:") ? String(pane.dropFirst(5)) : nil
     }
 
     public struct Permission: Codable, Hashable, Sendable {
@@ -290,7 +298,7 @@ public struct AlertPresentation: Hashable, Sendable {
             }
             category = (next ? Self.nextStepPullRequestCategoryPrefix : Self.pullRequestCategoryPrefix) + String(pull.number)
             actions.append(Self.openPullRequest(pull))
-        case .terminalAsking, .terminalDone, .error, .test, .other:
+        case .terminalAsking, .terminalDone, .error, .signature, .test, .other:
             category = nil
             actions = []
         }

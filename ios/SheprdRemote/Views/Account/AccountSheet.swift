@@ -34,6 +34,7 @@ struct AccountSheet: View {
         .sheet(isPresented: $window.pairing) { PairView().environment(model) }
         .sheet(item: Bindable(model).creating) { CreatingSheet(creating: $0).environment(model) }
         .sheet(item: Bindable(model).voice) { VoiceSheet(session: $0).environment(model) }
+        .signingSheet(model, when: true)
         .sheet(item: Bindable(model).pendingPullRequest) { PullRequestSheet(route: $0).environment(model) }
         .alert(model.noticeTitle ?? "Not sent", isPresented: Binding(
             get: { model.notice != nil },

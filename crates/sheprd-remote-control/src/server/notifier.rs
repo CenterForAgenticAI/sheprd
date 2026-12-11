@@ -48,8 +48,16 @@ pub(super) async fn run(state: Arc<State>) {
     let mut terminals = TerminalAgents::default();
     let (told, mut finishes) = mpsc::unbounded_channel::<Notification>();
     let mut ticker = tokio::time::interval(TICK);
+    let mut signing = state.signing.notices();
     loop {
         tokio::select! {
+            // Past the throttle and presence: a commit waits minutes only,
+            // and the device is the one place to answer it.
+            notice = signing.recv() => if let Ok(notice) = notice {
+                for device in notice.devices {
+                    outbox.send(&state, device, notice.notification.clone());
+                }
+            },
             event = events.recv() => match event {
                 Ok((pane, Event::Reset { transcript, cursor })) => {
                     live.snapshot(&state, &pane, &transcript);

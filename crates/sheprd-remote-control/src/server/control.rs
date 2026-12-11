@@ -188,6 +188,7 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             };
         }
         Request::Phone(ask) => return Response::Phone(crate::native::drive::answer(state, ask)),
+        Request::Signing(ask) => return Response::Signing(crate::signing::answer(state, ask)),
         Request::VoiceAsks => {
             return Response::VoiceAsks {
                 asks: state.changes.take_voice(),

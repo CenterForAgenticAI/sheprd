@@ -282,6 +282,7 @@ pub async fn run(options: Options) -> Result<()> {
             &options.state_dir,
         )),
         shortcuts: web::Shortcuts::load(crate::app::shortcuts::file(&options.state_dir)),
+        signing: crate::signing::Signing::new(&options.state_dir),
         tags: web::Tags::load(crate::app::tags::file(&options.state_dir)),
         typed: web::Typed::default(),
         updates: Mutex::default(),

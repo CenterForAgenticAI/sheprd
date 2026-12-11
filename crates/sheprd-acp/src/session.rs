@@ -411,6 +411,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut context = Context::new(std::mem::take(&mut config.prompts), facts, told)
             .with_memory(config.sheprd.as_deref(), recall)
             .with_starts(starts)
+            .with_signing(crate::signing::Signing::find().is_some())
             .with_pull_requests(config.sheprd.as_deref().filter(|_| config.listens))
             .with_launch(
                 config

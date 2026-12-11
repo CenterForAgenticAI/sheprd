@@ -174,6 +174,9 @@ and nothing goes through your phone.
      worktree, Delete Worktree. Both act on the paired computer's real
      workspaces, so try them on one made for the purpose.
    - `-newWorkspace YES` opens the new workspace form.
+   - `-signingDemo checked|files|doubtful|merge|tag` shows a commit waiting for a
+     signature, which cannot be signed there. `-tab settings -openSigning YES`
+     opens Settings > Commit Signing, and `-signingDemo key` gives it a key.
    - `-computerTags work,lab` tags the first computer, `-computerTagFilter work`
      filters Workspaces by a tag, and `-openComputer YES` opens the first
      computer's page from that tab.

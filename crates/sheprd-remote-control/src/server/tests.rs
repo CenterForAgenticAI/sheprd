@@ -24,6 +24,8 @@ mod relay_enroll;
 mod relay_info_verb;
 mod relay_options;
 mod shutdown;
+#[cfg(unix)]
+mod signing;
 mod test_push;
 mod watchdog;
 
