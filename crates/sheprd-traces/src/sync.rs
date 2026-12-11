@@ -54,9 +54,12 @@ pub(crate) struct Record {
 }
 
 impl Record {
-    /// This record as peers accept it: free text without NUL characters.
-    /// Identifiers are left alone, so a record whose identity holds NUL is
-    /// still refused rather than silently renamed.
+    /// This record as every peer accepts it: without NUL in the fields
+    /// validation refuses it in. The agent's own session name is cleaned like
+    /// free text, as indexing now cleans it; the other identifiers are made
+    /// here and never hold NUL. Usage models are left as they are: peers have
+    /// always accepted NUL there, so cleaning them would make an older peer's
+    /// copy conflict with the echo.
     pub(crate) fn without_nul(mut self) -> Self {
         fn strip(text: &mut String) {
             if text.contains('\0') {
@@ -64,6 +67,7 @@ impl Record {
             }
         }
         let s = &mut self.session;
+        strip(&mut s.native_id);
         for text in [
             &mut s.title,
             &mut s.model,
@@ -81,9 +85,6 @@ impl Record {
             if let Some(tool) = &mut event.tool {
                 strip(tool);
             }
-        }
-        for usage in &mut self.usage {
-            strip(&mut usage.model);
         }
         self
     }

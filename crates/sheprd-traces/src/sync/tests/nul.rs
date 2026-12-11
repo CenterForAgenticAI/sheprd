@@ -36,12 +36,9 @@ fn text_with_nul_is_indexed_and_replicated_without_it() {
     }
 }
 
-#[test]
-fn journals_holding_nul_from_older_builds_replicate_and_echo_back() {
-    let (mut a, mut b) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
-    let _a = source(&mut a, "A", 2);
-    // Older builds journaled NUL as parsed.
-    let (position, payload): (i64, String) = a
+/// Rewrites `store`'s first journal record as an older build left it.
+fn as_older_build(store: &Store, edit: impl FnOnce(&mut Record)) {
+    let (position, payload): (i64, String) = store
         .connection
         .query_row(
             "SELECT position, payload FROM trace_journal ORDER BY position LIMIT 1",
@@ -50,18 +47,73 @@ fn journals_holding_nul_from_older_builds_replicate_and_echo_back() {
         )
         .unwrap();
     let mut record: Record = serde_json::from_str(&payload).unwrap();
-    record.events[0].text.push_str("\0\0");
-    record.session.title = Some("ti\0tle".into());
-    a.connection
+    edit(&mut record);
+    store
+        .connection
         .execute(
             "UPDATE trace_journal SET payload = ?1 WHERE position = ?2",
             rusqlite::params![serde_json::to_string(&record).unwrap(), position],
         )
         .unwrap();
+}
+
+fn journal(store: &Store) -> Vec<String> {
+    let mut query = store
+        .connection
+        .prepare("SELECT payload FROM trace_journal ORDER BY origin, sequence")
+        .unwrap();
+    query
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn journals_holding_nul_from_older_builds_replicate_and_echo_back() {
+    let (mut a, mut b) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
+    let _a = source(&mut a, "A", 2);
+    as_older_build(&a, |record| {
+        record.events[0].text.push_str("\0\0");
+        record.session.title = Some("ti\0tle".into());
+        record.session.native_id.push('\0');
+    });
     converge(&mut a, &mut b, "B");
     assert!(texts(&b).iter().all(|text| !text.contains('\0')));
     assert!(texts(&b).contains(&"title".to_owned()));
+    assert!(
+        b.sessions(None, 10)
+            .unwrap()
+            .iter()
+            .all(|session| !session.native_id.contains('\0'))
+    );
     // B forwards A's own record back; it must match the one A holds.
     converge(&mut b, &mut a, "A");
     assert_eq!(log_len(&a), log_len(&b));
+}
+
+/// Peers have always accepted NUL in usage models, so a record holding one
+/// travels unchanged: an older host still recognises its own record when an
+/// upgraded one forwards it, and every copy along the way is the same.
+#[test]
+fn usage_model_with_nul_from_an_older_peer_stays_as_accepted() {
+    let [mut old, mut a, mut b] = [(); 3].map(|()| Store::in_memory().unwrap());
+    let _old = source(&mut old, "Old", 1);
+    as_older_build(&old, |record| {
+        record.usage.push(crate::usage::Usage {
+            seq: 0,
+            at: 1,
+            model: "mo\0del".into(),
+            speed: Default::default(),
+            tokens: Default::default(),
+        });
+    });
+    converge(&mut old, &mut a, "A");
+    converge(&mut a, &mut b, "B");
+    // The upgraded hosts forward it back to its origin and to each other.
+    converge(&mut b, &mut old, "Old");
+    converge(&mut b, &mut a, "A");
+    assert_eq!(journal(&a), journal(&old));
+    assert_eq!(journal(&b), journal(&old));
+    assert!(journal(&b)[0].contains("mo\\u0000del"));
 }
