@@ -774,6 +774,49 @@ sheprd mod check ~/.config/sheprd/gpui-mods/agents
 sheprd mod logs agents --lines 20
 ```
 
+### Suggestions
+
+| Command | What it does |
+| --- | --- |
+| `suggest [list]` | The suggestions waiting, newest first: key, title, what taking it does, age, and why. Exits 4 when there are none |
+| `suggest add TITLE (--prompt TEXT [--agent AGENT] \| --open SECTION) [--reason TEXT] [--key KEY]` | Offer a suggestion in the status bar's suggestions chip and the next Welcome back card. Taking it starts a chat with AGENT (else Claude when the window offers it, else the first agent offered) whose first prompt is TEXT (at most 8 KB), or shows an activity bar SECTION, as `ui panel` names them. One with the same KEY replaces it. Not offered while KEY was dismissed in the last day or command suggestions are off; the answer says so |
+| `suggest dismiss KEY` | Withdraw it; KEY is not suggested again for a day |
+| `suggest show` | Show the waiting suggestions in the window's Welcome back card. Exits 4 when there are none |
+
+Suggestions propose what to do next outside any prompt, each with why it is
+offered and one action. Besides those scripts and agents add, Sheprd offers
+two itself. After four hours away, the first input in a window shows a Welcome
+back card suggesting a chat that says what needs you, looking at the pull
+requests you worked on in the past day. When today's tokens across every
+machine reach twice a usual day's (the average of the week's days with usage,
+read every 15 minutes from [Traces](traces.md)), it suggests the Usage
+section. **Later** hides a suggestion for four hours; dismissing it keeps its
+key quiet for a day. Settings > Notifications > Suggestions turns each kind
+off; Settings > Status Bar > Suggestions (`[status_bar] suggestions = false`)
+leaves the lightbulb chip out of the bar. The `[suggestions]` table tunes them:
+
+```toml
+[suggestions]
+enabled = true
+away = true
+away_hours = 4
+# away_prompt = "Tell me what I need to do next…"
+usage_spike = true
+usage_ratio = 2.0
+commands = true
+```
+
+`--json` gives `{"suggestions": [...]}` for `list`, each with `key`, `kind`
+(`away`, `usage_spike`, or `command`), `title`, `reason`, `action`, and
+`age_seconds`; `{"key", "offered"}` for `add`; `{"key", "found"}` for
+`dismiss`; and `{"count"}` for `show`.
+
+```sh
+sheprd suggest add "Review the release notes" --key release-notes \
+  --reason "v1.4 was tagged" --prompt "Draft release notes for v1.4"
+sheprd suggest add "Look at usage" --open usage
+```
+
 ### MCP
 
 | Command | What it does |

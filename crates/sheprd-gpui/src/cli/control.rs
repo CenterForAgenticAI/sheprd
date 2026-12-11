@@ -24,6 +24,7 @@ mod remote;
 mod settings;
 mod share;
 mod spaces;
+mod suggest;
 mod tabs;
 mod work;
 
@@ -62,6 +63,7 @@ pub use settings::{
 pub use share::ShareCommand;
 pub use spaces::SpaceCommand;
 use std::ffi::OsString;
+pub use suggest::SuggestCommand;
 pub use tabs::{CodeCommand, FileAt, Items, MachineCommand, OrchestratorCommand, TabCommand};
 pub use work::{
     CheckpointCommand, FanOut, NotesCommand, ProgressCommand, WaitFor, WorktreeCommand,
@@ -201,6 +203,8 @@ pub enum ControlCommand {
         output: std::path::PathBuf,
     },
     Integrations(IntegrationsCommand),
+    /// What the app suggests doing next, outside any prompt.
+    Suggest(SuggestCommand),
 }
 
 /// The words that start a control command, with a one-line summary each,
@@ -352,6 +356,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "mod",
         "Mods: list, reload, read logs, or check a mod folder",
+    ),
+    (
+        "suggest",
+        "Suggestions of what to do next: list, add, dismiss, show",
     ),
     (
         "modal",
@@ -553,6 +561,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "phone" => ControlCommand::Phone(phone::phone(args)?),
         "share" => ControlCommand::Share(share::share(args)?),
         "mod" => ControlCommand::Mod(mods::command(args)?),
+        "suggest" => ControlCommand::Suggest(suggest::command(args)?),
         "modal" => ControlCommand::Modal(modal::command(args)?),
         "search" => {
             let files = match args.verb().as_ref().and_then(|verb| verb.to_str()) {

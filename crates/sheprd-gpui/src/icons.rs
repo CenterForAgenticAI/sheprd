@@ -327,6 +327,7 @@ embedded_icons! {
     "issue.svg",
     "keyboard.svg",
     "library.svg",
+    "lightbulb.svg",
     "link.svg",
     "lock.svg",
     "mic-off.svg",

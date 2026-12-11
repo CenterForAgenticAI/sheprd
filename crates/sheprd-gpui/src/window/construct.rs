@@ -375,6 +375,7 @@ impl SheprdWindow {
             status_bar_visible,
             status_overflow: Default::default(),
             strip_navigation_fits: true,
+            suggestions: Default::default(),
             surface_signal,
             system_load: Default::default(),
             tab_drag: None,
