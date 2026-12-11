@@ -98,7 +98,15 @@ fn an_agent_that_took_over_offers_to_continue_until_prompted() {
     });
     assert_eq!(offer(&idle(prompted), None), None);
     // With nothing handed over, there is nothing to continue.
-    assert_eq!(offer(&idle(vec![reply, handed_over(2, 0)]), None), None);
+    assert_eq!(
+        offer(&idle(vec![reply.clone(), handed_over(2, 0)]), None),
+        None
+    );
+    // Switched back to Codex before prompting Claude: Claude's handoff is
+    // not Codex's to continue.
+    let mut back = idle(vec![reply, handed_over(2, 2)]);
+    back.agent = "Codex".into();
+    assert_eq!(offer(&back, None), None);
 }
 
 fn turn(id: u64, end: sheprd_chat_protocol::TurnEnd) -> Entry {

@@ -85,10 +85,15 @@ pub(crate) fn offer(transcript: &Transcript, dismissed: Option<EntryId>) -> Opti
                     steps,
                 });
             }
-            EntryKind::Handoff(handoff) if handoff.kept > 0 => {
+            // Only a handoff to the agent the chat runs now waits for it:
+            // after switching back unprompted, an earlier one went to
+            // another agent, and one with nothing in it has nothing to
+            // continue.
+            EntryKind::Handoff(handoff)
+                if handoff.kept > 0 && handoff.to.display_name() == transcript.agent =>
+            {
                 return continuing(entry.id, dismissed);
             }
-            // Nothing handed over: nothing to continue.
             EntryKind::Handoff(_) => return None,
             EntryKind::Turn(summary) if summary.end == TurnEnd::Cancelled => {
                 return continuing(entry.id, dismissed);
