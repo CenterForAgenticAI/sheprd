@@ -43,6 +43,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import org.sheprd.model.AgentChoice
 import org.sheprd.remote.net.RemoteStatusException
 import org.sheprd.remote.ui.design.AgentIcon
@@ -98,15 +101,32 @@ internal data class WorktreeDeletion(val changes: Int, val refusal: String? = nu
     }
 }
 
+/** How long a load that failed waits before it is tried again, as the iOS app does. */
+private const val LOAD_RETRY_MS = 3_000L
+
+/** Runs [load] until it succeeds, telling [onFailure] of each failure; ends early only when cancelled. */
+internal suspend fun <T> retryUntilLoaded(load: suspend () -> Result<T>, onFailure: (Throwable) -> Unit): T {
+    while (true) {
+        val result = load()
+        // A cancelled load can come back as a failure, which is not one to show.
+        currentCoroutineContext().ensureActive()
+        result.onSuccess { return it }.onFailure(onFailure)
+        delay(LOAD_RETRY_MS)
+    }
+}
+
 private val GroupShape = RoundedCornerShape(20.dp)
 
 /**
  * One tap starts a terminal or the agent last started, as the two most likely tabs, with the
- * other agents folded below them, as the iOS app's launcher does.
+ * other agents folded below them, as the iOS app's launcher does. While [loadingAgents], a tile
+ * holds the agent's place, with [agentsProblem] below it once a try has failed.
  */
 @Composable
 internal fun WorkspaceLauncher(
     agents: List<AgentChoice>,
+    loadingAgents: Boolean,
+    agentsProblem: String?,
     recentAgent: String?,
     enabled: Boolean,
     starting: String?,
@@ -131,6 +151,17 @@ internal fun WorkspaceLauncher(
                     AgentIcon(agent = recent.id, size = AgentIconSize.LARGE)
                 }
             }
+            if (loadingAgents) {
+                BigTile("Agents", busy = true, enabled = false, {}, Modifier.weight(1f), description = "Loading agents") {}
+            }
+        }
+        if (loadingAgents && agentsProblem != null) {
+            Text(
+                "Couldn't load agents, trying again: $agentsProblem",
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         if (choice.others.isNotEmpty()) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -229,6 +260,7 @@ private fun BigTile(
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier,
+    description: String = "New $name tab",
     icon: @Composable () -> Unit,
 ) {
     Column(
@@ -236,7 +268,7 @@ private fun BigTile(
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surface)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "New $name tab" }
+            .semantics { contentDescription = description }
             .padding(vertical = 14.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),

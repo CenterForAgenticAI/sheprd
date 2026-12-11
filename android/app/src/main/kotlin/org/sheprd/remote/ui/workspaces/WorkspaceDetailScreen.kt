@@ -82,6 +82,7 @@ import org.sheprd.model.RowLines
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.LoadGauge
@@ -130,6 +131,7 @@ fun WorkspaceDetailScreen(
     val workspace = detail.workspace
 
     var agents by remember { mutableStateOf<List<AgentChoice>>(emptyList()) }
+    var agentsProblem by remember { mutableStateOf<String?>(null) }
     var changedCount by remember { mutableStateOf<Int?>(null) }
     var renaming by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
@@ -139,8 +141,17 @@ fun WorkspaceDetailScreen(
     var starting by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    val online = machine?.status == MachineLinkState.ONLINE
+    LaunchedEffect(key, online) {
+        if (!online || agents.isNotEmpty()) return@LaunchedEffect
+        agents = retryUntilLoaded(
+            load = { fleet.newOptions(key.device).map { it.agents } },
+            onFailure = { agentsProblem = it.message ?: "The computer did not answer." },
+        )
+        agentsProblem = null
+    }
+    // Apart from the agents, so neither waits for the other.
     LaunchedEffect(key, machine?.status) {
-        fleet.newOptions(key.device).onSuccess { agents = it.agents }
         if (workspace?.branch != null) {
             fleet.loadChanges(key.device, key.workspace, ChangeScope.UNCOMMITTED).onSuccess { changedCount = it.total }
         }
@@ -299,6 +310,8 @@ fun WorkspaceDetailScreen(
             item {
                 WorkspaceLauncher(
                     agents = agents,
+                    loadingAgents = online && agents.isEmpty(),
+                    agentsProblem = agentsProblem,
                     recentAgent = settings.recentAgent,
                     enabled = starting == null,
                     starting = starting,

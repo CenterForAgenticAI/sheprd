@@ -1,5 +1,13 @@
 package org.sheprd.remote.ui.workspaces
 
+import java.io.IOException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -41,6 +49,33 @@ class WorkspaceLauncherTests {
         val choice = LauncherAgents.of(emptyList(), "claude")
         assertNull(choice.recent)
         assertEquals(emptyList<AgentChoice>(), choice.others)
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RetryUntilLoadedTests {
+    @Test
+    fun triesAgainAfterAFailureUntilTheAgentsLoad() = runTest {
+        val answers = ArrayDeque(
+            listOf(
+                Result.failure(IOException("timeout")),
+                Result.failure(IOException("reset")),
+                Result.success(listOf("claude")),
+            ),
+        )
+        val problems = mutableListOf<String?>()
+        assertEquals(listOf("claude"), retryUntilLoaded({ answers.removeFirst() }, { problems += it.message }))
+        assertEquals(listOf<String?>("timeout", "reset"), problems)
+        assertEquals(6_000L, currentTime)
+    }
+
+    @Test
+    fun saysNothingOfALoadThatWasCancelled() = runTest {
+        val problems = mutableListOf<Throwable>()
+        val job = launch { retryUntilLoaded<Unit>({ runCatching { awaitCancellation() } }, { problems += it }) }
+        runCurrent()
+        job.cancelAndJoin()
+        assertEquals(emptyList<Throwable>(), problems)
     }
 }
 
