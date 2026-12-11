@@ -6,6 +6,7 @@ use super::{
     Listed,
     agents::{groups::Groups, listed::listed_agents, panel_agents},
     visible_workspace_entries,
+    workspaces::visible_workspace_rows,
 };
 use crate::{SheprdWindow, controls::Command, state::LiveState};
 use gpui::{App, Context, Window};
@@ -178,11 +179,31 @@ impl SheprdWindow {
                 };
                 let sessions = self.sidebar_sessions(index, cx);
                 let session = sessions.merged();
-                visible_workspace_entries(
+                let endpoint = &self.endpoints[index];
+                let entries = visible_workspace_rows(
                     &session.workspaces,
                     collapsed,
                     &self.config.sidebar_style.workspace_groups,
+                );
+                // Stepping skips worktrees folded behind an "N older" row,
+                // as the list does not paint them.
+                let activity = self.device_activity(
+                    index,
+                    endpoint,
+                    index == self.selected_endpoint,
+                    &session,
+                    self.kept_in_front(),
+                    cx,
+                );
+                self.fold_older_rows(
+                    &endpoint.id,
+                    &session.workspaces,
+                    entries,
+                    Some(&activity),
+                    collapsed,
+                    cx,
                 )
+                .entries
                 .into_iter()
                 .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
                 .collect::<Vec<_>>()
