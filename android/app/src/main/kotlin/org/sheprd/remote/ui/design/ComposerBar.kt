@@ -24,6 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,7 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
@@ -183,10 +187,18 @@ fun ComposerButton(
     }
 }
 
+/** A picture for the catalog: two flat halves, so cropping and rounding show. */
+private fun samplePicture(): ImageBitmap = ImageBitmap(64, 64).also { bitmap ->
+    val canvas = Canvas(bitmap)
+    canvas.drawRect(0f, 0f, 64f, 40f, Paint().apply { color = Color(0xFF8FB8D8) })
+    canvas.drawRect(0f, 40f, 64f, 64f, Paint().apply { color = Color(0xFF4F7C6A) })
+}
+
 /** The states of a [ComposerBar], for the catalog and the preview. */
 @Composable
 internal fun ComposerBarSamples() {
     val attach = @Composable { ComposerButton(Icons.Rounded.Add, "Attach", onClick = {}) }
+    val sample = remember { samplePicture() }
     var empty by remember { mutableStateOf("") }
     ComposerBar(
         empty,
@@ -199,7 +211,25 @@ internal fun ComposerBarSamples() {
     var draft by remember { mutableStateOf("Fix the failing test, then commit and open a pull request with screenshots") }
     ComposerBar(draft, { draft = it }, "Message Claude", action = ComposerAction.SEND, onAction = {}, actionEnabled = draft.isNotBlank(), attach = attach)
     ComposerBar("Fix the", {}, "Message Claude", action = ComposerAction.STOP_DICTATING, onAction = {}, attach = attach)
+    ComposerBar("Fix the test", {}, "Message Claude", action = ComposerAction.FINISH_DICTATING, onAction = {}, attach = attach)
     ComposerBar("", {}, "Message Claude", action = ComposerAction.STOP, onAction = {}, attach = attach)
+    var pictures by remember { mutableIntStateOf(2) }
+    ComposerBar(
+        "Match these",
+        {},
+        "Message Claude",
+        // Nothing is sent until the picture being read has joined the message.
+        action = ComposerAction.SEND,
+        onAction = {},
+        actionEnabled = false,
+        pictures = {
+            ComposerPictures {
+                repeat(pictures) { ComposerPicture(sample, "Photo ${it + 1}", onRemove = { pictures -= 1 }) }
+                ComposerPicturePending()
+            }
+        },
+        attach = attach,
+    )
 }
 
 @Preview(name = "Composer")

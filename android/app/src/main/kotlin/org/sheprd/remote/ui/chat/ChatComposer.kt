@@ -1,32 +1,17 @@
 package org.sheprd.remote.ui.chat
 
-import android.graphics.Bitmap
 import android.net.Uri
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -40,18 +25,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -60,7 +40,10 @@ import org.sheprd.model.TextShortcut
 import org.sheprd.remote.ui.design.ComposerAction
 import org.sheprd.remote.ui.design.ComposerBar
 import org.sheprd.remote.ui.design.ComposerButton
-import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.design.ComposerPicture
+import org.sheprd.remote.ui.design.ComposerPicturePending
+import org.sheprd.remote.ui.design.ComposerPictureSize
+import org.sheprd.remote.ui.design.ComposerPictures
 
 /**
  * What the composer's one trailing button does. While the agent answers it is
@@ -189,64 +172,24 @@ private fun AttachButton(
     }
 }
 
-private val ThumbnailSize = 56.dp
-
-/** The pictures waiting to be sent, each with its own way out; a spinner stands for one still being pasted. */
+/** The pictures waiting to be sent, each with its own way out, and a spinner for one still being pasted. */
 @Composable
 private fun PictureStrip(images: List<Uri>, pasting: Boolean, onRemove: (Uri) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+    ComposerPictures {
         images.forEachIndexed { index, uri ->
-            key(uri) { PictureThumbnail(uri, "Photo ${index + 1}", onRemove = { onRemove(uri) }) }
+            key(uri) { ComposerPicture(rememberThumbnail(uri), "Photo ${index + 1}", onRemove = { onRemove(uri) }) }
         }
-        if (pasting) {
-            ThumbnailTile(Modifier.semantics { contentDescription = "Adding photo" }) {
-                CircularProgressIndicator(Modifier.size(Tokens.Icon.md), strokeWidth = 2.dp)
-            }
-        }
+        if (pasting) ComposerPicturePending()
     }
 }
 
-/** One waiting picture. All of it removes the picture, as the ✕ alone is too small to touch. */
+/** The picture at [uri] at thumbnail size, or null while it loads or when it cannot be read. */
 @Composable
-private fun PictureThumbnail(uri: Uri, name: String, onRemove: () -> Unit) {
+private fun rememberThumbnail(uri: Uri): ImageBitmap? {
     val context = LocalContext.current
-    val side = with(LocalDensity.current) { ThumbnailSize.roundToPx() } * 2
-    val bitmap by produceState<Bitmap?>(null, uri) {
-        value = withContext(Dispatchers.IO) { decodePicture(context, uri, side) }
+    val side = with(LocalDensity.current) { ComposerPictureSize.roundToPx() } * 2
+    val thumbnail by produceState<ImageBitmap?>(null, uri, side) {
+        value = withContext(Dispatchers.IO) { decodePicture(context, uri, side)?.asImageBitmap() }
     }
-    ThumbnailTile(
-        Modifier
-            .clickable(role = Role.Button, onClickLabel = "Remove", onClick = onRemove)
-            .semantics { contentDescription = name },
-    ) {
-        val shown = bitmap
-        if (shown == null) {
-            Icon(Icons.Outlined.Image, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(Tokens.Icon.md))
-        } else {
-            Image(shown.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        }
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .padding(Tokens.Space.xs)
-                .size(18.dp)
-                .background(Color.Black.copy(alpha = 0.6f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(Tokens.Icon.xs))
-        }
-    }
-}
-
-@Composable
-private fun ThumbnailTile(modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
-    Box(
-        Modifier
-            .size(ThumbnailSize)
-            .clip(RoundedCornerShape(Tokens.Radius.md))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .then(modifier),
-        contentAlignment = Alignment.Center,
-        content = content,
-    )
+    return thumbnail
 }
