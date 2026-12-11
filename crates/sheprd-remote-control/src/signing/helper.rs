@@ -72,7 +72,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
         1
     });
     if code != 0 && fs::read(&buffer).is_ok_and(|object| object.starts_with(b"object ")) {
-        return no_tag(code);
+        return no_tag(code, &buffer);
     }
     ExitCode::from(code)
 }
@@ -81,7 +81,11 @@ pub fn run(args: &[OsString]) -> ExitCode {
 /// takes a failed SSH signature for an empty one, and makes the tag
 /// unsigned. Saying it worked and leaving no signature to read stops it
 /// instead, though it then hides why; before 2.39 not even that does.
-fn no_tag(code: u8) -> ExitCode {
+fn no_tag(code: u8, buffer: &Path) -> ExitCode {
+    // What a program that failed may have begun to write.
+    let _ = fs::remove_file(signature_file(buffer));
+    // Git puts its own folder first in `PATH` for what it runs, so this is
+    // the one that asked, whichever others are installed.
     match git(&["version"]).as_deref().and_then(version) {
         Some(version) if version < (2, 39) => {
             #[cfg(unix)]
@@ -145,10 +149,15 @@ fn sign(args: &[OsString], buffer: &Path) -> Result<u8, Error> {
         // instructions tell the agent what an unsigned commit means.
         Asked::Unsigned => String::new(),
     };
+    fs::write(signature_file(buffer), signature)?;
+    Ok(0)
+}
+
+/// Where Git reads the signature of `buffer`.
+fn signature_file(buffer: &Path) -> PathBuf {
     let mut name = buffer.as_os_str().to_owned();
     name.push(".sig");
-    fs::write(PathBuf::from(name), signature)?;
-    Ok(0)
+    PathBuf::from(name)
 }
 
 /// Where the daemon's control endpoint is.

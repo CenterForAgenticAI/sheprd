@@ -83,9 +83,7 @@ pub(super) fn sign(args: &[OsString], buffer: &Path, object: &[u8]) -> Result<u8
     }
     let signed = child.wait_with_output()?;
     if signed.status.success() {
-        let mut name = buffer.as_os_str().to_owned();
-        name.push(".sig");
-        fs::write(Path::new(&name), signed.stdout)?;
+        fs::write(super::signature_file(buffer), signed.stdout)?;
     }
     Ok(code(signed.status))
 }

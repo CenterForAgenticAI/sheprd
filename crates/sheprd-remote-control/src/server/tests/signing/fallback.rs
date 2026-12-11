@@ -117,3 +117,46 @@ async fn the_last_device_unpaired_releases_what_waits() {
     let wait = Ask::Wait { id };
     assert_eq!(crate::signing::answer(&computer.state, wait), Answer::Off);
 }
+
+/// Nor is a tag made when the person's own program fails, having begun a
+/// signature, with a newer Git than the one asking first in `PATH`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tag_the_persons_own_program_fails_to_sign_is_not_made() {
+    let computer = Computer::new();
+    let commit = computer
+        .git(&["commit", "-q", "--no-gpg-sign", "-m", "feat: one"])
+        .status()
+        .unwrap();
+    assert!(commit.success());
+    let script = |name: &str, text: &str| {
+        let file = computer.dir.path().join(name);
+        std::fs::write(&file, format!("#!/bin/sh\n{text}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        file
+    };
+    let signer = script("fails", "for last; do :; done\n: > \"$last.sig\"\nexit 1");
+    settings(
+        &computer,
+        &format!(
+            "[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tprogram = {}\n[user]\n\tsigningKey = key::ssh-x AAAA\n",
+            signer.display()
+        ),
+    );
+    std::fs::create_dir(computer.dir.path().join("newer")).unwrap();
+    script("newer/git", "echo git version 9.9.9");
+    let path = std::env::var_os("PATH").unwrap();
+    let asking = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let first = std::iter::once(computer.dir.path().join("newer"));
+    let newer = std::env::join_paths(first.chain(std::env::split_paths(&path))).unwrap();
+    let output = computer
+        .run(asking, &["tag", "-s", "v1", "-m", "One"])
+        .env("PATH", newer)
+        .env("GIT_CONFIG_PARAMETERS", computer.without_key())
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(computer.text(&["tag", "--list"]), "");
+}

@@ -110,7 +110,12 @@ impl Computer {
     }
 
     fn git(&self, args: &[&str]) -> Command {
-        let mut command = new_command("git");
+        self.run("git", args)
+    }
+
+    /// `git`, given as the path to one.
+    fn run(&self, git: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> Command {
+        let mut command = new_command(git);
         command
             .args(args)
             .current_dir(self.repo())
