@@ -43,16 +43,18 @@ changed() {
 }
 
 code=$(changed \
-  crates assets .cargo scripts .github/workflows \
+  crates assets macos linux LICENSE NOTICE .cargo scripts .github/workflows \
   Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml .rustfmt.toml \
   clippy.toml .clippy.toml justfile mise.toml cliff.toml \
   ':(exclude)**/*.md' \
   ':(exclude)assets/social-preview-*' \
   ':(exclude)assets/icons/sheprd-icon-badge.*' \
   ':(exclude).github/workflows/site.yml')
-# Crates embed the skills they install and test the published relay list,
-# so those reach the native jobs too, Markdown and all.
-embedded=$(changed skills website/site/relays.json website/site/relays.json.asc)
+# Crates embed their prompts and the skills they install, test the published
+# relay list, and ship with their notices, so those reach the native jobs too,
+# Markdown and all. ci.yml and release.yml list the same paths for main.
+embedded=$(changed skills ':(glob)crates/*/prompts/**' \
+  crates/sheprd-gpui/SOUND-NOTICE.md crates/sheprd-protocol/NOTICE.md website/site/relays.json website/site/relays.json.asc)
 [[ "$embedded" == true ]] && code=true
 windows_package=$(changed \
   scripts/release/package-windows.py scripts/release/fetch-herdr-core.py scripts/release/windows-installer.py \

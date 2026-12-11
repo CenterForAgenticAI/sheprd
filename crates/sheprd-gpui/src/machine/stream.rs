@@ -10,6 +10,8 @@
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+#[cfg(target_os = "macos")]
+use super::picture;
 use gpui::{App, Global, RenderImage};
 #[cfg(test)]
 use sheprd_chat_protocol::screen::FRAME_MAGIC;
@@ -646,7 +648,7 @@ fn publish_stream_frame(
         return false;
     };
     // A frame that passed the size checks but does not decode is skipped.
-    let Some(texture) = texture::decode(&jpeg) else {
+    let Ok(texture) = picture::decode(&jpeg, image::ImageFormat::Jpeg) else {
         return true;
     };
     *seq = seq.wrapping_add(1);
@@ -678,4 +680,3 @@ fn set_status(
 
 #[cfg(test)]
 mod tests;
-pub(crate) mod texture;

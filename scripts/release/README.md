@@ -470,8 +470,8 @@ Every merge to `main` that changes the desktop app publishes a beta by itself:
 `release.yml` runs on the push, on `main` rather than a `release/<sha>` branch,
 always as a beta, and a newer merge cancels the one still going. Its `paths` are
 the same list as `ci.yml`'s, so a merge that starts no beta (documentation, the
-phone apps, the websites) runs no CI on `main` either and cannot cancel the run
-the beta waits for. Only merges by the owner publish, as only those run CI.
+phone apps, the websites) runs no CI on `main` either and cannot replace the run
+the beta waits for, which queues behind the one already going. Only merges by the owner publish, as only those run CI.
 
 Nobody approves these runs, so the `release` environment has no required
 reviewers. This is the owner's decision: the only reviewer was the owner, the same

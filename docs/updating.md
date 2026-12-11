@@ -573,7 +573,8 @@ update each other normally.
 The workflow derives `YYYYMMDD.COUNTER` from the run's UTC date and its run number,
 which a rerun keeps, so runs side by side never share a version. It refuses a
 version already tagged, and to publish when a tag is dated after that run. Rerunning
-an older run publishes its older version, which no newer installation is offered.
+an older run keeps its older version: a beta no newer installation is offered, while a
+stable release at or below the latest stable one is refused before it publishes.
 The workflow is restricted to `penso`: merges to main, which publish betas and cancel
 the previous one, and dispatches, which are serialized and never cancelled. It refuses existing tags/releases and verifies all
 draft assets before immutable publication. Coordinate dispatches: concurrency
@@ -599,9 +600,10 @@ zizmor --offline .github/workflows/release.yml .github/workflows/promote.yml .gi
 git diff --check
 ```
 
-On Linux use `OPENSSL=/usr/bin/openssl`. `.github/workflows/updater.yml` runs these
-Python tests and the updater-only Rust harness on Linux and macOS without secrets
-or a desktop:
+On Linux use `OPENSSL=/usr/bin/openssl`. `.github/workflows/ci.yml` runs these
+Python tests on Linux, and on macOS on `main` and in the merge queue.
+`.github/workflows/updater.yml` runs the updater-only Rust harness on Linux and
+macOS without secrets or a desktop:
 
 ```sh
 python3 scripts/test-updater.py

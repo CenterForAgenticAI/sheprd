@@ -7,11 +7,13 @@
 
 pub(crate) mod activity;
 mod automations;
+pub(super) mod checks;
 mod chrome;
 mod components;
 mod controls;
 #[cfg(feature = "greptile")]
 mod greptile;
+mod live_buttons;
 mod main_ci;
 pub(super) mod order;
 mod panels;
@@ -335,6 +337,7 @@ impl SheprdWindow {
                             if shown {
                                 pane.rail = false;
                                 pane.rail_state.pinned_open = false;
+                                pane.rail_state.customize_open = false;
                             } else {
                                 pane.rail = true;
                                 pane.rail_state.pinned_open = true;

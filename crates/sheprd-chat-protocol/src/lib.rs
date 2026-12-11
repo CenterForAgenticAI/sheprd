@@ -67,7 +67,7 @@ pub use outline::{OutlineGap, OutlineTurn};
 pub use rail::{
     MAX_RAIL_PANELS, MAX_WORKTREE_RAIL_PANELS, RailAction, RailBadge, RailButton, RailCell,
     RailCheckItem, RailComponent, RailError, RailKvRow, RailListItem, RailLogLine, RailMetric,
-    RailPanel, RailProgress, RailScope, RailSegment, RailSource, RailStat, RailTone,
+    RailPanel, RailProgress, RailScope, RailSegment, RailSource, RailStat, RailTone, RailWhen,
     WorktreeRailPanel,
 };
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};

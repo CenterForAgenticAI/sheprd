@@ -28,6 +28,7 @@ pub(crate) mod known;
 pub(crate) mod lend;
 pub(crate) mod live;
 pub(crate) mod metadata;
+pub(crate) mod picture;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod quit;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -44,6 +45,9 @@ pub(crate) mod stream;
 mod vm;
 
 pub use error::{Error, Result};
+
+/// The most pixels on a side of a machine's screen.
+const MAX_DISPLAY_SIDE: u16 = 8192;
 #[cfg(target_os = "linux")]
 pub(crate) use {
     store::{EMPTY_DISK_BYTES, attach_custom_iso, custom_config_path, eject_custom_iso},
