@@ -805,15 +805,16 @@ desktop and mobile. Type `/` in the composer to see them first, above the
 agent's own slash commands, matched against what follows the slash by label or
 text; **Tab** or a click takes the selected one. The shortcuts button beside
 **+** opens them in a popover with a search field, where **Enter** takes the
-first match. Either way a shortcut sends at once when nothing else is drafted,
-as on the phone, and otherwise joins the end of the draft. Add, pin, choose
-**Most used** or **Manual** order, reorder, edit, and delete them in
-Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of the popover;
-`sheprd chat shortcuts` lists them. They are one list: each computer's
-`sheprd-remote-control` keeps a copy for its phones, and Sheprd reads this
-computer's and every connected SSH host's that has the program, keeps the
-latest edit, and offers it to the others, so an edit made anywhere reaches all
-of them. A host without the program is skipped.
+first match. In both lists a pin marks a pinned shortcut and a speech bubble
+marks the rest, as on the phone. Either way a shortcut sends at once when
+nothing else is drafted, as on the phone, and otherwise joins the end of the
+draft. Add, pin, choose **Most used** or **Manual** order, reorder, edit, and
+delete them in Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of
+the popover; `sheprd chat shortcuts` lists them. They are one list: each
+computer's `sheprd-remote-control` keeps a copy for its phones, and Sheprd
+reads this computer's and every connected SSH host's that has the program,
+keeps the latest edit, and offers it to the others, so an edit made anywhere
+reaches all of them. A host without the program is skipped.
 
 Automations can run on a chat too. When the chat's host has an approved
 automation whose trigger runs `for_each = "pr"` (see

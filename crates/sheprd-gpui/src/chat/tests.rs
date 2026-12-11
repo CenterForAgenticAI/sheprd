@@ -92,6 +92,7 @@ mod selection;
 mod sent_notes;
 mod session;
 mod shared_drafts;
+mod shortcut_marks;
 mod shortcuts;
 mod space_title;
 mod start;
