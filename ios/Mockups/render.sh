@@ -73,6 +73,8 @@ case "$round" in
      ipad="" ;;
   context) phone="context-A-0 context-A-1 context-B-0 context-B-1 context-C-0 context-C-1 context-D-0 context-D-1"
      ipad="" ;;
+  sign) phone="sign-A-0 sign-A-1 sign-B-0 sign-B-1 sign-C-0 sign-C-1 sign-D-0 sign-D-1"
+     ipad="" ;;
   *) echo "unknown round $round" >&2; exit 2 ;;
 esac
 

@@ -65,7 +65,8 @@ fn watch_dir(
                     let pushed = pushed.map(|(output, _)| output);
                     if taken {
                         watch.said = None;
-                        finish(pushed, context.json);
+                        // The watch continues, so this push ends no process.
+                        let _ = finish(pushed, context.json);
                     } else {
                         watch.once(pushed, context.json);
                     }
@@ -115,7 +116,8 @@ impl Watch {
             Err(error) => error.to_string(),
         };
         if self.said.as_ref() != Some(&said) {
-            finish(result, json);
+            // The watch continues, so this push ends no process.
+            let _ = finish(result, json);
             self.said = Some(said);
         }
     }

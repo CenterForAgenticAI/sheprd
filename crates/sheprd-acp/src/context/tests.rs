@@ -3,10 +3,12 @@
 use crate::context::*;
 
 mod device;
+mod find;
 mod guest;
 mod launch;
 mod memory;
 mod phone_app;
+mod signing;
 mod spoken;
 mod starts;
 mod suggest;

@@ -272,6 +272,15 @@ fn start(
     sheprd: Option<&std::path::Path>,
 ) -> crate::Result<Started> {
     let lock_env = crate::locks::child_env(sheprd);
+    let signing_env = crate::signing::Signing::find()
+        .map(|signing| {
+            let inherited = |name| std::env::var(name).ok();
+            signing.env(
+                inherited("GIT_CONFIG_PARAMETERS"),
+                inherited("SHEPRD_SIGNING_CONFIG"),
+            )
+        })
+        .unwrap_or_default();
     let saved_auth_env = start
         .builtin
         .map(crate::agent_auth::saved_env)
@@ -281,6 +290,9 @@ fn start(
         env.push((sheprd_chat_protocol::AGENT_CHAT_ENV, chat.as_str()));
     }
     for (key, value) in &lock_env {
+        env.push((key, value.as_str()));
+    }
+    for (key, value) in &signing_env {
         env.push((key, value.as_str()));
     }
     for (key, value) in &saved_auth_env {
@@ -586,6 +598,15 @@ pub(crate) fn run_owned(
             })
             .ok()
     });
+    let find = options.find_file.as_deref().map(|path| {
+        crate::find::take(path).unwrap_or_else(|error| {
+            notices.push((
+                NoticeLevel::Warning,
+                format!("This chat looks without what your search knew: {error}"),
+            ));
+            sheprd_chat_protocol::find::Find::default()
+        })
+    });
     let settings_dir = crate::known::dir();
     let picks_dir = settings_dir.clone();
     let settings = carried_settings(harness, options.load.is_some(), &mut notices);
@@ -697,6 +718,9 @@ pub(crate) fn run_owned(
             if let Some(brief) = brief {
                 session.brief(brief);
             }
+            if let Some(find) = find {
+                session.find(find);
+            }
             let mut current = Some(first.process);
             let mut stopping = Vec::new();
             loop {
@@ -713,10 +737,14 @@ pub(crate) fn run_owned(
                         Err(_) => break,
                     },
                     recv(timer) -> _ => {
-                        session.tick(std::time::Instant::now());
+                        let now = std::time::Instant::now();
+                        session.tick(now);
                         match session.take_launch() {
                             Some(flow) => (false, flow),
-                            None => continue,
+                            None => match session.take_expiry(now) {
+                                Some(flow) => (true, flow),
+                                None => continue,
+                            },
                         }
                     }
                 };

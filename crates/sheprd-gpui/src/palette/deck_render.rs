@@ -23,7 +23,7 @@ pub(super) fn row_height(ui: &crate::config::FontConfig) -> f32 {
 }
 
 /// High-contrast foreground ink on a solid accent fill (`bg`).
-fn on_fill(bg: u32) -> u32 {
+pub(super) fn on_fill(bg: u32) -> u32 {
     let r = f32::from(((bg >> 16) & 255) as u8);
     let g = f32::from(((bg >> 8) & 255) as u8);
     let b = f32::from((bg & 255) as u8);

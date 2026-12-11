@@ -119,7 +119,10 @@ struct CatalogSurfaces: View {
                     Text("The demo has no question.").foregroundStyle(.secondary)
                 }
             }
-            CatalogSection(title: "Banners") {
+            CatalogSection(
+                title: "Banners",
+                note: "Announcements: info in the tint, warning orange, critical red, each with its own glyph. An empty body is left out."
+            ) {
                 BannerCard(symbol: "point.3.connected.trianglepath.dotted", tint: .indigo, title: "Join the studio fleet",
                            message: "studio offers 2 more computers to this phone.",
                            primary: SurfaceAction(label: "Join") {}, secondary: SurfaceAction(label: "Later") {}, dismiss: {})
@@ -128,6 +131,8 @@ struct CatalogSurfaces: View {
                            primary: SurfaceAction(label: "Renew") {})
                 BannerCard(symbol: "checkmark.seal.fill", tint: Home.AgentStatus.idle.color, title: "You're on the latest Sheprd",
                            message: "Every computer runs 1.4.2.", dismiss: {})
+                BannerCard(symbol: "exclamationmark.octagon.fill", tint: .red, title: "Update Sheprd before Friday",
+                           message: "", primary: SurfaceAction(label: "Read More") {}, dismiss: {})
             }
             CatalogSection(title: "Toasts", note: "Shown at once; anything over a second says its step and how long it has run.") {
                 ToastCapsule(lead: .symbol("wifi.slash", .orange), title: "studio is offline") { Text("Showing chats as of 9:41") }

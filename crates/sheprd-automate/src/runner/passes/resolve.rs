@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 const MAX_BATCH_BYTES: usize = 32 * 1024;
 
 /// Repositories a personal script may inspect when run unattended: registered repos.
-pub(super) fn candidate_repos(store: &Store, job_repo: Option<&Path>) -> Vec<PathBuf> {
+pub(crate) fn candidate_repos(store: &Store, job_repo: Option<&Path>) -> Vec<PathBuf> {
     if let Some(repo) = job_repo {
         return vec![repo.to_path_buf()];
     }

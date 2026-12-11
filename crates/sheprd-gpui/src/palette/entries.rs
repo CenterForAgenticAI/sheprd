@@ -196,7 +196,7 @@ impl SheprdWindow {
         for entry in &mut entries {
             entry.boost = palette.boosts.of(entry.frecency.as_ref());
         }
-        self.enrich_palette_entries(&mut entries, &palette.answered);
+        self.enrich_palette_entries(&mut entries, &palette.answered, cx);
         palette.project_chips = deck::project_chips(&entries);
         palette.chat_revisions = self.palette_chat_revisions();
         palette.base = entries.clone().into();
@@ -207,6 +207,7 @@ impl SheprdWindow {
         palette.supports_edit_scrollback = self.live.supports_edit_scrollback;
         palette.onboarding_tour = self.config.features.onboarding_tour;
         palette.core_rows = core_rows;
+        palette.pulls_revision = self.menu.pr_cache.revision();
         palette.notes_revision = notes.map(crate::worktree_notes::Notes::revision);
     }
 
@@ -243,6 +244,7 @@ impl SheprdWindow {
         let sources = self.palette_sources();
         let notes = crate::worktree_notes::Notes::of(cx);
         let changed = palette.notes_revision != notes.map(crate::worktree_notes::Notes::revision)
+            || palette.pulls_revision != self.menu.pr_cache.revision()
             || palette.keymap != *self.keymap()
             || palette.supports_clear != self.live.supports_pane_clear
             || palette.supports_edit_scrollback != self.live.supports_edit_scrollback

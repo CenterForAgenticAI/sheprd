@@ -61,6 +61,10 @@ pub(crate) struct Home {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) version: Option<String>,
     pub(crate) workspaces: Vec<Workspace>,
+    /// The commits waiting for this device's signature, by id, which it then
+    /// reads (`GET /api/v2/signing/requests`); none from older servers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) signatures: Vec<String>,
     /// The tags this computer carries; older servers leave them out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) tags: Option<ComputerTags>,
@@ -690,6 +694,7 @@ impl Home {
             github_hosts: Vec::new(),
             connected: layout.connected,
             waiting,
+            signatures: Vec::new(),
             load,
             working: Some(layout.working),
             tags: Some(tags),

@@ -11493,6 +11493,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheprd-announcements"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sheprd-relay-directory",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sheprd-apns"
 version = "0.1.0"
 dependencies = [
@@ -11569,8 +11580,11 @@ dependencies = [
 name = "sheprd-chat-protocol"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "flate2",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
@@ -11708,6 +11722,7 @@ dependencies = [
  "p256 0.14.0",
  "serde",
  "serde_json",
+ "sheprd-announcements",
  "sheprd-relay-directory",
  "sheprd-remote-control",
  "thiserror 2.0.21",
@@ -11797,6 +11812,7 @@ dependencies = [
  "serde_ignored",
  "serde_json",
  "sha2 0.11.3",
+ "sheprd-announcements",
  "sheprd-automation",
  "sheprd-backend",
  "sheprd-chat-protocol",

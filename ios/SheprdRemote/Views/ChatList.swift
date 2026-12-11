@@ -23,6 +23,7 @@ struct ChatList: View, Equatable {
     @State private var closing: CloseTarget?
     @State private var forgetting: Computer?
     @State private var controllerBox = HomeControllerBox()
+    @Environment(\.openURL) private var openURL
 
     nonisolated static func == (lhs: ChatList, rhs: ChatList) -> Bool { lhs.shows == rhs.shows }
 
@@ -55,7 +56,8 @@ struct ChatList: View, Equatable {
             toggle: { key in withAnimation(.snappy) { collapsed.home.toggle(key) } },
             close: { closing = $0 },
             forget: { forgetting = $0 },
-            refresh: { model.fleet.networkChanged() }
+            refresh: { model.fleet.networkChanged() },
+            openURL: { [openURL] in openURL($0) }
         )
     }
 }

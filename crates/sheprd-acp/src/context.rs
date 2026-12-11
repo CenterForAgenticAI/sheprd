@@ -36,6 +36,7 @@ pub(crate) use prompts::{Facts, Kind, Prompts};
 pub(crate) use recall::Recall;
 pub(crate) use starts::Starts;
 
+mod find;
 mod launch;
 mod note;
 mod prompts;
@@ -136,6 +137,9 @@ pub(crate) struct Context {
     /// Antigravity receives each prompt directly, without Sheprd annotations.
     direct: bool,
     facts: Facts,
+    /// How to look for what a search did not find, escaped for the note and
+    /// told once; `None` in any chat but a finder.
+    find: Option<String>,
     /// The `sheprd` command the agent starts a chat like this one with;
     /// `None` leaves what it runs as out of the note.
     launch: Option<PathBuf>,
@@ -159,6 +163,8 @@ pub(crate) struct Context {
     starts: Option<Starts>,
     /// The chat's settings now, which the agent is told it runs with.
     running: Running,
+    /// Whether a paired device signs the agent's commits.
+    signing: bool,
 }
 
 impl Context {
@@ -182,6 +188,7 @@ impl Context {
         Self {
             direct: false,
             facts,
+            find: None,
             launch: None,
             last: None,
             prompts,
@@ -191,6 +198,7 @@ impl Context {
             recall: None,
             starts: None,
             running: Running::default(),
+            signing: false,
         }
     }
 
@@ -226,11 +234,26 @@ impl Context {
         self
     }
 
+    /// Tells the agent, after where the person is, that a paired device
+    /// signs its commits.
+    pub(crate) fn with_signing(mut self, signing: bool) -> Self {
+        self.signing = signing;
+        self
+    }
+
     /// Tells the agent what it runs as, and that `sheprd chat new` starts
     /// another like it, for a built-in agent; `None` leaves it out.
     pub(crate) fn with_launch(mut self, sheprd: Option<&Path>) -> Self {
         self.launch = sheprd.map(Path::to_owned);
         self
+    }
+
+    /// Makes this a finder's chat: its first note says how to look, and
+    /// which `places` the person's search knew. Its prompt is no work the
+    /// next chat should hear of.
+    pub(crate) fn find(&mut self, sheprd: Option<&Path>, places: &str) {
+        self.find = Some(note::escape(&find::guide(sheprd, places)));
+        self.starts = None;
     }
 
     /// The chat's settings now, which the next note names when they changed.
@@ -270,7 +293,9 @@ impl Context {
     /// identified prompt. Only the new turn changes; cached history stays put.
     pub(crate) fn before_prompt(&mut self, origin: Option<Origin>, prompt: &str) -> Option<String> {
         if self.direct {
-            return None;
+            // A finder could not look without its guide, so that still goes.
+            let find = self.find.take()?;
+            return Some(note::wrap(None, None, false, &note::find(&find)));
         }
         // A guest's prompt says nothing of where the person is.
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
@@ -342,6 +367,7 @@ impl Context {
             .as_mut()
             .and_then(|recall| recall.recall(prompt))
             .map(|lines| note::escape(&lines));
+        let find = self.find.take();
         let moved = origin
             .as_ref()
             .filter(|origin| self.told.place != Some(Place::from((*origin).clone())));
@@ -349,6 +375,7 @@ impl Context {
             && chat.is_none()
             && memory.is_none()
             && recalled.is_none()
+            && find.is_none()
             && origin.is_none()
             && guest.is_none()
         {
@@ -378,6 +405,10 @@ impl Context {
             body.push('\n');
             body.push_str(&note::recalled(&recalled));
         }
+        if let Some(find) = find {
+            body.push('\n');
+            body.push_str(&note::find(&find));
+        }
         let place = origin.clone().map(Place::from);
         if let Some(origin) = moved {
             self.told.place = place;
@@ -385,6 +416,10 @@ impl Context {
             body.push_str(&self.part(Kind::of(origin.clone()), Some(origin.clone())));
             if let Some(kind) = Kind::after(origin.clone()) {
                 body.push_str(&self.part(kind, Some(origin.clone())));
+            }
+            // After the place's own words on hardware keys, which it changes.
+            if self.signing {
+                body.push_str(crate::signing::GUIDE);
             }
         }
         if let Some(origin) = &origin {

@@ -142,10 +142,7 @@ pub(crate) fn is_desktop_app_executable(
         .parent()
         .and_then(Path::file_name)
         .is_some_and(|dir| dir.to_string_lossy().eq_ignore_ascii_case("resources"));
-    if in_resources && arguments.get(1).is_some_and(|arg| arg == "serve") {
-        return false;
-    }
-    true
+    !(in_resources && arguments.get(1).is_some_and(|arg| arg == "serve"))
 }
 
 /// Classifies `listener` into Dev & Services, Desktop Apps, or System.

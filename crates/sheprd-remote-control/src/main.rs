@@ -12,7 +12,7 @@ use sheprd_remote_control::{
     control::{self, DeviceId},
     desktop, fleet,
     server::{self, FleetAction, Invocation},
-    shared_relays,
+    shared_relays, signing,
 };
 use std::{io::Read, path::PathBuf, process::ExitCode, time::Duration};
 
@@ -201,6 +201,8 @@ fn main() -> ExitCode {
         Ok(Invocation::RelayBroker { state_dir }) => {
             return desktop::run_broker(state_dir.as_deref());
         }
+        Ok(Invocation::SignGit(args)) => return signing::helper::run(&args),
+        Ok(Invocation::SigningKey) => return signing::helper::print_key(),
         Ok(Invocation::Help) => {
             print!("{}", server::USAGE);
             return ExitCode::SUCCESS;

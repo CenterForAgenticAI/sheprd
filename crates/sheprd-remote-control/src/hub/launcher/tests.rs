@@ -5,7 +5,27 @@ fn launcher(choice: AgentChoice) -> Launcher {
     Launcher {
         program: PathBuf::from("/bin/sheprd-acp"),
         choice,
+        find: None,
     }
+}
+
+#[test]
+fn a_finder_names_its_file_before_the_agent() {
+    let finder = Launcher {
+        find: Some("/tmp/sheprd-find-a1.json".into()),
+        ..launcher(AgentChoice::Open)
+    };
+    assert_eq!(
+        finder.args(Agent::Claude),
+        [
+            "--choose",
+            "--find-file",
+            "/tmp/sheprd-find-a1.json",
+            "claude"
+        ]
+    );
+    assert!(plain("/tmp/sheprd-find-a1.json"));
+    assert!(!plain("/tmp/it's here/find.json"));
 }
 
 #[test]

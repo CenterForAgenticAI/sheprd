@@ -318,13 +318,18 @@ final class AppModel {
     /// The vault on this phone, shared by Settings > Vault and the chats'
     /// `:::secret` cards, and by every window, so its changes run one at a time.
     let vault = VaultStore.shared
+    /// Signing agents' commits from this device.
+    let signing = SigningStore()
     /// Pairing with the hosts each computer's Sheprd knows.
     let hostLinks: HostLinks
     /// This phone as a member of the person's fleet.
     let fleetMembership: FleetMembership
     let nearby = NearbyBrowser()
+    /// The maintainer's message pinned at the top of Home.
+    let announcements = Announcements()
     let collapsed = CollapsedStore()
     let tagFilter = TagFilterStore()
+    let asking = AskAgent()
     let agentScopeStore = AgentScopeStore()
     let shortcuts = ShortcutStore()
     /// Agents on paired computers driving the app, where each is allowed.

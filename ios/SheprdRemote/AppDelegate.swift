@@ -101,7 +101,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         let info = notification.request.content.userInfo
         if let computer = info[AlertKeys.computer] as? String,
            let pane = info[AlertKeys.pane] as? String,
-           model.shows(computer: computer, pane: pane) {
+           model.shows(computer: computer, pane: pane) || model.signing.shows(pane) {
             return [.badge]
         }
         return [.banner, .list, .sound, .badge]
@@ -110,6 +110,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         guard let computer = info[AlertKeys.computer] as? String, let pane = info[AlertKeys.pane] as? String else { return }
+        // It names a commit to sign, not a chat: the sheet opens once read.
+        if let request = SealedAlert.signatureRequest(pane: pane) {
+            model.signing.open(request)
+            return
+        }
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
             let name = model.computers.first { $0.fingerprint == Fingerprint(computer) }?.name ?? ""
             let terminal = info[AlertKeys.terminal] as? Bool ?? false

@@ -44,6 +44,11 @@ pub(crate) fn takes_briefs(program: &Path) -> bool {
     sheprd_client::agent_choice::offers(program, super::brief::FILE_OPTION)
 }
 
+/// Whether `program` starts a finder, asked as [`takes_briefs`] is.
+pub(crate) fn takes_finds(program: &Path) -> bool {
+    sheprd_client::agent_choice::offers(program, sheprd_chat_protocol::find::FILE_OPTION)
+}
+
 /// How long a start may wait for the daemon to make its tab.
 const DEADLINE: Duration = Duration::from_secs(15);
 
@@ -59,6 +64,8 @@ pub enum Error {
     BriefUnsupported,
     #[error("ACP chats are off in Settings")]
     Disabled,
+    #[error("this computer's sheprd-acp cannot look for a search; update Sheprd")]
+    FindUnsupported,
     #[error("the chat's command cannot be typed into a shell")]
     Line,
     #[error("Sheprd is not connected")]
@@ -276,16 +283,18 @@ impl SheprdWindow {
             let program = locate()?;
             let choice = AgentChoice::of(&program);
             let briefs = takes_briefs(&program);
-            Some((program, choice, briefs))
+            let finds = takes_finds(&program);
+            Some((program, choice, briefs, finds))
         });
         cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
                 match found {
-                    Some((program, choice, briefs)) => {
+                    Some((program, choice, briefs, finds)) => {
                         this.chats.program = Program::Found(program);
                         this.chats.program_choice = choice;
                         this.chats.program_briefs = briefs;
+                        this.chats.program_finds = finds;
                         this.retry_deferred_local_chat_agents(cx);
                     }
                     None => {
@@ -438,10 +447,13 @@ impl SheprdWindow {
     /// predates briefs: it would refuse the brief's option and start nothing.
     pub(crate) fn local_brief_program(&self) -> Result<PathBuf, Error> {
         let program = self.chats.program.found()?.to_owned();
-        if self.chats.brief.is_some() && !self.chats.program_briefs {
-            return Err(Error::BriefUnsupported);
+        match &self.chats.brief {
+            Some(brief) if brief.find && !self.chats.program_finds => Err(Error::FindUnsupported),
+            Some(brief) if !brief.find && !self.chats.program_briefs => {
+                Err(Error::BriefUnsupported)
+            }
+            _ => Ok(program),
         }
-        Ok(program)
     }
 
     pub(crate) fn chat_starting(&self) -> bool {

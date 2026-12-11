@@ -101,7 +101,7 @@ class ActionButtonTests {
 
     @Test
     fun aLinkTheChatWouldNotOpenShowsAsProse() {
-        for (url in listOf("javascript:alert`1`", "intent://x#Intent;end", "file:///etc/hosts", "sheprd://chat/p1", "x.test")) {
+        for (url in listOf("javascript:alert`1`", "intent://x#Intent;end", "file:///etc/hosts", "sheprd://settings/p1", "x.test")) {
             val message = AgentMessage.parse("::button[Open]($url)")
             assertEquals(
                 url,
@@ -122,7 +122,7 @@ class ActionButtonTests {
     }
 
     @Test
-    fun replyLinksOpenOnlyWebAndSharedFiles() {
+    fun replyLinksOpenOnlyWebSharedFilesAndScreens() {
         assertTrue(ReplyLink.isWeb("https://x.test"))
         assertTrue(ReplyLink.isWeb("HTTP://x.test"))
         assertFalse(ReplyLink.isWeb("javascript:alert(1)"))
@@ -130,6 +130,8 @@ class ActionButtonTests {
         assertFalse(ReplyLink.isWeb("//x.test"))
         assertFalse(ReplyLink.opens("intent://x#Intent;end"))
         assertFalse(ReplyLink.opens("sheprd://file/not-a-share"))
+        assertTrue(ReplyLink.opens("sheprd://chat/core:t7"))
+        assertFalse(ReplyLink.opens("sheprd://new-workspace"))
     }
 
     @Test

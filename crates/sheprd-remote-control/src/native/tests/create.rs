@@ -9,7 +9,7 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use serde_json::json;
-use sheprd_chat_protocol::MAX_PROMPT_SIZE;
+use sheprd_chat_protocol::{MAX_PROMPT_SIZE, find::MAX_PLACES};
 
 /// A state whose one workspace sits in `root/app`, beside `root/lib`.
 fn with_folders(dir: &std::path::Path) -> (Shared, String, String) {
@@ -100,6 +100,10 @@ async fn a_workspace_request_is_checked_before_anything_is_created() {
         (
             json!({"cwd": app, "agent": "claude", "prompt": long}),
             "the prompt is too long",
+        ),
+        (
+            json!({"cwd": app, "agent": "claude", "find": {"places": "x".repeat(MAX_PLACES + 1)}}),
+            "the search is too long",
         ),
     ] {
         let request = authorized(post("/api/v2/workspaces", body), &token);

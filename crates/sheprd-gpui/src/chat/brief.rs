@@ -7,6 +7,9 @@
 //! [`FILE_ENV`] in the tab's environment, so the line does not depend on
 //! where the file is, as for the program's own path. A chat on another host
 //! reads a copy of the file there ([`stage`]), made before the chat starts.
+//!
+//! A search handed to an agent ([`Brief::find`]) rides the same way: its file
+//! holds the search and what this window knows, under an option of its own.
 
 mod error;
 mod remote;
@@ -34,18 +37,35 @@ pub(crate) struct Brief {
     pub(crate) parent: Option<sheprd_chat_protocol::brief::Delegation>,
     /// The copy a chat on another host reads instead of `file`.
     pub(crate) copy: Option<Copy>,
+    /// The file holds a search to look for, not a brief.
+    pub(crate) find: bool,
 }
 
 impl Brief {
     /// Writes `text` to a new private file. Blocking: run it off the UI
     /// thread.
     pub(crate) fn write(text: &str, from: Option<Agent>) -> Result<Self, Error> {
+        Self::keep(text.as_bytes(), from, false)
+    }
+
+    /// Writes `find` for a temporary chat that looks for it. Blocking, as
+    /// [`Self::write`].
+    pub(crate) fn find(find: &sheprd_chat_protocol::find::Find) -> Result<Self, Error> {
+        let text = serde_json::to_vec(find).map_err(|error| Error::Write(error.into()))?;
+        Self::keep(&text, None, true)
+    }
+
+    fn keep(text: &[u8], from: Option<Agent>, find: bool) -> Result<Self, Error> {
         let mut file = tempfile::Builder::new()
-            .prefix("sheprd-brief-")
-            .suffix(".md")
+            .prefix(if find {
+                "sheprd-find-"
+            } else {
+                "sheprd-brief-"
+            })
+            .suffix(if find { ".json" } else { ".md" })
             .tempfile()
             .map_err(Error::Create)?;
-        file.write_all(text.as_bytes()).map_err(Error::Write)?;
+        file.write_all(text).map_err(Error::Write)?;
         file.as_file().sync_all().map_err(Error::Write)?;
         let (_, file) = file.keep().map_err(|error| Error::Keep(error.error))?;
         Ok(Self {
@@ -54,6 +74,7 @@ impl Brief {
             endpoint: sheprd_chat_protocol::EndpointId::random(),
             parent: None,
             copy: None,
+            find,
         })
     }
 
@@ -108,9 +129,18 @@ impl Brief {
         }
     }
 
+    /// The option that names the file to `sheprd-acp`.
+    pub(crate) fn option(&self) -> &'static str {
+        if self.find {
+            sheprd_chat_protocol::find::FILE_OPTION
+        } else {
+            FILE_OPTION
+        }
+    }
+
     /// The program's options for it, before the agent's name.
     pub(crate) fn args(&self) -> Vec<String> {
-        let mut args = vec![FILE_OPTION.to_owned(), self.program_file()];
+        let mut args = vec![self.option().to_owned(), self.program_file()];
         if let Some(from) = self.from {
             args.extend(["--brief-from".to_owned(), from.name().to_owned()]);
         }
@@ -132,7 +162,7 @@ impl Brief {
         } else {
             format!("\"${FILE_ENV}\"")
         };
-        let mut words = format!("{FILE_OPTION} {file} ");
+        let mut words = format!("{} {file} ", self.option());
         if let Some(from) = self.from {
             words.push_str(&format!("--brief-from {} ", from.name()));
         }
@@ -142,7 +172,7 @@ impl Brief {
     /// [`Self::line_words`] for a host's POSIX shell, whatever this
     /// machine runs: the file is read from [`FILE_ENV`] there.
     pub(crate) fn remote_words(&self) -> String {
-        let mut words = format!("{FILE_OPTION} \"${FILE_ENV}\" ");
+        let mut words = format!("{} \"${FILE_ENV}\" ", self.option());
         if let Some(from) = self.from {
             words.push_str(&format!("--brief-from {} ", from.name()));
         }

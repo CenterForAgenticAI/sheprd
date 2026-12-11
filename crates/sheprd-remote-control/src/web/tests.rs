@@ -151,6 +151,7 @@ pub(crate) fn state_lending(
         sharing: None,
         recent_workspace: RecentWorkspaces::load(crate::app::recent_workspace::file(dir)),
         shortcuts: Shortcuts::load(crate::app::shortcuts::file(dir)),
+        signing: crate::signing::Signing::new(dir),
         tags: Tags::load(crate::app::tags::file(dir)),
         typed: Typed::default(),
         updates: Mutex::default(),

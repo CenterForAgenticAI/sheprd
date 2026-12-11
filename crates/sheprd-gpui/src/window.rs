@@ -55,6 +55,7 @@ mod reconnecting;
 mod regions;
 mod rename_offer;
 mod render;
+mod sheprd_announcement;
 mod update_actions;
 pub(crate) use notices::NoticeCard;
 mod report_issue;
@@ -156,6 +157,9 @@ pub(crate) struct SheprdWindow {
     /// stored session. Until then the daemon's `ui.agent_panel_sort` decides,
     /// including after a config reload, as upstream's manual override does.
     pub(crate) agent_sort_modified: bool,
+    /// The expanded Sheprd announcement's text, scrolled by the keyboard
+    /// as well as the mouse; see `sheprd_announcement`.
+    pub(crate) announcement_scroll: ScrollHandle,
     /// The App Updates dialog's own notes cache, so scrolling and redraws do not
     /// re-parse the release body.
     pub(crate) app_update_notes: crate::release_notes::Prepared,
@@ -265,8 +269,10 @@ pub(crate) struct SheprdWindow {
     pub(crate) file_transfer: Option<transfers::FileTransfer>,
     /// The find bar, over the pane it searches.
     pub(crate) find: Option<find::FindBar>,
-    /// How the find bar was left over each pane, to bring it back there.
     pub(crate) find_memory: crate::find::memory::Memory,
+    /// How the find bar was left over each pane, to bring it back there.
+    /// An agent asked to look for a search is on its way.
+    pub(crate) finder_starting: bool,
     /// The brief message over the terminal, and when it stops showing.
     pub(crate) flash: Option<(Flash, std::time::Instant)>,
     pub(crate) flash_motion: flash::Motion,

@@ -3,6 +3,7 @@
 //! The list moves as in Telescope and snacks.picker: arrows, Tab and
 //! Shift-Tab, Ctrl-N/Ctrl-P, and Ctrl-J/Ctrl-K. Filters cycle with
 //! Ctrl-Tab/Ctrl-Shift-Tab or Alt-]/Alt-[, and Alt-P toggles Go To's preview.
+//! Alt-Enter hands the query to an agent, as Enter does when nothing matched.
 
 use super::{AgentFilter, Filter};
 use crate::SheprdWindow;
@@ -24,6 +25,7 @@ enum PaletteKey {
     ActivateSplit,
     Teleport(usize),
     ApproveBlocked,
+    AskAgent,
     Dismiss,
 }
 
@@ -49,6 +51,7 @@ impl PaletteKey {
         Some(match key {
             "escape" => Self::Dismiss,
             "enter" if plain && modifiers.shift => Self::ActivateSplit,
+            "enter" if alt => Self::AskAgent,
             "enter" => Self::Activate,
             "up" if plain => Self::Move(Direction::Up),
             "down" if plain => Self::Move(Direction::Down),
@@ -170,8 +173,11 @@ impl SheprdWindow {
                 if let Some(entry) = palette.selected_entry() {
                     let action = entry.action.clone();
                     self.activate_palette(action, window, cx);
+                } else {
+                    self.ask_agent_from_palette(window, cx);
                 }
             }
+            PaletteKey::AskAgent => self.ask_agent_from_palette(window, cx),
             PaletteKey::ActivateSplit => {
                 if let Some(entry) = palette.selected_entry() {
                     let action = entry.action.clone();

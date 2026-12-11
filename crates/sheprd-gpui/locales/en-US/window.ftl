@@ -21,5 +21,11 @@ window-device-being-removed = It is being removed.
 window-announcement = Sheprd { $version }
 window-announcement-preview = Sheprd { $version } · preview
 window-dismiss = Dismiss
+# Sheprd's own announcement strip, read out with its level.
+window-sheprd-announcement-info = Announcement from Sheprd
+window-sheprd-announcement-warning = Warning from Sheprd
+window-sheprd-announcement-critical = Important notice from Sheprd
+window-sheprd-announcement-expand = Show the whole notice
+window-sheprd-announcement-collapse = Show the notice on one line
 # $error is why the daemon could not mark the announcement seen.
 window-dismiss-announcement-failed = Dismiss announcement: { $error }

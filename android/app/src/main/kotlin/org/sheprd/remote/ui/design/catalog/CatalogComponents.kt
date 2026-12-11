@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Report
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Star
@@ -387,10 +388,21 @@ internal fun SurfacesPage() {
             CatalogCaption("The demo has no question to show.")
         }
     }
-    CatalogSection("Banner cards · accent, warning, success") {
+    CatalogSection("Banner cards · accent, warning, success, critical with no body") {
         BannerCard(Icons.Rounded.Hub, Color(0xFF7B74F7), "Join the studio fleet", "studio offers 2 more computers to this phone.", actionLabel = "Join", onAction = {}, secondaryActionLabel = "Later", onSecondaryAction = {}, onDismiss = {})
         BannerCard(Icons.Rounded.Warning, Tokens.Tone.held.current, "studio needs an update", "Update Sheprd on studio to use new workspaces.", actionLabel = "How to update", onAction = {})
         BannerCard(Icons.Rounded.CheckCircle, Tokens.Status.idle.current, "Paired with studio", "Chats and terminals on studio now show here.")
+        BannerCard(
+            Icons.Rounded.Report,
+            MaterialTheme.colorScheme.error,
+            "Update Sheprd before Friday",
+            "",
+            actionLabel = "Read more",
+            onAction = {},
+            onDismiss = {},
+            dismissLabel = "Close",
+            iconLabel = "Critical",
+        )
     }
     CatalogSection("Toasts") {
         Toast("studio is offline", ToastLead.Glyph(Icons.Rounded.WifiOff, Tokens.Tone.held.current), detail = "Last seen 4 min ago")

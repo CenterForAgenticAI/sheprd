@@ -76,8 +76,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -93,6 +95,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.sheprd.github.GitHubPullSummary
+import org.sheprd.model.AgentRoute
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
@@ -101,6 +104,7 @@ import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
 import org.sheprd.model.PaneKey
 import org.sheprd.model.ScreenEffect
+import org.sheprd.model.ScreenLink
 import org.sheprd.model.SharedFileLink
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.Tool
@@ -141,6 +145,7 @@ fun ChatScreen(
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
+    onOpenRoute: (AgentRoute) -> Unit,
 ) {
     // Scope observation strictly to this chat's metadata so unrelated workspace updates across
     // the fleet never recompose an open conversation.
@@ -197,11 +202,19 @@ fun ChatScreen(
     }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
-    // A link tapped in a reply, in prose or on an action button: a shared file opens its sheet.
+    // A link tapped in a reply, in prose or on an action button: a shared file opens its sheet,
+    // and a link to a screen of this app opens there.
     val openChatLink: (String) -> Unit = { url ->
         val shared = SharedFileLink.parse(url)
-        if (shared != null) activeSharedFile = shared
-        else openWebLink(context, url, settings.linkOpening)
+        val screen = ScreenLink.parse(url)
+        when {
+            shared != null -> activeSharedFile = shared
+            screen != null -> when (val opening = ChatLinkOpening.of(screen, key.device, fleet.state.value.machines)) {
+                is ChatLinkOpening.Opens -> onOpenRoute(opening.route)
+                is ChatLinkOpening.Refused -> fleet.notify(opening.message)
+            }
+            else -> openWebLink(context, url, settings.linkOpening)
+        }
     }
     var openedPicture by remember(key) { mutableStateOf<Long?>(null) }
     // Kept per pane outside this screen, so leaving the chat or rotating keeps the message.
@@ -215,9 +228,10 @@ fun ChatScreen(
     var sendError by remember { mutableStateOf<String?>(null) }
     val composerFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val view = LocalView.current
     val ribbonThresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
-    val ribbonScrollConnection = remember(ribbonThresholdPx) {
+    val ribbonScrollConnection = remember(ribbonThresholdPx, keyboard, focusManager) {
         object : NestedScrollConnection {
             private var accumulated = 0f
 
@@ -231,6 +245,10 @@ fun ChatScreen(
                 }
                 if (accumulated >= ribbonThresholdPx) {
                     hideSessionRibbon = true
+                    // Scrolling back through the chat puts the keyboard away, as in
+                    // Messages; clearing focus lets a tap on the composer bring it back.
+                    keyboard?.hide()
+                    focusManager.clearFocus()
                     accumulated = 0f
                 } else if (accumulated <= -ribbonThresholdPx) {
                     hideSessionRibbon = false
@@ -677,9 +695,10 @@ fun ChatScreen(
                 )
             }
 
-            // Composer bar (Material 3 expressive)
+            // Composer bar: on the chat's own background, like iOS, so only the
+            // message card stands out rather than a tinted band down to the edge.
             Surface(
-                tonalElevation = 3.dp,
+                color = Color.Transparent,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {

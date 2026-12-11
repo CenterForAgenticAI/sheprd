@@ -59,6 +59,16 @@ impl Hub {
     /// Creates `new`, answering its workspace and its chat's pane. While a
     /// core answers the chat starts there.
     pub(crate) async fn create_workspace(&self, new: NewWorkspace<'_>) -> Result<CreatedWorkspace> {
+        self.create_finder(new, None).await
+    }
+
+    /// [`Self::create_workspace`], whose chat looks for what a search did
+    /// not find with what is in the file `find`.
+    pub(crate) async fn create_finder(
+        &self,
+        new: NewWorkspace<'_>,
+        find: Option<&Path>,
+    ) -> Result<CreatedWorkspace> {
         // As in [`Hub::start_chat`]: the program here cannot run in a
         // distribution, and a core would open the chat on this computer.
         if new.session.is_some_and(sessions::is_wsl) {
@@ -69,7 +79,7 @@ impl Hub {
         let landing = if new.shell {
             Landing::Shell
         } else {
-            Landing::Chat(new.agent, self.launcher().await?)
+            Landing::Chat(new.agent, self.finder(find).await?)
         };
         let core = self.core_for_work().await?;
         if new.checkout.is_some() || new.branch.is_some() {

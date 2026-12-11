@@ -13,6 +13,7 @@ mod agent_notes;
 mod agent_read;
 mod agent_skill;
 mod ago;
+mod announcements;
 mod app;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 mod app_badge;
@@ -84,6 +85,7 @@ mod fan_out;
 #[cfg(any(target_os = "linux", test))]
 mod file_manager;
 mod find;
+mod finder;
 mod fleet;
 mod font_picker;
 mod fonts;

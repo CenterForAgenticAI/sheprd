@@ -11,6 +11,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.sheprd.github.GitHubIssueSummary
 import org.sheprd.github.GitHubPullSummary
+import org.sheprd.model.AgentRoute
 import org.sheprd.model.ChangeScope
 import org.sheprd.model.LibraryQuery
 import org.sheprd.model.PaneKey
@@ -48,6 +49,15 @@ sealed class DetailRoute {
     /** What was sent in every computer's chats, opened on [query]. */
     @Serializable @SerialName("library")
     data class Library(val query: LibraryQuery) : DetailRoute()
+
+    companion object {
+        fun of(route: AgentRoute): DetailRoute = when (route) {
+            is AgentRoute.Chat -> Chat(route.key, route.title)
+            is AgentRoute.Term -> Term(route.key, route.title)
+            is AgentRoute.Workspace -> Workspace(route.key)
+            is AgentRoute.Changes -> Changes(route.key)
+        }
+    }
 }
 
 /** One screen in the detail stack; [id] tells two pushes of the same route apart. */
@@ -89,10 +99,16 @@ class RootNavigation private constructor(saved: Saved) {
         private set
     var newWorkspaceTarget by mutableStateOf(saved.newWorkspace?.let { it.device to it.folder })
     var newProjectDevice by mutableStateOf(saved.newProjectDevice)
+    /** The words of Home's search, as it says. */
+    var homeSearch by mutableStateOf("")
 
     constructor() : this(Saved())
 
     val front: DetailRoute? get() = entries.lastOrNull()?.route
+
+    /** Where the person stands, a search on Home included: what is made in the background opens only where it was asked for. */
+    val place: String
+        get() = "$tab:${entries.lastOrNull()?.id}" + if (tab == RootTab.HOME && homeSearch.isNotEmpty()) ":$homeSearch" else ""
 
     fun push(route: DetailRoute) {
         entries = entries + DetailEntry(nextId++, route)

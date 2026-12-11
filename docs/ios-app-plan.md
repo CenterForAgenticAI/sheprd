@@ -434,7 +434,11 @@ app learns the pane it should open:
   that pull request's head first (a fork's into `refs/herdr/pull/N/head`
   on branch `pr/N`), and `{"kind": "checkout", "path"}` opens a checkout
   `new/sources` listed. `"opens": "shell"` lands in the checkout's shell
-  instead of a chat; `prompt` and `start` are then ignored.
+  instead of a chat; `prompt` and `start` are then ignored. `find`,
+  `{"places": TEXT}` of at most 64 KB, makes the chat a
+  [finder](rich-chat.md#asking-an-agent-to-find-something): it looks for what
+  the phone's search did not find, with what the phone knows, and its
+  workspace closes once it ends. An older computer ignores it.
 - `POST /api/v2/creations` takes the same body and makes the workspace in
   the background. It refuses what the waiting route would refuse at once,
   else answers 202 `{"id": "c1", "step": "checking_out"}` before Git

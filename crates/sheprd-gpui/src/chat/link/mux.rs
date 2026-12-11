@@ -11,7 +11,7 @@
 
 use sheprd_chat_protocol::{
     EndpointId,
-    mux::{self, Mux, Stream},
+    mux::{self, Mux, Priority, Stream},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -70,11 +70,15 @@ pub(super) struct OpenReport {
     pub(super) reason: &'static str,
 }
 
-/// A stream to `endpoint`'s chat over `host`'s multiplexer, started if it
-/// has none.
-pub(super) fn open(host: &str, endpoint: &EndpointId) -> OpenReport {
+/// A stream to `endpoint`'s chat over `host`'s multiplexer with an initial
+/// scheduling `priority`, starting the multiplexer if it has none.
+pub(super) fn open_with_priority(
+    host: &str,
+    endpoint: &EndpointId,
+    priority: Priority,
+) -> OpenReport {
     let generation = sheprd_client::shared_generation(host);
-    HOSTS.open_detailed(host, endpoint, generation, || start(host))
+    HOSTS.open_detailed(host, endpoint, priority, generation, || start(host))
 }
 
 /// Whether `host`'s chats last reached it over its multiplexer, so as many
@@ -368,17 +372,19 @@ impl Registry {
         generation: u64,
         start: impl Fn() -> Result<Mux, Failed>,
     ) -> Opened {
-        self.open_detailed(host, endpoint, generation, start).opened
+        self.open_detailed(host, endpoint, Priority::High, generation, start)
+            .opened
     }
 
     fn open_detailed(
         &self,
         host: &str,
         endpoint: &EndpointId,
+        priority: Priority,
         generation: u64,
         start: impl Fn() -> Result<Mux, Failed>,
     ) -> OpenReport {
-        let (report, up, refused) = self.open_on(host, endpoint, generation, start);
+        let (report, up, refused) = self.open_on(host, endpoint, priority, generation, start);
         self.set_flags(host, up, refused);
         report
     }
@@ -390,6 +396,7 @@ impl Registry {
         &self,
         host: &str,
         endpoint: &EndpointId,
+        priority: Priority,
         generation: u64,
         start: impl Fn() -> Result<Mux, Failed>,
     ) -> (OpenReport, bool, bool) {
@@ -443,7 +450,7 @@ impl Registry {
             Slot::Up {
                 mux,
                 generation: started,
-            } if *started == generation => match mux.open(endpoint) {
+            } if *started == generation => match mux.open_with_priority(endpoint, priority) {
                 Ok(stream) => {
                     return (
                         OpenReport {
@@ -478,7 +485,7 @@ impl Registry {
         }
         match start() {
             Ok(mux) => {
-                let opened = mux.open(endpoint);
+                let opened = mux.open_with_priority(endpoint, priority);
                 let mux_streams = mux.streams();
                 *slot = Slot::Up { mux, generation };
                 match opened {
@@ -573,7 +580,14 @@ struct SpawnFailure {
 /// waits for its greeting.
 fn start(host: &str) -> Result<Mux, Failed> {
     let asked = Instant::now();
-    let script = super::super::remote_program_script("multiplex");
+    // Signal v2 capability via environment so older v1 remote binaries ignore
+    // it and greet in v1 mode while newer ones negotiate priority + compression.
+    let script = format!(
+        "export {}={}; {}",
+        mux::VERSION_ENV,
+        mux::VERSION,
+        super::super::remote_program_script("multiplex")
+    );
     let ssh_started = Instant::now();
     let (command, channel) =
         match sheprd_client::shared_script_command(host, &script, sheprd_client::SshLane::Stream) {
@@ -620,10 +634,13 @@ fn start(host: &str) -> Result<Mux, Failed> {
     let hello_started = Instant::now();
     match spawn_with_diagnostics(command, channel) {
         Ok(mux) => {
+            let features = mux.negotiated_features();
             tracing::info!(
                 host,
                 up = true,
                 shared,
+                priority = features.contains(mux::Features::PRIORITY),
+                compression = features.contains(mux::Features::COMPRESSION),
                 start_ms = super::super::millis_since(asked),
                 ssh_wait_ms,
                 hello_ms = super::super::millis_since(hello_started),

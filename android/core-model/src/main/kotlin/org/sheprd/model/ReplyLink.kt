@@ -13,6 +13,9 @@ object ReplyLink {
         return scheme == "http" || scheme == "https"
     }
 
-    /** Whether a tap on [url] opens something: a web link, or a file shared from the computer ([SharedFileLink]). */
-    fun opens(url: String): Boolean = isWeb(url) || SharedFileLink.parse(url) != null
+    /**
+     * Whether a tap on [url] opens something: a web link, a file shared from the computer
+     * ([SharedFileLink]), or a screen of this app ([ScreenLink]).
+     */
+    fun opens(url: String): Boolean = isWeb(url) || SharedFileLink.parse(url) != null || ScreenLink.parse(url) != null
 }

@@ -102,9 +102,9 @@ fn context_only_matches_do_not_highlight_badges_past_the_detail() {
 #[test]
 fn query_and_haystack_are_bounded() {
     let query = Query::parse(&"a ".repeat(MAX_TERMS * 2));
-    assert_eq!(query.0.atoms.len(), MAX_TERMS);
+    assert_eq!(query.pattern.atoms.len(), MAX_TERMS);
     let long = "x".repeat(MAX_QUERY_CHARS * 4);
-    assert!(Query::parse(&long).0.atoms[0].needle_text().len() <= MAX_QUERY_CHARS);
+    assert!(Query::parse(&long).pattern.atoms[0].needle_text().len() <= MAX_QUERY_CHARS);
     let label = format!("{}needle", "é".repeat(MAX_HAYSTACK_GRAPHEMES));
     assert!(ranked(&[(&label, "")], "needle").is_empty());
     assert_eq!(Fields::new(&label, "").name.len(), MAX_HAYSTACK_GRAPHEMES);

@@ -12,4 +12,6 @@ cask "herdr-gpui" do
   # The deployed updater reopens this path after upgrading the legacy cask.
   app "Sheprd.app", target: "Herdr.app"
   binary "#{appdir}/Herdr.app/Contents/MacOS/sheprd"
+  # The terminal core another Sheprd reaches over SSH, on PATH too.
+  binary "#{appdir}/Herdr.app/Contents/MacOS/herdr-core"
 end

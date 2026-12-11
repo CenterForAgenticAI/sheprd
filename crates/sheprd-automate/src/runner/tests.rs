@@ -49,6 +49,7 @@ fn run_with(
         .unwrap()
         .unwrap();
     let job = Job {
+        on_pr: false,
         run,
         path,
         repo: Some(repo.to_path_buf()),

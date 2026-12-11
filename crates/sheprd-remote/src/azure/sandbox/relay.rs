@@ -173,7 +173,7 @@ pub(super) fn fetch_errors<S: Read + Write>(
     let command = start(socket, &remote, &own)?;
     // No input: the empty frame goes at once.
     let (_, input) = mpsc::sync_channel(0);
-    relay(socket, &command, input, stderr)?;
+    let _ = relay(socket, &command, input, stderr)?;
     let _ = socket.close(None);
     Ok(())
 }

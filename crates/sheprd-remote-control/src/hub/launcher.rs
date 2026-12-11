@@ -2,8 +2,8 @@
 //! switch to another installed agent later, as the desktop's chats do.
 
 use super::{Error, Hub, Result, on_core};
-use sheprd_chat_protocol::Agent;
-use sheprd_client::agent_choice::AgentChoice;
+use sheprd_chat_protocol::{Agent, find};
+use sheprd_client::agent_choice::{self, AgentChoice};
 use std::{
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
@@ -15,18 +15,35 @@ use std::{
 pub(crate) struct Launcher {
     pub(crate) program: PathBuf,
     pub(crate) choice: AgentChoice,
+    /// The file a finder's chat looks with.
+    pub(crate) find: Option<String>,
 }
 
 impl Launcher {
-    /// The arguments after the program that start `agent`: plain words,
-    /// safe to type into any shell unquoted.
+    /// The arguments after the program that start `agent`, as the program
+    /// takes them; a line typed into a shell takes [`Self::words`].
     pub(crate) fn args(&self, agent: Agent) -> Vec<String> {
         self.choice
             .option()
             .map(str::to_owned)
             .into_iter()
+            .chain(
+                self.find
+                    .iter()
+                    .flat_map(|file| [find::FILE_OPTION.to_owned(), file.clone()]),
+            )
             .chain([agent.to_string()])
             .collect()
+    }
+
+    /// [`Self::args`] for a line the pane's shell reads, each quoted by
+    /// `quote` unless it is a plain word.
+    pub(super) fn words(&self, agent: Agent, quote: impl Fn(&str) -> String) -> String {
+        self.args(agent)
+            .iter()
+            .map(|arg| if plain(arg) { arg.clone() } else { quote(arg) })
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// The program and [`Self::args`].
@@ -64,13 +81,44 @@ impl Hub {
         let path = program.clone();
         let modified = on_core(move || Ok(modified(&path))).await?;
         if let Some(choice) = asked.get(&program, modified) {
-            return Ok(Launcher { program, choice });
+            return Ok(Launcher {
+                program,
+                choice,
+                find: None,
+            });
         }
         let path = program.clone();
         let choice = on_core(move || Ok(AgentChoice::of(&path))).await?;
         asked.set(program.clone(), modified, choice);
-        Ok(Launcher { program, choice })
+        Ok(Launcher {
+            program,
+            choice,
+            find: None,
+        })
     }
+
+    /// [`Self::launcher`] for a finder that looks with `file`; a program
+    /// that predates finders would refuse it, so its chat goes without.
+    pub(super) async fn finder(&self, file: Option<&Path>) -> Result<Launcher> {
+        let mut launcher = self.launcher().await?;
+        if let Some(file) = file.and_then(Path::to_str) {
+            let program = launcher.program.clone();
+            let offers = on_core(move || Ok(agent_choice::offers(&program, find::FILE_OPTION)));
+            if offers.await? {
+                launcher.find = Some(file.to_owned());
+            }
+        }
+        Ok(launcher)
+    }
+}
+
+/// Whether `word` needs no quoting in any shell a chat's line is typed into.
+fn plain(word: &str) -> bool {
+    word.chars().all(|c| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '/' | '.' | '_' | '-')
+            || (cfg!(windows) && matches!(c, '\\' | ':'))
+    })
 }
 
 fn modified(program: &Path) -> Option<SystemTime> {

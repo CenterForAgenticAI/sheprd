@@ -32,6 +32,20 @@ struct RootView: View {
         var gitHub: [[Home.GitHubAccount]]
     }
 
+    /// When to read what waits for a signature: a computer came online, its
+    /// list changed, or this device got a key.
+    private struct SigningRead: Equatable {
+        var online: [String]
+        var waiting: [String: [String]]
+        var key: Data?
+
+        @MainActor init(_ model: AppModel) {
+            online = model.fleet.signals.connections.filter(\.isOnline).map(\.id)
+            waiting = model.fleet.signals.signatures
+            key = model.signing.key?.rawRepresentation
+        }
+    }
+
     /// Where the window stands, for `countsMoves`.
     private struct Place: Equatable {
         var tab: RootTab
@@ -179,6 +193,13 @@ struct RootView: View {
         .task(id: AccountKey(connections: model.fleet.signals.connections, gitHub: model.fleet.signals.gitHubAccounts)) {
             await account.update(from: model.fleet)
         }
+        #if DEBUG
+        .task { model.signing.showDemo() }
+        #endif
+        .task(id: SigningRead(model)) {
+            let read = SigningRead(model)
+            await model.signing.follow(model.fleet, computers: read.online, waiting: read.waiting)
+        }
         // Along the top edge on every screen; sheets carry their own.
         .overlay(alignment: .top) { SyncBar().ignoresSafeArea(edges: .top) }
         // The split view reports its own.
@@ -235,6 +256,7 @@ struct RootView: View {
             .sheet(item: Binding(get: { accountCovers ? nil : model.pendingPullRequest }, set: { model.pendingPullRequest = $0 })) { route in
                 PullRequestSheet(route: route).environment(model)
             }
+            .signingSheet(model, when: !window.panelOpen && !accountCovers)
             // A panel's sheet draws it instead, as here it would be behind it.
             .nearbyCard(window, when: !window.panelOpen)
     }

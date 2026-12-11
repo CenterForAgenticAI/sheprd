@@ -5,6 +5,7 @@
 //! the first prompt never runs in a mode the person did not pick.
 
 pub(crate) mod creations;
+mod finder;
 mod inventory;
 pub(super) mod sources;
 
@@ -95,6 +96,10 @@ pub(crate) struct NewWorkspace {
     #[serde(default)]
     branch: String,
     cwd: String,
+    /// A search that found nothing: the chat looks for what it meant and
+    /// is temporary, its workspace closing with it.
+    #[serde(default)]
+    find: Option<finder::Request>,
     #[serde(default)]
     prompt: String,
     /// A workspace of its own even when one is already in `cwd`, for a
@@ -338,6 +343,9 @@ pub(crate) async fn check(state: &Shared, request: NewWorkspace) -> Result<Check
             "demo mode does not fetch pull requests or checkouts",
         ));
     }
+    if let Some(find) = &request.find {
+        find.check()?;
+    }
     let attachments = resolve_attachments(state, &request.attachments)?;
     let title = check_title(&request.title)?.map(str::to_owned);
     let (agent, branch) =
@@ -409,19 +417,26 @@ impl Checked {
             creations::Step::Opening
         });
         let shell = request.opens == Opens::Shell;
+        let find = match request.find {
+            Some(find) if !shell => find.write().await,
+            _ => None,
+        };
         let created = state
             .hub
-            .create_workspace(hub::NewWorkspace {
-                agent,
-                base: base.as_deref(),
-                branch: branch.as_deref(),
-                checkout: checkout.as_deref(),
-                cwd: &request.cwd,
-                separate: request.separate,
-                session: request.session.as_deref(),
-                shell,
-                title: title.as_deref(),
-            })
+            .create_finder(
+                hub::NewWorkspace {
+                    agent,
+                    base: base.as_deref(),
+                    branch: branch.as_deref(),
+                    checkout: checkout.as_deref(),
+                    cwd: &request.cwd,
+                    separate: request.separate,
+                    session: request.session.as_deref(),
+                    shell,
+                    title: title.as_deref(),
+                },
+                find.as_deref(),
+            )
             .await?;
         if shell {
             return Ok(CreatedWorkspace {
@@ -430,6 +445,9 @@ impl Checked {
                 started: true,
                 workspace: created.workspace,
             });
+        }
+        if find.is_some() {
+            finder::close_when_done(state, created.workspace.clone(), created.pane.clone());
         }
         step(creations::Step::StartingChat);
         let opened = open(
@@ -441,6 +459,9 @@ impl Checked {
             origin,
         )
         .await;
+        // The chat removed its file as it started; one that did not start
+        // leaves nothing behind.
+        drop(find);
         Ok(CreatedWorkspace {
             pane: opened.pane,
             prompted: opened.prompted,

@@ -29,6 +29,7 @@ error-chat-version = the chat program speaks protocol version { $version }
 # $agent is an agent's name, such as Claude Code.
 error-chat-start-agent-missing = { $agent } is not installed on this host
 error-chat-start-brief-host = the brief is not on the chat's host
+error-chat-start-find-unsupported = this computer's sheprd-acp cannot look for a search; update Sheprd
 error-chat-start-brief-unsupported = this computer's sheprd-acp predates briefs; update Sheprd to start a chat with one
 error-chat-start-resume-remote = a session can only be resumed on this machine
 error-chat-start-resume-starting = a chat for this session is still starting
@@ -89,6 +90,8 @@ error-chat-visual-fetch = the picture could not be fetched
 error-chat-visual-math = the formula could not be drawn: { $reason }
 error-chat-visual-math-limit = the formula exceeds the rendering limits
 error-chat-visual-math-parse = the formula could not be parsed
+error-chat-visual-media-mismatch = the picture did not match its expected digest
+error-chat-visual-media-unavailable = the picture is no longer available
 error-chat-visual-not-an-image = the address does not answer with a picture
 error-chat-visual-panicked = the formula renderer failed
 

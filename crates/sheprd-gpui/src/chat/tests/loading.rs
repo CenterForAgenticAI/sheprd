@@ -233,9 +233,14 @@ fn a_blocked_editor_stays_uncovered_even_when_its_geometry_awaits_fit(cx: &mut T
 fn a_chat_run_by_its_own_program_keeps_its_terminal_while_it_connects(cx: &mut TestAppContext) {
     let (view, _peer, cx) = window(cx);
     let program = Program::new();
+    // Asked at a moment inside `LOCAL_LOADING_GRACE`, not the wall clock,
+    // which a slow CI machine can carry past the 100 ms grace.
+    let started = Instant::now();
     overlay::poll(&view, &program, cx);
     let (_stream, _) = program.accept();
     overlay::poll(&view, &program, cx);
-    assert!(!view.read_with(cx, |view, _| view.chats.pane("w1:p1").unwrap().loading()));
+    assert!(!view.read_with(cx, |view, _| {
+        view.chats.pane("w1:p1").unwrap().loading_at(started)
+    }));
     assert!(cx.debug_bounds("chat-loading").is_none());
 }

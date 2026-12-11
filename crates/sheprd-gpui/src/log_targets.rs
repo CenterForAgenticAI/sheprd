@@ -3,6 +3,7 @@
 
 pub(crate) const LOG_TARGETS: &[&str] = &[
     // keep-sorted start
+    "sheprd_announcements",
     "sheprd_automation",
     "sheprd_backend",
     "sheprd_chat_protocol",

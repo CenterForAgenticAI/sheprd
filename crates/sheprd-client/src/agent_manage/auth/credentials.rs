@@ -168,14 +168,12 @@ fn write_private_file(_dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result
 /// env vars, or the agent's standard credential files).
 pub fn is_authenticated(agent: Agent) -> bool {
     let home = std::env::home_dir();
-    if is_authenticated_in(agent, home.as_deref(), |name| std::env::var(name).ok()) {
-        return true;
-    }
+    let authenticated =
+        is_authenticated_in(agent, home.as_deref(), |name| std::env::var(name).ok());
     #[cfg(target_os = "macos")]
-    if agent == Agent::Claude && has_macos_claude_keychain_item() {
-        return true;
-    }
-    false
+    let authenticated =
+        authenticated || (agent == Agent::Claude && has_macos_claude_keychain_item());
+    authenticated
 }
 
 /// Testable implementation of [`is_authenticated`] operating on an explicit

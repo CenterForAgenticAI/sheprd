@@ -761,8 +761,7 @@ impl Log {
             let graph = self.graph()?;
             let folder = self.folder(&graph)?;
             let fresh: HashSet<OpId> = added.iter().copied().collect();
-            for position in 0..graph.len() {
-                let op = graph.order[position];
+            for (position, op) in graph.order.iter().enumerate() {
                 if !fresh.contains(&op.id()) {
                     continue;
                 }

@@ -172,4 +172,19 @@ class RootNavigationTests {
         assertEquals(RootTab.HOME, restored.tab)
         assertTrue(restored.entries.isEmpty())
     }
+
+    @Test
+    fun `a changed home search is another place`() {
+        val nav = RootNavigation()
+        nav.homeSearch = "relay"
+        val asked = nav.place
+        nav.homeSearch = ""
+        assertNotEquals(asked, nav.place)
+        nav.homeSearch = "relay"
+        assertEquals(asked, nav.place)
+        nav.selectTab(RootTab.WORKSPACES)
+        val elsewhere = nav.place
+        nav.homeSearch = ""
+        assertEquals(elsewhere, nav.place)
+    }
 }

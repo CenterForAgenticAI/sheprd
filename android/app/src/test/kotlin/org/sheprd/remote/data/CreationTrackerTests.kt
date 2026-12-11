@@ -196,4 +196,14 @@ class CreationTrackerTests {
         assertTrue(startingChat > checkingOut)
         assertTrue(startingChat < 1f)
     }
+
+    @Test
+    fun `one made while waited for opens as a followed one`() = runTest {
+        val tracker = tracker(statuses = ArrayDeque())
+        tracker.made("mac", request, "HOME", Created(pane = "p1"))
+        val item = tracker.items.value.single()
+        assertEquals(CreationOutcome.Ready(Created(pane = "p1")), item.outcome)
+        assertEquals("HOME", item.origin)
+        assertFalse(item.offered)
+    }
 }

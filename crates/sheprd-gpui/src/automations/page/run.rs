@@ -417,6 +417,7 @@ fn run_line(run: &RunSummary, now: i64) -> String {
         Reason::Late => "late",
         Reason::Manual => "manual",
         Reason::Commit => "commit",
+        Reason::PullRequest => "pull-request",
     };
     let mut facts = vec![fl!(
         "automations-run-started",

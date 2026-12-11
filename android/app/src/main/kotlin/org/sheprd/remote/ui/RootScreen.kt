@@ -69,7 +69,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
-import org.sheprd.model.AgentRoute
 import org.sheprd.model.AgentScreen
 import org.sheprd.model.Created
 import org.sheprd.model.PaneKey
@@ -234,7 +233,6 @@ fun RootScreen(
     // Workspaces being made in the background: one opens by itself when the
     // person is still where they asked for it, else its toast offers it.
     val creations by fleet.creations.items.collectAsState()
-    fun place(): String = "${nav.tab}:${nav.entries.lastOrNull()?.id}"
     // A sheet over the screen: a workspace opened now would land behind it.
     fun sheetShown(): Boolean = nav.showPair || nav.showDeployServer || nav.showVoice || nav.showAccount ||
         nav.newWorkspaceTarget != null || nav.newProjectDevice != null
@@ -248,7 +246,7 @@ fun RootScreen(
         creations.forEach { item ->
             val ready = item.outcome as? CreationOutcome.Ready ?: return@forEach
             if (item.offered) return@forEach
-            if (item.origin == place() && !sheetShown()) {
+            if (item.origin == nav.place && !sheetShown()) {
                 openCreation(item, ready.created)
             } else {
                 fleet.creations.offer(item.id, ready.created)
@@ -259,7 +257,7 @@ fun RootScreen(
     fun Creations(modifier: Modifier) = CreationToasts(
         items = creations,
         onOpen = { item -> (item.outcome as? CreationOutcome.Ready)?.let { openCreation(item, it.created) } },
-        onRetry = { item -> fleet.creations.retry(item.id, place()) },
+        onRetry = { item -> fleet.creations.retry(item.id, nav.place) },
         onDismiss = { item -> fleet.creations.dismiss(item.id) },
         modifier = modifier,
     )
@@ -272,10 +270,6 @@ fun RootScreen(
     fun showAgent(navigation: AgentDriver.Navigation) {
         nav.closeAccount()
         when (val route = navigation.route) {
-            is AgentRoute.Chat -> nav.replace(DetailRoute.Chat(route.key, route.title))
-            is AgentRoute.Term -> nav.replace(DetailRoute.Term(route.key, route.title))
-            is AgentRoute.Workspace -> nav.replace(DetailRoute.Workspace(route.key))
-            is AgentRoute.Changes -> nav.replace(DetailRoute.Changes(route.key))
             // A tab at its root: an agent asking for a tab means the tab, not
             // the page last open over it.
             null -> when (val screen = navigation.screen) {
@@ -289,6 +283,7 @@ fun RootScreen(
                     if (nav.front != DetailRoute.Computer(screen.computer)) nav.push(DetailRoute.Computer(screen.computer))
                 else -> Unit
             }
+            else -> nav.replace(DetailRoute.of(route))
         }
     }
 
@@ -405,6 +400,8 @@ fun RootScreen(
             onDismissFailedDeploy = deployController::dismissFailedDeploy,
             onOpenVoice = { nav.showVoice = true },
             onNewWorkspace = { d, f -> nav.newWorkspaceTarget = d to f },
+            onSearch = { nav.homeSearch = it },
+            place = { nav.place },
             onNewProject = { d -> nav.newProjectDevice = d },
             onOpenGitHubSettings = {
                 if (isWide) {
@@ -623,7 +620,7 @@ fun RootScreen(
             fleet = fleet,
             initialDevice = dev,
             initialFolder = folder,
-            origin = place(),
+            origin = nav.place,
             onDismiss = { nav.newWorkspaceTarget = null },
             onCreated = { pane -> if (pane != null) nav.push(DetailRoute.Chat(pane, "New Chat")) },
         )

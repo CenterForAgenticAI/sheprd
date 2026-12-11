@@ -22,6 +22,7 @@ mod page;
 mod place;
 mod poll;
 mod presets;
+mod pull_number;
 mod replies;
 // Only these clients open the dialog; see `pane_move::refusal`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]

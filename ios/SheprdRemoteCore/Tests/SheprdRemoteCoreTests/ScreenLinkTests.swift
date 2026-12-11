@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import SheprdRemoteCore
 
-/// The links an agent writes to a screen of its own computer.
+/// The links an agent writes to a screen of a paired computer.
 struct ScreenLinkTests {
     private func screen(_ text: String) throws -> AgentScreen? {
         ScreenLink.screen(try #require(URL(string: text)))
@@ -15,6 +15,35 @@ struct ScreenLinkTests {
         #expect(try screen("sheprd://changes/wF9") == .changes(workspace: "wF9"))
         #expect(try screen("SHEPRD://Workspace/wF9") == .workspace("wF9"))
         #expect(try screen("sheprd://term/w%201") == .term(pane: "w 1"))
+        #expect(try screen("sheprd://term/%2512") == .term(pane: "%12"))
+        #expect(try screen("sheprd://chat/wF9:p1?on=ABCDEF0123456789") == .chat(pane: "wF9:p1"))
+    }
+
+    @Test func opensOnTheChatsComputerUnlessItNamesAnother() throws {
+        let start = "ABCDEF0123456789"
+        let computers = try [
+            ("mini", "1" + start.dropFirst()), ("studio", start), ("twin", "00000000000000001"), ("other", "00000000000000002"),
+        ].map { device, hex in
+            let full = hex + String(repeating: "0", count: 64 - hex.count)
+            return Computer(
+                device: device, name: device, origins: [], fingerprint: try #require(Fingerprint(full)),
+                keyKind: .software, keyData: Data()
+            )
+        }
+        func device(_ query: String) throws -> String? {
+            ScreenLink.device(try #require(URL(string: "sheprd://chat/p\(query)")), own: "mini", among: computers)
+        }
+        #expect(try device("") == "mini")
+        #expect(try device("?x=1") == "mini")
+        #expect(try device("?on=\(start)") == "studio")
+        #expect(try device("?on=\(start.lowercased())00") == "studio")
+        #expect(try device("?on=00000000000000001") == "twin")
+        for refused in [
+            "?on=", "?on", "?on=studio", "?on=\(start.dropLast())", "?on=FFFFFFFFFFFFFFFF",
+            "?on=0000000000000000", "?on=\(start)&on=\(start)", "?on=\(start)%20",
+        ] {
+            #expect(try device(refused) == nil, "\(refused)")
+        }
     }
 
     @Test func refusesAnythingElse() throws {

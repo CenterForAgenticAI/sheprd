@@ -125,6 +125,7 @@ fn home(state: &Shared, device: &DeviceId) -> Home {
     home.recent_workspace = Some(state.recent_workspace.current()).filter(|made| made.is_usable());
     home.github = Some(state.github.enabled());
     home.github_hosts = github::lent_hosts(state, device);
+    home.signatures = crate::signing::waiting(state, device);
     home
 }
 

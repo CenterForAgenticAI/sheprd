@@ -35,7 +35,7 @@ fn the_heading_is_the_field_and_spans_a_rows_highlight(cx: &mut gpui::TestAppCon
     });
     assert_eq!(
         placeholder(&view, cx),
-        "Devices, worktrees, branches, notes"
+        "Devices, worktrees, branches, PRs, notes"
     );
 
     cx.simulate_keystrokes("escape");
@@ -101,7 +101,7 @@ fn focus_and_blur_redraw_the_cached_heading(cx: &mut gpui::TestAppContext) {
     assert!(renders(cx) > before, "focusing re-renders the sidebar");
     assert_eq!(
         placeholder(&view, cx),
-        "Devices, worktrees, branches, notes"
+        "Devices, worktrees, branches, PRs, notes"
     );
 
     let before = renders(cx);

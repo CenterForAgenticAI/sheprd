@@ -196,3 +196,52 @@ fn greptile_s_score_is_tied_to_the_commit_it_reviewed() {
     assert_eq!(prs[0].cancelled_checks, vec!["e2e"]);
     assert!(prs[0].failed_checks.is_empty());
 }
+
+#[test]
+fn a_pull_request_failed_once_its_checks_are_done() {
+    use sheprd_automation::PrEvent;
+    let check = |status: &str, conclusion: &str| json!({ "__typename": "CheckRun", "name": "ci", "status": status, "conclusion": conclusion });
+    let pr = |rollup: Value| {
+        let body = json!({ "data": { "repository": { "pullRequests": {
+            "pageInfo": { "hasNextPage": false, "endCursor": null },
+            "nodes": [{
+                "number": 1, "title": "t", "url": "u", "headRefName": "b", "headRefOid": "abc",
+                "reviewDecision": "CHANGES_REQUESTED", "mergeStateStatus": "DIRTY",
+                "commits": { "nodes": [{ "commit": { "statusCheckRollup": rollup } }] },
+            }],
+        } } } });
+        parse_open_prs_page(&body).0.remove(0)
+    };
+    let rolled = |state: &str, checks: Vec<Value>| {
+        pr(json!({ "state": state, "contexts": { "nodes": checks } }))
+    };
+    let (failed, running, green, cancelled) = (
+        check("COMPLETED", "FAILURE"),
+        check("IN_PROGRESS", ""),
+        check("COMPLETED", "SUCCESS"),
+        check("COMPLETED", "CANCELLED"),
+    );
+    let ci = |pr: &PullRequest| {
+        (
+            happened(pr, PrEvent::CiFailed),
+            happened(pr, PrEvent::CiPassed),
+        )
+    };
+    assert_eq!(
+        ci(&rolled("FAILURE", vec![failed.clone(), green.clone()])),
+        (true, false)
+    );
+    // Still running: the list of failed checks is not complete yet.
+    let early = rolled("FAILURE", vec![failed, running]);
+    assert_eq!(ci(&early), (false, false));
+    assert!(happened(&early, PrEvent::CheckFailed));
+    assert_eq!(ci(&rolled("SUCCESS", vec![green.clone()])), (false, true));
+    assert_eq!(ci(&rolled("FAILURE", vec![cancelled])), (false, false));
+    // A failure past the checks the query lists.
+    assert_eq!(ci(&rolled("FAILURE", vec![green])), (true, false));
+    let unchecked = pr(json!(null));
+    assert_eq!(ci(&unchecked), (false, false));
+    assert!(happened(&unchecked, PrEvent::ChangesRequested));
+    assert!(happened(&unchecked, PrEvent::Conflicts));
+    assert!(!happened(&unchecked, PrEvent::Approved));
+}

@@ -4,7 +4,7 @@
 
 use super::{MAX_PR_PAGES, Result, graphql, next_cursor, repo_slug};
 use serde_json::Value;
-use sheprd_automation::{PrCheck, PrCondition};
+use sheprd_automation::{PrCheck, PrCondition, PrEvent};
 use sheprd_core_client::agent::Until;
 use std::path::Path;
 
@@ -16,8 +16,8 @@ const GREPTILE_BOT_LOGINS: &[&str] = &[
     "greptile-apps[bot]",
 ];
 
-/// What every query reads of a pull request.
-macro_rules! pr_fields {
+/// What a pull request is and where it stands, without its conversation.
+macro_rules! pr_state_fields {
     () => {
         r#"
         number
@@ -37,6 +37,7 @@ macro_rules! pr_fields {
               statusCheckRollup {
                 state
                 contexts(first: 100) {
+                  pageInfo { hasNextPage endCursor }
                   nodes {
                     __typename
                     ... on CheckRun { name status conclusion checkSuite { app { slug } } }
@@ -47,6 +48,14 @@ macro_rules! pr_fields {
             }
           }
         }
+"#
+    };
+}
+
+/// What a query that needs Greptile's review reads too.
+macro_rules! pr_conversation_fields {
+    () => {
+        r#"
         comments(last: 30) {
           nodes {
             id
@@ -69,24 +78,65 @@ macro_rules! pr_fields {
     };
 }
 
-const OPEN_PRS_QUERY: &str = concat!(
-    r#"query($owner: String!, $repo: String!, $after: String) {
+macro_rules! open_prs_query {
+    ($($fields:expr),+) => {
+        concat!(
+            r#"query($owner: String!, $repo: String!, $after: String) {
   repository(owner: $owner, name: $repo) {
     pullRequests(first: 50, after: $after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {"#,
-    pr_fields!(),
-    "      }\n    }\n  }\n}"
-);
+            $($fields,)+
+            "      }\n    }\n  }\n}"
+        )
+    };
+}
+
+const OPEN_PRS_QUERY: &str = open_prs_query!(pr_state_fields!(), pr_conversation_fields!());
+
+/// [`OPEN_PRS_QUERY`] without comments and reviews: asked every minute, so
+/// it leaves out what makes up most of the answer.
+const OPEN_PR_STATES_QUERY: &str = open_prs_query!(pr_state_fields!());
 
 const PR_QUERY: &str = concat!(
     r#"query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       state"#,
-    pr_fields!(),
+    pr_state_fields!(),
+    pr_conversation_fields!(),
     "    }\n  }\n}"
 );
+
+/// The checks of one pull request's head commit past those listed with it.
+const CHECKS_QUERY: &str = r#"query($owner: String!, $repo: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      headRefOid
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              state
+              contexts(first: 100, after: $after) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  __typename
+                  ... on CheckRun { name status conclusion checkSuite { app { slug } } }
+                  ... on StatusContext { context state }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}"#;
+
+/// The most further pages of checks read of one pull request.
+const MAX_CHECK_PAGES: usize = 20;
+const ROLLUP: &str = "/commits/nodes/0/commit/statusCheckRollup";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GreptileReview {
@@ -146,6 +196,25 @@ pub fn list_open_prs(
     gh: Option<&Path>,
     until: Until<'_>,
 ) -> Result<(String, Vec<PullRequest>)> {
+    list_prs(repo, gh, OPEN_PRS_QUERY, until)
+}
+
+/// [`list_open_prs`] with each one's checks, review decision and merge state
+/// but no Greptile review: what `sheprd.on_pr` polls.
+pub fn list_pr_states(
+    repo: &Path,
+    gh: Option<&Path>,
+    until: Until<'_>,
+) -> Result<(String, Vec<PullRequest>)> {
+    list_prs(repo, gh, OPEN_PR_STATES_QUERY, until)
+}
+
+fn list_prs(
+    repo: &Path,
+    gh: Option<&Path>,
+    query: &str,
+    until: Until<'_>,
+) -> Result<(String, Vec<PullRequest>)> {
     let (owner, name) = repo_slug(repo)?;
     let slug = format!("{owner}/{name}");
     let mut prs = Vec::new();
@@ -154,12 +223,21 @@ pub fn list_open_prs(
         let data = graphql(
             repo,
             gh,
-            OPEN_PRS_QUERY,
+            query,
             &owner,
             &name,
             after.as_deref().map(|after| ("after", after)).as_slice(),
             until,
         )?;
+        let mut data = data;
+        if let Some(nodes) = data
+            .pointer_mut("/data/repository/pullRequests/nodes")
+            .and_then(Value::as_array_mut)
+        {
+            for node in nodes {
+                read_all_checks(repo, gh, (&owner, &name), node, until)?;
+            }
+        }
         let (page_prs, next) = parse_open_prs_page(&data);
         prs.extend(page_prs);
         match next {
@@ -451,6 +529,100 @@ pub fn matches_pr_condition(pr: &PullRequest, condition: PrCondition) -> Option<
     }
 }
 
+/// Whether `pr` is in the state `on` names. But for `CheckFailed`, CI counts once no check is still
+/// running, so a failure comes with every check that failed, and a commit
+/// with no checks neither passed nor failed. Checks that were only cancelled
+/// are no failure: a newer push or a person did that.
+pub fn happened(pr: &PullRequest, on: PrEvent) -> bool {
+    match on {
+        PrEvent::Approved => pr.review_decision.as_deref() == Some("APPROVED"),
+        PrEvent::ChangesRequested => {
+            matches_pr_condition(pr, PrCondition::ChangesRequested).is_some()
+        }
+        PrEvent::CheckFailed => check_failed(pr),
+        PrEvent::CiFailed => pr.pending_checks.is_empty() && check_failed(pr),
+        PrEvent::CiPassed => pr.ci_state.is_some() && matches!(ci_gate(pr), PrGate::Passed(_)),
+        PrEvent::Conflicts => matches_pr_condition(pr, PrCondition::Conflicts).is_some(),
+    }
+}
+
+/// Adds to the pull request `node` its checks past the first page, so that
+/// what failed is named in full and nothing still running is missed. Only
+/// when some failed: for any other commit GitHub's verdict says enough.
+fn read_all_checks(
+    repo: &Path,
+    gh: Option<&Path>,
+    (owner, name): (&str, &str),
+    node: &mut Value,
+    until: Until<'_>,
+) -> Result<()> {
+    let failed = node
+        .pointer(&format!("{ROLLUP}/state"))
+        .and_then(Value::as_str)
+        .is_some_and(|state| matches!(state, "FAILURE" | "ERROR"));
+    let Some(number) = node.get("number").and_then(Value::as_u64) else {
+        return Ok(());
+    };
+    if !failed {
+        return Ok(());
+    }
+    let number = number.to_string();
+    let mut after = next_checks(node);
+    for _ in 0..MAX_CHECK_PAGES {
+        let Some(cursor) = after else {
+            break;
+        };
+        let mut data = graphql(
+            repo,
+            gh,
+            CHECKS_QUERY,
+            owner,
+            name,
+            &[("number", number.as_str()), ("after", cursor.as_str())],
+            until,
+        )?;
+        let Some(page) = data.pointer_mut("/data/repository/pullRequest") else {
+            break;
+        };
+        let further = if page.get("headRefOid") == node.get("headRefOid") {
+            after = next_checks(page);
+            page.pointer_mut(&format!("{ROLLUP}/contexts/nodes"))
+                .and_then(Value::as_array_mut)
+                .map(std::mem::take)
+                .unwrap_or_default()
+        } else {
+            // Pushed to meanwhile: these are another commit's checks, and the
+            // rest of this one's stay unknown, which is not finished.
+            after = None;
+            vec![serde_json::json!({
+                "__typename": "CheckRun", "name": "further checks", "status": "QUEUED"
+            })]
+        };
+        if let Some(checks) = node
+            .pointer_mut(&format!("{ROLLUP}/contexts/nodes"))
+            .and_then(Value::as_array_mut)
+        {
+            checks.extend(further);
+        }
+    }
+    Ok(())
+}
+
+/// Where the next page of a pull request's checks starts.
+fn next_checks(node: &Value) -> Option<String> {
+    let page = node.pointer(&format!("{ROLLUP}/contexts/pageInfo"))?;
+    (page.get("hasNextPage")?.as_bool()?)
+        .then(|| page.get("endCursor")?.as_str().map(str::to_owned))
+        .flatten()
+}
+
+fn check_failed(pr: &PullRequest) -> bool {
+    // Past the checks the query lists, only GitHub's verdict tells.
+    let unlisted = pr.cancelled_checks.is_empty()
+        && matches!(pr.ci_state.as_deref(), Some("FAILURE" | "ERROR"));
+    !pr.failed_checks.is_empty() || unlisted
+}
+
 /// Reads one pull request afresh; `None` once it is closed or merged.
 pub fn fetch_pr(
     repo: &Path,
@@ -469,12 +641,14 @@ pub fn fetch_pr(
         &[("number", number.as_str())],
         until,
     )?;
-    let Some(node) = data.pointer("/data/repository/pullRequest") else {
+    let mut data = data;
+    let Some(node) = data.pointer_mut("/data/repository/pullRequest") else {
         return Ok(None);
     };
     if node.get("state").and_then(Value::as_str) != Some("OPEN") {
         return Ok(None);
     }
+    read_all_checks(repo, gh, (&owner, &name), node, until)?;
     Ok(parse_pr_node(node))
 }
 

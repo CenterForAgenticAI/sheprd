@@ -20,6 +20,7 @@ mod activity;
 mod agent_advice;
 mod agent_picker;
 mod agent_row_rescroll;
+mod ask_agent;
 mod attachments;
 mod auto_accept_config;
 mod auto_convert_typing;
@@ -35,6 +36,7 @@ mod controls;
 mod convert;
 mod core_convert;
 mod core_panes;
+mod delta_sync;
 #[cfg(feature = "diagram")]
 mod diagrams;
 mod discovery;
@@ -57,6 +59,7 @@ mod ia;
 mod imessage;
 mod jump;
 mod layouts;
+mod lazy_media;
 mod link;
 mod list;
 mod loading;
@@ -320,6 +323,8 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         version: VERSION,
         drafts: false,
         auth: false,
+        initial_tail: super::link::INITIAL_TAIL,
+        lazy_media: true,
         viewed: false,
     }
 }

@@ -20,6 +20,7 @@ error-chat-stream = 채팅 변경 { $got }이(가) { $after } 다음이 아닙�
 error-chat-version = 채팅 프로그램이 프로토콜 버전 { $version }을(를) 씁니다
 error-chat-start-agent-missing = 이 호스트에 { $agent }이(가) 설치되어 있지 않습니다
 error-chat-start-brief-host = 브리프가 채팅의 호스트에 없습니다
+error-chat-start-find-unsupported = 이 컴퓨터의 sheprd-acp는 검색을 대신 찾아볼 수 없습니다. Sheprd를 업데이트하세요
 error-chat-start-brief-unsupported = 이 컴퓨터의 sheprd-acp는 브리프를 지원하기 전 버전입니다. 브리프로 채팅을 시작하려면 Sheprd를 업데이트하세요
 error-chat-start-disabled = 설정에서 ACP 채팅이 꺼져 있습니다
 error-chat-start-line = 채팅 명령을 셸에 입력할 수 없습니다

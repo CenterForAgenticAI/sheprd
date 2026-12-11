@@ -33,14 +33,14 @@ impl Copy {
 }
 
 /// The host script that prints [`TAKES_BRIEFS`] when the `sheprd-acp` a
-/// chat there would run lists the brief option, and nothing otherwise,
+/// chat there would run lists `option`, and nothing otherwise,
 /// including when none is installed.
-pub(super) fn probe_script() -> String {
+pub(super) fn probe_script(option: &str) -> String {
     format!(
         // i18n: data
         "( {} ) 2>/dev/null | grep -q -e {} && echo {TAKES_BRIEFS}; exit 0",
         crate::chat::remote_program_script("--help"),
-        super::FILE_OPTION,
+        option,
     )
 }
 
@@ -64,18 +64,23 @@ pub(crate) fn stage(
         return Err(Error::NotRemote);
     }
     let mut output = Vec::new();
-    crate::chat::remote_route::with_command(target, &probe_script(), cancelled, |command| {
-        sheprd_client::run_script_command(
-            command,
-            std::io::empty(),
-            &mut output,
-            ScriptLimits {
-                idle: Duration::from_secs(30),
-                output: 1024,
-            },
-            cancelled,
-        )
-    })
+    crate::chat::remote_route::with_command(
+        target,
+        &probe_script(brief.option()),
+        cancelled,
+        |command| {
+            sheprd_client::run_script_command(
+                command,
+                std::io::empty(),
+                &mut output,
+                ScriptLimits {
+                    idle: Duration::from_secs(30),
+                    output: 1024,
+                },
+                cancelled,
+            )
+        },
+    )
     .map_err(Error::Probe)?
     .map_err(|error| Error::Probe(std::io::Error::other(error)))?;
     if !takes_briefs(&output) {

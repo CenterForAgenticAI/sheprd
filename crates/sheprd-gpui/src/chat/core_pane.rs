@@ -228,6 +228,29 @@ impl SheprdWindow {
         group: Option<crate::browser::GroupId>,
         cx: &gpui::App,
     ) -> Result<(), super::StartError> {
+        self.start_core_chat_in_group(agent, tab, group, None, cx)
+    }
+
+    /// [`Self::start_core_chat_in_tab`] in the front group, with the settings
+    /// `carry` copies from another chat.
+    pub(crate) fn start_core_chat_in_front(
+        &mut self,
+        agent: Agent,
+        tab: TabId,
+        carry: Option<&Settings>,
+        cx: &gpui::App,
+    ) -> Result<(), super::StartError> {
+        self.start_core_chat_in_group(agent, tab, None, carry, cx)
+    }
+
+    fn start_core_chat_in_group(
+        &mut self,
+        agent: Agent,
+        tab: TabId,
+        group: Option<crate::browser::GroupId>,
+        carry: Option<&Settings>,
+        cx: &gpui::App,
+    ) -> Result<(), super::StartError> {
         let store = cx
             .try_global::<crate::browser::Store>()
             .ok_or(super::StartError::NoWorkspace)?;
@@ -248,7 +271,7 @@ impl SheprdWindow {
                 group,
             },
             cwd,
-            None,
+            carry,
             cx,
         )
     }
