@@ -84,11 +84,12 @@ gh attestation verify Sheprd-VERSION-universal-apple-darwin.dmg \
 
 The verification script requires Python 3.11+, `gh`, and cosign 2.x. It requires
 the exact workflow identity
-`https://github.com/sheprd-labs/sheprd/.github/workflows/release.yml@refs/heads/main`,
+`https://github.com/sheprd-labs/sheprd/.github/workflows/release.yml@REF`, where REF is
+`refs/heads/main` or the tag commit's own `refs/heads/release/<sha>`,
 GitHub's OIDC issuer, and the commit identified by the lightweight `vYYYYMMDD.COUNTER` tag.
 Use `--sha FULL_COMMIT_SHA` to pin a separately reviewed source commit rather
-than trusting the current tag mapping. These are manual **main-branch** runs;
-the certificate identity is not a tag ref. Verification requires network access
+than trusting the current tag mapping. A merge's beta runs on `main`, a dispatched
+release on its `release/<sha>` branch; the certificate identity is not a tag ref. Verification requires network access
 to GitHub and Sigstore; no transparency-log checks are disabled.
 
 `SHA256SUMS` contains the exact base asset set and each file's
@@ -144,8 +145,10 @@ for every base artifact, and checks the full actual signing fingerprint from
 ## Build and Release Hardening
 
 - Release execution is gated by [zizmor](https://docs.zizmor.sh) in the distinct
-  `Release Workflow Security` job before validation/builds. Only manual dispatches
-  on `main` in `sheprd-labs/sheprd`, with both actor and rerun actor `penso`, qualify.
+  `Release Workflow Security` job before validation/builds. In `sheprd-labs/sheprd`, a push to `main` publishes a
+  beta and a manual dispatch on a `release/<sha>` branch publishes either channel;
+  both need `penso` as actor and rerun actor. Only administrators can create or
+  update `release/*` branches.
   CI's `Workflow Security` job, which its required gate waits for, remains a
   separate check.
 - Every action is pinned to a commit SHA; Dependabot updates them with a
@@ -171,9 +174,10 @@ for every base artifact, and checks the full actual signing fingerprint from
   temporary-key cleanup. The required repository variable `HERDR_UPDATE_PUBLIC_KEY`
   is format-validated before builds and embedded in both macOS and both Linux
   architectures; signing verifies that the private key matches it.
-  A separate owner-approved `release` environment job signs with OIDC and attests
+  A separate `release` environment job signs with OIDC and attests
   the final bytes, with no Apple secrets, updater private key, or build execution.
   Private signing credentials are unavailable to tests, builds, metadata, or publication.
-  Publication and Homebrew updates require protected environment approval too.
-  These controls depend on configuring GitHub environment reviewers/branch rules;
-  see [release tooling](scripts/release/README.md).
+  Nobody approves a run in the `release` environment, since betas publish
+  unattended: its secrets are limited to `main` and `release/*`, so whoever can
+  merge to `main` is trusted with them. Homebrew updates require the owner's
+  approval. These controls depend on GitHub environment and branch rules; see [release tooling](scripts/release/README.md).

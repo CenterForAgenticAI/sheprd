@@ -646,6 +646,15 @@ const LEADING: f32 = if cfg!(target_os = "macos") {
 } else {
     MARGIN
 };
+/// Room a full-width row at the window's top leaves for the traffic lights.
+pub(crate) fn leading_room(window: &Window) -> f32 {
+    if window.is_fullscreen() {
+        MARGIN
+    } else {
+        LEADING
+    }
+}
+
 /// Room before the first control where nothing else needs clearing.
 const MARGIN: f32 = 8.;
 
@@ -679,7 +688,7 @@ pub(crate) fn sidebar_glyph(expanded: bool, theme: &crate::config::Theme) -> Div
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod git_button_tests;

@@ -49,3 +49,41 @@ fn local_peer_warning_never_suggests_a_sanitized_or_truncated_command() {
         assert!(warning.body().contains("remove world-write access"));
     }
 }
+
+/// #1251: a daemon an earlier run of the app started runs its panes without
+/// the app's privacy access; the notice says why and how to restart it.
+#[cfg(target_os = "macos")]
+#[test]
+fn privacy_access_warning_names_the_cause_and_the_restart() {
+    let notice = LocalPeerWarning::privacy_access(None).notice(std::time::Instant::now());
+    assert_eq!(notice.title, "Panes may lack privacy access");
+    assert!(notice.is_local_feedback());
+    let body = notice.body.unwrap_or_default();
+    assert!(body.contains("earlier run of Sheprd"), "{body}");
+    assert!(
+        body.contains("ends the programs running in its panes"),
+        "{body}"
+    );
+    // Named, so a pane's own HERDR_SOCKET_PATH cannot redirect it.
+    assert!(
+        body.ends_with("\nherdr --session 'default' server stop"),
+        "{body}"
+    );
+}
+
+/// The command stops the affected session's server, not the default one's.
+#[cfg(target_os = "macos")]
+#[test]
+fn privacy_access_warning_stops_the_affected_session() {
+    let body = LocalPeerWarning::privacy_access(Some("it's work")).body();
+    assert!(
+        body.ends_with("\nherdr --session 'it'\\''s work' server stop"),
+        "{body}"
+    );
+    // A name a notice would sanitize is never turned into a command.
+    for name in ["bad\nname".to_owned(), "x".repeat(201)] {
+        let body = LocalPeerWarning::privacy_access(Some(&name)).body();
+        assert!(!body.contains("herdr --session"), "{body}");
+        assert!(body.contains("stop this session's Herdr server"), "{body}");
+    }
+}

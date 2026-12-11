@@ -302,3 +302,35 @@ fn the_window_that_installed_dials_the_host_once(cx: &mut gpui::TestAppContext) 
     });
     drop(release);
 }
+
+#[gpui::test]
+fn reconnecting_dials_a_core_found_missing_again(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let (mut remote, _server) = connected_endpoint("ssh:fixture");
+    remote.connection.target = ssh();
+    view.update_in(cx, |view, window, cx| {
+        view.endpoints.push(remote);
+        view.selected_endpoint = 1;
+        view.reset_selected(cx);
+        let host = Host::Remote(scope());
+        view.core_terminals
+            .set_remote_hub_for_test(scope(), ssh(), Hub::with_join(missing));
+        view.core_terminals
+            .hub_of_mut_for_test(&host)
+            .unwrap()
+            .connect(Start::Join);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !view.core_terminals.lacks_core(&host) {
+            assert!(Instant::now() < deadline, "the attempt never finished");
+            view.poll_core_terminals(window, cx);
+            std::thread::yield_now();
+        }
+        // The user put a core there another way, then asks to reconnect.
+        view.reconnect(cx);
+        assert!(!view.core_terminals.lacks_core(&host));
+        assert!(matches!(
+            view.core_terminals.hub_of(&host).map(Hub::state),
+            Some(State::Idle)
+        ));
+    });
+}

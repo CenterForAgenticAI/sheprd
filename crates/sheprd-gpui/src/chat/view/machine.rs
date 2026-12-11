@@ -18,6 +18,7 @@ use crate::{
     i18n::fl,
     machine::{
         live::{self, ActionKind, BoundMachine, Cadence, StreamMode},
+        picture::{self, LivePicture},
         stream::{self, StreamSpec, StreamStatus},
     },
     notifications::safe_text,
@@ -54,7 +55,7 @@ struct Watch {
     dismissed: bool,
     tall: bool,
     cadence: Cadence,
-    frame: Option<Arc<Image>>,
+    picture: LivePicture,
     frame_size: (u32, u32),
     hash: Option<String>,
     frame_bytes: usize,
@@ -74,7 +75,7 @@ impl Watch {
             dismissed: false,
             tall: false,
             cadence: Cadence::default(),
-            frame: None,
+            picture: LivePicture::default(),
             frame_size: (0, 0),
             hash: None,
             frame_bytes: 0,
@@ -86,18 +87,26 @@ impl Watch {
         }
     }
 
-    fn reset_target(&mut self, machine: String, remote: Option<(String, String)>) {
+    /// Returns the texture no longer drawn, for [`picture::release`].
+    #[must_use = "pass it to `picture::release`, or its texture is never freed"]
+    fn reset_target(
+        &mut self,
+        machine: String,
+        remote: Option<(String, String)>,
+    ) -> Option<Arc<RenderImage>> {
+        let mut retired = None;
         if self.machine != machine || self.remote != remote {
             self.machine = machine;
             self.remote = remote;
             self.dismissed = false;
-            self.frame = None;
+            retired = self.picture.clear();
             self.frame_size = (0, 0);
             self.hash = None;
             self.frame_bytes = 0;
             self.problem = None;
             self.cadence.unchanged_streak = 0;
         }
+        retired
     }
 }
 
@@ -240,12 +249,13 @@ impl SheprdWindow {
                 .0
                 .entry(pane_id.clone())
                 .or_insert_with(|| Watch::new(bound.name.clone(), bound.remote.clone()));
-            watch.reset_target(bound.name.clone(), bound.remote.clone());
+            let retired = watch.reset_target(bound.name.clone(), bound.remote.clone());
             if !watch.open && !watch.dismissed && action.seq > watch.last_seen_action_seq {
                 watch.open = true;
                 watch.drawn = Instant::now();
             }
             watch.last_seen_action_seq = watch.last_seen_action_seq.max(action.seq);
+            picture::release(retired, cx);
         }
 
         let (
@@ -275,7 +285,7 @@ impl SheprdWindow {
                 watch.open,
                 watch.tall,
                 watch.cadence.mode,
-                watch.frame.clone(),
+                watch.picture.current(),
                 watch.frame_size,
                 watch.frame_bytes,
                 watch.problem.clone(),
@@ -315,7 +325,7 @@ impl SheprdWindow {
             match snap.status {
                 StreamStatus::Streaming | StreamStatus::Connecting => {
                     if let Some(streamed) = snap.frame {
-                        frame = Some(streamed.image.clone());
+                        frame = Some(streamed.texture.clone());
                         frame_size = (streamed.width, streamed.height);
                         frame_bytes = streamed.jpeg.len();
                         problem = None;
@@ -331,11 +341,12 @@ impl SheprdWindow {
                             .0
                             .get_mut(&pane_id)
                         {
-                            watch.frame = frame.clone();
+                            let retired = watch.picture.show(streamed.texture.clone());
                             watch.frame_size = frame_size;
                             watch.frame_bytes = frame_bytes;
                             watch.hash = Some(streamed.hash.clone());
                             watch.problem = None;
+                            picture::release(retired, cx);
                         }
                     }
                 }
@@ -344,7 +355,7 @@ impl SheprdWindow {
                 }
                 StreamStatus::Failed(msg) => {
                     if let Some(streamed) = snap.frame {
-                        frame = Some(streamed.image.clone());
+                        frame = Some(streamed.texture.clone());
                         frame_size = (streamed.width, streamed.height);
                         frame_bytes = streamed.jpeg.len();
                         if let Some(watch) = cx
@@ -352,9 +363,10 @@ impl SheprdWindow {
                             .0
                             .get_mut(&pane_id)
                         {
-                            watch.frame = frame.clone();
+                            let retired = watch.picture.show(streamed.texture.clone());
                             watch.frame_size = frame_size;
                             watch.frame_bytes = frame_bytes;
+                            picture::release(retired, cx);
                         }
                     }
                     problem = Some(msg);
@@ -687,11 +699,13 @@ impl SheprdWindow {
             let Some(watch) = watches.0.get_mut(pane_id) else {
                 return;
             };
-            watch.reset_target(name, remote);
+            let retired = watch.reset_target(name, remote);
             watch.drawn = Instant::now();
-            watch.open
+            let should_start = watch.open
                 && watch.cadence.mode != StreamMode::Paused
-                && !std::mem::replace(&mut watch.running, true)
+                && !std::mem::replace(&mut watch.running, true);
+            picture::release(retired, cx);
+            should_start
         };
         if should_start {
             self.run_chat_machine_watch(pane_id.to_owned(), cx);
@@ -705,13 +719,13 @@ impl SheprdWindow {
         remote: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) {
-        let (should_start, unsub_name) = {
+        let (should_start, unsub_name, retired) = {
             let watches = cx.default_global::<ChatMachineWatches>();
             let watch = watches
                 .0
                 .entry(pane_id.to_owned())
                 .or_insert_with(|| Watch::new(name.clone(), remote.clone()));
-            watch.reset_target(name, remote.clone());
+            let retired = watch.reset_target(name, remote.clone());
             watch.open = !watch.open;
             watch.dismissed = !watch.open;
             watch.drawn = Instant::now();
@@ -721,11 +735,12 @@ impl SheprdWindow {
                     watch.cadence.set_mode(watch.cadence.resume_mode);
                 }
                 let start_poll = remote.is_some() && !std::mem::replace(&mut watch.running, true);
-                (start_poll, None)
+                (start_poll, None, retired)
             } else {
-                (false, Some(watch.machine.clone()))
+                (false, Some(watch.machine.clone()), retired)
             }
         };
+        picture::release(retired, cx);
         if let Some(machine) = unsub_name {
             stream::unsubscribe(&viewer_id(pane_id), &machine, cx);
         }
@@ -881,7 +896,11 @@ impl SheprdWindow {
                 let started = Instant::now();
                 let capture_task =
                     cx.update(|cx| live::capture(name.clone(), remote, width, quality, since, cx));
-                let result = capture_task.await;
+                // Decoded before it is shown, so the last frame stays until then.
+                let result = match capture_task.await {
+                    Ok(captured) => cx.background_spawn(async move { captured.decode() }).await,
+                    Err(failure) => Err(failure),
+                };
                 let took = started.elapsed();
 
                 let delay = this.update(cx, |_, cx| {
@@ -900,21 +919,18 @@ impl SheprdWindow {
                         cx.notify();
                         return next;
                     }
+                    let mut retired = None;
                     let changed = match result {
-                        Ok(captured) => {
+                        Ok((captured, decoded)) => {
                             watch.problem = None;
                             watch.hash = Some(captured.hash);
                             watch.frame_size = (captured.width, captured.height);
                             if let Some(bytes) = captured.jpeg {
                                 watch.frame_bytes = bytes.len();
-                                watch.frame = Some(Arc::new(Image::from_bytes(
-                                    ImageFormat::Jpeg,
-                                    bytes.to_vec(),
-                                )));
-                                true
-                            } else {
-                                false
                             }
+                            let changed = decoded.is_some();
+                            retired = decoded.and_then(|frame| watch.picture.show(frame));
+                            changed
                         }
                         Err(failure) => {
                             watch.problem = Some(failure.to_string());
@@ -928,6 +944,7 @@ impl SheprdWindow {
                         watch.running = false;
                         None
                     };
+                    picture::release(retired, cx);
                     cx.notify();
                     next
                 });
@@ -960,7 +977,9 @@ pub(crate) fn seed_preview(
     watch.open = true;
     watch.tall = tall;
     watch.running = true;
-    watch.frame = Some(Arc::new(Image::from_bytes(ImageFormat::Png, png_bytes)));
+    if let Ok(frame) = picture::decode(&png_bytes, image::ImageFormat::Png) {
+        let _ = watch.picture.show(frame);
+    }
     watch.frame_size = frame_size;
     watch.frame_bytes = frame_bytes;
     watch.drawn = Instant::now();

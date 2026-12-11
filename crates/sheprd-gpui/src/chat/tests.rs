@@ -15,10 +15,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod action_buttons;
 mod activity;
 mod agent_advice;
 mod agent_picker;
 mod agent_row_rescroll;
+mod ask_agent;
 mod attachments;
 mod auto_accept_config;
 mod auto_convert_typing;
@@ -34,6 +36,7 @@ mod controls;
 mod convert;
 mod core_convert;
 mod core_panes;
+mod delta_sync;
 #[cfg(feature = "diagram")]
 mod diagrams;
 mod discovery;
@@ -44,6 +47,7 @@ mod effects;
 mod embeds;
 mod empty;
 mod en_xa;
+mod fast_attach;
 mod feature;
 mod file_links;
 mod focus_landing;
@@ -54,17 +58,22 @@ mod history_pagination;
 mod ia;
 mod imessage;
 mod jump;
+mod kit;
 mod layouts;
+mod lazy_media;
 mod link;
 mod list;
 mod loading;
 mod luau;
 mod menus;
+mod next_steps;
 mod notices;
 mod observed_status;
 mod observer_program;
 mod opencode;
 mod origin;
+mod origin_pull;
+mod outline;
 mod overlay;
 mod pane_menu;
 mod pane_name;
@@ -74,17 +83,22 @@ mod pinned;
 mod prepared;
 mod questions;
 mod rail;
+mod rail_checks;
+mod rail_live_buttons;
 mod rail_pull_requests;
 mod rail_resize;
+mod rail_shared;
 mod recall;
 mod relocale;
 mod restore;
 mod resume_picker;
 mod running;
+mod scrollbar;
 mod selection;
 mod sent_notes;
 mod session;
 mod shared_drafts;
+mod shortcut_marks;
 mod shortcuts;
 mod space_title;
 mod start;
@@ -122,10 +136,15 @@ mod zoom;
 const WAIT: Duration = Duration::from_secs(5);
 
 /// Where a prompt typed in a chat on this machine says it comes from.
-const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin::new(
-    sheprd_chat_protocol::Device::Desktop,
-    sheprd_chat_protocol::Via::Local,
-);
+/// The chat shows the agent's `::next` suggestions as chips, so it says so.
+const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin {
+    device: sheprd_chat_protocol::Device::Desktop,
+    via: sheprd_chat_protocol::Via::Local,
+    phone: None,
+    guest: None,
+    spoken: false,
+    suggests: true,
+};
 
 fn epoch(n: u128) -> uuid::Uuid {
     uuid::Uuid::from_u128(n)
@@ -305,6 +324,9 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         version: VERSION,
         drafts: false,
         auth: false,
+        initial_tail: super::link::INITIAL_TAIL,
+        lazy_media: true,
+        viewed: false,
     }
 }
 

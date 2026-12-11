@@ -38,6 +38,24 @@ fn the_skill_description_is_a_quoted_scalar() {
     assert!(!description(SKILL).contains('"'));
     assert!(!description(AUTOMATIONS).contains('"'));
     assert!(!description(MODS).contains('"'));
+    assert!(!description(REVIEW_SERVICES).contains('"'));
+}
+
+#[test]
+fn the_review_services_skill_is_marked_and_names_this_executable() {
+    assert!(REVIEW_SERVICES.starts_with("---\nname: sheprd-review-services\n"));
+    assert!(managed(REVIEW_SERVICES));
+    assert_eq!(review_services_text(None), REVIEW_SERVICES);
+    let bundled = review_services_text(Some(Path::new(
+        "/Applications/Herdr.app/Contents/MacOS/Herdr",
+    )));
+    assert!(bundled.contains("/Applications/Herdr.app/Contents/MacOS/Herdr review-service check"));
+    assert!(!bundled.contains("`sheprd review-service"));
+    // Every file the skill points at is installed beside it.
+    for (relative, text) in REVIEW_SERVICES_FILES {
+        assert!(REVIEW_SERVICES.contains(relative), "{relative}");
+        assert!(!text.is_empty());
+    }
 }
 
 #[test]
@@ -103,16 +121,34 @@ fn both_skills_install_and_go_together() {
     assert!(managed(&std::fs::read_to_string(&automations).unwrap()));
     let mods = file(&home.path().join(".claude"), MODS_NAME);
     assert!(managed(&std::fs::read_to_string(&mods).unwrap()));
+    let review = file(&home.path().join(".claude"), REVIEW_SERVICES_NAME);
+    assert!(managed(&std::fs::read_to_string(&review).unwrap()));
+    let review_dir = review.parent().unwrap().to_owned();
+    for (relative, text) in REVIEW_SERVICES_FILES {
+        assert_eq!(
+            std::fs::read_to_string(review_dir.join(relative)).unwrap(),
+            text
+        );
+    }
+    // A stale supporting file is brought up to date.
+    std::fs::write(review_dir.join("reference/tools.md"), "old").unwrap();
+    install(home.path(), SKILL).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(review_dir.join("reference/tools.md")).unwrap(),
+        REVIEW_SERVICES_FILES[0].1
+    );
     let removed = remove(home.path()).unwrap();
     assert!(removed.contains(&automations) && removed.contains(&mods));
+    assert!(removed.contains(&review));
     assert!(!automations.exists() && !mods.exists());
+    assert!(!review_dir.exists());
 }
 
 /// The Agent Skills format caps a description at 1,024 characters, and
 /// agents such as Pi refuse a skill over it.
 #[test]
 fn the_skill_description_fits_the_agent_skills_limit() {
-    for skill in [SKILL, AUTOMATIONS, MODS] {
+    for skill in [SKILL, AUTOMATIONS, MODS, REVIEW_SERVICES] {
         let length = description(skill).chars().count();
         assert!((1..=1024).contains(&length), "{length} characters");
     }

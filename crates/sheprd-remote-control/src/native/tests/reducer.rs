@@ -96,6 +96,8 @@ fn tool(status: ToolStatus) -> Tool {
                 image: Image {
                     data: "iVBORw0KGgo=".into(),
                     kind: ImageType::Png,
+                    id: None,
+                    byte_len: None,
                 },
             },
             ToolContent::Terminal {
@@ -142,6 +144,8 @@ fn entries() -> Vector {
                     image: Image {
                         data: "R0lGODlhAQABAAAAACw=".into(),
                         kind: ImageType::Gif,
+                        id: None,
+                        byte_len: None,
                     },
                     caption: None,
                 },
@@ -217,6 +221,7 @@ fn session() -> Vector {
         Change::Status {
             status: Status::Failed {
                 message: "the agent stopped".into(),
+                restarts: false,
             },
         },
         Change::Plan {

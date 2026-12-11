@@ -415,6 +415,22 @@ final class RemoteClient: Sendable {
         return try await send("GET", "/api/v2/usage/activity?\(Self.query(items))", bearer: bearer, timeout: 30)
     }
 
+    /// The person's own prompts, hours, and app counts over `range`, in
+    /// days that start at the phone's midnight. An older computer answers
+    /// 404.
+    func youSummary(_ range: YouSummary.Range, offsetMinutes: Int, bearer: String) async throws -> YouSummary {
+        let items = ["range": range.rawValue, "tz": String(offsetMinutes)]
+        return try await send("GET", "/api/v2/usage/you?\(Self.query(items))", bearer: bearer, timeout: 30)
+    }
+
+    /// The You page's share card for `range`, a 1200×675 PNG the computer
+    /// draws, so every platform shares the same one. An older computer
+    /// answers 404.
+    func youCard(_ range: YouSummary.Range, offsetMinutes: Int, bearer: String) async throws -> Data {
+        let items = ["range": range.rawValue, "tz": String(offsetMinutes)]
+        return try await fleetCall("GET", "/api/v2/usage/you/card?\(Self.query(items))", body: nil, bearer: bearer)
+    }
+
     // MARK: Hosts
 
     /// The other hosts this computer may pair the phone with.
@@ -513,6 +529,14 @@ final class RemoteClient: Sendable {
         )
     }
 
+    // MARK: Last workspace
+
+    /// Tells the computer what a workspace was just made with; answers what
+    /// it keeps, stamped by its clock. An older computer answers 404.
+    func madeWorkspace(_ made: RecentWorkspace, bearer: String) async throws -> RecentWorkspace {
+        try await send("PUT", "/api/v2/new/recent", body: made, bearer: bearer)
+    }
+
     // MARK: Text shortcuts
 
     /// The computer's text shortcuts. An older computer answers 404, and
@@ -525,6 +549,53 @@ final class RemoteClient: Sendable {
     /// are the computer's own if it heard of a later edit.
     func offerShortcuts(_ shortcuts: TextShortcuts, bearer: String) async throws -> TextShortcuts {
         try await send("PUT", "/api/v2/shortcuts", body: shortcuts, bearer: bearer)
+    }
+
+    // MARK: Signing
+
+    /// The commits waiting there for this phone's signature. A computer too
+    /// old to ask for one answers 404.
+    func signingRequests(bearer: String) async throws -> SigningRequests {
+        try await send("GET", "/api/v2/signing/requests", bearer: bearer)
+    }
+
+    func decideSigning(_ id: String, _ decision: SigningDecision, bearer: String) async throws -> SigningDecided.Outcome {
+        let answer: SigningDecided = try await send("POST", "/api/v2/signing/requests/\(id)", body: decision, bearer: bearer)
+        return answer.outcome
+    }
+
+    func enrollSigningKey(_ key: String, bearer: String) async throws {
+        let _: SigningEnrolled = try await send("PUT", "/api/v2/signing/key", body: SigningEnrollment(key: key), bearer: bearer)
+    }
+
+    func forgetSigningKey(bearer: String) async throws {
+        let _: SigningEnrolled = try await send("DELETE", "/api/v2/signing/key", bearer: bearer)
+    }
+
+    // MARK: Vault
+
+    /// Pending secret requests there, as the daemon parsed them. A computer
+    /// too old for the vault answers 404.
+    func vaultRequests(bearer: String) async throws -> [VaultRequest] {
+        let answer: VaultRequestsResponse = try await send("GET", "/api/v2/vault/requests", bearer: bearer)
+        return answer.requests
+    }
+
+    /// Sends values; one receipt per item, in order, never a value.
+    func vaultDeliver(_ request: VaultDeliverRequest, bearer: String) async throws -> [VaultDeliverReceipt] {
+        let answer: VaultDeliverResponse = try await send("POST", "/api/v2/vault/deliver", body: request, bearer: bearer)
+        return answer.receipts
+    }
+
+    func vaultRemove(_ request: VaultRemoveRequest, bearer: String) async throws -> [VaultRemoveReceipt] {
+        let answer: VaultRemoveResponse = try await send("POST", "/api/v2/vault/remove", body: request, bearer: bearer)
+        return answer.receipts
+    }
+
+    /// What the computer holds from this phone.
+    func vaultHeld(bearer: String) async throws -> [VaultHeld] {
+        let answer: VaultHeldResponse = try await send("GET", "/api/v2/vault/held", bearer: bearer)
+        return answer.held
     }
 
     // MARK: Terminals
@@ -842,7 +913,7 @@ final class RemoteClient: Sendable {
     private struct EmptyAnswer: Decodable {}
     private struct NoBody: Encodable {}
 
-    private func send<Answer: Decodable>(
+    func send<Answer: Decodable>(
         _ method: String,
         _ path: String,
         bearer: String? = nil,
@@ -851,7 +922,7 @@ final class RemoteClient: Sendable {
         try await send(method, path, body: Optional<NoBody>.none, bearer: bearer, timeout: timeout)
     }
 
-    private func send<Answer: Decodable, Body: Encodable>(
+    func send<Answer: Decodable, Body: Encodable>(
         _ method: String,
         _ path: String,
         body: Body?,

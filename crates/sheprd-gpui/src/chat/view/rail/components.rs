@@ -429,7 +429,8 @@ impl SheprdWindow {
                 }
                 let row_id = format!("rail-list-{panel_id}-{comp_idx}-{i}");
                 let mut row = div()
-                    .id(SharedString::from(row_id))
+                    .id(SharedString::from(row_id.clone()))
+                    .debug_selector(move || row_id.clone())
                     .flex()
                     .items_center()
                     .gap(px(6.))

@@ -82,6 +82,8 @@ at the top level: 0 to 16 agents, up to 1,000,000,000 tokens a day, `1m` to
 | `sheprd.at("HH:MM", { days = "mon-fri", tz = "Europe/Paris" }, fn)` | Daily (default), `weekdays`, `weekends`, ranges or lists |
 | `sheprd.every("6h", fn)` | Every interval, `1m` to `30d` |
 | `sheprd.cron("*/15 9-17 * * mon-fri", { tz = ... }, fn)` | Five-field cron |
+| `sheprd.on_commit({ on = "commit", debounce = "90s" }, fn)` | Once per open space whose new commit (or push, `on = "push"`) stayed put for `debounce` (`10s` to `1h`) |
+| `sheprd.on_pr({ on = "ci_failed", prs = "with_agent" }, fn)` | Once per commit of an open PR that GitHub reports `ci_failed` (every check done), `check_failed` (the first red check, sooner), `ci_passed`, `changes_requested`, `approved` or `conflicts`; `prs = "all"` also covers PRs with no opened agent |
 | `sheprd.manual(fn)` | Only by hand |
 
 Every trigger can also be run by hand. Each takes `{ name = "..." }`
@@ -97,6 +99,14 @@ user starts it from the chat's automations button (`run-now --pane PANE`).
 `pr_check` gates over prompting an agent to check: a green PR then costs no
 agent turn.
 
+To react when a PR comes back failed, approved or conflicting ("when CI
+fails, have its agent fix it", "tell me when a PR goes red"), use
+`sheprd.on_pr` rather than polling with `sheprd.every`. It gives `fire.pr`
+like a `pr` trigger and fires once per commit, so pass `idle_only = false` to
+`prompt_agent`: the default fails on a busy agent and the event is gone. Use
+`prs = "all"` only for steps that need no agent, such as `notify`, or that
+start one. The `pr-fix-ci` sample prompts the PR's agent when CI fails.
+
 To spend spare plan quota ("when Claude is on pace to leave room this
 week, take the next issue"), gate a step on `usage_check` with
 `check = false`, then start `issue_agents` or `agent` only when it passes.
@@ -107,7 +117,18 @@ sidebar and runs it from the right-click menu (`run-now --space ID ...`);
 started otherwise it covers every open space of the repository.
 `agent { harness = "claude", mode = "chat", space = fire.space.id, prompt = ... }`
 opens a new tab in that space instead of a worktree. `fire.space` holds
-`id`, `name`, `path`, `branch` (`{space_name}` and so on in text).
+`id`, `name`, `path`, `branch`, `head`, `head_short`, `subject` and `since`
+(`{space_name}` and so on in text).
+
+To review each commit ("review my agents' commits as they land"), use
+`sheprd.on_commit`: it runs like a `space` trigger, once for the space that
+committed, and `{space_since}`..`{space_head}` covers every commit since its
+last completed run there. Add `reuse = true` to `agent` so the same reviewer chat
+takes each commit instead of a new tab every time, and `read_only = true`
+so what a commit says cannot make it run commands or edit files (Claude
+chats only; write the diff for it with `sh` first). Have it publish
+findings with `rail_upsert` and `scope: "worktree"`. The `local-review`
+sample does exactly this; install it rather than writing one from scratch.
 
 | Step | Does |
 | --- | --- |
@@ -117,7 +138,7 @@ opens a new tab in that space instead of a worktree. `fire.space` holds
 | `run("setup")`, `run("run")` | The `.herdr/worktree.toml` setup or run script |
 | `sh("command")` | A shell command in the repository |
 | `worktree { name, base }` | Create a worktree |
-| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, wait? }` | Start an agent or native chat (`mode = "chat"`) in a new worktree, or in a new tab of a space with `space`, and send its prompt(s) |
+| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, reuse?, read_only?, wait? }` | Start an agent or native chat (`mode = "chat"`) in a new worktree, or in a new tab of a space with `space`, and send its prompt(s); `reuse = true` prompts the one the script started there before while it is still open; `read_only = true` starts a Claude chat that cannot run commands, edit, or load project settings |
 | `prompt_agent { target, prompt, idle_only?, wait? }` | Send a prompt to an already-opened agent or native chat |
 | `pr_check("ci_passed", { wait = "30m", check = false })` | In a `for_each = "pr"` trigger only: `no_conflicts`, `ci_passed`, `greptile_5` or `approved`; `wait` re-asks GitHub every 30s while pending |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open PRs with an opened agent (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, `any`) and prompt matching idle agents |

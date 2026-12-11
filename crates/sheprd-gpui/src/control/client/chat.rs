@@ -2,7 +2,7 @@
 use super::{Context, Output, unexpected};
 use crate::{
     chat::pull_requests,
-    cli::control::{ChatCommand, ChatPrCommand, ChatRailCommand},
+    cli::control::{ChatCommand, ChatPrCommand, ChatRailRun},
     control::protocol::{
         Request, Response,
         chat::{ChatInfo, ChatOp, Reply, ResumableInfo, ShortcutInfo},
@@ -81,7 +81,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::Voice { switch, pane } => ChatOp::Voice { switch, pane },
         // Answered by the caller's own chat, not the app.
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
-        ChatCommand::Rail(command) => return chat_rail_panels(command),
+        ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
     };
     match context.call(Request::Chat, op)? {
         Response::Chat {
@@ -371,123 +371,21 @@ fn chat_pull_requests(command: ChatPrCommand) -> crate::Result<Output> {
     }
 }
 
-/// `chat rail`, against the caller's chat (`SHEPRD_CHAT_ENDPOINT`) or its
-/// worktree (`--worktree` / `--cwd`).
-fn chat_rail_panels(command: ChatRailCommand) -> crate::Result<Output> {
-    use std::{io::Read, path::PathBuf};
+/// `chat rail run`: the command's own output is already printed, so this
+/// adds only what went wrong around it.
+pub(super) fn chat_rail_run(run: &ChatRailRun, json: bool) -> crate::Result<Output> {
     let env = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
-    let resolve_cwd = |cwd: Option<String>| -> crate::Result<PathBuf> {
-        match cwd {
-            Some(path) => Ok(PathBuf::from(path)),
-            None => Ok(std::env::current_dir()?),
-        }
-    };
-    match command {
-        ChatRailCommand::List { worktree, cwd } => {
-            if worktree {
-                let panels = if cwd.is_none()
-                    && let Ok(chat) = pull_requests::address(env.as_deref())
-                {
-                    crate::chat::rail_cli::list_worktree_over_chat(&chat)?
-                } else {
-                    let dir = resolve_cwd(cwd)?;
-                    crate::chat::rail_cli::list_worktree_dir(&dir)?
-                };
-                let json = serde_json::json!({ "scope": "worktree", "panels": panels });
-                if panels.is_empty() {
-                    return Ok(
-                        Output::data("No worktree rail panels for this checkout", &json)?.nothing(),
-                    );
-                }
-                let lines = panels
-                    .iter()
-                    .map(|entry| format!("{}  {}", entry.panel.id, entry.panel.title))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                return Output::data(lines, &json);
-            }
-            let chat = pull_requests::address(env.as_deref())?;
-            let panels = crate::chat::rail_cli::list(&chat)?;
-            let json = serde_json::json!({ "panels": panels });
-            if panels.is_empty() {
-                return Ok(Output::data("No agent rail panels in this chat", &json)?.nothing());
-            }
-            let lines = panels
-                .iter()
-                .map(|panel| format!("{}  {}", panel.id, panel.title))
-                .collect::<Vec<_>>()
-                .join("\n");
-            Output::data(lines, &json)
-        }
-        ChatRailCommand::Upsert {
-            source,
-            worktree,
-            cwd,
-        } => {
-            let raw = if source == "-" {
-                let mut buf = String::new();
-                std::io::stdin()
-                    .take((sheprd_chat_protocol::rail::MAX_PANEL_BYTES + 1) as u64)
-                    .read_to_string(&mut buf)?;
-                buf
-            } else if let Some(path) = source.strip_prefix('@') {
-                std::fs::read_to_string(path)?
-            } else {
-                source
-            };
-            let panel: sheprd_chat_protocol::RailPanel =
-                serde_json::from_str(&raw).map_err(|_| {
-                    pull_requests::Error::Rejected(
-                        sheprd_chat_protocol::Rejection::InvalidRailPanel,
-                    )
-                })?;
-            if worktree {
-                let entry = if cwd.is_none()
-                    && let Ok(chat) = pull_requests::address(env.as_deref())
-                {
-                    crate::chat::rail_cli::upsert_worktree_over_chat(&chat, panel)?
-                } else {
-                    let dir = resolve_cwd(cwd)?;
-                    crate::chat::rail_cli::upsert_worktree_dir(&dir, panel)?
-                };
-                return Output::data(
-                    format!(
-                        "{} shows in this worktree's right sidebar",
-                        entry.panel.title
-                    ),
-                    &serde_json::json!({ "upserted": true, "scope": "worktree", "panel": entry }),
-                );
-            }
-            let chat = pull_requests::address(env.as_deref())?;
-            let panel = crate::chat::rail_cli::upsert(&chat, panel)?;
-            Output::data(
-                format!("{} shows in this chat's right sidebar", panel.title),
-                &serde_json::json!({ "upserted": true, "panel": panel }),
-            )
-        }
-        ChatRailCommand::Remove { id, worktree, cwd } => {
-            if worktree {
-                if cwd.is_none()
-                    && let Ok(chat) = pull_requests::address(env.as_deref())
-                {
-                    crate::chat::rail_cli::remove_worktree_over_chat(&chat, &id)?;
-                } else {
-                    let dir = resolve_cwd(cwd)?;
-                    crate::chat::rail_cli::remove_worktree_dir(&dir, &id)?;
-                }
-                return Output::data(
-                    format!("Removed worktree rail panel `{id}`"),
-                    &serde_json::json!({ "removed": true, "scope": "worktree", "id": id }),
-                );
-            }
-            let chat = pull_requests::address(env.as_deref())?;
-            crate::chat::rail_cli::remove(&chat, &id)?;
-            Output::data(
-                format!("Removed rail panel `{id}`"),
-                &serde_json::json!({ "removed": true, "id": id }),
-            )
-        }
+    let report = crate::chat::rail_run::run(run, env.as_deref(), json);
+    let mut notes = String::new();
+    if let Some(error) = &report.error {
+        let _ = writeln!(notes, "sheprd: cannot run the command: {error}");
     }
+    if let Some(error) = &report.hidden {
+        let _ = writeln!(notes, "sheprd: not shown in the right sidebar: {error}");
+    }
+    Ok(Output::data("", &report.json())?
+        .with_stderr(notes)
+        .exiting(report.status))
 }
 
 /// One pull request a line: its number, repository, address, and what the

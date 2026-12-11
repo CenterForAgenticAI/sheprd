@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,9 +17,11 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Home
@@ -30,8 +33,6 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -54,7 +55,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -66,14 +69,22 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
-import org.sheprd.model.AgentRoute
 import org.sheprd.model.AgentScreen
+import org.sheprd.model.Created
 import org.sheprd.model.PaneKey
 import org.sheprd.remote.R
 import org.sheprd.remote.data.AgentDriver
+import org.sheprd.remote.data.CreationOutcome
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.PendingCreation
 import org.sheprd.remote.system.AppLockSession
 import org.sheprd.remote.system.BiometricGuard
+import org.sheprd.remote.ui.account.AccountSheet
+import org.sheprd.remote.ui.account.AccountSheetActions
+import org.sheprd.remote.ui.account.LocalTabChrome
+import org.sheprd.remote.ui.account.TabChrome
+import org.sheprd.remote.ui.account.accountLink
+import org.sheprd.remote.ui.account.accountPerson
 import org.sheprd.remote.ui.components.AgentBannerCard
 import org.sheprd.remote.ui.components.AgentGuideBar
 import org.sheprd.remote.ui.components.EmptyStateView
@@ -81,9 +92,14 @@ import org.sheprd.remote.ui.components.LocalAgentHighlight
 import org.sheprd.remote.ui.navigation.PushStackHost
 import org.sheprd.remote.SheprdApp
 import org.sheprd.remote.ui.deploy.ServerDeploySheet
+import org.sheprd.remote.ui.design.FloatingTab
+import org.sheprd.remote.ui.design.FloatingTabBar
+import org.sheprd.remote.ui.design.FloatingTabBarInset
+import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.pairing.PairSheet
 import org.sheprd.remote.ui.settings.SettingsPage
 import org.sheprd.remote.ui.voice.VoiceCommandSheet
+import org.sheprd.remote.ui.workspaces.CreationToasts
 import org.sheprd.remote.ui.workspaces.DeployingServerRow
 import org.sheprd.remote.ui.workspaces.NewProjectSheet
 import org.sheprd.remote.ui.workspaces.NewWorkspaceSheet
@@ -97,6 +113,12 @@ enum class RootTab(
     WORKSPACES("Workspaces", icon = Icons.Default.Layers),
     GITHUB("GitHub", iconRes = R.drawable.ic_github_mark),
     SETTINGS("Settings", icon = Icons.Default.Settings),
+    ;
+
+    companion object {
+        /** The phone's tabs. Settings opens over them from the account sheet; the rail has room for it. */
+        val phone: List<RootTab> = entries - SETTINGS
+    }
 }
 
 /** A tab's icon; Home carries a badge with how many agents wait on the person. */
@@ -107,6 +129,13 @@ private fun RootTabIcon(tab: RootTab, waitingCount: Int) {
     } else {
         RootTabGlyph(tab)
     }
+}
+
+@Composable
+private fun RootTab.painter(): Painter = when {
+    icon != null -> rememberVectorPainter(icon)
+    iconRes != null -> painterResource(iconRes)
+    else -> error("RootTab $name has no icon")
 }
 
 @Composable
@@ -127,7 +156,7 @@ data class PendingDeepLink(
 
 /**
  * Adaptive root layout à la Android:
- * - Compact phones (< 600dp): Material 3 bottom [NavigationBar] + predictive back detail stack
+ * - Compact phones (< 600dp): [FloatingTabBar] over the tab + predictive back detail stack, Settings among it
  * - Foldables & Tablets (>= 600dp): Material 3 [NavigationRail] + split List/Detail pane layout
  * - Biometric App Lock curtain when enabled in Settings
  */
@@ -144,6 +173,12 @@ fun RootScreen(
     val deployUi by deployController.ui.collectAsState()
     // A server being deployed is listed in Workspaces, so the tabs show for it too.
     val showsTabs = state.hasComputers || deployUi.showsInWorkspaces
+    val githubLease by fleet.githubAuth.activeLease.collectAsState()
+    val person = remember(settings.githubToken, settings.githubLogin, settings.githubHost, state.machines, githubLease) {
+        accountPerson(settings, state.machines, githubLease)
+    }
+    // Kept here, so Back from a settings page finds the sheet where it was left.
+    val accountList = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
@@ -195,17 +230,46 @@ fun RootScreen(
         if (nav.selectTab(target)) tabRetapTick++
     }
 
+    // Workspaces being made in the background: one opens by itself when the
+    // person is still where they asked for it, else its toast offers it.
+    val creations by fleet.creations.items.collectAsState()
+    // A sheet over the screen: a workspace opened now would land behind it.
+    fun sheetShown(): Boolean = nav.showPair || nav.showDeployServer || nav.showVoice || nav.showAccount ||
+        nav.newWorkspaceTarget != null || nav.newProjectDevice != null
+    fun openCreation(item: PendingCreation, created: Created) {
+        fleet.creations.dismiss(item.id)
+        val pane = created.pane ?: return
+        val key = PaneKey(item.device, pane)
+        nav.push(if (item.request.opens == "shell") DetailRoute.Term(key, item.name) else DetailRoute.Chat(key, item.name))
+    }
+    LaunchedEffect(creations) {
+        creations.forEach { item ->
+            val ready = item.outcome as? CreationOutcome.Ready ?: return@forEach
+            if (item.offered) return@forEach
+            if (item.origin == nav.place && !sheetShown()) {
+                openCreation(item, ready.created)
+            } else {
+                fleet.creations.offer(item.id, ready.created)
+            }
+        }
+    }
+    @Composable
+    fun Creations(modifier: Modifier) = CreationToasts(
+        items = creations,
+        onOpen = { item -> (item.outcome as? CreationOutcome.Ready)?.let { openCreation(item, it.created) } },
+        onRetry = { item -> fleet.creations.retry(item.id, nav.place) },
+        onDismiss = { item -> fleet.creations.dismiss(item.id) },
+        modifier = modifier,
+    )
+
     // What agents driving this app (`sheprd phone`) may know of, and the screens they open.
     val agentBanner by fleet.driver.banner.collectAsState()
     val agentGuide by fleet.driver.guide.collectAsState()
     val agentHighlight by fleet.driver.highlight.collectAsState()
 
     fun showAgent(navigation: AgentDriver.Navigation) {
+        nav.closeAccount()
         when (val route = navigation.route) {
-            is AgentRoute.Chat -> nav.replace(DetailRoute.Chat(route.key, route.title))
-            is AgentRoute.Term -> nav.replace(DetailRoute.Term(route.key, route.title))
-            is AgentRoute.Workspace -> nav.replace(DetailRoute.Workspace(route.key))
-            is AgentRoute.Changes -> nav.replace(DetailRoute.Changes(route.key))
             // A tab at its root: an agent asking for a tab means the tab, not
             // the page last open over it.
             null -> when (val screen = navigation.screen) {
@@ -219,12 +283,13 @@ fun RootScreen(
                     if (nav.front != DetailRoute.Computer(screen.computer)) nav.push(DetailRoute.Computer(screen.computer))
                 else -> Unit
             }
+            else -> nav.replace(DetailRoute.of(route))
         }
     }
 
     LaunchedEffect(unlocked) { fleet.driver.unlocked = unlocked }
-    LaunchedEffect(nav.tab, nav.entries, nav.settingsPage, nav.newWorkspaceTarget, nav.showVoice) {
-        fleet.driver.front = agentFront(nav.tab, nav.settingsPage, nav.front, nav.newWorkspaceTarget, nav.showVoice)
+    LaunchedEffect(nav.tab, nav.entries, nav.settingsPage, nav.newWorkspaceTarget, nav.showVoice, nav.showAccount) {
+        fleet.driver.front = agentFront(nav.tab, nav.settingsPage, nav.front, nav.newWorkspaceTarget, nav.showVoice, nav.showAccount)
     }
     LaunchedEffect(fleet) { fleet.driver.navigations.collect(::showAgent) }
     fun tappedAgent(item: AgentDriver.Banner) {
@@ -299,6 +364,13 @@ fun RootScreen(
     // other than Home goes to Home before Back leaves the app.
     BackHandler(enabled = nav.entries.isEmpty() && nav.tab != RootTab.HOME) { nav.back() }
 
+    ReviewAsker(
+        fleet = fleet,
+        activity = activity,
+        nav = nav,
+        covered = agentGuide != null || agentBanner != null,
+    )
+
     CompositionLocalProvider(LocalAgentHighlight provides agentHighlight) {
     Column(modifier = Modifier.fillMaxSize()) {
     agentGuide?.let { guide ->
@@ -322,14 +394,25 @@ fun RootScreen(
             onOpenComputer = { d -> open(DetailRoute.Computer(d)) },
             onOpenPullRequest = { pr -> open(DetailRoute.PullRequest(pr)) },
             onOpenIssue = { issue -> open(DetailRoute.Issue(issue)) },
+            onOpenLibrary = { query -> open(DetailRoute.Library(query)) },
             onOpenPair = { nav.showPair = true },
             onOpenDeployServer = { nav.showDeployServer = true },
             onDismissFailedDeploy = deployController::dismissFailedDeploy,
             onOpenVoice = { nav.showVoice = true },
             onNewWorkspace = { d, f -> nav.newWorkspaceTarget = d to f },
+            onSearch = { nav.homeSearch = it },
+            place = { nav.place },
             onNewProject = { d -> nav.newProjectDevice = d },
-            onOpenGitHubSettings = { selectTab(RootTab.SETTINGS); nav.settingsPage = SettingsPage.GITHUB },
+            onOpenGitHubSettings = {
+                if (isWide) {
+                    selectTab(RootTab.SETTINGS)
+                    nav.settingsPage = SettingsPage.GITHUB
+                } else {
+                    nav.openSettings(SettingsPage.GITHUB)
+                }
+            },
             onSettingsPageChange = { nav.settingsPage = it },
+            onLeaveSettings = if (isWide) null else ({ nav.back() }),
         )
         val deploying = DeployingServerRow.from(deployUi)
 
@@ -339,6 +422,7 @@ fun RootScreen(
                 tab = tab,
                 scrollToTopTrigger = tabRetapTick,
                 settingsPage = nav.settingsPage,
+                settingsRoot = if (isWide) SettingsPage.HUB else nav.settingsRoot,
                 fleet = fleet,
                 activity = activity,
                 deploying = deploying,
@@ -378,6 +462,7 @@ fun RootScreen(
                     VerticalDivider()
                     Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
                         screenStates.SaveableStateProvider(StackLayer.Tab(nav.tab).stateKey) { TabRoot(nav.tab) }
+                        Creations(Modifier.align(Alignment.BottomCenter).padding(bottom = Tokens.Space.l))
                     }
                     VerticalDivider()
                     PushStackHost(
@@ -403,45 +488,58 @@ fun RootScreen(
                 }
             }
         } else {
-            // Compact Phone Layout: Material 3 NavigationBar + Full-screen Detail Stack.
+            // Compact Phone Layout: FloatingTabBar + Full-screen Detail Stack.
             // The bar belongs to the tab's layer, so it leaves and returns with the tab
             // instead of resizing the screen being pushed or popped.
-            val tabBarShown = nav.entries.isEmpty() && showsTabs
+            val tabBarShown = nav.entries.isEmpty() && nav.tab != RootTab.SETTINGS && showsTabs
+            val systemBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val chrome = if (showsTabs) {
+                TabChrome(
+                    bottomInset = FloatingTabBarInset + systemBar,
+                    person = person,
+                    link = accountLink(state.machines),
+                    onOpenAccount = {
+                        accountList.requestScrollToItem(0)
+                        nav.openAccount()
+                    },
+                )
+            } else {
+                TabChrome()
+            }
             Scaffold(
-                snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (tabBarShown) TabBarHeight else 0.dp)) },
+                snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (tabBarShown) chrome.bottomInset else 0.dp)) },
                 contentWindowInsets = WindowInsets(0),
             ) { padding ->
                 // The tab stays at the bottom of the stack, so popping back reveals it as it was left.
                 PushStackHost(
-                    stack = listOf<StackLayer>(StackLayer.Tab(nav.tab)) + nav.entries.map(StackLayer::Detail),
-                    onPop = { nav.pop() },
+                    stack = nav.phoneTabs().map(StackLayer::Tab) + nav.entries.map(StackLayer::Detail),
+                    onPop = { nav.back() },
                     stateHolder = screenStates,
                     stateKey = StackLayer::stateKey,
                     modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
                     label = "detail_stack",
                 ) { layer ->
                     when (layer) {
-                        is StackLayer.Tab -> Column(Modifier.fillMaxSize()) {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .then(
-                                        if (showsTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars)
-                                        else Modifier.windowInsetsPadding(WindowInsets.navigationBars),
-                                    ),
-                            ) { TabRoot(layer.tab) }
-                            if (showsTabs) {
-                                NavigationBar {
-                                    RootTab.entries.forEach { t ->
-                                        NavigationBarItem(
-                                            selected = nav.tab == t,
-                                            onClick = { selectTab(t) },
-                                            label = { Text(t.label) },
-                                            icon = { RootTabIcon(t, state.waitingCount) },
+                        is StackLayer.Tab -> if (showsTabs && layer.tab != RootTab.SETTINGS) {
+                            Box(Modifier.fillMaxSize()) {
+                                CompositionLocalProvider(LocalTabChrome provides chrome) { TabRoot(layer.tab) }
+                                FloatingTabBar(
+                                    tabs = RootTab.phone.map { t ->
+                                        FloatingTab(
+                                            label = t.label,
+                                            icon = t.painter(),
+                                            selected = layer.tab == t,
+                                            onSelect = { selectTab(t) },
+                                            count = if (t == RootTab.HOME) state.waitingCount else 0,
+                                            countLabel = "${state.waitingCount} waiting on you",
                                         )
-                                    }
-                                }
+                                    },
+                                    onAdd = if (state.hasComputers) ({ nav.newWorkspaceTarget = null to null }) else null,
+                                    modifier = Modifier.align(Alignment.BottomCenter),
+                                )
                             }
+                        } else {
+                            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) { TabRoot(layer.tab) }
                         }
                         is StackLayer.Detail -> Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
                             Detail(layer.entry, showBack = true)
@@ -450,6 +548,16 @@ fun RootScreen(
                     }
                 }
             }
+            // Above the whole stack, so a creation stays in view on any screen:
+            // over the tab bar at a tab's root, else under the top bar, clear of
+            // a chat's composer.
+            Creations(
+                if (tabBarShown) {
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = chrome.bottomInset + Tokens.Space.m)
+                } else {
+                    Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = CreationToastTopOffset)
+                },
+            )
         }
         // A passing note shows unless a guide holds the top.
         agentBanner?.takeIf { agentGuide == null }?.let { banner ->
@@ -484,6 +592,21 @@ fun RootScreen(
         )
     }
 
+    if (nav.showAccount) {
+        AccountSheet(
+            fleet = fleet,
+            person = person,
+            listState = accountList,
+            startsExpanded = nav.accountExpanded,
+            onDismiss = { nav.closeAccount() },
+            actions = AccountSheetActions(
+                onPair = { nav.showPair = true },
+                onOpenComputer = { nav.push(DetailRoute.Computer(it)) },
+                onOpenSettings = { nav.openSettings(it, fromSheet = true) },
+            ),
+        )
+    }
+
     if (nav.showVoice) {
         VoiceCommandSheet(
             fleet = fleet,
@@ -497,6 +620,7 @@ fun RootScreen(
             fleet = fleet,
             initialDevice = dev,
             initialFolder = folder,
+            origin = nav.place,
             onDismiss = { nav.newWorkspaceTarget = null },
             onCreated = { pane -> if (pane != null) nav.push(DetailRoute.Chat(pane, "New Chat")) },
         )
@@ -508,8 +632,8 @@ fun RootScreen(
     }
 }
 
-/** Material 3's navigation bar height, which a snackbar clears while the bar shows. */
-private val TabBarHeight = 80.dp
+/** Room left for a pushed screen's top bar above the creation toasts. */
+private val CreationToastTopOffset = 64.dp
 
 /** One layer of a push stack: a tab's root, a pushed screen, or the split layout's empty pane. */
 private sealed class StackLayer {

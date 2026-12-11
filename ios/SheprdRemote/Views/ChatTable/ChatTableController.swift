@@ -114,6 +114,14 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var hostedHeights: [String: CGFloat] = [:]
     private var heightCacheWidth: CGFloat = 0
 
+    /// Whether the app is in use, as leaving it does not make the chat disappear.
+    var active = true {
+        didSet { store.components.onScreen = appeared && active }
+    }
+    private var appeared = false {
+        didSet { store.components.onScreen = appeared && active }
+    }
+
     private var didInitialScroll = false
     private var atLatest = true
     private var overshot = false
@@ -204,11 +212,13 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         super.viewWillAppear(animated)
         claimBars(for: table)
         follower.resume()
+        appeared = true
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         follower.pause()
+        appeared = false
     }
 
     override func didMove(toParent parent: UIViewController?) {
@@ -395,6 +405,19 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             append("problem", .problem(problem), signature: problem.hashValue)
         }
 
+        // Components go with their messages, not when a filter hides them.
+        if !store.components.isEmpty {
+            let entries = Set(transcript.entries.map { "\($0.id)" })
+            let drawn = Set(nextIDs.compactMap(Self.markdownEntry))
+            store.components.retain { id in
+                guard let entry = Self.markdownEntry(id), entries.contains(entry) else { return false }
+                if case let .markdownBlock(.code(language, text, closed))? = nextRows[id]?.kind {
+                    return ComponentFence.runs(language, text, closed: closed)
+                }
+                return !drawn.contains(entry)
+            }
+        }
+
         let oldIDs = orderedIDs
         let oldRows = rowsByID
         var reconfigureIDs: [String] = []
@@ -462,6 +485,12 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         dataSource.applySnapshotUsingReloadData(ds)
     }
 
+    /// The message a Markdown block's row is part of.
+    private static func markdownEntry(_ id: String) -> String? {
+        let parts = id.split(separator: "/")
+        return parts.count == 3 && parts[0] == "md" ? String(parts[1]) : nil
+    }
+
     private static func idString(_ id: ChatTurnRow.ID) -> String {
         switch id {
         case let .divider(e): "div/\(e)"
@@ -496,7 +525,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             switch block {
             case .paragraph, .heading, .list: ChatTextBlockCell.reuseID
             case .quote: ChatQuoteCell.reuseID
-            case let .code(language, _): HTMLFence.isHTML(language) ? Self.hostedID : ChatCodeCell.reuseID
+            case let .code(language, text, closed):
+                HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed) ? Self.hostedID : ChatCodeCell.reuseID
             case .rule: ChatDividerCell.reuseID
             case .table: Self.hostedID
             }
@@ -579,11 +609,16 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let attr = style.attributedMarkdown(text, color: .secondaryLabel)
                 (cell as? ChatQuoteCell)?.show(attributed: attr, bottomPadding: gap, onOpenURL: openURL)
                 return cell
-            case let .code(language, text) where HTMLFence.isHTML(language):
+            case let .code(language, text, _) where HTMLFence.isHTML(language):
                 return hostedCell(table, indexPath, id: id) {
                     HTMLFenceCard(code: text)
                 }
-            case let .code(language, text):
+            case let .code(language, text, closed) where ComponentFence.runs(language, text, closed: closed):
+                let component = store.components.component(id, source: text)
+                return hostedCell(table, indexPath, id: id) {
+                    ChatComponentCard(component: component)
+                }
+            case let .code(language, text, _):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatCodeCell.reuseID, for: indexPath)
                 (cell as? ChatCodeCell)?.show(language: language, text: text, bottomPadding: gap, style: style)
                 return cell
@@ -704,6 +739,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         let replyAction = actions.sendChatReply
         let pictures = chatPictures
         let device = key.device
+        let pane = key
         let padBottom = bottomPadding ?? spacing
         cell.contentConfiguration = UIHostingConfiguration {
             content()
@@ -713,6 +749,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 .environment(\.chatEffects, effects)
                 .environment(\.interactionReplies, replies)
                 .environment(\.sendChatReply, replyAction)
+                .environment(\.chatPane, pane)
                 .environment(\.chatPictures, pictures)
                 .opensScreenLinks(on: device)
                 .browsesLinks(schemes: MarkdownView.webSchemes)
@@ -773,9 +810,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .quote(text):
                 let attr = style.attributedMarkdown(text, color: .secondaryLabel)
                 computed = style.measureTextView(attr, width: max(width - 13, 20)) + gap
-            case let .code(language, _) where HTMLFence.isHTML(language):
+            case let .code(language, text, closed) where HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed):
                 computed = nil
-            case let .code(_, text):
+            case let .code(_, text, _):
                 computed = ChatCodeCell.height(text: text, bottomPadding: gap, style: style)
             case .rule:
                 computed = 9 + gap

@@ -59,6 +59,7 @@ fun EmptyStateView(
     primaryActionLabel: String? = null,
     primaryActionIcon: ImageVector? = null,
     onPrimaryAction: (() -> Unit)? = null,
+    primaryEnabled: Boolean = true,
     secondaryActionLabel: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
     prominentPrimary: Boolean = true,
@@ -168,6 +169,7 @@ fun EmptyStateView(
                     if (prominentPrimary) {
                         Button(
                             onClick = onPrimaryAction,
+                            enabled = primaryEnabled,
                             shape = RoundedCornerShape(16.dp),
                             contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
                         ) {
@@ -180,6 +182,7 @@ fun EmptyStateView(
                     } else {
                         FilledTonalButton(
                             onClick = onPrimaryAction,
+                            enabled = primaryEnabled,
                             shape = RoundedCornerShape(16.dp),
                             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 11.dp),
                         ) {

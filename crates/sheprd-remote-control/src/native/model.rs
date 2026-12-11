@@ -9,6 +9,7 @@ use crate::{
         favorites::Favorites,
         github::valid_login,
         pull_requests::{PullRequests, Tone, WorkspacePullRequest},
+        recent_workspace::RecentWorkspace,
         tags::ComputerTags,
     },
     hub::{self, ChatRow, Layout, Summary},
@@ -60,6 +61,10 @@ pub(crate) struct Home {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) version: Option<String>,
     pub(crate) workspaces: Vec<Workspace>,
+    /// The commits waiting for this device's signature, by id, which it then
+    /// reads (`GET /api/v2/signing/requests`); none from older servers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) signatures: Vec<String>,
     /// The tags this computer carries; older servers leave them out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) tags: Option<ComputerTags>,
@@ -68,6 +73,11 @@ pub(crate) struct Home {
     /// Older servers leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) shortcuts_ms: Option<u64>,
+    /// What the last workspace a phone made here was made with, which the
+    /// New Workspace form opens with; absent until one is made, and from
+    /// older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recent_workspace: Option<RecentWorkspace>,
     /// Active virtual machine sessions on or borrowed by this computer, and
     /// which chats are using them; older servers leave it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -195,6 +205,10 @@ pub(crate) struct Chat {
 pub(crate) struct ChatSummary {
     pub(crate) connected: bool,
     pub(crate) status: Status,
+    /// Where the chat stands: `starting`, `idle`, `working`, `asking`,
+    /// `sign_in`, `failed`, or `exited`; absent from older computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) standing: Option<sheprd_chat_protocol::Standing>,
     /// The oldest permission request waiting.
     pub(crate) question: Option<Permission>,
     pub(crate) questions: usize,
@@ -465,6 +479,7 @@ impl From<Summary> for ChatSummary {
     fn from(summary: Summary) -> Self {
         Self {
             connected: summary.connected,
+            standing: Some(summary.standing),
             status: summary.status,
             question: summary.question,
             questions: summary.questions,
@@ -679,10 +694,12 @@ impl Home {
             github_hosts: Vec::new(),
             connected: layout.connected,
             waiting,
+            signatures: Vec::new(),
             load,
             working: Some(layout.working),
             tags: Some(tags),
             shortcuts_ms: Some(shortcuts_ms),
+            recent_workspace: None,
             machines: Vec::new(),
             displays: Vec::new(),
             version: Some(version.to_owned()),

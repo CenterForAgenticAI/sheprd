@@ -11,7 +11,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.sheprd.github.GitHubIssueSummary
 import org.sheprd.github.GitHubPullSummary
+import org.sheprd.model.AgentRoute
 import org.sheprd.model.ChangeScope
+import org.sheprd.model.LibraryQuery
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.ui.settings.SettingsPage
@@ -43,6 +45,19 @@ sealed class DetailRoute {
 
     @Serializable @SerialName("issue")
     data class Issue(val issue: GitHubIssueSummary) : DetailRoute()
+
+    /** What was sent in every computer's chats, opened on [query]. */
+    @Serializable @SerialName("library")
+    data class Library(val query: LibraryQuery) : DetailRoute()
+
+    companion object {
+        fun of(route: AgentRoute): DetailRoute = when (route) {
+            is AgentRoute.Chat -> Chat(route.key, route.title)
+            is AgentRoute.Term -> Term(route.key, route.title)
+            is AgentRoute.Workspace -> Workspace(route.key)
+            is AgentRoute.Changes -> Changes(route.key)
+        }
+    }
 }
 
 /** One screen in the detail stack; [id] tells two pushes of the same route apart. */
@@ -61,7 +76,15 @@ data class DetailEntry(val id: Long, val route: DetailRoute) {
 class RootNavigation private constructor(saved: Saved) {
     var tab by mutableStateOf(saved.tab)
         private set
+    /** The tab Settings was opened from, which lies beneath it on a phone and is where Back returns. */
+    var beneathSettings by mutableStateOf(saved.beneathSettings)
+        private set
     var settingsPage by mutableStateOf(saved.settingsPage)
+    /** The settings page at the bottom: the hub, or a page opened by itself. */
+    var settingsRoot by mutableStateOf(saved.settingsRoot)
+        private set
+    /** Whether the account sheet opened Settings, so Back reopens it. */
+    private var settingsFromSheet = saved.settingsFromSheet
     var entries by mutableStateOf(saved.entries)
         private set
     private var nextId = saved.nextId
@@ -69,12 +92,23 @@ class RootNavigation private constructor(saved: Saved) {
     var showPair by mutableStateOf(saved.showPair)
     var showDeployServer by mutableStateOf(saved.showDeployServer)
     var showVoice by mutableStateOf(saved.showVoice)
+    var showAccount by mutableStateOf(saved.showAccount)
+        private set
+    /** Whether the account sheet opens at its full height, as when Back returns to it. */
+    var accountExpanded by mutableStateOf(saved.accountExpanded)
+        private set
     var newWorkspaceTarget by mutableStateOf(saved.newWorkspace?.let { it.device to it.folder })
     var newProjectDevice by mutableStateOf(saved.newProjectDevice)
+    /** The words of Home's search, as it says. */
+    var homeSearch by mutableStateOf("")
 
     constructor() : this(Saved())
 
     val front: DetailRoute? get() = entries.lastOrNull()?.route
+
+    /** Where the person stands, a search on Home included: what is made in the background opens only where it was asked for. */
+    val place: String
+        get() = "$tab:${entries.lastOrNull()?.id}" + if (tab == RootTab.HOME && homeSearch.isNotEmpty()) ":$homeSearch" else ""
 
     fun push(route: DetailRoute) {
         entries = entries + DetailEntry(nextId++, route)
@@ -94,7 +128,31 @@ class RootNavigation private constructor(saved: Saved) {
     /** A tab at its root, closing what was pushed over the previous one. */
     fun showTab(target: RootTab) {
         entries = emptyList()
+        move(target)
+    }
+
+    private fun move(target: RootTab) {
+        if (target == RootTab.SETTINGS && tab != RootTab.SETTINGS) beneathSettings = tab
+        settingsRoot = SettingsPage.HUB
+        settingsFromSheet = false
         tab = target
+    }
+
+    /** Opens [page] by itself over the tab; Back leaves it for the tab, with the account sheet if that [fromSheet] opened it. */
+    fun openSettings(page: SettingsPage, fromSheet: Boolean = false) {
+        move(RootTab.SETTINGS)
+        settingsPage = page
+        settingsRoot = page
+        settingsFromSheet = fromSheet
+    }
+
+    fun openAccount() {
+        accountExpanded = false
+        showAccount = true
+    }
+
+    fun closeAccount() {
+        showAccount = false
     }
 
     /**
@@ -103,32 +161,48 @@ class RootNavigation private constructor(saved: Saved) {
      */
     fun selectTab(target: RootTab): Boolean {
         if (tab == target) return true
-        tab = target
+        move(target)
         if (target != RootTab.SETTINGS) settingsPage = SettingsPage.HUB
         return false
     }
+
+    /** The phone's tabs from the bottom up: Settings lies over the one it was opened from. */
+    fun phoneTabs(): List<RootTab> = if (tab == RootTab.SETTINGS) listOf(beneathSettings, tab) else listOf(tab)
 
     /** Whether Back has somewhere to go inside the app before leaving it. */
     val canGoBack: Boolean get() = entries.isNotEmpty() || tab != RootTab.HOME
 
     /**
-     * Back: pops the detail stack, then returns a tab other than Home to Home, as
-     * Android apps with a bottom bar do. Returns false when Back should leave the app.
+     * Back: pops the detail stack, then Settings to the tab it was opened from, then
+     * returns a tab other than Home to Home, as Android apps with a bottom bar do. Returns false when Back should leave the app.
      */
     fun back(): Boolean = when {
         pop() -> true
+        tab == RootTab.SETTINGS -> {
+            if (settingsFromSheet) {
+                accountExpanded = true
+                showAccount = true
+            }
+            selectTab(beneathSettings)
+            true
+        }
         tab != RootTab.HOME -> { selectTab(RootTab.HOME); true }
         else -> false
     }
 
     private fun saved() = Saved(
         tab = tab,
+        beneathSettings = beneathSettings,
         settingsPage = settingsPage,
+        settingsRoot = settingsRoot,
+        settingsFromSheet = settingsFromSheet,
         entries = entries,
         nextId = nextId,
         showPair = showPair,
         showDeployServer = showDeployServer,
         showVoice = showVoice,
+        showAccount = showAccount,
+        accountExpanded = accountExpanded,
         newWorkspace = newWorkspaceTarget?.let { (device, folder) -> NewWorkspaceTarget(device, folder) },
         newProjectDevice = newProjectDevice,
     )
@@ -139,12 +213,17 @@ class RootNavigation private constructor(saved: Saved) {
     @Serializable
     private data class Saved(
         val tab: RootTab = RootTab.HOME,
+        val beneathSettings: RootTab = RootTab.HOME,
         val settingsPage: SettingsPage = SettingsPage.HUB,
+        val settingsRoot: SettingsPage = SettingsPage.HUB,
+        val settingsFromSheet: Boolean = false,
         val entries: List<DetailEntry> = emptyList(),
         val nextId: Long = 0,
         val showPair: Boolean = false,
         val showDeployServer: Boolean = false,
         val showVoice: Boolean = false,
+        val showAccount: Boolean = false,
+        val accountExpanded: Boolean = false,
         val newWorkspace: NewWorkspaceTarget? = null,
         val newProjectDevice: String? = null,
     )

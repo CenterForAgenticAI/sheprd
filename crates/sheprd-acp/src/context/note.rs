@@ -16,6 +16,9 @@
 //! <recalled>
 //! entries of it that bear on this prompt
 //! </recalled>
+//! <find>
+//! how a finder looks for what a search did not find, and what it knew
+//! </find>
 //! …
 //! </sheprd>
 //! ```
@@ -38,6 +41,8 @@ const MEMORY: &str = "<memory>\n";
 const MEMORY_END: &str = "</memory>\n";
 const RECALLED: &str = "<recalled>\n";
 const RECALLED_END: &str = "</recalled>\n";
+const FIND: &str = "<find>\n";
+const FIND_END: &str = "</find>\n";
 
 /// What decides the advice a note gives: the device, and whether the
 /// person can open paths on the agent's machine there. A phone moving
@@ -143,6 +148,11 @@ pub(super) fn recalled(lines: &str) -> String {
     )
 }
 
+/// The finder block for `guide`, already [`escape`]d.
+pub(super) fn find(guide: &str) -> String {
+    format!("{FIND}{guide}{FIND_END}")
+}
+
 /// `text` with nothing in it that would end the note early or read as
 /// the instructions, chat, memory, or recalled block: only Sheprd writes
 /// those tags.
@@ -156,6 +166,8 @@ pub(super) fn escape(text: &str) -> String {
         .replace(MEMORY.trim_end(), "< memory>")
         .replace("</recalled>", "</ recalled>")
         .replace(RECALLED.trim_end(), "< recalled>")
+        .replace("</find>", "</ find>")
+        .replace(FIND.trim_end(), "< find>")
 }
 
 /// The note Sheprd wrote that `text` starts with, and the person's words

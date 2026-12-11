@@ -130,6 +130,7 @@ fn background_chat_start_failure_flashes_and_discards_brief(cx: &mut gpui::TestA
             view.chats.brief = Some(Brief {
                 endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
                 parent: None,
+                find: false,
                 copy: None,
                 file: brief_path.clone(),
                 from: Some(Agent::Claude),
@@ -387,6 +388,7 @@ fn late_background_restore_failure_does_not_release_newer_claim(cx: &mut gpui::T
             "/tmp/herdr.sock"
         }),
         thread: None,
+        pi_program: None,
     };
     record.write(dir.path()).unwrap();
     assert!(restore::claim(dir.path(), &endpoint).unwrap());

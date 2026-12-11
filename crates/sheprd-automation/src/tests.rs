@@ -5,10 +5,12 @@ use std::convert::Infallible;
 
 mod actions;
 mod budgets;
+mod commit;
 mod declare;
 mod for_each;
 mod next;
 mod plan;
+mod pr;
 mod rail;
 mod samples;
 mod sandbox;

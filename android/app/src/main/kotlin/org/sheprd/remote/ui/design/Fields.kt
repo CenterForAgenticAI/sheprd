@@ -2,15 +2,12 @@ package org.sheprd.remote.ui.design
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -22,17 +19,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import org.sheprd.remote.ui.theme.SheprdTheme
 
 /**
  * A filled text field with no underline or outline: the container-high fill
- * in a rounded shape. Search uses a capsule; the composer uses `Tokens.Radius.lg`.
+ * in a rounded shape. Search uses a capsule. A message to an
+ * agent is written in a [ComposerBar] instead.
  */
 @Composable
 fun FilledField(
@@ -44,6 +42,8 @@ fun FilledField(
     shape: Shape = RoundedCornerShape(Tokens.Radius.lg),
     singleLine: Boolean = false,
     maxLines: Int = if (singleLine) 1 else 5,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     val fill = MaterialTheme.colorScheme.surfaceContainerHigh
     TextField(
@@ -56,6 +56,8 @@ fun FilledField(
         },
         singleLine = singleLine,
         maxLines = maxLines,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
         shape = shape,
         colors = TextFieldDefaults.colors(
             focusedContainerColor = fill,
@@ -82,31 +84,6 @@ fun SearchField(value: String, onValueChange: (String) -> Unit, placeholder: Str
     )
 }
 
-/**
- * The composer's layout: attach, a filled field, then one trailing button that
- * is the microphone while empty and send once there is text.
- */
-@Composable
-fun ComposerBar(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    onAttach: () -> Unit,
-    onSend: () -> Unit,
-    onDictate: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-        IconCircleButton(Icons.Rounded.Add, "Attach", onClick = onAttach)
-        FilledField(value = value, onValueChange = onValueChange, placeholder = placeholder, modifier = Modifier.weight(1f))
-        if (value.isBlank()) {
-            IconCircleButton(Icons.Rounded.Mic, "Dictate", onClick = onDictate)
-        } else {
-            IconCircleButton(Icons.Rounded.ArrowUpward, "Send", onClick = onSend, role = ButtonRole.PROMINENT)
-        }
-    }
-}
-
 @Preview(name = "Fields")
 @Composable
 private fun FieldsPreview() {
@@ -114,8 +91,6 @@ private fun FieldsPreview() {
         Column(Modifier.padding(Tokens.Space.xl), verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
             var query by remember { mutableStateOf("") }
             SearchField(query, { query = it }, "Workspaces, chats, terminals")
-            var draft by remember { mutableStateOf("Ship it") }
-            ComposerBar(draft, { draft = it }, "Message Claude", onAttach = {}, onSend = {}, onDictate = {})
         }
     }
 }

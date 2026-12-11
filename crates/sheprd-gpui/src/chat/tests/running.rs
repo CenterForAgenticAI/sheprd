@@ -159,6 +159,102 @@ fn the_agent_row_spins_while_a_shell_runs_after_the_turn(cx: &mut TestAppContext
     );
 }
 
+/// What the chat's agent row, its tab, and its workspace show.
+fn shown_statuses(
+    view: &Entity<SheprdWindow>,
+    cx: &mut VisualTestContext,
+) -> [sheprd_client::protocol::AgentStatus; 3] {
+    let row = row_status(view, cx);
+    view.read_with(cx, |view, _| {
+        let snapshot = view.live.snapshot.as_deref().unwrap();
+        let tab = &snapshot.agents[0].tab_id;
+        let tab = snapshot.tabs.iter().find(|t| t.tab_id == *tab).unwrap();
+        let sessions = view.shown_sessions(0);
+        let workspace = sessions.workspace(&snapshot.agents[0].workspace_id);
+        [
+            row,
+            view.herdr_tab_status(snapshot, tab).0,
+            workspace.unwrap().status,
+        ]
+    })
+}
+
+#[gpui::test]
+fn the_row_its_tab_and_its_workspace_follow_the_chat_before_the_daemon(cx: &mut TestAppContext) {
+    use sheprd_client::protocol::AgentStatus;
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    // The daemon's copy never moves: a report it lost.
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot.agents[0].agent_status = AgentStatus::Idle;
+        snapshot.agents[0].focused = true;
+        let (tab, workspace) = (
+            snapshot.agents[0].tab_id.clone(),
+            snapshot.agents[0].workspace_id.clone(),
+        );
+        for shown in &mut snapshot.tabs {
+            if shown.tab_id == tab {
+                shown.agent_status = AgentStatus::Idle;
+            }
+        }
+        for shown in &mut snapshot.workspaces {
+            if shown.workspace_id == workspace {
+                shown.agent_status = AgentStatus::Idle;
+            }
+        }
+    });
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Working;
+    let mut stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        },
+        cx,
+    );
+    assert_eq!(shown_statuses(&view, cx), [AgentStatus::Working; 3]);
+
+    let statuses = [
+        (
+            Status::Failed {
+                message: "no answer".into(),
+                restarts: false,
+            },
+            AgentStatus::Blocked,
+        ),
+        (Status::Idle, AgentStatus::Idle),
+    ];
+    for (seq, (status, expected)) in (1..).zip(statuses) {
+        send(
+            &mut stream,
+            &ServerMessage::Change {
+                change: Change::Status { status },
+                cursor: cursor(1, seq),
+            },
+        );
+        wait_until(|| {
+            poll(&view, &program, cx);
+            shown_statuses(&view, cx) == [expected; 3]
+        });
+    }
+    // What acts on the status, such as a wait, still follows the daemon.
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.live.agent_status("w1:p1"), Some(AgentStatus::Idle));
+    });
+
+    // A chat this window lost says nothing more: the daemon's word stands.
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot.agents[0].agent_status = AgentStatus::Blocked;
+    });
+    assert_eq!(row_status(&view, cx), AgentStatus::Idle);
+    view.update(cx, |view, _| view.chats = Default::default());
+    assert_eq!(row_status(&view, cx), AgentStatus::Blocked);
+}
+
 fn monitor(call_id: &str, state: ActivityState) -> Activity {
     Activity {
         call_id: call_id.into(),

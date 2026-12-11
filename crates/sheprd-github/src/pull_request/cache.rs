@@ -568,6 +568,14 @@ impl Cache {
         self.peek_input(view, &input)
     }
 
+    /// Changes whenever any window's lookup may have changed an answer, for
+    /// a view that prepared its text from them.
+    pub fn revision(&self) -> u64 {
+        self.store
+            .try_borrow()
+            .map_or(self.seen, |store| store.revision)
+    }
+
     /// Pure cache read of exactly `input`'s pull request, as `peek` is for a
     /// row named by daemon metadata. A local space without that metadata is
     /// looked up by its directory, which only its own input matches.
@@ -577,6 +585,15 @@ impl Cache {
     pub fn by_url(&self, url: &str) -> Option<Ref<'_, PullRequest>> {
         let store = self.store.try_borrow().ok()?;
         Ref::filter_map(store, |store| store.by_url(url)).ok()
+    }
+
+    /// Whether a checkout's lookup, which refreshes on its own, holds the
+    /// pull request at `url`, rather than [`Self::by_url`] answering only
+    /// from what it remembers of a dropped one.
+    pub fn has_live(&self, url: &str) -> bool {
+        self.store
+            .try_borrow()
+            .is_ok_and(|store| store.live_by_url(url))
     }
 
     pub fn peek_input(&self, view: &View, input: &Input) -> Option<Ref<'_, PullRequest>> {

@@ -23,7 +23,7 @@ impl SheprdWindow {
                 cx,
             )
         };
-        let Some(setup) = &self.menu.nearby_setup else {
+        let Some(setup) = &self.menu.add.nearby_setup else {
             return frame(div(), cx);
         };
         let theme = &self.theme;
@@ -131,8 +131,8 @@ impl SheprdWindow {
                         .bg(rgb(theme.active))
                         .cursor_pointer()
                         .child(fl!("devices-nearby-confirm-host-key-trust"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.confirm_remote_host(window, cx);
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm_remote_host(cx);
                         })),
                 )
             });

@@ -57,8 +57,9 @@ fn each_file_copying_to_the_host_shows_its_progress_and_can_be_cancelled(cx: &mu
     // Seeded as the worker leaves it, on a chat whose agent runs on a host;
     // polling again would rebind the pane to the fixture's local route.
     view.update(cx, |view, cx| {
+        let route = Route::Ssh("penso@r-c122c28593608ee9.sheprd.invalid".into());
         let pane = view.chats.panes_mut().next().unwrap();
-        pane.target.route = Route::Ssh("penso@r-c122c28593608ee9.sheprd.invalid".into());
+        pane.target.route = route.clone();
         // The first file is out, the second halfway, the third waits.
         pane.uploads.push(Upload::sample(
             &["crash.log", "shot.png", "trace.json"],
@@ -66,6 +67,7 @@ fn each_file_copying_to_the_host_shows_its_progress_and_can_be_cancelled(cx: &mu
             6_000_000,
         ));
         pane.uploading = 3;
+        view.chats.set_selected_route(Some(route));
         view.redraw_terminal(cx);
         cx.notify();
     });

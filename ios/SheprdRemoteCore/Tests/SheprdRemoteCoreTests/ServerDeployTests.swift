@@ -24,6 +24,25 @@ struct ServerDeployTests {
         #expect(DropletSizing.resolve(desiredSlug: "c-8", in: "missing", from: sampleSizes) == nil)
     }
 
+    @Test func sizeSearchMatchesPresetNamesSlugsAndAmounts() {
+        let sizes = ServerPreset.allCases.map(\.fallbackSize)
+        #expect(DropletSizing.search(sizes, query: "  ") == sizes)
+        #expect(DropletSizing.search(sizes, query: "Fast").map(\.slug) == ["c-8"])
+        #expect(DropletSizing.search(sizes, query: "120 GB").map(\.slug) == ["c-60"])
+        #expect(DropletSizing.search(sizes, query: "basic").map(\.slug) == ["s-4vcpu-8gb"])
+        #expect(DropletSizing.search(sizes, query: "c-4").map(\.slug) == ["c-48"])
+        #expect(DropletSizing.search(sizes, query: "nothing").isEmpty)
+    }
+
+    @Test func sizeNamesItsPresetSpecsAndMonthlyPrice() {
+        let ultra = ServerPreset.ultra.fallbackSize
+        #expect(ultra.preset == .ultra)
+        #expect(ultra.specs == "48 vCPU · 96 GB · 600 GB NVMe")
+        #expect(ultra.monthlyPrice == "$1,008/mo")
+        #expect(ServerPreset.standard.fallbackSize.monthlyPrice == "$48/mo")
+        #expect(sampleSizes[3].preset == nil)
+    }
+
     @Test func validatesNameAndDomain() throws {
         #expect(try ServerCloudInit.normalizeServerName("My-Server-1") == "my-server-1")
         #expect(throws: ServerCloudInit.ValidationError.self) {

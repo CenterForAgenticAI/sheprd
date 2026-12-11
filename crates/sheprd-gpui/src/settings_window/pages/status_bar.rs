@@ -204,6 +204,34 @@ impl SettingsWindow {
             .child(
                 ui::row(
                     theme,
+                    "status-suggestions",
+                    fl!("settings-status-suggestions"),
+                )
+                .description(fl!("settings-status-suggestions-description"))
+                .switch(self.preference_toggle(
+                    "status-suggestions-toggle",
+                    items.suggestions,
+                    Preference::StatusBar(Edit::Suggestions(!items.suggestions)),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "status-device-tags",
+                    fl!("settings-status-device-tags"),
+                )
+                .description(fl!("settings-status-device-tags-description"))
+                .switch(self.preference_toggle(
+                    "status-device-tags-toggle",
+                    items.device_tags,
+                    Preference::StatusBar(Edit::DeviceTags(!items.device_tags)),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
                     "status-keep-awake",
                     fl!("settings-status-keep-awake"),
                 )

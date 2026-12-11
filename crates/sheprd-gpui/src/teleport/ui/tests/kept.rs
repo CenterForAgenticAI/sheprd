@@ -131,9 +131,10 @@ fn the_window_follows_to_a_kept_workspace(cx: &mut TestAppContext) {
 fn a_full_workspace_list_refuses_the_move_before_it_starts(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     cx.update(|window, cx| {
-        let scope = Scope::endpoint("full");
+        // The destination's host is full; other hosts' room does not help.
+        let scope = view.read(cx).endpoint_scope(&candidate().place.endpoint_id);
         Store::update(cx, |store| {
-            while store.kept_room() > 0 {
+            while store.kept_room(&scope) > 0 {
                 store.keep_workspace(&scope, "w", "/w", false).unwrap();
             }
         });

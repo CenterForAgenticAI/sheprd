@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent
 use ratatui::text::Line;
 use sheprd_chat_protocol::{
     Attachment, ByeReason, Change, Command, Cursor, Device, EntryId, MAX_ATTACHMENTS, Origin,
-    Rejection, ServerMessage, Status, Transcript, Via,
+    Rejection, ServerMessage, Standing, Status, Transcript, Via,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -194,6 +194,26 @@ impl View {
                 self.cursor = Some(cursor);
                 self.cache.clear();
             }
+            ServerMessage::DeltaSnapshot(delta) => {
+                let valid = self.cursor.is_some_and(|known| {
+                    known.epoch == delta.cursor.epoch
+                        && known.seq == delta.base_seq
+                        && delta.cursor.seq >= delta.base_seq
+                });
+                if !valid || self.transcript.apply_delta(&delta, false).is_err() {
+                    self.cursor = None;
+                    return Received::Resync;
+                }
+                self.cursor = Some(delta.cursor);
+                if delta.truncated_before.is_some() {
+                    let entries = &self.transcript.entries;
+                    self.cache
+                        .retain(|id, _| entries.binary_search_by_key(id, |entry| entry.id).is_ok());
+                }
+                for entry in &delta.entries {
+                    self.cache.remove(&entry.id);
+                }
+            }
             ServerMessage::Change { change, cursor } => {
                 let follows = self.cursor.is_some_and(|known| {
                     known.epoch == cursor.epoch && known.seq + 1 == cursor.seq
@@ -205,7 +225,9 @@ impl View {
                 self.cursor = Some(cursor);
                 self.invalidate(&change);
             }
-            ServerMessage::History { .. } => {}
+            ServerMessage::History { .. }
+            | ServerMessage::Media { .. }
+            | ServerMessage::Outline { .. } => {}
             ServerMessage::Ack { rejected, .. } => {
                 self.flash = rejected.map(|rejected: Rejection| rejected.to_string());
             }
@@ -496,14 +518,21 @@ impl View {
 
 /// The program status this view reports to the terminal (OSC 7501).
 pub(crate) fn program_status(transcript: &Transcript) -> &'static str {
-    if transcript.is_blocked() {
-        return "blocked:kind=permission";
-    }
-    match transcript.status {
-        Status::Starting | Status::Working => "working",
-        Status::Idle => "idle",
-        Status::Failed { .. } => "error",
-        Status::Exited { .. } => "done",
+    match transcript.standing() {
+        Standing::Asking
+            if transcript
+                .permissions
+                .first()
+                .is_some_and(|permission| permission.question.is_some()) =>
+        {
+            "blocked:kind=question"
+        }
+        Standing::Asking => "blocked:kind=permission",
+        Standing::SignIn => "blocked:kind=auth",
+        Standing::Starting | Standing::Working => "working",
+        Standing::Idle => "idle",
+        Standing::Failed => "error",
+        Standing::Exited => "done",
     }
 }
 

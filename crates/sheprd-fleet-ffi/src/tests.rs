@@ -10,6 +10,7 @@ use sheprd_remote_control::control::fleet::{
 };
 
 mod abi;
+mod announcements;
 mod drafting;
 mod replica;
 mod vectors;

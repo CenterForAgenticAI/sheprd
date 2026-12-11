@@ -44,7 +44,7 @@ impl Schedule {
         anchor: Option<Timestamp>,
     ) -> Option<Timestamp> {
         match self {
-            Self::Manual => None,
+            Self::Manual | Self::Commit { .. } | Self::PullRequest { .. } => None,
             Self::Every { seconds } => {
                 let step = i64::try_from(*seconds).ok().filter(|step| *step > 0)?;
                 let anchor = anchor.unwrap_or(after);

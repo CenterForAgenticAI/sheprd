@@ -26,10 +26,15 @@ struct PendingCreation: Identifiable, Equatable {
     /// `AppModel.navigations` when the form closed: the workspace opens by
     /// itself only if the person has not moved since.
     let navigations: Int
+    /// What the form was created with, remembered once it is made.
+    let choices: RecentWorkspace.Made?
     var step: CreationStep
     /// The computer has not answered the last few checks.
     var waiting = false
     var outcome: Outcome?
+    /// The person closed its toast while it was being made: it is followed
+    /// to the end only to remember its choices.
+    var closed = false
 }
 
 extension AppModel {
@@ -40,9 +45,41 @@ extension AppModel {
     /// How long a made workspace the person moved away from stays offered.
     static let creationReadyFor: Duration = .seconds(30)
 
+    /// What the last workspace was made with, from this phone or another:
+    /// the New Workspace form opens with it. One still being made counts
+    /// here, so the next can be asked for at once; if it fails, the one
+    /// before it stands.
+    var recentWorkspace: RecentWorkspace.Made? {
+        creations.last { $0.outcome == nil && $0.choices != nil && $0.started > ownRecentAsked }?.choices
+            ?? RecentWorkspace.latest(local: ownRecentWorkspace, homes: fleet.machines.map { ($0.id, $0.home) })
+    }
+
+    /// Keeps what a workspace was just made with, and tells its computer, whose
+    /// home tells the person's other phones. One too old to answers 404,
+    /// and this phone alone remembers. `asked` is when Create was tapped:
+    /// of several made at once, the last asked for stands.
+    func remember(_ made: RecentWorkspace.Made, asked: Date) {
+        guard asked > ownRecentAsked else { return }
+        ownRecentAsked = asked
+        var made = made
+        made.workspace.updatedMs = UInt64(max(Date.now.timeIntervalSince1970, 0) * 1000)
+        ownRecentWorkspace = made
+        Task { [made] in
+            guard let kept = try? await fleet.call(made.device, { client, token in
+                try await client.madeWorkspace(made.workspace, bearer: token)
+            }), ownRecentWorkspace == made else { return }
+            // By the computer's clock, as the other phones read it.
+            ownRecentWorkspace?.workspace.updatedMs = kept.updatedMs
+        }
+    }
+
     /// Asks `device` to make `request` in the background. False when the
     /// computer is too old to, and the caller waits for it instead.
-    func startCreation(_ request: NewWorkspaceRequest, device: String, tabTitle: String) async throws -> Bool {
+    /// `choices` are remembered once it is made. `moves` is `navigations`
+    /// when the person asked, if that was a while before this call.
+    func startCreation(
+        _ request: NewWorkspaceRequest, device: String, tabTitle: String, choices: RecentWorkspace.Made? = nil, moves: Int? = nil
+    ) async throws -> Bool {
         let accepted: CreationAccepted
         do {
             accepted = try await fleet.call(device) { client, token in
@@ -60,10 +97,14 @@ extension AppModel {
             .first { !$0.isEmpty } ?? "workspace"
         let item = PendingCreation(
             device: device, remote: accepted.id, request: request, tabTitle: tabTitle,
-            name: named, started: .now, navigations: navigations, step: accepted.step
+            name: named, started: .now, navigations: moves ?? navigations, choices: choices, step: accepted.step
         )
         creations.append(item)
-        Task { await follow(item.id) }
+        Task {
+            await follow(item.id)
+            // Closed, its outcome has nowhere to show.
+            if creations.contains(where: { $0.id == item.id && $0.closed }) { dismissCreation(item.id) }
+        }
         return true
     }
 
@@ -78,7 +119,7 @@ extension AppModel {
             dismissCreation(id)
             Task {
                 do {
-                    if try await !startCreation(item.request, device: item.device, tabTitle: item.tabTitle) {
+                    if try await !startCreation(item.request, device: item.device, tabTitle: item.tabTitle, choices: item.choices) {
                         notice = "This computer's Sheprd is too old to create workspaces in the background. Update it, or create the workspace again."
                     }
                 } catch {
@@ -87,6 +128,16 @@ extension AppModel {
             }
         case nil:
             break
+        }
+    }
+
+    /// Closes its toast. The computer still makes one that is under way.
+    func closeCreation(_ id: PendingCreation.ID) {
+        guard let item = creations.first(where: { $0.id == id }) else { return }
+        if item.outcome == nil, item.choices != nil {
+            update(id) { $0.closed = true }
+        } else {
+            dismissCreation(id)
         }
     }
 
@@ -145,6 +196,8 @@ extension AppModel {
     /// otherwise the toast offers it for a while.
     private func finish(_ id: PendingCreation.ID, _ created: Created) {
         guard let item = creations.first(where: { $0.id == id }) else { return }
+        if let choices = item.choices { remember(choices, asked: item.started) }
+        guard !item.closed else { return dismissCreation(id) }
         if navigations == item.navigations {
             dismissCreation(id)
             open(created, of: item)

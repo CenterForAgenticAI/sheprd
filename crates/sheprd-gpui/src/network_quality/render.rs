@@ -22,18 +22,6 @@ impl SheprdWindow {
         let reading = super::reading(cx)?;
         reading.latest()?;
         let theme = &self.theme;
-        let colored =
-            |text: String, color: u32| div().flex_none().text_color(rgb(color)).child(text);
-        let latency = match reading.latency() {
-            Some(latency) => {
-                let milliseconds = millis(latency);
-                colored(
-                    fl!("network-quality-latency", ms = format!("{milliseconds:.0}")),
-                    graded(milliseconds, LATENCY_WARN_MS, LATENCY_CRITICAL_MS, theme),
-                )
-            }
-            None => colored(fl!("network-quality-offline"), theme.ink(theme.palette[1])),
-        };
         let spoken = match (reading.latency(), reading.loss_percent()) {
             (Some(latency), Some(loss)) => fl!(
                 "network-quality-spoken-loss",
@@ -46,22 +34,12 @@ impl SheprdWindow {
             ),
             (None, _) => fl!("network-quality-spoken-offline"),
         };
-        let loss = reading.loss_percent().map(|loss| {
-            colored(
-                format!("{loss:.0}%"),
-                graded(loss, LOSS_WARN, LOSS_CRITICAL, theme),
-            )
-        });
         Some(
-            div()
+            figures(reading.latency(), reading.loss_percent(), theme)
                 .id("network-quality")
                 .debug_selector(|| "network-quality".into())
                 .role(Role::Label)
                 .aria_value(spoken)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(5.))
                 // CPU and memory's 6px padding and the bar's 6px gap
                 // already sit on the left, and the bar's gap and the next
                 // button's 8px padding on the right; these margins bring both
@@ -69,17 +47,44 @@ impl SheprdWindow {
                 .ml(px(-2.))
                 .mr(px(-4.))
                 .h_full()
-                .tooltip(tooltip(reading, theme))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(rgb(theme.muted))
-                        .child(fl!("network-quality-label")),
-                )
-                .child(latency)
-                .children(loss),
+                .tooltip(tooltip(reading, theme)),
         )
     }
+}
+
+/// `NET 31ms 0%`, or that the machine is offline without a `latency`.
+/// Settings' live preview draws sample figures with it too.
+pub(crate) fn figures(latency: Option<Duration>, loss: Option<f32>, theme: &Theme) -> Div {
+    let colored = |text: String, color: u32| div().flex_none().text_color(rgb(color)).child(text);
+    let latency = match latency {
+        Some(latency) => {
+            let milliseconds = millis(latency);
+            colored(
+                fl!("network-quality-latency", ms = format!("{milliseconds:.0}")),
+                graded(milliseconds, LATENCY_WARN_MS, LATENCY_CRITICAL_MS, theme),
+            )
+        }
+        None => colored(fl!("network-quality-offline"), theme.ink(theme.palette[1])),
+    };
+    let loss = loss.map(|loss| {
+        colored(
+            format!("{loss:.0}%"),
+            graded(loss, LOSS_WARN, LOSS_CRITICAL, theme),
+        )
+    });
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.))
+        .child(
+            div()
+                .flex_none()
+                .text_color(rgb(theme.muted))
+                .child(fl!("network-quality-label")),
+        )
+        .child(latency)
+        .children(loss)
 }
 
 fn millis(duration: Duration) -> f32 {

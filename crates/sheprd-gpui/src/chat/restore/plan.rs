@@ -4,7 +4,7 @@
 //! the line typed into the shell.
 
 use crate::teleport::ProcessInfo;
-use sheprd_chat_protocol::{EndpointId, TOKEN, restore};
+use sheprd_chat_protocol::{EndpointId, PI_PROGRAM_ENV, TOKEN, restore};
 use sheprd_client::{protocol::ClientShellSnapshot, quoted_line};
 use std::{
     collections::{HashMap, HashSet},
@@ -318,21 +318,32 @@ pub(in crate::chat) fn settle(
 /// `program`. `sh` runs it, so it reads the same from bash, zsh, fish, or
 /// nushell; each argument rides as its own single-quoted word, and a value
 /// holding a quote or a control character makes no line at all. A leading
-/// space keeps it out of the history of shells that honor that.
+/// space keeps it out of the history of shells that honor that. A Pi chat's
+/// record also names the pi-family program its session belongs to, which
+/// rides as an `env` assignment so the resume starts that program even when
+/// the restored shell's own environment names none.
 pub(in crate::chat) fn line(program: &Path, record: &restore::Record) -> Option<String> {
     let program = program.to_str()?;
     let thread = record.thread.map(|thread| thread.to_string());
-    let mut words = vec![program, "--resume", record.session.as_str()];
+    let mut words: Vec<String> = Vec::new();
+    if let Some(pi_program) = record.pi_program {
+        words.push("env".to_owned());
+        words.push(format!("{PI_PROGRAM_ENV}={}", pi_program.name()));
+    }
+    words.push(program.to_owned());
+    words.push("--resume".to_owned());
+    words.push(record.session.clone());
     if let Some(thread) = &thread {
-        words.extend(["--thread", thread.as_str()]);
+        words.extend(["--thread".to_owned(), thread.clone()]);
     }
     if record.adapter {
-        words.push("--acp");
+        words.push("--acp".to_owned());
     }
-    words.push(record.agent.name());
+    words.push(record.agent.name().to_owned());
     if !restore::session_id_is_plain(&record.session) {
         return None;
     }
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     quoted_line(&words)
 }
 

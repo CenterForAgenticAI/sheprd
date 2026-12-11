@@ -270,6 +270,21 @@ impl<R: FnMut(Update)> Session<R> {
         self.switch(agent, available, true);
     }
 
+    /// Starts an agent that failed or exited again, as the person asked.
+    pub(super) fn restart_stopped(&mut self) -> Result<(), Rejection> {
+        if !matches!(
+            self.transcript.status,
+            Status::Failed { .. } | Status::Exited { .. }
+        ) {
+            return Err(Rejection::NotReady);
+        }
+        if !self.restarts() {
+            return Err(Rejection::Unsupported);
+        }
+        self.restart();
+        Ok(())
+    }
+
     pub(super) fn switch_after_auth(&mut self, agent: Agent) {
         self.switch(agent, vec![agent], true);
     }
@@ -385,6 +400,7 @@ impl<R: FnMut(Update)> Session<R> {
         let cursor = Cursor::new_epoch();
         self.epoch = cursor.epoch;
         self.seq = cursor.seq;
+        self.entry_seqs.clear();
         self.log.clear();
         self.log_bytes = 0;
         let snapshot = ServerMessage::Snapshot {
@@ -419,7 +435,7 @@ impl<R: FnMut(Update)> Session<R> {
         if !restart {
             (self.report)(Update::Harness(agent));
         }
-        self.report_activity();
+        self.report_standing();
         self.launch = Some(agent);
     }
 

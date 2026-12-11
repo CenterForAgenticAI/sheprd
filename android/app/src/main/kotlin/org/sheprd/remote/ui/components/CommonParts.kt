@@ -42,16 +42,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.sheprd.model.AppFeedback
 import org.sheprd.model.LinkOpening
+import org.sheprd.model.ReplyLink
+import org.sheprd.model.RowText
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.theme.SheprdColors
-import kotlin.math.abs
+
+/** Opens Sheprd's page in the Play Store app, or on the web without one. */
+fun openStorePage(context: Context) {
+    val store = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${AppFeedback.PLAY_PACKAGE}"))
+        .setPackage("com.android.vending")
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(store) }
+        .onFailure { openWebLink(context, AppFeedback.STORE_URL, LinkOpening.IN_APP) }
+}
 
 /** Opens a web URL either in an Android Custom Tab or the system browser per Settings. */
 fun openWebLink(context: Context, url: String, opening: LinkOpening) {
+    if (!ReplyLink.isWeb(url)) return
     val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
-    val scheme = uri.scheme?.lowercase()
-    if (scheme != "http" && scheme != "https") return
     if (opening == LinkOpening.IN_APP) {
         runCatching {
             CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, uri)
@@ -191,13 +201,5 @@ fun PlaceLabel(
     )
 }
 
-fun relativeTimeLabel(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {
-    if (timestampMs <= 0L) return ""
-    val diffSec = abs(nowMs - timestampMs) / 1000L
-    return when {
-        diffSec < 60 -> "now"
-        diffSec < 3600 -> "${diffSec / 60}m"
-        diffSec < 86_400 -> "${diffSec / 3600}h"
-        else -> "${diffSec / 86_400}d"
-    }
-}
+fun relativeTimeLabel(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String =
+    RowText.age(timestampMs, nowMs)

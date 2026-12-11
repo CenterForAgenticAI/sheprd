@@ -3,8 +3,9 @@
 Run with Bash; packaging scripts never build or execute the GUI, bundle a daemon,
 or publish artifacts. Output directories must already exist. Existing
 artifacts are refused. Versions are calendar versions `YYYYMMDD.COUNTER`: an
-eight-digit UTC date and a same-day counter starting at 1, without `v`,
-prerelease/build suffixes, or leading zeros.
+eight-digit UTC date (the commit's) and a counter, without `v`,
+prerelease/build suffixes, or leading zeros. The counter is the release
+workflow's run number, which a rerun keeps, so no two runs pick the same version.
 
 ## Build Identity
 
@@ -75,7 +76,8 @@ requires its ref to be exactly `refs/heads/release/<expected_sha>` and the
 commit to be on `main`; every other release job requires a `release/` ref.
 The signatures therefore name `release.yml@refs/heads/release/<sha>`, which
 `verify-release.sh` reads from the first certificate and accepts only for the
-tag's own commit, besides `refs/heads/main` for releases made before.
+tag's own commit, besides `refs/heads/main` for a merge's beta and for releases
+made before.
 
 ```sh
 cargo install cargo-about --version 0.9.2 --locked --features cli
@@ -224,7 +226,9 @@ the runner (`smoke`), checking the files, their subsystems, `sheprd.exe`'s
 output, the Start menu shortcut's target (the launcher) and AppUserModelID,
 the user `PATH` entry, and the Settings entry, and that an update and the
 uninstaller stop a running automation daemon under either name (the update starts the
-new copy again) rather than failing to replace it. CI's `windows-package` job runs the same
+new copy again) rather than failing to replace it, and that an update with
+a running `herdr-core.exe` moves it aside (`herdr-core-*.old`, still running)
+and installs the new one rather than aborting. CI's `windows-package` job runs the same
 optimized build, packaging, installer build, and install/uninstall check on
 `windows-2025` for any pull request that changes their inputs
 (`scripts/ci-changes.sh` lists them), and the required gate then requires it. The installer is per-user (no elevation),
@@ -462,7 +466,23 @@ set before making it public; Homebrew still verifies and uses only the final DMG
 
 ## Beta Channel
 
-`just release-beta` publishes a normal release as a GitHub prerelease and skips
+Every merge to `main` that changes the desktop app publishes a beta by itself:
+`release.yml` runs on the push, on `main` rather than a `release/<sha>` branch,
+always as a beta. A newer merge never cancels the one still going: it waits,
+and only the newest waiting merge runs once it finishes. Its `paths` are
+the same list as `ci.yml`'s, so a merge that starts no beta (documentation, the
+phone apps, the websites) runs no CI on `main` either and cannot replace the run
+the beta waits for, which queues behind the one already going. Only merges by the owner publish, as only those run CI.
+
+Nobody approves these runs, so the `release` environment has no required
+reviewers. This is the owner's decision: the only reviewer was the owner, the same
+account the signing jobs already require, so approval was never a second person's.
+What protects its keys instead: it deploys only from `main` and
+`release/*`, only administrators may create or update `release/**` branches (a
+repository ruleset), and the signing jobs require the owner as the actor.
+`homebrew`, which only stable releases reach, keeps its reviewer.
+
+`just release-beta` publishes the same thing by hand, as a GitHub prerelease without
 Homebrew; `just release-promote VERSION` runs `.github/workflows/promote.yml` to
 make that published beta the latest stable release and update the tap, without
 rebuilding or re-uploading anything. `generate-changelog.sh VERSION OUTPUT_DIR
@@ -655,7 +675,7 @@ must not persist credentials. Do not switch to `pull_request_target` to run PR
 code or add a privileged `workflow_run` consumer of PR artifacts. CI caches are
 public data: never place credentials in them. Release builds use their own
 workflow and must not consume fork-produced artifacts or caches; signing and
-publication retain their owner and `release/` branch restrictions and
+publication retain their owner and `main` or `release/` branch restrictions and
 protected environments.
 
 After changing this policy, validate with a real external fork: confirm its run

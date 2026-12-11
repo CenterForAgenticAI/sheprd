@@ -65,7 +65,8 @@ impl Counts {
             ActivityPanel::Workspaces
             | ActivityPanel::Usage
             | ActivityPanel::Traces
-            | ActivityPanel::Memory => None,
+            | ActivityPanel::Memory
+            | ActivityPanel::Library => None,
             ActivityPanel::Ports => Some(self.ports),
             ActivityPanel::PullRequests => Some(self.pull_requests),
             ActivityPanel::Issues => Some(self.issues),

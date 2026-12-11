@@ -1,4 +1,7 @@
 [versions]
+# Both are in GitHub's Ubuntu runner image, so CI has nothing to install.
+ndk = "27.3.13750724"
+cmake = "3.31.5"
 agp = "8.9.1"
 kotlin = "2.1.20"
 coroutines = "1.10.1"
@@ -7,7 +10,7 @@ composeBom = "2025.04.01"
 activityCompose = "1.10.1"
 lifecycle = "2.8.7"
 navigation = "2.8.9"
-coreKtx = "1.16.0"
+coreKtx = "1.17.0"
 appcompat = "1.7.0"
 biometric = "1.1.0"
 browser = "1.8.0"
@@ -22,7 +25,9 @@ coil = "3.1.0"
 firebaseMessaging = "24.1.1"
 googleServices = "4.4.2"
 profileinstaller = "1.4.1"
+playReview = "2.0.2"
 junit = "4.13.2"
+robolectric = "4.16"
 material3Adaptive = "1.1.0"
 
 [libraries]
@@ -48,6 +53,7 @@ androidx-datastore-preferences = { module = "androidx.datastore:datastore-prefer
 
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui" }
+androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 androidx-compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
 androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
@@ -66,11 +72,15 @@ androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", versi
 androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 
+coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
 androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
 
+play-review-ktx = { module = "com.google.android.play:review-ktx", version.ref = "playReview" }
+
 junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

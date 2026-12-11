@@ -12,6 +12,7 @@ import Testing
             case let .bubble(effect, _): "bubble:\(effect.rawValue)"
             case let .interaction(item): "interaction:\(item.directive.rawValue)"
             case let .cue(cue): "cue:\(cue.rawValue)"
+            case let .buttons(row): "buttons:" + row.map(\.label).joined(separator: ",")
             }
         }
         return parts + (message.screen.map { ["screen:\($0.rawValue)"] } ?? [])
@@ -20,7 +21,7 @@ import Testing
     private static func words(_ block: MarkdownBlock) -> String {
         switch block {
         case let .paragraph(text): text.replacingOccurrences(of: "\n", with: " ")
-        case let .code(_, text): "code:" + text
+        case let .code(_, text, _): "code:" + text
         default: "\(block)"
         }
     }

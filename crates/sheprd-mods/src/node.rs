@@ -5,7 +5,13 @@
 use crate::{Data, names::named};
 use sheprd_commands::Command;
 
+mod kit;
 mod read;
+
+pub use kit::{
+    Card, Chart, ChartKind, Choice, Code, Column, Diagram, Input, Look, Metric, Point, Slider,
+    Table, TableRow, changed,
+};
 
 pub(crate) use read::{command_named, read};
 
@@ -13,15 +19,25 @@ named! {
     pub enum Element {
         Badge = "badge",
         Button = "button",
+        Card = "card",
+        Chart = "chart",
+        Code = "code",
         Column = "column",
+        Diagram = "diagram",
         Divider = "divider",
         Icon = "icon",
+        Input = "input",
         Link = "link",
         List = "list",
         Meter = "meter",
+        Metric = "metric",
         Progress = "progress",
         Row = "row",
+        Select = "select",
+        Slider = "slider",
         Spacer = "spacer",
+        Table = "table",
+        Tabs = "tabs",
         Text = "text",
         Toggle = "toggle",
         Tooltip = "tooltip",
@@ -44,13 +60,20 @@ impl Element {
                 "inspect",
                 "stop",
                 "open_url",
+                "draft_review",
+                "refresh_reviews",
+                "trigger_review",
                 "draft_greptile",
                 "refresh_greptile",
                 "trigger_greptile",
                 "disabled",
+                "filled",
                 "id",
                 "aria_label",
             ],
+            Self::Card => &["title", "icon", "look", "footer"],
+            Self::Chart => &["kind", "label", "points", "unit", "tone"],
+            Self::Code => &["text", "language"],
             Self::Column | Self::Row => &[
                 "gap",
                 "align",
@@ -60,6 +83,9 @@ impl Element {
                 "inspect",
                 "stop",
                 "open_url",
+                "draft_review",
+                "refresh_reviews",
+                "trigger_review",
                 "draft_greptile",
                 "refresh_greptile",
                 "trigger_greptile",
@@ -67,10 +93,16 @@ impl Element {
                 "aria_label",
             ],
             Self::Divider | Self::List | Self::Spacer => &[],
+            Self::Diagram => &["source", "language"],
             Self::Icon => &["name", "file", "tone"],
+            Self::Input => &["id", "label", "value", "placeholder"],
             Self::Link => &["label", "url", "id"],
             Self::Meter => &["value", "label", "tone"],
+            Self::Metric => &["value", "label", "tone"],
             Self::Progress => &["value", "tone"],
+            Self::Select | Self::Tabs => &["id", "label", "value", "options"],
+            Self::Slider => &["id", "label", "value", "min", "max", "step"],
+            Self::Table => &["columns", "rows"],
             Self::Text => &["text", "tone", "size", "weight", "truncate", "strike"],
             Self::Toggle => &["label", "on", "msg", "id"],
             Self::Tooltip => &["text"],
@@ -132,15 +164,25 @@ named! {
 pub enum Node {
     Badge(Badge),
     Button(Button),
+    Card(Card),
+    Chart(Chart),
+    Code(Code),
     Column(Container),
+    Diagram(Diagram),
     Divider,
     Icon(Icon),
+    Input(Input),
     Link(Link),
     List(List),
     Meter(Meter),
+    Metric(Metric),
     Progress(Progress),
     Row(Container),
+    Select(Choice),
+    Slider(Slider),
     Spacer,
+    Table(Table),
+    Tabs(Choice),
     Text(Text),
     Toggle(Toggle),
     Tooltip(Tooltip),
@@ -203,12 +245,12 @@ pub enum Action {
     ChatStop(String),
     /// Open an `https://` URL in the user's browser.
     OpenUrl(String),
-    /// Draft a safe fix prompt for Greptile finding `finding_id` in the active chat.
-    ChatDraftGreptile(String),
-    /// Refresh Greptile insights for the active chat.
-    ChatRefreshGreptile,
-    /// Trigger a new Greptile code review on the active chat's pull request.
-    ChatTriggerGreptile,
+    /// Draft a safe fix prompt for review finding `finding_id` in the active chat.
+    ChatDraftReview(String),
+    /// Refresh review service insights for the active chat.
+    ChatRefreshReviews,
+    /// Queue a new review of the active chat's pull request.
+    ChatTriggerReview,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -218,6 +260,8 @@ pub struct Button {
     pub tone: Tone,
     pub action: Action,
     pub disabled: bool,
+    /// Drawn as a filled button in its tone: the view's main action.
+    pub filled: bool,
     pub id: Option<String>,
     pub aria_label: Option<String>,
 }
@@ -268,13 +312,22 @@ pub struct Tooltip {
 impl Node {
     /// This node and every node under it.
     pub fn count(&self) -> usize {
-        1 + match self {
-            Self::Row(container) | Self::Column(container) => {
-                container.children.iter().map(Self::count).sum()
-            }
-            Self::List(list) => list.items.iter().map(Self::count).sum(),
-            Self::Tooltip(tooltip) => tooltip.child.count(),
-            _ => 0,
-        }
+        1 + self.children().map(Self::count).sum::<usize>()
+    }
+
+    /// The nodes directly under this one, in the order they are drawn.
+    pub fn children(&self) -> impl Iterator<Item = &Node> {
+        let (first, second, rows): (&[Node], &[Node], &[TableRow]) = match self {
+            Self::Row(container) | Self::Column(container) => (&container.children, &[], &[]),
+            Self::List(list) => (&list.items, &[], &[]),
+            Self::Card(card) => (&card.children, &card.footer, &[]),
+            Self::Tooltip(tooltip) => (std::slice::from_ref(&*tooltip.child), &[], &[]),
+            Self::Table(table) => (&[], &[], &table.rows),
+            _ => (&[], &[], &[]),
+        };
+        first
+            .iter()
+            .chain(second)
+            .chain(rows.iter().flat_map(|row| &row.cells))
     }
 }

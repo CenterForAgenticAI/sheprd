@@ -74,6 +74,58 @@ class RootNavigationTests {
     }
 
     @Test
+    fun `settings lies over the tab it was opened from, and back returns there`() {
+        val nav = RootNavigation()
+        nav.selectTab(RootTab.GITHUB)
+        nav.selectTab(RootTab.SETTINGS)
+        nav.settingsPage = SettingsPage.GITHUB
+        // Asked for again, such as by an agent: it must not end up beneath itself.
+        nav.showTab(RootTab.SETTINGS)
+        assertEquals(listOf(RootTab.GITHUB, RootTab.SETTINGS), nav.phoneTabs())
+        assertEquals(listOf(RootTab.GITHUB, RootTab.SETTINGS), nav.roundTrip().phoneTabs())
+
+        nav.push(DetailRoute.Computer("mac"))
+        assertTrue(nav.back())
+        assertEquals(RootTab.SETTINGS, nav.tab)
+        assertTrue(nav.back())
+        assertEquals(listOf(RootTab.GITHUB), nav.phoneTabs())
+        assertEquals(SettingsPage.HUB, nav.settingsPage)
+    }
+
+    @Test
+    fun `back from a page the account sheet opened reopens the sheet at full height`() {
+        val nav = RootNavigation()
+        nav.selectTab(RootTab.GITHUB)
+        nav.openAccount()
+        assertFalse(nav.accountExpanded)
+        nav.closeAccount()
+        nav.openSettings(SettingsPage.VOICE, fromSheet = true)
+        assertEquals(SettingsPage.VOICE, nav.settingsRoot)
+
+        val restored = nav.roundTrip()
+        assertTrue(restored.back())
+        assertEquals(RootTab.GITHUB, restored.tab)
+        assertEquals(SettingsPage.HUB, restored.settingsRoot)
+        assertTrue(restored.showAccount)
+        assertTrue(restored.accountExpanded)
+    }
+
+    @Test
+    fun `back from a page a tab opened returns to the tab alone`() {
+        val nav = RootNavigation()
+        nav.selectTab(RootTab.GITHUB)
+        nav.openSettings(SettingsPage.GITHUB)
+        assertTrue(nav.back())
+        assertEquals(RootTab.GITHUB, nav.tab)
+        assertFalse(nav.showAccount)
+    }
+
+    @Test
+    fun `the phone's bar has every tab but Settings`() {
+        assertEquals(listOf(RootTab.HOME, RootTab.WORKSPACES, RootTab.GITHUB), RootTab.phone)
+    }
+
+    @Test
     fun `the same route pushed twice gets distinct entries`() {
         val nav = RootNavigation()
         nav.push(chat)
@@ -92,6 +144,7 @@ class RootNavigationTests {
         nav.push(DetailRoute.PullRequest(GitHubPullSummary(owner = "o", repo = "r", number = 7, title = "Fix", url = "u")))
         nav.newWorkspaceTarget = "mac" to null
         nav.showVoice = true
+        nav.openAccount()
 
         val restored = nav.roundTrip()
 
@@ -100,6 +153,7 @@ class RootNavigationTests {
         assertEquals(nav.entries, restored.entries)
         assertEquals("mac" to null, restored.newWorkspaceTarget)
         assertTrue(restored.showVoice)
+        assertTrue(restored.showAccount)
         assertFalse(restored.showPair)
     }
 
@@ -117,5 +171,20 @@ class RootNavigationTests {
         val restored = RootNavigation.Saver.restore("{\"entries\":[{\"id\":1,\"route\":{\"type\":\"gone\"}}]}")!!
         assertEquals(RootTab.HOME, restored.tab)
         assertTrue(restored.entries.isEmpty())
+    }
+
+    @Test
+    fun `a changed home search is another place`() {
+        val nav = RootNavigation()
+        nav.homeSearch = "relay"
+        val asked = nav.place
+        nav.homeSearch = ""
+        assertNotEquals(asked, nav.place)
+        nav.homeSearch = "relay"
+        assertEquals(asked, nav.place)
+        nav.selectTab(RootTab.WORKSPACES)
+        val elsewhere = nav.place
+        nav.homeSearch = ""
+        assertEquals(elsewhere, nav.place)
     }
 }

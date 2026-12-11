@@ -67,7 +67,7 @@ mod workspaces;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use attention::forget_pending_posts;
 pub(crate) use checkouts::CachedCheckouts;
@@ -82,7 +82,7 @@ pub(crate) use sheprd_session::panes;
 pub(crate) use spaces::edits_for_test as spaces_edits_for_test;
 pub(crate) use start::StartReply;
 pub(crate) use view::{CoreTerminalView, LinkClick, Look};
-pub(crate) use workspaces::kept_label;
+pub(crate) use workspaces::{kept_label, refused_workspace, too_many_workspaces};
 
 use crate::config::TerminalBackend;
 use crate::{
@@ -165,6 +165,10 @@ struct TabPanes {
     /// A mirror tab only watches: it neither types nor splits.
     observe: bool,
     panes: Panes,
+    /// Panes whose output stays shown once their program ends, as an
+    /// archive script's: herdr-core stops listing a finished terminal, and
+    /// the labels that marked it with it.
+    keeps_output: std::collections::BTreeSet<TerminalId>,
     /// The name the user gave the tab, which its program's title does not
     /// replace.
     name: Option<String>,
@@ -199,6 +203,7 @@ impl TabPanes {
     fn new(host: Host, panes: Panes, observe: bool) -> Self {
         Self {
             active: panes.first().clone(),
+            keeps_output: Default::default(),
             name: None,
             names: Default::default(),
             host,
@@ -271,6 +276,8 @@ impl TabPanes {
         let Some(mut fresh) = Self::restore(self.host.clone(), location) else {
             return Refreshed::default();
         };
+        // Not saved: what this window learned of its panes stays.
+        fresh.keeps_output = std::mem::take(&mut self.keeps_output);
         let Some(Location::CoreTerminal {
             panes: base,
             name: base_name,
@@ -590,13 +597,13 @@ impl CoreTerminals {
         let Some(infos) = self.infos_of(host) else {
             return AgentStatus::Unknown;
         };
-        panes
-            .terminals()
-            .into_iter()
-            .filter_map(|terminal| infos.get(terminal))
-            .map(|info| info.agent)
-            .max_by_key(|status| crate::sidebar::status_priority(*status))
-            .unwrap_or(AgentStatus::Unknown)
+        sheprd_session::session::most_pressing(
+            panes
+                .terminals()
+                .into_iter()
+                .filter_map(|terminal| infos.get(terminal))
+                .map(|info| info.agent),
+        )
     }
 
     /// Whether the user named `tab`.
@@ -828,18 +835,7 @@ impl SheprdWindow {
         // The next terminal waiting starts once the last one answered.
         self.start_core_shell();
         self.sync_core_tabs(window, cx);
-        if let Some(tab) = self.core_terminals.focus_wanted
-            && self.core_pane_view(tab).is_some()
-        {
-            // Focus the user gave something else while the pane waited, such
-            // as a picker's search field, is newer than the wish: keep it.
-            let menu_open = self.menu.page.is_some() || self.menu.application.is_some();
-            if !menu_open && keyboard_free(window.focused(cx).as_ref(), &self.focus) {
-                self.focus_core_terminal(tab, window, cx);
-            } else {
-                self.core_terminals.focus_wanted = None;
-            }
-        }
+        self.flush_core_focus(window, cx);
         self.poll_core_fallback(cx);
         self.open_demo_once(window, cx);
         self.refresh_core_looks(cx);
@@ -916,6 +912,23 @@ impl SheprdWindow {
             .any(|tab| tab.zoom.moving(now))
         {
             cx.notify();
+        }
+    }
+
+    /// Applies a deferred core-terminal focus request once its view exists and
+    /// no menu or unrelated field holds the keyboard.
+    pub(crate) fn flush_core_focus(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(tab) = self.core_terminals.focus_wanted
+            && self.core_pane_view(tab).is_some()
+        {
+            // Focus the user gave something else while the pane waited, such
+            // as a picker's search field, is newer than the wish: keep it.
+            let menu_open = self.menu.page.is_some() || self.menu.application.is_some();
+            if !menu_open && keyboard_free(window.focused(cx).as_ref(), &self.focus) {
+                self.focus_core_terminal(tab, window, cx);
+            } else {
+                self.core_terminals.focus_wanted = None;
+            }
         }
     }
 

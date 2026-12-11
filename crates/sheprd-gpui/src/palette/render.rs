@@ -282,13 +282,7 @@ impl SheprdWindow {
                     .min_h_0()
                     .row()
                     .when(palette.filtered.is_empty(), |body| {
-                        body.child(
-                            div()
-                                .flex_1()
-                                .p(px(16.))
-                                .text_color(rgb(theme.muted))
-                                .child(fl!("palette-no-results")),
-                        )
+                        body.child(self.palette_no_results(palette, cx))
                     })
                     .when(!palette.filtered.is_empty(), |body| {
                         body.child(
@@ -313,6 +307,7 @@ impl SheprdWindow {
                         body.child(self.render_palette_preview(palette))
                     }),
             )
+            .children(self.palette_ask_line(palette, cx))
             .child(self.palette_footer(palette, counts))
     }
 }

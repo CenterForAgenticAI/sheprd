@@ -92,29 +92,80 @@ pub struct Chat {
     pub tasks: Vec<ChatActivity>,
     pub changed: Vec<ChatChangedFile>,
     pub pull_requests: Vec<ChatPullRequest>,
-    pub greptile: Option<ChatGreptile>,
+    pub reviews: Option<ChatReviews>,
+    /// CI on the default branch, when the chat's checkout has it out.
+    pub main_ci: Option<ChatMainCi>,
     pub labels: ChatLabels,
 }
 
-/// Greptile code review and Greptile Security findings for the chat's repo/PRs.
+/// CI on the repository's default branch: its newest commit's checks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ChatGreptile {
+pub struct ChatMainCi {
+    /// The section's localized title, such as `CI on main`.
+    pub title: String,
+    /// The localized verdict, such as `2 failed` or `25/26 passed`.
+    pub summary: String,
+    /// `success`, `danger`, `accent`, or `muted`.
+    pub tone: String,
+    pub branch: String,
+    pub headline: String,
+    pub short_oid: String,
+    /// The branch's Actions runs on GitHub.
+    pub url: String,
+    /// The checks that failed or still run, failures first.
+    pub checks: Vec<ChatMainCiCheck>,
+}
+
+/// One check of [`ChatMainCi`] that needs a look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatMainCiCheck {
+    pub name: String,
+    /// `danger` for a failure, `accent` while it runs.
+    pub tone: String,
+    pub url: Option<String>,
+}
+
+/// Code review and security findings from every enabled review service for
+/// the chat's repo/PRs. Mods read it as `chat.reviews` (and, as before review
+/// services, `chat.greptile`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatReviews {
+    /// The best confidence score across services.
     pub confidence_score: Option<u8>,
+    /// Each service in play, in Settings order.
+    pub services: Vec<ChatReviewService>,
     pub pr_number: Option<u64>,
     /// True while a `trigger_code_review` request is currently in flight.
     pub triggering: bool,
+    /// Whether a signed-in service can queue a review (the Review button).
+    pub can_review: bool,
     /// Some finding reads failed: an empty list is not a clean review.
     pub incomplete: bool,
     /// Unified severity-sorted feed (P0..P2/Info, security prioritized per tier).
-    pub findings: Vec<ChatGreptileFinding>,
-    pub review_findings: Vec<ChatGreptileFinding>,
-    pub security_findings: Vec<ChatGreptileFinding>,
+    pub findings: Vec<ChatReviewFinding>,
+    pub review_findings: Vec<ChatReviewFinding>,
+    pub security_findings: Vec<ChatReviewFinding>,
 }
 
-/// One Greptile finding rendered in a chat rail mod.
+/// One review service in a chat's review.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ChatGreptileFinding {
+pub struct ChatReviewService {
     pub id: String,
+    pub name: String,
+    /// One or two letters tagging its findings.
+    pub tag: String,
+    pub confidence_score: Option<u8>,
+}
+
+/// One review finding rendered in a chat rail mod.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatReviewFinding {
+    /// `service:finding`, what `draft_review` takes.
+    pub id: String,
+    /// Tags of the services reporting it, first one first.
+    pub sources: Vec<String>,
+    /// Their names joined for hover text.
+    pub source_names: String,
     pub title: String,
     pub severity: String,
     pub tone: String,
@@ -129,6 +180,7 @@ pub struct ChatGreptileFinding {
 pub struct ChatLabels {
     pub plan: String,
     pub pull_requests: String,
+    pub mentioned: String,
     pub subagents: String,
     pub shells: String,
     pub monitors: String,
@@ -155,13 +207,13 @@ pub struct ChatLabels {
     pub monitors_more: String,
     pub tasks_more: String,
     pub changed_more: String,
-    pub greptile_issues: String,
-    pub greptile_open_count: String,
-    pub greptile_footer: String,
-    pub greptile_refresh: String,
-    pub greptile_trigger: String,
-    pub greptile_triggering: String,
-    pub greptile_more: String,
+    pub review_issues: String,
+    pub review_open_count: String,
+    pub review_footer: String,
+    pub review_refresh: String,
+    pub review_trigger: String,
+    pub review_triggering: String,
+    pub review_more: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,6 +249,8 @@ pub struct ChatPullRequest {
     pub url: String,
     /// Optional theme tone (`success`, `accent`, `attention`, `muted`).
     pub tone: Option<String>,
+    /// Not the one of the branch the chat's checkout has out.
+    pub mentioned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -411,36 +465,82 @@ fn chat_table(lua: &Lua, chat: &Chat) -> mlua::Result<Table> {
             row.raw_set("repo", pr.repo.as_str())?;
             row.raw_set("url", pr.url.as_str())?;
             row.raw_set("tone", pr.tone.as_deref())?;
+            row.raw_set("mentioned", pr.mentioned)?;
             Ok(frozen(row))
         })?,
     )?;
-    if let Some(greptile) = &chat.greptile {
+    if let Some(reviews) = &chat.reviews {
         let g = lua.create_table()?;
-        g.raw_set("confidence_score", greptile.confidence_score)?;
-        g.raw_set("pr_number", greptile.pr_number)?;
-        g.raw_set("triggering", greptile.triggering)?;
-        g.raw_set("incomplete", greptile.incomplete)?;
+        g.raw_set("confidence_score", reviews.confidence_score)?;
+        g.raw_set("pr_number", reviews.pr_number)?;
+        g.raw_set("triggering", reviews.triggering)?;
+        g.raw_set("can_review", reviews.can_review)?;
+        g.raw_set("incomplete", reviews.incomplete)?;
+        g.raw_set(
+            "services",
+            list(lua, &reviews.services, chat_review_service)?,
+        )?;
         g.raw_set(
             "findings",
-            list(lua, &greptile.findings, chat_greptile_finding)?,
+            list(lua, &reviews.findings, chat_review_finding)?,
         )?;
         g.raw_set(
             "review_findings",
-            list(lua, &greptile.review_findings, chat_greptile_finding)?,
+            list(lua, &reviews.review_findings, chat_review_finding)?,
         )?;
         g.raw_set(
             "security_findings",
-            list(lua, &greptile.security_findings, chat_greptile_finding)?,
+            list(lua, &reviews.security_findings, chat_review_finding)?,
         )?;
-        table.raw_set("greptile", frozen(g))?;
+        let g = frozen(g);
+        table.raw_set("reviews", g.clone())?;
+        // The name mods knew before review services.
+        table.raw_set("greptile", g)?;
+    }
+    if let Some(ci) = &chat.main_ci {
+        table.raw_set("main_ci", main_ci_table(lua, ci)?)?;
     }
     table.raw_set("labels", chat_labels(lua, &chat.labels)?)?;
     Ok(frozen(table))
 }
 
-fn chat_greptile_finding(lua: &Lua, item: &ChatGreptileFinding) -> mlua::Result<Table> {
+fn main_ci_table(lua: &Lua, ci: &ChatMainCi) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    table.raw_set("title", ci.title.as_str())?;
+    table.raw_set("summary", ci.summary.as_str())?;
+    table.raw_set("tone", ci.tone.as_str())?;
+    table.raw_set("branch", ci.branch.as_str())?;
+    table.raw_set("headline", ci.headline.as_str())?;
+    table.raw_set("short_oid", ci.short_oid.as_str())?;
+    table.raw_set("url", ci.url.as_str())?;
+    table.raw_set(
+        "checks",
+        list(lua, &ci.checks, |lua, check| {
+            let row = lua.create_table()?;
+            row.raw_set("name", check.name.as_str())?;
+            row.raw_set("tone", check.tone.as_str())?;
+            row.raw_set("url", check.url.as_deref())?;
+            Ok(frozen(row))
+        })?,
+    )?;
+    Ok(frozen(table))
+}
+
+fn chat_review_service(lua: &Lua, item: &ChatReviewService) -> mlua::Result<Table> {
     let row = lua.create_table()?;
     row.raw_set("id", item.id.as_str())?;
+    row.raw_set("name", item.name.as_str())?;
+    row.raw_set("tag", item.tag.as_str())?;
+    row.raw_set("confidence_score", item.confidence_score)?;
+    Ok(frozen(row))
+}
+
+fn chat_review_finding(lua: &Lua, item: &ChatReviewFinding) -> mlua::Result<Table> {
+    let row = lua.create_table()?;
+    row.raw_set("id", item.id.as_str())?;
+    let sources = lua.create_sequence_from(item.sources.iter().map(String::as_str))?;
+    row.raw_set("sources", frozen(sources))?;
+    row.raw_set("source_names", item.source_names.as_str())?;
     row.raw_set("title", item.title.as_str())?;
     row.raw_set("severity", item.severity.as_str())?;
     row.raw_set("tone", item.tone.as_str())?;
@@ -455,6 +555,7 @@ fn chat_labels(lua: &Lua, labels: &ChatLabels) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     table.raw_set("plan", labels.plan.as_str())?;
     table.raw_set("pull_requests", labels.pull_requests.as_str())?;
+    table.raw_set("mentioned", labels.mentioned.as_str())?;
     table.raw_set("subagents", labels.subagents.as_str())?;
     table.raw_set("shells", labels.shells.as_str())?;
     table.raw_set("monitors", labels.monitors.as_str())?;
@@ -481,13 +582,19 @@ fn chat_labels(lua: &Lua, labels: &ChatLabels) -> mlua::Result<Table> {
     table.raw_set("monitors_more", labels.monitors_more.as_str())?;
     table.raw_set("tasks_more", labels.tasks_more.as_str())?;
     table.raw_set("changed_more", labels.changed_more.as_str())?;
-    table.raw_set("greptile_issues", labels.greptile_issues.as_str())?;
-    table.raw_set("greptile_open_count", labels.greptile_open_count.as_str())?;
-    table.raw_set("greptile_footer", labels.greptile_footer.as_str())?;
-    table.raw_set("greptile_refresh", labels.greptile_refresh.as_str())?;
-    table.raw_set("greptile_trigger", labels.greptile_trigger.as_str())?;
-    table.raw_set("greptile_triggering", labels.greptile_triggering.as_str())?;
-    table.raw_set("greptile_more", labels.greptile_more.as_str())?;
+    // Each review label also under its name from before review services.
+    for (key, value) in [
+        ("issues", &labels.review_issues),
+        ("open_count", &labels.review_open_count),
+        ("footer", &labels.review_footer),
+        ("refresh", &labels.review_refresh),
+        ("trigger", &labels.review_trigger),
+        ("triggering", &labels.review_triggering),
+        ("more", &labels.review_more),
+    ] {
+        table.raw_set(format!("review_{key}"), value.as_str())?;
+        table.raw_set(format!("greptile_{key}"), value.as_str())?;
+    }
     Ok(frozen(table))
 }
 

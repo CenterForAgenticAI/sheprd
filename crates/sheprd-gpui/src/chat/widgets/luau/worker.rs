@@ -5,14 +5,14 @@
 //! chat-component budgets, so they take turns without starving one another.
 
 use super::{Key, Owner};
-use sheprd_mods::{Data, Effect, Limits, Mod, Node, Sources, State};
+use sheprd_mods::{Component, Data, Effect, Mod, Node, State};
 use std::{
     collections::HashMap,
     sync::{
         OnceLock,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Components loaded at once across the app; loading another pauses the
@@ -20,18 +20,9 @@ use std::{
 pub(super) const MAX_RUNNING: usize = 16;
 /// Timers one component may have waiting.
 pub(super) const MAX_TIMERS: usize = 1;
-/// Tighter budgets for untrusted agent-written chat components than for
-/// user-installed mods, keeping total memory and per-call CPU work small
-/// while chats stay open.
-pub(super) fn chat_limits() -> Limits {
-    let mut limits = Limits::default();
-    limits.luau.interrupts = 100_000;
-    limits.luau.memory = 2 * 1024 * 1024;
-    limits.nodes = 120;
-    limits
-}
-/// The manifest every component runs under: no places, no app state.
-const MANIFEST: &str = "name = \"chat\"\napi = 1\n";
+/// How long timers may keep a component running, all together, before it
+/// needs a click: each run is bounded, but every one can set another off.
+const MAX_UNTOUCHED: Duration = Duration::from_secs(5);
 
 pub(super) enum Job {
     /// Loads `source` and draws it, replacing what `owner` ran before.
@@ -56,7 +47,12 @@ pub(super) type Run = (Key, u64);
 /// What a component did, for the chat that shows it.
 #[derive(Debug)]
 pub(super) enum Outcome {
-    Drawn(Run, Result<Option<Node>, String>),
+    /// Its view, or why it failed, after `heard` messages.
+    Drawn {
+        run: Run,
+        heard: u64,
+        tree: Result<Option<Node>, String>,
+    },
     Sent {
         run: Run,
         summary: String,
@@ -88,6 +84,10 @@ struct Running {
     timers: Vec<(Instant, Data)>,
     loaded: u64,
     run: u64,
+    /// Messages from controls so far.
+    heard: u64,
+    /// How long it ran since the last click.
+    untouched: Duration,
 }
 
 #[derive(Default)]
@@ -151,7 +151,18 @@ impl Worker {
             })
             .collect();
         for (owner, msg) in due {
+            let Some(running) = self.running.get(&owner) else {
+                continue;
+            };
+            // It keeps what it drew; a click lets its timers run again.
+            if running.untouched >= MAX_UNTOUCHED {
+                continue;
+            }
+            let started = Instant::now();
             self.update(&owner, &msg, false);
+            if let Some(running) = self.running.get_mut(&owner) {
+                running.untouched += started.elapsed();
+            }
         }
     }
 
@@ -167,19 +178,14 @@ impl Worker {
         {
             let _ = paused.reply.send(Outcome::Paused((oldest.key, paused.run)));
         }
-        let files = [
-            ("mod.toml".to_owned(), MANIFEST.as_bytes().to_vec()),
-            ("main.luau".to_owned(), source.as_bytes().to_vec()),
-        ];
         let now = SystemTime::now();
-        let loaded = Sources::new(files).and_then(|sources| {
-            let mut module = Mod::load(&sources, chat_limits(), now)?;
-            let tree = module.view(&State::default(), now)?;
-            Ok((module, tree))
-        });
-        match loaded {
-            Ok((module, tree)) => {
-                let _ = reply.send(Outcome::Drawn((owner.key, run), Ok(tree)));
+        match Component::load(source, now) {
+            Ok(Component { module, tree }) => {
+                let _ = reply.send(Outcome::Drawn {
+                    run: (owner.key, run),
+                    heard: 0,
+                    tree: Ok(tree),
+                });
                 self.loads += 1;
                 self.running.insert(
                     owner,
@@ -189,11 +195,17 @@ impl Worker {
                         timers: Vec::new(),
                         loaded: self.loads,
                         run,
+                        heard: 0,
+                        untouched: Duration::ZERO,
                     },
                 );
             }
             Err(error) => {
-                let _ = reply.send(Outcome::Drawn((owner.key, run), Err(error.to_string())));
+                let _ = reply.send(Outcome::Drawn {
+                    run: (owner.key, run),
+                    heard: 0,
+                    tree: Err(error.to_string()),
+                });
             }
         }
     }
@@ -206,12 +218,17 @@ impl Worker {
         };
         let now = SystemTime::now();
         let run = (owner.key, running.run);
+        if from_user {
+            running.heard += 1;
+            running.untouched = Duration::ZERO;
+        }
+        let heard = running.heard;
         let effects = match running.module.update(msg, now) {
             Ok(effects) => effects,
             Err(error) => {
                 running.timers.clear();
-                let failed = Outcome::Drawn(run, Err(error.to_string()));
-                let _ = running.reply.send(failed);
+                let tree = Err(error.to_string());
+                let _ = running.reply.send(Outcome::Drawn { run, heard, tree });
                 return;
             }
         };
@@ -236,9 +253,9 @@ impl Worker {
                 | Effect::ChatInspect(_)
                 | Effect::ChatStop(_)
                 | Effect::OpenUrl(_)
-                | Effect::ChatDraftGreptile(_)
-                | Effect::ChatRefreshGreptile
-                | Effect::ChatTriggerGreptile
+                | Effect::ChatDraftReview(_)
+                | Effect::ChatRefreshReviews
+                | Effect::ChatTriggerReview
                 | Effect::Timer { .. }
                 | Effect::Send { .. } => {}
             }
@@ -250,6 +267,51 @@ impl Worker {
         if tree.is_err() {
             running.timers.clear();
         }
-        let _ = running.reply.send(Outcome::Drawn(run, tree));
+        let _ = running.reply.send(Outcome::Drawn { run, heard, tree });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use sheprd_chat_protocol::EntryId;
+
+    #[test]
+    fn timers_stop_once_they_ran_a_component_for_long_enough() {
+        // i18n: data
+        let source = r#"
+            local ui = require("@herdr/ui")
+            return herdr.mod {
+              init = function() return { n = 0 } end,
+              update = function(state) state.n += 1 return state, { herdr.timer(1, "tick") } end,
+              view = function(state) return ui.text(tostring(state.n)) end,
+            }"#;
+        let owner = Owner {
+            chat: 0,
+            key: (EntryId(1), 0),
+        };
+        let mut worker = Worker::default();
+        let (reply, outcomes) = mpsc::channel();
+        worker.load((owner, 1), source, reply);
+        // Fires its timer now, as if it had run for `untouched` already.
+        let tick = |worker: &mut Worker, untouched| {
+            let running = worker.running.get_mut(&owner).unwrap();
+            running.untouched = untouched;
+            for (due, _) in &mut running.timers {
+                *due = Instant::now();
+            }
+            outcomes.try_iter().for_each(drop);
+            worker.fire_timers();
+            outcomes.try_iter().count()
+        };
+        worker.update(&owner, &Data::from("go"), true);
+        assert_eq!(tick(&mut worker, Duration::ZERO), 1);
+        assert!(worker.running[&owner].untouched > Duration::ZERO);
+        assert_eq!(tick(&mut worker, MAX_UNTOUCHED), 0);
+        assert!(worker.running[&owner].timers.is_empty());
+        worker.update(&owner, &Data::from("go"), true);
+        assert_eq!(worker.running[&owner].untouched, Duration::ZERO);
+        assert_eq!(tick(&mut worker, Duration::ZERO), 1, "a click starts over");
     }
 }

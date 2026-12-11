@@ -1,3 +1,4 @@
+import SheprdFleetLog
 import SheprdRemoteCore
 import SwiftUI
 
@@ -39,28 +40,35 @@ struct HomeListSection: Equatable {
     var rows: [String]
 }
 
-/// What Home's list shows: its sections, the cards of computers that
-/// unpaired this phone above them, and each row's content.
+/// What Home's list shows: the maintainer's announcement first, the cards
+/// of computers that unpaired this phone, its sections, and each row's
+/// content.
 @MainActor
 struct HomeListState {
+    var announcement: Announcement.Message?
     var sections: [HomeListSection] = []
     var unpaired: [Computer] = []
     var contents: [String: HomeRowContent] = [:]
 
     /// The id of the cards' section, which no sort's section has.
     static let unpairedSection = "unpaired"
+    /// The announcement's section, above every other.
+    static let announcementSection = "announcement"
 
     static func unpairedID(_ computer: Computer) -> String { "unpaired/\(computer.device)" }
+
+    static func announcementID(_ message: Announcement.Message) -> String { "announcement/\(message.id)" }
 
     /// What changes when a row moves, appears, or goes, or a header
     /// changes, but not when a row's text does.
     struct Arrangement: Equatable {
+        var announcement: Announcement.Message?
         var sections: [HomeListSection]
         var unpaired: [String]
     }
 
     var arrangement: Arrangement {
-        Arrangement(sections: sections, unpaired: unpaired.map(Self.unpairedID))
+        Arrangement(announcement: announcement, sections: sections, unpaired: unpaired.map(Self.unpairedID))
     }
 
     /// The rows drawn without a separator under them: the last of each
@@ -96,10 +104,11 @@ final class HomeListBuilder {
 
     func state(
         _ sections: [AgentSort.Section<HomeRow>], sort: AgentSort, folded: (String) -> Bool,
-        unpaired: [Computer], now: Date, pullRequest: (Home.Workspace) -> Home.PullRequest?
+        unpaired: [Computer], announcement: Announcement.Message? = nil, now: Date,
+        pullRequest: (Home.Workspace) -> Home.PullRequest?
     ) -> HomeListState {
         let minute = Int(now.timeIntervalSince1970 / 60)
-        var state = HomeListState(unpaired: unpaired)
+        var state = HomeListState(announcement: announcement, unpaired: unpaired)
         var kept: [String: Entry] = [:]
         for section in sections {
             let key = ChatList.key(section, sort: sort)

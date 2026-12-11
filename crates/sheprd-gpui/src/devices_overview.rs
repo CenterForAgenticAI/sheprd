@@ -11,7 +11,10 @@
 
 mod chart;
 pub(crate) mod history;
+#[cfg(feature = "diagram")]
+pub(crate) mod map;
 mod model;
+mod route;
 mod table;
 mod view;
 
@@ -20,6 +23,7 @@ mod tests;
 
 pub(crate) use chart::{padded, sparkline};
 pub(crate) use model::{Device, Link, Tally, online_tally};
+pub(crate) use route::Route;
 pub(crate) use view::Look;
 
 use crate::i18n::fl;
@@ -41,6 +45,10 @@ pub(crate) struct Page {
     pub(crate) lanes: bool,
     /// The devices whose rows are open on their agents, by endpoint id.
     pub(crate) expanded: std::collections::HashSet<String>,
+    /// Whether the devices show as a map rather than a table.
+    pub(crate) map_shown: bool,
+    #[cfg(feature = "diagram")]
+    pub(crate) map: map::Map,
     _changed: Subscription,
 }
 
@@ -127,6 +135,9 @@ impl SheprdWindow {
                 scroll: ScrollHandle::new(),
                 lanes: false,
                 expanded: Default::default(),
+                map_shown: false,
+                #[cfg(feature = "diagram")]
+                map: Default::default(),
                 _changed: changed,
             },
         );
@@ -241,7 +252,7 @@ impl SheprdWindow {
                     index,
                     endpoint,
                     live,
-                    &self.sessions(index),
+                    &self.shown_sessions(index),
                     self.endpoint_online(index),
                 )
             })

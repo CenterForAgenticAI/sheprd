@@ -28,6 +28,8 @@ pub(crate) enum Preference {
     ChatGlobalModals(bool),
     /// Whether desktop chats show message effects.
     ChatMessageEffects(bool),
+    /// `[chat] pi_program`: which pi-family program Pi chats start.
+    ChatPiProgram(PiProgram),
     /// `[chat] progress_pill`: whether long agent runs show the floating progress pill.
     ChatProgressPill(bool),
     /// `[chat] launcher`: where tab strips offer one-click chats.
@@ -49,6 +51,8 @@ pub(crate) enum Preference {
     /// `[chat] max_width`: the reading column, or zero for full width.
     ChatMaxWidth(u16),
     /// `[chat] rail`: what draws the right-hand pane beside a chat.
+    /// `[chat] component_look`: how agents' cards look.
+    ChatComponentLook(ComponentLook),
     ChatRail(ChatRailMode),
     /// `[chat] render_html`: how an agent's HTML fence starts out.
     ChatRenderHtml(HtmlRender),
@@ -127,6 +131,8 @@ pub(crate) enum Preference {
     Remote(remote::Edit),
     /// `[usage] inline`: whether the sidebar draws the daemon's configured rows.
     UsageInline(bool),
+    /// One `[suggestions]` switch.
+    Suggestions(crate::suggestions::Switch, bool),
     /// `[updates] auto_update`: whether the updater installs and restarts into new releases on its own.
     AutoUpdate(bool),
     /// `[updates] channel`: whether the updater also offers beta releases.
@@ -267,6 +273,9 @@ impl Config {
                     (Some("chat"), "launcher", Some(launcher.name().into()))
                 }
                 Preference::ChatLayout(mode) => (Some("chat"), "layout", Some(mode.name().into())),
+                Preference::ChatPiProgram(program) => {
+                    (Some("chat"), "pi_program", Some(program.name().into()))
+                }
                 Preference::ChatLongPaste(value) => {
                     (Some("chat"), "long_paste_as_file", Some(value.into()))
                 }
@@ -295,6 +304,9 @@ impl Config {
                 Preference::ChatMaxWidth(width) => {
                     chat::check_max_width(width)?;
                     (Some("chat"), "max_width", Some(i64::from(width).into()))
+                }
+                Preference::ChatComponentLook(look) => {
+                    (Some("chat"), "component_look", Some(look.name().into()))
                 }
                 Preference::ChatRail(mode) => (Some("chat"), "rail", Some(mode.name().into())),
                 Preference::ChatRenderHtml(mode) => {
@@ -545,6 +557,9 @@ impl Config {
                     (Some("sound"), "volume", Some(i64::from(value).into()))
                 }
                 Preference::UsageInline(value) => (Some("usage"), "inline", Some(value.into())),
+                Preference::Suggestions(switch, value) => {
+                    (Some("suggestions"), switch.key(), Some(value.into()))
+                }
                 Preference::AutoUpdate(value) => {
                     (Some("updates"), "auto_update", Some(value.into()))
                 }

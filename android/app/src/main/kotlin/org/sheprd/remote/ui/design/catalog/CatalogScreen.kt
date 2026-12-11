@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
@@ -49,9 +50,10 @@ import org.sheprd.remote.ui.design.settingsPositionFor
 enum class CatalogPage(val id: String, val title: String, val subtitle: String, val icon: ImageVector) {
     FOUNDATIONS("foundations", "Foundations", "Colors, type, spacing, radii, icon sizes", Icons.Rounded.Palette),
     STATUS("status", "Status and identity", "Agent icons, badges, orbit, rails, pills", Icons.Rounded.SmartToy),
-    LISTS("lists", "Lists", "Agent rows, section headers, grouped rows", Icons.AutoMirrored.Rounded.ViewList),
+    LISTS("lists", "Lists", "Agent rows, section headers, grouped rows, Library", Icons.AutoMirrored.Rounded.ViewList),
     CONTROLS("controls", "Controls", "Buttons, search, chips, segments, composer", Icons.Rounded.ToggleOn),
     SURFACES("surfaces", "Surfaces and feedback", "Needs-you card, banners, toasts, empty state, sheet", Icons.Rounded.Layers),
+    AGENT_VIEWS("agent-views", "Agent views", "What agents draw in a chat: four looks, every element", Icons.Rounded.Extension),
     SPECIMEN_HOME("specimen-home", "Specimen · Home", "A Home screen from catalog parts", Icons.Rounded.Home),
     SPECIMEN_SETTINGS("specimen-settings", "Specimen · Settings", "A Settings screen from catalog parts", Icons.Rounded.Settings),
     SPECIMEN_CHAT("specimen-chat", "Specimen · Chat", "A chat waiting on a question", Icons.Rounded.Forum),
@@ -107,6 +109,7 @@ fun CatalogScreen(initialPage: CatalogPage?, onClose: () -> Unit) {
                     CatalogPage.LISTS -> ListsPage()
                     CatalogPage.CONTROLS -> ControlsPage()
                     CatalogPage.SURFACES -> SurfacesPage()
+                    CatalogPage.AGENT_VIEWS -> AgentViewsPage()
                     CatalogPage.SPECIMEN_HOME -> SpecimenHome()
                     CatalogPage.SPECIMEN_SETTINGS -> SpecimenSettings()
                     CatalogPage.SPECIMEN_CHAT -> SpecimenChat()

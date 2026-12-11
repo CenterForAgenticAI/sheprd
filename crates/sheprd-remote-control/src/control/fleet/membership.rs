@@ -17,8 +17,8 @@
 //! is removed.
 
 use super::{
-    Body, Error, FleetId, Kind, MAX_COMPUTERS, MAX_MEMBERSHIP_OPS, MAX_PHONES, MAX_TOMBSTONES,
-    MemberId, Op, OpId, Result,
+    Body, Error, FleetId, Kind, LEGACY_MAX_COMPUTERS, MAX_COMPUTERS, MAX_MEMBERSHIP_OPS,
+    MAX_PHONES, MAX_TOMBSTONES, MemberId, Op, OpId, Result,
     graph::{Bits, Graph},
     state::{Member, State},
 };
@@ -121,8 +121,8 @@ impl<'g, 'a> Folder<'g, 'a> {
             states: RefCell::default(),
             signed,
         };
-        for position in 0..graph.len() {
-            let check = if known.contains(&graph.order[position].id()) {
+        for (position, op) in graph.order.iter().enumerate() {
+            let check = if known.contains(&op.id()) {
                 Ok(())
             } else {
                 folder.check_one(position)
@@ -359,10 +359,17 @@ impl<'g, 'a> Folder<'g, 'a> {
             ..Members::default()
         };
         let mut unseated: BTreeMap<MemberId, super::HostId> = BTreeMap::new();
+        // Where each member seated in this set was admitted.
+        let mut admitted: BTreeMap<MemberId, usize> = BTreeMap::new();
         // The seats an admission at `position` finds taken: live members of
         // its kind, but for those a removal it had seen took out, as its
-        // own history (`Folder::check`) has them.
-        let seated = |members: &Members, kind: Kind, position: usize| {
+        // own history (`Folder::check`) has them; with `seen`, only those
+        // whose admission it had seen too.
+        let seated = |members: &Members,
+                      admitted: &BTreeMap<MemberId, usize>,
+                      kind: Kind,
+                      position: usize,
+                      seen: bool| {
             members
                 .live
                 .iter()
@@ -371,6 +378,10 @@ impl<'g, 'a> Folder<'g, 'a> {
                         && !removals.iter().any(|(&removal, reach)| {
                             reach.contains(id) && self.graph.sees(position, removal)
                         })
+                        && (!seen
+                            || admitted
+                                .get(id)
+                                .is_none_or(|&at| self.graph.sees(position, at)))
                 })
                 .count()
         };
@@ -405,12 +416,25 @@ impl<'g, 'a> Folder<'g, 'a> {
                         unseated.entry(id).or_insert(host);
                     }
                     // Concurrent admissions can pass the bound each on
-                    // its own; the first in order are kept.
+                    // its own; the first in order are kept. A computer
+                    // seated past what older builds take must also come
+                    // from one that had seen a full fleet of them, so had
+                    // checked every computer takes more
+                    // (`fleet::spread::room_for`): two admitted at once
+                    // from a fleet one short of it are kept as an older
+                    // build keeps them, the first only.
+                    let taken = seated(&members, &admitted, admit.bundle.kind, position, false);
+                    let past_legacy = admit.bundle.kind == Kind::Computer
+                        && taken >= LEGACY_MAX_COMPUTERS
+                        && seated(&members, &admitted, Kind::Computer, position, true)
+                            < LEGACY_MAX_COMPUTERS;
                     if !removed.contains(&id)
                         && !members.tombstones.contains(&id)
                         && !members.live.contains_key(&id)
-                        && seated(&members, admit.bundle.kind, position) < limit
+                        && taken < limit
+                        && !past_legacy
                     {
+                        admitted.insert(id, position);
                         members.origins.insert(id, position);
                         members.claims.insert(id, vec![position]);
                         members.bundles.insert(position);

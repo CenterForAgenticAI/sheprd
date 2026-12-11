@@ -95,6 +95,7 @@ impl SettingsWindow {
             }
             "status-network-quality" => c.show_network_quality != d.show_network_quality,
             "status-hosts" => c.status_bar.hosts != d.status_bar.hosts,
+            "status-device-tags" => c.status_bar.device_tags != d.status_bar.device_tags,
             "status-keep-awake" => {
                 c.status_bar.keep_awake != d.status_bar.keep_awake
                     || c.status_bar.keep_awake_scope != d.status_bar.keep_awake_scope
@@ -140,6 +141,7 @@ impl SettingsWindow {
             "chat-glide" => c.chat.glide != d.chat.glide,
             "chat-message-effects" => c.chat.message_effects != d.chat.message_effects,
             "chat-wizz-shake" => c.chat.wizz_shake != d.chat.wizz_shake,
+            "chat-component-look" => c.chat.component_look != d.chat.component_look,
             "chat-agent-modals" => c.chat.agent_modals != d.chat.agent_modals,
             "chat-global-modals" => c.chat.global_modals != d.chat.global_modals,
             "chat-progress-pill" => c.chat.progress_pill != d.chat.progress_pill,
@@ -299,6 +301,12 @@ impl SettingsWindow {
                         c.status_bar.hosts,
                         Preference::StatusBar(crate::config::status_bar::Edit::Hosts(
                             !c.status_bar.hosts,
+                        )),
+                    ),
+                    "status-device-tags" => (
+                        c.status_bar.device_tags,
+                        Preference::StatusBar(crate::config::status_bar::Edit::DeviceTags(
+                            !c.status_bar.device_tags,
                         )),
                     ),
                     "status-keep-awake" => (

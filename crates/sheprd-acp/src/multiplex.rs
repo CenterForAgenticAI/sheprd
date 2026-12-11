@@ -25,7 +25,17 @@ use crate::Result;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) fn run() -> Result<()> {
-    serve(
+    let v2 = std::env::var(sheprd_chat_protocol::mux::VERSION_ENV)
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .is_some_and(|version| version >= sheprd_chat_protocol::mux::VERSION);
+    let mux = if v2 {
+        Mux::host(MAX_STREAMS)
+    } else {
+        Mux::host_v1(MAX_STREAMS)
+    };
+    serve_with(
+        mux,
         io::stdin(),
         io::stdout(),
         sheprd_chat_protocol::endpoint_address,
@@ -34,12 +44,21 @@ pub(crate) fn run() -> Result<()> {
 
 /// Greets on `output`, then connects each stream opened on `input` to the
 /// chat `address` finds for it, until the client goes away.
+#[cfg(all(test, unix))]
 fn serve(
     input: impl Read + Send + 'static,
     output: impl Write + Send + 'static,
     address: impl Fn(&EndpointId) -> Option<PathBuf>,
 ) -> Result<()> {
-    let mux = Mux::host(MAX_STREAMS);
+    serve_with(Mux::host(MAX_STREAMS), input, output, address)
+}
+
+fn serve_with(
+    mux: Mux,
+    input: impl Read + Send + 'static,
+    output: impl Write + Send + 'static,
+    address: impl Fn(&EndpointId) -> Option<PathBuf>,
+) -> Result<()> {
     let sender = mux.clone();
     thread::Builder::new()
         .name("sheprd-acp-mux-out".into())

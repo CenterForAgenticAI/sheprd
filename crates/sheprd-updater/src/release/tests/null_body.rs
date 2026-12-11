@@ -28,14 +28,14 @@ fn a_null_body_anywhere_in_the_beta_listing_is_accepted() -> anyhow::Result<()> 
         release("v20260921.1", true, "- Newest".into()),
         release("v20260901.1", false, serde_json::Value::Null),
     ];
-    let found = parse_releases(&serde_json::to_vec(&listing)?)?;
+    let found = newest_release(|_, _| Ok(serde_json::to_vec(&listing)?))?;
     assert_eq!(found.body.as_deref(), Some("- Newest"));
 
     let listing = [
         release("v20260921.1", true, serde_json::Value::Null),
         release("v20260901.1", false, "- Older".into()),
     ];
-    let found = parse_releases(&serde_json::to_vec(&listing)?)?;
+    let found = newest_release(|_, _| Ok(serde_json::to_vec(&listing)?))?;
     assert_eq!(found.version, "20260921.1");
     assert_eq!(found.body, None);
     Ok(())

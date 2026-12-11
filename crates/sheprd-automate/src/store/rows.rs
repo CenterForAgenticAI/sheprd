@@ -306,6 +306,8 @@ pub(crate) fn reason_name(reason: Reason) -> &'static str {
         Reason::Schedule => "schedule",
         Reason::Late => "late",
         Reason::Manual => "manual",
+        Reason::Commit => "commit",
+        Reason::PullRequest => "pull-request",
     }
 }
 
@@ -313,6 +315,8 @@ pub(crate) fn reason_from_name(name: &str) -> Reason {
     match name {
         "schedule" => Reason::Schedule,
         "late" => Reason::Late,
+        "commit" => Reason::Commit,
+        "pull-request" => Reason::PullRequest,
         _ => Reason::Manual,
     }
 }

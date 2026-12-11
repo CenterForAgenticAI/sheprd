@@ -18,10 +18,13 @@ mod mods;
 mod notes;
 mod open;
 mod phone;
+mod rail;
 mod remote;
+mod reviews;
 mod settings;
 mod share;
 mod spaces;
+mod suggest;
 mod tabs;
 mod work;
 
@@ -124,6 +127,12 @@ impl Output {
     /// failed: printed in full, exiting [`exit::REFUSED`].
     pub(crate) fn failed(mut self) -> Self {
         self.status = exit::REFUSED;
+        self
+    }
+
+    /// The status of a command this ran, which exits as it did.
+    pub(crate) fn exiting(mut self, status: u8) -> Self {
+        self.status = status;
         self
     }
 
@@ -392,8 +401,15 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
     match error {
         Error::InvalidEndpoint
         | Error::InvalidUrl
+        | Error::ManyPaneChats(_)
         | Error::NoChat
-        | Error::Rejected(Rejection::InvalidPullRequest) => exit::USAGE,
+        | Error::NoRailTarget
+        | Error::Panel(_)
+        | Error::PanelJson(_)
+        | Error::Rejected(Rejection::InvalidPullRequest | Rejection::InvalidRailPanel) => {
+            exit::USAGE
+        }
+        Error::NoPaneChat(_) => exit::NOT_FOUND,
         Error::Connect(_) => exit::NOT_RUNNING,
         Error::Timeout => exit::TIMEOUT,
         Error::Rejected(
@@ -402,6 +418,7 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
         Error::Closed
         | Error::Io(_)
         | Error::NoEndpointDir
+        | Error::Open { .. }
         | Error::Protocol(_)
         | Error::Refused
         | Error::Rejected(_) => exit::REFUSED,
@@ -581,6 +598,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Labels(command) => labels::run(command),
         ControlCommand::Lock(command) => locks::run(command, context),
         ControlCommand::Notes(command) => work::notes(command, context),
+        ControlCommand::Library(command) => work::library(command, context),
         ControlCommand::Memory(command) => work::memory(command, context),
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(command) => crate::mcp::command(command),
@@ -613,6 +631,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Phone(command) => phone::phone(command, context),
         ControlCommand::Share(command) => share::run(command, context),
         ControlCommand::Mod(command) => mods::run(command, context),
+        ControlCommand::ReviewService(command) => reviews::run(command),
         ControlCommand::Modal(command) => modal::run(command, context),
         ControlCommand::Search {
             files,
@@ -637,6 +656,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Logs { path, lines } => local::logs(path, lines),
         ControlCommand::Demo(command) => local::demo(command),
         ControlCommand::Display(command) => display::display(command, context),
+        ControlCommand::Suggest(command) => suggest::run(command, context),
         ControlCommand::Update(command) => settings::update(command, context),
         ControlCommand::Diagnostics { output } => local::diagnostics(&output),
         ControlCommand::Integrations(command) => settings::integrations(command, context),

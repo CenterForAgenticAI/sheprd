@@ -34,6 +34,7 @@ fn fixture_status() -> Status {
         github_asks: 0,
         voice_asks: 0,
         shares: Default::default(),
+        web: None,
         relays,
     }
 }
@@ -87,6 +88,7 @@ fn mock_daemon(_: &Path, request: &Request) -> Result<Response, control::Error> 
         }
         Request::ShareCreate {
             pane,
+            mode,
             history,
             include_tools,
             card,
@@ -100,6 +102,7 @@ fn mock_daemon(_: &Path, request: &Request) -> Result<Response, control::Error> 
                 share: ShareSummary {
                     share: share_id,
                     pane: pane.clone(),
+                    mode: *mode,
                     history: *history,
                     include_tools: *include_tools,
                     created_ms: 1_000,
@@ -269,6 +272,7 @@ fn remote_share_cli_parses_shares_and_share_pane() {
 }
 
 fn remote_ssh_target() -> RemoteTarget {
+    use crate::chat::{Route, Surface};
     let target = chat::Target {
         endpoint: EndpointId::random(),
         existing: None,
@@ -297,6 +301,7 @@ fn mock_host_delegated(
             assert!(endpoint.is_some());
             Ok(Some(HostResponse::Probe {
                 relays: vec!["https://m4max-relay.example.test".into()],
+                relay_static_max: BTreeMap::new(),
                 active: Vec::new(),
                 preview: Some(SharePreview {
                     entries: Vec::new(),
@@ -339,6 +344,7 @@ fn mock_host_delegated(
         HostRequest::Create {
             pane,
             endpoint,
+            mode,
             history,
             include_tools,
             lifetime_secs,
@@ -350,6 +356,7 @@ fn mock_host_delegated(
                 share: ShareSummary {
                     share: Uuid::new_v4(),
                     pane: pane.clone(),
+                    mode: *mode,
                     history: *history,
                     include_tools: *include_tools,
                     created_ms: 2_000,
@@ -497,6 +504,7 @@ fn mock_local_with_fallback_share(_: &Path, request: &Request) -> Result<Respons
             shares: vec![ShareSummary {
                 share: FALLBACK_SHARE_ID,
                 pane: "ssh:m4max/w1:p1".into(),
+                mode: ShareMode::Live,
                 history: ShareHistory::FromNow,
                 include_tools: false,
                 created_ms: 1_000,
@@ -526,9 +534,11 @@ fn mock_host_delegated_strict(
     match request {
         HostRequest::Probe { .. } => Ok(Some(HostResponse::Probe {
             relays: vec!["https://m4max-relay.example.test".into()],
+            relay_static_max: BTreeMap::new(),
             active: vec![ShareSummary {
                 share: DELEGATED_SHARE_ID,
                 pane: "w1:p1".into(),
+                mode: ShareMode::Live,
                 history: ShareHistory::FromNow,
                 include_tools: false,
                 created_ms: 2_000,
@@ -750,7 +760,7 @@ fn only_a_png_card_decodes() {
 fn every_expiry_has_its_own_words_and_the_longest_is_twelve_hours() {
     let labels: std::collections::BTreeSet<_> = expiry::LIFETIMES
         .iter()
-        .map(|(_, id)| expiry::lifetime_label(id))
+        .map(|(secs, _)| expiry::length(*secs))
         .collect();
     assert_eq!(labels.len(), expiry::LIFETIMES.len());
     assert_eq!(

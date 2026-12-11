@@ -1,4 +1,4 @@
-use sheprd_chat_protocol::{AGENT_CHAT_ENV, Rejection};
+use sheprd_chat_protocol::{AGENT_CHAT_ENV, RailError, Rejection};
 use std::io;
 
 pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
@@ -15,10 +15,24 @@ pub enum Error {
     InvalidUrl,
     #[error("talking to the chat failed")]
     Io(#[from] io::Error),
+    #[error("more than one chat runs in a pane named {0}: name it by its endpoint id")]
+    ManyPaneChats(String),
     #[error("{AGENT_CHAT_ENV} is not set: run this as the agent of a Sheprd chat")]
     NoChat,
     #[error("neither XDG_STATE_HOME nor HOME is set, so the chat cannot be found")]
     NoEndpointDir,
+    #[error("no running chat was found in pane {0} on this computer")]
+    NoPaneChat(String),
+    #[error(
+        "not run by a Sheprd chat's agent: name a chat with --pane ID, or a worktree with --cwd PATH"
+    )]
+    NoRailTarget,
+    #[error("could not open {path}: {source}")]
+    Open { path: String, source: io::Error },
+    #[error("the panel is not valid: {0}")]
+    Panel(#[from] RailError),
+    #[error("the panel JSON is not valid: {0}")]
+    PanelJson(#[source] serde_json::Error),
     #[error("the chat sent a message this version cannot read")]
     Protocol(#[from] sheprd_chat_protocol::Error),
     #[error("the chat refused the connection")]

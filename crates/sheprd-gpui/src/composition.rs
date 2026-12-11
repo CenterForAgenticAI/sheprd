@@ -1,13 +1,14 @@
-//! How a Windows window reaches the screen. GPUI draws through a
-//! DirectComposition target it makes topmost, which puts its drawing above
-//! the window's child windows. A page is such a child window, so its title
-//! and address arrive while GPUI's opaque paint hides all of its content.
-//! Without DirectComposition, GPUI draws into the window itself and a page
-//! shows above that drawing, as `browser::view::present` expects.
+//! How a Windows window reaches the screen. A page is a child window, so it
+//! shows only if GPUI's drawing stays below the window's children. GPUI's
+//! DirectComposition target used to be topmost, which hid every page behind
+//! GPUI's opaque paint (#826); since gpui-pre 0.3.12 it sits below them.
 //!
-//! Only DirectComposition blends with what lies behind the window, so a
-//! window that starts translucent keeps it, and its pages stay hidden. GPUI
-//! reads this once, as it starts: changing the backdrop takes a restart.
+//! Opaque windows still start without DirectComposition: GPUI then draws into
+//! the window itself, and a page that is not repainting survives a lost GPU
+//! device, which it does not under DirectComposition. Only DirectComposition
+//! blends with what lies behind the window, so a window that starts
+//! translucent keeps it. GPUI reads this once, as it starts: changing the
+//! backdrop takes a restart.
 //!
 //! GPUI takes the choice only from its environment variable. Writing the
 //! process's environment has no safe form.

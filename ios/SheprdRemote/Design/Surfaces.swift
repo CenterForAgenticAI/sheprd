@@ -7,9 +7,9 @@ struct SurfaceAction {
 }
 
 /// An offer, a notice, or a tip in a list: a tile with its glyph, a title,
-/// a sentence, up to two actions, and a way to put it away. Its `tint`
-/// says what kind: the accent for offers, orange for warnings, green for
-/// good news.
+/// a sentence (left out when empty), up to two actions, and a way to put
+/// it away. Its `tint` says what kind: the accent for offers, orange for
+/// warnings, red for critical notices, green for good news.
 struct BannerCard: View {
     let symbol: String
     var tint: Color = .accentColor
@@ -27,8 +27,10 @@ struct BannerCard: View {
                 GlyphTile(symbol: symbol, color: tint, side: tile)
                 VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
                     Text(title).font(.headline)
-                    Text(message).font(.subheadline).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !message.isEmpty {
+                        Text(message).font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let dismiss {
@@ -36,7 +38,7 @@ struct BannerCard: View {
                         Image(systemName: "xmark")
                             .font(.system(size: Tokens.Icon.xs, weight: .bold))
                             .foregroundStyle(.secondary)
-                            .frame(width: Tokens.Size.tapTarget, height: Tokens.Size.tapTarget)
+                            .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -117,7 +119,7 @@ struct ToastCapsule<Detail: View>: View {
             }
         }
         .padding(.horizontal, Tokens.Space.xl).padding(.vertical, Tokens.Space.m)
-        .frame(maxWidth: .infinity, minHeight: Tokens.Size.tapTarget, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: Tokens.Size.tapTargetIOS, alignment: .leading)
         .glassEffect(.regular, in: .capsule)
         // The whole capsule takes the tap; a button inside keeps its own.
         .contentShape(.capsule)

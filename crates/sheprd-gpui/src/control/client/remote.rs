@@ -151,12 +151,6 @@ pub(super) fn output(reply: &Reply) -> crate::Result<Output> {
             let lines: Vec<String> = shares
                 .iter()
                 .map(|share| {
-                    let history = match share.history {
-                        sheprd_remote_control::control::sharing::ShareHistory::FromNow => {
-                            "from now"
-                        }
-                        sheprd_remote_control::control::sharing::ShareHistory::All => "all",
-                    };
                     let tools = if share.include_tools {
                         "tools on"
                     } else {
@@ -170,6 +164,18 @@ pub(super) fn output(reply: &Reply) -> crate::Result<Output> {
                         sheprd_remote_control::control::sharing::ShareCard::Transcript => {
                             " · transcript card"
                         }
+                    };
+                    if share.mode == sheprd_remote_control::control::sharing::ShareMode::Static {
+                        return format!(
+                            "{}  pane={}  snapshot · {}{} · {}",
+                            share.share, share.pane, tools, card, share.relay
+                        );
+                    }
+                    let history = match share.history {
+                        sheprd_remote_control::control::sharing::ShareHistory::FromNow => {
+                            "from now"
+                        }
+                        sheprd_remote_control::control::sharing::ShareHistory::All => "all",
                     };
                     format!(
                         "{}  pane={}  {} · {}{} · {} grant(s) · {} watching · {}",
@@ -240,7 +246,36 @@ fn status_text(enabled: bool, status: Option<&Status>, error: Option<&str>) -> S
             .iter()
             .map(|(relay, status)| relay_line(relay, status)),
     );
+    if let Some(web) = status.web.as_deref() {
+        lines.push(web_line(web));
+    }
     lines.join("\n")
+}
+
+/// The web share (`[remote] web_share`): where browsers reach the web app,
+/// or why they cannot yet.
+fn web_line(web: &sheprd_remote_control::control::WebShareState) -> String {
+    use sheprd_remote_control::control::WebShareState;
+    match web {
+        WebShareState::Waiting => "Web share: waiting for the first relay".to_owned(),
+        WebShareState::NoZone { relay } => {
+            format!("Web share: {relay} offers no web shares")
+        }
+        WebShareState::Issuing { url } => format!("Web share: {url} — getting its certificate"),
+        WebShareState::Ready {
+            url,
+            warning: Some(warning),
+            ..
+        } => format!("Web share: {url} — warning: {warning}"),
+        WebShareState::Ready { url, .. } => format!("Web share: {url}"),
+        WebShareState::Failed {
+            url: Some(url),
+            error,
+        } => {
+            format!("Web share: {url} — failed: {error}")
+        }
+        WebShareState::Failed { url: None, error } => format!("Web share: failed: {error}"),
+    }
 }
 
 /// One relay: what it is called and where, how it stands, then its

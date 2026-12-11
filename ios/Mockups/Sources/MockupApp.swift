@@ -163,6 +163,14 @@ struct Mockup: View {
         case ("nearby", "B"): OpenNearbyCapsule(state: state)
         case ("nearby", "C"): OpenNearbySheet(state: state)
         case ("nearby", "D"): OpenNearbyFollow(state: state)
+        case ("context", "A"): ContextSections(state: state)
+        case ("context", "B"): ContextAttention(state: state)
+        case ("context", "C"): ContextTabs(state: state)
+        case ("context", "D"): ContextHub(state: state)
+        case ("sign", "A"): SigningPeek(state: state)
+        case ("sign", "B"): SigningTwoCards(state: state)
+        case ("sign", "C"): SigningReview(state: state)
+        case ("sign", "D"): SigningPage(state: state)
         default: Text("No mockup \(screen) \(variant)")
         }
     }
@@ -170,6 +178,8 @@ struct Mockup: View {
 
 struct Catalog: View {
     private let entries: [(String, String, Int)] = [
+        ("context", "A", 0), ("context", "A", 1), ("context", "B", 0), ("context", "B", 1),
+        ("context", "C", 0), ("context", "C", 1), ("context", "D", 0), ("context", "D", 1),
         ("pair", "A", 0), ("pair", "A", 1), ("pair", "B", 0), ("pair", "B", 1), ("pair", "C", 0), ("pair", "C", 1),
         ("home", "A", 0), ("home", "B", 0), ("home", "C", 0),
         ("chat", "A", 0), ("chat", "B", 0), ("chat", "C", 0),
@@ -215,6 +225,8 @@ struct Catalog: View {
         ("live", "Now", 1), ("live", "A", 1), ("live", "B", 1), ("live", "C", 1), ("live", "D", 1), ("live", "Pick", 0),
         ("effects", "Screen", 0), ("effects", "Screen", 1), ("effects", "Screen", 2), ("effects", "Screen", 3),
         ("csettings", "A", 0), ("csettings", "B", 0), ("csettings", "B", 1), ("csettings", "C", 0), ("csettings", "D", 0),
+        ("sign", "A", 0), ("sign", "A", 1), ("sign", "B", 0), ("sign", "B", 1),
+        ("sign", "C", 0), ("sign", "C", 1), ("sign", "D", 0), ("sign", "D", 1),
     ]
 
     var body: some View {

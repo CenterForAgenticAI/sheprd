@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use crossbeam_channel::{Receiver, bounded};
 use serde_json::{Value, json};
-use sheprd_chat_protocol::{EntryKind, NoticeLevel, PermissionId};
+use sheprd_chat_protocol::{EntryKind, NoticeLevel, PermissionId, VERSION};
 
 use super::*;
 use crate::rpc::{Inbound, Outbox};
@@ -19,8 +19,11 @@ mod briefs;
 mod carry;
 mod checkpoint;
 mod commands;
+mod component;
 mod continued;
+mod delta_snapshot;
 mod drafts;
+mod find;
 mod flow;
 mod gemini;
 mod guests;
@@ -31,6 +34,8 @@ mod history_pagination;
 mod hook_steering;
 mod kept;
 mod known;
+mod lazy_media;
+mod library;
 mod linked_pictures;
 mod media;
 mod muse;
@@ -55,7 +60,7 @@ mod threads;
 mod watchdog;
 mod worktree_rail;
 
-type Reports = Rc<RefCell<Vec<Activity>>>;
+type Reports = Rc<RefCell<Vec<Standing>>>;
 type Prompts = Rc<RefCell<Vec<String>>>;
 type TestSession = Session<Box<dyn FnMut(Update)>>;
 
@@ -116,7 +121,7 @@ fn harness_with(config: Config) -> Harness {
         config,
         Outbox(sender),
         Box::new(move |update| match update {
-            Update::Activity(activity) => sink.borrow_mut().push(activity),
+            Update::Standing(standing) => sink.borrow_mut().push(standing),
             Update::Harness(agent) => switched_sink.borrow_mut().push(agent),
             Update::Opened(id) => opened_sink.borrow_mut().push(id),
             Update::Prompt(prompt) => prompt_sink.borrow_mut().push(prompt),
@@ -200,9 +205,42 @@ impl Harness {
         local: bool,
         since: Option<Cursor>,
     ) -> Receiver<ServerMessage> {
+        self.subscribe_with_caps_and_delta(conn, local, since, ClientCaps::default(), false)
+    }
+
+    fn subscribe_with(
+        &mut self,
+        conn: u64,
+        local: bool,
+        since: Option<Cursor>,
+        caps: ClientCaps,
+    ) -> Receiver<ServerMessage> {
+        self.subscribe_with_caps_and_delta(conn, local, since, caps, false)
+    }
+
+    fn subscribe_with_delta(
+        &mut self,
+        conn: u64,
+        local: bool,
+        since: Option<Cursor>,
+        delta: bool,
+    ) -> Receiver<ServerMessage> {
+        self.subscribe_with_caps_and_delta(conn, local, since, ClientCaps::default(), delta)
+    }
+
+    fn subscribe_with_caps_and_delta(
+        &mut self,
+        conn: u64,
+        local: bool,
+        since: Option<Cursor>,
+        caps: ClientCaps,
+        delta: bool,
+    ) -> Receiver<ServerMessage> {
         let (outbox, receiver) = bounded(64);
         self.input(Input::Attach(Attach {
+            caps,
             conn: ConnId(conn),
+            delta,
             local,
             outbox,
             since,

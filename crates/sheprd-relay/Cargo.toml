@@ -64,6 +64,10 @@ required-features = ["server"]
 name              = "probe"
 required-features = ["client"]
 
+[[example]]
+name              = "web_share"
+required-features = ["client"]
+
 [dependencies]
 base64.workspace     = true
 getrandom.workspace  = true
@@ -96,6 +100,9 @@ ureq                     = { optional = true, workspace = true }
 anyhow.workspace            = true
 http-body-util.workspace    = true
 serde_json.workspace        = true
+rcgen.workspace             = true
+time.workspace              = true
 tokio                       = { features = ["test-util"], workspace = true }
+tokio-rustls.workspace      = true
 tokio-tungstenite.workspace = true
 tower.workspace             = true

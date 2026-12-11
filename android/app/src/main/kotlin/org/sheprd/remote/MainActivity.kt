@@ -1,8 +1,10 @@
 package org.sheprd.remote
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,8 @@ import org.sheprd.model.PaneKey
 import org.sheprd.remote.system.LiveSyncService
 import org.sheprd.remote.ui.PendingDeepLink
 import org.sheprd.remote.ui.RootScreen
+import org.sheprd.remote.ui.design.LocalIsDarkTheme
+import org.sheprd.remote.ui.design.catalog.AgentViewSamples
 import org.sheprd.remote.ui.design.catalog.CatalogPage
 import org.sheprd.remote.ui.design.catalog.CatalogScreen
 import org.sheprd.remote.ui.theme.SheprdTheme
@@ -57,6 +61,12 @@ class MainActivity : FragmentActivity() {
                 appFont = settings.appFont,
                 textSize = settings.textSize,
             ) {
+                // The clock and icons follow the app's appearance, which may differ from the system's.
+                val dark = LocalIsDarkTheme.current
+                LaunchedEffect(dark) {
+                    val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+                    enableEdgeToEdge(statusBarStyle = bars)
+                }
                 Box(Modifier.fillMaxSize()) {
                     RootScreen(
                         fleet = app.fleet,
@@ -86,6 +96,8 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         val app = SheprdApp.from(this)
         app.fleet.onForeground()
+        // On start and each return to the foreground; the controller keeps it to once an hour.
+        app.announcements.refresh()
         if (app.fleet.settings.value.backgroundSync && !LiveSyncService.isRunning) {
             LiveSyncService.setRunning(this, true)
         }
@@ -104,6 +116,10 @@ class MainActivity : FragmentActivity() {
                 appearance = catalogAppearance(intent.getStringExtra(EXTRA_CATALOG_APPEARANCE)),
                 serial = catalogSerial,
             )
+            return
+        }
+        if (BuildConfig.DEBUG && intent?.getStringExtra(EXTRA_SAMPLE_CHAT) == "components") {
+            pendingLink.value = PendingDeepLink(openChat = SheprdApp.from(this).fleet.showSampleChat(AgentViewSamples.chat))
             return
         }
         val data = intent?.data?.toString() ?: return
@@ -146,6 +162,9 @@ class MainActivity : FragmentActivity() {
          * that appearance without changing the saved setting.
          */
         const val EXTRA_CATALOG_APPEARANCE = "catalogAppearance"
+
+        /** Debug builds: `--es sampleChat components` opens a chat with a running component, as iOS's `-sampleChat`. */
+        const val EXTRA_SAMPLE_CHAT = "sampleChat"
 
         /** The appearance a `catalogAppearance` extra names, or null to keep the saved one. */
         internal fun catalogAppearance(value: String?): AppAppearance? = when (value?.lowercase()) {

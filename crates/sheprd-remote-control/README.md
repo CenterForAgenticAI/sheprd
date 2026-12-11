@@ -469,6 +469,31 @@ are single-use and scoped to the browser's current pairing; pairing again
 clears an older transfer token. An unpaired Home Screen app can also scan a
 fresh desktop pairing code directly, without reinstalling the shortcut.
 
+## Commit signing
+
+A paired phone can sign the commits and tags agents make here
+(`docs/remote-signing-plan.md`). Git runs this program as `gpg.ssh.program`:
+a first argument of `-Y` is Git asking, and anything but `-Y sign -n git`
+goes to the real `ssh-keygen`. `sheprd-acp` sets that in its agents'
+environment alone, once a phone has enrolled a key. `signing-key` prints the
+key Git should name.
+
+The helper sends the whole object over the control socket (`Request::Signing`)
+and polls for the answer. `signing` holds at most 8 requests, only in memory,
+and drops one whose helper stops polling. It asks phones by a sealed push and
+over `/api/v2/signing/requests`, checks the signature against the enrolled
+key and that object, and only then gives it to Git. After 10 minutes of
+silence a commit is made unsigned and a tag fails; until a phone next looks,
+later commits go unsigned at once. A denial always fails: Git before 2.45
+would make such a tag unsigned, so the helper stops it, without the reason. With no enrolled
+phone, or no daemon, the helper signs as the person's own Git settings say;
+so do requests already waiting when the last phone's key goes.
+
+`STATE_DIR/signing/keys.json` holds the public keys and
+`STATE_DIR/signing/audit.jsonl` what was asked and answered, both readable
+by the owner only. Any program running as the person can edit the second:
+the phone keeps its own log.
+
 ## Push notifications
 
 `push` (server feature only) sends Web Push: a VAPID key created once at

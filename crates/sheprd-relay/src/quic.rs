@@ -17,6 +17,7 @@ use crate::{
     hub::{Accepted, Hub, Registration, invitations::Reading},
     metrics::{Kind, Listen, Offense, Refused},
     splice::{Peer, splice},
+    web_share::{INCOMING_WEB, encode_visitor},
     wire::{
         self, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, MAX_MESSAGE, MAX_REQUEST, MAX_SMALL_MESSAGE,
         Message, Parse, Request, Status,
@@ -29,6 +30,10 @@ use tokio::{sync::broadcast::error::RecvError, time::timeout};
 
 /// How long a new stream has to send its request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long reading a static snapshot's sealed bytes (and optional card) may take.
+const STATIC_READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// PNG file header validated on uploaded static link-preview cards.
+const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 pub use crate::pin::client_transport;
 use crate::pin::{IDLE, MAX_STREAMS};
 
@@ -226,7 +231,135 @@ async fn stream(
                 Err(status) => reply_and_end(&mut send, status).await,
             }
         }
+        Request::PublishStatic {
+            id,
+            seconds,
+            delete_hash,
+            payload_len,
+            card_id,
+            card_len,
+            token,
+        } => {
+            publish_static(
+                (send, recv),
+                hub,
+                address,
+                id,
+                seconds,
+                delete_hash,
+                payload_len,
+                card_id,
+                card_len,
+                &token,
+            )
+            .await;
+        }
+        Request::DeleteStatic {
+            id,
+            delete_token,
+            token,
+        } => {
+            let status = broker::delete_static(&hub, address, &token, &id, &delete_token);
+            reply_and_end(&mut send, status).await;
+        }
     }
+}
+
+/// Releases a [`Reading`] reservation whenever a static upload finishes or
+/// cancels.
+struct ReadingGuard {
+    reading: Arc<Reading>,
+    bytes: usize,
+}
+
+impl Drop for ReadingGuard {
+    fn drop(&mut self) {
+        self.reading.release(self.bytes);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn publish_static(
+    (mut send, mut recv): (SendStream, RecvStream),
+    hub: Arc<Hub>,
+    address: std::net::IpAddr,
+    id: wire::InvitationId,
+    seconds: u32,
+    delete_hash: [u8; 32],
+    payload_len: u32,
+    card_id: wire::InvitationId,
+    card_len: u32,
+    token: &[u8],
+) {
+    let payload_size = match usize::try_from(payload_len) {
+        Ok(size) => size,
+        Err(_) => return reply_and_end(&mut send, Status::Malformed).await,
+    };
+    let card_size = match usize::try_from(card_len) {
+        Ok(size) => size,
+        Err(_) => return reply_and_end(&mut send, Status::Malformed).await,
+    };
+    let opt_card_id = (card_size > 0).then_some(card_id);
+    let reservation = match broker::check_publish_static(
+        &hub,
+        address,
+        token,
+        id,
+        seconds,
+        payload_size,
+        opt_card_id,
+        card_size,
+    ) {
+        Ok(reservation) => reservation,
+        Err(status) => return reply_and_end(&mut send, status).await,
+    };
+    let total = payload_size.saturating_add(card_size);
+    let reading = hub.large_messages();
+    if !reading.hold(total) {
+        return reply_and_end(&mut send, Status::Busy).await;
+    }
+    let _guard = ReadingGuard {
+        reading,
+        bytes: total,
+    };
+    // Header accepted: tell the publisher to send the sealed payload (and card).
+    if !reply(&mut send, Status::Ok).await {
+        return;
+    }
+    let read_body = async {
+        let mut payload = vec![0u8; payload_size];
+        recv.read_exact(&mut payload).await?;
+        let card = if card_size > 0 {
+            let mut png = vec![0u8; card_size];
+            recv.read_exact(&mut png).await?;
+            Some((card_id, png))
+        } else {
+            None
+        };
+        Ok::<_, quinn::ReadExactError>((payload, card))
+    };
+    let (payload, card) = match timeout(STATIC_READ_TIMEOUT, read_body).await {
+        Ok(Ok(body)) => body,
+        Ok(Err(_)) => return,
+        Err(_) => {
+            hub.offend(address, Offense::Probe);
+            return reply_and_end(&mut send, Status::Timeout).await;
+        }
+    };
+    if let Some((_, ref png)) = card
+        && !png.starts_with(PNG_MAGIC)
+    {
+        hub.offend(address, Offense::Malformed);
+        return reply_and_end(&mut send, Status::Malformed).await;
+    }
+    let stored = reservation.commit(
+        payload,
+        card,
+        delete_hash,
+        Duration::from_secs(u64::from(seconds)),
+    );
+    let status = if stored { Status::Ok } else { Status::TooMany };
+    reply_and_end(&mut send, status).await;
 }
 
 /// The bytes this connection's proofs sign over.
@@ -370,6 +503,7 @@ async fn listen(
     hub: Arc<Hub>,
     mut registration: Registration,
 ) {
+    registration.set_shared_streams(usize::try_from(MAX_STREAMS).unwrap_or(0));
     if !reply(&mut send, Status::Ok).await {
         return;
     }
@@ -397,7 +531,12 @@ async fn listen(
                     // stream credit cannot pile up waiting tasks.
                     let open = async {
                         let (mut send, recv) = connection.open_bi().await.ok()?;
-                        let header = [&[INCOMING][..], &incoming.key].concat();
+                        let header = match incoming.visitor {
+                            Some(visitor) => {
+                                [&[INCOMING_WEB][..], &encode_visitor(visitor)].concat()
+                            }
+                            None => [&[INCOMING][..], &incoming.key].concat(),
+                        };
                         send.write_all(&header).await.ok()?;
                         Some((send, recv))
                     };

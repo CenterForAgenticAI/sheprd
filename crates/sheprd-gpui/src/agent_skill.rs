@@ -18,6 +18,25 @@ const AUTOMATIONS_NAME: &str = "herdr-automations";
 /// How agents write mods for this app, installed beside the browser skill.
 const MODS: &str = include_str!("../../../skills/herdr-mods/SKILL.md");
 const MODS_NAME: &str = "herdr-mods";
+/// How agents build review services Sheprd reads findings from, installed
+/// beside the browser skill with its references and example server.
+const REVIEW_SERVICES: &str = include_str!("../../../skills/sheprd-review-services/SKILL.md");
+const REVIEW_SERVICES_NAME: &str = "sheprd-review-services";
+/// Files the review services skill reads, by their path in its folder.
+const REVIEW_SERVICES_FILES: [(&str, &str); 3] = [
+    (
+        "reference/tools.md",
+        include_str!("../../../skills/sheprd-review-services/reference/tools.md"),
+    ),
+    (
+        "reference/oauth.md",
+        include_str!("../../../skills/sheprd-review-services/reference/oauth.md"),
+    ),
+    (
+        "examples/minimal_server.py",
+        include_str!("../../../skills/sheprd-review-services/examples/minimal_server.py"),
+    ),
+];
 /// Marks a skill file this app manages.
 const MARKER: &str = "<!-- herdr-gpui-managed-skill v1";
 const NAME: &str = "herdr-gpui-browser";
@@ -124,6 +143,29 @@ pub(crate) fn mods_text(executable: Option<&Path>) -> String {
     ))
 }
 
+/// The review services skill, naming this executable in its commands.
+pub(crate) fn review_services_text(executable: Option<&Path>) -> String {
+    if executable.and_then(Path::to_str).is_none() {
+        return REVIEW_SERVICES.to_owned();
+    }
+    escape_description(substitute_command(
+        REVIEW_SERVICES,
+        "sheprd",
+        "herdr-gpui",
+        &command(executable),
+    ))
+}
+
+/// Files installed beside a skill's `SKILL.md`; only the review services
+/// skill has any.
+fn supporting_files(name: &str) -> &'static [(&'static str, &'static str)] {
+    if name == REVIEW_SERVICES_NAME {
+        &REVIEW_SERVICES_FILES
+    } else {
+        &[]
+    }
+}
+
 /// The frontmatter's description is a double-quoted YAML scalar, where a
 /// Windows path's backslashes would read as escapes such as `\U`.
 fn escape_description(text: String) -> String {
@@ -152,9 +194,9 @@ fn install_error(path: &Path) -> impl FnOnce(std::io::Error) -> crate::Error + '
 }
 
 /// Writes `text` into each agent directory that exists under `home`, with
-/// the automations skill beside it. A file the user wrote there under the
-/// same name is left alone. Returns where the skill now is. Blocking; run
-/// off the UI thread.
+/// the automations, mods and review services skills beside it. A file the
+/// user wrote there under the same name is left alone. Returns where the
+/// skill now is. Blocking; run off the UI thread.
 pub(crate) fn install(home: &Path, text: &str) -> crate::Result<Vec<PathBuf>> {
     let placed = place(home, NAME, text)?;
     if placed.is_empty() {
@@ -170,10 +212,16 @@ pub(crate) fn install(home: &Path, text: &str) -> crate::Result<Vec<PathBuf>> {
         &automations_text(executable.as_deref()),
     )?;
     place(home, MODS_NAME, &mods_text(executable.as_deref()))?;
+    place(
+        home,
+        REVIEW_SERVICES_NAME,
+        &review_services_text(executable.as_deref()),
+    )?;
     Ok(placed)
 }
 
-/// Writes one skill into each agent directory that exists under `home`.
+/// Writes one skill, and the files beside it, into each agent directory that
+/// exists under `home`.
 fn place(home: &Path, name: &str, text: &str) -> crate::Result<Vec<PathBuf>> {
     let mut placed = Vec::new();
     for root in ROOTS.map(|root| home.join(root)) {
@@ -193,9 +241,46 @@ fn place(home: &Path, name: &str, text: &str) -> crate::Result<Vec<PathBuf>> {
             }
             Err(error) => return Err(install_error(&path)(error)),
         }
+        // The folder is this app's: its `SKILL.md` is.
+        if let Some(dir) = path.parent() {
+            place_supporting(dir, supporting_files(name))?;
+        }
         placed.push(path);
     }
     Ok(placed)
+}
+
+/// Writes `files` under a managed skill's folder `dir`, skipping unchanged ones.
+fn place_supporting(dir: &Path, files: &[(&str, &str)]) -> crate::Result<()> {
+    for (relative, text) in files {
+        let path = dir.join(relative);
+        if std::fs::read_to_string(&path).is_ok_and(|current| current == *text) {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(install_error(&path))?;
+        }
+        std::fs::write(&path, text).map_err(install_error(&path))?;
+    }
+    Ok(())
+}
+
+/// Removes `files` from a managed skill's folder `dir`, and the folders
+/// they leave empty.
+fn remove_supporting(dir: &Path, files: &[(&str, &str)]) -> crate::Result<()> {
+    for (relative, _) in files {
+        let path = dir.join(relative);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(install_error(&path)(error)),
+        }
+        if let Some(parent) = path.parent().filter(|parent| *parent != dir) {
+            // Only succeeds when the folder is empty, which is the intent.
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+    Ok(())
 }
 
 /// Removes the skill files this app wrote under `home`, and their folders
@@ -203,7 +288,7 @@ fn place(home: &Path, name: &str, text: &str) -> crate::Result<Vec<PathBuf>> {
 pub(crate) fn remove(home: &Path) -> crate::Result<Vec<PathBuf>> {
     let mut removed = Vec::new();
     for root in ROOTS.map(|root| home.join(root)) {
-        for name in [NAME, AUTOMATIONS_NAME, MODS_NAME] {
+        for name in [NAME, AUTOMATIONS_NAME, MODS_NAME, REVIEW_SERVICES_NAME] {
             let path = file(&root, name);
             let Ok(current) = std::fs::read_to_string(&path) else {
                 continue;
@@ -213,6 +298,7 @@ pub(crate) fn remove(home: &Path) -> crate::Result<Vec<PathBuf>> {
             }
             std::fs::remove_file(&path).map_err(install_error(&path))?;
             if let Some(dir) = path.parent() {
+                remove_supporting(dir, supporting_files(name))?;
                 // Only succeeds when the folder is empty, which is the intent.
                 let _ = std::fs::remove_dir(dir);
             }

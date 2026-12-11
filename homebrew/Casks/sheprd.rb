@@ -11,4 +11,6 @@ cask "sheprd" do
 
   app "Sheprd.app"
   binary "#{appdir}/Sheprd.app/Contents/MacOS/sheprd"
+  # The terminal core another Sheprd reaches over SSH, on PATH too.
+  binary "#{appdir}/Sheprd.app/Contents/MacOS/herdr-core"
 end

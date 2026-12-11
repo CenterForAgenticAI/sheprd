@@ -42,6 +42,8 @@ class CiScopeTest(unittest.TestCase):
         return SCOPE.plan(event, labels, changed, lines, self.members, self.dependents)
 
     def assert_full(self, outputs, windows="true"):
+        # test_only_the_full_label_brings_back_the_legs_left_to_main checks every_leg.
+        outputs = {key: value for key, value in outputs.items() if key != "every_leg"}
         self.assertEqual(outputs, {"full": "true", "windows": windows, "cargo_scope": "--workspace",
                                    "gpui": "true"})
 
@@ -94,6 +96,18 @@ class CiScopeTest(unittest.TestCase):
             with self.subTest(label=label):
                 self.assert_full(self.plan(["crates/relay/src/main.rs"], labels=["bug", label]), windows)
         self.assertEqual(self.plan(["crates/relay/src/main.rs"], labels=["linux"])["full"], "false")
+
+    def test_only_the_full_label_brings_back_the_legs_left_to_main(self):
+        path = ["crates/relay/src/main.rs"]
+        for labels, expected in (([], "false"), (["windows"], "false"), (["macos"], "false"),
+                                 (["bug", "full-ci"], "true")):
+            with self.subTest(labels=labels):
+                self.assertEqual(self.plan(path, labels=labels)["every_leg"], expected)
+        # Platform code and CI selection run every platform, not every leg.
+        self.assertEqual(self.plan([".github/workflows/ci.yml"])["every_leg"], "false")
+        for event in ("push", "merge_group", "workflow_dispatch"):
+            self.assertEqual(self.plan(path, event=event)["every_leg"], "true")
+        self.assertEqual(self.plan(None)["every_leg"], "true")
 
     def test_dependencies_and_toolchain_run_everything(self):
         # A target table, or a crate only one platform compiles, changes what

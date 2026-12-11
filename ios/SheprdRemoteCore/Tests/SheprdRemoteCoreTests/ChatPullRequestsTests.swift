@@ -29,6 +29,34 @@ struct ChatPullRequestsTests {
         #expect(transcript.pullRequests.first?.ownerAndName?.owner == "o")
     }
 
+    @Test func onlyTheBranchsPullRequestIsTheChatsOwn() {
+        var transcript = Transcript(agent: "Claude")
+        transcript.pullRequests = [
+            ChatPullRequest(repo: "o/r", number: 1, actions: [.merged]),
+            ChatPullRequest(repo: "o/r", number: 2, actions: [.pushed]),
+            ChatPullRequest(repo: "o/r", number: 3, actions: [.viewed]),
+        ]
+        let listed = transcript.pullRequests(ownPage: "https://github.com/O/R/pull/2")
+        #expect(listed.own?.actions == [.pushed])
+        #expect(listed.mentioned.map(\.number) == [3, 1])
+        // The agent need not have touched it.
+        let untouched = transcript.pullRequests(ownPage: "https://github.com/o/r/pull/9")
+        #expect(untouched.own?.number == 9)
+        #expect(untouched.mentioned.count == 3)
+        #expect(transcript.withPullRequest(ownPage: "https://github.com/o/r/pull/9").pullRequests.count == 4)
+        #expect(transcript.withPullRequest(ownPage: "https://github.com/o/r/pull/2") == transcript)
+        // A panel open for something else shows it, though the agent listed none.
+        let empty = Transcript(agent: "Claude")
+        #expect(empty.withPullRequest(ownPage: "https://github.com/o/r/pull/9").pullRequests.map(\.number) == [9])
+        #expect(empty.withPullRequest(ownPage: nil) == empty)
+        #expect(!empty.hasActivityPanel)
+        for page in [nil, "https://example.com/o/r/pull/2", "https://github.com/o/r/issues/2"] {
+            let none = transcript.pullRequests(ownPage: page)
+            #expect(none.own == nil)
+            #expect(none.mentioned.map(\.number) == [3, 2, 1])
+        }
+    }
+
     @Test func refusesWhatTheReducerRefuses() {
         var transcript = Transcript(agent: "Claude")
         #expect(throws: ChangeError.pullRequest) { try transcript.apply(.pullRequest(ChatPullRequest(repo: "norepo", number: 1))) }

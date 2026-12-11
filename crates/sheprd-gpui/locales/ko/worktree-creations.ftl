@@ -1,0 +1,10 @@
+worktree-creations-new-worktree = 새 워크트리
+worktree-creations-creating = Git이 파일을 체크아웃하는 중
+worktree-creations-reusing = 기존 체크아웃을 여는 중
+worktree-creations-ready = 여는 중
+worktree-creations-failed = 만들지 못함: { $error }
+worktree-creations-elapsed = { $seconds }초
+worktree-creations-retry = 다시 시도
+worktree-creations-dismiss = 닫기
+worktree-creations-label = { $name }: { $state }
+worktree-creations-connection-lost = Herdr가 응답하기 전에 연결이 다시 시작되었습니다. 워크트리가 나중에 나타날 수 있습니다.

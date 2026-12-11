@@ -3,10 +3,12 @@
 //! worker left, never Lua; a click becomes a catalog command or a message
 //! queued for the mod's or component's `update`.
 
+mod kit;
+
 use crate::{SheprdWindow, config::Theme, menu::accent, window::chrome_focus::Region};
 use gpui::{prelude::*, *};
 use sheprd_mods::{
-    Action, Align, Container, Data, Gap, IconSource, Node, Place, Size, Tone, Weight,
+    Action, Align, Container, Data, Gap, IconSource, Look, Node, Place, Size, Tone, Weight,
 };
 
 /// The widest one mod's status bar item gets.
@@ -36,6 +38,8 @@ impl SheprdWindow {
                 continue;
             };
             let painter = Painter {
+                view: self,
+                look: Look::Quiet,
                 theme: &self.theme,
                 name,
                 pane: None,
@@ -88,6 +92,8 @@ impl SheprdWindow {
                 continue;
             };
             let painter = Painter {
+                view: self,
+                look: Look::Quiet,
                 theme: &self.theme,
                 name,
                 pane: None,
@@ -147,6 +153,8 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let painter = Painter {
+            view: self,
+            look: Look::Quiet,
             theme: &self.theme,
             name: CHAT_RAIL_TARGET,
             pane: Some(pane_id),
@@ -214,39 +222,39 @@ impl SheprdWindow {
                 }
             }
             Action::OpenUrl(url) => self.open_mod_external_url(url, cx),
-            Action::ChatDraftGreptile(finding_id) => {
-                #[cfg(feature = "greptile")]
+            Action::ChatDraftReview(finding_id) => {
+                #[cfg(feature = "reviews")]
                 {
                     let target = pane
                         .map(str::to_owned)
                         .or_else(|| self.focused_chat_pane_id(window, cx));
                     if let Some(pane_id) = target {
-                        self.draft_greptile_fix_by_id(&pane_id, finding_id, cx);
+                        self.draft_review_fix_by_id(&pane_id, finding_id, cx);
                         cx.notify();
                     }
                 }
-                #[cfg(not(feature = "greptile"))]
+                #[cfg(not(feature = "reviews"))]
                 let _ = finding_id;
             }
-            Action::ChatRefreshGreptile => {
-                #[cfg(feature = "greptile")]
+            Action::ChatRefreshReviews => {
+                #[cfg(feature = "reviews")]
                 {
                     let target = pane
                         .map(str::to_owned)
                         .or_else(|| self.focused_chat_pane_id(window, cx));
                     if let Some(pane_id) = target {
-                        self.refresh_chat_greptile(&pane_id, cx);
+                        self.refresh_chat_reviews(&pane_id, cx);
                     }
                 }
             }
-            Action::ChatTriggerGreptile => {
-                #[cfg(feature = "greptile")]
+            Action::ChatTriggerReview => {
+                #[cfg(feature = "reviews")]
                 {
                     let target = pane
                         .map(str::to_owned)
                         .or_else(|| self.focused_chat_pane_id(window, cx));
                     if let Some(pane_id) = target {
-                        self.trigger_chat_greptile_review(&pane_id, cx);
+                        self.trigger_chat_review(&pane_id, cx);
                     }
                 }
             }
@@ -305,7 +313,11 @@ pub(crate) const CHAT_COMPONENT_TARGET: &str = "\0chat-component";
 
 type ComponentKey = crate::chat::widgets::luau::Key;
 
+#[derive(Clone, Copy)]
 pub(crate) struct Painter<'a> {
+    pub(crate) view: &'a SheprdWindow,
+    /// How the larger elements draw, set by the card around them.
+    pub(crate) look: Look,
     pub(crate) theme: &'a Theme,
     pub(crate) name: &'a str,
     pub(crate) pane: Option<&'a str>,
@@ -389,7 +401,16 @@ impl Painter<'_> {
                     .into_any_element()
             }
             Node::Button(button) => {
-                let color = tone(theme, button.tone);
+                let fill = match (button.filled, button.disabled) {
+                    (false, _) => None,
+                    (true, true) => Some(rgb(theme.active)),
+                    (true, false) if button.tone == Tone::Normal => Some(accent(theme)),
+                    (true, false) => Some(tone(theme, button.tone)),
+                };
+                let color = match fill {
+                    Some(fill) => rgb(theme.text_on(u32::from(fill) >> 8)),
+                    None => tone(theme, button.tone),
+                };
                 let icon_only = button.label.is_none();
                 let mut element = div()
                     .id(SharedString::from(
@@ -406,6 +427,18 @@ impl Painter<'_> {
                     .px(px(if icon_only { 3. } else { 6. }))
                     .when(icon_only, |el| el.py(px(2.)))
                     .rounded(px(crate::config::corners::SMALL))
+                    .when_some(fill, |el, fill| {
+                        el.h(px(self.size * 2.2))
+                            .px(px(12.))
+                            .rounded(px(if self.look == Look::Instrument {
+                                0.
+                            } else {
+                                crate::config::corners::CONTROL
+                            }))
+                            .bg(fill)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .whitespace_nowrap()
+                    })
                     .text_color(if button.disabled {
                         rgb(theme.muted)
                     } else {
@@ -426,7 +459,10 @@ impl Painter<'_> {
                     element = self
                         .stop(element)
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme.active)))
+                        .hover(move |style| match fill {
+                            Some(fill) => style.bg(fill.opacity(0.88)),
+                            None => style.bg(rgb(theme.active)),
+                        })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
@@ -541,6 +577,16 @@ impl Painter<'_> {
                     .child(self.node(&tooltip.child, &format!("{id}-0"), axis, cx))
                     .into_any_element()
             }
+            Node::Card(card) => self.card(card, id, cx),
+            Node::Chart(chart) => self.chart(chart),
+            Node::Code(code) => self.code(code, id, cx),
+            Node::Diagram(diagram) => self.diagram(diagram, id, cx),
+            Node::Input(input) => self.input(input, cx),
+            Node::Metric(metric) => self.metric(metric),
+            Node::Select(choice) => self.select(choice, cx),
+            Node::Slider(slider) => self.slider(slider, cx),
+            Node::Table(table) => self.table(table, id, cx),
+            Node::Tabs(choice) => self.tabs(choice, cx),
             Node::Spacer => div().flex_1().into_any_element(),
             Node::Divider => match axis {
                 Axis::Row => div().w(px(1.)).h(px(self.size)).bg(rgb(theme.active)),
@@ -574,7 +620,12 @@ impl Painter<'_> {
                 // spacers, give way.
                 let yields = matches!(child, Node::Spacer)
                     || matches!(child, Node::Text(text) if text.truncate);
-                if axis == Axis::Row && !yields {
+                let grows = kit::grows(child)
+                    && !matches!(child, Node::Meter(_) | Node::Progress(_))
+                    || self.look == Look::Tiles && matches!(child, Node::Metric(_));
+                if axis == Axis::Row && grows {
+                    div().flex_1().min_w_0().child(element).into_any_element()
+                } else if axis == Axis::Row && !yields {
                     div().flex_none().child(element).into_any_element()
                 } else {
                     element

@@ -7,14 +7,18 @@
 
 pub(crate) mod activity;
 mod automations;
+pub(super) mod checks;
 mod chrome;
 mod components;
 mod controls;
-#[cfg(feature = "greptile")]
-mod greptile;
+mod live_buttons;
+mod main_ci;
 pub(super) mod order;
 mod panels;
 pub(super) mod pull_requests;
+#[cfg(feature = "reviews")]
+mod reviews;
+mod shared;
 
 use self::{
     activity::{Group, running_height},
@@ -96,15 +100,15 @@ pub(crate) fn short_path(path: &str) -> &str {
 }
 
 impl SheprdWindow {
-    fn chat_rail_has_content(&self, chat: &ChatPane) -> bool {
+    pub(crate) fn chat_rail_has_content(&self, chat: &ChatPane) -> bool {
         let transcript = chat.session.transcript();
-        let has_greptile = {
-            #[cfg(feature = "greptile")]
+        let has_reviews = {
+            #[cfg(feature = "reviews")]
             {
-                self.chat_greptile_insights(chat)
-                    .is_some_and(sheprd_greptile::ChatInsights::has_content)
+                self.chat_reviews(chat)
+                    .is_some_and(|(reviews, _, _)| reviews.has_content())
             }
-            #[cfg(not(feature = "greptile"))]
+            #[cfg(not(feature = "reviews"))]
             {
                 false
             }
@@ -116,7 +120,9 @@ impl SheprdWindow {
             || !transcript.rail_panels.is_empty()
             || !transcript.worktree_rail_panels.is_empty()
             || self.chat_rail_has_automations(chat)
-            || has_greptile
+            || self.chat_main_ci(chat).is_some()
+            || self.chat_library(chat).is_some()
+            || has_reviews
     }
 
     /// Whether the rail is drawn in a pane of `bounds`.
@@ -144,7 +150,9 @@ impl SheprdWindow {
             &self.chat_rail_hidden,
             section_key(RailSection::Automations),
         ) && self.chat_rail_has_automations(chat);
-        if has_agent || has_worktree || has_automations {
+        let has_shared = !is_hidden(&self.chat_rail_hidden, section_key(RailSection::Shared))
+            && self.chat_library(chat).is_some();
+        if has_agent || has_worktree || has_automations || has_shared {
             return true;
         }
         match self.mods.chat_rail.tree(&chat.target.pane_id) {
@@ -329,6 +337,7 @@ impl SheprdWindow {
                             if shown {
                                 pane.rail = false;
                                 pane.rail_state.pinned_open = false;
+                                pane.rail_state.customize_open = false;
                             } else {
                                 pane.rail = true;
                                 pane.rail_state.pinned_open = true;
@@ -386,8 +395,13 @@ impl SheprdWindow {
         ))
         .then(|| self.render_chat_rail_automations(chat, busy, cx))
         .flatten();
-        let has_panels =
-            !worktree_panels.is_empty() || !agent_panels.is_empty() || automations.is_some();
+        let shared = (!is_hidden(&self.chat_rail_hidden, section_key(RailSection::Shared)))
+            .then(|| self.render_chat_rail_shared(chat, busy, cx))
+            .flatten();
+        let has_panels = !worktree_panels.is_empty()
+            || !agent_panels.is_empty()
+            || automations.is_some()
+            || shared.is_some();
         let body = match self.mods.chat_rail.tree(pane_id) {
             Some(Some(tree)) => Some(self.render_chat_rail_node(pane_id, tree, cx)),
             Some(None) if error.is_none() && !has_panels && !chat.rail_state.pinned_open => {
@@ -406,6 +420,7 @@ impl SheprdWindow {
         for panel in agent_panels {
             rendered_panels.push(self.render_agent_rail_panel(chat, panel, cx));
         }
+        rendered_panels.extend(shared);
         let rail = div()
             .id("chat-rail")
             .debug_selector(|| "chat-rail".into())
@@ -460,15 +475,18 @@ impl SheprdWindow {
         let busy = transcript.running().total() > 0;
 
         let mut sections: Vec<(String, Div)> = Vec::new();
+        if let Some(main_ci) = self.render_chat_rail_main_ci(chat, busy, cx) {
+            sections.push((section_key(RailSection::MainCi).to_owned(), main_ci));
+        }
         if let Some(pull_requests) = self.render_chat_rail_pull_requests(chat, busy, cx) {
             sections.push((
                 section_key(RailSection::PullRequests).to_owned(),
                 pull_requests,
             ));
         }
-        #[cfg(feature = "greptile")]
-        if let Some(greptile) = self.render_chat_rail_greptile(chat, busy, cx) {
-            sections.push((section_key(RailSection::Greptile).to_owned(), greptile));
+        #[cfg(feature = "reviews")]
+        if let Some(reviews) = self.render_chat_rail_reviews(chat, busy, cx) {
+            sections.push((section_key(RailSection::Reviews).to_owned(), reviews));
         }
         for entry in &transcript.worktree_rail_panels {
             let key = worktree_panel_key(&entry.panel.id);
@@ -522,6 +540,9 @@ impl SheprdWindow {
         }
         if let Some(files) = self.render_chat_rail_changed(chat, busy, cx) {
             sections.push((section_key(RailSection::Changed).to_owned(), files));
+        }
+        if let Some(shared) = self.render_chat_rail_shared(chat, busy, cx) {
+            sections.push((section_key(RailSection::Shared).to_owned(), shared));
         }
 
         // Apply user's persisted drag-and-drop order and hidden-section filter.

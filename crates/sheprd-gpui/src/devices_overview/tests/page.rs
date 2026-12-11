@@ -180,3 +180,22 @@ fn clicking_an_agent_in_the_focused_tab_shows_its_terminal(cx: &mut gpui::TestAp
     assert!(cx.debug_bounds("terminal").is_some(), "its terminal shows");
     assert_eq!(overview_tabs(&view, cx), 1, "the overview tab stays open");
 }
+
+#[cfg(feature = "diagram")]
+#[gpui::test]
+fn the_map_switch_shows_the_devices_as_a_map_and_back(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window(cx);
+    open(&view, cx);
+    assert!(cx.debug_bounds("devices-row-local").is_some());
+    assert!(cx.debug_bounds("devices-map").is_none());
+    let map = cx.debug_bounds("devices-view-map").unwrap();
+    cx.simulate_click(map.center(), gpui::Modifiers::default());
+    draw(cx);
+    let drawn = cx.debug_bounds("devices-map").unwrap();
+    assert!(drawn.size.height > gpui::px(40.), "{drawn:?}");
+    assert!(cx.debug_bounds("devices-row-local").is_none());
+    let table = cx.debug_bounds("devices-view-table").unwrap();
+    cx.simulate_click(table.center(), gpui::Modifiers::default());
+    draw(cx);
+    assert!(cx.debug_bounds("devices-row-local").is_some());
+}

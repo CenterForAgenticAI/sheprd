@@ -463,14 +463,15 @@ fn delayed_archive_check_promotes_without_stealing_focus_after_navigation(
 fn full_workspace_limit_rescues_herdr_2_tabs_without_killing_them(cx: &mut gpui::TestAppContext) {
     let (view, cx) = window(cx);
     let tab_scope = view.read_with(cx, |view, _| scope(&view.endpoints[0]));
-    let other_scope = crate::browser::Scope::endpoint("ssh:other");
     let core_tab = cx.update(|_, cx| {
         Store::update(cx, |store| {
-            for _ in 0..64 {
-                store
-                    .keep_workspace(&other_scope, "other", "", false)
-                    .unwrap();
+            // Other hosts fill the room every host shares.
+            for at in 0..crate::browser::MAX_WORKSPACES {
+                let host = at / crate::browser::MAX_HOST_WORKSPACES;
+                let other = crate::browser::Scope::endpoint(&format!("ssh:other{host}"));
+                store.keep_workspace(&other, "other", "", false).unwrap();
             }
+            assert_eq!(store.kept_room(&tab_scope), 0);
             store
                 .open(tab_scope.clone(), "w2", Some(core_terminal("t_cap")), None)
                 .unwrap()
@@ -487,7 +488,7 @@ fn full_workspace_limit_rescues_herdr_2_tabs_without_killing_them(cx: &mut gpui:
         });
     });
 
-    // w2 closes while all 64 kept-workspace slots are full on another host.
+    // w2 closes while other hosts fill every kept-workspace slot.
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let mut next = snapshot(2);

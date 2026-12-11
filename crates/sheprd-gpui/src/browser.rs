@@ -97,8 +97,8 @@ pub(crate) use snapshot::{Capture as PageCapture, png as page_png};
 pub(crate) use store::rex_space_id;
 pub(crate) use store::spaces as shared;
 pub(crate) use store::{
-    ClosedProject, Ending, HerdrSpace, HerdrSpaces, HerdrTab, Scope, Store, Tab, TabId,
-    herdr_app_id, is_herdr_app, is_kept_id,
+    ClosedProject, Ending, HerdrSpace, HerdrSpaces, HerdrTab, MAX_HOST_WORKSPACES, MAX_WORKSPACES,
+    Refused, Scope, Store, Tab, TabId, herdr_app_id, is_herdr_app, is_kept_id,
 };
 pub(crate) use tab_appear::{Leaving, Listed};
 pub(crate) use tab_scroll::{Thumb, ThumbDrag};

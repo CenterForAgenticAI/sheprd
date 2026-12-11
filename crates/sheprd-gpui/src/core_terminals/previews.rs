@@ -637,10 +637,7 @@ fn is_soft_status(line: &str) -> bool {
         || line.starts_with("✶ ")
         || line.starts_with("✳ ")
         || line.starts_with("✢ ");
-    if spinner_prefix && (lower.contains(" for ") || lower.contains("done ")) {
-        return true;
-    }
-    false
+    spinner_prefix && (lower.contains(" for ") || lower.contains("done "))
 }
 
 #[cfg(test)]

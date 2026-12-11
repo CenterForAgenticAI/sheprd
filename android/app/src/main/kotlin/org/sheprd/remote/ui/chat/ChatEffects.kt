@@ -72,11 +72,15 @@ import androidx.compose.ui.unit.sp
 import org.sheprd.model.AgentInteraction
 import org.sheprd.model.AgentMessage
 import org.sheprd.model.BubbleEffect
+import org.sheprd.model.ComponentFence
 import org.sheprd.model.HtmlFence
 import org.sheprd.model.InlineTextSize
 import org.sheprd.model.InteractionPayload
 import org.sheprd.model.MarkdownBlock
 import org.sheprd.model.ScreenEffect
+import org.sheprd.remote.ui.chat.component.ChatComponents
+import org.sheprd.remote.ui.chat.component.ComponentFenceCard
+import org.sheprd.remote.ui.chat.component.ComponentKey
 import org.sheprd.remote.ui.theme.LocalCodeFontFamily
 import org.sheprd.remote.ui.theme.SheprdColors
 import kotlin.math.PI
@@ -113,6 +117,7 @@ fun AgentMessageView(
                 is AgentMessage.Part.Markdown -> MarkdownBlocksView(part.blocks, onOpenLink)
                 is AgentMessage.Part.Bubble -> BubbleEffectView(part.effect, part.blocks, onOpenLink)
                 is AgentMessage.Part.Interaction -> AgentInteractionCard(part.interaction, onSendQuickReply)
+                is AgentMessage.Part.Buttons -> ActionButtonRow(part.buttons, onOpenLink)
                 is AgentMessage.Part.Cue -> {}
             }
         }
@@ -136,7 +141,7 @@ fun MarkdownBlocksView(blocks: List<MarkdownBlock>, onOpenLink: (String) -> Unit
 }
 
 @Composable
-internal fun MarkdownBlockItem(block: MarkdownBlock, onOpenLink: (String) -> Unit = {}) {
+internal fun MarkdownBlockItem(block: MarkdownBlock, onOpenLink: (String) -> Unit = {}, component: ComponentKey? = null, settling: Boolean = false) {
     when (block) {
         is MarkdownBlock.Paragraph -> SizedInlineMarkdownText(block.text, onOpenLink)
         is MarkdownBlock.Heading -> {
@@ -151,28 +156,11 @@ internal fun MarkdownBlockItem(block: MarkdownBlock, onOpenLink: (String) -> Uni
             )
         }
 
-        is MarkdownBlock.Code -> if (HtmlFence.isHtml(block.language)) {
-            HtmlFenceCard(block.text, onOpenLink)
-        } else {
-            Surface(
-                color = SheprdColors.TerminalBackground,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(10.dp)) {
-                    block.language?.let { lang ->
-                        Text(lang, style = MaterialTheme.typography.labelSmall, color = Color(0xFF8B949E))
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    Text(
-                        text = block.text,
-                        color = SheprdColors.TerminalForeground,
-                        fontFamily = LocalCodeFontFamily.current,
-                        fontSize = 13.sp,
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    )
-                }
-            }
+        is MarkdownBlock.Code -> when {
+            HtmlFence.isHtml(block.language) -> HtmlFenceCard(block.text, onOpenLink)
+            component != null && ComponentFence.runs(block) ->
+                ComponentFenceCard(ChatComponents.store, component, block.text, onOpenLink, settling) { CodeBlock(block) }
+            else -> CodeBlock(block)
         }
 
         is MarkdownBlock.BulletList -> {
@@ -230,6 +218,29 @@ internal fun MarkdownBlockItem(block: MarkdownBlock, onOpenLink: (String) -> Uni
         }
 
         MarkdownBlock.Rule -> HorizontalDivider()
+    }
+}
+
+@Composable
+internal fun CodeBlock(block: MarkdownBlock.Code) {
+    Surface(
+        color = SheprdColors.TerminalBackground,
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(10.dp)) {
+            block.language?.let { lang ->
+                Text(lang, style = MaterialTheme.typography.labelSmall, color = Color(0xFF8B949E))
+                Spacer(Modifier.height(4.dp))
+            }
+            Text(
+                text = block.text,
+                color = SheprdColors.TerminalForeground,
+                fontFamily = LocalCodeFontFamily.current,
+                fontSize = 13.sp,
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            )
+        }
     }
 }
 
@@ -424,7 +435,14 @@ internal fun BubbleEffectView(
 internal fun AgentInteractionCard(
     interaction: AgentInteraction,
     onQuickReply: (String) -> Unit,
+    secretCard: (@Composable (InteractionPayload.Secret) -> Unit)? = null,
 ) {
+    val payload = interaction.payload
+    // A `:::secret` block is answered from the phone where the chat knows its computer.
+    if (payload is InteractionPayload.Secret && secretCard != null) {
+        secretCard(payload)
+        return
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -478,6 +496,16 @@ internal fun AgentInteractionCard(
                 is InteractionPayload.OAuth -> {
                     p.code?.let { Text("Code: $it", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) }
                     if (p.url.isNotEmpty()) Text(p.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+
+                is InteractionPayload.Secret -> {
+                    if (p.key.isNotEmpty()) Text("Key: ${p.key}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    if (p.dest.isNotEmpty()) Text("Destination: ${p.dest}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Open this chat to answer from the vault.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 else -> {}

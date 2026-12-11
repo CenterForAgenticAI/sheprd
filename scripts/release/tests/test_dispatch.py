@@ -45,13 +45,19 @@ FAKE_GH = textwrap.dedent("""\
         sys.stdout.write(text if text.endswith("\\n") else text + "\\n")
 
     if args[0] == "api":
-        endpoint, found = args[1], options(args[2:], ("--jq", "-f"), ("--silent",))
+        rest = [arg for arg in args[1:] if arg != "--paginate"]
+        endpoint, found = rest[0], options(rest[1:], ("--jq", "-f"), ("--silent",))
         responses = {
             "user": {"login": "penso"},
             f"repos/{repo}/git/ref/heads/main": {"object": {"sha": sha}},
             f"repos/{repo}/git/matching-refs/heads/release/{sha}":
                 json.loads(os.environ["MOCK_REFS"]),
             f"repos/{repo}/git/refs": {},
+            # This is run 10. Run 11 released a later commit, run 9 this one, and
+            # run 12 tagged this one but failed before publishing.
+            f"repos/{repo}/git/matching-refs/tags/v": [
+                {"ref": f"refs/tags/v20261209.{counter}", "object": {"sha": commit}}
+                for counter, commit in ((10, sha), (11, "c" * 40), (9, sha), (12, sha))],
             f"repos/{repo}/releases/latest": {"tag_name": "v20261126.1"},
         }
         if endpoint not in responses:
@@ -62,14 +68,15 @@ FAKE_GH = textwrap.dedent("""\
         options(args[3:], ("--repo", "--ref", "-f"))
     elif args[:2] == ["run", "list"]:
         found = options(args[2:], ("--repo", "--workflow", "--branch", "--event", "--limit", "--json"))
-        title = (f"Release stable @ {sha} [{os.environ['MOCK_REQUEST_ID']}]"
+        channel = os.environ.get("MOCK_CHANNEL", "stable")
+        title = (f"Release {channel} @ {sha} [{os.environ['MOCK_REQUEST_ID']}]"
                  if found["--workflow"] == ["release.yml"]
                  else f"Promote v20261126.1 [{os.environ['MOCK_REQUEST_ID']}]")
         emit([{"databaseId": 7, "displayTitle": title}], found)
     elif args[:2] == ["run", "watch"]:
         options(args[3:], ("--repo",), ("--exit-status",))
     elif args[:2] == ["run", "view"]:
-        emit({"conclusion": "success"}, options(args[3:], ("--repo", "--json", "--jq")))
+        emit({"conclusion": "success", "number": 10}, options(args[3:], ("--repo", "--json", "--jq")))
     else:
         sys.exit(f"gh: unexpected command {args}")
 """)
@@ -125,6 +132,13 @@ class Dispatch(unittest.TestCase):
                        "-f", f"expected_sha={self.sha}", "-f", f"request_id={REQUEST_ID}",
                        "-f", "channel=stable"], calls)
         self.assertIn("Release v20261126.1 completed successfully.", result.stdout)
+
+    def test_a_beta_reports_the_tag_of_its_own_run(self):
+        self.env["MOCK_CHANNEL"] = "beta"
+        result, _ = self.dispatch([], "--beta")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Beta v20261209.10 completed successfully. "
+                      "Promote it with: just release-promote 20261209.10\n", result.stdout)
 
     def test_reuses_a_release_branch_at_the_same_commit(self):
         branch = f"release/{self.sha}"

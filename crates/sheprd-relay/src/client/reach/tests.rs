@@ -88,11 +88,13 @@ fn missing_listen_token_is_refused_before_dialing_quic() {
         cards: false,
         invitations: false,
         share_viewer: false,
+        static_share_max_secs: None,
         install_links: false,
         listen_token: false,
         protocol: 1,
         quic: None,
         version: "0.1".into(),
+        web: None,
         websocket: false,
     };
     assert!(check_listen_token(&open, false).is_ok());

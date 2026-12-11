@@ -3,6 +3,41 @@ name: CI
 on:
   push:
     branches: [main]
+    paths:
+      # What ci-changes.sh calls code. release.yml's push list is
+      # this exact list: a beta needs this run, so a merge that starts no beta
+      # must not take its place in the queue either (tests/test_auto_beta.py).
+      - 'crates/**'
+      - 'assets/**'
+      # The macOS helpers and the agents the app installs in virtual machines.
+      - 'macos/**'
+      - 'linux/**'
+      - 'LICENSE'
+      - 'NOTICE'
+      - '.cargo/**'
+      - 'scripts/**'
+      - '.github/workflows/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'rustfmt.toml'
+      - '.rustfmt.toml'
+      - 'clippy.toml'
+      - '.clippy.toml'
+      - 'justfile'
+      - 'mise.toml'
+      - 'cliff.toml'
+      - '!**/*.md'
+      - '!assets/social-preview-*'
+      - '!assets/icons/sheprd-icon-badge.*'
+      - '!.github/workflows/site.yml'
+      # Embedded in, shipped with, or tested by the crates, Markdown and all.
+      - 'crates/*/prompts/**'
+      - 'crates/sheprd-gpui/SOUND-NOTICE.md'
+      - 'crates/sheprd-protocol/NOTICE.md'
+      - 'skills/**'
+      - 'website/site/relays.json'
+      - 'website/site/relays.json.asc'
   # `labeled` reruns a pull request when a label asks for every platform
   # (scripts/ci-scope.py); any other label reruns the same Linux checks.
   # ready_for_review starts the run a draft skipped.
@@ -18,10 +53,12 @@ on:
 # keep pull_request, hosted runners, and secret-free/read-only PR jobs.
 permissions: {}
 
-# A newer run cancels the previous run for the same ref, including main.
+# A newer run cancels the previous run for the same ref, but on main: merges
+# land faster than a full run takes, so cancelling left main unchecked. There
+# a run finishes, and only the newest commit waits behind it.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Every rust-cache entry shares the repository's 10 GB budget. With full
 # debug info the entries overflowed it, and GitHub evicted the Windows
@@ -79,6 +116,7 @@ jobs:
     outputs:
       cargo_scope: ${{ steps.scope.outputs.cargo_scope }}
       code: ${{ steps.changes.outputs.code }}
+      every_leg: ${{ steps.scope.outputs.every_leg }}
       full: ${{ steps.scope.outputs.full }}
       gpui: ${{ steps.scope.outputs.gpui }}
       macos_release: ${{ steps.changes.outputs.macos_release }}
@@ -119,6 +157,10 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/test_relays.py
+      - name: Test the announcements editor
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/test_announcements.py
       - name: Test CI platform and crate selection
         env:
           PYTHONDONTWRITEBYTECODE: '1'
@@ -150,6 +192,87 @@ jobs:
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: python3 scripts/ci-scope.py >> "$GITHUB_OUTPUT"
 
+  # What no platform changes, once, on hosted Ubuntu, beside the builds: a long
+  # file or a formatting slip fails in a minute or two instead of on every
+  # platform. The steps that run scripts macOS also runs repeat in the checks
+  # job's macOS leg on main and in the merge queue.
+  source-checks:
+    if: >-
+      needs.commits.outputs.code == 'true' &&
+      (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
+      (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
+    name: Source and script checks
+    needs: commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check source file sizes
+        run: bash scripts/check-file-size.sh
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check keep-sorted regions
+        run: |
+          python3 scripts/test_check_sorted.py
+          python3 scripts/check-sorted.py
+      - name: Test the new dependency advisory check
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/test_check_new_advisories.py
+      - name: Check Fluent messages
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 scripts/test_check_i18n.py
+          python3 scripts/check-i18n.py
+      - name: Check mobile design tokens
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 scripts/test_mobile_tokens.py
+          python3 scripts/mobile-tokens.py --check
+      - name: Test mockup feedback receiver
+        run: python3 .claude/skills/gpui-mockup/scripts/test_wait.py
+      - name: Test terminal benchmark measurements
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/test_bench_terminal.py
+      # Lets the release script tests build real .deb, .rpm and Arch packages.
+      - name: Install the pinned Linux package builder
+        run: echo "HERDR_TEST_NFPM=$(bash scripts/release/install-nfpm.sh "$RUNNER_TEMP/nfpm")" >> "$GITHUB_ENV"
+      - name: Test release scripts and security contracts without credentials
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 -c 'import sys; assert sys.version_info >= (3, 11), "Python 3.11+ required"'
+          jq --version
+          python3 -m unittest discover -s scripts/release/tests -v
+          python3 scripts/release/test-release-security.py
+          python3 assets/icons/test_artwork.py
+      # The signed update manifests' contract. Releases require this job, so
+      # a manifest regression stops a release, not only the Updater workflow.
+      - name: Test update manifest contracts
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          export OPENSSL=/usr/bin/openssl
+          "$OPENSSL" version | grep -q '^OpenSSL 3\.'
+          python3 -m unittest discover -s scripts -p 'test_*manifest.py' -v
+      # Remote shims run on POSIX hosts, including WSL, independently of the desktop.
+      - name: Test remote work entrypoint
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/tests/test_remote_work.py
+
   checks:
     if: >-
       needs.commits.outputs.code == 'true' &&
@@ -169,19 +292,20 @@ jobs:
         # runner: [macos-14, macos-15, ubuntu-24.04, ubuntu-24.04-arm]
         runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
         # The two test passes each take most of the job, so they run side by
-        # side, each with one of the lints; the script checks ride with the
-        # default-features pass.
+        # side, each with one of the lints.
         features: [default, all]
         # Every pull request runs the macOS default-features leg, as nothing
-        # checks macOS between it and main. A members' pull request runs its
-        # Linux legs on ARM64, which our own machines take; x86_64 Linux is
-        # left to main and the merge queue. Any other pull request runs x86_64
-        # Linux, adding ARM64 when it needs every platform
-        # (scripts/ci-scope.py). Every platform also brings the macOS
-        # all-features leg for members, whose macOS runs on our own Macs; a
-        # fork's runs on the account's few hosted macOS runners and skips it.
-        # Main and the merge queue run every leg.
-        exclude: ${{ fromJSON(github.event_name != 'pull_request' && '[]' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)) && (needs.commits.outputs.full != 'true' && '[{"runner":"ubuntu-24.04"},{"runner":"macos-15","features":"all"}]' || '[{"runner":"ubuntu-24.04"}]') || needs.commits.outputs.full != 'true' && '[{"runner":"macos-15","features":"all"},{"runner":"ubuntu-24.04-arm"}]' || '[{"runner":"macos-15","features":"all"}]') }}
+        # checks macOS between it and main. The macOS all-features leg was
+        # never the only one to fail in 50 failed pull request runs, so it waits for main and the merge
+        # queue, leaving our Macs to other jobs; the `full-ci` label brings
+        # it back for members. A members' pull request runs its Linux legs on
+        # ARM64, which our own machines take; x86_64 Linux is left to main
+        # and the merge queue. Any other pull request runs x86_64 Linux,
+        # adding ARM64 when it needs every platform (scripts/ci-scope.py), and
+        # never the macOS all-features leg, which would hold one of the
+        # account's few hosted macOS runners. Main and the merge queue run
+        # every leg.
+        exclude: ${{ fromJSON(github.event_name != 'pull_request' && '[]' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)) && (needs.commits.outputs.every_leg != 'true' && '[{"runner":"ubuntu-24.04"},{"runner":"macos-15","features":"all"}]' || '[{"runner":"ubuntu-24.04"}]') || needs.commits.outputs.full != 'true' && '[{"runner":"macos-15","features":"all"},{"runner":"ubuntu-24.04-arm"}]' || '[{"runner":"macos-15","features":"all"}]') }}
     # The repository variables CI_MACOS_RUNNER and CI_LINUX_ARM_RUNNER, JSON
     # label lists such as '["self-hosted", "macOS", "ARM64", "tart"]', move
     # the macOS and ARM64 Linux legs to our own machines, past the account's
@@ -210,12 +334,8 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: bash scripts/install-linux-deps.sh
-      # Lets the release script tests build real .deb, .rpm and Arch packages.
-      - name: Install the pinned Linux package builder
-        if: runner.os == 'Linux' && matrix.features == 'default'
-        run: echo "HERDR_TEST_NFPM=$(bash scripts/release/install-nfpm.sh "$RUNNER_TEMP/nfpm")" >> "$GITHUB_ENV"
       - name: Test release scripts and security contracts without credentials
-        if: matrix.features == 'default'
+        if: github.event_name != 'pull_request' && matrix.runner == 'macos-15' && matrix.features == 'default'
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
@@ -227,19 +347,15 @@ jobs:
       # The signed update manifests' contract. Releases require this job, so
       # a manifest regression stops a release, not only the Updater workflow.
       - name: Test update manifest contracts
-        if: matrix.features == 'default'
+        if: github.event_name != 'pull_request' && matrix.runner == 'macos-15' && matrix.features == 'default'
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
-            # Self-hosted Tart images may lack it; macOS's own is LibreSSL.
-            if [[ ! -x "$OPENSSL" ]]; then
-              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 \
-                brew install --quiet openssl@3
-            fi
-          else
-            OPENSSL=/usr/bin/openssl
+          OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
+          # Self-hosted Tart images may lack it; macOS's own is LibreSSL.
+          if [[ ! -x "$OPENSSL" ]]; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 \
+              brew install --quiet openssl@3
           fi
           export OPENSSL
           "$OPENSSL" version | grep -q '^OpenSSL 3\.'
@@ -248,7 +364,7 @@ jobs:
         run: rustup show
       # Remote shims run on POSIX hosts, including WSL, independently of the desktop.
       - name: Test remote work entrypoint
-        if: matrix.features == 'default'
+        if: github.event_name != 'pull_request' && matrix.runner == 'macos-15' && matrix.features == 'default'
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/tests/test_remote_work.py
@@ -271,39 +387,6 @@ jobs:
             echo "CARGO_BUILD_JOBS=2"
             echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld"
           } >> "$GITHUB_ENV"
-      - name: Check formatting
-        if: matrix.features == 'default'
-        run: cargo fmt --all -- --check
-      - name: Check source file sizes
-        if: matrix.features == 'default'
-        run: bash scripts/check-file-size.sh
-      - name: Check keep-sorted regions
-        if: matrix.features == 'default'
-        run: |
-          python3 scripts/test_check_sorted.py
-          python3 scripts/check-sorted.py
-      - name: Check Fluent messages
-        if: matrix.features == 'default'
-        env:
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: |
-          python3 scripts/test_check_i18n.py
-          python3 scripts/check-i18n.py
-      - name: Check mobile design tokens
-        if: matrix.features == 'default'
-        env:
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: |
-          python3 scripts/test_mobile_tokens.py
-          python3 scripts/mobile-tokens.py --check
-      - name: Test mockup feedback receiver
-        if: matrix.features == 'default'
-        run: python3 .claude/skills/gpui-mockup/scripts/test_wait.py
-      - name: Test terminal benchmark measurements
-        if: matrix.features == 'default'
-        env:
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 scripts/test_bench_terminal.py
       - name: Lint every target and feature
         if: matrix.features == 'all' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo clippy --locked "${scope[@]}" --all-targets --all-features -- -D warnings
@@ -349,6 +432,9 @@ jobs:
         runner: [windows-2025, windows-11-arm]
         # Split as in the checks job: each test pass with one of the lints.
         features: [default, all]
+        # Windows ARM64, the slowest leg, was never the only one to fail in 50
+        # failed pull request runs: it waits for main and the merge queue, or the `full-ci` label.
+        exclude: ${{ fromJSON(needs.commits.outputs.every_leg != 'true' && '[{"runner":"windows-11-arm"}]' || '[]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.runner == 'windows-11-arm' && matrix.features == 'all' && 90 || 60 }}
     permissions:
@@ -363,9 +449,6 @@ jobs:
         with:
           key: ${{ matrix.runner }}-${{ matrix.features }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Check formatting
-        if: matrix.features == 'default'
-        run: cargo fmt --all -- --check
       - name: Lint every target and feature
         if: matrix.features == 'all'
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -404,6 +487,8 @@ jobs:
       fail-fast: false
       matrix:
         runner: [windows-2025, windows-11-arm]
+        # As in the windows job.
+        exclude: ${{ fromJSON(needs.commits.outputs.every_leg != 'true' && '[{"runner":"windows-11-arm"}]' || '[]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -557,7 +642,7 @@ jobs:
   # the run selected.
   checks-passed:
     name: Format, lint, and test
-    needs: [checks, windows, windows-native, windows-package, build-macos, relay-agent, commits, website, zizmor]
+    needs: [source-checks, checks, windows, windows-native, windows-package, build-macos, relay-agent, commits, website, zizmor]
     if: >-
       always() &&
       github.event.pull_request.draft != true &&
@@ -575,6 +660,7 @@ jobs:
       - name: Require all platform checks
         env:
           RESULT: ${{ needs.checks.result }}
+          SOURCE: ${{ needs.source-checks.result }}
           WINDOWS: ${{ needs.windows.result }}
           NATIVE: ${{ needs.windows-native.result }}
           NATIVE_INPUTS: ${{ needs.commits.outputs.windows_native }}
@@ -600,14 +686,14 @@ jobs:
             test "$FULL" = true && test "$WINDOWS_SCOPE" = true || exit 1
           fi
           if [ "$CODE" = true ]; then
-            test "$RESULT" = success || exit 1
+            test "$RESULT" = success && test "$SOURCE" = success || exit 1
             if [ "$WINDOWS_SCOPE" = true ]; then
               test "$WINDOWS" = success || exit 1
             else
               test "$WINDOWS_SCOPE" = false && test "$WINDOWS" = skipped || exit 1
             fi
           else
-            test "$CODE" = false && test "$RESULT" = skipped && test "$WINDOWS" = skipped || exit 1
+            test "$CODE" = false && test "$RESULT" = skipped && test "$SOURCE" = skipped && test "$WINDOWS" = skipped || exit 1
           fi
           # The GUI tests run with every platform: on main and in the merge
           # queue with code changes, on pull requests when their inputs

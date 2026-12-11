@@ -63,14 +63,23 @@ fn a_full_store_keeps_every_tab_it_had() {
         .unwrap();
     core.value = spaces.to_value().unwrap();
     core.version += 1;
-    // This app has room for one more workspace of this host only.
-    let elsewhere = Scope::endpoint("ssh:other");
-    while desk.store.kept_room() > 1 {
+    // This app has room for one more workspace of this host only: other
+    // hosts fill the room every host shares.
+    let mut hosts = 0;
+    let mut elsewhere = Scope::endpoint("ssh:other0");
+    while desk.store.kept_room(&scope()) > 1 {
+        if desk.store.kept_room(&elsewhere) == 0 {
+            hosts += 1;
+            elsewhere = Scope::endpoint(&format!("ssh:other{hosts}"));
+        }
         desk.store
             .keep_workspace(&elsewhere, "other", "", false)
             .unwrap();
     }
     let page = desk.store.open(scope(), &api, None, None).unwrap();
+    if desk.store.kept_room(&elsewhere) == 0 {
+        elsewhere = Scope::endpoint("ssh:last");
+    }
     desk.store
         .keep_workspace(&elsewhere, "full", "", false)
         .unwrap();

@@ -8,6 +8,7 @@ use sheprd_mods::{
     Data, Effect, Error, Limits, LogLine, Manifest, Mod, Node, Pace, Sources, Stamp, State,
 };
 use std::{
+    cell::Cell,
     collections::VecDeque,
     path::PathBuf,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
@@ -40,6 +41,8 @@ pub(super) struct Report {
     pub icon: Option<Option<String>>,
     /// The latest tree; `Some(None)` when the view drew nothing.
     pub tree: Option<Option<Node>>,
+    /// Messages heard before `tree` was drawn.
+    pub heard: u64,
     /// Why the last `update` or `view` failed; `Some(None)` clears it once
     /// the mod draws again.
     pub error: Option<Option<Error>>,
@@ -74,6 +77,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// current call; nothing waits for it.
 pub(super) struct Handle {
     name: String,
+    sent: Cell<u64>,
     link: Arc<Link>,
 }
 
@@ -99,7 +103,11 @@ impl Handle {
                 name: name.clone(),
                 source,
             })?;
-        Ok(Self { name, link })
+        Ok(Self {
+            name,
+            sent: Cell::new(0),
+            link,
+        })
     }
 
     pub(super) fn offer(&self, state: Arc<State>) {
@@ -115,8 +123,14 @@ impl Handle {
         }
         inbox.messages.push_back(msg);
         drop(inbox);
+        self.sent.set(self.sent.get() + 1);
         self.link.wake.notify_one();
         Ok(())
+    }
+
+    /// Messages queued so far, for [`Report::heard`] to catch up with.
+    pub(super) fn sent(&self) -> u64 {
+        self.sent.get()
     }
 
     pub(super) fn reload(&self) {
@@ -150,6 +164,7 @@ struct Worker {
     state: Arc<State>,
     pace: Pace,
     dirty: bool,
+    heard: u64,
 }
 
 impl Worker {
@@ -164,6 +179,7 @@ impl Worker {
             state: Arc::new(State::default()),
             pace: Pace::new(VIEW_GAP),
             dirty: false,
+            heard: 0,
         }
     }
 
@@ -197,6 +213,7 @@ impl Worker {
                 self.check_files(inbox.reload);
             }
             for msg in inbox.messages {
+                self.heard += 1;
                 self.update(&msg, true);
             }
             let fired: Vec<Data> = {
@@ -277,6 +294,7 @@ impl Worker {
         outbox.load_error = Some(None);
         if let Some(tree) = tree {
             outbox.tree = Some(tree);
+            outbox.heard = self.heard;
             outbox.error = Some(None);
         }
     }
@@ -318,15 +336,15 @@ impl Worker {
                         Effect::OpenUrl(url) if from_user => {
                             chat_effects.push(super::chat_rail::RailEffect::OpenUrl(url));
                         }
-                        Effect::ChatDraftGreptile(finding_id) if from_user => {
+                        Effect::ChatDraftReview(finding_id) if from_user => {
                             chat_effects
-                                .push(super::chat_rail::RailEffect::ChatDraftGreptile(finding_id));
+                                .push(super::chat_rail::RailEffect::ChatDraftReview(finding_id));
                         }
-                        Effect::ChatRefreshGreptile if from_user => {
-                            chat_effects.push(super::chat_rail::RailEffect::ChatRefreshGreptile);
+                        Effect::ChatRefreshReviews if from_user => {
+                            chat_effects.push(super::chat_rail::RailEffect::ChatRefreshReviews);
                         }
-                        Effect::ChatTriggerGreptile if from_user => {
-                            chat_effects.push(super::chat_rail::RailEffect::ChatTriggerGreptile);
+                        Effect::ChatTriggerReview if from_user => {
+                            chat_effects.push(super::chat_rail::RailEffect::ChatTriggerReview);
                         }
                         Effect::Run(_) => log.push(LogLine {
                             at: SystemTime::now(),
@@ -335,9 +353,9 @@ impl Worker {
                         Effect::ChatInspect(_)
                         | Effect::ChatStop(_)
                         | Effect::OpenUrl(_)
-                        | Effect::ChatDraftGreptile(_)
-                        | Effect::ChatRefreshGreptile
-                        | Effect::ChatTriggerGreptile => {
+                        | Effect::ChatDraftReview(_)
+                        | Effect::ChatRefreshReviews
+                        | Effect::ChatTriggerReview => {
                             log.push(LogLine {
                                 at: SystemTime::now(),
                                 text: "chat effect ignored: only a click or a palette command may run chat actions".to_owned(),
@@ -387,6 +405,7 @@ impl Worker {
         match result {
             Ok(tree) => {
                 outbox.tree = Some(tree);
+                outbox.heard = self.heard;
                 outbox.error = Some(None);
             }
             Err(error) => {

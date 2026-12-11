@@ -60,7 +60,7 @@ def evaluate(text, context):
     return value(ast.parse(body, mode="eval").body)
 
 
-def context(event, fork=False, association="OWNER", full="true", labels=LABELS, linux=LINUX_LABELS):
+def context(event, fork=False, association="OWNER", full="true", every="false", labels=LABELS, linux=LINUX_LABELS):
     return {
         "github.event_name": event,
         "github.repository": "sheprd-labs/sheprd",
@@ -68,6 +68,7 @@ def context(event, fork=False, association="OWNER", full="true", labels=LABELS, 
             ("contributor/sheprd" if fork else "sheprd-labs/sheprd") if event == "pull_request" else "",
         "github.event.pull_request.author_association": association if event == "pull_request" else "",
         "needs.commits.outputs.full": full,
+        "needs.commits.outputs.every_leg": every if event == "pull_request" else "true",
         "vars.CI_MACOS_RUNNER": labels,
         "vars.CI_LINUX_ARM_RUNNER": linux,
     }
@@ -146,7 +147,7 @@ class MacosRunners(unittest.TestCase):
     def test_lightweight_jobs_stay_on_hosted_ubuntu(self):
         # Short metadata and gate jobs stay on GitHub-hosted Ubuntu so they
         # never queue behind 14-minute Rust builds on the small tart-linux pool.
-        for job in ("zizmor", "commits", "website", "checks-passed"):
+        for job in ("zizmor", "commits", "source-checks", "website", "checks-passed"):
             with self.subTest(job=job):
                 for values in (context("pull_request"), context("push"),
                                context("pull_request", fork=True),
@@ -161,12 +162,23 @@ class MacosRunners(unittest.TestCase):
     def test_every_pull_request_checks_macos(self):
         self.assertEqual(macos_legs(context("pull_request", full="false")), ["default"])
         self.assertEqual(macos_legs(context("pull_request", fork=True, full="false")), ["default"])
-        # Every platform: our Macs add the all-features leg; a fork's hosted
-        # run, on the account's few hosted macOS runners, does not.
-        self.assertEqual(macos_legs(context("pull_request")), ["all", "default"])
-        self.assertEqual(macos_legs(context("pull_request", fork=True)), ["default"])
+        # Every platform leaves the all-features leg to main and the merge
+        # queue; the full-ci label adds it on our Macs, never on a fork's
+        # hosted run, which shares the account's few hosted macOS runners.
+        self.assertEqual(macos_legs(context("pull_request")), ["default"])
+        self.assertEqual(macos_legs(context("pull_request", every="true")), ["all", "default"])
+        self.assertEqual(macos_legs(context("pull_request", fork=True, every="true")), ["default"])
         for event in ("push", "merge_group"):
             self.assertEqual(macos_legs(context(event)), ["all", "default"])
+
+    def test_windows_arm64_waits_for_main_unless_asked_for(self):
+        for job in ("windows", "windows-native"):
+            text = re.search(r"^        exclude: (.+)$", JOBS[job], re.M)[1]
+            with self.subTest(job=job):
+                self.assertEqual(evaluate(text, context("pull_request")), [{"runner": "windows-11-arm"}])
+                for values in (context("pull_request", every="true"), context("push"),
+                               context("merge_group"), context("workflow_dispatch")):
+                    self.assertEqual(evaluate(text, values), [])
 
     def test_members_check_linux_on_arm64_and_others_on_x86_64(self):
         # A members' pull request runs Linux on ARM64, our own machines;

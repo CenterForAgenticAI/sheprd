@@ -195,7 +195,11 @@ requested or needed to investigate a specific failure. Report what ran and
 what was deferred to CI.
 
 - For linking, startup, or packaging changes, rely on CI build and CLI smoke checks; use `just test-build` locally when requested or needed to investigate a failure.
-- The `windows` CI job checks formatting, lints every target and feature, and
+- The `source-checks` CI job runs what no platform changes once, on Linux:
+  formatting, file sizes, sorted regions, translations, design tokens, and the
+  release script and update manifest tests. Those last script tests repeat on
+  macOS on `main` and in the merge queue.
+- The `windows` CI job lints every target and feature, and
   runs workspace tests with default and all features, including headless UI and
   CLI tests, split like `checks` into parallel `default` and `all` legs. The
   `windows-native` job runs `live_gui` (the `test-gui` and `test-sidebar`
@@ -219,7 +223,17 @@ what was deferred to CI.
   selection itself, or carries the `windows`, `macos`, or `full-ci` label,
   run every platform over the whole workspace, except that such a pull
   request runs Windows only for what a Windows build reads: not for macOS
-  files, `cfg` gates naming only macOS or Apple, or the `macos` label. The
+  files, `cfg` gates naming only macOS or Apple, or the `macos` label. Even
+  then it leaves the Windows ARM64 and macOS all-features legs to the merge
+  queue and `main`, unless it carries the `full-ci` label (a fork's never
+  runs the macOS one). A merge does not cancel the CI run in progress on
+  `main`; the newest commit runs after it. The
+  Android release APK and Play bundle build on `main`, not on pull requests.
+  The full dependency advisory check runs there and weekly; a pull request
+  fails only for advisories its base does not have
+  (`scripts/check-new-advisories.py`).
+  A merge outside CI's `paths` (documentation, the phone apps, the websites)
+  runs no CI on `main`; every other merge also publishes a desktop beta. The
   Nix flake builds on pull requests only when the flake or the toolchain pin
   changes, and on `main` and every release otherwise.
 - macOS jobs, and the ARM64 Linux legs, run on our own machines when the

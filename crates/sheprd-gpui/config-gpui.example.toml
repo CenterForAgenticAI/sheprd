@@ -639,9 +639,17 @@ message_effects = true
 # Command line: sheprd config set chat.max_width 0
 # max_width = 800
 #
+# Open the right-hand pane beside each new chat when it has something to show.
+# false keeps it closed until you click the panel button in the chat's header.
+# rail_starts_open = true
+#
 # Scroll smoothly to a streaming reply's new text, rather than jumping to it
 # as each chunk lands. Settings > General edits this while ACP chats are on.
 # glide = false
+#
+# How the cards agents show in chats look: "auto" lets the agent pick, or pin
+# "quiet" (no frame), "card", "tiles", or "instrument" (dense, monospaced).
+# component_look = "auto"
 #
 # Move each terminal agent that starts after the window connected (by you,
 # `herdr agent start`, or another tool) into a chat once it has been idle for
@@ -914,6 +922,9 @@ message_effects = true
 # "detailed" draws a disk meter with the share and free space; "compact" drops
 # the meter.
 # disk_detail = "detailed"
+# Whether paired phones have your device tags ("Tags synced · 2 phones"),
+# once something is tagged and a phone is paired.
+# device_tags = true
 # The cup that keeps the machine awake; it stays while holding, so it can stop.
 # keep_awake = true
 # What the cup keeps awake: "display" holds the display and the system, so the
@@ -924,8 +935,8 @@ message_effects = true
 # Start an indefinite keep-awake hold automatically when Sheprd launches.
 # keep_awake_on_launch = false
 # Buttons: "label" for icon and name, "icon" for the icon alone, or "hidden".
-# theme = "label"
-# shortcuts = "label"
+# theme = "hidden"
+# shortcuts = "hidden"
 # report_issue = "label"
 # When the items no longer fit on one row: "shelf" moves the least important
 # ones (Report issue first, then Shortcuts, Theme, ...) behind a "+N" button
@@ -991,6 +1002,10 @@ message_effects = true
 # classic window (the default). Read when Sheprd starts. On macOS,
 # holding Option as Sheprd starts opens the other window once.
 # moonframe_window = false
+#
+# Show the guided welcome tour on first run and add Take the Tour to the Help
+# menu and command palette. Off by default in beta; also under Settings > Labs.
+# onboarding_tour = false
 #
 # Open a space's menu when the pointer rests on its sidebar row, without a
 # right click. Moving the pointer anywhere but into that menu closes it again.

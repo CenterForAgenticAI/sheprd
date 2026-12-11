@@ -228,6 +228,29 @@ impl SheprdWindow {
         group: Option<crate::browser::GroupId>,
         cx: &gpui::App,
     ) -> Result<(), super::StartError> {
+        self.start_core_chat_in_group(agent, tab, group, None, cx)
+    }
+
+    /// [`Self::start_core_chat_in_tab`] in the front group, with the settings
+    /// `carry` copies from another chat.
+    pub(crate) fn start_core_chat_in_front(
+        &mut self,
+        agent: Agent,
+        tab: TabId,
+        carry: Option<&Settings>,
+        cx: &gpui::App,
+    ) -> Result<(), super::StartError> {
+        self.start_core_chat_in_group(agent, tab, None, carry, cx)
+    }
+
+    fn start_core_chat_in_group(
+        &mut self,
+        agent: Agent,
+        tab: TabId,
+        group: Option<crate::browser::GroupId>,
+        carry: Option<&Settings>,
+        cx: &gpui::App,
+    ) -> Result<(), super::StartError> {
         let store = cx
             .try_global::<crate::browser::Store>()
             .ok_or(super::StartError::NoWorkspace)?;
@@ -248,7 +271,7 @@ impl SheprdWindow {
                 group,
             },
             cwd,
-            None,
+            carry,
             cx,
         )
     }
@@ -584,8 +607,7 @@ impl SheprdWindow {
             .core_terminals
             .drives(tab)
             .then(|| self.chats.pane(&pane_id))
-            .flatten()
-            .filter(|chat| chat.available());
+            .flatten();
         let Some(chat) = chat else {
             return self.core_pane_menu_area(tab, terminal, view.clone(), cx);
         };
@@ -595,10 +617,16 @@ impl SheprdWindow {
             .bounds()
             .map(|bounds| bounds.size)
             .unwrap_or_default();
-        let overlay = if self.chats.raw(&pane_id) {
-            self.render_chat_switch(&pane_id, Place::Fill(size), cx)
+        let overlay = if chat.available() {
+            if self.chats.raw(&pane_id) {
+                self.render_chat_switch(&pane_id, Place::Fill(size), cx)
+            } else {
+                self.render_chat(chat, Place::Fill(size), cx)
+            }
+        } else if chat.loading() && !self.chats.raw(&pane_id) {
+            self.render_acp_chat_loading(chat, Place::Fill(size), cx)
         } else {
-            self.render_chat(chat, Place::Fill(size), cx)
+            return self.core_pane_menu_area(tab, terminal, view.clone(), cx);
         };
         div()
             .relative()

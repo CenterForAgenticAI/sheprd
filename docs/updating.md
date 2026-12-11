@@ -117,9 +117,9 @@ here only for readability:
 ```
 
 - Versions are calendar versions `YYYYMMDD.COUNTER`: an eight-digit UTC date and a
-  same-day counter starting at 1, without `v`, leading zeros, prerelease or build
-  suffixes. Both components compare numerically, so publication order is version
-  order. GitHub release tags are `vYYYYMMDD.COUNTER`.
+  counter, the release workflow's run number, without `v`, leading zeros,
+  prerelease or build suffixes. Both components compare numerically, so a newer run
+  has a higher version, whichever publishes first. GitHub release tags are `vYYYYMMDD.COUNTER`.
 - JSON has exactly these fields, schema 1, at most 65536 bytes, and one to three
   unique supported targets. The release generator always requires the current
   version's macOS archive and includes either Linux archive when present. Release
@@ -156,10 +156,13 @@ family's client requires its own schema, so no manifest can answer for another.
 The client discovers the latest stable release through
 `https://api.github.com/repos/sheprd-labs/sheprd/releases/latest`, which GitHub
 never resolves to a prerelease. With `[updates] channel = "beta"` (Settings >
-General > Install beta releases) it instead reads the ten newest releases from
-`https://api.github.com/repos/sheprd-labs/sheprd/releases?per_page=10` and picks the
+General > Install beta releases) it instead reads the newest releases, ten at a time, from
+`https://api.github.com/repos/sheprd-labs/sheprd/releases?per_page=10` until a page
+lists a desktop release of an earlier day than the newest one found (at most ten
+pages: the Android app's releases share this listing and can fill several, and
+GitHub lists one day's releases by tag name as text, `.99` before `.131`), and picks the
 highest calendar version among published releases of either kind, ignoring drafts
-and non-calendar tags; that listing is bounded at 8 MiB. A beta carries the same
+and non-calendar tags; each page is bounded at 8 MiB. A beta carries the same
 signed manifest as any release, so the channel changes which release is offered,
 never how it is authenticated. The tap only receives stable releases, so a
 Homebrew-managed installation upgrades through Homebrew on the stable channel
@@ -197,7 +200,8 @@ The updater permits exactly `penso/herdr-gpui` and `sheprd-labs/sheprd`, not
 arbitrary repositories on GitHub. For both identities it understands:
 
 - `https://api.github.com/repos/OWNER/REPO/releases/latest` (stable),
-  `/releases?per_page=10` (beta), and `/releases?per_page=20` (display-only history).
+  `/releases?per_page=10` (beta), and `/releases?per_page=20` (display-only history),
+  and later pages of those two listings (`&page=N`, up to 10).
 - `https://github.com/OWNER/REPO/releases/download/vVERSION/FILENAME` for
   manifests, raw signatures, archives, packages, installers and remote host builds.
 
@@ -499,7 +503,7 @@ size, and hash checks and never changes the legacy manifest.
    then test and build both macOS and Linux architectures without private keys.
    Every shipped binary embeds the same version and public key. Linux builders
    package both the unchanged manual tree and a single-binary updater USTAR.
-2. After protected environment approval, assemble the universal app including all
+2. In the protected `release` environment, assemble the universal app including all
    notices, then sign its temporary copy with Developer ID and hardened runtime.
    Notarize a temporary ZIP, staple and validate the app, and check Gatekeeper.
 3. Build the manual DMG from that final app, sign/notarize/staple the DMG, and
@@ -528,8 +532,10 @@ size, and hash checks and never changes the legacy manifest.
 
 ### Beta Releases And Promotion
 
-`just release-beta` dispatches the same workflow with `channel=beta`. Every
-step above runs unchanged, so a beta is a complete signed, notarized, attested
+Every merge to `main` that changes the desktop app runs the same workflow as a
+beta, without a dispatch or an approval. A beta still running is never cancelled:
+it finishes, and of the merges that land meanwhile only the newest runs next. `just release-beta` dispatches one by hand with
+`channel=beta`. Every step above runs unchanged, so a beta is a complete signed, notarized, attested
 release; the draft is created as a GitHub prerelease, titled `(beta)`, not marked
 latest, and the Homebrew job is skipped. Betas take the next calendar version
 like any release. Release notes fold every unpromoted beta into the release after
@@ -565,11 +571,13 @@ update each other normally.
 
 ### Publication Security
 
-Versions increase by construction: the workflow derives `YYYYMMDD.COUNTER` from
-the run's UTC date and the highest same-day counter already tagged, and refuses to
-publish when a tag is dated after that run. The manual-only workflow is restricted
-to `penso` dispatching/rerunning from main, serializes all releases and never
-cancels an active signer. It refuses existing tags/releases and verifies all
+The workflow derives `YYYYMMDD.COUNTER` from the commit's UTC date and the run number,
+which a rerun keeps, so runs side by side never share a version. It refuses a
+version already tagged, and to publish when a tag is dated after that commit. Rerunning
+an older run keeps its older version: a beta no newer installation is offered, while a
+stable release at or below the latest stable one is refused before it publishes.
+The workflow is restricted to `penso`: merges to main, which publish betas one at a time,
+the newest waiting merge next, and dispatches, which are serialized and never cancelled. It refuses existing tags/releases and verifies all
 draft assets before immutable publication. Coordinate dispatches: concurrency
 alone does not enforce numeric release ordering, and a valid old signature does
 not prove freshness. HTTPS and GitHub account security remain important.
@@ -593,9 +601,10 @@ zizmor --offline .github/workflows/release.yml .github/workflows/promote.yml .gi
 git diff --check
 ```
 
-On Linux use `OPENSSL=/usr/bin/openssl`. `.github/workflows/updater.yml` runs these
-Python tests and the updater-only Rust harness on Linux and macOS without secrets
-or a desktop:
+On Linux use `OPENSSL=/usr/bin/openssl`. `.github/workflows/ci.yml` runs these
+Python tests on Linux, and on macOS on `main` and in the merge queue.
+`.github/workflows/updater.yml` runs the updater-only Rust harness on Linux and
+macOS without secrets or a desktop:
 
 ```sh
 python3 scripts/test-updater.py

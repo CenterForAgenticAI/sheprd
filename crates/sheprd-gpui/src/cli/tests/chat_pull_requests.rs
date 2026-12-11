@@ -1,5 +1,7 @@
 use super::*;
-use control::{ChatCommand, ChatPrCommand, ChatRailCommand, ControlCommand, Invocation};
+use control::{
+    ChatCommand, ChatPrCommand, ChatRailCommand, ChatRailRun, ControlCommand, Invocation,
+};
 
 fn chat(args: &[&str]) -> Result<Invocation, CliError> {
     let mut all = vec!["chat", "pr"];
@@ -44,78 +46,59 @@ fn chat_pr_refuses_what_is_not_a_pull_request_before_running() {
 }
 
 #[test]
-fn chat_rail_parses_list_upsert_and_remove() {
+fn chat_rail_run_takes_everything_after_the_dashes_as_the_command() {
     let parse = |args: &[&str]| -> Result<ControlCommand, CliError> {
-        let mut all = vec!["chat", "rail"];
+        let mut all = vec!["chat", "rail", "run"];
         all.extend_from_slice(args);
         match LaunchOptions::parse(all)?.mode {
             LaunchMode::Control(invocation) => Ok(invocation.command),
             mode => panic!("{mode:?}"),
         }
     };
+    let run = |run| ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Run(run)));
     assert_eq!(
-        parse(&[]).unwrap(),
-        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::List {
+        parse(&["--", "cargo", "test", "--", "--worktree", "--json"]).unwrap(),
+        run(ChatRailRun {
+            name: None,
+            id: "tests".into(),
+            title: "Tests".into(),
             worktree: false,
-            cwd: None,
-        }))
+            command: ["cargo", "test", "--", "--worktree", "--json"]
+                .map(Into::into)
+                .to_vec(),
+        })
     );
     assert_eq!(
-        parse(&["--worktree"]).unwrap(),
-        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::List {
+        parse(&[
+            "--name",
+            "iOS",
+            "--id",
+            "ios",
+            "--title",
+            "Phone",
+            "--worktree",
+            "--",
+            "true"
+        ])
+        .unwrap(),
+        run(ChatRailRun {
+            name: Some("iOS".into()),
+            id: "ios".into(),
+            title: "Phone".into(),
             worktree: true,
-            cwd: None,
-        }))
+            command: vec!["true".into()],
+        })
     );
-    assert_eq!(
-        parse(&["list", "--cwd", "/tmp/wt"]).unwrap(),
-        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::List {
-            worktree: true,
-            cwd: Some("/tmp/wt".into()),
-        }))
-    );
-    assert_eq!(
-        parse(&["upsert", "-"]).unwrap(),
-        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Upsert {
-            source: "-".into(),
-            worktree: false,
-            cwd: None,
-        }))
-    );
-    assert_eq!(
-        parse(&["upsert", "--worktree", "-"]).unwrap(),
-        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Upsert {
-            source: "-".into(),
-            worktree: true,
-            cwd: None,
-        }))
-    );
-    assert_eq!(
-        parse(&["upsert", "-", "--cwd", "/tmp/wt"]).unwrap(),
-        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Upsert {
-            source: "-".into(),
-            worktree: true,
-            cwd: Some("/tmp/wt".into()),
-        }))
-    );
-    assert_eq!(
-        parse(&["remove", "release-qa"]).unwrap(),
-        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Remove {
-            id: "release-qa".into(),
-            worktree: false,
-            cwd: None,
-        }))
-    );
-    assert_eq!(
-        parse(&["remove", "--worktree", "security-findings"]).unwrap(),
-        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Remove {
-            id: "security-findings".into(),
-            worktree: true,
-            cwd: None,
-        }))
-    );
+    for missing in [&[][..], &["--"], &["--", ""], &["cargo", "test"]] {
+        assert!(
+            matches!(parse(missing), Err(CliError::MissingArgument { .. })),
+            "{missing:?}"
+        );
+    }
     assert!(matches!(
-        parse(&["remove", "bad id!"]),
-        Err(CliError::InvalidValue("ID"))
+        parse(&["--id", "a b", "--", "true"]),
+        Err(CliError::InvalidValue("--id"))
     ));
+    assert!(parse(&["--cwd", "/tmp", "--", "true"]).is_err());
+    assert!(parse(&["extra", "--", "true"]).is_err());
 }

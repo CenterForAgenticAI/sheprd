@@ -5,7 +5,10 @@
 
 use crate::control::{
     self, ErrorCode, Request, Response,
-    sharing::{HostError, HostRequest, HostResponse, ShareCard, listening_relays},
+    sharing::{
+        HostError, HostRequest, HostResponse, ShareCard, ShareMode, listening_relays,
+        relay_static_max,
+    },
 };
 use std::path::Path;
 
@@ -34,8 +37,22 @@ fn run_with(
                 Err(error) => return Some(HostResponse::Error(host_error(error))),
             };
             let relays = listening_relays(&status);
+            let mut static_max = relay_static_max(&status);
+            for relay in &relays {
+                if !static_max.contains_key(relay)
+                    && let Ok(Response::ShareRelayInfo {
+                        static_share_max_secs: Some(secs),
+                        ..
+                    }) = send(&Request::ShareRelayInfo {
+                        relay: Some(relay.clone()),
+                    })
+                {
+                    static_max.insert(relay.clone(), secs);
+                }
+            }
             let (preview, preview_error) = match send(&Request::SharePreview {
                 pane: pane.clone(),
+                mode: ShareMode::Live,
                 history,
                 include_tools,
                 card: ShareCard::None,
@@ -76,6 +93,7 @@ fn run_with(
             };
             Some(HostResponse::Probe {
                 relays,
+                relay_static_max: static_max,
                 active,
                 preview,
                 preview_error,
@@ -90,12 +108,14 @@ fn run_with(
         HostRequest::Preview {
             pane,
             endpoint,
+            mode,
             history,
             include_tools,
             card,
             lifetime_secs,
         } => match send(&Request::SharePreview {
             pane,
+            mode,
             history,
             include_tools,
             card,
@@ -111,6 +131,7 @@ fn run_with(
         HostRequest::Create {
             pane,
             endpoint,
+            mode,
             history,
             include_tools,
             card,
@@ -119,6 +140,7 @@ fn run_with(
             relay,
         } => match send(&Request::ShareCreate {
             pane,
+            mode,
             history,
             include_tools,
             card,
@@ -203,6 +225,7 @@ mod tests {
             voice_asks: 0,
             shares: Default::default(),
             relays,
+            web: None,
         }
     }
 
@@ -211,6 +234,7 @@ mod tests {
         let matching = ShareSummary {
             share: Uuid::new_v4(),
             pane: "w1:p1".into(),
+            mode: ShareMode::Live,
             history: ShareHistory::FromNow,
             include_tools: false,
             created_ms: 100,
@@ -234,6 +258,10 @@ mod tests {
             },
             |req| match req {
                 Request::Status => Ok(Response::Status(status_with_relays())),
+                Request::ShareRelayInfo { relay } => Ok(Response::ShareRelayInfo {
+                    relay: relay.clone().unwrap_or_default(),
+                    static_share_max_secs: None,
+                }),
                 Request::ShareList => Ok(Response::Shares {
                     shares: vec![matching.clone(), other.clone()],
                 }),
@@ -263,6 +291,7 @@ mod tests {
                     "https://listening.example.test".into(),
                     "https://configured.example.test".into(),
                 ],
+                relay_static_max: Default::default(),
                 active: vec![matching],
                 preview: Some(SharePreview {
                     entries: Vec::new(),
@@ -300,6 +329,10 @@ mod tests {
             },
             |req| match req {
                 Request::Status => Ok(Response::Status(status_with_relays())),
+                Request::ShareRelayInfo { relay } => Ok(Response::ShareRelayInfo {
+                    relay: relay.clone().unwrap_or_default(),
+                    static_share_max_secs: None,
+                }),
                 Request::ShareList => {
                     panic!("ShareList must not run when SharePreview returned UnknownChat")
                 }

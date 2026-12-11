@@ -180,6 +180,7 @@ end)
         branch: "main".to_owned(),
         repo: "/code/sheprd".to_owned(),
         keeper: "herdr-core".to_owned(),
+        ..SpaceValues::default()
     };
     let resolved = calls[0].resolve(&Values {
         space: Some(&space),

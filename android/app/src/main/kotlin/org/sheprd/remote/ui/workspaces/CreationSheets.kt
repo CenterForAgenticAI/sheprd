@@ -71,6 +71,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentChoice
 import org.sheprd.model.Home
@@ -78,8 +80,10 @@ import org.sheprd.model.NewOptions
 import org.sheprd.model.NewProjectRequest
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PaneKey
+import org.sheprd.model.RecentWorkspace
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.ui.design.AgentIcon
 import org.sheprd.remote.ui.design.RepositoryAvatar
 import org.sheprd.remote.ui.design.Tokens
@@ -130,6 +134,28 @@ internal object FolderPaths {
     }
 }
 
+/**
+ * The computer a new workspace starts on: the one asked for, else the last one used while it is
+ * online, else one that is. [waits] keeps the last one while it still connects, as on a fresh launch,
+ * where another may only have been quicker.
+ */
+internal fun defaultComputer(
+    initial: String?,
+    recent: RecentWorkspace.Made?,
+    machines: List<MachineState>,
+    waits: Boolean = false,
+): String {
+    if (initial != null) return initial
+    val last = machines.firstOrNull { it.computer.device == recent?.device }
+    if (waits && last?.status == MachineLinkState.CONNECTING) return last.computer.device
+    val candidates = machines.filter { it.status == MachineLinkState.ONLINE }.ifEmpty { machines }
+    val chosen = candidates.firstOrNull { it.computer.device == recent?.device } ?: candidates.firstOrNull()
+    return chosen?.computer?.device.orEmpty()
+}
+
+/** How long the form waits for the last computer to connect before it starts on another. */
+private const val LAST_COMPUTER_WAIT_MS = 4_000L
+
 private enum class WorkspaceStartMode(val label: String) {
     WORKTREE("New worktree"),
     FOLDER("Open folder"),
@@ -141,12 +167,15 @@ private enum class NewWorkspaceStep {
     PROJECT,
 }
 
+/** The new workspace form, which opens as the last workspace was created, from this phone or another ([RecentWorkspace]). */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NewWorkspaceSheet(
     fleet: FleetController,
     initialDevice: String? = null,
     initialFolder: String? = null,
+    /** Where the person stands, so the workspace opens by itself only if they stay. */
+    origin: String = "",
     onDismiss: () -> Unit,
     onCreated: (PaneKey?) -> Unit,
 ) {
@@ -154,19 +183,22 @@ fun NewWorkspaceSheet(
     val settings by fleet.settings.collectAsState()
     val scope = rememberCoroutineScope()
 
-    val defaultDevice = remember(initialDevice, state.machines) {
-        initialDevice
-            ?: state.machines.firstOrNull { it.status == MachineLinkState.ONLINE }?.computer?.device
-            ?: state.machines.firstOrNull()?.computer?.device.orEmpty()
-    }
+    val recent = remember { fleet.recentWorkspace() }
 
-    var selectedDevice by remember { mutableStateOf(defaultDevice) }
+    var selectedDevice by remember { mutableStateOf(defaultComputer(initialDevice, recent, state.machines)) }
     var options by remember { mutableStateOf<NewOptions?>(null) }
+    // The computer [options] came from, which has proven it answers.
+    var loadedFrom by remember { mutableStateOf<String?>(null) }
     var loadingOptions by remember { mutableStateOf(false) }
+    // The person picked a computer or folder, which the form then never changes by itself.
+    var picked by remember { mutableStateOf(false) }
+    // On a fresh launch no computer is online yet, so the last one gets a moment to connect.
+    var waits by remember { mutableStateOf(state.machines.none { it.status == MachineLinkState.ONLINE }) }
     var folder by remember { mutableStateOf(initialFolder.orEmpty()) }
     var step by remember { mutableStateOf(NewWorkspaceStep.FORM) }
     var startMode by remember {
-        mutableStateOf(if (initialFolder != null) WorkspaceStartMode.WORKTREE else WorkspaceStartMode.WORKTREE)
+        val worktree = initialFolder != null || recent?.workspace?.start != RecentWorkspace.START_FOLDER
+        mutableStateOf(if (worktree) WorkspaceStartMode.WORKTREE else WorkspaceStartMode.FOLDER)
     }
     var branchOrTitle by remember { mutableStateOf("") }
     val proposedBranch = remember { NewWorkspaceRequest.proposedBranch() }
@@ -175,17 +207,37 @@ fun NewWorkspaceSheet(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(selectedDevice) {
-        if (selectedDevice.isNotEmpty()) {
+    LaunchedEffect(Unit) {
+        delay(LAST_COMPUTER_WAIT_MS)
+        waits = false
+    }
+
+    // Follows the computers as they connect, until the form has one that answers.
+    LaunchedEffect(state.machines, waits) {
+        if (picked || busy || loadedFrom != null) return@LaunchedEffect
+        selectedDevice = defaultComputer(initialDevice, recent, state.machines, waits)
+    }
+
+    val selectedOnline = state.machines.any {
+        it.computer.device == selectedDevice && it.status == MachineLinkState.ONLINE
+    }
+    // Read again once the computer connects, if it did not answer before.
+    LaunchedEffect(selectedDevice, selectedOnline) {
+        if (selectedDevice.isNotEmpty() && loadedFrom != selectedDevice) {
             loadingOptions = true
             error = null
-            fleet.newOptions(selectedDevice)
+            val loaded = fleet.newOptions(selectedDevice)
+            // Another computer was chosen meanwhile: this answer is not for the form.
+            ensureActive()
+            loaded
                 .onSuccess { opt ->
                     options = opt
+                    loadedFrom = selectedDevice
                     if (folder.isEmpty() || (initialFolder == null && folder !in opt.folders)) {
-                        folder = FolderPaths.defaultFolder(opt)
+                        val home = fleet.state.value.machines.firstOrNull { it.computer.device == selectedDevice }?.home
+                        folder = recent?.folder(selectedDevice, opt, home) ?: FolderPaths.defaultFolder(opt)
                     }
-                    selectedAgent = opt.agent(listOf(selectedAgent, fleet.settings.value.recentAgent, "claude"))?.id.orEmpty()
+                    selectedAgent = opt.startingAgent(selectedAgent, recent, fleet.settings.value.recentAgent)?.id.orEmpty()
                 }
                 .onFailure { err ->
                     error = err.message
@@ -206,16 +258,46 @@ fun NewWorkspaceSheet(
                 trimmed.isNotEmpty() -> trimmed
                 else -> proposedBranch
             }
-            fleet.createWorkspace(
-                selectedDevice,
-                NewWorkspaceRequest(
-                    cwd = folder.trim(),
-                    branch = branchName,
-                    agent = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } },
-                    prompt = prompt.trim(),
-                    title = trimmed.takeIf { !worktree && it.isNotEmpty() },
-                ),
-            ).onSuccess { pane ->
+            val device = selectedDevice
+            val request = NewWorkspaceRequest(
+                cwd = folder.trim(),
+                branch = branchName,
+                agent = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } },
+                prompt = prompt.trim(),
+                title = trimmed.takeIf { !worktree && it.isNotEmpty() },
+            )
+            // Kept only once the workspace exists.
+            val remember = {
+                val home = fleet.state.value.machines.firstOrNull { it.computer.device == device }?.home
+                fleet.rememberWorkspace(
+                    RecentWorkspace.Made(
+                        device,
+                        RecentWorkspace(
+                            folder = request.cwd,
+                            project = RecentWorkspace.project(request.cwd, home),
+                            start = if (worktree) RecentWorkspace.START_NEW_BRANCH else RecentWorkspace.START_FOLDER,
+                            opens = RecentWorkspace.OPENS_CHAT,
+                            agent = request.agent,
+                            updatedMs = System.currentTimeMillis(),
+                        ),
+                    ),
+                )
+            }
+            // The form closes once the computer accepts it; a toast follows
+            // each step and the workspace opens when it is made.
+            val background = fleet.startCreation(device, request, origin, onMade = remember)
+            if (background.getOrNull() == true) {
+                onDismiss()
+                return@launch
+            }
+            background.exceptionOrNull()?.let {
+                error = it.message ?: "Could not create workspace"
+                busy = false
+                return@launch
+            }
+            // An older computer: wait for it here, as before.
+            fleet.createWorkspace(device, request).onSuccess { pane ->
+                remember()
                 onCreated(pane)
                 onDismiss()
             }.onFailure {
@@ -260,8 +342,10 @@ fun NewWorkspaceSheet(
                     selectedId = selectedDevice,
                     fullScreen = true,
                     onSelect = { chosen ->
+                        picked = true
                         if (selectedDevice != chosen) {
                             selectedDevice = chosen
+                            loadedFrom = null
                             if (initialFolder == null) folder = ""
                         }
                         step = NewWorkspaceStep.FORM
@@ -274,6 +358,7 @@ fun NewWorkspaceSheet(
                     selectedFolder = folder,
                     onSelect = { chosen ->
                         folder = chosen
+                        picked = true
                         step = NewWorkspaceStep.FORM
                     },
                     onBack = { step = NewWorkspaceStep.FORM },
@@ -340,8 +425,10 @@ fun NewWorkspaceSheet(
                                     selectedId = selectedDevice,
                                     enabled = !busy,
                                     onSelect = { chosen ->
+                                        picked = true
                                         if (selectedDevice != chosen) {
                                             selectedDevice = chosen
+                                            loadedFrom = null
                                             if (initialFolder == null) folder = ""
                                         }
                                     },

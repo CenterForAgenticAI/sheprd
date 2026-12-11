@@ -1,0 +1,162 @@
+//! Commits no device signs: the person's own signing program does, as it
+//! would without Sheprd.
+
+use super::{Computer, commit_text, finish};
+use crate::control::signing::{Answer, Ask};
+use sheprd_client::new_command;
+use std::os::unix::fs::PermissionsExt as _;
+
+fn settings(computer: &Computer, text: &str) {
+    std::fs::write(computer.dir.path().join(".gitconfig"), text).unwrap();
+}
+
+/// A signing program that writes its name and arguments as the signature.
+fn program(computer: &Computer, name: &str) -> String {
+    let file = computer.dir.path().join(name);
+    let script = format!("#!/bin/sh\ncat >/dev/null\necho \"{name} $*\"\n");
+    std::fs::write(&file, script).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    file.display().to_string()
+}
+
+/// With no device, the person's own settings sign.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_device_git_signs_as_it_would() {
+    let computer = Computer::new();
+    let key = computer.dir.path().join("own");
+    let made = new_command("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    settings(
+        &computer,
+        &format!(
+            "[gpg]\n\tformat = ssh\n[user]\n\tsigningKey = {}.pub\n",
+            key.display()
+        ),
+    );
+    let output = computer
+        .git(&["commit", "-q", "-m", "feat: one"])
+        // A key given here would win over the one in the settings file.
+        .env("GIT_CONFIG_PARAMETERS", computer.without_key())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let commit = computer.text(&["cat-file", "commit", "HEAD"]);
+    assert!(commit.contains("gpgsig -----BEGIN SSH SIGNATURE-----"));
+}
+
+/// Each format runs the program Git itself would.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_device_each_format_keeps_its_own_program() {
+    let computer = Computer::new();
+    let [gpg, openpgp, x509] =
+        ["a-gpg", "a-openpgp", "a-x509"].map(|name| program(&computer, name));
+    let both = format!("[gpg]\n\tprogram = {gpg}\n[gpg \"openpgp\"]\n\tprogram = {openpgp}\n");
+    let either = format!("[gpg \"openpgp\"]\n\tprogram = {openpgp}\n[gpg]\n\tprogram = {gpg}\n");
+    let certificates = format!(
+        "[gpg]\n\tformat = x509\n\tprogram = {gpg}\n[gpg \"x509\"]\n\tprogram = ~/a-x509\n"
+    );
+    assert!(x509.ends_with("/a-x509"));
+    for (text, name) in [
+        (format!("[gpg]\n\tprogram = {gpg}\n"), "a-gpg"),
+        (both, "a-openpgp"),
+        (either, "a-gpg"),
+        (certificates, "a-x509"),
+    ] {
+        settings(&computer, &format!("{text}[user]\n\tsigningKey = ABCD\n"));
+        let output = computer
+            .git(&["commit", "-q", "--allow-empty", "-m", "feat: one"])
+            .env("GIT_CONFIG_PARAMETERS", computer.without_key())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let commit = computer.text(&["cat-file", "commit", "HEAD"]);
+        let signed = format!("gpgsig {name} --status-fd=2 -bsau ABCD\n");
+        assert!(commit.contains(&signed), "{commit}");
+    }
+}
+
+/// The last device leaving ends the wait: a commit under way is signed by
+/// the person's own program rather than held for ten minutes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_key_forgotten_releases_what_waits() {
+    let computer = Computer::new();
+    computer.enroll().await;
+    let gpg = program(&computer, "a-gpg");
+    settings(
+        &computer,
+        &format!("[gpg]\n\tprogram = {gpg}\n[user]\n\tsigningKey = ABCD\n"),
+    );
+    let commit = computer
+        .git(&["commit", "-q", "-m", "feat: one"])
+        .env("GIT_CONFIG_PARAMETERS", computer.without_key())
+        .spawn()
+        .unwrap();
+    computer.waiting().await;
+    crate::signing::forget(&computer.state, &computer.device).unwrap();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(20), finish(commit))
+        .await
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let commit = computer.text(&["cat-file", "commit", "HEAD"]);
+    assert!(commit.contains("gpgsig a-gpg "), "{commit}");
+}
+
+/// So does unpairing it, which tells signing nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_device_unpaired_releases_what_waits() {
+    let computer = Computer::new();
+    computer.enroll().await;
+    let Answer::Pending { id } = computer.submit(&commit_text("one")) else {
+        panic!("not asked");
+    };
+    computer.state.auth().revoke(&computer.device).unwrap();
+    let wait = Ask::Wait { id };
+    assert_eq!(crate::signing::answer(&computer.state, wait), Answer::Off);
+}
+
+/// Nor is a tag made when the person's own program fails, having begun a
+/// signature, with a newer Git than the one asking first in `PATH`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tag_the_persons_own_program_fails_to_sign_is_not_made() {
+    let computer = Computer::new();
+    let commit = computer
+        .git(&["commit", "-q", "--no-gpg-sign", "-m", "feat: one"])
+        .status()
+        .unwrap();
+    assert!(commit.success());
+    let script = |name: &str, text: &str| {
+        let file = computer.dir.path().join(name);
+        std::fs::write(&file, format!("#!/bin/sh\n{text}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        file
+    };
+    let signer = script("fails", "for last; do :; done\n: > \"$last.sig\"\nexit 1");
+    settings(
+        &computer,
+        &format!(
+            "[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tprogram = {}\n[user]\n\tsigningKey = key::ssh-x AAAA\n",
+            signer.display()
+        ),
+    );
+    std::fs::create_dir(computer.dir.path().join("newer")).unwrap();
+    script("newer/git", "echo git version 9.9.9");
+    let path = std::env::var_os("PATH").unwrap();
+    let asking = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let first = std::iter::once(computer.dir.path().join("newer"));
+    let newer = std::env::join_paths(first.chain(std::env::split_paths(&path))).unwrap();
+    let output = computer
+        .run(asking, &["tag", "-s", "v1", "-m", "One"])
+        .env("PATH", newer)
+        .env("GIT_CONFIG_PARAMETERS", computer.without_key())
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(computer.text(&["tag", "--list"]), "");
+}

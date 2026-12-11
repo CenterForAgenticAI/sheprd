@@ -1,6 +1,7 @@
 -- The turns of the chat on screen, in its left gutter: one tick per prompt,
 -- the prompt and the start of its reply on the card under the pointer, and
--- the turn being read marked. A click scrolls the conversation back to that
+-- the turn being read marked. A longer tick after the first marks prompts left
+-- out: only its entry has a `day`, which `dates` draws longer. A click scrolls the conversation back to that
 -- prompt (src/chat/turns.rs).
 --
 -- Sheprd says where the ticks go (`app.sheprd.chat_turns`), as it lays the
@@ -37,7 +38,7 @@ return mod {
 			entries = turns.entries,
 			selected = turns.selected,
 			side = "left",
-			dates = false,
+			dates = true,
 			labels = "hover",
 			preview = true,
 			width = turns.width,

@@ -120,6 +120,12 @@ pub(super) fn bubble_text<'a>(
                 if next_line(line).is_some() {
                     continue;
                 }
+                // A bubble draws no buttons: a button line reads as its link.
+                if let Some(button) = sheprd_chat_protocol::action_button::button_line(line) {
+                    inner.push_str(&button.markdown());
+                    inner.push('\n');
+                    continue;
+                }
                 code = Fence::open(line);
             }
         }

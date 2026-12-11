@@ -21,16 +21,15 @@ fn isolated_windows_cannot_open_device_setup(cx: &mut gpui::TestAppContext) {
         let add = cx.debug_bounds("devices-add").unwrap();
         cx.simulate_click(add.center(), gpui::Modifiers::none());
         draw(cx);
-        view.read_with(cx, |view, _| {
-            assert!(view.menu.page.is_none());
-        });
+        cx.update(|_, cx| assert!(!crate::menu::devices::add_device_window_open(&view, cx)));
         // The dispatch itself also guards keyboard and stale-frame callers.
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.open_device_setup(window, cx);
-                assert!(view.menu.page.is_none());
             })
         });
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(!crate::menu::devices::add_device_window_open(&view, cx)));
     }
 }
 
@@ -50,6 +49,9 @@ fn add_device_opens_the_platforms_setup_form(cx: &mut gpui::TestAppContext) {
     cx.simulate_click(add.center(), gpui::Modifiers::none());
     draw(cx);
     view.read_with(cx, |view, _| {
-        assert_eq!(view.menu.page, Some(Page::AddDevice));
+        assert_eq!(view.add_device_page(), Some(Page::AddDevice));
     });
+    // In a window of its own, on the SSH form.
+    let add = crate::menu::devices::add_device_test_window(&view, cx);
+    assert!(add.debug_bounds("device-setup-dialog").is_some());
 }

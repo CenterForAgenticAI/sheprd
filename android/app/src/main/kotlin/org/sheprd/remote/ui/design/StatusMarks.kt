@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Pending
+import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -35,9 +36,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import org.sheprd.model.Home
 import org.sheprd.model.RowText
 import org.sheprd.remote.ui.theme.SheprdTheme
+import kotlin.math.roundToInt
 
 private const val DALTONIZER_ENABLED = "accessibility_display_daltonizer_enabled"
 
@@ -150,7 +156,8 @@ fun WorkingOrbit(
 
 /**
  * A slim leading status rail on an agent row: red when it needs you, amber
- * while working, teal when done, and hidden while idle or unknown. Draws a
+ * while working, teal when done, and hidden while idle or unknown. Dashed
+ * when the turn is over and only work it left behind still runs. Draws a
  * distinct glyph instead of a bare capsule when Color Correction is on.
  */
 @Composable
@@ -158,26 +165,39 @@ fun StatusRail(
     status: Home.AgentStatus,
     modifier: Modifier = Modifier,
     asking: Boolean = false,
+    dashed: Boolean = false,
     differentiateWithoutColor: Boolean = rememberDifferentiateWithoutColor(),
 ) {
     val shown = RowText.railStatus(status, asking) ?: return
     val color = shown.token().current
+    val label = if (dashed) "Still running" else shown.label
     if (differentiateWithoutColor) {
         val icon = when (shown) {
             Home.AgentStatus.BLOCKED -> Icons.Rounded.Error
-            Home.AgentStatus.WORKING -> Icons.Rounded.Pending
+            Home.AgentStatus.WORKING -> if (dashed) Icons.Rounded.RadioButtonChecked else Icons.Rounded.Pending
             Home.AgentStatus.DONE -> Icons.Rounded.CheckCircle
             Home.AgentStatus.IDLE, Home.AgentStatus.UNKNOWN -> return
         }
-        Icon(imageVector = icon, contentDescription = shown.label, tint = color, modifier = modifier.size(Tokens.Icon.xs))
+        Icon(imageVector = icon, contentDescription = label, tint = color, modifier = modifier.size(Tokens.Icon.xs))
     } else {
         Box(
             modifier = modifier
                 .width(Tokens.Size.statusRail)
                 .clip(RoundedCornerShape(50))
-                .background(color)
-                .semantics { contentDescription = shown.label },
+                .then(if (dashed) Modifier.drawBehind { drawDashes(color) } else Modifier.background(color))
+                .semantics { contentDescription = label },
         )
+    }
+}
+
+/** Dashes down the whole height, stretched a little so the last one ends at the bottom edge. */
+private fun DrawScope.drawDashes(color: Color) {
+    val dash = Tokens.Space.s.toPx()
+    val gap = Tokens.Space.xs.toPx()
+    val gaps = ((size.height - dash) / (dash + gap)).roundToInt().coerceAtLeast(1)
+    val scale = size.height / (gaps * (dash + gap) + dash)
+    repeat(gaps + 1) { i ->
+        drawRect(color, topLeft = Offset(0f, i * (dash + gap) * scale), size = Size(size.width, dash * scale))
     }
 }
 
@@ -221,6 +241,7 @@ private fun StatusMarksPreview() {
             WorkingOrbit(size = 18.dp)
             Home.AgentStatus.entries.forEach { StatusRail(it, Modifier.height(32.dp), differentiateWithoutColor = false) }
             Home.AgentStatus.entries.forEach { StatusRail(it, differentiateWithoutColor = true) }
+            StatusRail(Home.AgentStatus.WORKING, Modifier.height(32.dp), dashed = true, differentiateWithoutColor = false)
             InlineUnreadDot()
         }
     }

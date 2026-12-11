@@ -30,6 +30,7 @@ struct SheprdRemoteApp: App {
                         model.tokens.refreshSharedTokens()
                         model.fleet.activate()
                         model.nearby.start()
+                        model.announcements.refresh()
                         // Registering is idempotent: a computer that lost
                         // or never got this phone's tokens has them again.
                         Task { await model.tokens.sync() }
@@ -73,6 +74,7 @@ private struct RouteWindow: View {
                 case let .worktrees(key)?: WorktreesScreen(key: key)
                 case let .changes(key)?: ChangesScreen(key: key)
                 case let .browser(key, title)?: ServedBrowserScreen(key: key, title: title)
+                case let .library(query)?: LibraryScreen(query: query)
                 case nil: ContentUnavailableView("Nothing to show", systemImage: "questionmark.bubble")
                 }
             }

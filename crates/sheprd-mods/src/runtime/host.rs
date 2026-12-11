@@ -105,34 +105,35 @@ pub(super) fn install(lua: &Lua, sources: &Sources, shared: &Rc<Shared>) -> Resu
             Ok(effect)
         })?,
     )?;
-    herdr.raw_set(
-        "chat_draft_greptile",
-        lua.create_function(|lua, finding_id: String| {
-            let effect = lua.create_table()?;
-            effect.raw_set("effect", "chat_draft_greptile")?;
-            effect.raw_set("finding_id", finding_id)?;
-            effect.set_readonly(true);
-            Ok(effect)
-        })?,
-    )?;
-    herdr.raw_set(
-        "chat_refresh_greptile",
-        lua.create_function(|lua, ()| {
-            let effect = lua.create_table()?;
-            effect.raw_set("effect", "chat_refresh_greptile")?;
-            effect.set_readonly(true);
-            Ok(effect)
-        })?,
-    )?;
-    herdr.raw_set(
-        "chat_trigger_greptile",
-        lua.create_function(|lua, ()| {
-            let effect = lua.create_table()?;
-            effect.raw_set("effect", "chat_trigger_greptile")?;
-            effect.set_readonly(true);
-            Ok(effect)
-        })?,
-    )?;
+    // `*_greptile` are the names from before review services.
+    for name in ["chat_draft_review", "chat_draft_greptile"] {
+        herdr.raw_set(
+            name,
+            lua.create_function(|lua, finding_id: String| {
+                let effect = lua.create_table()?;
+                effect.raw_set("effect", "chat_draft_review")?;
+                effect.raw_set("finding_id", finding_id)?;
+                effect.set_readonly(true);
+                Ok(effect)
+            })?,
+        )?;
+    }
+    for (name, effect_name) in [
+        ("chat_refresh_reviews", "chat_refresh_reviews"),
+        ("chat_refresh_greptile", "chat_refresh_reviews"),
+        ("chat_trigger_review", "chat_trigger_review"),
+        ("chat_trigger_greptile", "chat_trigger_review"),
+    ] {
+        herdr.raw_set(
+            name,
+            lua.create_function(move |lua, ()| {
+                let effect = lua.create_table()?;
+                effect.raw_set("effect", effect_name)?;
+                effect.set_readonly(true);
+                Ok(effect)
+            })?,
+        )?;
+    }
     lua.globals().raw_set("herdr", herdr)?;
     lua.globals().raw_set("require", require(lua, sources)?)?;
     Ok(())

@@ -26,7 +26,12 @@ fn a_turn_streams_into_one_agent_entry_and_ends_idle() {
     assert_eq!(harness.transcript().status, Status::Idle);
     assert_eq!(
         *harness.reports.borrow(),
-        [Activity::Idle, Activity::Working, Activity::Idle]
+        [
+            Standing::Starting,
+            Standing::Idle,
+            Standing::Working,
+            Standing::Idle
+        ]
     );
 }
 
@@ -123,10 +128,11 @@ fn authentication_errors_say_how_to_sign_in() {
     harness.respond(id, json!({"protocolVersion": 1, "agentCapabilities": {}}));
     let id = harness.last_request("session/new")["id"].as_i64().unwrap();
     harness.fail(id, wire::Error::auth_required());
-    let Status::Failed { message } = &harness.transcript().status else {
+    let Status::Failed { message, .. } = &harness.transcript().status else {
         panic!("expected failure");
     };
     assert!(message.contains("/login"), "{message}");
+    assert_eq!(harness.reports.borrow().last(), Some(&Standing::SignIn));
     harness.command(
         0,
         Command::Prompt {
@@ -155,6 +161,14 @@ fn a_turn_refused_signed_out_says_how_to_sign_in() {
         "Claude needs you to sign in: open a terminal, run `claude`, and use /login (Not logged in)"
     );
     assert_eq!(harness.transcript().status, Status::Idle);
+    assert_eq!(harness.reports.borrow().last(), Some(&Standing::SignIn));
+
+    // Signed in from a terminal meanwhile: the next answer closes the prompt.
+    let id = prompt(&mut harness, 0, "hi again");
+    assert_eq!(harness.reports.borrow().last(), Some(&Standing::Working));
+    harness.respond(id, json!({"stopReason": "end_turn"}));
+    assert_eq!(harness.transcript().auth, None);
+    assert_eq!(harness.reports.borrow().last(), Some(&Standing::Idle));
 }
 
 #[test]

@@ -23,6 +23,8 @@
 //! | Pairing key | `0x21`, key (33), lifetime in seconds (2, big-endian, at most [`MAX_PAIRING_SECS`]) |
 //! | Invitation | `0x22`, id (16), lifetime in seconds (2, big-endian, at most [`MAX_INVITATION_SECS`]), length (2, big-endian, 1 to [`MAX_INVITATION`]), sealed bytes |
 //! | Card | `0x23`, id (16), lifetime in seconds (2, big-endian, at most [`MAX_INVITATION_SECS`]), length (4, big-endian, 1 to [`MAX_CARD`]), PNG bytes |
+//! | Web shares | `0x24`, on (1: `0` or `1`) |
+//! | ACME challenge | `0x25`, length (1: `0` to clear, or 43), value |
 //!
 //! Dial keys replace the whole set; sessions of a key no longer in it end
 //! at once. A pairing key works for one dial before it expires. An
@@ -44,12 +46,22 @@
 //! knows which device it is before the end-to-end handshake; after that,
 //! it is the session.
 //!
+//! **Web shares** ([`crate::web_share`]): a listener that turned them on
+//! also gets a stream for each browser that reaches `SHARE.HOST.ZONE`,
+//! starting with [`crate::web_share::INCOMING_WEB`] and the visitor's
+//! address; after that, it is the visitor's TLS. The ACME challenge
+//! message sets the DNS-01 value the relay serves for the listener's host.
+//!
 //! Proofs sign a context and 32 bytes exported from the signer's own TLS
 //! session (RFC 5705, label [`EXPORTER_LABEL`]). The export differs on
 //! every connection, so a proof cannot be replayed or passed through
 //! another relay, and it costs no round trip.
 
-use crate::RouteId;
+use crate::{
+    RouteId,
+    web_share::{ACME_VALUE_LEN, AcmeValue},
+};
+use sha2::{Digest, Sha256};
 
 /// The ALPN protocol id peers and relay agree on.
 pub const ALPN: &[u8] = b"sheprd-relay/1";
@@ -67,12 +79,27 @@ pub const INCOMING: u8 = 0x10;
 pub const MAX_DIAL_KEYS: usize = 64;
 /// The longest a pairing key may live.
 pub const MAX_PAIRING_SECS: u16 = 600;
+/// Bidirectional streams one QUIC connection may have open at once: a
+/// phone's sessions to a few computers, or a computer's listen stream and
+/// its sessions.
+pub const MAX_STREAMS: u32 = 64;
 /// The longest an invitation may be held: a shared session's longest life.
 pub const MAX_INVITATION_SECS: u16 = 12 * 60 * 60;
 /// The most sealed bytes one invitation may hold.
 pub const MAX_INVITATION: usize = 4096;
 /// The most bytes one link-preview card may hold.
 pub const MAX_CARD: usize = 384 * 1024;
+/// The most bytes one sealed static session snapshot may hold (1 MiB).
+pub const MAX_STATIC_SHARE: usize = 1024 * 1024;
+/// The longest lifetime a static session snapshot may ask for on the wire:
+/// 7 days. Each relay enforces its own configured maximum on top of this.
+pub const MAX_STATIC_SHARE_SECS: u32 = 7 * 24 * 60 * 60;
+/// A static snapshot's owner delete token length.
+pub const DELETE_TOKEN_LEN: usize = 32;
+/// A random secret allowing the publisher to delete a static snapshot early.
+pub type DeleteToken = [u8; DELETE_TOKEN_LEN];
+/// Domain separator for hashing a static snapshot's delete token.
+pub const STATIC_DELETE_DOMAIN: &[u8] = b"sheprd-relay/static-delete/v1\0";
 /// An invitation's public id.
 pub type InvitationId = [u8; INVITATION_ID_LEN];
 pub const INVITATION_ID_LEN: usize = 16;
@@ -84,17 +111,27 @@ pub type Signature = [u8; SIGNATURE_LEN];
 
 const LISTEN: u8 = 0x01;
 const DIAL: u8 = 0x02;
+const PUBLISH_STATIC: u8 = 0x03;
+const DELETE_STATIC: u8 = 0x04;
 const DIAL_KEYS: u8 = 0x20;
 const PAIRING_KEY: u8 = 0x21;
 const INVITATION: u8 = 0x22;
 const INVITATION_HEADER: usize = 1 + INVITATION_ID_LEN + 2 + 2;
 const CARD: u8 = 0x23;
 const CARD_HEADER: usize = 1 + INVITATION_ID_LEN + 2 + 4;
+const WEB: u8 = 0x24;
+const ACME_TXT: u8 = 0x25;
+const _: () = assert!(ACME_VALUE_LEN <= u8::MAX as usize);
+const PUBLISH_STATIC_HEADER: usize =
+    1 + INVITATION_ID_LEN + 4 + DELETE_TOKEN_LEN + 4 + INVITATION_ID_LEN + 4 + 1;
+const DELETE_STATIC_HEADER: usize = 1 + INVITATION_ID_LEN + DELETE_TOKEN_LEN + 1;
 pub const KEY_LEN: usize = 33;
 pub const SIGNATURE_LEN: usize = 64;
 const DIAL_LEN: usize = 1 + 32 + KEY_LEN + SIGNATURE_LEN;
 /// The longest request: a listen with a 255-byte token.
 pub const MAX_REQUEST: usize = 1 + KEY_LEN + SIGNATURE_LEN + 1 + 255;
+const _: () = assert!(MAX_REQUEST >= PUBLISH_STATIC_HEADER + 255);
+const _: () = assert!(MAX_REQUEST >= DELETE_STATIC_HEADER + 255);
 /// The longest listener message: a card of the longest length.
 pub const MAX_MESSAGE: usize = CARD_HEADER + MAX_CARD;
 /// The longest listener message other than a card. Past it, a relay holds
@@ -116,6 +153,26 @@ pub enum Request {
         key: Key,
         route: RouteId,
         signature: Signature,
+    },
+    /// Publish an encrypted static session snapshot (and optional PNG card)
+    /// that stays on the relay for `seconds` even after the publisher disconnects.
+    /// After the relay answers `Status::Ok` to this header, the client writes
+    /// `payload_len` sealed bytes followed by `card_len` PNG bytes.
+    PublishStatic {
+        id: InvitationId,
+        seconds: u32,
+        delete_hash: [u8; DELETE_TOKEN_LEN],
+        payload_len: u32,
+        card_id: InvitationId,
+        card_len: u32,
+        token: Vec<u8>,
+    },
+    /// Delete a previously published static snapshot (and its card) early by
+    /// proving its `delete_token`.
+    DeleteStatic {
+        id: InvitationId,
+        delete_token: DeleteToken,
+        token: Vec<u8>,
     },
 }
 
@@ -140,6 +197,11 @@ pub enum Message {
         seconds: u16,
         png: Vec<u8>,
     },
+    /// Whether browsers may reach this listener's web shares.
+    Web(bool),
+    /// The DNS-01 value the relay serves for this listener's host, or
+    /// `None` to stop serving one.
+    AcmeTxt(Option<AcmeValue>),
 }
 
 /// Why bytes are not a request or message.
@@ -155,8 +217,13 @@ pub enum Malformed {
     Invitation,
     /// A card is empty or longer than [`MAX_CARD`].
     Card,
+    /// A static snapshot is empty or longer than [`MAX_STATIC_SHARE`].
+    StaticShare,
     /// A token longer than 255 bytes cannot be encoded.
     Token,
+    /// A web share flag other than 0 or 1, or an ACME value that is not
+    /// 43 base64url characters.
+    Web,
 }
 
 /// How far a buffer gets toward a whole request or message.
@@ -204,6 +271,53 @@ impl Request {
                 bytes.extend_from_slice(signature);
                 Ok(bytes)
             }
+            Self::PublishStatic {
+                id,
+                seconds,
+                delete_hash,
+                payload_len,
+                card_id,
+                card_len,
+                token,
+            } => {
+                if *seconds == 0 || *seconds > MAX_STATIC_SHARE_SECS {
+                    return Err(Malformed::Lifetime);
+                }
+                let payload = usize::try_from(*payload_len).map_err(|_| Malformed::StaticShare)?;
+                if payload == 0 || payload > MAX_STATIC_SHARE {
+                    return Err(Malformed::StaticShare);
+                }
+                let card = usize::try_from(*card_len).map_err(|_| Malformed::Card)?;
+                if card > MAX_CARD || (card == 0 && *card_id != [0; INVITATION_ID_LEN]) {
+                    return Err(Malformed::Card);
+                }
+                let token_len = u8::try_from(token.len()).map_err(|_| Malformed::Token)?;
+                let mut bytes = Vec::with_capacity(PUBLISH_STATIC_HEADER + token.len());
+                bytes.push(PUBLISH_STATIC);
+                bytes.extend_from_slice(id);
+                bytes.extend_from_slice(&seconds.to_be_bytes());
+                bytes.extend_from_slice(delete_hash);
+                bytes.extend_from_slice(&payload_len.to_be_bytes());
+                bytes.extend_from_slice(card_id);
+                bytes.extend_from_slice(&card_len.to_be_bytes());
+                bytes.push(token_len);
+                bytes.extend_from_slice(token);
+                Ok(bytes)
+            }
+            Self::DeleteStatic {
+                id,
+                delete_token,
+                token,
+            } => {
+                let token_len = u8::try_from(token.len()).map_err(|_| Malformed::Token)?;
+                let mut bytes = Vec::with_capacity(DELETE_STATIC_HEADER + token.len());
+                bytes.push(DELETE_STATIC);
+                bytes.extend_from_slice(id);
+                bytes.extend_from_slice(delete_token);
+                bytes.push(token_len);
+                bytes.extend_from_slice(token);
+                Ok(bytes)
+            }
         }
     }
 
@@ -242,6 +356,72 @@ impl Request {
                     Self::Listen {
                         key: array(&bytes[1..=KEY_LEN]),
                         signature: array(&bytes[1 + KEY_LEN..header - 1]),
+                        token: token.to_vec(),
+                    },
+                    total,
+                ))
+            }
+            PUBLISH_STATIC => {
+                let Some(header) = bytes.get(..PUBLISH_STATIC_HEADER) else {
+                    return Ok(Parse::Need(PUBLISH_STATIC_HEADER));
+                };
+                let id = array(&header[1..1 + INVITATION_ID_LEN]);
+                let mut at = 1 + INVITATION_ID_LEN;
+                let seconds = u32::from_be_bytes(array(&header[at..at + 4]));
+                at += 4;
+                if seconds == 0 || seconds > MAX_STATIC_SHARE_SECS {
+                    return Err(Malformed::Lifetime);
+                }
+                let delete_hash = array(&header[at..at + DELETE_TOKEN_LEN]);
+                at += DELETE_TOKEN_LEN;
+                let payload_len = u32::from_be_bytes(array(&header[at..at + 4]));
+                at += 4;
+                let payload = usize::try_from(payload_len).map_err(|_| Malformed::StaticShare)?;
+                if payload == 0 || payload > MAX_STATIC_SHARE {
+                    return Err(Malformed::StaticShare);
+                }
+                let card_id = array(&header[at..at + INVITATION_ID_LEN]);
+                at += INVITATION_ID_LEN;
+                let card_len = u32::from_be_bytes(array(&header[at..at + 4]));
+                at += 4;
+                let card = usize::try_from(card_len).map_err(|_| Malformed::Card)?;
+                if card > MAX_CARD || (card == 0 && card_id != [0; INVITATION_ID_LEN]) {
+                    return Err(Malformed::Card);
+                }
+                let token_len = usize::from(header[at]);
+                let total = PUBLISH_STATIC_HEADER + token_len;
+                let Some(token) = bytes.get(PUBLISH_STATIC_HEADER..total) else {
+                    return Ok(Parse::Need(total));
+                };
+                Ok(Parse::Done(
+                    Self::PublishStatic {
+                        id,
+                        seconds,
+                        delete_hash,
+                        payload_len,
+                        card_id,
+                        card_len,
+                        token: token.to_vec(),
+                    },
+                    total,
+                ))
+            }
+            DELETE_STATIC => {
+                let Some(header) = bytes.get(..DELETE_STATIC_HEADER) else {
+                    return Ok(Parse::Need(DELETE_STATIC_HEADER));
+                };
+                let id = array(&header[1..1 + INVITATION_ID_LEN]);
+                let at = 1 + INVITATION_ID_LEN;
+                let delete_token = array(&header[at..at + DELETE_TOKEN_LEN]);
+                let token_len = usize::from(header[at + DELETE_TOKEN_LEN]);
+                let total = DELETE_STATIC_HEADER + token_len;
+                let Some(token) = bytes.get(DELETE_STATIC_HEADER..total) else {
+                    return Ok(Parse::Need(total));
+                };
+                Ok(Parse::Done(
+                    Self::DeleteStatic {
+                        id,
+                        delete_token,
                         token: token.to_vec(),
                     },
                     total,
@@ -310,6 +490,14 @@ impl Message {
                 bytes.extend_from_slice(&seconds.to_be_bytes());
                 bytes.extend_from_slice(&length.to_be_bytes());
                 bytes.extend_from_slice(png);
+                Ok(bytes)
+            }
+            Self::Web(on) => Ok(vec![WEB, u8::from(*on)]),
+            Self::AcmeTxt(None) => Ok(vec![ACME_TXT, 0]),
+            Self::AcmeTxt(Some(value)) => {
+                // 43 fits a byte: `ACME_VALUE_LEN` is checked above.
+                let mut bytes = vec![ACME_TXT, ACME_VALUE_LEN as u8];
+                bytes.extend_from_slice(value.as_bytes());
                 Ok(bytes)
             }
         }
@@ -407,6 +595,32 @@ impl Message {
                     total,
                 ))
             }
+            WEB => match bytes.get(1) {
+                None => Ok(Parse::Need(2)),
+                Some(0) => Ok(Parse::Done(Self::Web(false), 2)),
+                Some(1) => Ok(Parse::Done(Self::Web(true), 2)),
+                Some(_) => Err(Malformed::Web),
+            },
+            ACME_TXT => {
+                let Some(&length) = bytes.get(1) else {
+                    return Ok(Parse::Need(2));
+                };
+                match usize::from(length) {
+                    0 => Ok(Parse::Done(Self::AcmeTxt(None), 2)),
+                    ACME_VALUE_LEN => {
+                        let total = 2 + ACME_VALUE_LEN;
+                        let Some(value) = bytes.get(2..total) else {
+                            return Ok(Parse::Need(total));
+                        };
+                        let value = std::str::from_utf8(value)
+                            .ok()
+                            .and_then(AcmeValue::parse)
+                            .ok_or(Malformed::Web)?;
+                        Ok(Parse::Done(Self::AcmeTxt(Some(value)), total))
+                    }
+                    _ => Err(Malformed::Web),
+                }
+            }
             other => Err(Malformed::Kind(other)),
         }
     }
@@ -437,6 +651,8 @@ pub enum Status {
     Malformed = 8,
     /// More pairing keys at once than allowed.
     TooMany = 9,
+    /// The relay does not offer what was asked: web shares without a zone.
+    Unsupported = 10,
 }
 
 impl Status {
@@ -453,6 +669,7 @@ impl Status {
             7 => Self::Full,
             8 => Self::Malformed,
             9 => Self::TooMany,
+            10 => Self::Unsupported,
             _ => return None,
         })
     }
@@ -493,4 +710,13 @@ pub fn listen_signed(exported: &[u8; EXPORTER_LEN]) -> Vec<u8> {
 #[must_use]
 pub fn dial_signed(exported: &[u8; EXPORTER_LEN], route: &RouteId) -> Vec<u8> {
     [DIAL_CONTEXT, exported, route.as_bytes()].concat()
+}
+
+/// Domain-separated SHA-256 digest of a static snapshot's delete token.
+#[must_use]
+pub fn static_delete_hash(token: &DeleteToken) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(STATIC_DELETE_DOMAIN);
+    hasher.update(token);
+    hasher.finalize().into()
 }

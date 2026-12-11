@@ -13,10 +13,12 @@ mod context;
 mod display;
 mod error;
 mod files;
+mod find;
 mod harness;
 mod herdr;
 mod history;
 mod known;
+mod library;
 mod locks;
 mod mcp;
 mod mirror;
@@ -36,6 +38,7 @@ mod resume;
 mod rpc;
 mod session;
 mod session_helpers;
+mod signing;
 mod steer_hook;
 mod t3;
 mod thread_mcp;
@@ -123,6 +126,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(cli::Parsed::Library(command)) => match library::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::Traces(command)) => match traces::run(command) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

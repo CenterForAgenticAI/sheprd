@@ -35,8 +35,8 @@ pub const MAINTAINER_KEY: &str = include_str!("../keys/maintainer.asc");
 pub const MAINTAINER_FINGERPRINT: &str = "310320A8CC1C5BA86AD09040C0451BADF7649BBF";
 /// The site workflow's Ed25519 public key (`RELAYS_SIGNING_KEY`).
 pub const ACTIONS_KEY: [u8; 32] = [
-    0x71, 0x0f, 0x88, 0xa3, 0x8d, 0xd9, 0x58, 0xcd, 0x22, 0x30, 0x43, 0x62, 0x45, 0xe4, 0x7b, 0x9c,
-    0xa1, 0x33, 0x15, 0x1b, 0x56, 0x48, 0x6c, 0x14, 0x5a, 0x3f, 0xd8, 0xcd, 0x42, 0xc8, 0x28, 0x88,
+    0x28, 0x62, 0x0b, 0xc3, 0x39, 0x14, 0x46, 0xa5, 0xde, 0x99, 0xbf, 0x44, 0xd4, 0x22, 0x5c, 0xe3,
+    0x1a, 0xa8, 0xbc, 0x69, 0xbc, 0x1c, 0xef, 0x13, 0x28, 0x84, 0xae, 0xfa, 0x83, 0xde, 0x34, 0xbd,
 ];
 /// How far ahead of a client's clock a signature may be dated.
 const CLOCK_SKEW: u64 = 5 * 60;
@@ -111,8 +111,12 @@ impl Directory {
     }
 }
 
-/// Which signer vouched for `bytes`, the maintainer first.
-fn signer(bytes: &[u8], signatures: Signatures<'_>, now: u64) -> Option<Signer> {
+/// Which signer vouched for `bytes`, the maintainer first. Other signed
+/// files on sheprd.org, such as `sheprd-announcements`, reuse it: each file
+/// names its own kind inside the signed bytes, so a signature over one can
+/// never pass as another.
+#[must_use]
+pub fn signer(bytes: &[u8], signatures: Signatures<'_>, now: u64) -> Option<Signer> {
     let readable = |signature: &[u8]| signature.len() <= MAX_SIGNATURE;
     if signatures
         .openpgp

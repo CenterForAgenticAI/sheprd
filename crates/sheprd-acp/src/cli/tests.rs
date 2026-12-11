@@ -5,6 +5,8 @@ use super::*;
 mod briefs;
 mod choose;
 mod connect;
+mod find;
+mod library;
 mod mirror;
 mod restore;
 mod session_helpers;

@@ -1,0 +1,63 @@
+{
+  "comment": "A commit as a computer asks a phone to sign it (docs/remote-signing-plan.md). Test values only. Written by the daemon's tests.",
+  "decisions": [
+    {
+      "decision": "deny"
+    },
+    {
+      "decision": "sign",
+      "signature": "pz_PoT2tyeTfp0oyPGfDaxb4BiQ7-6jJ0svzLhZBvzkdYoHqtKSDVdS3SqTtsuhWr1_lF5JDj0BRKhsh5iMFHg"
+    }
+  ],
+  "files": [
+    "A new/c.txt",
+    "M src/b.txt",
+    "D src/deep/a.txt"
+  ],
+  "public_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHE1+k/ZOgnc6Yu/aBtL/PUOfA1jVOYq+wv/KjQpYXhl7UwfAt25Aj7lalV+UV1qncZsEfIglg3llDNN9Yh3ZyQ=",
+  "response": {
+    "key": "BHE1-k_ZOgnc6Yu_aBtL_PUOfA1jVOYq-wv_KjQpYXhl7UwfAt25Aj7lalV-UV1qncZsEfIglg3llDNN9Yh3ZyQ",
+    "requests": [
+      {
+        "branch": "main",
+        "computer": "Studio",
+        "folder": "/home/user/code/app",
+        "id": "8f14e45fceea467a9b1c2d3e4f506172",
+        "object": "dHJlZSBkZDMxMTlmYzM4N2U5OWY4NmJhYzQwMzQ0NTZkNjZiNTMxNDg4ZDExCnBhcmVudCBiMjJlN2MyNDIxZTY4NWQ4Yjk3MjExMzY4ZDMyMzQ2OGQ3MTg4YjE2CmF1dGhvciBBIFBlcnNvbiA8YUBleGFtcGxlLmNvbT4gMTc2NTIwMDA2MCArMDEwMApjb21taXR0ZXIgQSBQZXJzb24gPGFAZXhhbXBsZS5jb20+IDE3NjUyMDAwNjAgKzAxMDAKCmZpeDogdHdvCgpXaHkgaXQgY2hhbmdlZC4K",
+        "proof": [
+          {
+            "data": "dHJlZSA2ODIwN2ZmYTk3ZDlmNGJlZTMzNmQ2ZDBjMmY0YmEwMTRkYWY3ZjgwCmF1dGhvciBBIFBlcnNvbiA8YUBleGFtcGxlLmNvbT4gMTc2NTIwMDAwMCArMDEwMApjb21taXR0ZXIgQSBQZXJzb24gPGFAZXhhbXBsZS5jb20+IDE3NjUyMDAwMDAgKzAxMDAKCm9uZQo=",
+            "kind": "commit"
+          },
+          {
+            "data": "NDAwMDAgc3JjALmnK7vQIj0amc22X5HL/vSKsr7e",
+            "kind": "tree"
+          },
+          {
+            "data": "NDAwMDAgbmV3AGU8g1n8mA6zo5OkGh8cvk6M5Fj4NDAwMDAgc3JjAGOujOLlA11mkOz+bolYqeTt8nVf",
+            "kind": "tree"
+          },
+          {
+            "data": "MTAwNjQ0IGIudHh0AGPY29QMI1QudAZZpxaKDOMTjqdINDAwMDAgZGVlcAAaYC2b0HzlJy3apk4h2hLbyiuMnw==",
+            "kind": "tree"
+          },
+          {
+            "data": "MTAwNjQ0IGIudHh0ACH7Hsox5kzTkUAlBYshmSq3btz5",
+            "kind": "tree"
+          },
+          {
+            "data": "MTAwNjQ0IGEudHh0AC5l7+KhRd2n7lHRdBKZ+Ejlv3Uu",
+            "kind": "tree"
+          },
+          {
+            "data": "MTAwNjQ0IGMudHh0ADQQBiumfF7Vm4VDh6i8DsASR5No",
+            "kind": "tree"
+          }
+        ],
+        "remaining_ms": 522000,
+        "repository": "org/app"
+      }
+    ]
+  },
+  "signed_data": "U1NIU0lHAAAAA2dpdAAAAAAAAAAGc2hhNTEyAAAAQDBCU4reY1JesRtHu+IGafXA3WnfDSxQRT7JxNE6lgpqFrBQ8bkeHM8ZiYDLH7Z5gfffUq45rl9A9AGd/RiliOE="
+}

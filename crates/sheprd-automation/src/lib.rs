@@ -47,7 +47,8 @@ pub use error::{Error, Result};
 pub use plan::{Failure, MAX_PATHS, Plan, PlannedStep, TriggerPlan, Walker};
 #[cfg(feature = "engine")]
 pub use schedule::{
-    ClockTime, Cron, Days, Due, LATE_AFTER, Schedule, Zone, due, format_duration, parse_duration,
+    ClockTime, CommitEvent, Cron, Days, Due, LATE_AFTER, PrEvent, PrScope, Schedule, Zone, due,
+    format_duration, parse_duration,
 };
 #[cfg(feature = "engine")]
 pub use script::{End, Script, Trigger};

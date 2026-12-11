@@ -90,6 +90,8 @@ pub(crate) enum Page {
     MovePane,
     /// Where the tab menu's tab can move: a new workspace, then other workspaces.
     MoveTab,
+    /// Back or Forward history dropdown opened from the title bar navigation buttons.
+    NavigationHistory,
     /// Asks before opening a workspace for a checkout a link named.
     OpenCheckout,
     /// Asks before opening a terminal hyperlink with an unlisted scheme.
@@ -110,6 +112,8 @@ pub(crate) enum Page {
     PrQueue,
     /// The open pull request's checks and review conversation.
     PrReview,
+    /// Confirming old library copies should be removed.
+    PurgeLibrary,
     /// The title bar's list of paired phones, to disconnect one or pair
     /// another.
     RemoteDevices,
@@ -143,6 +147,8 @@ pub(crate) enum Page {
     Usage(crate::usage::Provider),
     /// A daemon refused the handshake until one side is updated.
     VersionMismatch,
+    /// Suggestions waiting when the person comes back after hours away.
+    WelcomeBack,
     Workspace,
     /// Asks whether to trust a repository's worktree script before it runs.
     WorktreeScript,
@@ -220,6 +226,7 @@ impl Page {
                 | Self::Tab
                 | Self::RenameTab
                 | Self::MoveTab
+                | Self::NavigationHistory
                 | Self::Group
                 | Self::Pane
                 | Self::RenamePane
@@ -253,6 +260,7 @@ impl Page {
             Self::Tab
                 | Self::RenameTab
                 | Self::MoveTab
+                | Self::NavigationHistory
                 | Self::Group
                 | Self::Pane
                 | Self::RenamePane

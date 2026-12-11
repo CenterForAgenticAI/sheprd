@@ -1,7 +1,6 @@
 //! Publishes the chat's own metadata through the same coalesced mailbox as
 //! Herdr reports. It runs even while the desktop is detached.
 use super::*;
-use sheprd_client::protocol::AgentStatus;
 use sheprd_tmux::{AgentReport, Tmux};
 
 impl Reporter {
@@ -27,7 +26,7 @@ impl Reporter {
                     let result = backend.report(&id, Some(&report));
                     let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
                     while !state.closing
-                        && state.activity.is_none()
+                        && state.standing.is_none()
                         && state.prompt.is_none()
                         && state.display.is_none()
                     {
@@ -54,12 +53,8 @@ impl Reporter {
                     if let Some(prompt) = state.prompt.take() {
                         report.title = naming::title(&prompt);
                     }
-                    if let Some(activity) = state.activity.take() {
-                        report.status = match activity {
-                            Activity::Idle => AgentStatus::Idle,
-                            Activity::Working => AgentStatus::Working,
-                            Activity::Blocked => AgentStatus::Blocked,
-                        };
+                    if let Some(standing) = state.standing.take() {
+                        report.status = super::state(standing);
                     }
                 }
             })?;

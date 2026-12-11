@@ -7,6 +7,8 @@ import UIKit
 /// computer's page, and a problem shows once, on top.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    /// In a phone's account sheet, headed by its quick section.
+    var account = false
     @AppStorage(PushRelaySetting.key, store: PushRelaySetting.store) private var pushRelay = true
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage(AppFont.key) private var appFont = AppFont.system
@@ -17,10 +19,12 @@ struct SettingsView: View {
     @State private var showingGitHub = false
     @State private var showingProviders = false
     @State private var showingNotifications = false
+    @State private var showingSigning = false
     #endif
 
     var body: some View {
         List {
+            if account { AccountQuickSections() }
             // The relay's error comes first and opens its controls. A
             // registration copies it into `tokens.lastError`, so the last
             // problem shows only when it says something else.
@@ -62,7 +66,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
                 NavigationLink {
-                    FontSettingsView().makesRoomForConnectionToast()
+                    FontSettingsView().makesRoomForConnectionToast().raisesSheet()
                 } label: {
                     LabeledContent {
                         Text(appFont.title)
@@ -79,22 +83,30 @@ struct SettingsView: View {
                 SettingsLink("Privacy & Storage", symbol: "hand.raised.fill", color: .blue, page: .privacy)
                 // Not an `AgentSettingsPage`: agents do not open the vault.
                 NavigationLink {
-                    VaultView().makesRoomForConnectionToast()
+                    VaultView().makesRoomForConnectionToast().raisesSheet()
                 } label: {
                     Label { Text("Vault") } icon: { SettingsIcon(symbol: "lock.rectangle.stack.fill", color: .gray) }
                 }
                 .accessibilityIdentifier("vault")
+                // As the vault: no agent sets up what approves its commits.
+                NavigationLink {
+                    SigningSettingsView().makesRoomForConnectionToast().raisesSheet()
+                } label: {
+                    Label { Text("Commit Signing") } icon: { SettingsIcon(symbol: "signature", color: .green) }
+                }
+                .accessibilityIdentifier("signing")
             } footer: {
                 Text("Terminals stay dark in either appearance.")
             }
             DeveloperSettingsSection()
+            FeedbackSection()
             Section {
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             }
         }
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: AgentSettingsPage.self) { page in
-            AgentSettingsDestination(page: page).makesRoomForConnectionToast()
+            AgentSettingsDestination(page: page).makesRoomForConnectionToast().raisesSheet()
         }
         #if DEBUG
         .navigationDestination(isPresented: $showingComputers) { ComputersSettingsView().makesRoomForConnectionToast() }
@@ -107,6 +119,8 @@ struct SettingsView: View {
         .task { if UserDefaults.standard.bool(forKey: "openProviders") { showingProviders = true } }
         .navigationDestination(isPresented: $showingNotifications) { NotificationSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openNotifications") { showingNotifications = true } }
+        .navigationDestination(isPresented: $showingSigning) { SigningSettingsView().makesRoomForConnectionToast() }
+        .task { if UserDefaults.standard.bool(forKey: "openSigning") { showingSigning = true } }
         #endif
     }
 
@@ -146,6 +160,36 @@ private struct SettingsLink: View {
             } label: {
                 Label { Text(title) } icon: { SettingsIcon(symbol: symbol, color: color) }
             }
+        }
+    }
+}
+
+/// A review for the App Store, or a problem for GitHub, whenever the person
+/// has one in mind: the rating prompt itself comes rarely (`ReviewPrompt`).
+private struct FeedbackSection: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Section {
+            row("Rate Sheprd", symbol: "star.fill", color: .yellow) {
+                // The App Store app, not the in-app browser.
+                UIApplication.shared.open(AppFeedback.reviewURL)
+            }
+            row("Report a Problem", symbol: "ladybug.fill", color: .green) {
+                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+                let device = UIDevice.current
+                if let url = AppFeedback.issueURL(version: version, system: "\(device.systemName) \(device.systemVersion)") {
+                    openURL(url)
+                }
+            }
+        } footer: {
+            Text("Problems open as public GitHub issues.")
+        }
+    }
+
+    private func row(_ title: LocalizedStringKey, symbol: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label { Text(title).foregroundStyle(Color.primary) } icon: { SettingsIcon(symbol: symbol, color: color) }
         }
     }
 }

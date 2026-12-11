@@ -15,6 +15,9 @@ public struct SealedAlert: Codable, Hashable, Sendable {
         case terminalAsking = "terminal_asking"
         case terminalDone = "terminal_done"
         case error
+        /// A commit waits for this phone's signature. Its `pane` names the
+        /// request, not a chat.
+        case signature
         /// A test push the user sent from Settings (`PushTestReceipts`).
         case test
         case other
@@ -25,6 +28,11 @@ public struct SealedAlert: Codable, Hashable, Sendable {
 
         /// Whether it is about an agent in a plain terminal.
         public var isTerminal: Bool { self == .terminalAsking || self == .terminalDone }
+    }
+
+    /// The request a signature alert's `pane` names (`sign:ID`), if it is one.
+    public static func signatureRequest(pane: String) -> String? {
+        pane.hasPrefix("sign:") ? String(pane.dropFirst(5)) : nil
     }
 
     public struct Permission: Codable, Hashable, Sendable {
@@ -76,12 +84,16 @@ public struct SealedAlert: Codable, Hashable, Sendable {
     /// The message the agent suggested sending next (`::next`), for a
     /// finished turn under excerpt privacy; `nextStep` is it once checked.
     public var next: String?
+    /// The other suggestions, in order, after `next`; older computers, and
+    /// a payload too large to hold them, leave it out. `nextSteps` is them
+    /// once checked.
+    public var more: [String]?
     /// Whether a terminal agent's conversation opens as a read-only chat on
     /// its pane, beside the terminal; older computers leave it out.
     public var transcript: Bool
 
     enum CodingKeys: String, CodingKey {
-        case kind, clear, computer, pane, title, subtitle, body, badge, permission, wizz, test, event, pr, next, transcript
+        case kind, clear, computer, pane, title, subtitle, body, badge, permission, wizz, test, event, pr, next, more, transcript
     }
 
     public init(from decoder: Decoder) throws {
@@ -100,6 +112,7 @@ public struct SealedAlert: Codable, Hashable, Sendable {
         event = try c.decodeIfPresent(String.self, forKey: .event)
         pr = try c.decodeIfPresent(String.self, forKey: .pr)
         next = try c.decodeIfPresent(String.self, forKey: .next)
+        more = try c.decodeIfPresent([String].self, forKey: .more)
         transcript = try c.decodeIfPresent(Bool.self, forKey: .transcript) ?? false
     }
 
@@ -115,18 +128,33 @@ public struct SealedAlert: Codable, Hashable, Sendable {
 
     /// The message a finished turn offers to send next: its `next`, when
     /// it holds one to `NextDirective.maxLength` characters.
-    public var nextStep: String? {
-        guard kind == .turnEnded, !clear, let next else { return nil }
-        let text = next.trimmingCharacters(in: .whitespacesAndNewlines)
+    public var nextStep: String? { nextSteps.first }
+
+    /// The messages a finished turn offers to send next, the main one
+    /// first: its `next`, then its `more`, each holding one to
+    /// `NextDirective.maxLength` characters, without duplicates, at most
+    /// `NextDirective.maxOffered`. Empty without a valid `next`.
+    public var nextSteps: [String] {
+        guard kind == .turnEnded, !clear, let next, let main = Self.suggestion(next) else { return [] }
+        var offered = [main]
+        for text in more ?? [] {
+            NextDirective.offer(Self.suggestion(text), to: &offered)
+        }
+        return offered
+    }
+
+    private static func suggestion(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.unicodeScalars.count <= NextDirective.maxLength else { return nil }
         return text
     }
 
-    /// The text the notification shows: the body, then the suggested next
-    /// message on a line of its own, as its action only says "Send next step".
+    /// The text the notification shows: the body, then each suggested next
+    /// message on a line of its own, whole, as an action's title may be cut.
     public var shownBody: String {
-        guard let next = nextStep else { return body }
-        return body.isEmpty ? "Next: \(next)" : "\(body)\nNext: \(next)"
+        let lines = nextSteps.map { "Next: \($0)" }
+        guard !lines.isEmpty else { return body }
+        return ([body].filter { !$0.isEmpty } + lines).joined(separator: "\n")
     }
 
     /// The full permission request to show at once when the person taps a
@@ -207,6 +235,9 @@ public struct AlertPresentation: Hashable, Sendable {
     /// Sends the message the agent suggested next, which the notification
     /// keeps as `AlertKeys.next`.
     public static let sendNextAction = "send-next"
+    /// What the action sending one of the other suggestions is named by,
+    /// before its place in `AlertKeys.more`: `send-next:0`, `send-next:1`.
+    public static let sendMoreActionPrefix = "send-next:"
     public static let finishedCategory = "finished"
     /// A finished turn's category when it offers its suggested next message.
     public static let nextStepCategory = "finished.next"
@@ -216,6 +247,10 @@ public struct AlertPresentation: Hashable, Sendable {
     public static let pullRequestCategoryPrefix = "finished.pr."
     /// The same, for a finished turn that offers its suggested next message too.
     public static let nextStepPullRequestCategoryPrefix = "finished.next.pr."
+    /// What a finished turn's category starts with when it offers several
+    /// suggestions: each action is titled by its text, so each set of
+    /// suggestions, and pull request, gets its own category, named by a digest.
+    public static let nextStepsCategoryPrefix = "finished.nexts."
 
     static let reply = Action(id: replyAction, title: "Reply", style: .textInput(placeholder: "Next prompt"), icon: "arrowshape.turn.up.left")
     /// Sends a prompt, which can make an agent do anything, so a locked
@@ -250,28 +285,62 @@ public struct AlertPresentation: Hashable, Sendable {
             let digest = SHA256.hash(data: Data(options.map { "\($0.id)\u{1f}\($0.name)\u{1f}\($0.kind.rawValue)" }.joined(separator: "\u{1e}").utf8))
             category = "question." + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
         case .turnEnded:
-            let next = alert.nextStep != nil
+            let steps = alert.nextSteps
+            if steps.count > 1 {
+                self = Self.offering(steps, pull: alert.pullRequest)
+                return
+            }
+            let next = !steps.isEmpty
             actions = (next ? [Self.sendNext] : []) + [Self.reply]
             guard let pull = alert.pullRequest else {
                 category = next ? Self.nextStepCategory : Self.finishedCategory
                 return
             }
             category = (next ? Self.nextStepPullRequestCategoryPrefix : Self.pullRequestCategoryPrefix) + String(pull.number)
-            actions.append(
-                Action(id: Self.openPullRequestAction, title: "Open PR #\(pull.number)", style: .foreground, icon: "arrow.triangle.pull")
-            )
-        case .terminalAsking, .terminalDone, .error, .test, .other:
+            actions.append(Self.openPullRequest(pull))
+        case .terminalAsking, .terminalDone, .error, .signature, .test, .other:
             category = nil
             actions = []
         }
     }
 
+    static func openPullRequest(_ pull: AlertPullRequest) -> Action {
+        Action(id: openPullRequestAction, title: "Open PR #\(pull.number)", style: .foreground, icon: "arrow.triangle.pull")
+    }
+
+    /// A finished turn offering several suggestions: one action each,
+    /// titled by its text, the main one first, then Reply and Open PR.
+    /// iOS shows at most `maxAnswers` actions, so Reply and Open PR keep
+    /// their place and the last suggestions give way; the body lists them all.
+    private static func offering(_ all: [String], pull: AlertPullRequest?) -> AlertPresentation {
+        let steps = Array(all.prefix(maxAnswers - 1 - (pull == nil ? 0 : 1)))
+        let sends = steps.enumerated().map { index, text in
+            Action(
+                id: index == 0 ? sendNextAction : sendMoreActionPrefix + String(index - 1),
+                title: text, style: .authenticated, icon: index == 0 ? "arrow.up.circle.fill" : "arrow.up.circle"
+            )
+        }
+        let named = steps + (pull.map { ["\u{1d}#\($0.number)"] } ?? [])
+        let digest = SHA256.hash(data: Data(named.joined(separator: "\u{1e}").utf8))
+        return AlertPresentation(
+            category: nextStepsCategoryPrefix + digest.prefix(8).map { String(format: "%02x", $0) }.joined(),
+            actions: sends + [reply] + (pull.map { [openPullRequest($0)] } ?? [])
+        )
+    }
+
     /// The command a tapped action sends, given the notification's
-    /// permission, for Reply the text typed, and for Send next step the
-    /// message the notification suggested.
-    public static func command(action: String, permission: PermissionId?, text: String?, next: String? = nil) -> ChatCommand? {
+    /// permission, for Reply the text typed, and for a Send next step the
+    /// message the notification suggested: `next`, or one of `more`.
+    public static func command(
+        action: String, permission: PermissionId?, text: String?, next: String? = nil, more: [String] = []
+    ) -> ChatCommand? {
         if action == sendNextAction, let next = next?.trimmingCharacters(in: .whitespacesAndNewlines), !next.isEmpty {
             return .prompt(text: next)
+        }
+        if action.hasPrefix(sendMoreActionPrefix), let index = Int(action.dropFirst(sendMoreActionPrefix.count)),
+           more.indices.contains(index) {
+            let chosen = more[index].trimmingCharacters(in: .whitespacesAndNewlines)
+            return chosen.isEmpty ? nil : .prompt(text: chosen)
         }
         if action.hasPrefix(answerPrefix), let permission {
             let option = String(action.dropFirst(answerPrefix.count))

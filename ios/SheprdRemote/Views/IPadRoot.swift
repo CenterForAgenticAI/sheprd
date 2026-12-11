@@ -14,6 +14,8 @@ struct IPadRoot: View {
     @Binding var pairing: Bool
     @Binding var selection: Route?
     @State private var query = ""
+    /// The chats' search field is in use, with or without words in it.
+    @State private var searching = false
     @State private var tab = SidebarTab.chats
     @State private var workspacesPath: [WorkspaceKey] = []
     @AppStorage(HomeRow.sortKey) private var sort = AgentSort.priority
@@ -74,7 +76,8 @@ struct IPadRoot: View {
                 model.pendingTabRoot = false
             }
             tab = switch wanted {
-            case .home: .chats
+            // The sidebar's Chats tab holds the iPad's search.
+            case .home, .search: .chats
             case .workspaces: .workspaces
             case .pullRequests: .pullRequests
             case .settings: .settings
@@ -112,6 +115,7 @@ struct IPadRoot: View {
             // Forms it opens, such as a new tab with a first prompt, and the
             // nearby card, go over it rather than behind it.
             .sheet(item: Bindable(model).creating) { CreatingSheet(creating: $0).environment(model) }
+            .signingSheet(model, when: true)
             .environment(model)
             .nearbyCard(window)
             .onAppear { window?.panelOpen = true }
@@ -171,6 +175,8 @@ struct IPadRoot: View {
             NavigationStack { ChangesScreen(key: key).withRoutes() }.id(key)
         case let .browser(key, title)?:
             NavigationStack { ServedBrowserScreen(key: key, title: title) }.id(key)
+        case let .library(query)?:
+            NavigationStack { LibraryScreen(query: query).withRoutes() }.id(query)
         case nil:
             ContentUnavailableView("Pick a chat", systemImage: "bubble.left.and.text.bubble.right",
                                    description: Text("What needs you is at the top of the list."))
@@ -247,11 +253,20 @@ struct IPadRoot: View {
     private var chats: some View {
         Group {
             // The offer to pair shows whatever search was left behind.
-            if query.isEmpty || !model.hasComputers { AttentionList(selection: $selection) } else { SearchResults(query: query) }
+            if query.isEmpty, searching, model.hasComputers {
+                LibraryFind()
+            } else if query.isEmpty || !model.hasComputers {
+                AttentionList(selection: $selection)
+            } else {
+                SearchResults(query: query)
+            }
         }
-        .searchable($query, when: model.hasComputers)
+        .searchable($query, presented: $searching, when: model.hasComputers)
         .onChange(of: model.hasComputers) { _, has in
-            if !has { query = "" }
+            if !has {
+                query = ""
+                searching = false
+            }
         }
         .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
         .nearbyBanner()

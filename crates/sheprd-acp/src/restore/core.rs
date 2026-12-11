@@ -232,11 +232,13 @@ pub(crate) fn run(endpoint: EndpointId) -> anyhow::Result<()> {
             brief_from: None,
             choose: true,
             cwd: Some(record.cwd),
+            find_file: None,
             headless: false,
             load: Some(record.session),
             // A restore record keeps no MCP servers of the starter's.
             mcp_servers: Vec::new(),
             name: None,
+            pi_program: record.pi_program,
             require_load: true,
             thread: record.thread,
         },

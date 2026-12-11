@@ -31,7 +31,7 @@ import org.sheprd.remote.data.UserSettings
  * - High-priority Question alerts with inline Permission Answer buttons (never `allow_always` from lock screen)
  * - Direct Reply via `RemoteInput` for finished turns, and the agent's suggested next message
  * - Ongoing Live Progress notifications mirroring iOS Live Activities in all 5 styles
- *   (Private, Minimal, Standard, Complete, Geek)
+ *   (Private, Minimal, Standard, Complete, Geek), promoted to Live Updates on Android 16
  */
 object SheprdNotifications {
     const val CHANNEL_QUESTIONS = "sheprd_questions"
@@ -80,7 +80,17 @@ object SheprdNotifications {
             PackageManager.PERMISSION_GRANTED
     }
 
-    fun buildLiveNotification(context: Context, state: FleetUiState, settings: UserSettings): Notification? {
+    /**
+     * The live agent notification, or null when no chat works or waits. [promote] asks Android 16
+     * to show a working agent as a Live Update; pass false for a copy nothing refreshes, such as
+     * the foreground service's start notification, so a stale chip cannot outlive the work.
+     */
+    fun buildLiveNotification(
+        context: Context,
+        state: FleetUiState,
+        settings: UserSettings,
+        promote: Boolean = true,
+    ): Notification? {
         val focus: ChatItem = state.chatItems.firstOrNull { it.needsYou }
             ?: state.chatItems.firstOrNull { it.working }
             ?: return null
@@ -138,6 +148,26 @@ object SheprdNotifications {
         if (focus.working) {
             val pct = focus.chat.summary?.usagePercent
             builder.setProgress(100, pct ?: 0, pct == null)
+            if (promote) {
+                // Android 16 Live Update: a status bar chip, the top of the shade, and the lock
+                // screen, like an iOS Live Activity. Older versions ignore these calls. It follows
+                // the phone's lock-screen privacy setting: when sensitive content is hidden there,
+                // the lock screen shows a public copy with only the chip text, never chat details.
+                val chip = liveUpdateChipText(state.chatItems.count { it.working })
+                val publicCopy = NotificationCompat.Builder(context, CHANNEL_LIVE)
+                    .setSmallIcon(R.drawable.ic_sheprd_tile)
+                    .setContentTitle("Sheprd")
+                    .setContentText(chip)
+                    .setOngoing(true)
+                    .setRequestPromotedOngoing(true)
+                    .setShortCriticalText(chip)
+                    .build()
+                builder
+                    .setRequestPromotedOngoing(true)
+                    .setShortCriticalText(chip)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicCopy)
+            }
         }
 
         // Inline answer buttons for waiting questions (never `allow_always` from notification)
@@ -251,10 +281,17 @@ object SheprdNotifications {
             alert.body.isNotBlank() -> alert.body
             else -> alert.subtitle.ifBlank { "New activity" }
         }
-        // The suggestion its action sends, shown whole in the body (as on iOS):
-        // the action's title may be cut short, and a tap sends every word.
-        val next = alert.nextStep.takeIf { !isPrivate && kind == SealedAlert.Kind.TURN_ENDED }
-        val shownBody = NextStep.notificationBody(body, next)
+        // The suggestions its actions send, shown whole in the body (as on iOS):
+        // an action's title may be cut short, and a tap sends every word.
+        val pullRequest = alert.pullRequest
+        val suggestions = if (!isPrivate && kind == SealedAlert.Kind.TURN_ENDED) {
+            // Reply, and Open PR when there is one, rank after the main suggestion and before the others.
+            val otherActions = 1 + (if (pullRequest != null) 1 else 0)
+            alert.nextSteps.take(NextStep.notificationSuggestions(alert.nextSteps.size, otherActions))
+        } else {
+            emptyList()
+        }
+        val shownBody = NextStep.notificationBody(body, suggestions)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
@@ -309,25 +346,7 @@ object SheprdNotifications {
                     builder.addAction(0, opt.name, pi)
                 }
         } else if (!isPrivate && kind == SealedAlert.Kind.TURN_ENDED) {
-            if (next != null) {
-                val nextIntent = Intent(context, NotificationActionReceiver::class.java).apply {
-                    action = ACTION_NEXT
-                    putExtra(EXTRA_DEVICE, deviceId)
-                    putExtra(EXTRA_PANE, alert.pane)
-                    putExtra(EXTRA_NEXT_TEXT, next)
-                }
-                val nextPi = PendingIntent.getBroadcast(
-                    context,
-                    notifId + 103,
-                    nextIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                builder.addAction(
-                    NotificationCompat.Action.Builder(0, NextStep.actionTitle(next), nextPi)
-                        .setAuthenticationRequired(true)
-                        .build(),
-                )
-            }
+            suggestions.firstOrNull()?.let { builder.addAction(nextAction(context, deviceId, alert.pane, notifId, it, 0)) }
             val remoteInput = RemoteInput.Builder(KEY_DIRECT_REPLY).setLabel("Next prompt").build()
             val replyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                 action = ACTION_REPLY
@@ -345,7 +364,7 @@ object SheprdNotifications {
                     .addRemoteInput(remoteInput)
                     .build(),
             )
-            alert.pullRequest?.let { pr ->
+            pullRequest?.let { pr ->
                 val prIntent = Intent(Intent.ACTION_VIEW, Uri.parse(pr.url))
                 val prPi = PendingIntent.getActivity(
                     context,
@@ -355,12 +374,47 @@ object SheprdNotifications {
                 )
                 builder.addAction(0, "Open PR #${pr.number}", prPi)
             }
+            suggestions.drop(1).forEachIndexed { idx, text ->
+                builder.addAction(nextAction(context, deviceId, alert.pane, notifId, text, idx + 1))
+            }
         }
 
         try {
             NotificationManagerCompat.from(context).notify(notifId, builder.build())
         } catch (_: SecurityException) {
         }
+    }
+
+    /** The action sending suggestion [index] (0 is the main one), with its own request code. */
+    private fun nextAction(
+        context: Context,
+        deviceId: String,
+        pane: String,
+        notifId: Int,
+        text: String,
+        index: Int,
+    ): NotificationCompat.Action {
+        val nextIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = ACTION_NEXT
+            // Android tells PendingIntents apart by request code, action, and data, never
+            // extras: naming the chat and suggestion here keeps one chat's button from
+            // being re-pointed at another's when their request codes meet.
+            data = nextActionUri(deviceId, pane, index)
+            putExtra(EXTRA_DEVICE, deviceId)
+            putExtra(EXTRA_PANE, pane)
+            putExtra(EXTRA_NEXT_TEXT, text)
+        }
+        // 103 for the main one as before; 105 and 106 for the others, clear of Reply (97) and Open PR (101).
+        val requestCode = notifId + if (index == 0) 103 else 104 + index
+        val nextPi = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            nextIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Action.Builder(0, NextStep.actionTitle(text, index), nextPi)
+            .setAuthenticationRequired(true)
+            .build()
     }
 
     /** Shows a received phone self-test push notification. */
@@ -384,6 +438,16 @@ object SheprdNotifications {
     fun cancelChatAlert(context: Context, deviceId: String, pane: String) {
         NotificationManagerCompat.from(context).cancel(alertNotificationId(deviceId, pane))
     }
+
+    /** The identity of chat [pane]'s suggestion [index] button, unique per device and pane. */
+    internal fun nextActionUri(deviceId: String, pane: String, index: Int): Uri =
+        Uri.Builder()
+            .scheme("sheprd-action")
+            .authority("next")
+            .appendPath(deviceId)
+            .appendPath(pane)
+            .appendPath(index.toString())
+            .build()
 
     private fun alertNotificationId(deviceId: String, pane: String): Int =
         5000 + ((deviceId.hashCode() * 31 + pane.hashCode()) and 0x7fff)

@@ -12,10 +12,11 @@ use crate::{
     steps::{self, StepContext},
     store::{StepRow, Store, Switch},
 };
+pub(crate) use passes::candidate_repos;
 use passes::{Pass, choose_passes, nothing_to_do};
 use sheprd_automation::{
-    BatchValues, End, FileValues, IssueValues, Kind, Limits, PaneValues, Plan, PrValues,
-    RepoValues, Source, SpaceValues, Values, Verdict, Walker,
+    BatchValues, CommitEvent, End, FileValues, IssueValues, Kind, Limits, PaneValues, Plan,
+    PrValues, RepoValues, Schedule, Source, SpaceValues, Values, Verdict, Walker,
     report::{InputKind, RunInput, RunState, StepState},
 };
 use std::{
@@ -45,6 +46,9 @@ pub struct Job {
     /// What a person started a `for_each` run for: a chat's pane, whose PR
     /// is the only one it goes through, or the spaces it goes through.
     pub input: Option<RunInput>,
+    /// The daemon started it on pull requests that `on_pr` recorded as fired:
+    /// those the run never gets to are put back for a later one.
+    pub on_pr: bool,
     pub stop: Arc<AtomicBool>,
 }
 
@@ -79,6 +83,15 @@ impl fmt::Display for Halt {
 /// at once cannot both take the last slot.
 #[derive(Debug, Default)]
 pub struct Slots(Mutex<u32>);
+
+#[cfg(all(test, unix))]
+impl Slots {
+    /// Holds `count` slots, as other runs starting agents do.
+    pub(crate) fn hold_for_test(self: &Arc<Self>, count: u32) -> Vec<Reservation> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) += count;
+        (0..count).map(|_| Reservation(self.clone())).collect()
+    }
+}
 
 /// A slot held for one agent until its row is recorded or its start fails.
 #[must_use]
@@ -122,39 +135,67 @@ pub fn execute(
     let file = RefCell::new(FileValues::default());
     let batch_values = RefCell::new(BatchValues::default());
     let agents = Cell::new(0u32);
+    // The cap that kept the pass going on from an agent, if any.
+    let capped = Cell::new(None::<Halt>);
     let reserve_agent = || -> std::result::Result<Reservation, String> {
         let count = agents.get();
-        let slot = agent_cap(&store, settings, slots, &plan, &job.path, count)
-            .map_err(|halt| halt.to_string())?;
+        let slot = agent_cap(&store, settings, slots, &plan, &job.path, count).map_err(|halt| {
+            capped.set(Some(halt));
+            halt.to_string()
+        })?;
         agents.set(count + 1);
         Ok(slot)
     };
-    let (passes, mut notes) = match choose_passes(
-        &store,
-        settings,
-        drive,
-        job,
-        trigger.for_each,
-        trigger.batch,
-        deadline,
-    ) {
+    let (passes, mut notes) = match choose_passes(&store, settings, drive, job, trigger, deadline) {
         Ok(Some(chosen)) => chosen,
         Ok(None) => {
             return Ok(Ended {
                 state: RunState::Completed,
-                detail: Some(nothing_to_do(job, trigger.for_each)),
+                detail: Some(nothing_to_do(job, trigger)),
             });
         }
         Err(detail) => {
+            leftover::put_back_all(&store, job, &trigger.schedule);
             return Ok(Ended {
                 state: RunState::Failed,
                 detail: Some(detail),
             });
         }
     };
+    // Every space pass knows its commit; an `on_commit` pass reviews the one
+    // the daemon saw settle, from the last commit a run completed on there.
+    let commit = job.input.as_ref().and_then(|input| input.commit.as_deref());
+    // The checkout and commit each `on_commit` pass reviews, recorded as the
+    // next review's start once the run completes.
+    let mut reviews = Vec::new();
+    let passes = passes
+        .into_iter()
+        .map(|pass| match pass {
+            Pass::Space(mut space) => {
+                if let Schedule::Commit { on, .. } = trigger.schedule {
+                    let checkout = crate::commits::stamp_pass(
+                        &store,
+                        &job.path,
+                        job.trigger,
+                        on,
+                        commit,
+                        &mut space,
+                    );
+                    if let Some(checkout) = checkout {
+                        reviews.push((checkout, space.head.clone()));
+                    }
+                } else {
+                    crate::commits::fill(&mut space, CommitEvent::Commit);
+                }
+                Pass::Space(space)
+            }
+            other => other,
+        })
+        .collect::<Vec<_>>();
+    let leftover = leftover::Leftover::new(&store, job, trigger, &passes);
     let mut position = 0u32;
     let mut stopped = Vec::new();
-    for pass in passes {
+    for (index, pass) in passes.into_iter().enumerate() {
         // Each pass is a run of its own on the same approved plan: a fresh
         // script, its own walker, and its own `{log_tail:N}` numbering.
         let label = pass.label();
@@ -226,6 +267,8 @@ pub fn execute(
             pr: (trigger.for_each == Some(InputKind::Pr) && !trigger.batch).then_some(&pr),
             now,
         };
+        let agents_before = agents.get();
+        capped.set(None);
         let mut walker = Walker::new(trigger);
         let mut pass_steps_done = 0usize;
         let mut log_tails = Vec::<Option<String>>::new();
@@ -249,7 +292,10 @@ pub fn execute(
                     let count = agents.get();
                     match agent_cap(&store, settings, slots, &plan, &job.path, count) {
                         Ok(slot) => reserved.set(Some(slot)),
-                        Err(halt) => return Verdict::Halt(halt),
+                        Err(halt) => {
+                            capped.set(Some(halt));
+                            return Verdict::Halt(halt);
+                        }
                     }
                     agents.set(count + 1);
                 }
@@ -305,6 +351,10 @@ pub fn execute(
                     result.worktree.as_deref().map(std::path::Path::new),
                 );
                 pass_steps_done = pass_steps_done.saturating_add(1);
+                // These keep count of what they left themselves.
+                if matches!(call.step.kind(), Kind::IssueAgents | Kind::PrAgents) {
+                    capped.set(None);
+                }
                 // A start that failed before its row was recorded frees its slot.
                 drop(reserved.take());
                 let row = StepRow {
@@ -346,6 +396,14 @@ pub fn execute(
                 }
             });
         let prefix = label.map(|label| format!("{label}: ")).unwrap_or_default();
+        // A cap that cut an `on_pr` pass short is no failure of the script:
+        // what it did not get to fires again once there is room.
+        if let Some(halt) = capped.take()
+            && leftover.put_back_capped(index, halt, agents.get() > agents_before)
+        {
+            notes.push(format!("{prefix}{halt}; the rest waits for a later run"));
+            break;
+        }
         match end {
             // A pass that stopped leaves the other pull requests to go on.
             Ok(End::Completed) => {}
@@ -363,12 +421,16 @@ pub fn execute(
                         },
                     );
                 }
+                if halt != Halt::Stopped {
+                    leftover.put_back(index + 1);
+                }
                 return Ok(Ended {
                     state: RunState::Halted,
                     detail: Some(format!("{prefix}halted before step {position}: {halt}")),
                 });
             }
             Err(error) => {
+                leftover.put_back(index + 1);
                 return Ok(Ended {
                     state: RunState::Failed,
                     detail: Some(format!("{prefix}{error}")),
@@ -381,6 +443,11 @@ pub fn execute(
     } else {
         RunState::Stopped
     };
+    if state == RunState::Completed {
+        for (checkout, head) in &reviews {
+            let _ = store.record_reviewed_commit(&job.path, job.trigger, checkout, head, now());
+        }
+    }
     notes.extend(stopped);
     Ok(Ended {
         state,
@@ -429,6 +496,28 @@ fn agent_cap(
     Ok(Reservation(slots.clone()))
 }
 
+/// How many agents the script at `path` may start or prompt now under the
+/// host's caps and its own daily tokens.
+pub(crate) fn room(store: &Store, settings: &Settings, plan: &Plan, path: &str) -> usize {
+    let today = start_of_day();
+    let used = |path: Option<&str>| {
+        store
+            .tokens_on(path, today)
+            .ok()
+            .flatten()
+            .map_or(0, |tokens| tokens.total())
+    };
+    if used(Some(path)) >= plan.caps.tokens_per_day
+        || used(None) >= settings.caps.max_tokens_per_day
+    {
+        return 0;
+    }
+    let live = store.agents(true).map_or(usize::MAX, |agents| agents.len());
+    usize::try_from(settings.caps.max_agents)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(live)
+}
+
 pub fn now() -> i64 {
     jiff::Timestamp::now().as_second()
 }
@@ -441,6 +530,7 @@ pub fn start_of_day() -> i64 {
         .unwrap_or_else(|_| now() - 86_400)
 }
 
+mod leftover;
 mod passes;
 
 #[cfg(all(test, unix))]

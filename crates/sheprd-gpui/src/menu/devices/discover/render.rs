@@ -168,7 +168,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(setup) = &mut self.menu.device_setup else {
+        let Some(setup) = &mut self.menu.add.device_setup else {
             return;
         };
         if !matches!(setup.step, super::super::add_device::Step::Form) {

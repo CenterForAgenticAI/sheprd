@@ -1,5 +1,5 @@
 //! The right sidebar's own chrome: the compact `Context` topbar with its
-//! `Sections` toggle and close button, the inline `Sections` visibility &
+//! `Sections` toggle (the header's panel button closes the rail), the inline `Sections` visibility &
 //! reset-order panel, and the calm empty state shown when opened on a fresh
 //! chat.
 
@@ -21,7 +21,6 @@ impl SheprdWindow {
         let small = self.chat_small_text();
         let active = theme.active;
         let pane_cust = chat.target.pane_id.clone();
-        let pane_close = chat.target.pane_id.clone();
         let customize_open = chat.rail_state.customize_open;
 
         div()
@@ -50,56 +49,28 @@ impl SheprdWindow {
                     )),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .id("chat-rail-customize")
-                            .debug_selector(|| "chat-rail-customize".into())
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded(px(corners::SMALL))
-                            .cursor_pointer()
-                            .when(customize_open, |b| b.bg(rgb(active)))
-                            .hover(move |b| b.bg(rgb(active)))
-                            .text_size(small * 0.95)
-                            .text_color(rgb(theme.subtext()))
-                            .child(fl!("chat-rail-sections"))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                if let Some(pane) = this.chats.pane_mut(&pane_cust) {
-                                    pane.rail_state.customize_open =
-                                        !pane.rail_state.customize_open;
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("chat-rail-close")
-                            .debug_selector(|| "chat-rail-close".into())
-                            .px(px(5.))
-                            .py(px(2.))
-                            .rounded(px(corners::SMALL))
-                            .cursor_pointer()
-                            .hover(move |b| b.bg(rgb(active)))
-                            .text_size(small * 0.95)
-                            .text_color(rgb(theme.muted))
-                            .child("✕")
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                if let Some(pane) = this.chats.pane_mut(&pane_close) {
-                                    pane.rail = false;
-                                    pane.rail_state.pinned_open = false;
-                                    pane.rail_state.customize_open = false;
-                                }
-                                cx.notify();
-                            })),
-                    ),
+                div().flex().items_center().gap(px(4.)).child(
+                    div()
+                        .id("chat-rail-customize")
+                        .debug_selector(|| "chat-rail-customize".into())
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(px(corners::SMALL))
+                        .cursor_pointer()
+                        .when(customize_open, |b| b.bg(rgb(active)))
+                        .hover(move |b| b.bg(rgb(active)))
+                        .text_size(small * 0.95)
+                        .text_color(rgb(theme.subtext()))
+                        .child(fl!("chat-rail-sections"))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(pane) = this.chats.pane_mut(&pane_cust) {
+                                pane.rail_state.customize_open = !pane.rail_state.customize_open;
+                            }
+                            cx.notify();
+                        })),
+                ),
             )
     }
 
@@ -112,9 +83,10 @@ impl SheprdWindow {
         let small = self.chat_small_text();
         let active = theme.active;
         let groups = [
+            ("main_ci", fl!("chat-rail-main-ci-section")),
             ("pull_requests", fl!("chat-rail-pull-requests")),
-            #[cfg(feature = "greptile")]
-            ("greptile", fl!("greptile-rail-issues")),
+            #[cfg(feature = "reviews")]
+            ("greptile", fl!("reviews-rail-issues")),
             ("worktree", fl!("chat-rail-worktree-panels")),
             ("automations", fl!("chat-rail-automations")),
             ("agent", fl!("chat-rail-agent-panels")),
@@ -124,6 +96,7 @@ impl SheprdWindow {
             ("monitors", fl!("chat-rail-monitors")),
             ("tasks", fl!("chat-rail-tasks")),
             ("changed", fl!("chat-rail-changed")),
+            ("shared", fl!("chat-rail-shared")),
         ];
         let pane_reset = chat.target.pane_id.clone();
 

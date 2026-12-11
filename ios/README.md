@@ -15,6 +15,17 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
+- **Tabs and Settings on iPhone:** Home, Workspaces, and GitHub, and Search
+  apart at the bottom right: one search across your computers' workspaces,
+  chats, messages, and terminals, then pull requests and issues. The avatar at
+  the top right of each opens the account sheet: at half height it shows your
+  computers, Mark All Read, Reconnect, Speak Results, Appearance, and each
+  account's plan limit, tightest first; scrolling up raises it into every setting.
+  The avatar is your GitHub picture, and its dot is green when every computer
+  is connected, gray while one connects, and orange when one needs a look. New
+  Workspace sits in the bar above the tabs and folds into a + beside them as
+  you scroll down. iPad keeps Settings as a sidebar tab and searches in its
+  sidebar.
 - In **Settings → Relays**, choose **Browse public relays** and tap **Add** beside a relay your paired computer listens on. **Add by address** accepts a custom relay.
 - **New project:** In Workspaces, open the computer’s ⋯ menu and choose **New Project**. Create an empty Git repository or clone one, select a parent folder on that computer, and open the first workspace there.
 - **Chat outside a project:** In Workspaces, open the computer’s ⋯ menu and choose **New Chat**. Pick an agent and an optional first prompt; the chat opens in a workspace of its own in that computer’s home folder, named for its title or the prompt’s first line. A computer must run a Sheprd that offers its home folder.
@@ -132,9 +143,12 @@ and nothing goes through your phone.
      opens a chat, as tapping a Live Activity does.
    - `-openTerm PANE` opens a terminal; `-type TEXT` then types into it
      (a newline presses Enter).
-   - `-homeSearch TEXT` types into Home's search, and `-pullRequestSearch TEXT`
+   - `-tab search -search TEXT` types into the Search tab, and `-pullRequestSearch TEXT`
      into the Pull Requests tab's. With `-gitHubDemo signedIn`,
      `-gitHubDemoLoading N` holds the Pull Requests tab loading N seconds.
+   - `-openLibrary all|media|mockup|file|link` opens the Library on that
+     kind; with `-demo YES` it lists the demo's. `-tab search` shows the
+     Library's kinds before anything is typed.
    - `-homeJump N` scrolls Home to the bottom, then jumps to section N as
      its edge index does; `-homeJumpRow YES` jumps to that section's first
      row, as its first dot does, and `-homeJumpSweep YES` first crosses every
@@ -160,6 +174,9 @@ and nothing goes through your phone.
      worktree, Delete Worktree. Both act on the paired computer's real
      workspaces, so try them on one made for the purpose.
    - `-newWorkspace YES` opens the new workspace form.
+   - `-signingDemo checked|files|doubtful|merge|tag` shows a commit waiting for a
+     signature, which cannot be signed there. `-tab settings -openSigning YES`
+     opens Settings > Commit Signing, and `-signingDemo key` gives it a key.
    - `-computerTags work,lab` tags the first computer, `-computerTagFilter work`
      filters Workspaces by a tag, and `-openComputer YES` opens the first
      computer's page from that tab.
@@ -206,9 +223,21 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   `--reset` goes back to the bundle. In the simulator loop,
   `tools/remote_control.py STATE phone '{"command":"snapshot"}'` asks the
   sandbox daemon directly.
-- **Store builds:** the app links MoonKit and MoonUI, never MoonLive, so only
-  the bundled Luau runs. `tools/luau_store_audit.sh` (in CI) builds Release
-  and fails on any trace of live editing.
+- **Store builds:** the app links MoonKit and MoonUI, never MoonLive, so the
+  app's own screens are only the bundled Luau. `tools/luau_store_audit.sh`
+  (in CI) builds Release and fails on any trace of live editing. Agents'
+  components, below, do run in store builds.
+- **Agents' components:** a `sheprd-luau` fence in a chat runs as a view
+  (`docs/rich-chat.md`): `ChatComponent.swift` runs it in a sandboxed MoonKit
+  `Workspace`, on MoonKit's background thread, through a dialect of two bundled chunks,
+  `design/components/kit.luau`, shared with Android and tested against the
+  desktop, and `Luau/chat/moonui.luau`, which draws its tree with MoonUI. It
+  can draw in its message, keep one timer, open an `https` page from a tap,
+  and put a result in the message box from a tap, and nothing else. Timers
+  wait while the chat is off screen and stop once they ran it for 5 seconds
+  since the last tap; a component goes when its message does.
+  `-sampleChat components` opens one, and the Design Catalog's Agent Views
+  page shows each look.
 - **Measuring:** `tools/prs_bench.sh SIMULATOR_UDID [RUNS]` builds optimized,
   then launches with `-gitHubDemo bench` (50 pull requests in each section)
   and `-prsBench YES`, once per engine and run. Each run opens the tab, times
@@ -239,19 +268,36 @@ and Install hands the `itms-services` link to iOS.
 ## Over-the-air builds
 
 `just ios-ota` builds the app signed for the team's registered devices
-(Development signing with the Xcode account signed in on the Mac; no App
-Store Connect key or YubiKey) and runs `sheprd phone share` on the `.ipa`.
+(Development signing) and runs `sheprd phone share` on the `.ipa`.
 Tap the link in the chat, then Install: iOS fetches the app through a relay
 this computer listens on and installs it over the current copy, from any
 network. The relay must serve install links (`--install-links on`); the
 command prints why when none does, and the link's page, which also installs
 it from Safari, when one does. A link works for an hour after it is opened.
 
+- **Interactive Mac session:** with no headless signing files present,
+  `ios/tools/ota.sh` uses the Mac's login keychain and Xcode's signed-in
+  account (no App Store Connect key or YubiKey).
+- **Headless / SSH / agent sessions:** when the login keychain is locked,
+  `codesign` fails with `errSecInternalComponent`. Run `just ios-ota-key`
+  once on the Mac (tapping your YubiKey if `pass` asks) to restore the
+  Apple Development `.p12`, its passphrase, and the App Store Connect API
+  key into `~/.config/sheprd/ios-ota` (mode `700`/`600`; override with
+  `IOS_OTA_SIGNING_DIR` or `--force` to replace). Subsequent `just ios-ota`
+  runs import the `.p12` into a temporary unlocked keychain
+  (`ios/tools/signing.sh`), authenticate provisioning updates with the API
+  key, and clean up the temporary keychain on exit. Environment variables
+  (`IOS_SIGNING_P12_BASE64` / `IOS_SIGNING_P12_PATH`,
+  `IOS_SIGNING_P12_PASSWORD`, `ASC_KEY_P8` / `ASC_KEY_PATH`, `ASC_KEY_ID`,
+  `ASC_ISSUER_ID`) override the files on disk.
+
 Unlike every other relay session, the app crosses the relay readable: the
-relay, and anyone holding the link, can fetch it while it is open. A
-development build replaces a TestFlight one, gets push alerts through the
-sandbox, and needs Developer Mode on the phone; reinstall from TestFlight to
-go back.
+relay, and anyone holding the link, can fetch it while it is open. iOS does
+not let a development OTA overwrite a TestFlight copy directly: open the
+install page in Safari, delete Sheprd (paired computers stay in Keychain),
+then install; subsequent OTA builds replace each other in place. A
+development build gets push alerts through the sandbox and needs Developer
+Mode on the phone; delete it and reinstall from TestFlight to go back.
 
 ## Speaking voices and dictation
 
@@ -373,6 +419,15 @@ call with `FleetError.demo`, so nothing is sent; widgets, the badge, and
 Spotlight ignore them, and pairing a computer ends it. App Review uses it, as
 the app shows nothing without a computer. In the simulator, `-demo YES`
 starts it and `-demoChat PANE` opens one of its chats.
+
+### Ratings
+
+The app asks the App Store for its rating prompt when a regular user comes
+back to Home from a finished chat (`ReviewPrompt`, `ReviewAsker`). iOS decides
+whether it shows, at most three times a year, and never shows it in TestFlight,
+so the app does not ask there. Never put a question or a custom screen before
+it: App Review disallows them (guideline 5.6.1). Settings links to the review
+page and to a public GitHub form (`mobile_report.yml`).
 
 ## Pair
 

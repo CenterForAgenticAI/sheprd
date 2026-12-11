@@ -20,6 +20,8 @@ pub(crate) struct Chart {
     diagram: Arc<Diagram>,
     /// Its layout and the font its labels were measured in.
     laid: RefCell<Option<(SharedString, Arc<Layout>)>>,
+    /// Spacing its layout uses: chat diagrams take Moonframe's own.
+    options: Options,
     /// Laying it out panicked: it shows as code from then on.
     failed: Cell<bool>,
     /// Times it was laid out, for tests that drawing does not lay it out
@@ -54,6 +56,23 @@ impl Chart {
             source: source.into(),
             diagram: Arc::new(diagram),
             laid: RefCell::default(),
+            options: Options::default(),
+            failed: Cell::new(false),
+            #[cfg(test)]
+            layouts: Cell::default(),
+        })
+    }
+
+    /// A diagram the app built, such as the host map, titled `language`
+    /// and laid out with `options`; None when it has nothing to draw or is
+    /// past the caps.
+    pub(crate) fn of(language: &str, diagram: Diagram, options: Options) -> Option<Self> {
+        Some(Self {
+            language: language.to_owned(),
+            source: "".into(),
+            diagram: Arc::new(within_caps(diagram)?),
+            laid: RefCell::default(),
+            options,
             failed: Cell::new(false),
             #[cfg(test)]
             layouts: Cell::default(),
@@ -82,9 +101,9 @@ impl Chart {
             return None;
         }
         let laid = catch_unwind(AssertUnwindSafe(|| {
-            let options = Options::default();
+            let options = &self.options;
             let widths = view::measure(&self.diagram, options.font_size, window, cx);
-            Arc::new(layout(&self.diagram, &widths, &options, None))
+            Arc::new(layout(&self.diagram, &widths, options, None))
         }));
         let Ok(laid) = laid else {
             self.failed.set(true);
@@ -140,6 +159,11 @@ impl Charts {
         let chart = Rc::new(Chart::parse(language, source)?);
         self.charts.insert(id, chart.clone());
         Some(chart)
+    }
+
+    /// Forgets one chart, to make room for another.
+    pub(crate) fn forget(&mut self, id: &VisualId) {
+        self.charts.remove(id);
     }
 
     /// Forgets the charts no entry draws any more.

@@ -5,6 +5,7 @@ use crate::sidebar::layout_tests::snapshot;
 
 mod labels;
 mod notes;
+mod pulls;
 
 #[test]
 fn find_ignores_case_and_measures_the_original_bytes() {
@@ -23,6 +24,12 @@ fn find_ignores_case_and_measures_the_original_bytes() {
     assert_eq!(find("main", "   "), None);
 }
 
+/// No pull requests, for any device to borrow.
+fn none() -> &'static Pulls {
+    static NONE: std::sync::LazyLock<Pulls> = std::sync::LazyLock::new(Pulls::new);
+    &NONE
+}
+
 fn devices(snapshot: &ClientShellSnapshot) -> [Device<'_>; 2] {
     // Leaked so the devices can borrow it as the sidebar's own sessions do;
     // a test's few workspaces are all it holds.
@@ -36,12 +43,14 @@ fn devices(snapshot: &ClientShellSnapshot) -> [Device<'_>; 2] {
             id: "local",
             label: "MacBook Pro",
             workspaces: vec![session],
+            pulls: none(),
             notes: None,
         },
         Device {
             id: "studio",
             label: "studio.lan",
             workspaces: Vec::new(),
+            pulls: none(),
             notes: None,
         },
     ]

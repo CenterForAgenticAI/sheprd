@@ -63,11 +63,20 @@ impl Links {
         }
     }
 
+    /// Whether a click on `destination` would open anything: in a chat from
+    /// another host only a web link or one naming its host does, as its files, shared files, and
+    /// `sheprd://` ids are that host's.
+    pub(in crate::chat::view) fn opens(&self, destination: &str) -> bool {
+        self.local
+            || crate::browser::WebUrl::try_from(destination).is_ok()
+            || crate::chat::screen_link::host(destination).is_some()
+    }
+
     pub(in crate::chat::view) fn open_attachment(&self, destination: &str, cx: &mut App) {
         self.open_with(destination, true, cx);
     }
 
-    pub(super) fn open(&self, destination: &str, window: &mut Window, cx: &mut App) {
+    pub(in crate::chat::view) fn open(&self, destination: &str, window: &mut Window, cx: &mut App) {
         use sheprd_remote_control::app::shared_files;
         if let Some(key) = shared_files::link_key(destination) {
             if self.local
@@ -80,6 +89,12 @@ impl Links {
             return;
         }
         if let Some(target) = crate::chat::screen_link::target(destination) {
+            if let Some(host) = crate::chat::screen_link::host(destination) {
+                let _ = self.view.update(cx, |view, cx| {
+                    view.open_place(&host, &target, window, cx);
+                });
+                return;
+            }
             self.open_screen(&target, window, cx);
             return;
         }

@@ -36,7 +36,7 @@ impl Default for Limits {
                 interrupts: 2_000_000,
                 memory: 16 * 1024 * 1024,
             },
-            nodes: 200,
+            nodes: 600,
         }
     }
 }

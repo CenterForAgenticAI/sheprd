@@ -235,7 +235,8 @@ pub fn dispatch(
         Command::SetDraft { .. }
         | Command::StartAuth { .. }
         | Command::SubmitAuthCode { .. }
-        | Command::CancelAuth => return Err(Rejection::Unsupported),
+        | Command::CancelAuth
+        | Command::Restart => return Err(Rejection::Unsupported),
         Command::Prompt {
             text, attachments, ..
         } => {
@@ -304,13 +305,16 @@ pub fn dispatch(
         | Command::SetAgent { .. }
         | Command::SwitchAgent { .. }
         | Command::AddPullRequest { .. }
+        | Command::ShowComponent { .. }
         | Command::UpsertRailPanel { .. }
         | Command::RemoveRailPanel { .. }
         | Command::UpsertWorktreeRailPanel { .. }
         | Command::RemoveWorktreeRailPanel { .. } => {
             return Err(Rejection::NotReady);
         }
-        Command::LoadHistory { .. } => return Err(Rejection::Unsupported),
+        Command::LoadHistory { .. } | Command::LoadMedia { .. } | Command::LoadOutline { .. } => {
+            return Err(Rejection::Unsupported);
+        }
     };
     Ok(Dispatch {
         command_id: format!("sheprd:{}", id.0),

@@ -19,6 +19,12 @@ chat-launcher-button = One button
 chat-launcher-off = Off
 
 # How an agent's HTML block starts out (Settings > Chat).
+# The looks of the views agents show in a chat.
+chat-component-look-auto = Auto
+chat-component-look-quiet = Quiet
+chat-component-look-card = Card
+chat-component-look-tiles = Tiles
+chat-component-look-instrument = Instrument
 chat-html-render-always = Always
 chat-html-render-never = Never
 chat-html-render-default = On click
@@ -37,6 +43,8 @@ chat-needs-input = Needs input
 # $count is how many windows show this chat.
 chat-watching = { $count } watching
 chat-reconnecting = Reconnecting…
+# Shown in the header while a rested or cached transcript catches up to live.
+chat-syncing = Syncing…
 chat-share = Share
 chat-sharing = Sharing
 chat-sharing-watching = Sharing · { $count } watching
@@ -84,6 +92,9 @@ chat-composer-closed = The agent cannot take prompts
 chat-composer-restart = { $agent } exited — send a prompt to start it again
 chat-read-only-hint = Continue this conversation in its terminal.
 chat-reply-in-terminal = Reply in terminal
+# The agent's suggested next messages, as chips above the composer.
+chat-next-label = Next
+chat-next-hint = ⌥-click to edit
 # Files copying to an SSH host before the prompt is sent. $host is its name.
 chat-copying-files = { $count ->
     [one] Copying a file to { $host }…

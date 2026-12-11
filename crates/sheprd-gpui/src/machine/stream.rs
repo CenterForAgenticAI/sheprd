@@ -11,8 +11,8 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 #[cfg(target_os = "macos")]
-use gpui::ImageFormat;
-use gpui::{App, Global, Image};
+use super::picture;
+use gpui::{App, Global, RenderImage};
 #[cfg(test)]
 use sheprd_chat_protocol::screen::FRAME_MAGIC;
 #[cfg(any(unix, test))]
@@ -46,7 +46,9 @@ pub(crate) struct StreamFrame {
     /// JPEG quality used to encode this payload.
     pub(crate) encoded_quality: u8,
     pub(crate) jpeg: Arc<[u8]>,
-    pub(crate) image: Arc<Image>,
+    /// The frame decoded on the stream thread, ready to paint without a
+    /// blank frame while it loads.
+    pub(crate) texture: Arc<RenderImage>,
     pub(crate) seq: u64,
     pub(crate) received_at: Instant,
 }
@@ -645,8 +647,11 @@ fn publish_stream_frame(
         );
         return false;
     };
+    // A frame that passed the size checks but does not decode is skipped.
+    let Ok(texture) = picture::decode(&jpeg, image::ImageFormat::Jpeg) else {
+        return true;
+    };
     *seq = seq.wrapping_add(1);
-    let image = Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpeg.clone()));
     let frame = Arc::new(StreamFrame {
         hash: format!("{:016x}", header.hash),
         width: header.screen_w,
@@ -654,7 +659,7 @@ fn publish_stream_frame(
         encoded_width,
         encoded_quality,
         jpeg: Arc::<[u8]>::from(jpeg),
-        image,
+        texture,
         seq: *seq,
         received_at: Instant::now(),
     });

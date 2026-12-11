@@ -9,7 +9,8 @@ fn setup_expires_even_when_its_workspace_exists_on_an_unselected_host(
         let scope = crate::browser::scope(&view.endpoints[0]);
         crate::browser::Store::update(cx, |store| {
             store.keep_workspace(&scope, "lane", "/same/path", false)
-        });
+        })
+        .unwrap();
         assert!(
             view.kept_workspace_in(&scope, std::path::Path::new("/same/path"), cx)
                 .is_some()

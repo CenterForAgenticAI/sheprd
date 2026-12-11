@@ -20,6 +20,7 @@ mod relay;
 mod remote;
 mod settings;
 mod share;
+mod suggest;
 mod tabs;
 mod work;
 
@@ -307,6 +308,7 @@ fn named_window(request: &Request) -> Option<u64> {
         Request::Demo(call) => call.caller.window,
         Request::Share(call) => call.caller.window,
         Request::Display(call) => call.caller.window,
+        Request::Suggest(call) => call.caller.window,
     }
 }
 
@@ -385,6 +387,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Modal(call) => incoming.respond(modal::serve(call, cx)),
         Request::Demo(call) => incoming.respond(demo::serve(call)),
         Request::Display(call) => display::serve(call, incoming, &mut state.watches, cx),
+        Request::Suggest(call) => incoming.respond(suggest::serve(call, cx)),
     }
 }
 

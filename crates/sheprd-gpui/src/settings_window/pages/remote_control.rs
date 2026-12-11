@@ -27,6 +27,7 @@ use std::path::PathBuf;
 mod push_relay;
 mod relays;
 mod test_push;
+mod web_share;
 
 #[cfg(test)]
 pub(in crate::settings_window) use push_relay::{
@@ -38,6 +39,8 @@ pub(in crate::settings_window) use relays::{Standing, public_title, relay_line};
 pub(in crate::settings_window) use test_push::TestPushState;
 #[cfg(test)]
 pub(in crate::settings_window) use test_push::{answered, test_push_lines};
+#[cfg(test)]
+pub(in crate::settings_window) use web_share::web_share_line;
 
 /// The page's state while it shows.
 #[derive(Default)]
@@ -584,6 +587,7 @@ impl SettingsWindow {
             .child(connection_card)
             .when(files, |page| page.child(self.remote_files(cx)))
             .child(self.remote_relays(&health, cx))
+            .child(self.remote_web_share(&health, cx))
             .child(ui::section(
                 theme,
                 &fl!("settings-remote-section-notifications"),

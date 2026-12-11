@@ -1,4 +1,5 @@
-//! The `rail-panels`, `rail-panels-customize`, `rail-panels-empty`,
+//! The `rail-panels`, `rail-panels-checks`, `rail-panels-checks-running`,
+//! `rail-panels-customize`, `rail-panels-empty`,
 //! `rail-panels-worktree`, and `rail-panels-worktree-customize` preview cases:
 //! native screenshots of the enriched GitHub PR stats, agent-authored and
 //! worktree-scoped `RailPanel` components, `Sections` customize/reorder panel,
@@ -16,6 +17,13 @@ const REPO: &str = "sheprd-labs/sheprd"; // i18n: data
 pub(super) fn apply(transcript: &mut Transcript, case: &str) {
     if case == "rail-panels-empty" {
         transcript.entries.clear();
+        return;
+    }
+    if case.starts_with("rail-panels-checks") {
+        let running = case.ends_with("running");
+        transcript.rail_panels = crate::chat::rail_run::preview::panel(running)
+            .into_iter()
+            .collect();
         return;
     }
     if case.starts_with("rail-panels-worktree") {
@@ -157,11 +165,22 @@ pub(super) fn apply(transcript: &mut Transcript, case: &str) {
                 RailComponent::Actions {
                     buttons: vec![
                         RailButton {
-                            label: "Re-run checks".into(), // i18n: data
-                            tone: RailTone::Accent,
-                            action: RailAction::Draft {
-                                prompt: "Re-run the verification suite".into(), // i18n: data
+                            label: "Merge PR".into(), // i18n: data
+                            tone: RailTone::Success,
+                            action: RailAction::MergePullRequest {
+                                url: PullRequest::url_of(REPO, 2050),
                             },
+                            when: vec![sheprd_chat_protocol::RailWhen::PrReady {
+                                url: PullRequest::url_of(REPO, 2050),
+                            }],
+                        },
+                        RailButton {
+                            label: "Fix this".into(), // i18n: data
+                            tone: RailTone::Danger,
+                            action: RailAction::Send {
+                                prompt: "Re-run the verification suite and fix what fails".into(), // i18n: data
+                            },
+                            when: Vec::new(),
                         },
                         RailButton {
                             label: "Copy SHA".into(), // i18n: data
@@ -169,6 +188,7 @@ pub(super) fn apply(transcript: &mut Transcript, case: &str) {
                             action: RailAction::Copy {
                                 text: "bc17baf81".into(), // i18n: data
                             },
+                            when: Vec::new(),
                         },
                     ],
                 },
@@ -436,6 +456,7 @@ fn apply_worktree(transcript: &mut Transcript) {
                                 action: RailAction::Draft {
                                     prompt: "Fix the unchecked path canonicalization in crates/sheprd-acp/src/files.rs:84".into(), // i18n: data
                                 },
+                                when: Vec::new(),
                             },
                             RailButton {
                                 label: "Copy report".into(), // i18n: data
@@ -443,6 +464,7 @@ fn apply_worktree(transcript: &mut Transcript) {
                                 action: RailAction::Copy {
                                     text: "HIGH: crates/sheprd-acp/src/files.rs:84\nMED: crates/sheprd-acp/src/attach.rs:142".into(), // i18n: data
                                 },
+                                when: Vec::new(),
                             },
                         ],
                     },
@@ -479,8 +501,8 @@ fn apply_worktree(transcript: &mut Transcript) {
 
 #[cfg(feature = "mockup")]
 pub(super) fn seed(cache: &mut crate::pull_request::Cache) {
-    use crate::pull_request::{Input, State, fixture};
-    let Ok(mut pr) = fixture() else {
+    use crate::pull_request::{Input, State, green_fixture};
+    let Ok(mut pr) = green_fixture() else {
         return;
     };
     pr.number = 2050;

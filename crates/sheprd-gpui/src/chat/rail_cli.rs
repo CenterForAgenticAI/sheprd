@@ -1,5 +1,6 @@
 //! `sheprd chat rail`: manages agent-authored right-sidebar panels over the
-//! chat's attach socket (`SHEPRD_CHAT_ENDPOINT`), matching `sheprd chat pr`.
+//! chat's attach socket, matching `sheprd chat pr`: the caller's own
+//! (`SHEPRD_CHAT_ENDPOINT`) or one [`super::rail_target`] finds by its pane.
 
 use super::pull_requests::{self, Error, Result};
 use sheprd_chat_protocol::{
@@ -55,11 +56,7 @@ pub(crate) fn list_worktree_over_chat(chat: &Path) -> Result<Vec<WorktreeRailPan
 
 /// Inserts or replaces a tab-scoped `panel` in the chat's right sidebar.
 pub(crate) fn upsert(chat: &Path, panel: RailPanel) -> Result<RailPanel> {
-    if panel.validate().is_err() {
-        return Err(Error::Rejected(
-            sheprd_chat_protocol::Rejection::InvalidRailPanel,
-        ));
-    }
+    panel.validate()?;
     let (mut reader, mut writer) = pull_requests::connect(chat)?;
     let id = CommandId::random();
     let command = ClientMessage::Command {
@@ -74,23 +71,65 @@ pub(crate) fn upsert(chat: &Path, panel: RailPanel) -> Result<RailPanel> {
     Ok(panel)
 }
 
-/// Inserts or replaces a worktree-scoped panel over the chat's attach socket.
-pub(crate) fn upsert_worktree_over_chat(
+/// Replaces the chat tab's panel `id` with what `make` makes of it, over one
+/// connection.
+pub(super) fn update(
     chat: &Path,
-    panel: RailPanel,
-) -> Result<WorktreeRailPanel> {
-    let entry = WorktreeRailPanel {
+    id: &str,
+    make: impl FnOnce(Option<&RailPanel>) -> RailPanel,
+) -> Result<()> {
+    let (mut reader, mut writer) = pull_requests::connect(chat)?;
+    let (_, transcript) = pull_requests::read_snapshot(&mut reader)?;
+    let panel = make(transcript.rail_panels.iter().find(|panel| panel.id == id));
+    let id = CommandId::random();
+    let command = ClientMessage::Command {
+        command: Command::UpsertRailPanel {
+            panel: Box::new(panel),
+        },
+        id,
+    };
+    write_frame(&mut writer, &command)?;
+    writer.flush()?;
+    pull_requests::acked(&mut reader, id)
+}
+
+/// [`worktree_rail::lock_updates_in`], around either update here.
+pub(super) fn lock_updates_in(base: &Path) -> Result<std::fs::File> {
+    worktree_rail::lock_updates_in(base).map_err(map_store_error)
+}
+
+/// Replaces the panel `id` of the worktree `root`, kept under `base`, with
+/// what `make` makes of it.
+pub(super) fn update_worktree_in(
+    base: &Path,
+    root: &Path,
+    id: &str,
+    make: impl FnOnce(Option<&RailPanel>) -> RailPanel,
+) -> Result<()> {
+    let entries = worktree_rail::list_in(base, root).map_err(map_store_error)?;
+    let shown = entries.into_iter().find(|entry| entry.panel.id == id);
+    let panel = make(shown.as_ref().map(|entry| &entry.panel));
+    worktree_rail::upsert_in(base, root, &agent_entry(panel)).map_err(map_store_error)
+}
+
+/// `panel` as a worktree keeps it, from an agent, now.
+fn agent_entry(panel: RailPanel) -> WorktreeRailPanel {
+    WorktreeRailPanel {
         panel,
         source: RailSource::Agent,
         owner: None,
         run_id: None,
         updated_at: Some(unix_now()),
-    };
-    if entry.validate().is_err() {
-        return Err(Error::Rejected(
-            sheprd_chat_protocol::Rejection::InvalidRailPanel,
-        ));
     }
+}
+
+/// Inserts or replaces a worktree-scoped panel over the chat's attach socket.
+pub(crate) fn upsert_worktree_over_chat(
+    chat: &Path,
+    panel: RailPanel,
+) -> Result<WorktreeRailPanel> {
+    let entry = agent_entry(panel);
+    entry.validate()?;
     let (mut reader, mut writer) = pull_requests::connect(chat)?;
     let id = CommandId::random();
     let command = ClientMessage::Command {
@@ -150,17 +189,13 @@ pub(crate) fn remove_worktree_over_chat(chat: &Path, panel_id: &str) -> Result<(
 
 fn map_store_error(error: worktree_rail::Error) -> Error {
     match error {
-        worktree_rail::Error::InvalidPanel(_) => {
-            Error::Rejected(sheprd_chat_protocol::Rejection::InvalidRailPanel)
-        }
+        worktree_rail::Error::InvalidPanel(error) => Error::Panel(error),
         worktree_rail::Error::Limit => {
             Error::Rejected(sheprd_chat_protocol::Rejection::TooManyRailPanels)
         }
         worktree_rail::Error::NoDir => Error::NoEndpointDir,
         worktree_rail::Error::Io(io) => Error::Io(io),
-        worktree_rail::Error::Json(_) => {
-            Error::Rejected(sheprd_chat_protocol::Rejection::InvalidRailPanel)
-        }
+        worktree_rail::Error::Json(error) => Error::PanelJson(error),
     }
 }
 
@@ -171,13 +206,7 @@ pub(crate) fn list_worktree_dir(cwd: &Path) -> Result<Vec<WorktreeRailPanel>> {
 
 /// Upserts a worktree-scoped panel directly into the host's worktree store.
 pub(crate) fn upsert_worktree_dir(cwd: &Path, panel: RailPanel) -> Result<WorktreeRailPanel> {
-    let entry = WorktreeRailPanel {
-        panel,
-        source: RailSource::Agent,
-        owner: None,
-        run_id: None,
-        updated_at: Some(unix_now()),
-    };
+    let entry = agent_entry(panel);
     worktree_rail::upsert(cwd, &entry).map_err(map_store_error)?;
     Ok(entry)
 }

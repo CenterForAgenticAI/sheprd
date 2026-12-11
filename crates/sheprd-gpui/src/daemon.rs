@@ -2,6 +2,8 @@
 // i18n: migrated
 
 mod error;
+#[cfg(target_os = "macos")]
+mod starter;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod warning;
 
@@ -25,6 +27,10 @@ pub(crate) enum LocalPeer {
     Unverified,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     Rejected(LocalPeerWarning),
+    /// Trusted, but started by an instance of this app that has quit, so
+    /// macOS no longer applies the app's privacy access to its panes.
+    #[cfg(target_os = "macos")]
+    Orphaned(LocalPeerWarning),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -46,11 +52,13 @@ pub fn connect(
     let socket = target
         .socket_path()
         .map_err(|error| io::Error::new(error.kind(), error))?;
+    let mut started = false;
     let stream = connect_or_start(
         &socket,
         stop,
         Duration::from_secs(20),
         || {
+            started = true;
             on_start();
             let mut command = sheprd_client::new_command(executable());
             if let ConnectTarget::Session { name, .. } = target {
@@ -64,7 +72,42 @@ pub fn connect(
         start_local && may_start(target),
     )?;
     let local = local_peer(&stream, target, &socket);
+    #[cfg(target_os = "macos")]
+    let local = privacy_access(&stream, target, local, started);
+    #[cfg(not(target_os = "macos"))]
+    let _ = started;
     Ok((stream, local))
+}
+
+/// Remembers a daemon this instance started, or flags a trusted one that an
+/// instance which has quit started (#1251). macOS holds that instance
+/// responsible for every pane, and once it is gone denies them the privacy
+/// access granted to the app, without asking.
+#[cfg(target_os = "macos")]
+fn privacy_access(
+    stream: &Stream,
+    target: &ConnectTarget,
+    local: LocalPeer,
+    started: bool,
+) -> LocalPeer {
+    let Some(pid) = peer_pid(stream) else {
+        return local;
+    };
+    if started {
+        starter::record(pid);
+        return local;
+    }
+    match local {
+        LocalPeer::Trusted if starter::orphaned(pid) => {
+            tracing::info!("Daemon was started by an app instance that has quit");
+            let session = match target {
+                ConnectTarget::Session { name, .. } => Some(name.as_str()),
+                _ => None,
+            };
+            LocalPeer::Orphaned(LocalPeerWarning::privacy_access(session))
+        }
+        local => local,
+    }
 }
 
 /// Whether connecting to `target` may start its daemon when none answers.

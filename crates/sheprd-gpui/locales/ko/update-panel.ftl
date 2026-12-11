@@ -46,3 +46,4 @@ update-panel-install = 업데이트 설치
 update-panel-upgrade = Homebrew로 업데이트
 update-panel-restart = 다시 시작
 update-panel-cancel = 취소
+update-panel-update-all = 모든 Sheprd 업데이트…

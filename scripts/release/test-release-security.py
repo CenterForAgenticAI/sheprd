@@ -51,14 +51,15 @@ class ReleaseTargets(unittest.TestCase):
             self.assertIn("github.repository == 'sheprd-labs/sheprd'", job)
         # Keeps every main cache inside the repository's 10 GB cache budget.
         self.assertIn("\nenv:\n  CARGO_PROFILE_DEV_DEBUG: '0'\n\njobs:\n", workflow)
-        self.assertIn("    needs: [checks, windows, windows-native, windows-package, build-macos, relay-agent, commits, website, zizmor]\n",
+        self.assertIn("    needs: [source-checks, checks, windows, windows-native, windows-package, build-macos, relay-agent, commits, website, zizmor]\n",
                       jobs["checks-passed"])
         # The workflow audit runs beside the other jobs, so the gate requires it.
         self.assertIn('test "$COMMITS" = success && test "$ZIZMOR" = success || exit 1',
                       jobs["checks-passed"])
-        self.assertIn('test "$RESULT" = success || exit 1', jobs["checks-passed"])
-        self.assertIn('test "$CODE" = false && test "$RESULT" = skipped && test "$WINDOWS" = skipped', jobs["checks-passed"])
-        for name in ("checks", "windows", "build"):
+        self.assertIn('test "$RESULT" = success && test "$SOURCE" = success || exit 1', jobs["checks-passed"])
+        self.assertIn("SOURCE: ${{ needs.source-checks.result }}", jobs["checks-passed"])
+        self.assertIn('test "$CODE" = false && test "$RESULT" = skipped && test "$SOURCE" = skipped && test "$WINDOWS" = skipped', jobs["checks-passed"])
+        for name in ("source-checks", "checks", "windows", "build"):
             self.assertIn("needs.commits.outputs.code == 'true'", jobs[name])
         # Pull requests may run Linux alone (scripts/ci-scope.py); main and the
         # merge queue must run every platform, which the gate checks itself
@@ -80,11 +81,11 @@ class ReleaseTargets(unittest.TestCase):
         for name in ("windows", "windows-native", "windows-package"):
             self.assertIn("needs.commits.outputs.windows == 'true'", jobs[name])
         self.assertIn("needs.commits.outputs.full == 'true'", jobs["build-macos"])
-        for name in ("checks", "windows", "windows-native", "checks-passed"):
+        for name in ("source-checks", "checks", "windows", "windows-native", "checks-passed"):
             self.assertIn("github.event_name == 'merge_group'", jobs[name])
         self.assertIn("needs.commits.outputs.macos_release == 'true'", jobs["build-macos"])
         self.assertIn("needs.commits.outputs.windows_native == 'true'", jobs["windows-native"])
-        for name in ("checks", "windows", "windows-native", "build", "build-macos"):
+        for name in ("source-checks", "checks", "windows", "windows-native", "build", "build-macos"):
             self.assertIn("    needs: commits\n", jobs[name])
         self.assertIn("WINDOWS: ${{ needs.windows.result }}", jobs["checks-passed"])
         self.assertIn("          fetch-depth: 0\n", jobs["commits"])
@@ -114,17 +115,16 @@ class ReleaseTargets(unittest.TestCase):
         self.assertIn('test "$MACOS_RELEASE" = success', jobs["checks-passed"])
         for name in ("checks", "build"):
             self.assertIn("bash scripts/install-linux-deps.sh", jobs[name])
-        self.assertIn('HERDR_TEST_NFPM=$(bash scripts/release/install-nfpm.sh "$RUNNER_TEMP/nfpm")', jobs["checks"])
+        self.assertIn('HERDR_TEST_NFPM=$(bash scripts/release/install-nfpm.sh "$RUNNER_TEMP/nfpm")', jobs["source-checks"])
         # The release gate requires this job, and the release workflow no
         # longer runs the update manifest contract itself.
-        self.assertIn("python3 -m unittest discover -s scripts -p 'test_*manifest.py' -v", jobs["checks"])
+        self.assertIn("python3 -m unittest discover -s scripts -p 'test_*manifest.py' -v", jobs["source-checks"])
         windows = jobs["windows"]
         self.assertIn("        runner: [windows-2025, windows-11-arm]\n", windows)
         self.assertIn("    runs-on: ${{ matrix.runner }}\n", windows)
         # Each platform splits into a default-features and an all-features
         # leg that run side by side; every check runs in exactly one of them.
-        legs = {"cargo fmt --all -- --check": "default",
-                "cargo clippy --locked {} --all-targets --all-features -- -D warnings": "all",
+        legs = {"cargo clippy --locked {} --all-targets --all-features -- -D warnings": "all",
                 "cargo clippy --locked {} --all-targets --no-default-features -- -D warnings": "default",
                 "cargo test --locked {}": "default",
                 "cargo test --locked {} --all-features": "all"}
@@ -143,10 +143,24 @@ class ReleaseTargets(unittest.TestCase):
                 else:
                     line = scoped.format(leg=leg, command=command.format('"${scope[@]}"'))
                 self.assertIn(line, jobs[name])
-        for command in ("python3 -m unittest discover -s scripts/release/tests -v",
-                        "bash scripts/check-file-size.sh", "python3 scripts/check-sorted.py",
+        # What no platform changes runs once, off the platform legs.
+        for command in ("cargo fmt --all -- --check", "bash scripts/check-file-size.sh",
+                        "python3 scripts/check-sorted.py", "python3 scripts/check-i18n.py",
+                        "python3 scripts/mobile-tokens.py --check", "python3 scripts/test_bench_terminal.py",
                         "python3 .claude/skills/gpui-mockup/scripts/test_wait.py"):
-            self.assertEqual(jobs["checks"].count(command), 1, command)
+            self.assertEqual(workflow.count(command), 1, command)
+            self.assertIn(command, jobs["source-checks"])
+        # Scripts macOS also runs repeat there, on main and in the merge queue.
+        macos_only = ("        if: github.event_name != 'pull_request' && matrix.runner == 'macos-15'"
+                      " && matrix.features == 'default'\n")
+        for command in ("python3 -m unittest discover -s scripts/release/tests -v",
+                        "python3 scripts/release/test-release-security.py",
+                        "python3 -m unittest discover -s scripts -p 'test_*manifest.py' -v",
+                        "python3 scripts/tests/test_remote_work.py"):
+            self.assertEqual(jobs["source-checks"].count(command), 1, command)
+            steps = [step for step in jobs["checks"].split("      - ") if command in step]
+            self.assertEqual(len(steps), 1, command)
+            self.assertIn(macos_only, steps[0])
         self.assertNotIn("--release", windows)
         self.assertNotIn("cargo build", windows)
         # The installer check runs only for its inputs and with every
@@ -329,7 +343,15 @@ class ReleaseTargets(unittest.TestCase):
                               "startsWith(github.ref, 'refs/heads/release/')",
                               "github.actor == 'penso'", "github.triggering_actor == 'penso'"):
                 self.assertIn(condition, jobs[name])
-            self.assertNotIn("refs/heads/main", jobs[name])
+            # Main publishes only a merge's beta: a dispatch there is refused,
+            # and the stable-only jobs never run on it.
+            condition = re.search(r"^    if: >-\n((?:      .*\n)+)", jobs[name], re.M)[1]
+            if name in ("homebrew", "winget"):
+                self.assertNotIn("refs/heads/main", condition, name)
+            else:
+                self.assertIn("((github.event_name == 'push' && github.ref == 'refs/heads/main') ||\n"
+                              "       (github.event_name == 'workflow_dispatch' && "
+                              "startsWith(github.ref, 'refs/heads/release/')))", condition, name)
         validate = jobs["validate"]
         self.assertIn('[[ "$GITHUB_REF" == "refs/heads/release/$EXPECTED_SHA" ]]', validate)
         self.assertIn('compare/$EXPECTED_SHA...main" --jq .status)" =~ ^(identical|ahead)$ ]]', validate)
@@ -340,7 +362,7 @@ class ReleaseTargets(unittest.TestCase):
         self.assertEqual([name for name, job in jobs.items() if "environment:" in job],
                          ["windows-sign", "sign", "attest", "publish", "homebrew", "winget"])
         self.assertEqual(re.findall(r"^  (\w+):", workflow.split("permissions:", 1)[0], re.M),
-                         ["workflow_dispatch"])
+                         ["push", "workflow_dispatch"])
 
     def test_release_notes_come_from_history_and_stay_out_of_the_signed_assets(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
@@ -373,10 +395,10 @@ class ReleaseTargets(unittest.TestCase):
         self.assertIn('.isPrerelease == ($channel == "beta")', publish)
         self.assertIn("needs.validate.outputs.channel == 'stable'", jobs["homebrew"])
         # Unpromoted betas fold into the next release's notes.
-        self.assertIn("select(.prerelease and (.draft | not))", jobs["changelog"])
+        self.assertIn("select((.prerelease or .draft) | not)", jobs["changelog"])
         # The listing is a checked assignment: `set -e` ignores a failure inside
         # process substitution, which would silently drop the betas.
-        self.assertIn("prereleases=$(gh api --paginate", jobs["changelog"])
+        self.assertIn("stable=$(gh api --paginate", jobs["changelog"])
         self.assertNotIn("< <(", jobs["changelog"])
 
         promote, promotion = jobs_of("promote.yml")
@@ -421,7 +443,8 @@ class ReleaseTargets(unittest.TestCase):
         self.assertIn("scripts/update-manifest.py validate-public-key", jobs["validate"])
         # The publishable version is derived from GitHub's own tags, never dispatched.
         self.assertNotIn("inputs.VERSION", workflow)
-        self.assertIn('python3 scripts/release/next-version.py "$(date -u +%Y%m%d)"', jobs["validate"])
+        self.assertIn("day=$(TZ=UTC git show -s --date=format-local:%Y%m%d --format=%cd HEAD)", jobs["validate"])
+        self.assertIn('python3 scripts/release/next-version.py "$day" "$GITHUB_RUN_NUMBER"', jobs["validate"])
         self.assertIn('[[ "$version" =~ ^[1-9][0-9]{7}\\.[1-9][0-9]*$ ]]', jobs["validate"])
         for name in ("macos-build", "linux"):
             self.assertIn("HERDR_RELEASE_VERSION: ${{ needs.validate.outputs.version }}", jobs[name])

@@ -24,10 +24,16 @@ pub const VERSION: u32 = 1;
 /// `Change::RailPanelRemove`, `Command::UpsertRailPanel`, and
 /// `Command::RemoveRailPanel`, 11 is worktree-scoped right-sidebar panels:
 /// `Transcript::worktree_rail_panels`, `Change::WorktreeRailPanels`,
-/// `Command::UpsertWorktreeRailPanel`, and `Command::RemoveWorktreeRailPanel`.
+/// `Command::UpsertWorktreeRailPanel`, and `Command::RemoveWorktreeRailPanel`,
+/// 12 is `PullRequestAction::Viewed`: pull requests the agent only read,
+/// 13 is the conversation's outline: `Command::LoadOutline` and
+/// `ServerMessage::Outline`, 14 is `Command::Restart` and `restarts` on a
+/// failed status, 15 is live rail buttons: `RailButton::when` and
+/// `RailAction::MergePullRequest`, 16 is entry-level delta snapshots:
+/// `ServerMessage::DeltaSnapshot`, 17 is `Command::ShowComponent`.
 /// A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 11;
+pub const REVISION: u32 = 17;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -100,6 +106,20 @@ pub enum ClientMessage {
         /// the remote control daemon reads them for phones that ask.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         auth: bool,
+        /// Pull requests the agent only read are sent to this client whatever
+        /// its revision: the remote control daemon shows them on phones.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        viewed: bool,
+        /// Maximum number of most-recent entries to send in an initial
+        /// `ServerMessage::Snapshot`; 0 (the default) sends the full
+        /// in-memory transcript.
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        initial_tail: u32,
+        /// Whether this client accepts lazy content-addressed image references
+        /// (empty `Image::data` with `Image::id`) and fetches image payloads
+        /// on demand with [`Command::LoadMedia`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lazy_media: bool,
     },
     Command {
         command: Command,
@@ -199,12 +219,23 @@ pub enum Command {
         editor: crate::EditorId,
     },
     /// Requests a page of older entries strictly before `before` from the
-    /// chat's kept on-disk thread (revision 8).
+    /// chat's kept on-disk thread (revision 8) or in-memory transcript.
     LoadHistory {
         before: crate::EntryId,
         /// Maximum entries requested; 0 asks for the server's default page size.
         #[serde(default)]
         limit: u32,
+    },
+    /// Requests the full image payload for a content-addressed lazy image
+    /// reference (`Hello::lazy_media`).
+    LoadMedia {
+        id: String,
+    },
+    /// Requests every prompt strictly before `before` in the chat's kept
+    /// on-disk thread, one line each, without loading its entries
+    /// (revision 13).
+    LoadOutline {
+        before: crate::EntryId,
     },
     /// Starts an interactive agent sign-in flow (revision 9).
     StartAuth {
@@ -234,6 +265,16 @@ pub enum Command {
     RemoveWorktreeRailPanel {
         id: String,
     },
+    /// Shows a Luau component the agent wrote as a message of its own, or
+    /// updates the one it showed as `id` since the last prompt (revision 15).
+    ShowComponent {
+        id: String,
+        source: String,
+    },
+    /// Starts an agent that failed or exited again, continuing its session.
+    /// Send it only to a chat whose [`Status`](crate::Status) says it
+    /// `restarts` (revision 14).
+    Restart,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -252,6 +293,9 @@ pub enum ServerMessage {
         cursor: Cursor,
         transcript: Box<Transcript>,
     },
+    /// Entries created or modified since `base_seq` plus current transcript
+    /// metadata, bringing a revision 16+ client up to `cursor` in one frame.
+    DeltaSnapshot(Box<crate::DeltaSnapshot>),
     /// One change, which brings the client to `cursor`.
     Change { change: Change, cursor: Cursor },
     /// Older entries loaded from the chat's kept thread, sent only to the
@@ -267,6 +311,28 @@ pub enum ServerMessage {
         /// thread file itself.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         trimmed: bool,
+    },
+    /// Full image payload answering [`Command::LoadMedia`], sent only to the
+    /// client that requested it (`Hello::lazy_media`).
+    Media {
+        /// The command that requested this image.
+        id: CommandId,
+        /// The requested content-addressed SHA-256 media id.
+        media_id: String,
+        /// The image bytes, or `None` when the program no longer holds them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<crate::Image>,
+    },
+    /// The prompts before the entries the client holds, sent only to the
+    /// client that requested them (revision 13).
+    Outline {
+        /// The command that requested it.
+        id: CommandId,
+        /// Oldest first.
+        turns: Vec<crate::OutlineTurn>,
+        /// What is missing between the first two.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gap: Option<crate::OutlineGap>,
     },
     /// The outcome of one command.
     Ack {
@@ -357,4 +423,8 @@ pub enum ByeReason {
     Exiting,
     /// The first message was not `Hello`.
     Handshake,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }

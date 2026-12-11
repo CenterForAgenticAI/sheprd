@@ -11,16 +11,22 @@ mod carry;
 mod checkpoint;
 mod commands;
 mod compact;
+mod component;
+mod delta;
 mod guests;
 mod harness;
 mod keep;
 mod known;
+mod library;
+pub(crate) mod media;
 mod picks;
 mod pictures;
 mod pull_requests;
+mod repositories;
 mod reset;
 mod sign_in;
 mod steer;
+mod temporary;
 mod thread;
 mod watchdog;
 mod worktree_rail;
@@ -34,16 +40,17 @@ use std::{
 };
 
 use acp::v1 as wire;
-use crossbeam_channel::{Sender, TrySendError};
+use crossbeam_channel::Sender;
 use sheprd_chat_protocol::{
     Agent, ByeReason, Change, Command, CommandId, Cursor, Draft, Harnesses, Origin, PermissionId,
-    Queued, Rejection, ServerMessage, Status, Transcript, VERSION,
+    Queued, Rejection, ServerMessage, Standing, Status, Transcript,
 };
 use uuid::Uuid;
 
 use crate::{context::Context, project::Projector, rpc};
 
 pub(crate) use keep::Start as ThreadStart;
+pub(crate) use media::ClientCaps;
 
 /// Changes kept for clients that reconnect with a cursor.
 const LOG: usize = 8192;
@@ -122,7 +129,10 @@ pub(crate) struct SteerLease {
 
 #[derive(Debug)]
 pub(crate) struct Attach {
+    pub caps: ClientCaps,
     pub conn: ConnId,
+    /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 16+).
+    pub delta: bool,
     /// The program's own view, which does not count as an attached client.
     pub local: bool,
     pub outbox: Sender<ServerMessage>,
@@ -144,18 +154,11 @@ pub(crate) enum Flow {
     },
 }
 
-/// What Herdr is told about the pane.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Activity {
-    Idle,
-    Working,
-    Blocked,
-}
-
 /// What the session passes on for Herdr.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Update {
-    Activity(Activity),
+    /// Where the chat stands now, which Herdr shows for the pane.
+    Standing(Standing),
     /// The chat switched to another built-in agent, which starts next.
     Harness(Agent),
     /// The agent's session opened with this id, new or continued.
@@ -232,8 +235,13 @@ enum Pending {
 }
 
 struct Subscriber {
+    caps: ClientCaps,
     conn: ConnId,
+    /// Oldest entry id sent to a slim-tail subscriber; mutations to older
+    /// entries are replaced with a no-op cursor advance until paged in.
+    floor: Option<sheprd_chat_protocol::EntryId>,
     local: bool,
+    media_budget: media::MediaBudget,
     outbox: Sender<ServerMessage>,
 }
 
@@ -246,7 +254,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// What the agent takes in a prompt besides text, from its handshake.
     accepts: crate::files::Accepts,
     acp_session: Option<wire::SessionId>,
-    activity: Option<Activity>,
+    standing: Option<Standing>,
     asked: HashMap<PermissionId, Asked>,
     /// Whether this harness already sent ACP `authenticate`.
     auth_attempted: bool,
@@ -276,6 +284,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// its first session opens and kept for the chat's life, whichever
     /// agent it switches to; `None` until then.
     divider: Option<Option<sheprd_chat_protocol::EntryId>>,
+    entry_seqs: delta::EntrySeqs,
     epoch: Uuid,
     /// Guest prompts waiting for the person, and the connections relaying them.
     guests: guests::Guests,
@@ -298,6 +307,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     log: VecDeque<(u64, Change)>,
     /// What the logged changes weigh, by [`change_size`].
     log_bytes: usize,
+    media: media::MediaIndex,
     next_permission: u64,
     next_request: i64,
     outbox: rpc::Outbox,
@@ -315,11 +325,16 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// for their words that comes next takes.
     replayed_note: Option<String>,
     report: R,
+    /// The repositories of the folders this turn's commands ran in.
+    repositories: repositories::Repositories,
     seq: u64,
+    /// What the chat sends, kept in the host's library.
+    shared: library::Shared,
     /// Prompts steered into the running turn, as sent, until the agent
     /// takes them or they go as the next prompt.
     steering: HashMap<CommandId, commands::Outgoing>,
     subscribers: Vec<Subscriber>,
+    temporary: temporary::Temporary,
     thread: thread::Thread,
     transcript: Transcript,
     turn: Option<i64>,
@@ -327,6 +342,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     turn_pulls: pull_requests::TurnPulls,
     watchdog: watchdog::Watchdog,
     /// Watches and updates host-side worktree-scoped right-sidebar panels.
+    components: component::Shown,
     worktree_rail: worktree_rail::Watcher,
 }
 
@@ -399,6 +415,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut context = Context::new(std::mem::take(&mut config.prompts), facts, told)
             .with_memory(config.sheprd.as_deref(), recall)
             .with_starts(starts)
+            .with_signing(crate::signing::Signing::find().is_some())
             .with_pull_requests(config.sheprd.as_deref().filter(|_| config.listens))
             .with_launch(
                 config
@@ -412,7 +429,7 @@ impl<R: FnMut(Update)> Session<R> {
             accepts: crate::files::Accepts::default(),
             acp_session: None,
             checkpoint: None,
-            activity: None,
+            standing: None,
             asked: HashMap::new(),
             auth_attempted: false,
             auth_methods: Vec::new(),
@@ -427,6 +444,7 @@ impl<R: FnMut(Update)> Session<R> {
             context,
             deferred: Vec::new(),
             divider: None,
+            entry_seqs: delta::EntrySeqs::default(),
             epoch: Uuid::new_v4(),
             guests: guests::Guests::default(),
             handled: VecDeque::new(),
@@ -439,6 +457,7 @@ impl<R: FnMut(Update)> Session<R> {
             legacy_model_option: false,
             log: VecDeque::new(),
             log_bytes: 0,
+            media: media::MediaIndex::default(),
             next_permission: 0,
             next_request: 0,
             outbox,
@@ -452,14 +471,18 @@ impl<R: FnMut(Update)> Session<R> {
             ready: false,
             replayed_note: None,
             report,
+            repositories: repositories::Repositories::default(),
             seq: 0,
+            shared: library::Shared::default(),
             steering: HashMap::new(),
             subscribers: Vec::new(),
+            temporary: temporary::Temporary::default(),
             thread,
             transcript,
             turn: None,
             turn_pulls: pull_requests::TurnPulls::default(),
             watchdog: watchdog::Watchdog::default(),
+            components: component::Shown::new(),
             worktree_rail,
         }
     }
@@ -495,11 +518,14 @@ impl<R: FnMut(Update)> Session<R> {
             serde_json::Value::Bool(true),
         )]));
         self.request("initialize", &request, Pending::Initialize);
-        self.report_activity();
+        self.report_standing();
     }
 
     pub(crate) fn handle(&mut self, input: Input) -> Flow {
         let turning = self.turn.is_some();
+        if turning || matches!(input, Input::Command { .. }) {
+            self.temporary.used(std::time::Instant::now());
+        }
         match input {
             Input::Agent(harness, inbound) if harness == self.harness => self.agent(inbound),
             Input::AgentExited {
@@ -556,6 +582,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.sign_in.next_tick())
             .chain(self.auth_poll_deadline())
             .chain(self.worktree_rail.next_tick())
+            .chain(self.temporary.deadline())
             .min()
     }
 
@@ -670,6 +697,9 @@ impl<R: FnMut(Update)> Session<R> {
         }
         if let Change::Truncate { before } = &change {
             self.projector.forget_before(*before);
+            let keep = self.keep.as_ref();
+            self.media
+                .prune_live_before(*before, |entry_id| keep.map(|k| k.saved_id(entry_id)));
         }
         if let Some(checkpoint) = &mut self.checkpoint {
             checkpoint.changed(&change);
@@ -678,6 +708,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.keep_mark(&change);
         }
         self.seq += 1;
+        self.entry_seqs.record(&change, self.seq);
         let size = change_size(&change);
         while self.log.len() == LOG || (self.log_bytes + size > LOG_BYTES && !self.log.is_empty()) {
             if let Some((_, old)) = self.log.pop_front() {
@@ -686,19 +717,10 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.log_bytes += size;
         self.log.push_back((self.seq, change.clone()));
-        let message = ServerMessage::Change {
-            change: change.clone(),
-            cursor: self.cursor(),
-        };
         let before = self.remote_clients();
         // A client that cannot keep up is dropped; its connection closes and
         // it reconnects with its cursor.
-        self.subscribers.retain(
-            |subscriber| match subscriber.outbox.try_send(message.clone()) {
-                Ok(()) => true,
-                Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
-            },
-        );
+        self.fan_out_change(&change);
         if matches!(
             change,
             Change::Push { .. } | Change::Append { .. } | Change::Replace { .. }
@@ -710,8 +732,9 @@ impl<R: FnMut(Update)> Session<R> {
                 count: self.remote_clients(),
             });
         }
-        self.report_activity();
+        self.report_standing();
         self.pictures_after(&change);
+        self.share(&change);
         // Clipping an old call is no new work: it announces no pull request.
         if !self.compacting {
             self.find_pull_requests(&change);
@@ -755,17 +778,11 @@ impl<R: FnMut(Update)> Session<R> {
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 
-    fn report_activity(&mut self) {
-        let activity = if self.transcript.is_blocked() {
-            Activity::Blocked
-        } else if matches!(self.transcript.status, Status::Working) {
-            Activity::Working
-        } else {
-            Activity::Idle
-        };
-        if self.activity != Some(activity) {
-            self.activity = Some(activity);
-            (self.report)(Update::Activity(activity));
+    fn report_standing(&mut self) {
+        let standing = self.transcript.standing();
+        if self.standing != Some(standing) {
+            self.standing = Some(standing);
+            (self.report)(Update::Standing(standing));
         }
     }
 
@@ -784,67 +801,6 @@ impl<R: FnMut(Update)> Session<R> {
             .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
         self.hook_steer.retain_queued(&queued);
         self.emit(Change::Queue { queued });
-    }
-
-    fn attach(&mut self, attach: Attach) {
-        let Attach {
-            conn,
-            local,
-            outbox,
-            since,
-        } = attach;
-        let welcome = ServerMessage::Welcome {
-            agent: self.config.agent.clone(),
-            pane: self.config.pane.clone(),
-            version: VERSION,
-        };
-        if outbox.try_send(welcome).is_err() {
-            return;
-        }
-        let first = self.log.front().map_or(self.seq + 1, |(seq, _)| *seq);
-        let catch_up = since.filter(|since| {
-            since.epoch == self.epoch
-                && since.seq <= self.seq
-                && since.seq + 1 >= first
-                && self.seq - since.seq <= CATCH_UP
-        });
-        let sent = match catch_up {
-            Some(since) => {
-                self.log
-                    .iter()
-                    .filter(|(seq, _)| *seq > since.seq)
-                    .all(|(seq, change)| {
-                        outbox
-                            .try_send(ServerMessage::Change {
-                                change: change.clone(),
-                                cursor: Cursor {
-                                    epoch: self.epoch,
-                                    seq: *seq,
-                                },
-                            })
-                            .is_ok()
-                    })
-            }
-            None => outbox
-                .try_send(ServerMessage::Snapshot {
-                    cursor: self.cursor(),
-                    transcript: Box::new(self.transcript.clone()),
-                })
-                .is_ok(),
-        };
-        if !sent {
-            return;
-        }
-        self.subscribers.push(Subscriber {
-            conn,
-            local,
-            outbox,
-        });
-        if !local {
-            self.emit(Change::Clients {
-                count: self.remote_clients(),
-            });
-        }
     }
 
     fn detach(&mut self, conn: ConnId) {
@@ -903,8 +859,10 @@ impl<R: FnMut(Update)> Session<R> {
             .projector
             .notice(sheprd_chat_protocol::NoticeLevel::Error, message);
         self.emit(notice);
+        let restarts = self.restarts();
         self.status(Status::Failed {
             message: message.to_owned(),
+            restarts,
         });
         self.clear_queue();
         self.drop_guests(Rejection::NotReady);

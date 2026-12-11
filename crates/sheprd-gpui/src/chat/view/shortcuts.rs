@@ -1,6 +1,6 @@
 //! The composer's text shortcuts button and its popover: a search field,
-//! the shortcuts as one line each (truncated to fit), and a way to the page
-//! that edits them. It grows in and fades out through `crate::motion`,
+//! the shortcuts as one line each (marked, and truncated to fit), and a way
+//! to the page that edits them. It grows in and fades out through `crate::motion`,
 //! reversing from where it is when toggled midway.
 
 use super::super::{
@@ -8,17 +8,56 @@ use super::super::{
     shortcuts::{Picked, found},
 };
 use crate::i18n::fl;
-use crate::{SheprdWindow, config::corners, notifications::safe_text, text_shortcuts::Store};
+use crate::{
+    SheprdWindow,
+    config::{Theme, corners},
+    notifications::safe_text,
+    text_shortcuts::Store,
+};
 use gpui::{prelude::*, *};
 
 /// How far the popover rises into place as it opens.
 const RISE: f32 = 6.;
 /// The popover's width; narrower panes clip it as they clip the menus.
 const WIDTH: f32 = 360.;
+/// A shortcut's mark, a little smaller than its label.
+const MARK: f32 = 12.;
 
 /// A shortcut's text on one line, for a row too short to wrap it.
 pub(in crate::chat) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The mark before a shortcut's label, the same as in the phones' menus: a
+/// pin for a pinned one, a speech bubble for the rest. Screen readers hear
+/// the pin as "Pinned"; the bubble says nothing the list does not.
+pub(in crate::chat) fn shortcut_mark(
+    row: &'static str,
+    index: usize,
+    pinned: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (icon, kind) = if pinned {
+        ("icons/pin.svg", "pin")
+    } else {
+        ("icons/chat.svg", "bubble")
+    };
+    div()
+        .id("shortcut-mark")
+        .debug_selector(move || format!("{row}-{kind}-{index}"))
+        .when(pinned, |mark| {
+            mark.role(Role::Image)
+                .aria_label(fl!("chat-shortcuts-pinned"))
+        })
+        .flex_none()
+        .flex()
+        .items_center()
+        .child(
+            svg()
+                .path(icon)
+                .size(px(MARK))
+                .text_color(rgb(theme.subtext())),
+        )
 }
 
 /// How the popover says several shortcuts can be added to the draft before sending.
@@ -138,6 +177,12 @@ impl SheprdWindow {
                     .cursor_pointer()
                     .hover(|row| row.bg(rgb(theme.active)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(shortcut_mark(
+                        "chat-shortcut",
+                        index,
+                        shortcut.pinned,
+                        theme,
+                    ))
                     .when(has_title, |row| {
                         row.child(
                             div()
@@ -190,19 +235,6 @@ impl SheprdWindow {
                                 .when(staged_count > 1, |badge| {
                                     badge.child(format!("×{staged_count}"))
                                 }),
-                        )
-                    })
-                    .when(shortcut.pinned, |row| {
-                        row.child(
-                            div()
-                                .flex_none()
-                                .px(px(5.))
-                                .py(px(1.))
-                                .rounded(px(corners::SMALL))
-                                .bg(rgb(theme.active))
-                                .text_size(px(10.))
-                                .text_color(rgb(theme.subtext()))
-                                .child(fl!("chat-shortcuts-pinned")),
                         )
                     })
                     .when(open, |row| {

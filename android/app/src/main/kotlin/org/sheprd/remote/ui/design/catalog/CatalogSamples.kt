@@ -60,6 +60,50 @@ internal object CatalogSamples {
         row("Explore tokens", "Read the design tokens file.", Home.AgentStatus.UNKNOWN, tone = Home.PullRequest.Tone.MERGED, nowMs = nowMs),
     )
 
+    /** One chat for each way its row's status line reads. */
+    fun statusRows(nowMs: Long = System.currentTimeMillis()): List<ChatItem> {
+        val minute = 60_000L
+        fun chat(
+            title: String,
+            last: String,
+            standing: Home.Standing,
+            unread: Boolean = false,
+            endedMinutes: Long? = null,
+            status: TranscriptStatus = TranscriptStatus.Idle,
+            startedMs: Long? = null,
+            running: Int = 0,
+            tone: Home.PullRequest.Tone? = null,
+        ): ChatItem {
+            val base = row(title, last, Home.AgentStatus.IDLE, nowMs, unread = unread, tone = tone)
+            val summary = base.chat.summary?.copy(
+                status = status,
+                standing = standing,
+                turnStartedMs = startedMs,
+                lastTurnEndedMs = endedMinutes?.let { nowMs - it * minute },
+                running = running,
+            )
+            return base.copy(chat = base.chat.copy(summary = summary))
+        }
+        return listOf(
+            chat("Speed up remote chat attach", "Running cargo test -p sheprd-acp", Home.Standing.WORKING, status = TranscriptStatus.Working, startedMs = nowMs - 252_000L),
+            chat("Release checklist", "Publish to all channels or beta only?", Home.Standing.ASKING, unread = true, endedMinutes = 2),
+            chat("Fix the Windows installer", "Gemini needs you to sign in", Home.Standing.SIGN_IN, unread = true, endedMinutes = 6),
+            chat(
+                "Edge index on tablets",
+                "Moved the strip beside the list.",
+                Home.Standing.FAILED,
+                unread = true,
+                endedMinutes = 11,
+                status = TranscriptStatus.Failed("the agent stopped answering and its process is gone", restarts = true),
+            ),
+            chat("Docs site preview", "npm run dev", Home.Standing.IDLE, endedMinutes = 18, running = 1),
+            chat("Unread dots on tablets", "Done: both rows now share one edge.", Home.Standing.IDLE, unread = true, endedMinutes = 3, tone = Home.PullRequest.Tone.READY),
+            chat("Benchmark the relay", "Started the long run in the background.", Home.Standing.IDLE, unread = true, endedMinutes = 5, running = 2),
+            chat("Review the fleet change", "Starting Claude", Home.Standing.STARTING, status = TranscriptStatus.Starting),
+            chat("Tidy crate map", "Updated three descriptions.", Home.Standing.IDLE, endedMinutes = 120),
+        )
+    }
+
     private fun row(
         title: String,
         last: String,

@@ -1,5 +1,8 @@
 chat-rail-context = Context
 chat-rail-sections = Sections
+# Pull requests the agent worked on or read that are not the one of the
+# branch the chat's checkout has out.
+chat-rail-mentioned = Mentioned
 chat-rail-worktree-panels = Worktree panels
 chat-rail-automations = Automations
 chat-rail-automations-attached-heading = On this tab
@@ -33,3 +36,47 @@ chat-rail-merge-clean = ✓ Clean
 chat-rail-merge-conflicts = ✕ Conflicts
 chat-rail-merge-blocked = Blocked
 chat-rail-merge-behind = Behind
+chat-rail-checks-passed = { $passed } of { $total } checks passed
+chat-rail-checks-all-passed = { $total ->
+    [one] ✓ 1 check passed
+   *[other] ✓ { $total } checks passed
+}
+chat-rail-checks-more = { $count } more
+chat-rail-check-failed = failed
+chat-rail-check-timed-out = timed out
+chat-rail-check-cancelled = cancelled
+chat-rail-check-running = running
+chat-rail-check-steps-loading = Loading steps…
+chat-rail-check-steps-unavailable = Steps unavailable
+chat-rail-check-log = Log
+chat-rail-check-fix = Fix in chat
+chat-rail-sent = Sent to the agent
+chat-rail-send-failed = Could not send: { $error }
+chat-rail-send-confirm = Send this to the agent as your message?
+chat-rail-send-go = Send
+chat-rail-send-cancel = Cancel
+chat-rail-merge-confirm = Confirm merge #{ $number }
+chat-rail-merge-running = Merging…
+chat-rail-merge-not-ready = Not ready to merge: it needs passing checks and no conflicts
+chat-rail-merge-started = Merging { $url }
+chat-rail-merge-checking = Checking { $url } before merging
+chat-rail-merge-failed = Could not merge: { $error }
+# The rail section for a chat on the repository's default branch: $branch is
+# its name, such as main.
+chat-rail-main-ci = CI on { $branch }
+chat-rail-main-ci-none = No checks
+chat-rail-main-ci-failed = { $count } failed
+chat-rail-main-ci-running = { $count } running
+chat-rail-main-ci-passed = { $passed }/{ $total } passed
+# The same section's name in the rail's Sections menu.
+chat-rail-main-ci-section = CI on default branch
+# The verdict alone, when the listed checks do not account for it (more
+# checks than were read, or required ones not reported yet).
+chat-rail-main-ci-partial = { $verdict ->
+    [failed] Failed
+    [running] Running
+   *[passed] Passed
+}
+
+# What was sent in this chat: pictures, files, pages, and links.
+chat-rail-shared = Shared here

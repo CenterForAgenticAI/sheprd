@@ -1303,10 +1303,26 @@ each agent's tab label as its row title under the workspace. A distinct pane nam
 is kept next to the tab name so agents in a split tab can be told apart.
 Custom agent row templates continue to control their own text.
 
-A search field at the top of the sidebar finds devices, worktrees, and
-branches by name; while it holds text, results grouped by kind replace the
-spaces list. Up and Down move through them, Enter opens one, and Escape
-clears the search. Set top-level `show_sidebar_search = false`, or turn off
+A search field at the top of the sidebar finds devices, worktrees, branches,
+pull requests, and notes; while it holds text, results grouped by kind replace
+the spaces list. Type a pull request's number (`2206`, `#2206`, or `PR 2206`)
+to find the space that holds it: the one on its branch, a closed one that was,
+or one whose chat worked on it. The command palette's rows and the Overview's
+search match the number too. Only pull requests Sheprd already shows are
+searched; typing asks GitHub nothing. Up and Down move through the results,
+Enter opens one, and Escape clears the search.
+
+When nothing matches, Enter or **Ask an agent** starts a temporary chat in a
+new tab that looks for what you meant: a typo, a half-remembered name, or a
+pull request no open space is on. It is told your search and the spaces and
+agents this window lists on every device, looks further with `sheprd`, `gh`,
+and Git when those do not settle it, and answers with links that open what it
+found. In the command palette, Option+Enter (Alt+Enter) asks one whenever the
+results are not what you want. The chat ends by itself after 30 idle minutes,
+and its tab goes with it in Herdr 2; Herdr 1 keeps the tab's shell. See
+[Asking an agent to find something](../../docs/rich-chat.md#asking-an-agent-to-find-something).
+
+Set top-level `show_sidebar_search = false`, or turn off
 **Show search** in **Settings > Sidebar**, to hide it.
 
 In the Normal, Compact, and Comfortable layouts and in Superset, each space's
@@ -2933,10 +2949,21 @@ without a GitHub remote has no GitHub source; the header says "no GitHub
 remote" when none of them has one.
 
 - **Issues** lists open GitHub or GitLab issues and beads together, grouped by
-  priority. A bead's children sit under it. The **Filters** button unfolds a
+  priority: a bead's own, else the most urgent priority label an issue
+  carries, such as `P0-critical`, `priority/p1`, or a team's `hp:P0` (`P`
+  and a number as the label's last part, after any `:` or `/`). A bead's
+  children sit under it. The **Filters** button unfolds a
   column narrowing to items with a run, blocked ones, one source, or one
-  label; folded, the filters in use show as chips that clear them. Five sorts
-  are offered. Search matches every word you type across title, id, author,
+  label; folded, the filters in use show as chips that clear them. Once an
+  account reads a repository, scope tabs above the list show **Assigned to
+  me**, **Opened by me**, **Unassigned**, and **Everyone**, each with its
+  count, matched to the account reading each repository: its GitHub login,
+  the username GitLab says its token signs in as, or on Azure DevOps the
+  reader's identity, which namesakes do not share. Each tab lists every
+  matching issue on its own line, including children of folded beads.
+  Until you pick one, the list opens on Assigned to me while anything is
+  assigned to you, else on Everyone. Issues listed before an update show
+  their assignees after the next full sync. Five sorts are offered. Search matches every word you type across title, id, author,
   labels, state, and body, case-insensitively unless a word has a capital, and
   keeps a match's parents in view. **Start agent** on a row opens the dispatch
   dialog.

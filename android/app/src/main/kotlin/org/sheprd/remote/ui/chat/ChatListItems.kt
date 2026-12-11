@@ -1,11 +1,13 @@
 package org.sheprd.remote.ui.chat
 
 import androidx.compose.runtime.Immutable
+import org.sheprd.model.ActionButton
 import org.sheprd.model.AgentInteraction
 import org.sheprd.model.AgentMessage
 import org.sheprd.model.Author
 import org.sheprd.model.BubbleEffect
 import org.sheprd.model.ChatTurns
+import org.sheprd.model.ComponentFence
 import org.sheprd.model.Entry
 import org.sheprd.model.EntryKind
 import org.sheprd.model.MarkdownBlock
@@ -48,6 +50,11 @@ internal sealed class ChatListItem {
     data class InteractionRow(val id: String, val interaction: AgentInteraction) : ChatListItem() {
         override val key: String = id
         override val contentType: String = "interaction"
+    }
+
+    data class ButtonRow(val id: String, val buttons: List<ActionButton>) : ChatListItem() {
+        override val key: String = id
+        override val contentType: String = "buttons"
     }
 
     data class ReplayEffectRow(val id: String, val effect: ScreenEffect) : ChatListItem() {
@@ -110,6 +117,9 @@ internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<
                                 is AgentMessage.Part.Interaction -> {
                                     add(ChatListItem.InteractionRow("ix:${turn.id}:$entryIdx:$partIdx", part.interaction))
                                 }
+                                is AgentMessage.Part.Buttons -> {
+                                    add(ChatListItem.ButtonRow("btn:${turn.id}:$entryIdx:$partIdx", part.buttons))
+                                }
                                 is AgentMessage.Part.Cue -> {}
                             }
                         }
@@ -152,3 +162,20 @@ internal fun formatCompactCount(value: Long): String = when {
 /** The chat's pictures in order, which the full-screen viewer swipes through. */
 internal fun chatPictures(items: List<ChatListItem>): List<ChatPicture> =
     items.mapNotNull { (it as? ChatListItem.PictureRow)?.picture }
+
+/**
+ * The rows whose components a chat of [entries] keeps, or null while that is
+ * unknown: its [items] are not laid out yet, or "prompts only" hides some.
+ */
+internal fun heldComponents(entries: List<Entry>?, items: List<ChatListItem>, promptsOnly: Boolean): Set<String>? = when {
+    entries == null -> null
+    entries.isEmpty() -> emptySet()
+    items.isEmpty() || promptsOnly -> null
+    else -> componentRows(items)
+}
+
+/** The rows whose fence runs as a component. */
+internal fun componentRows(items: List<ChatListItem>): Set<String> =
+    items.mapNotNullTo(HashSet()) { item ->
+        (item as? ChatListItem.MarkdownRow)?.takeIf { (it.block as? MarkdownBlock.Code)?.let(ComponentFence::runs) == true }?.id
+    }

@@ -18,7 +18,9 @@ pub enum Error {
     Luau(#[from] sheprd_luau::Error),
     #[error("the script declares no caps; call sheprd.caps {{ ... }} at its top level")]
     MissingCaps,
-    #[error("the script declares no trigger; add sheprd.at, sheprd.every or sheprd.cron")]
+    #[error(
+        "the script declares no trigger; add sheprd.at, sheprd.every, sheprd.cron, sheprd.on_commit or sheprd.on_pr"
+    )]
     NoTriggers,
     #[error("could not read {}", path.display())]
     Read {

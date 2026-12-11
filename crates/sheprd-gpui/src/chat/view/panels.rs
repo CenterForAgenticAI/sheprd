@@ -7,7 +7,7 @@ use super::{
         shortcuts::{Completion, Picked, completions},
     },
     Hues,
-    shortcuts::one_line,
+    shortcuts::{one_line, shortcut_mark},
 };
 use crate::i18n::fl;
 use crate::{SheprdWindow, config::corners, notifications::safe_text};
@@ -292,6 +292,12 @@ impl SheprdWindow {
                     let id = shortcut.id.clone();
                     let text = shortcut.text.clone();
                     row.debug_selector(move || format!("chat-shortcut-completion-{index}"))
+                        .child(shortcut_mark(
+                            "chat-shortcut-completion",
+                            index,
+                            shortcut.pinned,
+                            theme,
+                        ))
                         .child(
                             div()
                                 .flex_none()
@@ -300,19 +306,6 @@ impl SheprdWindow {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(safe_text(&shortcut.label(), 60)),
                         )
-                        .when(shortcut.pinned, |row| {
-                            row.child(
-                                div()
-                                    .flex_none()
-                                    .px(px(5.))
-                                    .py(px(1.))
-                                    .rounded(px(corners::SMALL))
-                                    .bg(rgb(theme.active))
-                                    .text_size(px(10.))
-                                    .text_color(rgb(theme.subtext()))
-                                    .child(fl!("chat-shortcuts-pinned")),
-                            )
-                        })
                         .child(
                             div()
                                 .min_w_0()

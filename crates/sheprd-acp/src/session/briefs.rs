@@ -17,6 +17,10 @@ pub(super) struct Briefs {
     known: Vec<Known>,
     /// Sent this run and not yet kept for the agent's session.
     unsaved: Vec<u64>,
+    /// The chat that started this one with a brief, for this run: it keeps
+    /// receiving the pull requests this one works on after the person
+    /// speaks here too.
+    pub(super) parent: Option<super::pull_requests::Parent>,
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -25,8 +29,13 @@ impl<R: FnMut(Update)> Session<R> {
         use sheprd_chat_protocol::brief::{DelegatedTask, Delegation};
         self.transcript.delegation = std::env::var(Delegation::ENV)
             .ok()
-            .and_then(|value| serde_json::from_str(&value).ok())
+            .and_then(|value| serde_json::from_str::<Delegation>(&value).ok())
             .map(|parent| DelegatedTask::new(parent, text));
+        self.briefs.parent = self
+            .transcript
+            .delegation
+            .as_ref()
+            .map(|task| super::pull_requests::Parent::new(task.parent.endpoint.clone()));
     }
 
     /// Keeps briefs in `dir`, and marks the continued session's earlier
@@ -64,6 +73,23 @@ impl<R: FnMut(Update)> Session<R> {
             self.notice(
                 NoticeLevel::Warning,
                 format!("The brief this chat was started with was not sent: {rejection:?}"),
+            );
+        }
+    }
+
+    /// Makes this a finder's temporary chat, and sends the search as the
+    /// person's own prompt unless the client that started the chat does.
+    pub(crate) fn find(&mut self, find: sheprd_chat_protocol::find::Find) {
+        self.make_temporary(std::time::Instant::now());
+        self.context
+            .find(self.config.sheprd.as_deref(), &find.places);
+        if find.prompt.trim().is_empty() {
+            return;
+        }
+        if let Err(rejection) = self.prompt(CommandId::random(), find.prompt, Vec::new(), None) {
+            self.notice(
+                NoticeLevel::Warning,
+                format!("Your search was not sent: {rejection:?}"),
             );
         }
     }

@@ -21,8 +21,10 @@ impl SheprdWindow {
     ) -> Option<AnyElement> {
         let items = self.config.status_bar;
         let element = match item {
-            Item::DeviceTags => self
-                .render_device_tags_status(cx)
+            Item::DeviceTags => items
+                .device_tags
+                .then(|| self.render_device_tags_status(cx))
+                .flatten()
                 .map(IntoElement::into_any_element),
             Item::Mods => self.render_mod_status_items(cx),
             Item::Ports => self
@@ -99,10 +101,13 @@ impl SheprdWindow {
             self.system_load.get(&host)?.latest().copied()
         };
         match item {
-            Item::DeviceTags => matches!(
-                crate::device_tags::DeviceTags::status(cx),
-                Some(crate::device_tags::Status::Waiting(_))
-            ),
+            Item::DeviceTags => {
+                self.config.status_bar.device_tags
+                    && matches!(
+                        crate::device_tags::DeviceTags::status(cx),
+                        Some(crate::device_tags::Status::Waiting(_))
+                    )
+            }
             Item::SystemLoad => sample().is_some_and(|sample| {
                 sample
                     .cpu
@@ -260,6 +265,7 @@ impl SheprdWindow {
         }
         self.status_overflow.set_open(false);
         self.hosts_popover = false;
+        self.suggestions.popover = false;
         cx.notify();
         true
     }

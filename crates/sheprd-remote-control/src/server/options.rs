@@ -64,6 +64,14 @@ pub struct Options {
     /// The saved WSL distributions, as Sheprd resolved them; `None` resolves
     /// them from this process's environment.
     pub wsl_catalog: Option<PathBuf>,
+    /// Whether to serve the web app through the first relay as a web share
+    /// (`crate::web_share`).
+    pub web_share: bool,
+    /// The ACME directory web share certificates come from; `None` is
+    /// Let's Encrypt.
+    pub acme_directory: Option<String>,
+    /// A PEM root to trust that directory's HTTPS with, for a private CA.
+    pub acme_root: Option<PathBuf>,
 }
 
 /// A relay to listen on, what the user calls it, and the QUIC certificate
@@ -229,6 +237,11 @@ pub enum Invocation {
         state_dir: Option<PathBuf>,
         action: FleetAction,
     },
+    /// Runs as Git's `gpg.ssh.program`, with the `ssh-keygen` arguments
+    /// Git gives it (`crate::signing::helper`).
+    SignGit(Vec<OsString>),
+    /// Prints a key for Git to sign with (`gpg.ssh.defaultKeyCommand`).
+    SigningKey,
     Help,
     Version,
 }
@@ -289,6 +302,8 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control desktop-enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control relay-connect [--state-dir DIR] HOST
        sheprd-remote-control relay-broker [--state-dir DIR]
+       sheprd-remote-control signing-key
+       sheprd-remote-control -Y ... (Git's gpg.ssh.program in Sheprd's chats)
 
 Serves this computer's Herdr chats to paired phones over HTTPS. Sheprd
 starts it when Remote control is on.
@@ -336,6 +351,13 @@ Options:
   --relay-pin PIN          Trust only this QUIC certificate on the --relay
                            before it: its SHA-256 in base64url, as Sheprd's
                            signed relay list gives it
+  --web-share              Serve the web app at a public HTTPS address under
+                           the first relay's web zone, with a certificate
+                           from Let's Encrypt that only this computer holds
+  --acme-directory URL     Get web share certificates from this ACME
+                           directory instead, such as Let's Encrypt staging
+  --acme-root FILE         Trust that directory's HTTPS with this PEM root,
+                           for a private ACME CA
   --no-bonjour             Do not advertise over Bonjour; phones then pair
                            by QR code only (on macOS, Sheprd advertises
                            while its pairing dialog is open instead)
@@ -383,7 +405,10 @@ Their state directory defaults to the one Sheprd on this computer uses.
 ";
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, ParseError> {
-    let mut args = args.into_iter().skip(1);
+    let mut args = args.into_iter().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "-Y") {
+        return Ok(Invocation::SignGit(args.collect()));
+    }
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("serve") => {}
         Some(verb @ ("enroll" | "revoke")) => return parse_host(verb == "enroll", args),
@@ -487,6 +512,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
                 offer,
             });
         }
+        Some("signing-key") => return Ok(Invocation::SigningKey),
         Some("fleet") => return parse_fleet(args),
         Some(verb @ ("desktop-pair" | "relay-connect")) => {
             return parse_desktop(verb == "desktop-pair", args);
@@ -514,6 +540,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
     let mut github_cli = false;
     let mut github_hosts = Vec::new();
     let mut push_relay = true;
+    let mut web_share = false;
+    let mut acme_directory = None;
+    let mut acme_root = None;
     let mut relays = Vec::new();
     let mut computer = None;
     let mut demo = false;
@@ -621,6 +650,19 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
             // Service definitions written while it was off by default.
             "--push-relay" => push_relay = true,
             "--no-push-relay" => push_relay = false,
+            "--web-share" => web_share = true,
+            "--acme-directory" => {
+                let directory = text(value("--acme-directory")?, "--acme-directory")?;
+                if !directory.starts_with("https://") {
+                    return Err(ParseError::Value {
+                        option: "--acme-directory",
+                    });
+                }
+                acme_directory = Some(directory);
+            }
+            "--acme-root" => {
+                acme_root = Some(PathBuf::from(text(value("--acme-root")?, "--acme-root")?))
+            }
             "--github-host" => {
                 let host = text(value("--github-host")?, "--github-host")?;
                 if !crate::control::github::valid_host(&host) {
@@ -678,6 +720,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         relays,
         state_dir: state_dir.ok_or(ParseError::NoStateDir)?,
         wsl_catalog,
+        web_share,
+        acme_directory,
+        acme_root,
     })))
 }
 

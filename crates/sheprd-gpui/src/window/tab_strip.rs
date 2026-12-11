@@ -174,7 +174,9 @@ impl SheprdWindow {
                     .map(|t| {
                         let tab = Pick::Herdr(t.tab_id.clone());
                         let shape = TabShape {
-                            lead: herdr_mark(snapshot, t).lead(),
+                            lead: herdr_mark(snapshot, t)
+                                .with_status(self.herdr_tab_status(snapshot, t))
+                                .lead(),
                             zoomed: t.zoomed,
                             muted: silenced.tab(&t.tab_id),
                             locked: self.herdr_tab_has_locks(snapshot, &t.tab_id, cx),
@@ -276,7 +278,8 @@ impl SheprdWindow {
                 let lock = self.herdr_tab_lock_badge(snapshot, &id, label.as_ref(), cx);
                 let face = TabFace {
                     label,
-                    mark: herdr_mark(snapshot, tab),
+                    mark: herdr_mark(snapshot, tab)
+                        .with_status(self.herdr_tab_status(snapshot, tab)),
                     zoomed: tab.zoomed,
                     muted,
                     lock,
@@ -410,6 +413,7 @@ impl SheprdWindow {
             .flex()
             .flex_none()
             .relative()
+            .child(crate::tour::probe_union(&self.tour.anchors.tabs))
             .bg(self.fill().panel(self.theme.surface))
             .text_color(rgb(self.theme.foreground))
             .when(self.tab_drag_in(slot.id), |strip| {
@@ -720,17 +724,16 @@ impl SheprdWindow {
             .child(div().max_w(px(360.)).px_4().text_center().child(note))
             // The group in use carries the window's flash, as a page's
             // toolbar and the terminal do.
-            .children(self.flash_shown().filter(|_| self.flash_in_slot(slot)).map(
-                |(flash, shown)| {
-                    div()
-                        .debug_selector(|| "flash".into())
-                        .opacity(shown)
-                        .max_w_full()
-                        .truncate()
-                        .text_color(rgb(flash.accent(&self.theme)))
-                        .child(flash.text.clone())
-                },
-            ))
+            .children(self.inline_flash_shown(slot).map(|(flash, shown)| {
+                div()
+                    .debug_selector(|| "flash".into())
+                    .opacity(shown)
+                    .max_w_full()
+                    .truncate()
+                    .text_color(rgb(flash.accent(&self.theme)))
+                    .child(flash.text.clone())
+            }))
+            .children(self.render_sticky_flash(slot, cx))
             .when(elsewhere, |stand_in| {
                 stand_in.child(
                     div()
@@ -939,6 +942,7 @@ fn herdr_mark(
         .map(|agent| AgentIcon::from_identity(agent.agent.as_deref()));
     Mark::Herdr {
         status: tab.agent_status,
+        mark: None,
         agent,
     }
 }

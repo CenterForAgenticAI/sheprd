@@ -47,9 +47,9 @@ pub(crate) enum RailEffect {
     ChatInspect(String),
     ChatStop(String),
     OpenUrl(String),
-    ChatDraftGreptile(String),
-    ChatRefreshGreptile,
-    ChatTriggerGreptile,
+    ChatDraftReview(String),
+    ChatRefreshReviews,
+    ChatTriggerReview,
 }
 
 /// What [`ChatRailHost::poll`] drained from the worker.
@@ -80,10 +80,18 @@ struct Inbox {
     stopped: bool,
 }
 
+/// A pane's tree, with the snapshot it drew and how many of the rail's
+/// messages were heard by then.
+struct Drawn {
+    generation: u64,
+    heard: u64,
+    tree: Option<Node>,
+}
+
 #[derive(Default)]
 struct Outbox {
-    /// Latest rendered tree and acknowledged generation per pane.
-    trees: HashMap<String, (u64, Option<Node>)>,
+    /// Latest rendered tree per pane.
+    trees: HashMap<String, Drawn>,
     /// Panes pruned after closing or eviction.
     removed: Vec<String>,
     /// Why the last `update` or `view` failed; `Some(None)` clears it once a
@@ -170,7 +178,9 @@ pub(crate) struct PaneStamp {
     pub(crate) changed_len: usize,
     pub(crate) tick_sec: u64,
     pub(crate) locale: Option<sheprd_i18n::Locale>,
-    pub(crate) greptile_rev: u64,
+    pub(crate) reviews_rev: u64,
+    /// The checkout's own pull request, which changes with its branch.
+    pub(crate) own_pull: Option<String>,
 }
 
 /// Window-side coordinator for the Luau chat rail.
@@ -182,6 +192,9 @@ pub(crate) struct ChatRailHost {
     live: HashSet<String>,
     trees: HashMap<String, Option<Node>>,
     pending: HashSet<String>,
+    /// Messages sent to the worker, and each pane's latest by its number.
+    sent: u64,
+    asked: HashMap<String, u64>,
     generation: u64,
     load_error: Option<Error>,
     call_error: Option<Error>,
@@ -200,6 +213,7 @@ impl ChatRailHost {
         self.live.clear();
         self.trees.clear();
         self.pending.clear();
+        (self.sent, self.asked) = Default::default();
         self.load_error = None;
         self.call_error = None;
         self.log.clear();
@@ -239,6 +253,7 @@ impl ChatRailHost {
         self.offered.retain(|pane, _| visible_ids.contains(pane));
         self.stamps.retain(|pane, _| visible_ids.contains(pane));
         self.trees.retain(|pane, _| self.live.contains(pane));
+        self.asked.retain(|pane, _| self.live.contains(pane));
         self.pending.retain(|pane| visible_ids.contains(pane));
         if self.offered.len() != previous_len {
             changed = true;
@@ -295,6 +310,7 @@ impl ChatRailHost {
         let previous_len = self.offered.len();
         self.offered.retain(|pane, _| panes.contains_key(pane));
         self.trees.retain(|pane, _| self.live.contains(pane));
+        self.asked.retain(|pane, _| self.live.contains(pane));
         self.pending.retain(|pane| panes.contains_key(pane));
         if self.offered.len() != previous_len {
             changed = true;
@@ -329,7 +345,15 @@ impl ChatRailHost {
             return Err(super::Error::NotRunning("chat-rail".to_owned()));
         };
         self.pending.insert(pane_id.to_owned());
-        handle.send(pane_id.to_owned(), msg)
+        handle.send(pane_id.to_owned(), msg)?;
+        self.sent += 1;
+        self.asked.insert(pane_id.to_owned(), self.sent);
+        Ok(())
+    }
+
+    /// Whether `pane_id`'s tree was drawn after its latest message.
+    pub(crate) fn answered(&self, pane_id: &str) -> bool {
+        !self.asked.contains_key(pane_id)
     }
 
     /// Drains rendered trees, errors, and click effects from the worker.
@@ -348,7 +372,16 @@ impl ChatRailHost {
             }
             self.pending.remove(&pane);
         }
-        for (pane, (ack_gen, tree)) in outbox.trees {
+        for (pane, drawn) in outbox.trees {
+            let Drawn {
+                generation: ack_gen,
+                heard,
+                tree,
+            } = drawn;
+            if self.asked.get(&pane).is_some_and(|asked| *asked <= heard) {
+                self.asked.remove(&pane);
+                polled.changed = true;
+            }
             if self.offered.contains_key(&pane) {
                 let latest_gen = self.offered.get(&pane).map_or(0, |(g, _)| *g);
                 if ack_gen >= latest_gen {
@@ -424,6 +457,7 @@ struct RailWorker {
     touched: HashMap<String, u64>,
     touch_seq: u64,
     timers: Vec<(Instant, String, Data)>,
+    heard: u64,
 }
 
 impl RailWorker {
@@ -439,6 +473,7 @@ impl RailWorker {
             touched: HashMap::new(),
             touch_seq: 0,
             timers: Vec::new(),
+            heard: 0,
         }
     }
 
@@ -518,6 +553,7 @@ impl RailWorker {
             }
 
             for (pane, msg) in inbox.messages {
+                self.heard += 1;
                 if self.panes.contains_key(&pane) && self.update_pane(&pane, &msg, true) {
                     dirty_panes.insert(pane);
                 }
@@ -701,14 +737,14 @@ impl RailWorker {
                         Effect::OpenUrl(url) if from_user => {
                             out_effects.push(RailEffect::OpenUrl(url));
                         }
-                        Effect::ChatDraftGreptile(finding_id) if from_user => {
-                            out_effects.push(RailEffect::ChatDraftGreptile(finding_id));
+                        Effect::ChatDraftReview(finding_id) if from_user => {
+                            out_effects.push(RailEffect::ChatDraftReview(finding_id));
                         }
-                        Effect::ChatRefreshGreptile if from_user => {
-                            out_effects.push(RailEffect::ChatRefreshGreptile);
+                        Effect::ChatRefreshReviews if from_user => {
+                            out_effects.push(RailEffect::ChatRefreshReviews);
                         }
-                        Effect::ChatTriggerGreptile if from_user => {
-                            out_effects.push(RailEffect::ChatTriggerGreptile);
+                        Effect::ChatTriggerReview if from_user => {
+                            out_effects.push(RailEffect::ChatTriggerReview);
                         }
                         Effect::Run(_) => log.push(LogLine {
                             at: SystemTime::now(),
@@ -717,9 +753,9 @@ impl RailWorker {
                         Effect::ChatInspect(_)
                         | Effect::ChatStop(_)
                         | Effect::OpenUrl(_)
-                        | Effect::ChatDraftGreptile(_)
-                        | Effect::ChatRefreshGreptile
-                        | Effect::ChatTriggerGreptile => {
+                        | Effect::ChatDraftReview(_)
+                        | Effect::ChatRefreshReviews
+                        | Effect::ChatTriggerReview => {
                             log.push(LogLine {
                                 at: SystemTime::now(),
                                 text: "chat effect ignored: only a click or a palette command may run chat actions".to_owned(),
@@ -779,7 +815,12 @@ impl RailWorker {
         push_log(&mut outbox, log);
         match result {
             Ok(tree) => {
-                outbox.trees.insert(pane.to_owned(), (revision, tree));
+                let drawn = Drawn {
+                    generation: revision,
+                    heard: self.heard,
+                    tree,
+                };
+                outbox.trees.insert(pane.to_owned(), drawn);
                 // Only clear call_error; keep load_error until a save loads cleanly.
                 outbox.call_error = Some(None);
             }

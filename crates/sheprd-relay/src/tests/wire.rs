@@ -154,23 +154,23 @@ fn an_invitation_carries_its_id_lifetime_and_sealed_bytes() {
 
 #[test]
 fn unknown_kinds_are_refused() {
-    for kind in [0x00, 0x03, 0x10, 0xff] {
+    for kind in [0x00, 0x05, 0x10, 0xff] {
         assert_eq!(Request::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
-    for kind in [0x01, 0x02, 0x24] {
+    for kind in [0x01, 0x02, 0x26] {
         assert_eq!(Message::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
 }
 
 #[test]
 fn statuses_round_trip_and_unknown_bytes_are_none() {
-    for byte in 0..=9 {
+    for byte in 0..=10 {
         assert_eq!(
             Status::from_byte(byte).map(|status| status as u8),
             Some(byte)
         );
     }
-    assert_eq!(Status::from_byte(10), None);
+    assert_eq!(Status::from_byte(11), None);
 }
 
 #[test]
@@ -204,4 +204,83 @@ fn a_card_carries_its_png_with_a_four_byte_length() {
         bytes.extend_from_slice(&u32::try_from(length).unwrap().to_be_bytes());
         assert_eq!(Message::parse(&bytes), Err(error));
     }
+}
+
+#[test]
+fn static_publish_and_delete_requests_round_trip_and_enforce_bounds() {
+    use crate::wire::{MAX_CARD, MAX_STATIC_SHARE, MAX_STATIC_SHARE_SECS};
+
+    let publish = Request::PublishStatic {
+        id: [1; 16],
+        seconds: 86_400,
+        delete_hash: [2; 32],
+        payload_len: 12_345,
+        card_id: [3; 16],
+        card_len: 4_096,
+        token: b"secret-token".to_vec(),
+    };
+    let bytes = publish.encode().unwrap();
+    assert_eq!(bytes[0], 0x03);
+    assert!(bytes.len() <= MAX_REQUEST);
+    assert_eq!(Request::parse(&bytes[..10]), Ok(Parse::Need(78)));
+    assert_eq!(Request::parse(&bytes[..78]), Ok(Parse::Need(bytes.len())));
+    assert_eq!(
+        Request::parse(&bytes),
+        Ok(Parse::Done(publish, bytes.len()))
+    );
+
+    let bad_lifetime = Request::PublishStatic {
+        id: [1; 16],
+        seconds: MAX_STATIC_SHARE_SECS + 1,
+        delete_hash: [2; 32],
+        payload_len: 10,
+        card_id: [0; 16],
+        card_len: 0,
+        token: Vec::new(),
+    };
+    assert_eq!(bad_lifetime.encode(), Err(Malformed::Lifetime));
+
+    let bad_payload = Request::PublishStatic {
+        id: [1; 16],
+        seconds: 60,
+        delete_hash: [2; 32],
+        payload_len: (MAX_STATIC_SHARE as u32) + 1,
+        card_id: [0; 16],
+        card_len: 0,
+        token: Vec::new(),
+    };
+    assert_eq!(bad_payload.encode(), Err(Malformed::StaticShare));
+
+    let bad_card = Request::PublishStatic {
+        id: [1; 16],
+        seconds: 60,
+        delete_hash: [2; 32],
+        payload_len: 10,
+        card_id: [1; 16],
+        card_len: 0,
+        token: Vec::new(),
+    };
+    assert_eq!(bad_card.encode(), Err(Malformed::Card));
+
+    let oversized_card = Request::PublishStatic {
+        id: [1; 16],
+        seconds: 60,
+        delete_hash: [2; 32],
+        payload_len: 10,
+        card_id: [1; 16],
+        card_len: (MAX_CARD as u32) + 1,
+        token: Vec::new(),
+    };
+    assert_eq!(oversized_card.encode(), Err(Malformed::Card));
+
+    let delete = Request::DeleteStatic {
+        id: [4; 16],
+        delete_token: [5; 32],
+        token: b"secret-token".to_vec(),
+    };
+    let bytes = delete.encode().unwrap();
+    assert_eq!(bytes[0], 0x04);
+    assert!(bytes.len() <= MAX_REQUEST);
+    assert_eq!(Request::parse(&bytes[..10]), Ok(Parse::Need(50)));
+    assert_eq!(Request::parse(&bytes), Ok(Parse::Done(delete, bytes.len())));
 }

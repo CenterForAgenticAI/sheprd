@@ -179,6 +179,7 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
         | Request::ShareList
         | Request::SharePreview { .. }
         | Request::ShareCreate { .. }
+        | Request::ShareRelayInfo { .. }
         | Request::ShareRevoke { .. }
         | Request::ShareStopAll => {
             return Response::Error {
@@ -187,6 +188,7 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             };
         }
         Request::Phone(ask) => return Response::Phone(crate::native::drive::answer(state, ask)),
+        Request::Signing(ask) => return Response::Signing(crate::signing::answer(state, ask)),
         Request::VoiceAsks => {
             return Response::VoiceAsks {
                 asks: state.changes.take_voice(),
@@ -904,6 +906,11 @@ fn status(state: &State) -> Status {
         connected: state.connected().len(),
         github_asks: state.lending.asks.queued(),
         voice_asks: state.changes.voice_count(),
+        web: state
+            .relay
+            .as_ref()
+            .and_then(|relay| relay.web_share())
+            .map(|web| Box::new(web.status())),
         relays: state
             .relay
             .as_ref()

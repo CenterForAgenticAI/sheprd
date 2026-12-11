@@ -1,5 +1,16 @@
 use super::*;
 
+use super::super::kept::{MAX_HOST_WORKSPACES, MAX_WORKSPACES, Refused};
+
+/// Keeps workspaces on hosts other than `here` until the room every host
+/// shares is full.
+fn fill_other_hosts(store: &mut Store) {
+    for at in 0..MAX_WORKSPACES {
+        let host = Scope::endpoint(&format!("ssh:other{}", at / MAX_HOST_WORKSPACES));
+        store.keep_workspace(&host, "other", "", false).unwrap();
+    }
+}
+
 fn ids<'a>(store: &'a Store, scope: &'a Scope) -> Vec<&'a str> {
     store
         .kept_workspaces(scope)
@@ -113,14 +124,46 @@ fn kept_workspaces_survive_a_restart_and_a_damaged_one_costs_only_itself() {
 fn the_app_keeps_a_bounded_number_of_workspaces() {
     let scope = Scope::endpoint("here");
     let mut store = Store::default();
-    for _ in 0..super::super::kept::MAX_WORKSPACES {
+    for _ in 0..MAX_HOST_WORKSPACES {
         store.keep_workspace(&scope, "w", "", false).unwrap();
     }
-    assert!(store.keep_workspace(&scope, "w", "", false).is_none());
-    assert!(
-        store
-            .keep_workspace(&scope, "w", &"x".repeat(5000), false)
-            .is_none()
+    assert_eq!(store.kept_room(&scope), 0);
+    assert_eq!(
+        store.keep_workspace(&scope, "w", "", false),
+        Err(Refused::HostFull)
+    );
+    // A folder too long is refused for that, not for want of room.
+    let roomy = Scope::endpoint("roomy");
+    assert_eq!(
+        store.keep_workspace(&roomy, "w", &"x".repeat(5000), false),
+        Err(Refused::FolderTooLong)
+    );
+}
+
+/// One host's full list leaves the others theirs; the room every host
+/// shares bounds them all.
+#[test]
+fn each_host_keeps_its_own_workspaces_up_to_a_shared_bound() {
+    let (full, other) = (Scope::endpoint("full"), Scope::endpoint("other"));
+    let mut store = Store::default();
+    for _ in 0..MAX_HOST_WORKSPACES {
+        store.keep_workspace(&full, "w", "", false).unwrap();
+    }
+    assert_eq!(store.room_refusal(&full), Some(Refused::HostFull));
+    assert_eq!(
+        store.keep_workspace(&full, "w", "", false),
+        Err(Refused::HostFull)
+    );
+    assert_eq!(store.kept_room(&other), MAX_HOST_WORKSPACES);
+    assert!(store.keep_workspace(&other, "w", "", false).is_ok());
+
+    let mut store = Store::default();
+    fill_other_hosts(&mut store);
+    let here = Scope::endpoint("here");
+    assert_eq!(store.kept_room(&here), 0);
+    assert_eq!(
+        store.keep_workspace(&here, "w", "", false),
+        Err(Refused::AllFull)
     );
 }
 
@@ -372,16 +415,15 @@ fn full_workspace_cap_rescues_or_preserves_herdr_2_tabs_without_ending_terminals
     use sheprd_backend::TerminalId;
 
     let here = Scope::endpoint("local");
-    let other = Scope::endpoint("ssh:other");
 
-    // Case 1: cap reached with kept workspaces on the same host -> rescues to
-    // matching cwd kept workspace without ending terminals.
+    // Case 1: this host's cap reached -> rescues to the matching cwd kept
+    // workspace without ending terminals.
     let mut store = Store::default();
     let matching = store
         .keep_workspace(&here, "matching", "/work/same", false)
         .unwrap();
-    for _ in 1..super::super::kept::MAX_WORKSPACES {
-        store.keep_workspace(&other, "other", "", false).unwrap();
+    for _ in 1..MAX_HOST_WORKSPACES {
+        store.keep_workspace(&here, "other", "", false).unwrap();
     }
     let tab = store
         .open(
@@ -404,12 +446,10 @@ fn full_workspace_cap_rescues_or_preserves_herdr_2_tabs_without_ending_terminals
     assert_eq!(store.get(tab).unwrap().workspace_id, matching);
     assert!(!store.has_ending());
 
-    // Case 2: all 64 kept workspaces belong to another host, but a Herdr 1
-    // workspace survives on this host -> rescues to that Herdr 1 workspace.
+    // Case 2: other hosts fill the shared cap, but a Herdr 1 workspace
+    // survives on this host -> rescues to that Herdr 1 workspace.
     let mut store = Store::default();
-    for _ in 0..super::super::kept::MAX_WORKSPACES {
-        store.keep_workspace(&other, "other", "", false).unwrap();
-    }
+    fill_other_hosts(&mut store);
     let tab = store
         .open(
             here.clone(),
@@ -431,7 +471,7 @@ fn full_workspace_cap_rescues_or_preserves_herdr_2_tabs_without_ending_terminals
     assert_eq!(store.get(tab).unwrap().workspace_id, "w0");
     assert!(!store.has_ending());
 
-    // Case 3: all 64 kept workspaces belong to another host AND no workspace
+    // Case 3: other hosts fill the shared cap AND no workspace
     // remains on this host -> preserves tabs untouched without ending terminals.
     let tab_last = store
         .open(
@@ -476,4 +516,33 @@ fn folder_and_label_checks_follow_the_writes_rules() {
         "the same once cleaned"
     );
     assert!(!store.relabels(&scope, &herdr_app_id("space"), "other"));
+}
+
+/// Every workspace the caps allow reads back after a restart, by the app and
+/// by the remote control daemon, even with the longest folder paths and
+/// every byte of them escaped in the file.
+#[test]
+fn the_most_workspaces_the_caps_allow_read_back() {
+    use sheprd_session::saved::{MAX_CWD_BYTES, MAX_LABEL_CHARS};
+    let cwd = format!("/{}", "\u{1}".repeat(MAX_CWD_BYTES - 1));
+    let workspaces = (0..MAX_WORKSPACES)
+        .map(|index| SavedWorkspace {
+            cwd: cwd.clone(),
+            custom: true,
+            id: format!("space-{index}"),
+            label: "\u{1}".repeat(MAX_LABEL_CHARS),
+            scope: format!("ssh:host-{}", index / MAX_HOST_WORKSPACES),
+        })
+        .collect::<Vec<_>>();
+    assert!(workspaces.iter().all(SavedWorkspace::valid));
+    let bytes = serde_json::to_vec_pretty(&Saved {
+        synced: Default::default(),
+        tabs: Vec::new(),
+        workspaces: workspaces.clone(),
+    })
+    .unwrap();
+    assert!(bytes.len() as u64 <= MAX_FILE_BYTES, "{}", bytes.len());
+    assert_eq!(parse(&bytes).unwrap().workspaces, workspaces);
+    let theirs = sheprd_session::SavedTabs::parse(&bytes).unwrap();
+    assert_eq!(theirs.workspaces("ssh:host-3").count(), MAX_HOST_WORKSPACES);
 }

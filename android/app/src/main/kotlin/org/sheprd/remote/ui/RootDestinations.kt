@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.map
 import org.sheprd.github.GitHubIssueSummary
 import org.sheprd.github.GitHubPullSummary
 import org.sheprd.model.AgentScreen
+import org.sheprd.model.LibraryQuery
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.AgentDriver
@@ -21,6 +22,7 @@ import org.sheprd.remote.ui.github.GitHubScreen
 import org.sheprd.remote.ui.github.IssueDetailView
 import org.sheprd.remote.ui.github.PullRequestDetailView
 import org.sheprd.remote.ui.home.HomeScreen
+import org.sheprd.remote.ui.library.LibraryScreen
 import org.sheprd.remote.ui.settings.SettingsPage
 import org.sheprd.remote.ui.settings.SettingsScreen
 import org.sheprd.remote.ui.terminal.TerminalScreen
@@ -33,7 +35,8 @@ import org.sheprd.remote.ui.workspaces.WorkspacesScreen
 
 /**
  * The screen in front, as an agent driving this app reads it: null for one
- * no `control::phone::Screen` names, such as the voice sheet.
+ * no `control::phone::Screen` names, such as the voice sheet. The account
+ * sheet holds Settings, so it reads as Settings.
  */
 internal fun agentFront(
     tab: RootTab,
@@ -41,9 +44,11 @@ internal fun agentFront(
     detail: DetailRoute?,
     newWorkspace: Pair<String?, String?>?,
     voice: Boolean,
+    accountSheet: Boolean,
 ): AgentDriver.Front? = when {
     newWorkspace != null -> AgentDriver.Front(AgentScreen.NewWorkspace.toJson(), newWorkspace.first)
     voice -> null
+    accountSheet -> AgentDriver.Front(AgentScreen.Settings.toJson())
     else -> when (detail) {
         null -> when (tab) {
             RootTab.HOME -> AgentDriver.Front(AgentScreen.Home.toJson())
@@ -63,6 +68,8 @@ internal fun agentFront(
         // A diff is part of Changes, and a pull request or issue part of the GitHub tab, as before they were pushed.
         is DetailRoute.Diff -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
         is DetailRoute.PullRequest, is DetailRoute.Issue -> AgentDriver.Front(AgentScreen.PullRequests.toJson())
+        // No `control::phone::Screen` names the Library.
+        is DetailRoute.Library -> null
     }
 }
 
@@ -74,14 +81,21 @@ internal class TabRootActions(
     val onOpenComputer: (String) -> Unit,
     val onOpenPullRequest: (GitHubPullSummary) -> Unit,
     val onOpenIssue: (GitHubIssueSummary) -> Unit,
+    val onOpenLibrary: (LibraryQuery) -> Unit,
     val onOpenPair: () -> Unit,
     val onOpenDeployServer: () -> Unit,
     val onDismissFailedDeploy: () -> Unit,
     val onOpenVoice: () -> Unit,
     val onNewWorkspace: (String?, String?) -> Unit,
+    /** Home's search changed: its words, empty while it is closed. */
+    val onSearch: (String) -> Unit,
+    /** Where the person stands, so what is made in the background opens by itself only if they stay. */
+    val place: () -> String,
     val onNewProject: (String) -> Unit,
     val onOpenGitHubSettings: () -> Unit,
     val onSettingsPageChange: (SettingsPage) -> Unit,
+    /** Leaves Settings where it lies over a tab; null where it is a tab itself. */
+    val onLeaveSettings: (() -> Unit)?,
 )
 
 @Composable
@@ -89,6 +103,7 @@ internal fun TabRootContent(
     tab: RootTab,
     scrollToTopTrigger: Int,
     settingsPage: SettingsPage,
+    settingsRoot: SettingsPage,
     fleet: FleetController,
     activity: FragmentActivity?,
     deploying: DeployingServerRow?,
@@ -102,10 +117,13 @@ internal fun TabRootContent(
             onOpenChat = actions.onOpenChat,
             onOpenTerm = actions.onOpenTerm,
             onOpenWorkspace = actions.onOpenWorkspace,
+            onOpenLibrary = actions.onOpenLibrary,
             onOpenPair = actions.onOpenPair,
             onOpenDeployServer = actions.onOpenDeployServer,
             onOpenVoice = actions.onOpenVoice,
             onNewWorkspace = { actions.onNewWorkspace(null, null) },
+            onSearch = actions.onSearch,
+            place = actions.place,
         )
 
         RootTab.WORKSPACES -> WorkspacesScreen(
@@ -135,7 +153,9 @@ internal fun TabRootContent(
             fleet = fleet,
             activity = activity,
             initialPage = settingsPage,
+            rootPage = settingsRoot,
             onPageChange = actions.onSettingsPageChange,
+            onBack = actions.onLeaveSettings,
             scrollToTopTrigger = scrollToTopTrigger,
             onOpenPair = actions.onOpenPair,
             onOpenDeployServer = actions.onOpenDeployServer,
@@ -163,6 +183,8 @@ internal fun DetailContent(
             onBack = onBack,
             onOpenWorkspace = { onPush(DetailRoute.Workspace(it)) },
             onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+            onOpenPullRequest = { onPush(DetailRoute.PullRequest(it)) },
+            onOpenRoute = { onPush(DetailRoute.of(it)) },
         )
 
         is DetailRoute.Term -> TerminalScreen(
@@ -234,5 +256,13 @@ internal fun DetailContent(
                 onOpenBrowser = { url -> openWebLink(context, url, settings.linkOpening) },
             )
         }
+
+        is DetailRoute.Library -> LibraryScreen(
+            fleet = fleet,
+            initial = route.query,
+            onBack = onBack,
+            onOpenChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
+            onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+        )
     }
 }

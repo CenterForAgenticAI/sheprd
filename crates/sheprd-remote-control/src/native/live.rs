@@ -366,11 +366,13 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
     let mut load = state.load.clone();
     let mut tags = state.tags.subscribe();
     let mut shortcuts = state.shortcuts.subscribe();
+    let mut recent_workspace = state.recent_workspace.subscribe();
     let mut labels = state.labels.subscribe();
     let mut favorites = state.favorites.subscribe();
     let mut opened = state.opened.changed();
     let mut lending = state.lending.watch();
     let mut previews = state.previews.watch();
+    let mut signing = state.signing.watch();
     let mut sent = None;
     loop {
         state.lending.checkouts.want();
@@ -396,9 +398,11 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
                 changed = displays.changed() => if changed.is_err() { return } else { break },
                 changed = tags.changed() => if changed.is_err() { return } else { break },
                 changed = shortcuts.changed() => if changed.is_err() { return } else { break },
+                changed = recent_workspace.changed() => if changed.is_err() { return } else { break },
                 changed = labels.changed() => if changed.is_err() { return } else { break },
                 changed = favorites.changed() => if changed.is_err() { return } else { break },
                 changed = opened.changed() => if changed.is_err() { return } else { break },
+                changed = signing.changed() => if changed.is_err() { return } else { break },
                 changed = previews.changed() => if changed.is_err() { return } else { break },
                 changed = lending.changed() => if changed { break } else { return },
                 // A stopped sampler leaves the last figures standing.

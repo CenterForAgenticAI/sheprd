@@ -878,7 +878,7 @@ fn try_deliver_to_new_chat(
         }
         match &pane.session.transcript().status {
             Status::Idle => {}
-            Status::Failed { message }
+            Status::Failed { message, .. }
             | Status::Exited {
                 message,
                 restarts: false,

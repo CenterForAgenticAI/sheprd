@@ -95,6 +95,8 @@ fn prepared_custom_palette_keeps_each_authoritative_status_color() {
         edge_rail: false,
         colors: [0x112233, 0x223344, 0x334455, 0x445566, 0x556677],
         fade: 1f32.to_bits(),
+        mark: None,
+        quiet: false,
     };
     for (status, expected) in [
         (AgentStatus::Unknown, 0x112233),

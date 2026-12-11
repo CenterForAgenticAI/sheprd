@@ -1,7 +1,45 @@
 name: Release
-run-name: Release ${{ inputs.channel }} @ ${{ inputs.expected_sha }} [${{ inputs.request_id }}]
+run-name: Release ${{ inputs.channel || 'beta' }} @ ${{ inputs.expected_sha || github.sha }} [${{ inputs.request_id || 'main' }}]
 
+# Every merge to main that changes the desktop app publishes a beta. A stable
+# release is dispatched (just release) or promoted from a beta (promote.yml).
 on:
+  push:
+    branches: [main]
+    paths:
+      # What ci-changes.sh calls code. Keep it identical to ci.yml's
+      # push list: ci-gate needs a full CI run for the same commit.
+      - 'crates/**'
+      - 'assets/**'
+      # The macOS helpers and the agents the app installs in virtual machines.
+      - 'macos/**'
+      - 'linux/**'
+      - 'LICENSE'
+      - 'NOTICE'
+      - '.cargo/**'
+      - 'scripts/**'
+      - '.github/workflows/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'rustfmt.toml'
+      - '.rustfmt.toml'
+      - 'clippy.toml'
+      - '.clippy.toml'
+      - 'justfile'
+      - 'mise.toml'
+      - 'cliff.toml'
+      - '!**/*.md'
+      - '!assets/social-preview-*'
+      - '!assets/icons/sheprd-icon-badge.*'
+      - '!.github/workflows/site.yml'
+      # Embedded in, shipped with, or tested by the crates, Markdown and all.
+      - 'crates/*/prompts/**'
+      - 'crates/sheprd-gpui/SOUND-NOTICE.md'
+      - 'crates/sheprd-protocol/NOTICE.md'
+      - 'skills/**'
+      - 'website/site/relays.json'
+      - 'website/site/relays.json.asc'
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -24,9 +62,12 @@ on:
 
 permissions: {}
 
-# Serialize publication and tap updates across versions; never cancel a signer.
+# A merge never cancels the beta still going: it finishes, and only the newest
+# merge waits behind it (GitHub replaces a pending run with a newer one).
+# Dispatched releases keep their own group, serialized with promote.yml, and
+# are never cancelled, by a merge or by each other.
 concurrency:
-  group: manual-release
+  group: ${{ github.event_name == 'push' && 'main-beta' || 'manual-release' }}
   cancel-in-progress: false
 
 defaults:
@@ -37,9 +78,9 @@ jobs:
   audit:
     name: Release Workflow Security
     if: >-
-      github.event_name == 'workflow_dispatch' &&
       github.repository == 'sheprd-labs/sheprd' &&
-      startsWith(github.ref, 'refs/heads/release/') &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/'))) &&
       github.actor == 'penso' && github.triggering_actor == 'penso'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -58,9 +99,9 @@ jobs:
   validate:
     needs: audit
     if: >-
-      github.event_name == 'workflow_dispatch' &&
       github.repository == 'sheprd-labs/sheprd' &&
-      startsWith(github.ref, 'refs/heads/release/') &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/'))) &&
       github.actor == 'penso' && github.triggering_actor == 'penso'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -79,9 +120,9 @@ jobs:
       - id: validate
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SHA: ${{ github.event_name == 'push' && github.sha || inputs.expected_sha }}
           REQUEST_ID: ${{ inputs.request_id }}
-          CHANNEL: ${{ inputs.channel }}
+          CHANNEL: ${{ github.event_name == 'push' && 'beta' || inputs.channel }}
         run: |
           set -euo pipefail
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -90,14 +131,25 @@ jobs:
           [[ "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
           # Dispatched from release/<sha>, so merges to main cannot cancel this
-          # release's CI; the commit must still be one main has reached.
-          [[ "$GITHUB_REF" == "refs/heads/release/$EXPECTED_SHA" ]]
+          # release's CI; the commit must still be one main has reached. A
+          # merge's beta runs on main itself, queued behind the one still going.
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$CHANNEL" == beta ]]
+          else
+            [[ "$GITHUB_REF" == "refs/heads/release/$EXPECTED_SHA" ]]
+          fi
           [[ "$(gh api "repos/sheprd-labs/sheprd/compare/$EXPECTED_SHA...main" --jq .status)" =~ ^(identical|ahead)$ ]]
-          # The calendar version is derived here, never dispatched: today's UTC
-          # date and the next same-day counter after the tags GitHub already has.
+          # The calendar version is derived here, never dispatched: the commit's
+          # UTC date and this run's number, which no other run has. A rerun keeps
+          # both, so one on a later day never puts an older commit ahead.
+          day=$(TZ=UTC git show -s --date=format-local:%Y%m%d --format=%cd HEAD)
           version=$(gh api --paginate repos/sheprd-labs/sheprd/git/matching-refs/tags/v --jq '.[].ref' |
-            python3 scripts/release/next-version.py "$(date -u +%Y%m%d)")
+            python3 scripts/release/next-version.py "$day" "$GITHUB_RUN_NUMBER")
           [[ "$version" =~ ^[1-9][0-9]{7}\.[1-9][0-9]*$ ]]
+          if [[ "$CHANNEL" == stable ]]; then
+            latest=$(gh api repos/sheprd-labs/sheprd/releases/latest --jq .tag_name)
+            python3 scripts/release/check-stable-order.py "v$version" "$latest"
+          fi
           printf 'version=%s\nsha=%s\nchannel=%s\n' "$version" "$EXPECTED_SHA" "$CHANNEL" >> "$GITHUB_OUTPUT"
           printf 'Publishing %s v%s\n' "$CHANNEL" "$version"
       - name: Validate embedded updater public key
@@ -128,10 +180,14 @@ jobs:
   ci-gate:
     needs: validate
     if: >-
-      github.repository == 'sheprd-labs/sheprd' && startsWith(github.ref, 'refs/heads/release/') &&
+      github.repository == 'sheprd-labs/sheprd' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/'))) &&
       github.actor == 'penso' && github.triggering_actor == 'penso'
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    # On main a merge's CI waits behind the run already going, so this can
+    # last for two full runs.
+    timeout-minutes: 350
     permissions:
       actions: read
       contents: read
@@ -152,7 +208,9 @@ jobs:
   nix:
     needs: validate
     if: >-
-      github.repository == 'sheprd-labs/sheprd' && startsWith(github.ref, 'refs/heads/release/') &&
+      github.repository == 'sheprd-labs/sheprd' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/'))) &&
       github.actor == 'penso' && github.triggering_actor == 'penso'
     permissions:
       contents: read
@@ -445,7 +503,9 @@ jobs:
     name: Windows signing (${{ matrix.target }})
     needs: [validate, windows, ci-gate]
     if: >-
-      github.repository == 'sheprd-labs/sheprd' && startsWith(github.ref, 'refs/heads/release/') &&
+      github.repository == 'sheprd-labs/sheprd' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/'))) &&
       github.actor == 'penso' && github.triggering_actor == 'penso' &&
       needs.validate.outputs.windows_signed == 'true'
     strategy:
@@ -586,7 +646,9 @@ jobs:
           persist-credentials: false
       - run: cargo install git-cliff --locked --version 2.12.0
       # Betas that were never promoted fold into this release's notes, so a
-      # stable release lists everything since the previous stable one.
+      # stable release lists everything since the previous stable one. So does
+      # the tag of a beta cancelled before it published: any tag without a
+      # published stable release counts as a beta.
       - name: Generate the changelog and release notes from git history
         env:
           GH_TOKEN: ${{ github.token }}
@@ -594,14 +656,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir release-notes
-          # A plain assignment, so `set -e` stops on a failed request instead
-          # of silently dropping the betas and shortening the notes.
-          prereleases=$(gh api --paginate repos/sheprd-labs/sheprd/releases \
-            --jq '.[] | select(.prerelease and (.draft | not)) | .tag_name | select(test("^v[1-9][0-9]{7}\\.[1-9][0-9]*$"))')
+          # Plain assignments, so `set -e` stops on a failed request instead
+          # of silently changing what the notes cover.
+          stable=$(gh api --paginate repos/sheprd-labs/sheprd/releases \
+            --jq '.[] | select((.prerelease or .draft) | not) | .tag_name')
+          tags=$(git tag --list 'v*')
           betas=()
           while IFS= read -r tag; do
-            if [[ -n "$tag" ]]; then betas+=("$tag"); fi
-          done <<< "$prereleases"
+            [[ "$tag" =~ ^v[1-9][0-9]{7}\.[1-9][0-9]*$ ]] || continue
+            grep -Fxq -- "$tag" <<< "$stable" || betas+=("$tag")
+          done <<< "$tags"
           bash scripts/release/generate-changelog.sh "$VERSION" release-notes ${betas[@]+"${betas[@]}"}
           cat release-notes/RELEASE_NOTES.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -646,7 +710,9 @@ jobs:
     # skipped need skips this job unless its condition checks results itself.
     if: >-
       !cancelled() &&
-      github.repository == 'sheprd-labs/sheprd' && startsWith(github.ref, 'refs/heads/release/') &&
+      github.repository == 'sheprd-labs/sheprd' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/'))) &&
       github.actor == 'penso' && github.triggering_actor == 'penso' &&
       needs.validate.result == 'success' && needs.ci-gate.result == 'success' &&
       needs.nix.result == 'success' &&
@@ -838,7 +904,9 @@ jobs:
     # Like sign: the Windows signing jobs may be skipped, never failed.
     if: >-
       !cancelled() &&
-      github.repository == 'sheprd-labs/sheprd' && startsWith(github.ref, 'refs/heads/release/') &&
+      github.repository == 'sheprd-labs/sheprd' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/'))) &&
       github.actor == 'penso' && github.triggering_actor == 'penso' &&
       needs.validate.result == 'success' && needs.sign.result == 'success' &&
       needs.linux.result == 'success' && needs.metadata.result == 'success' &&
@@ -944,7 +1012,9 @@ jobs:
   publish:
     needs: [validate, attest, changelog]
     if: >-
-      github.repository == 'sheprd-labs/sheprd' && startsWith(github.ref, 'refs/heads/release/') &&
+      github.repository == 'sheprd-labs/sheprd' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/'))) &&
       github.actor == 'penso' && github.triggering_actor == 'penso'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -976,6 +1046,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Again here: rerunning only the failed jobs skips validate, and a
+          # newer stable release may have come out since.
+          if [[ "$CHANNEL" == stable ]]; then
+            latest=$(gh api repos/sheprd-labs/sheprd/releases/latest --jq .tag_name)
+            python3 scripts/release/check-stable-order.py "v$VERSION" "$latest"
+          fi
           python3 - <<'PY'
           import os, urllib.error, urllib.request
           tag = "v" + os.environ["VERSION"]

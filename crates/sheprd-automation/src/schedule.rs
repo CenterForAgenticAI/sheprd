@@ -1,6 +1,8 @@
 //! When a trigger fires: a time of day on some days, an interval, a cron
 //! expression, or only when someone starts it. Every trigger can also be
-//! started by hand; `Manual` is the one with no schedule at all.
+//! started by hand; `Manual` is the one with no schedule at all, `Commit`
+//! fires on a space's new commit and `PullRequest` on what GitHub says of a
+//! pull request, rather than on the clock.
 
 use serde::Serialize;
 use std::{fmt, time::Duration};
@@ -14,10 +16,110 @@ pub use next::{Due, LATE_AFTER, due};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 pub enum Schedule {
-    At { time: ClockTime, days: Days },
-    Cron { cron: Cron },
-    Every { seconds: u64 },
+    At {
+        time: ClockTime,
+        days: Days,
+    },
+    Cron {
+        cron: Cron,
+    },
+    Every {
+        seconds: u64,
+    },
+    /// A new commit (or push) settled in an open space for `debounce` seconds.
+    Commit {
+        on: CommitEvent,
+        debounce: u64,
+    },
+    /// GitHub reports that a pull request reached a state.
+    PullRequest {
+        on: PrEvent,
+        prs: PrScope,
+    },
     Manual,
+}
+
+/// The state of a pull request `sheprd.on_pr` fires on, once per commit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrEvent {
+    Approved,
+    ChangesRequested,
+    /// A check failed, whether or not others still run.
+    CheckFailed,
+    /// Its checks finished and at least one failed.
+    #[default]
+    CiFailed,
+    /// Its checks finished and all passed.
+    CiPassed,
+    Conflicts,
+}
+
+impl PrEvent {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "approved" => Some(Self::Approved),
+            "changes_requested" => Some(Self::ChangesRequested),
+            "check_failed" => Some(Self::CheckFailed),
+            "ci_failed" => Some(Self::CiFailed),
+            "ci_passed" => Some(Self::CiPassed),
+            "conflicts" => Some(Self::Conflicts),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Approved => "approved",
+            Self::ChangesRequested => "changes_requested",
+            Self::CheckFailed => "check_failed",
+            Self::CiFailed => "ci_failed",
+            Self::CiPassed => "ci_passed",
+            Self::Conflicts => "conflicts",
+        }
+    }
+}
+
+/// Which open pull requests `sheprd.on_pr` watches. Never those from forks:
+/// anyone can open one, and the trigger may start agents with nobody looking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrScope {
+    /// Those with an opened agent on their branch.
+    #[default]
+    WithAgent,
+    All,
+}
+
+impl PrScope {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "with_agent" => Some(Self::WithAgent),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+}
+
+/// What `sheprd.on_commit` watches in each open space.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CommitEvent {
+    /// The space's `HEAD` moved to a new commit.
+    #[default]
+    Commit,
+    /// The branch's upstream (`@{upstream}`) moved, as after a push.
+    Push,
+}
+
+impl CommitEvent {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "commit" => Some(Self::Commit),
+            "push" => Some(Self::Push),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for Schedule {
@@ -30,6 +132,25 @@ impl fmt::Display for Schedule {
                 "every {}",
                 format_duration(Duration::from_secs(*seconds))
             ),
+            Self::Commit { on, debounce } => {
+                let event = match on {
+                    CommitEvent::Commit => "on every commit",
+                    CommitEvent::Push => "on every push",
+                };
+                write!(
+                    f,
+                    "{event}, {} after the last one",
+                    format_duration(Duration::from_secs(*debounce))
+                )
+            }
+            Self::PullRequest { on, .. } => f.write_str(match on {
+                PrEvent::Approved => "when a PR is approved",
+                PrEvent::ChangesRequested => "when a PR gets changes requested",
+                PrEvent::CheckFailed => "at the first failed check on a PR",
+                PrEvent::CiFailed => "when CI fails on a PR",
+                PrEvent::CiPassed => "when CI passes on a PR",
+                PrEvent::Conflicts => "when a PR conflicts with its base",
+            }),
             Self::Manual => f.write_str("manual only"),
         }
     }

@@ -59,3 +59,15 @@ fn checkout_status_prefers_unopened_commits_past_a_merged_pr() -> anyhow::Result
     ));
     Ok(())
 }
+
+#[test]
+fn a_search_names_a_pull_request_by_its_number_alone() {
+    for query in ["2206", "#2206", "PR 2206", "pr#2206", " Pr #2206 "] {
+        assert_eq!(number_query(query), Some("2206"), "{query}");
+    }
+    for query in [
+        "", "#", "pr", "v2206", "22 06", "print", "2206 fix", "é2206",
+    ] {
+        assert_eq!(number_query(query), None, "{query}");
+    }
+}

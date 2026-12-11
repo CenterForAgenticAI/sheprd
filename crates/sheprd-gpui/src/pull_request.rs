@@ -12,6 +12,19 @@ pub(crate) struct Shared(pub(crate) Rc<RefCell<Store>>);
 
 impl gpui::Global for Shared {}
 
+/// The digits a search for a pull request by number gives: `2206`, `#2206`,
+/// or `PR 2206`; `None` for any other search.
+pub(crate) fn number_query(query: &str) -> Option<&str> {
+    let query = query.trim();
+    let named = query
+        .get(..2)
+        .filter(|word| word.eq_ignore_ascii_case("pr"))
+        .map_or(query, |_| query[2..].trim_start());
+    let digits = named.strip_prefix('#').unwrap_or(named);
+    (!digits.is_empty() && digits.len() <= 20 && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(digits)
+}
+
 /// Canonical lookup key for a checkout whose repository key and branch are
 /// known. Shared by kept workspaces (sidebar) and shown core panes (titlebar)
 /// so both read and refresh the same entry in [`Store`]. Remote POSIX paths

@@ -9,6 +9,19 @@ use std::time::Duration;
 /// can hold, while holding back one caller rotating through its /64s.
 pub const WIDE_SHARE: usize = 16;
 
+/// Default longest lifetime of an encrypted static session snapshot on a
+/// public relay (no listen token required): 1 hour.
+pub const DEFAULT_PUBLIC_STATIC_SHARE_DURATION: Duration = Duration::from_secs(60 * 60);
+/// Default longest lifetime of an encrypted static session snapshot on a
+/// private relay (listen token required): 24 hours.
+pub const DEFAULT_PRIVATE_STATIC_SHARE_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
+/// Upper ceiling an operator may set for `--max-static-share-duration`: 7 days.
+pub const MAX_STATIC_SHARE_DURATION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// Default total bytes held for static session snapshots (and their cards).
+pub const DEFAULT_STATIC_SHARE_BYTES: usize = 64 * 1024 * 1024;
+/// Upper ceiling an operator may set for `--max-static-share-bytes`: 1 GiB.
+pub const MAX_STATIC_SHARE_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// The bounds a relay enforces. A bandwidth of zero means unlimited.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Limits {
@@ -58,10 +71,33 @@ pub struct Limits {
     pub max_sessions_per_key: usize,
     /// Sessions open at once to one listener.
     pub max_sessions_per_route: usize,
+    /// Longest lifetime of an encrypted static session snapshot; zero means
+    /// static shares are disabled.
+    pub max_static_share_duration: Duration,
+    /// Total bytes held in memory for encrypted static session snapshots and
+    /// their link-preview cards.
+    pub max_static_share_bytes: usize,
     /// Bytes per second each way within one session.
     pub session_bandwidth: u64,
     /// Bytes per second each way across every session.
     pub total_bandwidth: u64,
+    /// Listeners that may have web shares enabled at once on this relay.
+    pub max_web_hosts: usize,
+    /// Distinct hosts that may publish a DNS-01 ACME challenge through this
+    /// relay in a rolling 7-day window. Bounds wildcard certificate issuance
+    /// against the zone's shared CA weekly budget (e.g. Let's Encrypt's 50
+    /// certificates per registered domain per week) even across listener churn.
+    pub max_acme_hosts_per_week: usize,
+    /// Browsers' connections open at once to one listener's web shares,
+    /// counted apart from its devices' sessions so visitors cannot crowd
+    /// its owner out. Stays well under `wire::MAX_STREAMS` minus
+    /// `max_sessions_per_route` and within half of one listener IP's buffer
+    /// share so a saturated web share still leaves paired phones full QUIC
+    /// stream and buffer headroom.
+    pub max_web_sessions_per_route: usize,
+    /// Connections one address may open to web shares per minute, and the
+    /// rate one route accepts across all addresses; a quarter of it at once.
+    pub web_visits_per_minute: u32,
 }
 
 impl Default for Limits {
@@ -86,8 +122,14 @@ impl Default for Limits {
             max_sessions_per_ip: 64,
             max_sessions_per_key: 4,
             max_sessions_per_route: 32,
+            max_static_share_duration: DEFAULT_PUBLIC_STATIC_SHARE_DURATION,
+            max_static_share_bytes: DEFAULT_STATIC_SHARE_BYTES,
             session_bandwidth: 4 * 1024 * 1024,
             total_bandwidth: 64 * 1024 * 1024,
+            max_web_hosts: 32,
+            max_acme_hosts_per_week: 25,
+            max_web_sessions_per_route: 16,
+            web_visits_per_minute: 240,
         }
     }
 }

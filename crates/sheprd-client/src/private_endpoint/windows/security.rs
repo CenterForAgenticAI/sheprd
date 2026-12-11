@@ -18,8 +18,10 @@ use windows_sys::Win32::{
     Foundation::{HANDLE, HLOCAL, LocalFree},
     Security::{
         Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT},
-        GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY,
-        TOKEN_USER, TokenUser,
+        GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
+        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_INFORMATION_CLASS,
+        TOKEN_MANDATORY_LABEL, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenIntegrityLevel,
+        TokenOwner, TokenUser,
     },
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
@@ -70,7 +72,62 @@ pub fn user_sid() -> io::Result<String> {
     Ok(SID.get_or_init(|| sid).clone())
 }
 
+/// The SID a kernel object this process creates without naming an owner
+/// gets as its owner: the token's default owner. It is the user, except for a
+/// full administrator token (UAC off, or the built-in Administrator), whose
+/// default owner is the `Administrators` group. A token's default owner is
+/// set at logon and only a group the token holds may stand for it, so it is
+/// read once and kept.
+pub(crate) fn default_owner_sid() -> io::Result<String> {
+    static SID: OnceLock<String> = OnceLock::new();
+    if let Some(sid) = SID.get() {
+        return Ok(sid.clone());
+    }
+    let sid = read_default_owner_sid()?;
+    Ok(SID.get_or_init(|| sid).clone())
+}
+
 fn read_user_sid() -> io::Result<String> {
+    let buffer = token_information(TokenUser)?;
+    // SAFETY: on success the buffer starts with a `TOKEN_USER` whose SID
+    // points into the same buffer, which lives until this function returns.
+    unsafe {
+        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
+        sid_string(user.User.Sid)
+    }
+}
+
+fn read_default_owner_sid() -> io::Result<String> {
+    let buffer = token_information(TokenOwner)?;
+    // SAFETY: the buffer starts with a `TOKEN_OWNER` whose SID points into
+    // the same buffer, which lives until this function returns.
+    unsafe {
+        let owner = &*buffer.as_ptr().cast::<TOKEN_OWNER>();
+        sid_string(owner.Owner)
+    }
+}
+
+/// This process's mandatory integrity level, as the last sub-authority of its
+/// label SID: `0x1000` low, `0x2000` medium, `0x3000` high.
+pub(crate) fn integrity_rid() -> io::Result<u32> {
+    let buffer = token_information(TokenIntegrityLevel)?;
+    // SAFETY: on success the buffer starts with a `TOKEN_MANDATORY_LABEL`
+    // whose SID points into the same buffer, alive for this block. The count
+    // is checked before the last sub-authority is read, so its index is valid.
+    unsafe {
+        let label = &*buffer.as_ptr().cast::<TOKEN_MANDATORY_LABEL>();
+        let sid = label.Label.Sid;
+        let count = *GetSidSubAuthorityCount(sid);
+        let last = u32::from(count)
+            .checked_sub(1)
+            .ok_or(io::ErrorKind::InvalidData)?;
+        Ok(*GetSidSubAuthority(sid, last))
+    }
+}
+
+/// One class of this process token's information, in `u64` units so the
+/// buffer is aligned for the structure and SID the system writes into it.
+fn token_information(class: TOKEN_INFORMATION_CLASS) -> io::Result<Vec<u64>> {
     let mut raw: HANDLE = ptr::null_mut();
     // SAFETY: the current-process pseudo handle needs no closing, and `raw`
     // is a live out pointer.
@@ -84,20 +141,19 @@ fn read_user_sid() -> io::Result<String> {
     unsafe {
         GetTokenInformation(
             token.as_raw_handle(),
-            TokenUser,
+            class,
             ptr::null_mut(),
             0,
             &mut needed,
         )
     };
-    // `u64` units keep the buffer aligned for `TOKEN_USER` and its SID.
     let mut buffer = vec![0_u64; (needed as usize).div_ceil(8).max(1)];
     let len = u32::try_from(buffer.len() * 8).map_err(|_| io::ErrorKind::InvalidData)?;
     // SAFETY: `buffer` is writable for `len` bytes and outlives the call.
     let filled = unsafe {
         GetTokenInformation(
             token.as_raw_handle(),
-            TokenUser,
+            class,
             buffer.as_mut_ptr().cast(),
             len,
             &mut needed,
@@ -106,12 +162,7 @@ fn read_user_sid() -> io::Result<String> {
     if filled == 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: on success the buffer starts with a `TOKEN_USER` whose SID
-    // points into the same buffer, which lives until this function returns.
-    unsafe {
-        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
-        sid_string(user.User.Sid)
-    }
+    Ok(buffer)
 }
 
 /// The SID of the user who owns the kernel object behind `handle`. The

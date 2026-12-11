@@ -23,6 +23,7 @@ fn the_program_is_told_the_file_and_who_wrote_it() {
     let brief = Brief {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
+        find: false,
         copy: None,
         file: PathBuf::from("/tmp/b.md"),
         from: Some(Agent::Codex),
@@ -61,6 +62,7 @@ fn a_typed_line_reads_the_file_from_the_environment() {
     let brief = Brief {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
+        find: false,
         copy: None,
         file: PathBuf::from("/a path/with 'quotes'.md"),
         from: Some(Agent::Claude),
@@ -84,7 +86,7 @@ fn a_typed_line_reads_the_file_from_the_environment() {
 /// probe's own word, on a line of its own, says it does.
 #[test]
 fn a_hosts_program_takes_briefs_only_when_its_probe_says_so() {
-    let script = remote::probe_script();
+    let script = remote::probe_script(FILE_OPTION);
     assert!(script.contains("--help"), "{script}");
     assert!(script.contains("grep -q -e --brief-file"), "{script}");
     assert!(script.ends_with("exit 0"), "{script}");
@@ -100,6 +102,7 @@ fn a_brief_is_not_copied_to_this_machine_or_twice() {
     let brief = Brief {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
+        find: false,
         copy: None,
         file: PathBuf::from("/tmp/b.md"),
         from: None,
@@ -124,4 +127,23 @@ fn a_brief_is_not_copied_to_this_machine_or_twice() {
         stage(&copied, &host, &stop),
         Err(Error::NotRemote)
     ));
+}
+
+#[test]
+fn a_search_rides_as_a_brief_does_under_its_own_option() {
+    let find = sheprd_chat_protocol::find::Find {
+        prompt: "Find “2206”".into(),
+        places: String::new(),
+    };
+    let brief = Brief::find(&find).unwrap();
+    let read = std::fs::read(&brief.file).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<sheprd_chat_protocol::find::Find>(&read).unwrap(),
+        find
+    );
+    assert_eq!(brief.args(), ["--find-file", &brief.program_file()]);
+    assert_eq!(brief.remote_words(), "--find-file \"$SHEPRD_BRIEF_FILE\" ");
+    assert!(remote::probe_script(brief.option()).contains("grep -q -e --find-file"));
+    brief.discard();
+    assert!(!brief.file.exists());
 }

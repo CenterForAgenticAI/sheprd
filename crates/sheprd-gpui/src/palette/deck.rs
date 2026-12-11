@@ -74,6 +74,21 @@ pub(super) struct PrPill {
     pub(super) ready: bool,
 }
 
+impl PrPill {
+    pub(super) fn of(pr: &crate::pull_request::PullRequest) -> Self {
+        let tone = pr.tone();
+        Self {
+            label: format!("#{}", pr.number).into(),
+            tone,
+            ready: tone == PrTone::Ready,
+        }
+    }
+
+    fn number(&self) -> Option<u64> {
+        self.label.strip_prefix('#')?.parse().ok()
+    }
+}
+
 /// One compact action button rendered inline on a blocked agent row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct InlineOption {
@@ -137,6 +152,8 @@ pub(super) struct RowMeta {
     /// Populated only when more than one host is configured.
     pub(super) host: Option<SharedString>,
     pub(super) pr: Option<PrPill>,
+    /// The numbers of every pull request the row's space holds.
+    pub(super) pulls: Vec<u64>,
     pub(super) time: Option<RowTime>,
     pub(super) snippet: Option<SharedString>,
     pub(super) inline_prompt: Option<InlinePrompt>,
@@ -423,6 +440,11 @@ pub(super) fn apply_chat_meta(
         meta.inline_prompt = prompt;
         meta.answered = was_answered;
     }
+    for pull in &transcript.pull_requests {
+        if !meta.pulls.contains(&pull.number) {
+            meta.pulls.push(pull.number);
+        }
+    }
     if meta.snippet.is_none() {
         meta.snippet = latest_chat_snippet(transcript);
     }
@@ -516,9 +538,11 @@ impl SheprdWindow {
         &self,
         entries: &mut [Entry],
         answered: &HashSet<(String, PermissionId)>,
+        cx: &gpui::App,
     ) {
         let multi_host = self.endpoints.len() > 1;
         let style = &self.config.sidebar_style;
+        self.enrich_palette_pulls(entries, cx);
 
         for entry in entries.iter_mut() {
             match &entry.action {
@@ -569,6 +593,11 @@ impl SheprdWindow {
                             entry.deck.project = workspace_project_label(workspace);
                         }
                         entry.deck.pr = self.lookup_workspace_pr(ep_index, workspace);
+                        if let Some(number) = entry.deck.pr.as_ref().and_then(PrPill::number)
+                            && !entry.deck.pulls.contains(&number)
+                        {
+                            entry.deck.pulls.push(number);
+                        }
                     }
                     if let NavigationTarget::Pane(pane_id) = target {
                         if let Some(agent) = snapshot
@@ -696,12 +725,7 @@ impl SheprdWindow {
         let view = self.endpoint_pr_view(endpoint_index)?;
         let input = crate::pull_request::workspace_input(workspace, &view.origin).ok()?;
         let pr = self.menu.pr_cache.peek_input(&view, &input)?;
-        let tone = pr.tone();
-        Some(PrPill {
-            label: format!("#{}", pr.number).into(),
-            tone,
-            ready: tone == PrTone::Ready,
-        })
+        Some(PrPill::of(&pr))
     }
 
     /// Submits an inline answer to a blocked agent's chat without closing the

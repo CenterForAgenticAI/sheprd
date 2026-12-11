@@ -65,6 +65,7 @@ fn every_page_title_is_a_message_under_en_xa() {
             Page::Menu,
             Page::MovePane,
             Page::MoveTab,
+            Page::NavigationHistory,
             Page::OpenCheckout,
             Page::OpenLink,
             Page::Palette,
@@ -88,6 +89,7 @@ fn every_page_title_is_a_message_under_en_xa() {
             Page::Themes,
             Page::Update,
             Page::VersionMismatch,
+            Page::WelcomeBack,
             Page::Workspace,
             Page::WorktreeScript,
         ];

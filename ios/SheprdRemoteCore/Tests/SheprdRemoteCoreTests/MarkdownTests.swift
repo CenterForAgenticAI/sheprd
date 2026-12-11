@@ -17,7 +17,7 @@ import Testing
 
     @Test func anUnclosedFenceIsCodeSoFar() {
         // What a streaming answer looks like halfway through a block.
-        #expect(MarkdownBlock.parse("```\nlet partial") == [.code(language: nil, text: "let partial")])
+        #expect(MarkdownBlock.parse("```\nlet partial") == [.code(language: nil, text: "let partial", closed: false)])
     }
 
     @Test func aLongerFenceNeedsALongerClose() {

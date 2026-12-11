@@ -122,8 +122,10 @@ fn home(state: &Shared, device: &DeviceId) -> Home {
     home.list_browsers(&state.browser_tabs.borrow(), &layout.boot);
     home.list_machines(&state.machines.borrow(), &layout.boot);
     home.list_displays(&state.displays.borrow(), &layout.boot);
+    home.recent_workspace = Some(state.recent_workspace.current()).filter(|made| made.is_usable());
     home.github = Some(state.github.enabled());
     home.github_hosts = github::lent_hosts(state, device);
+    home.signatures = crate::signing::waiting(state, device);
     home
 }
 

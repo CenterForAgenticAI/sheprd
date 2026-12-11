@@ -27,11 +27,14 @@ pub mod phone;
 pub mod pull_requests;
 pub mod push;
 pub mod read;
+pub mod recent_workspace;
 pub mod relays;
 pub mod sharing;
 pub mod shortcuts;
+pub mod signing;
 pub mod tags;
 pub mod usage;
+pub mod vault;
 pub mod voice;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -95,6 +98,7 @@ fn response_timeout(request: &Request) -> Duration {
         // Opening an install link may wait for a relay to start listening.
         Request::InstallLink { .. }
         | Request::ShareCreate { .. }
+        | Request::ShareRelayInfo { .. }
         | Request::SharePreview {
             source: Some(_), ..
         } => SHARE_TIMEOUT,
@@ -467,6 +471,8 @@ pub enum Request {
     SharePreview {
         pane: String,
         #[serde(default)]
+        mode: sharing::ShareMode,
+        #[serde(default)]
         history: sharing::ShareHistory,
         #[serde(default)]
         include_tools: bool,
@@ -485,6 +491,8 @@ pub enum Request {
     ShareCreate {
         pane: String,
         #[serde(default)]
+        mode: sharing::ShareMode,
+        #[serde(default)]
         history: sharing::ShareHistory,
         #[serde(default)]
         include_tools: bool,
@@ -501,6 +509,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<sharing::ShareSource>,
     },
+    /// Queries a configured HTTPS relay's `/v1/info` capabilities for sharing
+    /// (such as its static snapshot maximum duration).
+    ShareRelayInfo {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay: Option<String>,
+    },
     /// Revokes one grant on `share`, or stops the whole share when `grant` is
     /// omitted.
     ShareRevoke {
@@ -511,6 +525,9 @@ pub enum Request {
     /// Owner kill switch: stops every active share and closes guest streams
     /// without touching agents or paired phones.
     ShareStopAll,
+    /// A commit or tag to sign on a paired device (`signing`). An older
+    /// daemon closes without answering.
+    Signing(signing::Ask),
     /// Public identity and relay route of this daemon, for headless server
     /// bootstrapping (`sheprd-remote-control relay-info`).
     RelayInfo,
@@ -612,6 +629,10 @@ pub enum Response {
     },
     SharePreview(sharing::SharePreview),
     ShareCreated(sharing::ShareCreated),
+    ShareRelayInfo {
+        relay: String,
+        static_share_max_secs: Option<u32>,
+    },
     DisplayFrameAsks {
         asks: Vec<displays::DisplayFrameAsk>,
     },
@@ -619,6 +640,7 @@ pub enum Response {
         asks: Vec<machines::FrameAsk>,
     },
     RelayInfo(Box<RelayInfoReport>),
+    Signing(signing::Answer),
 }
 
 /// Public identity and relay info reported by `sheprd-remote-control relay-info`.
@@ -730,6 +752,39 @@ pub struct Status {
     /// absent when it shares none, or the daemon is older.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub shares: std::collections::BTreeMap<String, usize>,
+    /// The web share (`[remote] web_share`), when it is on; an older daemon
+    /// leaves it out. Boxed, as it is rare and the status is kept by value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<Box<WebShareState>>,
+}
+
+/// Where the web share stands (`docs/web-share-plan.md`): this computer's
+/// own web app at a public HTTPS address under its relay's web zone.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "state")]
+pub enum WebShareState {
+    /// Waiting for the first relay to answer.
+    Waiting,
+    /// The first relay offers no web shares.
+    NoZone { relay: String },
+    /// Getting the share's certificate from the ACME CA.
+    Issuing { url: String },
+    /// Browsers reach the web app at `url` until the certificate expires,
+    /// in seconds since the Unix epoch; it is renewed well before.
+    /// `warning` is set if Certificate Transparency lists an unexpired
+    /// certificate for this host that this computer did not request.
+    Ready {
+        url: String,
+        expires: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
+    /// The last attempt failed; another follows.
+    Failed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        error: String,
+    },
 }
 
 /// One relay as `sheprd remote status` shows it: where it stands, and the
@@ -744,6 +799,10 @@ pub struct RelayStatus {
     /// one shared with it. An older daemon leaves it out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub token: bool,
+    /// Longest lifetime (seconds) this relay holds static snapshots, when
+    /// known from `/v1/info`; absent on older daemons or relays without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_share_max_secs: Option<u32>,
 }
 
 impl From<RelayState> for RelayStatus {
@@ -752,6 +811,7 @@ impl From<RelayState> for RelayStatus {
             label: crate::relay_label::RelayLabel::default(),
             state,
             token: false,
+            static_share_max_secs: None,
         }
     }
 }

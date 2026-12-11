@@ -30,7 +30,7 @@ Keep crate descriptions there so this file stays within the 32,768-byte project 
 - Keep session transitions separate from socket scheduling, and connection ownership separate from window rendering.
 - Reuse `ConnectionBridge`, domain targets, geometry helpers, and the test sandbox rather than duplicating their policies.
 - **File size limit: 1,000 lines.** No Rust, Python, shell, or Swift file may exceed it,
-  tests included; `just check-file-size` enforces it in `just ci` and CI's checks job.
+  tests included; `just check-file-size` enforces it in `just ci` and CI's source checks job.
   There is no allowlist: when a change would cross the limit, split the file by
   responsibility in the same change rather than adding an exception.
 - Split modules by responsibility; the line limit is a ceiling, not a reason for arbitrary cuts. Prefer wiring and exports in entry points as code grows; do not perform unrelated file reshuffles.
@@ -53,7 +53,7 @@ Read the linked sections for the change you are making.
 
 Run relevant quick checks expected to take under 10 seconds each, including compilation. Leave longer checks to CI unless requested or needed to investigate a failure. For docs, review commands, paths, and links and run `git diff --check`.
 
-Follow the [verification guidance](docs/engineering-guide.md#verification) for test placement, native UI checks, platform coverage, and PR labels. Before running [opt-in tests](docs/engineering-guide.md#opt-in-tests), check their sandbox and cleanup requirements. Live tests must use an explicitly selected daemon binary. To build and send an over-the-air mobile build of this worktree to a paired phone, run `just ios-ota` (see [ios/README.md](ios/README.md#over-the-air-builds)) or `just android-ota` (see [android/README.md](android/README.md#over-the-air-builds)) and post the returned link in chat (e.g., `[Install with OTA](RETURNED_URL)`).
+Follow the [verification guidance](docs/engineering-guide.md#verification) for test placement, native UI checks, platform coverage, and PR labels. Before running [opt-in tests](docs/engineering-guide.md#opt-in-tests), check their sandbox and cleanup requirements. Live tests must use an explicitly selected daemon binary. To build and send an over-the-air mobile build of this worktree to a paired phone, run `just ios-ota` (see [ios/README.md](ios/README.md#over-the-air-builds)) or `just android-ota` (see [android/README.md](android/README.md#over-the-air-builds)) and post the returned link in chat as an action button (e.g., `::button[Install with OTA](RETURNED_URL)` on its own line).
 
 ## Changelog
 

@@ -186,7 +186,10 @@ pub fn triggers(plan: &Plan) -> Vec<TriggerStatus> {
             schedule: trigger.schedule.to_string(),
             zone: match trigger.schedule {
                 Schedule::At { .. } | Schedule::Cron { .. } => trigger.zone.to_string(),
-                Schedule::Every { .. } | Schedule::Manual => String::new(),
+                Schedule::Every { .. }
+                | Schedule::Commit { .. }
+                | Schedule::PullRequest { .. }
+                | Schedule::Manual => String::new(),
             },
             next: None,
             for_each: trigger.for_each,

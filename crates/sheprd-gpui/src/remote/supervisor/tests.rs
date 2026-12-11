@@ -61,6 +61,7 @@ pub(super) fn status(connected: usize) -> Status {
         github_asks: 0,
         voice_asks: 0,
         shares: Default::default(),
+        web: None,
     }
 }
 

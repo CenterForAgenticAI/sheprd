@@ -33,7 +33,9 @@ fn every_client_command_is_refused_without_changing_the_transcript() {
     let (outbox, queue) = bounded(16);
     let conn = ConnId(1);
     mirror.input(Input::Attach(Attach {
+        caps: ClientCaps::default(),
         conn,
+        delta: false,
         local: false,
         outbox,
         since: None,
@@ -110,7 +112,9 @@ fn slow_clients_are_dropped_instead_of_growing_the_queue() {
     let mut mirror = Mirror::new(transcript(&["one"]), None);
     let (outbox, _queue) = bounded(2);
     mirror.input(Input::Attach(Attach {
+        caps: ClientCaps::default(),
         conn: ConnId(1),
+        delta: false,
         local: false,
         outbox,
         since: None,

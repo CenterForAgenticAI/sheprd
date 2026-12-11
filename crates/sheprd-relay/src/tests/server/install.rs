@@ -72,6 +72,13 @@ async fn an_install_link_writes_its_page_and_manifest_from_its_query_escaped() {
     assert_eq!(headers["cache-control"], "no-store");
     let page = String::from_utf8(body).unwrap();
     assert!(page.contains("<h1>Sheprd &lt;dev&gt;</h1>"));
+    assert!(page.contains(r#"<meta name="color-scheme" content="light dark">"#));
+    assert!(page.contains(
+        r##"<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">"##
+    ));
+    assert!(page.contains(r#"<span class="pill">iOS</span>"#));
+    assert!(page.contains(r#"<p class="bundle">so.pen.app</p>"#));
+    assert!(page.contains("expires 1 hour after creation or refresh on the computer"));
     let install = itms_services(&format!("{base}/manifest.plist?{QUERY}"));
     assert!(install.starts_with("itms-services://?action=download-manifest&url=https%3A%2F%2F"));
     assert!(page.contains(&format!("href=\"{}\"", install.replace('&', "&amp;"))));
@@ -227,7 +234,9 @@ async fn an_android_install_link_serves_a_download_page_and_apk() {
     let page = String::from_utf8(body).unwrap();
     assert!(page.contains("<h1>Sheprd</h1>"));
     assert!(page.contains("Version 1.0.0-debug"));
-    assert!(page.contains(&format!("href=\"{base}/app.apk\"")));
+    // The download link carries the query, so the APK saves under the build's own name.
+    let escaped_query = android_query.replace('&', "&amp;");
+    assert!(page.contains(&format!("href=\"{base}/app.apk?{escaped_query}\"")));
     assert!(!page.contains("itms-services://"));
 
     // Android has no iOS manifest, and unknown platforms are refused.
@@ -251,7 +260,10 @@ async fn an_android_install_link_serves_a_download_page_and_apk() {
     );
 
     // Embedded cross-site requests to app.apk are refused; top-level navigation works.
-    let apk_path = format!("{}/app.apk", link(&route));
+    let apk_path = format!(
+        "{}/app.apk?b=org.sheprd.remote&v=1.0&t=Sheprd%20android%201.0%2Fdebug&p=android",
+        link(&route)
+    );
     let embedded = [
         ("sec-fetch-site", "cross-site"),
         ("sec-fetch-mode", "no-cors"),
@@ -291,7 +303,7 @@ async fn an_android_install_link_serves_a_download_page_and_apk() {
     );
     assert_eq!(
         headers["content-disposition"],
-        "attachment; filename=\"app.apk\""
+        "attachment; filename=\"Sheprd-android-1.0-debug.apk\""
     );
     assert_eq!(body, apk);
 }

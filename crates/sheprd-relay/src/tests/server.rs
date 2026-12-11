@@ -31,11 +31,17 @@ mod relay;
 mod review;
 mod review2;
 mod shared_address;
+mod snapshots;
 mod status_ids;
 #[cfg(feature = "client")]
 mod through;
 mod tokens;
 mod viewer;
+mod web_dns;
+mod web_edge;
+mod web_hub;
+#[cfg(feature = "client")]
+mod web_quic;
 
 pub(crate) use crate::tests::{hello, public, sign, signing_key};
 use crate::{

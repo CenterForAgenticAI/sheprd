@@ -17,8 +17,8 @@ dispatch one that was not asked for.
 ## Choose the version? No.
 
 You do not pick a version and you cannot. The workflow derives
-`vYYYYMMDD.COUNTER` from today's UTC date and the tags already published. A
-second release on the same day becomes `.2`, then `.3`. Do not invent a tag, do
+`vYYYYMMDD.COUNTER` from the commit's UTC date and the tags already published. A
+counter is the workflow's run number, so it grows but skips. Do not invent a tag, do
 not pass one, and do not create a tag locally.
 
 ## Dispatch
@@ -88,6 +88,12 @@ not hit a foreground timeout.
 
 ## Beta, then promote
 
+Betas publish themselves: every merge to main that changes the desktop app runs
+`release.yml` as a beta. A running beta always finishes; merges meanwhile queue,
+and only the newest of them runs next. Nothing to dispatch or approve. A red beta run usually means CI failed on main (`ci-gate`); the next
+merge that passes publishes everything since. `just release-beta` is for a beta
+of a commit later merges would skip.
+
 A beta is a full release published as a GitHub prerelease. Only installs with
 `[updates] channel = "beta"` (Settings > General > Install beta releases) are
 offered it; the stable channel, `/releases/latest` and Homebrew never see it.
@@ -104,12 +110,13 @@ unless the owner asked for it. "Ship a beta" means `release-beta`; "promote" mea
 it refuses anything that is not a published prerelease newer than the latest
 stable, then its `promote` job (environment **`release`**) clears the prerelease
 flag and its `homebrew` job (environment **`homebrew`**) updates the tap. Approve
-both gates as below. A failed beta is not deleted or edited; it is simply never
+the `homebrew` gate as below. A failed beta is not deleted or edited; it is simply never
 promoted, and the next release supersedes it.
 
 Unpromoted betas fold into the next release's notes, so a stable release lists
 everything since the previous stable one. `release.yml` and `promote.yml` share the
-`manual-release` concurrency group: one waits for the other.
+`manual-release` concurrency group: one waits for the other. A merge's beta has
+its own group and never waits for or cancels either.
 
 ## The run stops for approvals
 
@@ -121,13 +128,14 @@ the signed installers), `attest`, `publish`, and finally `homebrew` and `winget`
 Until the `WINDOWS_SIGNING_SUBJECT` repository variable is set, `windows-sign`,
 `windows-smoke` and `winget` are skipped and Windows ships unsigned.
 
-Each environment allows deployments from `main` (for `promote.yml`) and
-`release/*` (for `release.yml`); a release branch outside that rule fails at its
+Each environment allows deployments from `main` (for `promote.yml` and a merge's
+beta) and `release/*` (for a dispatched `release.yml`); a release branch outside that rule fails at its
 first gated job.
 
 `sign`, `windows-sign`, `attest` and `publish` use the **`release`** environment;
 `homebrew` uses the **`homebrew`** environment and `winget` the **`winget`**
-environment. All have required reviewers, so the run pauses at each and waits.
+environment. `homebrew` has a required reviewer, so a stable run pauses there
+and waits; `release` has none, since betas publish on their own.
 `sign` is additionally gated on the actor being `penso`. Betas skip `homebrew`
 and `winget`; `just release-promote` runs both. `winget` only warns until
 `WINGET_TOKEN` is set and the first winget-pkgs version is submitted by hand

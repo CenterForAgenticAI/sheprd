@@ -27,6 +27,7 @@ server = [
     "dep:hyper",
     "dep:hyper-util",
     "dep:if-addrs",
+    "dep:instant-acme",
     "dep:listeners",
     "dep:maud",
     "dep:mdns-sd",
@@ -42,6 +43,7 @@ server = [
     "sheprd-relay/client",
     "dep:sheprd-terminal",
     "dep:sheprd-tunnel",
+    "dep:sheprd-library",
     "dep:sheprd-traces",
     "dep:sheprd-usage",
     "dep:socket2",
@@ -116,6 +118,8 @@ http-body-util = { optional = true, workspace = true }
 hyper          = { features = ["client", "http1", "server"], optional = true, workspace = true }
 hyper-util     = { features = ["service", "tokio"], optional = true, workspace = true }
 if-addrs       = { optional = true, workspace = true }
+# Web shares' wildcard certificates, by DNS-01 through the relay.
+instant-acme   = { optional = true, workspace = true }
 maud           = { optional = true, workspace = true }
 # Advertises the daemon over Bonjour so phones nearby find it to pair.
 mdns-sd        = { optional = true, workspace = true }
@@ -133,7 +137,8 @@ sheprd-session = { optional = true, workspace = true }
 sheprd-terminal = { optional = true, workspace = true }
 sheprd-tmux = { optional = true, workspace = true }
 sheprd-tunnel  = { features = ["tokio"], optional = true, workspace = true }
-sheprd-traces  = { optional = true, workspace = true }
+sheprd-library = { optional = true, workspace = true }
+sheprd-traces  = { features = ["card"], optional = true, workspace = true }
 sheprd-usage   = { optional = true, workspace = true }
 socket2        = { optional = true, workspace = true }
 # This computer's CPU and memory, shown above its workspaces on a phone.

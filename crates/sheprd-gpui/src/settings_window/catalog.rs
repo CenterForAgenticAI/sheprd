@@ -34,9 +34,9 @@ pub(super) enum Availability {
     /// shows nothing else otherwise.
     #[cfg(feature = "cloud")]
     CloudProviders,
-    /// Only while the Greptile feature flag is enabled.
-    #[cfg(feature = "greptile")]
-    Greptile,
+    /// Only while the review services feature flag is enabled.
+    #[cfg(feature = "reviews")]
+    ReviewServices,
 }
 
 impl Entry {

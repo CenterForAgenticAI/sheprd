@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) use sheprd_chat_protocol::Agent;
+pub(crate) use sheprd_chat_protocol::{Agent, PiProgram};
 
 /// Where agents install themselves besides `PATH`, relative to the home
 /// folder, searched after it: a noninteractive SSH shell, an app started from
@@ -75,11 +75,19 @@ pub(crate) enum Launch {
 
 /// How to start `agent`: the agent itself where `herdr-acp` speaks its own
 /// protocol and it is on `path`, unless `adapter` asks for ACP; otherwise
-/// [`command`].
-pub(crate) fn launch(agent: Agent, path: Option<&OsStr>, adapter: bool) -> Launch {
+/// [`command`]. `pi_program` picks which pi-family program a Pi chat
+/// starts; the other agents ignore it.
+pub(crate) fn launch(
+    agent: Agent,
+    path: Option<&OsStr>,
+    adapter: bool,
+    pi_program: Option<PiProgram>,
+) -> Launch {
     if !adapter
-        && let Some(program) = native(agent)
-        && let Some(found) = find_program(program, path)
+        && let Some(programs) = native(agent, pi_program)
+        && let Some(found) = programs
+            .iter()
+            .find_map(|program| find_program(program, path))
     {
         return Launch::Native(found);
     }
@@ -87,13 +95,15 @@ pub(crate) fn launch(agent: Agent, path: Option<&OsStr>, adapter: bool) -> Launc
     Launch::Acp(program, args)
 }
 
-/// The agent's own program, for an agent `herdr-acp` can talk to without an
-/// ACP adapter.
-fn native(agent: Agent) -> Option<&'static str> {
+/// The agent's own programs, most preferred first, for an agent
+/// `herdr-acp` can talk to without an ACP adapter; the first one on `path`
+/// starts. `pi_program` orders the pi-family programs for [`Agent::Pi`];
+/// without one, `pi` comes first.
+fn native(agent: Agent, pi_program: Option<PiProgram>) -> Option<Vec<&'static str>> {
     match agent {
-        Agent::Claude => Some(crate::claude::PROGRAM),
-        Agent::Codex => Some(crate::codex::PROGRAM),
-        Agent::Pi => Some(crate::pi::PROGRAM),
+        Agent::Claude => Some(vec![crate::claude::PROGRAM]),
+        Agent::Codex => Some(vec![crate::codex::PROGRAM]),
+        Agent::Pi => Some(crate::pi::programs(pi_program)),
         Agent::Antigravity
         | Agent::Copilot
         | Agent::Gemini
@@ -115,12 +125,15 @@ pub(crate) fn installed(path: Option<&OsStr>) -> Vec<Agent> {
             if *agent == Agent::Antigravity {
                 return antigravity_program(path, home.as_deref()).is_some();
             }
-            native(*agent).is_some_and(|program| find_program(program, path).is_some())
-                || agent
-                    .candidates()
+            native(*agent, None).is_some_and(|programs| {
+                programs
                     .iter()
-                    .filter(|(program, _)| *program != FETCHER)
-                    .any(|(program, _)| find_program(program, path).is_some())
+                    .any(|program| find_program(program, path).is_some())
+            }) || agent
+                .candidates()
+                .iter()
+                .filter(|(program, _)| *program != FETCHER)
+                .any(|(program, _)| find_program(program, path).is_some())
         })
         .collect()
 }

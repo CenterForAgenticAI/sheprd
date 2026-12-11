@@ -13,6 +13,11 @@ use crate::{
     quic::{self, tls::Identity},
     secret::Secret,
     web::{self, Shared, Source},
+    web_share::{
+        Zone,
+        dns::{self, Authority},
+        edge::{self, Edge},
+    },
 };
 use axum::{
     Router,
@@ -42,9 +47,14 @@ const MIN_TOKEN: usize = 16;
 /// The relay's HTTP routes and, with a token, the dashboard. `quic` is
 /// what `/v1/info` says about QUIC.
 pub fn app(options: &Options, quic: Option<QuicInfo>) -> Result<(Router, Arc<Hub>)> {
-    let hub = Arc::new(Hub::new(options.limits, access(options)?));
+    let share_viewer = options.share_viewer && options.public_host.is_some() && quic.is_some();
+    let access = access(options)?;
+    let mut limits = options.limits;
+    limits.max_static_share_duration =
+        options.resolved_static_share_duration(share_viewer, access.requires_token());
+    let hub = Arc::new(Hub::new(limits, access).with_web_zone(options.web_zone.clone()));
     let shared = Shared {
-        share_viewer: options.share_viewer && options.public_host.is_some() && quic.is_some(),
+        share_viewer,
         hub: Arc::clone(&hub),
         install_links: options.install_links && options.public_host.is_some(),
         public_host: options.public_host.as_deref().map(Arc::from),
@@ -255,6 +265,9 @@ async fn bind(address: SocketAddr) -> Result<TcpListener> {
 
 /// Runs the relay until it is told to stop.
 pub async fn serve(options: Options) -> Result<()> {
+    if let Some(zone) = &options.web_zone {
+        check_web_zone(&options, zone)?;
+    }
     let quic = options
         .quic
         .map(|address| bind_quic(address, options.quic_port, options.quic_identity.as_deref()))
@@ -265,6 +278,17 @@ pub async fn serve(options: Options) -> Result<()> {
     }
     if let Some(file) = options.listen_token_file.clone() {
         tokio::spawn(watch_token_file(Arc::clone(&hub), file));
+    }
+    if hub.static_share_max_secs() > 0 {
+        let sweep_hub = Arc::clone(&hub);
+        tokio::spawn(async move {
+            let mut ticks = tokio::time::interval(std::time::Duration::from_secs(60));
+            ticks.tick().await;
+            loop {
+                ticks.tick().await;
+                sweep_hub.sweep_expired_snapshots();
+            }
+        });
     }
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -304,6 +328,9 @@ pub async fn serve(options: Options) -> Result<()> {
         });
         tracing::info!(%address, "serving /metrics");
     }
+    if let Some(zone) = &options.web_zone {
+        serve_web(&options, zone, &hub).await?;
+    }
     if options.public_host.is_none() {
         tracing::warn!("the WebSocket fallback is off: set RELAY_PUBLIC_HOST to the relay's name");
     }
@@ -340,6 +367,55 @@ pub async fn serve(options: Options) -> Result<()> {
         endpoint.close(quinn::VarInt::from_u32(crate::wire::code::SHUTDOWN), b"");
         endpoint.wait_idle().await;
     }
+    Ok(())
+}
+
+/// Checks browser site-isolation acknowledgement before serving web shares
+/// under `zone`. Every relay with a web zone — open or token-protected —
+/// must confirm `*.ZONE` is on the Public Suffix List (`--web-zone-isolated`)
+/// so one listener cannot toss cookies onto another's share or the parent
+/// registered domain.
+pub(crate) fn check_web_zone(options: &Options, zone: &Zone) -> Result<()> {
+    if options.web_zone_isolated {
+        return Ok(());
+    }
+    Err(Error::UnisolatedWebZone {
+        zone: zone.to_string(),
+    })
+}
+
+/// Starts web shares under `zone`: the TCP port browsers reach, routed by
+/// TLS server name, and the zone's DNS.
+async fn serve_web(options: &Options, zone: &Zone, hub: &Arc<Hub>) -> Result<()> {
+    let edge = Edge {
+        hub: Arc::clone(hub),
+        zone: zone.clone(),
+        fallback: options.web_fallback.as_deref().map(Arc::from),
+    };
+    let listener = bind(options.web_listen).await?;
+    tokio::spawn(edge::run(listener, Arc::new(edge)));
+    tracing::info!(address = %options.web_listen, zone = %zone, "serving web shares");
+    if options.web_fallback.is_none() {
+        tracing::info!("web share port: other names are closed (no --web-fallback)");
+    }
+    let Some(address) = options.web_dns else {
+        tracing::warn!("the web zone's DNS is off: something else must answer for it");
+        return Ok(());
+    };
+    if options.web_addresses.is_empty() {
+        tracing::warn!("no --web-address: share names will not resolve");
+    }
+    let authority = Arc::new(Authority {
+        hub: Arc::clone(hub),
+        zone: zone.clone(),
+        addresses: options.web_addresses.clone(),
+    });
+    let udp = tokio::net::UdpSocket::bind(address)
+        .await
+        .map_err(|source| Error::Bind { address, source })?;
+    tokio::spawn(dns::serve_udp(udp, Arc::clone(&authority)));
+    tokio::spawn(dns::serve_tcp(bind(address).await?, authority));
+    tracing::info!(%address, "serving the web zone's DNS");
     Ok(())
 }
 

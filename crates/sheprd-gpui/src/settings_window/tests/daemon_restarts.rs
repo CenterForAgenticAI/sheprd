@@ -98,6 +98,7 @@ fn remote_control_status_row_and_failed_relay_offer_restart(cx: &mut TestAppCont
                 error: "the relay answered Forbidden".into(),
             },
             token: false,
+            static_share_max_secs: None,
         },
     );
     cx.update(|_, cx| Supervisor::set_health(cx, Health::Running(Box::new(status)), None));
@@ -229,6 +230,8 @@ fn fleet_machines_restart_individual_and_all_services(cx: &mut TestAppContext) {
             let answer = match ask.as_ref() {
                 Ask::Status => Answer::Status {
                     view: Some(Box::new(View {
+                        tunneled: Vec::new(),
+                        online: Vec::new(),
                         fleet: "f".repeat(64),
                         me: "a".into(),
                         members: vec![MemberView {

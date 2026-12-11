@@ -136,14 +136,14 @@ fun StatusBadge(status: Home.AgentStatus, modifier: Modifier = Modifier) {
     }
 }
 
-/** A repository's initial on its hashed palette tile, the same tint the iOS app gives the name. */
+/** A repository's white initial on its hashed palette solid, the same color the iOS app gives the name. */
 @Composable
 fun RepositoryAvatar(label: String, modifier: Modifier = Modifier, size: Dp = Tokens.Size.agentIconMedium) {
     Box(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(size * Tokens.Ratio.tileRadius))
-            .background(Tokens.repoTint(label)),
+            .background(Tokens.repoSolid(label)),
         contentAlignment = Alignment.Center,
     ) {
         Text(

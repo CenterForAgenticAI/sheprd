@@ -29,6 +29,7 @@ gpui_platform                  = { features = ["font-kit", "runtime_shaders", "w
 gix.workspace                  = true
 # Only the reports `sheprd-automate --json` prints: the workspace entry turns
 # default features off, so no Luau is built here.
+sheprd-announcements.workspace  = true
 sheprd-automation.workspace     = true
 sheprd-chat-protocol.workspace  = true
 sheprd-backend.workspace        = true
@@ -41,9 +42,10 @@ sheprd-credentials.workspace    = true
 sheprd-demo.workspace           = true
 sheprd-diagnostics.workspace    = true
 sheprd-github.workspace         = true
-sheprd-greptile = { optional = true, workspace = true }
+sheprd-review = { optional = true, workspace = true }
 sheprd-i18n.workspace           = true
 sheprd-mcp                      = { optional = true, workspace = true }
+sheprd-library.workspace        = true
 sheprd-memory.workspace         = true
 sheprd-mods.workspace           = true
 sheprd-notify.workspace         = true
@@ -60,7 +62,7 @@ sheprd-relay-agent.workspace            = true
 sheprd-rex = { optional = true, workspace = true }
 sheprd-updater.workspace        = true
 sheprd-tmux = { optional = true, workspace = true }
-sheprd-traces.workspace         = true
+sheprd-traces                   = { features = ["card"], workspace = true }
 sheprd-usage.workspace          = true
 sheprd-vcs.workspace            = true
 if-addrs.workspace             = true
@@ -136,8 +138,8 @@ tmux = ["dep:sheprd-tmux", "sheprd-commands/tmux", "sheprd-remote/tmux"]
 # Off by default; tracks Rex's unofficial client-server protocol.
 rex = ["dep:sheprd-rex"]
 # Native Greptile and Greptile Security HTTP API integration (no CLI).
-greptile = ["dep:sheprd-greptile"]
-default = ["azure", "boat", "boxd", "coder", "container", "daytona", "diagram", "greptile", "mcp", "moonframe", "opensandbox", "railway", "sprites", "tmux"]
+reviews = ["dep:sheprd-review"]
+default = ["azure", "boat", "boxd", "coder", "container", "daytona", "diagram", "mcp", "moonframe", "opensandbox", "railway", "reviews", "sprites", "tmux"]
 # Machines from cloud providers as devices: the shared device list, background
 # jobs, and connector. Turned on by each provider below; not useful alone.
 cloud = ["sheprd-client/cloud", "sheprd-remote/cloud", "sheprd-usage/cloud", "sheprd-vcs/cloud"]
@@ -227,6 +229,7 @@ windows = { features = [
   "Data_Xml_Dom",
   "UI_Notifications",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_DirectComposition",
   "Win32_Graphics_DirectWrite",
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
@@ -253,7 +256,7 @@ fontdb.workspace       = true
 futures-lite.workspace = true
 gdk.workspace          = true
 gtk.workspace          = true
-nix.workspace          = true
+nix                    = { features = ["signal"], workspace = true }
 oo7.workspace          = true
 webkit2gtk.workspace   = true
 x11rb.workspace        = true
@@ -270,7 +273,7 @@ objc2-user-notifications.workspace = true
 cocoa                        = { optional = true, workspace = true }
 core-graphics                = { optional = true, workspace = true }
 foreign-types                = { optional = true, workspace = true }
-nix.workspace                = true
+nix                          = { features = ["signal"], workspace = true }
 objc                         = { optional = true, workspace = true }
 objc2.workspace              = true
 objc2-app-kit.workspace      = true

@@ -31,12 +31,13 @@ pub enum Effect {
     ChatStop(String),
     /// Opens an `https://` URL in the user's browser.
     OpenUrl(String),
-    /// Drafts a safe fix prompt for Greptile finding `finding_id` in the active chat.
-    ChatDraftGreptile(String),
-    /// Refreshes Greptile insights for the active chat.
-    ChatRefreshGreptile,
-    /// Triggers a new Greptile code review for the active chat's pull request.
-    ChatTriggerGreptile,
+    /// Drafts a safe fix prompt for review finding `finding_id` in the active chat.
+    ChatDraftReview(String),
+    /// Refreshes review service insights for the active chat.
+    ChatRefreshReviews,
+    /// Queues a new review of the active chat's pull request on every
+    /// review service that offers reviews.
+    ChatTriggerReview,
 }
 
 type Found<T> = Result<T, (String, Problem)>;
@@ -145,17 +146,28 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
             }
             Effect::OpenUrl(url)
         }
-        Some(Data::String(kind)) if kind == "chat_draft_greptile" => {
+        // `*_greptile` are the names from before review services.
+        Some(Data::String(kind))
+            if kind == "chat_draft_review" || kind == "chat_draft_greptile" =>
+        {
             let Some(Data::String(finding_id)) = map.remove("finding_id") else {
                 return Err((format!("{at}.finding_id"), Problem::Missing));
             };
             if finding_id.trim().is_empty() {
                 return Err((format!("{at}.finding_id"), Problem::Empty));
             }
-            Effect::ChatDraftGreptile(finding_id)
+            Effect::ChatDraftReview(finding_id)
         }
-        Some(Data::String(kind)) if kind == "chat_refresh_greptile" => Effect::ChatRefreshGreptile,
-        Some(Data::String(kind)) if kind == "chat_trigger_greptile" => Effect::ChatTriggerGreptile,
+        Some(Data::String(kind))
+            if kind == "chat_refresh_reviews" || kind == "chat_refresh_greptile" =>
+        {
+            Effect::ChatRefreshReviews
+        }
+        Some(Data::String(kind))
+            if kind == "chat_trigger_review" || kind == "chat_trigger_greptile" =>
+        {
+            Effect::ChatTriggerReview
+        }
         _ => return Err(expected(at, KINDS)),
     };
     if let Some(key) = map.into_keys().next() {

@@ -279,7 +279,9 @@ fn an_attached_client_sees_a_request_asked_then_answered() {
     let mut mirror = Mirror::new(*quiet, None);
     let (outbox, queue) = bounded(16);
     mirror.input(Input::Attach(crate::session::Attach {
+        caps: crate::session::ClientCaps::default(),
         conn: ConnId(1),
+        delta: false,
         local: false,
         outbox,
         since: None,

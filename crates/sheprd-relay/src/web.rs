@@ -131,10 +131,15 @@ pub fn router(shared: Shared) -> Router {
         router = router.merge(crate::install::routes());
     }
     if shared.share_viewer {
-        router = router.route(
-            "/v1/invitation/{id}",
-            get(invitation).route_layer(axum::middleware::from_fn(refuse_cross_site)),
-        );
+        router = router
+            .route(
+                "/v1/invitation/{id}",
+                get(invitation).route_layer(axum::middleware::from_fn(refuse_cross_site)),
+            )
+            .route(
+                "/v1/snapshot/{id}",
+                get(snapshot).route_layer(axum::middleware::from_fn(refuse_cross_site)),
+            );
         // Link previewers fetch these from their own servers. The landing
         // page comes with the browser guest, which only `server` builds.
         #[cfg(feature = "server")]
@@ -250,6 +255,37 @@ async fn invitation(
         .into_response()
 }
 
+/// An encrypted static session snapshot, for the browser guest on this origin.
+/// The relay cannot open it: the secret stays in the link's `#fragment`.
+async fn snapshot(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let address = shared.address(peer, &headers);
+    if !allowed(&shared, address) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
+    let sealed = self::id(&id).and_then(|id| shared.hub.snapshot(&id));
+    let Some(sealed) = sealed else {
+        return (StatusCode::NOT_FOUND, [("cache-control", "no-store")]).into_response();
+    };
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "application/octet-stream"),
+            ("cache-control", "no-store"),
+            ("referrer-policy", "no-referrer"),
+            ("x-content-type-options", "nosniff"),
+            ("x-robots-tag", "noindex, nofollow"),
+            ("content-security-policy", "default-src 'none'"),
+        ],
+        sealed.to_vec(),
+    )
+        .into_response()
+}
+
 /// Refuses a request a browser sends for a page on another site.
 async fn refuse_cross_site(request: Request, next: Next) -> Response {
     if !same_origin(request.headers()) {
@@ -259,11 +295,13 @@ async fn refuse_cross_site(request: Request, next: Next) -> Response {
 }
 
 async fn info(State(shared): State<Shared>) -> Json<Info> {
+    let max_static = shared.hub.static_share_max_secs();
     Json(Info {
         cards: shared.share_viewer && shared.public_host.is_some(),
         install_links: shared.install_links && shared.public_host.is_some(),
         invitations: shared.share_viewer,
         share_viewer: shared.share_viewer,
+        static_share_max_secs: (shared.share_viewer && max_static > 0).then_some(max_static),
         listen_token: shared.hub.access.requires_token(),
         protocol: PROTOCOL,
         quic: shared.quic.clone(),
@@ -276,6 +314,9 @@ async fn info(State(shared): State<Shared>) -> Json<Info> {
         )
         .to_owned(),
         websocket: shared.public_host.is_some(),
+        web: shared.hub.web_zone().map(|zone| crate::endpoint::WebInfo {
+            zone: zone.to_string(),
+        }),
     })
 }
 
@@ -451,9 +492,15 @@ async fn serve_listener(mut socket: WebSocket, hub: Arc<Hub>, address: IpAddr, h
                     hub.metrics.listen(Listen::Replaced);
                     return close_within(socket, code::REPLACED, silence).await;
                 };
-                let message = ToPeer::Incoming {
-                    key: URL_SAFE_NO_PAD.encode(incoming.key),
-                    session: incoming.session.to_string(),
+                let message = match incoming.visitor {
+                    Some(visitor) => ToPeer::IncomingWeb {
+                        session: incoming.session.to_string(),
+                        visitor: visitor.to_string(),
+                    },
+                    None => ToPeer::Incoming {
+                        key: URL_SAFE_NO_PAD.encode(incoming.key),
+                        session: incoming.session.to_string(),
+                    },
                 };
                 if !send_within(&mut socket, &message, silence).await {
                     return;

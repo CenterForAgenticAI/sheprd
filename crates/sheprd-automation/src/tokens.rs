@@ -313,6 +313,8 @@ impl Call {
                 space,
                 cwd,
                 wait,
+                reuse,
+                read_only,
             } => Step::Agent {
                 harness: fill(harness),
                 mode: *mode,
@@ -323,6 +325,8 @@ impl Call {
                 space: fill_opt(space),
                 cwd: fill_opt(cwd),
                 wait: *wait,
+                reuse: *reuse,
+                read_only: *read_only,
             },
             Step::IssueAgents {
                 harness,

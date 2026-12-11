@@ -257,46 +257,64 @@ impl ItemRef {
 pub struct RunInput {
     pub kind: InputKind,
     pub items: Vec<ItemRef>,
+    /// The commit an `on_commit` run reviews, as the daemon saw it settle.
+    /// Boxed: most inputs have none, and `RunInput` travels inside commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<Box<CommitRange>>,
+}
+
+/// The commit an `on_commit` run is for, and where its review starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitRange {
+    /// The commit that settled.
+    pub head: String,
+    /// The last commit a run of the trigger completed on in that space;
+    /// empty for none, when the review starts at `head`'s parent.
+    #[serde(default)]
+    pub since: String,
 }
 
 impl RunInput {
     pub fn new(kind: InputKind, items: Vec<ItemRef>) -> Self {
-        Self { kind, items }
+        Self {
+            kind,
+            items,
+            commit: None,
+        }
     }
 
     /// A single PR selected through the chat pane working on it (legacy `--pane` on a PR trigger).
     pub fn pr_pane(pane: impl Into<String>) -> Self {
-        Self {
-            kind: InputKind::Pr,
-            items: vec![ItemRef::Pr {
+        Self::new(
+            InputKind::Pr,
+            vec![ItemRef::Pr {
                 repo: None,
                 number: None,
                 pane: Some(pane.into()),
             }],
-        }
+        )
     }
 
     /// Spaces referenced by Herdr workspace ID.
     pub fn spaces(ids: impl IntoIterator<Item = String>) -> Self {
-        Self {
-            kind: InputKind::Space,
-            items: ids
-                .into_iter()
+        Self::new(
+            InputKind::Space,
+            ids.into_iter()
                 .map(|id| ItemRef::Space {
                     id: Some(id),
                     path: None,
                     name: None,
                 })
                 .collect(),
-        }
+        )
     }
 
     /// Panes referenced by pane/terminal ID.
     pub fn panes(ids: impl IntoIterator<Item = String>) -> Self {
-        Self {
-            kind: InputKind::Pane,
-            items: ids.into_iter().map(|id| ItemRef::Pane { id }).collect(),
-        }
+        Self::new(
+            InputKind::Pane,
+            ids.into_iter().map(|id| ItemRef::Pane { id }).collect(),
+        )
     }
 
     /// When this input holds a single pane ID (from `--pane`), returns it so a
@@ -330,6 +348,8 @@ impl<'de> Deserialize<'de> for RunInput {
             Current {
                 kind: InputKind,
                 items: Vec<ItemRef>,
+                #[serde(default)]
+                commit: Option<Box<CommitRange>>,
             },
             LegacyPane {
                 pane: String,
@@ -339,7 +359,15 @@ impl<'de> Deserialize<'de> for RunInput {
             },
         }
         Ok(match Wire::deserialize(deserializer)? {
-            Wire::Current { kind, items } => Self { kind, items },
+            Wire::Current {
+                kind,
+                items,
+                commit,
+            } => Self {
+                kind,
+                items,
+                commit,
+            },
             Wire::LegacyPane { pane } => Self::pr_pane(pane),
             Wire::LegacySpaces { spaces } => Self::spaces(spaces),
         })
@@ -355,6 +383,10 @@ pub enum Reason {
     Late,
     /// Someone started it.
     Manual,
+    /// A space settled on a new commit (`sheprd.on_commit`).
+    Commit,
+    /// GitHub reported a pull request's new state (`sheprd.on_pr`).
+    PullRequest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

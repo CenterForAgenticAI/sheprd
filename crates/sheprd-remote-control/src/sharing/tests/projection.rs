@@ -101,6 +101,8 @@ fn only_explicit_text_crosses_the_boundary() {
             image: Image {
                 data: "private-image".into(),
                 kind: ImageType::Png,
+                id: None,
+                byte_len: None,
             },
             caption: None,
         },
@@ -111,6 +113,7 @@ fn only_explicit_text_crosses_the_boundary() {
     f.transcript.clients = 99;
     f.transcript.status = Status::Failed {
         message: "private-diagnostic".into(),
+        restarts: false,
     };
     let (_, guest) = f.share(History::All, Content::default());
     let (cursor, transcript) = snapshot(f.read(&guest, None, 0).unwrap());

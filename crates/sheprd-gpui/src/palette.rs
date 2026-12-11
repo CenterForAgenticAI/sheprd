@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 mod activate;
 mod agent_filter;
+mod ask;
 mod canonical;
 mod deck;
 mod deck_render;
@@ -158,9 +159,10 @@ enum Action {
         id: String,
     },
     /// An approved automation matching the active selection or focused item.
+    /// Boxed: the match, with its run input, is far larger than any other.
     Automation {
         machine: crate::automations::Machine,
-        matched: crate::automations::MatchedAutomation,
+        matched: Box<crate::automations::MatchedAutomation>,
     },
 }
 
@@ -261,7 +263,7 @@ impl SheprdWindow {
                     fl!("automations-title"),
                     Action::Automation {
                         machine: machine.clone(),
-                        matched,
+                        matched: Box::new(matched),
                     },
                     None,
                     &keywords,
@@ -365,12 +367,15 @@ pub(super) struct Palette {
     keymap: crate::keymap::Keymap,
     supports_clear: bool,
     supports_edit_scrollback: bool,
+    onboarding_tour: bool,
     /// What the Herdr 2 rows showed when the entries were prepared.
     core_rows: Vec<go_to::CoreRow>,
     /// The herdr-core pane that held the keyboard as the palette opened. It
     /// clears and edits its history itself, whatever Herdr 1 supports, and
     /// takes the keyboard back to run the command chosen.
     pub(crate) core_view: Option<Entity<crate::core_terminals::CoreTerminalView>>,
+    /// The pull request cache's revision the entries were prepared from.
+    pulls_revision: u64,
     /// The notes revision the entries were prepared from.
     notes_revision: Option<u64>,
     /// Paints Go To's preview at its own size, apart from the terminal's
@@ -653,8 +658,10 @@ impl SheprdWindow {
             keymap: self.keymap().clone(),
             supports_clear: self.live.supports_pane_clear,
             supports_edit_scrollback: self.live.supports_edit_scrollback,
+            onboarding_tour: self.config.features.onboarding_tour,
             core_rows: Vec::new(),
             core_view,
+            pulls_revision: 0,
             notes_revision: None,
             restore: None,
             preview_painter: Default::default(),

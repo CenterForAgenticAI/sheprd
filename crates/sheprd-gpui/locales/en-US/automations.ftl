@@ -46,8 +46,8 @@ automations-sample-pr-greptile-five-schedule = every 15m
 automations-sample-pr-greptile-five-description = Checks every open pull request that has an opened agent tab. When Greptile's review score is below 5/5, sends a prompt to that opened agent asking it to reach 5/5, resolve all conversations, re-trigger Greptile, and iterate until 5/5.
 automations-sample-pr-fix-ci-name = Fix PR CI failures
 automations-sample-pr-fix-ci-category = Pull requests
-automations-sample-pr-fix-ci-schedule = every 15m
-automations-sample-pr-fix-ci-description = Checks every open pull request that has an opened agent tab. Whenever a CI check fails on the current commit, sends the failing check names to that opened agent so it can inspect the logs, fix the failure, and push.
+automations-sample-pr-fix-ci-schedule = when CI fails on a PR
+automations-sample-pr-fix-ci-description = Prompts a pull request's opened agent as soon as GitHub reports that CI failed on it: once the checks of a commit have finished and at least one failed, it sends the failing check names to that agent so it can inspect the logs, fix the failure, and push. Each commit prompts once, and an agent that is busy gets the prompt after its current turn.
 automations-sample-triage-issues-name = Triage issues to PRs
 automations-sample-triage-issues-category = Issues
 automations-sample-triage-issues-schedule = weekdays at 09:00
@@ -64,6 +64,10 @@ automations-sample-security-check-name = Security check with worktree findings
 automations-sample-security-check-category = Security
 automations-sample-security-check-schedule = from a space or chat
 automations-sample-security-check-description = Runs on a selected space (or from any chat in the worktree). Displays a progress bar in the worktree's ACP right pane while opening a Claude chat tab that audits the branch for security issues and publishes findings to the shared worktree rail panel.
+automations-sample-local-review-name = Local review on every commit
+automations-sample-local-review-category = Review
+automations-sample-local-review-schedule = on every commit
+automations-sample-local-review-description = Watches every open space of the repository. When a commit settles for 90 seconds, a read-only reviewer chat (one per space, reused for every commit, unable to run commands or edit files) reviews what changed since the last review, then publishes a Review panel to the worktree's right pane: findings by severity with a Fix button that drafts the fix into the chat you click from, or a Clean result. Change REVIEWER to pick the agent and WHEN to review on push instead.
 automations-enable = Enable automations
 # $version is sheprd-automate's version, such as 0.4.2.
 automations-update-to = Update to { $version }
@@ -191,6 +195,8 @@ automations-log-truncated = The end of a longer log; the host keeps the rest.
 automations-run-started = Started { $when } { $why ->
     [schedule] on schedule
     [late] late, after the daemon was down
+    [commit] on a new commit
+    [pull-request] when a pull request changed state
    *[manual] by hand
 }
 automations-run-trigger = trigger { $name }

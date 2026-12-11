@@ -55,6 +55,18 @@ impl<R: FnMut(Update)> Session<R> {
             );
             return;
         }
+        if let Command::LoadMedia { id: media_id } = command {
+            self.load_media(conn, id, media_id);
+            return;
+        }
+        if let Command::LoadOutline { before } = command {
+            self.load_outline(conn, id, before);
+            self.send_to(
+                conn,
+                sheprd_chat_protocol::ServerMessage::Ack { id, rejected: None },
+            );
+            return;
+        }
         if let Some((_, rejected)) = self.handled.iter().find(|(handled, _)| *handled == id) {
             let rejected = *rejected;
             return self.send_to(
@@ -100,12 +112,17 @@ impl<R: FnMut(Update)> Session<R> {
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
+            Command::Restart => self.restart_stopped(),
+            Command::ShowComponent { id, source } => self.show_component(&id, &source),
             Command::UpsertRailPanel { panel } => self.upsert_rail_panel(*panel),
             Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
             Command::UpsertWorktreeRailPanel { panel } => self.upsert_worktree_rail_panel(*panel),
             Command::RemoveWorktreeRailPanel { id } => self.remove_worktree_rail_panel(&id),
-            // Taken by `LoadHistory` or `guest_command` above.
-            Command::LoadHistory { .. } | Command::GuestPrompt { .. } => Err(Rejection::Other),
+            // Answered above.
+            Command::LoadHistory { .. }
+            | Command::LoadMedia { .. }
+            | Command::LoadOutline { .. }
+            | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
         self.ack(conn, id, rejected);
@@ -253,13 +270,18 @@ impl<R: FnMut(Update)> Session<R> {
             blocks.push(block);
         }
         let mut images = Vec::new();
+        let mut by_path = Vec::new();
         for (path, item) in prepared {
+            if item.image.is_none() {
+                by_path.push(std::path::PathBuf::from(path));
+            }
             images.extend(item.image);
             if let Some(part) = crate::steer_hook::block_text(&item.block, Some(path)) {
                 hook_parts.push(part);
             }
             blocks.push(item.block);
         }
+        self.share_files(by_path, text);
         Some(Outgoing {
             blocks,
             files: attachments.len(),
