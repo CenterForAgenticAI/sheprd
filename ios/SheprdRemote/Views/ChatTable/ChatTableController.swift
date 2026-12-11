@@ -1,4 +1,5 @@
 import Observation
+import SheprdFleetLog
 import SheprdRemoteCore
 import SwiftUI
 import UIKit
@@ -526,7 +527,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case .paragraph, .heading, .list: ChatTextBlockCell.reuseID
             case .quote: ChatQuoteCell.reuseID
             case let .code(language, text, closed):
-                HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed) ? Self.hostedID : ChatCodeCell.reuseID
+                HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed)
+                    || FenceDiagram.draws(language: language, source: text, closed: closed) ? Self.hostedID : ChatCodeCell.reuseID
             case .rule: ChatDividerCell.reuseID
             case .table: Self.hostedID
             }
@@ -612,6 +614,10 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .code(language, text, _) where HTMLFence.isHTML(language):
                 return hostedCell(table, indexPath, id: id) {
                     HTMLFenceCard(code: text)
+                }
+            case let .code(language?, text, closed) where FenceDiagram.draws(language: language, source: text, closed: closed):
+                return hostedCell(table, indexPath, id: id) {
+                    DiagramFenceCard(language: language, text: text)
                 }
             case let .code(language, text, closed) where ComponentFence.runs(language, text, closed: closed):
                 let component = store.components.component(id, source: text)
@@ -810,7 +816,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .quote(text):
                 let attr = style.attributedMarkdown(text, color: .secondaryLabel)
                 computed = style.measureTextView(attr, width: max(width - 13, 20)) + gap
-            case let .code(language, text, closed) where HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed):
+            case let .code(language, text, closed) where HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed)
+                || FenceDiagram.draws(language: language, source: text, closed: closed):
                 computed = nil
             case let .code(_, text, _):
                 computed = ChatCodeCell.height(text: text, bottomPadding: gap, style: style)

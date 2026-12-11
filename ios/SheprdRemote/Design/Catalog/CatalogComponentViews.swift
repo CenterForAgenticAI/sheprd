@@ -1,4 +1,5 @@
 #if DEBUG
+import SheprdFleetLog
 import SheprdRemoteCore
 import SwiftUI
 
@@ -18,6 +19,25 @@ struct CatalogComponentViews: View {
             CatalogSection(title: "Stopped", note: "The message names the line.") {
                 ChatComponentCard(component: components.component("broken", source: ComponentSamples.broken))
             }
+            CatalogSection(title: "Diagram · flowchart", note: "A closed mermaid or DOT fence, drawn as the desktop draws it. Tap to zoom.") {
+                diagram(DiagramSamples.flowchart)
+            }
+            CatalogSection(title: "Diagram · sequence") { diagram(DiagramSamples.sequence) }
+            CatalogSection(title: "Diagram · while it streams", note: "Code until the fence closes, so it never jumps.") {
+                diagram(DiagramSamples.flowchart, closed: false)
+            }
+            CatalogSection(title: "Diagram · a kind not drawn", note: "Stays code, as on the desktop.") {
+                diagram(DiagramSamples.pie)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func diagram(_ source: String, closed: Bool = true) -> some View {
+        if FenceDiagram.draws(language: "mermaid", source: source, closed: closed) {
+            DiagramFenceCard(language: "mermaid", text: source)
+        } else {
+            CodeBlock(language: "mermaid", text: source)
         }
     }
 
@@ -100,6 +120,37 @@ enum ComponentSamples {
         return ui.text { text = missing.name }
       end,
     }
+    """
+}
+
+/// Diagrams an agent could have written; Android's `DiagramSamples` holds
+/// the same, so the pictures compare.
+enum DiagramSamples {
+    static let flowchart = """
+    flowchart TD
+      P[iPhone app] -->|prompt| R(Relay)
+      R --> D{Desktop}
+      D -->|diagram call| F[sheprd-fleet-ffi]
+      F -->|SVG| P
+      D --> T[Terminal]
+    """
+
+    static let sequence = """
+    sequenceDiagram
+      participant Phone
+      participant Computer
+      participant Agent
+      Phone->>Computer: Prompt with a screenshot
+      Computer->>Agent: Prompt and picture path
+      Agent-->>Computer: Answer with a diagram
+      Computer-->>Phone: Transcript
+    """
+
+    static let pie = """
+    pie title Time in CI
+      "Tests" : 62
+      "Build" : 30
+      "Lint" : 8
     """
 }
 
