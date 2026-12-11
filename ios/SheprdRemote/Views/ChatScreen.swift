@@ -24,6 +24,7 @@ struct ChatScreen: View {
     @AppStorage(OpenNearby.key) private var openNearby = OpenNearby.fallback
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(WindowState.self) private var window: WindowState?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
     @Environment(\.stackPush) private var stackPush
@@ -80,6 +81,13 @@ struct ChatScreen: View {
             get: { observer.activeQuestion },
             set: { if $0 == nil { observer.dismissActiveQuestion() } }
         )
+    }
+
+    /// The person sees the chat: its window is in front, unlocked, and no
+    /// sheet covers it.
+    private var inFront: Bool {
+        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !expandedMachine
+            && observer.activeQuestion == nil && window?.covered(model) != true
     }
 
     var body: some View {
@@ -299,6 +307,7 @@ struct ChatScreen: View {
             nearby.stop()
         }
         .readsPane(key)
+        .onChange(of: inFront, initial: true) { _, now in observer.reading = now }
     }
 
     #if DEBUG

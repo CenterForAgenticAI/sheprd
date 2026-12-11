@@ -185,8 +185,9 @@ the same change.
 | `Toast` | A capsule above the navigation: state glyph or spinner, title, detail, at most one action. |
 | `TabHeader`, `SearchPill` | Android: the one 48 row heading every tab. The pill (40) holds the search and, inside it, the list's sort, filter, or fold buttons; voice and the account follow. |
 | `CompactSwitch` | Android: picks between a screen's lists (PRs, Issues) ahead of its filter chips, at their height (32). |
-| `FloatingTabBar` | Android phones: the tabs as icons in a capsule over the list, and New Workspace as a round button under the thumb. iOS keeps the system tab bar, with `NewWorkspaceAccessory` above it. |
-| `NewWorkspaceAccessory` | iOS phones: New Workspace in the system bar above the tabs (`tabViewBottomAccessory`), its label across the bar; scrolling down minimizes the tabs and folds it into a + beside them. Hidden in the Search tab. Android draws it in `FloatingTabBar`. |
+| `FloatingTabBar` | Android phones: the tabs as icons in a capsule over the list, and New Workspace as a round button under the thumb. iOS keeps the system tab bar, with `AskAccessory` above it. |
+| `AskAccessory` | iOS phones: the system bar above the tabs (`tabViewBottomAccessory`). Ask anything across it, led by the last agent's mark, and New Workspace at its end as a stack with a plus, as a bare + attaches things in the `Composer`; scrolling down minimizes the tabs and hides it, and it returns with them at the top of the list or on a tap on the minimized tab. Hidden in the Search tab. Android has no Ask yet and draws New Workspace in `FloatingTabBar`. |
+| `ChoiceChip` | iOS: a choice under a field, as its mark, its value, and a chevron, opening a menu. The quick question composer (`AskComposer`) sets the project, agent, and computer with them. |
 | `AccountAvatar`, `AccountButton` | Phones: the person's GitHub picture (GitHub's mark while it loads, their initial when it fails or on GitHub Enterprise, a portrait with no GitHub) ending each tab's header or bar. Its dot is green when every computer is connected, gray while one connects, and orange when one needs a look (on iOS with an exclamation mark), and is spoken with the button. Opens the account sheet. |
 | `QuickTile` | One tap on something done often, two to a row in the account sheet. A toggle fills while on; its value line always says where it stands. |
 | `EmptyState` | Plain, no card: symbol, title, one sentence, up to two actions. |
@@ -203,7 +204,8 @@ the same change.
   `AccountButton` each tab's header or bar ends with: its sheet opens half
   height on the quick section and scrolls up into every setting, and settings
   pages open inside it. An iPhone also has a Search tab, apart at the bottom
-  right as iOS places it (`Tab(role: .search)`), instead of a search field
+  right, in a button of its own (the `.search` role on iOS 26, `.prominent`
+  from iOS 27, which no longer sets `.search` apart), instead of a search field
   on each tab; it is not one of the four. A full view opens as a pushed
   screen or a sheet, with the push of [Motion](#motion). The tabs are labeled
   the same on iPhone, iPad, and Android.
