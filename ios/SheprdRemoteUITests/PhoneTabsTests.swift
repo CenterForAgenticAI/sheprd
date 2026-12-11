@@ -2,7 +2,7 @@ import UIKit
 import XCTest
 
 /// A phone's tabs: the avatar opens the account sheet, Ask and New
-/// Workspace sit in the bar above the tabs and fold as the list scrolls down,
+/// Workspace sit in the bar above the tabs and hide as the list scrolls down,
 /// and the Search tab finds chats and GitHub items.
 final class PhoneTabsTests: XCTestCase {
     @MainActor
@@ -24,16 +24,17 @@ final class PhoneTabsTests: XCTestCase {
         let gitHub = app.buttons["GitHub"].firstMatch
         XCTAssertGreaterThan(search.frame.minX - gitHub.frame.maxX, 8)
 
-        // Scrolling down folds it in beside the minimized tabs: it
-        // leaves its bar above them for their row, still a tap away.
-        let above = ask.frame
+        // Scrolling down hides it, with nothing left between the minimized
+        // tab and Search; a tap on that tab brings it back with the tabs.
         app.swipeUp(velocity: .fast)
-        let folded = expectation(for: NSPredicate { _, _ in
-            ask.exists && ask.frame.minY >= above.maxY
-        }, evaluatedWith: nil)
-        wait(for: [folded], timeout: 5)
-        XCTAssertTrue(ask.isHittable)
-        attach(app, "Home scrolled, Ask folded")
+        let hidden = expectation(for: NSPredicate { _, _ in !ask.exists || !ask.isHittable }, evaluatedWith: nil)
+        wait(for: [hidden], timeout: 5)
+        XCTAssertFalse(app.buttons["newWorkspace"].firstMatch.exists)
+        attach(app, "Home scrolled, Ask hidden")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.13, dy: 0.94)).tap()
+        let back = expectation(for: NSPredicate { _, _ in ask.exists && ask.isHittable }, evaluatedWith: nil)
+        wait(for: [back], timeout: 5)
+        attach(app, "Home scrolled, Ask back")
         app.swipeDown(velocity: .fast)
 
         // The avatar opens the account sheet.

@@ -374,8 +374,8 @@ struct RootView: View {
                 create: { model.creating = .workspace(device: nil) }
             )
         }
-        // Scrolling down shrinks the tabs and folds Ask into a
-        // button beside them; scrolling up or back to the top brings both back.
+        // Scrolling down shrinks the tabs and hides the bar; the top of the
+        // list, or a tap on the shrunken tab, brings both back.
         .tabBarMinimizeBehavior(.onScrollDown)
         // The tabs' own search and New Workspace give way to these, and
         // each tab's bar ends with the avatar.

@@ -2,9 +2,9 @@ import SheprdRemoteCore
 import SwiftUI
 
 /// The bar above a phone's tabs (`tabViewBottomAccessory`): a quick question
-/// to an agent across it, and New Workspace as a button at its end. While
-/// the tabs are minimized beside it after scrolling down, only Ask shows,
-/// with New Workspace on a long press.
+/// to an agent across it, and New Workspace as a button at its end. While the
+/// tabs are minimized after scrolling down, it is gone; it comes back with
+/// them, at the top of the list or on a tap on the minimized tab.
 struct AskAccessory: View {
     /// A stack, as the Workspaces tab's mark, gaining one. Not a bare +,
     /// which in a chat's composer, shaped like this bar, attaches pictures
@@ -18,48 +18,97 @@ struct AskAccessory: View {
     var create: () -> Void
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
+    /// Beside the minimized tabs.
+    private var folded: Bool { placement == .inline }
+
     var body: some View {
-        Group {
-            if placement == .inline {
-                Button(action: ask) {
-                    Label("Ask", systemImage: "text.bubble").labelStyle(.titleAndIcon)
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(.rect)
+        ZStack {
+            if !folded { bar }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AccessoryFade(hidden: folded))
+    }
+
+    private var bar: some View {
+        HStack(spacing: 0) {
+            Button(action: ask) {
+                HStack(spacing: Tokens.Space.m) {
+                    AgentIcon(agent: agent ?? "claude", size: Tokens.Size.agentIconSmall)
+                    Text("Ask anything…").foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .contextMenu { Button("New Workspace", systemImage: Self.createSymbol, action: create) }
-                .accessibilityLabel("Ask anything")
-                .accessibilityAction(named: "New Workspace", create)
-                .accessibilityIdentifier("ask")
-            } else {
-                HStack(spacing: 0) {
-                    Button(action: ask) {
-                        HStack(spacing: Tokens.Space.m) {
-                            AgentIcon(agent: agent ?? "claude", size: Tokens.Size.agentIconSmall)
-                            Text("Ask anything…").foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(.leading, Tokens.Space.xl)
-                        .frame(maxHeight: .infinity)
-                        .contentShape(.rect)
-                    }
-                    .accessibilityLabel("Ask anything")
-                    .accessibilityIdentifier("ask")
-                    Divider().padding(.vertical, Tokens.Space.l)
-                    Button(action: create) {
-                        Image(systemName: Self.createSymbol).font(.body.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 52).frame(maxHeight: .infinity)
-                            .contentShape(.rect)
-                    }
-                    .accessibilityLabel("New Workspace")
-                    .accessibilityIdentifier("newWorkspace")
-                }
+                .padding(.leading, Tokens.Space.xl)
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
             }
+            .accessibilityLabel("Ask anything")
+            .accessibilityIdentifier("ask")
+            Divider().padding(.vertical, Tokens.Space.l)
+            Button(action: create) {
+                Image(systemName: Self.createSymbol).font(.body.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 52).frame(maxHeight: .infinity)
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel("New Workspace")
+            .accessibilityIdentifier("newWorkspace")
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+    }
+}
+
+/// Fades out the whole accessory, the system's glass included, which stays
+/// as a blank capsule around empty content. Turning the accessory off
+/// instead would lose its placement, the only word of when the tabs come
+/// back. The glass is drawn by a view around the content, so this fades the
+/// outermost one no taller than a bar; if a later iOS draws it elsewhere, the
+/// blank capsule shows and nothing else changes.
+private struct AccessoryFade: UIViewRepresentable {
+    var hidden: Bool
+
+    func makeUIView(context: Context) -> FadeView {
+        let view = FadeView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: FadeView, context: Context) { view.hides = hidden }
+
+    static func dismantleUIView(_ view: FadeView, coordinator: ()) { view.hides = false }
+
+    final class FadeView: UIView {
+        private static let tallestBar: CGFloat = 100
+        private weak var faded: UIView?
+        var hides = false { didSet { if hides != oldValue { apply() } } }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+
+        private func apply() {
+            let target = hides ? capsule : nil
+            guard faded !== target else { return }
+            let shown = faded
+            faded = target
+            UIView.animate(withDuration: hides ? Tokens.Motion.leave : Tokens.Motion.quick) {
+                shown?.alpha = 1
+                target?.alpha = 0
+            }
+        }
+
+        private var capsule: UIView? {
+            guard window != nil else { return nil }
+            var outermost: UIView?
+            var next = superview
+            while let view = next, !(view is UIWindow), view.bounds.height < Self.tallestBar {
+                outermost = view
+                next = view.superview
+            }
+            return outermost
+        }
     }
 }
 
