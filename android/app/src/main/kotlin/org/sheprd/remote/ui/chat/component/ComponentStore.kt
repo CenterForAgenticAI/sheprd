@@ -33,6 +33,13 @@ internal class ComponentSlot(val source: String, internal val run: Long, showsCo
     internal var waiting by mutableIntStateOf(0)
     val busy: Boolean get() = waiting > 0
 
+    /**
+     * How many answers it drew. A field checks its value again at each, so
+     * an answer that leaves [busy] and the drawn value as they were before
+     * the person typed, as when it refuses the edit, still puts it back.
+     */
+    internal var answered by mutableIntStateOf(0)
+
     /** The controls a person changes, by `id`; kept here so scrolling away loses nothing. */
     private val fields = HashMap<String, Field<*>>()
 
@@ -67,6 +74,7 @@ internal class ComponentStore(private val onSent: (ComponentKey, String) -> Unit
             current(key, run) { slot ->
                 slot.shown = shown
                 if (answers) slot.waiting -= 1 else if (shown !is Shown.Drawn) slot.waiting = 0
+                slot.answered += 1
             }
         },
         onSent = { key, run, text -> current(key, run) { onSent(key, text) } },

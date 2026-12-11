@@ -74,7 +74,8 @@ private const val MAX_INPUT = 2048
 private fun <T : Any> field(id: String, drawn: T): Field<T> {
     val slot = LocalComponentActions.current.slot
     val field = slot.field(id, drawn)
-    LaunchedEffect(field, drawn, slot.busy) { field.drew(drawn, slot.busy) }
+    // Each answer counts, so one drawn within a frame of the edit is not missed.
+    LaunchedEffect(field, drawn, slot.busy, slot.answered) { field.drew(drawn, slot.busy) }
     return field
 }
 
