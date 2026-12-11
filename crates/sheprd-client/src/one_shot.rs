@@ -1,7 +1,9 @@
-//! Claude, run once on its own: it reads what it is given on its input and
+//! An agent run once on its own: it reads what it is given on its input and
 //! answers in a line, for a chat's summary on a phone or a suggested name
 //! for a chat, tab, or workspace. Nothing is sent to any chat or terminal,
 //! so their sessions, history, and context are untouched.
+//!
+//! Claude answers, or Codex where the caller names it ([`ask_agent`]).
 //!
 //! Blocking: run it on a worker thread, never on a UI thread.
 
@@ -9,6 +11,7 @@ mod error;
 
 pub use error::Error;
 
+use sheprd_chat_protocol::Agent;
 use std::{
     ffi::OsString,
     io::{Read, Write},
@@ -33,10 +36,7 @@ const POLL: Duration = Duration::from_millis(100);
 const DRAIN: Duration = Duration::from_secs(2);
 
 /// Claude's arguments for one answer to `prompt`: no tools, no saved
-/// session, only the user's own settings, and no MCP server. Every request
-/// is answered by Claude, whatever agent the chat or tab runs: Codex and
-/// Gemini cannot be run without tools or MCP servers that reach past the
-/// answer.
+/// session, only the user's own settings, and no MCP server.
 pub fn claude_args(prompt: &str) -> Vec<OsString> {
     let mut args = claude_stdin_args();
     args.push(OsString::from(prompt));
@@ -77,12 +77,65 @@ pub fn ask(prompt: &str, input: &str, cancelled: &AtomicBool) -> Result<String, 
 /// Blocking: Claude's answer when the complete prompt (instructions and
 /// context together, such as a rendered template) is sent on standard input.
 pub fn ask_stdin(prompt: &str, cancelled: &AtomicBool) -> Result<String, Error> {
-    run_first(
-        [("claude".into(), claude_stdin_args())],
-        prompt,
-        WAIT,
-        cancelled,
-    )
+    ask_agent(Agent::Claude, prompt, cancelled)
+}
+
+/// Codex's arguments for one answer to the prompt on its standard input: no
+/// saved session, none of the user's configuration, so no MCP server, and
+/// nothing that runs a command. What tools it keeps cannot read or write a
+/// file outside the empty folder it runs in. A Codex too old for one of these
+/// refuses to start rather than run without it.
+pub fn codex_stdin_args() -> Vec<OsString> {
+    [
+        "exec",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
+        "--color",
+        "never",
+        "-c",
+        "web_search=disabled",
+        "--disable",
+        "shell_tool",
+        "--disable",
+        "unified_exec",
+        "--disable",
+        "apps",
+        "--disable",
+        "plugins",
+        "--disable",
+        "hooks",
+        "-",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect()
+}
+
+/// Whether `agent` can be run on its own for one answer. The others cannot
+/// be run without tools or MCP servers that reach past the answer.
+pub fn answers_alone(agent: Agent) -> bool {
+    matches!(agent, Agent::Claude | Agent::Codex)
+}
+
+/// Blocking: [`ask_stdin`] answered by `agent`, or by Claude when `agent`
+/// does not answer alone ([`answers_alone`]), is not installed, or fails,
+/// as when it is signed out.
+pub fn ask_agent(agent: Agent, prompt: &str, cancelled: &AtomicBool) -> Result<String, Error> {
+    run_first(candidates(agent), prompt, WAIT, cancelled)
+}
+
+/// What [`ask_agent`] runs for `agent`, in order.
+fn candidates(agent: Agent) -> Vec<(OsString, Vec<OsString>)> {
+    let mut candidates = Vec::new();
+    if agent == Agent::Codex {
+        candidates.push(("codex".into(), codex_stdin_args()));
+    }
+    candidates.push(("claude".into(), claude_stdin_args()));
+    candidates
 }
 
 /// The answer of the first of `candidates` that gives one, each run for at

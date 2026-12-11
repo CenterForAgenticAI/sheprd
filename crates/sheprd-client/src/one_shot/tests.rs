@@ -21,6 +21,44 @@ fn claude_runs_with_no_tools_mcp_servers_project_settings_or_session() {
     assert_eq!(claude.last().unwrap(), "Summarize");
 }
 
+#[test]
+fn codex_runs_with_no_shell_user_config_or_session() {
+    let codex = codex_stdin_args();
+    for flag in ["--ignore-user-config", "--ignore-rules", "--ephemeral"] {
+        assert!(codex.contains(&flag.into()), "{flag}");
+    }
+    for (option, value) in [
+        ("--sandbox", "read-only"),
+        ("--disable", "shell_tool"),
+        ("--disable", "unified_exec"),
+    ] {
+        assert!(
+            codex
+                .windows(2)
+                .any(|pair| pair[0] == option && pair[1] == value),
+            "{option} {value}"
+        );
+    }
+    assert_eq!(codex.last().unwrap(), "-", "the prompt is on its input");
+}
+
+#[test]
+fn claude_answers_for_agents_that_cannot_run_alone_and_backs_codex() {
+    let programs = |agent| {
+        candidates(agent)
+            .into_iter()
+            .map(|(program, _)| program)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(programs(Agent::Claude), ["claude"]);
+    assert_eq!(programs(Agent::Codex), ["codex", "claude"]);
+    for agent in Agent::ALL.iter().copied() {
+        if !answers_alone(agent) {
+            assert_eq!(programs(agent), ["claude"], "{agent}");
+        }
+    }
+}
+
 #[cfg(unix)]
 fn sh(script: &str) -> (OsString, Vec<OsString>) {
     ("sh".into(), vec!["-c".into(), script.into()])
