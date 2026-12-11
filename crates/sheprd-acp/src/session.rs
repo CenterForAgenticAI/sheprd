@@ -129,7 +129,7 @@ pub(crate) struct SteerLease {
 pub(crate) struct Attach {
     pub caps: ClientCaps,
     pub conn: ConnId,
-    /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 14+).
+    /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 15+).
     pub delta: bool,
     /// The program's own view, which does not count as an attached client.
     pub local: bool,
@@ -848,8 +848,10 @@ impl<R: FnMut(Update)> Session<R> {
             .projector
             .notice(sheprd_chat_protocol::NoticeLevel::Error, message);
         self.emit(notice);
+        let restarts = self.restarts();
         self.status(Status::Failed {
             message: message.to_owned(),
+            restarts,
         });
         self.clear_queue();
         self.drop_guests(Rejection::NotReady);

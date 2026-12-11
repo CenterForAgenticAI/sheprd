@@ -221,6 +221,7 @@ fn session() -> Vector {
         Change::Status {
             status: Status::Failed {
                 message: "the agent stopped".into(),
+                restarts: false,
             },
         },
         Change::Plan {

@@ -99,6 +99,7 @@ fn an_attached_client_sees_the_threads_status_change() {
     let mut ended = working;
     ended.status = Status::Failed {
         message: "The T3 Code connection ended: gone".to_owned(),
+        restarts: false,
     };
     mirror.update(ended.clone());
     let mut statuses = 0;

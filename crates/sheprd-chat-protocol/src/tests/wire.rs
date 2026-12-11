@@ -101,6 +101,7 @@ fn a_snapshot_round_trips_every_entry_kind() {
     transcript.permissions = vec![permission(1)];
     transcript.status = Status::Failed {
         message: "boom".to_owned(),
+        restarts: false,
     };
     let message = ServerMessage::Snapshot {
         cursor: Cursor {

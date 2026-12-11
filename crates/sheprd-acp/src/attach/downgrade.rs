@@ -42,7 +42,7 @@ const VIEWED: u32 = 12;
 /// and `ServerMessage::Outline`.
 const OUTLINE: u32 = 13;
 /// The revision that added entry-level delta snapshots (`ServerMessage::DeltaSnapshot`).
-const DELTA_SNAPSHOT: u32 = 14;
+const DELTA_SNAPSHOT: u32 = 15;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -81,7 +81,7 @@ impl Downgrade {
         self.revision >= REVISION
     }
 
-    /// Whether the client decodes `ServerMessage::DeltaSnapshot` (revision 14+).
+    /// Whether the client decodes `ServerMessage::DeltaSnapshot` (revision 15+).
     pub(crate) fn supports_delta(&self) -> bool {
         self.revision >= DELTA_SNAPSHOT
     }

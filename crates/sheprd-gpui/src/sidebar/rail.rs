@@ -305,6 +305,7 @@ impl SheprdWindow {
                 let muted = silenced
                     .get(&endpoint_index)
                     .is_some_and(|silenced| silenced.host() || silenced.workspace(&workspace.id));
+                let drawn = sessions.marks.get(&id).copied();
                 let progress = super::progress::of(cx, &endpoint_id, &id).map(|p| p.state);
                 let marks = div()
                     .row()
@@ -353,10 +354,11 @@ impl SheprdWindow {
                         columns.height,
                         // Reported progress rings the dot, reaching into the gap beside it.
                         progress.map_or_else(
-                            || indicator(workspace.status, font, indicators),
+                            || indicator(workspace.status, font, indicators.marked(drawn)),
                             |state| {
                                 let ring = (columns.dot + columns.gap).min(columns.height);
-                                let dot = indicator(workspace.status, font, indicators);
+                                let dot =
+                                    indicator(workspace.status, font, indicators.marked(drawn));
                                 super::progress::ringed(&key, state, ring, dot, theme)
                             },
                         ),
@@ -438,7 +440,8 @@ impl SheprdWindow {
             Vec::new()
         };
         for (index, agent) in panel {
-            let shown = self.listed_status(index, &agent);
+            let reading = self.listed_reading(index, &agent);
+            let shown = reading.row();
             let Some(endpoint) = self.endpoints.get(index) else {
                 continue;
             };
@@ -513,7 +516,7 @@ impl SheprdWindow {
                     format!("rail-dot-{key}"),
                     columns.dot,
                     columns.height,
-                    indicator(shown, font, indicators),
+                    indicator(shown, font, indicators.marked(reading.row_mark())),
                 ));
             agents = agents.child(
                 aligned_row(

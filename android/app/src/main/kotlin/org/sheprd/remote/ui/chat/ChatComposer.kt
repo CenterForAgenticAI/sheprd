@@ -14,7 +14,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
@@ -31,10 +43,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.sheprd.model.TextShortcut
 import org.sheprd.remote.ui.theme.SheprdColors
 
 /** What the composer's trailing button does. */
@@ -60,9 +74,13 @@ internal fun ChatComposerCard(
     onDraftChange: (String) -> Unit,
     placeholder: String,
     imageCount: Int,
+    pasting: Boolean,
     action: ComposerAction,
     canSend: Boolean,
     onAttach: () -> Unit,
+    onPaste: () -> Unit,
+    shortcuts: List<TextShortcut>,
+    onUseShortcut: (TextShortcut) -> Unit,
     onClearImages: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -98,11 +116,19 @@ internal fun ChatComposerCard(
             },
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            RoundButton(Icons.Default.Add, "Attach photos", onClick = onAttach)
+            AttachButton(imageCount >= MAX_CHAT_PICTURES, pasting, shortcuts, onAttach, onPaste, onUseShortcut)
             // Weighted, so the fixed-size buttons are measured first and the
             // chip can never take the trailing button's width.
             Box(Modifier.weight(1f)) {
-                if (imageCount > 0) {
+                if (pasting) {
+                    Text(
+                        "Adding photo…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (imageCount > 0) {
                     ImagesChip(imageCount, onClearImages)
                 }
             }
@@ -124,6 +150,82 @@ internal fun ChatComposerCard(
                     border = if (canSend) null else colors.outline.copy(alpha = 0.5f),
                     enabled = canSend,
                     onClick = onSend,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The + button: straight to the photo picker, or, once there is a copied photo
+ * or a text shortcut to offer, a menu of the photos and then the shortcuts, as on iOS.
+ */
+@Composable
+private fun AttachButton(
+    picturesFull: Boolean,
+    pasting: Boolean,
+    shortcuts: List<TextShortcut>,
+    onAttach: () -> Unit,
+    onPaste: () -> Unit,
+    onUseShortcut: (TextShortcut) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var canPaste by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val takesPictures = !picturesFull && !pasting
+    Box {
+        RoundButton(Icons.Default.Add, "Add a photo or shortcut") {
+            // Checked on each tap: the clipboard may change while another app is open.
+            canPaste = ClipboardPictures.available(context)
+            if (shortcuts.isEmpty() && !canPaste && takesPictures) onAttach() else open = true
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier.heightIn(max = 420.dp),
+        ) {
+            if (canPaste) {
+                DropdownMenuItem(
+                    text = { Text("Paste Photo") },
+                    leadingIcon = { Icon(Icons.Outlined.ContentPaste, contentDescription = null) },
+                    enabled = takesPictures,
+                    onClick = {
+                        open = false
+                        onPaste()
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Photo Library") },
+                leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
+                enabled = takesPictures,
+                onClick = {
+                    open = false
+                    onAttach()
+                },
+            )
+            if (shortcuts.isEmpty()) return@DropdownMenu
+            HorizontalDivider()
+            Text(
+                "Shortcuts",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            shortcuts.forEach { shortcut ->
+                DropdownMenuItem(
+                    text = { Text(shortcut.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = {
+                        Icon(
+                            if (shortcut.pinned) Icons.Outlined.PushPin else Icons.Outlined.ChatBubbleOutline,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        open = false
+                        onUseShortcut(shortcut)
+                    },
+                    modifier = Modifier.widthIn(max = 280.dp),
                 )
             }
         }
