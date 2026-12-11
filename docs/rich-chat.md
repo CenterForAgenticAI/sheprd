@@ -903,7 +903,8 @@ a mod's main chunk, `herdr.mod { init, update, view }`, drawn with the
 fields, and the rest).
 A button's or toggle's `msg` goes to the component's `update`, and
 `herdr.timer` allows at most one pending timer per component (cleared on
-error). `herdr.send(summary, data)` returned from `update` after a click puts
+error). Timers may keep a component running for 5 seconds altogether; after
+that they need a click to run again. `herdr.send(summary, data)` returned from `update` after a click puts
 one result per click in the chat's message box for the person to send (with
 data over 8 KB as JSON left out); one returned after a timer is dropped.
 A component runs in the mods' sandbox under tighter budgets than
