@@ -311,6 +311,17 @@ struct RootView: View {
         model.hasComputers || model.serverDeploy.hasWorkspaceEntry
     }
 
+    /// The selected tab shows its first screen, with the tab bar under it.
+    private var tabAtRoot: Bool {
+        switch tab {
+        case .home: homePath.isEmpty
+        case .workspaces: workspacesPath.isEmpty
+        case .pullRequests: gitHubPath.isEmpty
+        case .search: searchPath.isEmpty
+        case .settings: model.agents.settingsPath.isEmpty
+        }
+    }
+
     /// The account sheet is up, and presents what the window would.
     private var accountCovers: Bool { window.account && !wide }
 
@@ -352,8 +363,11 @@ struct RootView: View {
             }
         }
         // New Workspace in the bar above the tabs, under the thumb; not
-        // while searching, nor before there is anything to make it on.
-        .tabViewBottomAccessory(isEnabled: showsTabs && tab != .search) {
+        // while searching, nor before there is anything to make it on, nor
+        // on a screen pushed over a tab, whose hidden tab bar would leave
+        // it floating under a chat's composer. A chat or terminal opened
+        // off the tab's path (`navigationDestination(item:)`) counts too.
+        .tabViewBottomAccessory(isEnabled: showsTabs && tab != .search && tabAtRoot && window.typing == 0) {
             NewWorkspaceAccessory()
         }
         // Scrolling down shrinks the tabs and folds New Workspace into a
