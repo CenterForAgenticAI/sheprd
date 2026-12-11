@@ -110,6 +110,8 @@ import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.chat.component.ChatComponents
+import org.sheprd.remote.ui.chat.component.ComponentKey
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.JumpToLatestFab
@@ -327,6 +329,18 @@ fun ChatScreen(
                     listState.animateScrollToItem(target)
                 }
             }
+        }
+    }
+
+    // Components whose message went stop; "prompts only" hides them without ending them.
+    LaunchedEffect(flatItems) {
+        if (flatItems.isNotEmpty() && !promptsOnly) ChatComponents.store.retain(key, componentRows(flatItems))
+    }
+    // A result a component put in the message box is the person's to send.
+    LaunchedEffect(key) {
+        ChatComponents.offered(key).collect {
+            composerFocus.requestFocus()
+            keyboard?.show()
         }
     }
 
@@ -555,7 +569,7 @@ fun ChatScreen(
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 
-                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block, openChatLink)
+                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block, openChatLink, ComponentKey(key, row.id), settling = transcript.answering)
 
                                     is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks, openChatLink)
 

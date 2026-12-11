@@ -375,7 +375,9 @@ internal fun directiveLine(line: String): String? {
 sealed class MarkdownBlock {
     data class Paragraph(val text: String) : MarkdownBlock()
     data class Heading(val level: Int, val text: String) : MarkdownBlock()
-    data class Code(val language: String?, val text: String) : MarkdownBlock()
+
+    /** A fence; not [closed] while its message still streams, or when it never ends. */
+    data class Code(val language: String?, val text: String, val closed: Boolean = true) : MarkdownBlock()
     data class BulletList(val ordered: Boolean, val start: Int, val items: List<Item>) : MarkdownBlock()
     data class Quote(val text: String) : MarkdownBlock()
     data class Table(val header: List<String>, val rows: List<List<String>>) : MarkdownBlock()
@@ -397,12 +399,14 @@ sealed class MarkdownBlock {
                     fence != null -> {
                         i++
                         val body = mutableListOf<String>()
+                        var closed = false
                         while (i < lines.size) {
                             val l = lines[i++]
-                            if (closesFence(l, fence.first, fence.second)) break
+                            closed = closesFence(l, fence.first, fence.second)
+                            if (closed) break
                             body.add(l)
                         }
-                        blocks.add(Code(fence.third, body.joinToString("\n")))
+                        blocks.add(Code(fence.third, body.joinToString("\n"), closed))
                     }
                     heading != null -> {
                         blocks.add(heading)

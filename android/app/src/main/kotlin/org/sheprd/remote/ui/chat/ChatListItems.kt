@@ -7,6 +7,7 @@ import org.sheprd.model.AgentMessage
 import org.sheprd.model.Author
 import org.sheprd.model.BubbleEffect
 import org.sheprd.model.ChatTurns
+import org.sheprd.model.ComponentFence
 import org.sheprd.model.Entry
 import org.sheprd.model.EntryKind
 import org.sheprd.model.MarkdownBlock
@@ -161,3 +162,9 @@ internal fun formatCompactCount(value: Long): String = when {
 /** The chat's pictures in order, which the full-screen viewer swipes through. */
 internal fun chatPictures(items: List<ChatListItem>): List<ChatPicture> =
     items.mapNotNull { (it as? ChatListItem.PictureRow)?.picture }
+
+/** The rows whose fence runs as a component. */
+internal fun componentRows(items: List<ChatListItem>): Set<String> =
+    items.mapNotNullTo(HashSet()) { item ->
+        (item as? ChatListItem.MarkdownRow)?.takeIf { (it.block as? MarkdownBlock.Code)?.let(ComponentFence::runs) == true }?.id
+    }

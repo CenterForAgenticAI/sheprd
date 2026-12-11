@@ -240,6 +240,12 @@ struct ChatScreen: View {
                 openPanelForLaunchArgument()
                 return
             }
+            if key == .componentsSample {
+                let s = ChatStore(key: key, sample: .componentsSample)
+                store = s
+                observer.attach(store: s, model: model)
+                return
+            }
             if key == .effectsSample {
                 let play = UserDefaults.standard.string(forKey: "samplePlay")
                 let sample = ChatStore(key: key, sample: .effectsSample(screen: play.flatMap(ScreenEffect.init(rawValue:)) ?? .confetti))

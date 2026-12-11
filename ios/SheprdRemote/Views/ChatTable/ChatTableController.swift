@@ -496,7 +496,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             switch block {
             case .paragraph, .heading, .list: ChatTextBlockCell.reuseID
             case .quote: ChatQuoteCell.reuseID
-            case let .code(language, _): HTMLFence.isHTML(language) ? Self.hostedID : ChatCodeCell.reuseID
+            case let .code(language, text):
+                HTMLFence.isHTML(language) || ComponentFence.runs(language, text) ? Self.hostedID : ChatCodeCell.reuseID
             case .rule: ChatDividerCell.reuseID
             case .table: Self.hostedID
             }
@@ -582,6 +583,13 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .code(language, text) where HTMLFence.isHTML(language):
                 return hostedCell(table, indexPath, id: id) {
                     HTMLFenceCard(code: text)
+                }
+            case let .code(language, text) where ComponentFence.runs(language, text):
+                // Still being written: wait for a pause before running it.
+                let growing = store.transcript?.status == .working && id == orderedIDs.last
+                let component = store.components.component(id, source: text, settling: growing)
+                return hostedCell(table, indexPath, id: id) {
+                    ChatComponentCard(component: component)
                 }
             case let .code(language, text):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatCodeCell.reuseID, for: indexPath)
@@ -775,7 +783,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .quote(text):
                 let attr = style.attributedMarkdown(text, color: .secondaryLabel)
                 computed = style.measureTextView(attr, width: max(width - 13, 20)) + gap
-            case let .code(language, _) where HTMLFence.isHTML(language):
+            case let .code(language, text) where HTMLFence.isHTML(language) || ComponentFence.runs(language, text):
                 computed = nil
             case let .code(_, text):
                 computed = ChatCodeCell.height(text: text, bottomPadding: gap, style: style)
