@@ -12,11 +12,29 @@ use crate::{
 };
 use gpui::*;
 use sheprd_library::{Item, Kind};
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use uuid::Uuid;
 
 /// Full-size pictures kept on each side of the one shown.
 const KEPT: usize = 1;
+
+/// A library item's thumbnail.
+pub(in crate::chat) type Thumb = (Uuid, Arc<Image>);
+
+/// The picture a window is reading for a viewer. One is read at a time, so
+/// pictures stepped past never pile up blocking work.
+pub(crate) struct Reading {
+    cancelled: Arc<AtomicBool>,
+    id: Uuid,
+    pane: String,
+}
 
 /// The pictures browsed, in the rail's order: the newest first.
 pub(super) struct Gallery {
@@ -27,8 +45,6 @@ pub(super) struct Gallery {
     items: Vec<Item>,
     /// Reads the rest of the chat's pictures, past those the rail holds.
     list: Option<Task<()>>,
-    /// Reads the picture shown; the next one replaces it.
-    load: Option<Task<()>>,
     thumbs: HashMap<Uuid, Arc<Image>>,
 }
 
@@ -57,7 +73,6 @@ impl Gallery {
             index: items.iter().position(|item| item.id == id)?,
             items,
             list: None,
-            load: None,
             thumbs: loaded.thumbs.clone(),
         })
     }
@@ -126,16 +141,15 @@ impl Gallery {
             .collect()
     }
 
-    /// Every full-size texture, for a viewer going away.
-    pub(super) fn into_textures(self) -> impl Iterator<Item = Arc<RenderImage>> {
-        self.drawn
+    /// Every full-size texture, and the thumbnails whose decoded copies
+    /// the viewer may have made, for a viewer going away.
+    pub(super) fn into_released(self) -> (Vec<Arc<RenderImage>>, Vec<Thumb>) {
+        let textures = self
+            .drawn
             .into_values()
             .filter_map(|drawn| Some(drawn.ok()?.texture))
-    }
-
-    /// The thumbnails, whose decoded copies the viewer may have made.
-    pub(super) fn thumbs(&self) -> impl Iterator<Item = (Uuid, &Arc<Image>)> {
-        self.thumbs.iter().map(|(id, image)| (*id, image))
+            .collect();
+        (textures, self.thumbs.into_iter().collect())
     }
 }
 
@@ -194,41 +208,86 @@ impl SheprdWindow {
     }
 
     /// Reads the library picture now shown over `pane_id`, unless it is
-    /// here. It may have to come from the machine it was made on.
+    /// here. It may have to come from the machine it was made on. While
+    /// another is read, the one shown waits its turn, and one stepped past
+    /// is called off.
     pub(super) fn load_shared_picture(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         let Some(gallery) = self.chat_gallery(pane_id) else {
             return;
         };
-        // What was being read for a picture stepped past is not needed.
-        gallery.load = None;
         let item = gallery.current().clone();
         let known = gallery.drawn.contains_key(&item.id);
         let gone = gallery.trim();
         if let Some(pane) = self.chats.pane_mut(pane_id) {
             pane.prepared.visuals.release(gone);
         }
+        if let Some(reading) = &self.library.picture {
+            if reading.pane != pane_id || reading.id != item.id {
+                reading.cancelled.store(true, Ordering::Release);
+            }
+            return;
+        }
         if known {
             return;
         }
-        let Some(read) = self.read_library_picture(&item, cx) else {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let Some(read) = self.read_library_picture(&item, cancelled.clone(), cx) else {
             return;
         };
+        self.library.picture = Some(Reading {
+            cancelled: cancelled.clone(),
+            id: item.id,
+            pane: pane_id.to_owned(),
+        });
         let pane = pane_id.to_owned();
-        let load = cx.spawn(async move |this, cx| {
-            let drawn = read.await.map_err(|error| match error {
-                library::Error::Picture(error) => error.localize(),
-                error => error.to_string(),
-            });
+        // Runs to its end, so the next read starts only once this one's
+        // blocking work is over.
+        cx.spawn(async move |this, cx| {
+            let drawn = read.await;
             let _ = this.update(cx, |this, cx| {
+                this.library.picture = None;
+                // A fetch called off fails as any other would.
+                let drawn = match drawn {
+                    _ if cancelled.load(Ordering::Acquire) => None,
+                    Err(library::Error::Picture(error)) => Some(Err(error.localize())),
+                    Err(error) => Some(Err(error.to_string())),
+                    Ok(drawn) => Some(Ok(drawn)),
+                };
                 if let Some(gallery) = this.chat_gallery(&pane) {
-                    gallery.drawn.insert(item.id, drawn);
+                    if let Some(drawn) = drawn {
+                        gallery.drawn.insert(item.id, drawn);
+                    }
+                    this.load_shared_picture(&pane, cx);
                     this.redraw_terminal(cx);
                     cx.notify();
+                } else if let Some(Ok(drawn)) = drawn
+                    && let Some(chat) = this.chats.pane_mut(&pane)
+                {
+                    chat.prepared.visuals.release([drawn.texture]);
                 }
             });
-        });
-        if let Some(gallery) = self.chat_gallery(pane_id) {
-            gallery.load = Some(load);
+        })
+        .detach();
+    }
+
+    /// Calls off the picture read for the viewer over `pane_id`.
+    pub(super) fn cancel_shared_read(&mut self, pane_id: &str) {
+        if let Some(reading) = self
+            .library
+            .picture
+            .as_ref()
+            .filter(|reading| reading.pane == pane_id)
+        {
+            reading.cancelled.store(true, Ordering::Release);
+        }
+    }
+
+    /// Lets go of thumbnails a viewer drew, except those the rail draws.
+    pub(in crate::chat) fn forget_viewer_thumbs(&self, thumbs: Vec<Thumb>, cx: &mut App) {
+        for (id, thumb) in thumbs {
+            if !self.library.rail.draws(id) {
+                thumb.remove_asset(cx);
+            }
         }
     }
 

@@ -1,6 +1,8 @@
 //! Failures of the Library section and its host jobs.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
+    #[error("the picture was no longer wanted")]
+    Cancelled,
     #[error("the host command failed: {0}")]
     Host(#[from] sheprd_client::Error),
     #[error(transparent)]

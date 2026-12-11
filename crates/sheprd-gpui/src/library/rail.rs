@@ -12,7 +12,10 @@ use crate::{
 use gpui::*;
 use sheprd_control_protocol::ActivityPanel;
 use sheprd_library::{Filter, Item, Kind, MAX_LIMIT};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, atomic::AtomicBool},
+};
 use uuid::Uuid;
 
 /// Items read for a chat: enough for the rail's rows of each shape.
@@ -141,6 +144,7 @@ impl SheprdWindow {
     pub(crate) fn read_library_picture(
         &self,
         item: &Item,
+        cancelled: Arc<AtomicBool>,
         cx: &App,
     ) -> Option<Task<Result<Drawn, Error>>> {
         let service = cx.try_global::<Service>()?;
@@ -148,7 +152,7 @@ impl SheprdWindow {
         let item = item.clone();
         Some(
             cx.background_executor()
-                .spawn(async move { service::picture(&path, &remotes, &item) }),
+                .spawn(async move { service::picture(&path, &remotes, &item, &cancelled) }),
         )
     }
 

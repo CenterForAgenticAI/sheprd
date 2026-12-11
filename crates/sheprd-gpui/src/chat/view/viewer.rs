@@ -6,6 +6,8 @@
 pub(crate) mod assets;
 mod shared;
 
+pub(crate) use shared::Reading;
+
 use super::super::{
     chats::ChatPane,
     prepared::{Body, Part, Picture},
@@ -118,11 +120,12 @@ impl Viewer {
         matches!(self.showing, Showing::Shared(_))
     }
 
-    /// The textures only the viewer holds, as it goes away.
-    pub(in crate::chat) fn into_textures(self) -> Vec<Arc<RenderImage>> {
+    /// The textures only the viewer holds, and the library thumbnails it
+    /// may have drawn, as it goes away.
+    pub(in crate::chat) fn into_released(self) -> (Vec<Arc<RenderImage>>, Vec<shared::Thumb>) {
         match self.showing {
-            Showing::Chat(_) => Vec::new(),
-            Showing::Shared(gallery) => gallery.into_textures().collect(),
+            Showing::Chat(_) => (Vec::new(), Vec::new()),
+            Showing::Shared(gallery) => gallery.into_released(),
         }
     }
 
@@ -227,16 +230,11 @@ impl SheprdWindow {
         let Some(viewer) = viewer else {
             return;
         };
-        if let Showing::Shared(gallery) = &viewer.showing {
-            for (id, thumb) in gallery.thumbs() {
-                // The rail still draws its own.
-                if !self.library.rail.draws(id) {
-                    thumb.clone().remove_asset(cx);
-                }
-            }
-        }
+        self.cancel_shared_read(pane_id);
+        let (textures, thumbs) = viewer.into_released();
+        self.forget_viewer_thumbs(thumbs, cx);
         if let Some(pane) = self.chats.pane_mut(pane_id) {
-            pane.prepared.visuals.release(viewer.into_textures());
+            pane.prepared.visuals.release(textures);
         }
     }
 

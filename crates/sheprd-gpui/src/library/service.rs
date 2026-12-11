@@ -350,13 +350,19 @@ fn pull(path: &Path, host: &Host, route: &str, cancelled: &AtomicBool) -> Result
 /// own machine when it is not here. Blocks.
 pub(super) fn file(path: &Path, remotes: &[Remote], item: &Item) -> Result<PathBuf, Error> {
     let mut library = Library::open(path)?;
-    held(&mut library, remotes, item)?;
+    held(&mut library, remotes, item, &AtomicBool::new(false))?;
     Ok(library.named_file(item.id)?)
 }
 
-/// The picture `item` at its full size, fetched as [`file`] is. Blocks.
-pub(super) fn picture(path: &Path, remotes: &[Remote], item: &Item) -> Result<Drawn, Error> {
-    let file = held(&mut Library::open(path)?, remotes, item)?;
+/// The picture `item` at its full size, fetched as [`file`] is, unless
+/// `cancelled` is set before it is decoded. Blocks.
+pub(super) fn picture(
+    path: &Path,
+    remotes: &[Remote],
+    item: &Item,
+    cancelled: &AtomicBool,
+) -> Result<Drawn, Error> {
+    let file = held(&mut Library::open(path)?, remotes, item, cancelled)?;
     let file = std::fs::File::open(file).map_err(Error::Read)?;
     let mut bytes = Vec::new();
     file.take(MAX_PICTURE + 1)
@@ -365,12 +371,20 @@ pub(super) fn picture(path: &Path, remotes: &[Remote], item: &Item) -> Result<Dr
     if bytes.len() as u64 > MAX_PICTURE {
         return Err(Error::Read(std::io::ErrorKind::FileTooLarge.into()));
     }
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
     Ok(visual::decode_file(bytes)?)
 }
 
 /// The library's own file for `item`, fetched from its own machine when it
 /// is not here.
-fn held(library: &mut Library, remotes: &[Remote], item: &Item) -> Result<PathBuf, Error> {
+fn held(
+    library: &mut Library,
+    remotes: &[Remote],
+    item: &Item,
+    cancelled: &AtomicBool,
+) -> Result<PathBuf, Error> {
     match library.file(item.id) {
         Ok((_, path)) => Ok(path),
         Err(sheprd_library::Error::OnHost { host }) => {
@@ -389,7 +403,7 @@ fn held(library: &mut Library, remotes: &[Remote], item: &Item) -> Result<PathBu
                 &remote.host,
                 &format!("fetch {}", item.id),
                 MAX_COPY,
-                &AtomicBool::new(false),
+                cancelled,
             )?;
             Ok(library.add_copy(item.id, &bytes)?)
         }
