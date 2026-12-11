@@ -387,7 +387,7 @@ fn extras(row: &ChatRow, transcript: &Transcript) -> Markup {
                 }
             }
             @match &transcript.status {
-                Status::Failed { message } | Status::Exited { message, .. } => {
+                Status::Failed { message, .. } | Status::Exited { message, .. } => {
                     div class="card border-red/50 text-sm" { b class="text-red" { "The agent stopped. " } (message) }
                 }
                 _ => {}

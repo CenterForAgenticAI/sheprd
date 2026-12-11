@@ -55,7 +55,8 @@ pub(crate) use {
         icon as activity_icon, label as activity_label,
     },
     agents::{
-        Indicators, agent_icon, agent_name, pane_name, state_label, status_indicator, status_text,
+        ChatMark, Indicators, agent_icon, agent_name, pane_name, state_label, status_indicator,
+        status_text,
     },
     device_drag::DeviceDrag,
     host_drop::{DropRowKey, HostDrops},
