@@ -235,7 +235,8 @@ pub fn dispatch(
         Command::SetDraft { .. }
         | Command::StartAuth { .. }
         | Command::SubmitAuthCode { .. }
-        | Command::CancelAuth => return Err(Rejection::Unsupported),
+        | Command::CancelAuth
+        | Command::Restart => return Err(Rejection::Unsupported),
         Command::Prompt {
             text, attachments, ..
         } => {

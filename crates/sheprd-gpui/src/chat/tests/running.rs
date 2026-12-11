@@ -173,7 +173,7 @@ fn shown_statuses(
         let workspace = sessions.workspace(&snapshot.agents[0].workspace_id);
         [
             row,
-            view.herdr_tab_status(snapshot, tab),
+            view.herdr_tab_status(snapshot, tab).0,
             workspace.unwrap().status,
         ]
     })
@@ -221,6 +221,7 @@ fn the_row_its_tab_and_its_workspace_follow_the_chat_before_the_daemon(cx: &mut 
         (
             Status::Failed {
                 message: "no answer".into(),
+                restarts: false,
             },
             AgentStatus::Blocked,
         ),
