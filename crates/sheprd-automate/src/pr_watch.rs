@@ -9,18 +9,15 @@ use crate::{
 };
 use sheprd_automation::{PrEvent, PrScope, report::ItemRef};
 use sheprd_core_client::agent::Until;
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
-/// What GitHub answered about each repository asked about.
-pub type Answers = Vec<(PathBuf, Result<Looked, github::Error>)>;
+/// The answer about each GitHub repository, with every checkout asked about
+/// that is one of it.
+pub type Answers = Vec<(Vec<PathBuf>, Result<Looked, github::Error>)>;
 
-/// The open pull requests of one repository, with the agent working on each.
+/// The open pull requests of one repository.
 #[derive(Debug)]
 pub struct Looked {
-    pub repo: PathBuf,
     /// `owner/repo`.
     pub slug: String,
     pub prs: Vec<Found>,
@@ -29,8 +26,9 @@ pub struct Looked {
 #[derive(Debug)]
 pub struct Found {
     pub pr: PullRequest,
-    /// The pane of its opened agent, when agents were asked for.
-    pub pane: Option<String>,
+    /// The pane of the agent opened on it in each checkout that has one,
+    /// when agents were asked for. Two clones each have their own.
+    panes: Vec<(PathBuf, String)>,
 }
 
 impl Looked {
@@ -41,30 +39,29 @@ impl Looked {
             .iter()
             .filter(move |found| found.pr.is_same_repository() && github::happened(&found.pr, on))
     }
-
-    /// What a run's input says of `found`.
-    pub fn item(&self, found: &Found) -> ItemRef {
-        ItemRef::Pr {
-            repo: Some(self.repo.to_string_lossy().into_owned()),
-            number: Some(found.pr.number),
-            pane: found.pane.clone(),
-        }
-    }
 }
 
 impl Found {
-    pub fn within(&self, prs: PrScope) -> bool {
-        match prs {
-            PrScope::WithAgent => self.pane.is_some(),
-            PrScope::All => true,
-        }
+    /// What a run's input says of it for a trigger that watches `prs` in the
+    /// checkouts `repos`; `None` when the trigger does not watch it.
+    pub fn item(&self, repos: &[&PathBuf], prs: PrScope) -> Option<ItemRef> {
+        let agent = self.panes.iter().find(|(repo, _)| repos.contains(&repo));
+        let repo = match (agent, prs) {
+            (Some((repo, _)), _) => repo,
+            (None, PrScope::All) => repos.first()?,
+            (None, PrScope::WithAgent) => return None,
+        };
+        Some(ItemRef::Pr {
+            repo: Some(repo.to_string_lossy().into_owned()),
+            number: Some(self.pr.number),
+            pane: agent.map(|(_, pane)| pane.clone()),
+        })
     }
 }
 
-/// Reads the open pull requests of each of `repos`, once for checkouts of
-/// the same one, and each repository's answer apart from the others'.
-/// `with_agents` also finds the agent opened on each, else every `pane` is
-/// `None`.
+/// Reads the open pull requests of `repos`, once for checkouts of the same
+/// repository, and each answer apart from the others'. `with_agents` also
+/// finds the agents opened on each.
 pub fn look(
     repos: &[PathBuf],
     gh: Option<&Path>,
@@ -77,33 +74,46 @@ pub fn look(
     } else {
         Vec::new()
     };
-    let mut seen = HashSet::new();
-    let mut answers = Vec::new();
+    let mut groups = Vec::<(Option<String>, Vec<PathBuf>)>::new();
     for repo in repos {
-        if let Ok((owner, name)) = github::repo_slug(repo)
-            && !seen.insert(format!("{owner}/{name}").to_ascii_lowercase())
+        let slug = github::repo_slug(repo)
+            .ok()
+            .map(|(owner, name)| format!("{owner}/{name}").to_ascii_lowercase());
+        match groups
+            .iter_mut()
+            .find(|(known, _)| slug.is_some() && *known == slug)
         {
-            continue;
+            Some((_, checkouts)) => checkouts.push(repo.clone()),
+            None => groups.push((slug, vec![repo.clone()])),
         }
-        let answer = github::list_pr_states(repo, gh, until).map(|(slug, prs)| {
-            let common = agents::git_common_dir(repo);
-            let prs = prs
-                .into_iter()
-                .map(|pr| Found {
-                    pane: agents::find_agent_for_pr(&open, &pr, &slug, common.as_deref())
-                        .map(|agent| agent.pane.clone()),
-                    pr,
-                })
-                .collect();
-            Looked {
-                repo: repo.clone(),
-                slug,
-                prs,
-            }
-        });
-        answers.push((repo.clone(), answer));
     }
-    Ok(answers)
+    Ok(groups
+        .into_iter()
+        .filter_map(|(_, checkouts)| {
+            let answer = github::list_pr_states(checkouts.first()?, gh, until);
+            let answer = answer.map(|(slug, prs)| {
+                let commons = checkouts
+                    .iter()
+                    .map(|repo| (repo, agents::git_common_dir(repo)))
+                    .collect::<Vec<_>>();
+                let prs = prs
+                    .into_iter()
+                    .map(|pr| Found {
+                        panes: commons
+                            .iter()
+                            .filter_map(|(repo, common)| {
+                                agents::find_agent_for_pr(&open, &pr, &slug, common.as_deref())
+                                    .map(|agent| ((*repo).clone(), agent.pane.clone()))
+                            })
+                            .collect(),
+                        pr,
+                    })
+                    .collect();
+                Looked { slug, prs }
+            });
+            Some((checkouts, answer))
+        })
+        .collect())
 }
 
 /// The pull requests of `repos` in the state `on` now, for a run started by
@@ -117,13 +127,13 @@ pub fn matching(
     until: Until<'_>,
 ) -> Result<Vec<ItemRef>, Error> {
     let mut items = Vec::new();
-    for (_, answer) in look(repos, gh, drive, prs == PrScope::WithAgent, until)? {
+    for (checkouts, answer) in look(repos, gh, drive, prs == PrScope::WithAgent, until)? {
         let looked = answer?;
+        let checkouts = checkouts.iter().collect::<Vec<_>>();
         items.extend(
             looked
                 .in_state(on)
-                .filter(|found| found.within(prs))
-                .map(|found| looked.item(found)),
+                .filter_map(|found| found.item(&checkouts, prs)),
         );
     }
     Ok(items)

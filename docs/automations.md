@@ -190,9 +190,11 @@ busy agent is prompted too; the default fails the step instead.
 
 The handler gets `fire.pr`, as a `pr` trigger does, and runs once for each
 pull request that reached the state, or once for all with `batch = true`. One
-run takes no more pull requests than `agents_per_run` and the host's
-`max_agents` allow (16 for a batch, or a script that starts no agent); the
-rest wait for the next. Started by hand with none selected, it goes
+run takes no more pull requests than `agents_per_run` and the room left of
+the host's `max_agents` allow (16 for a batch, or a handler with no agent
+step); the rest, and any a cap or a lost connection keeps the run from, fire
+on a later poll. While the host has no room, or a daily token budget is
+spent, they wait. Started by hand with none selected, it goes
 through the watched ones that are in the state now.
 
 The daemon asks GitHub about each watched repository once a minute with that

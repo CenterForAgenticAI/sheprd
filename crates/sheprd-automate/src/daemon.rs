@@ -551,6 +551,7 @@ impl Daemon<'_> {
             date: local.strftime("%Y-%m-%d").to_string(),
             time: local.strftime("%H:%M").to_string(),
             input,
+            on_pr: reason == Reason::PullRequest,
             stop: stop.clone(),
         };
         self.live.insert(path.to_owned(), Live { run, stop });

@@ -37,6 +37,7 @@ macro_rules! pr_state_fields {
               statusCheckRollup {
                 state
                 contexts(first: 100) {
+                  pageInfo { hasNextPage endCursor }
                   nodes {
                     __typename
                     ... on CheckRun { name status conclusion checkSuite { app { slug } } }
@@ -106,6 +107,36 @@ const PR_QUERY: &str = concat!(
     pr_conversation_fields!(),
     "    }\n  }\n}"
 );
+
+/// The checks of one pull request's head commit past those listed with it.
+const CHECKS_QUERY: &str = r#"query($owner: String!, $repo: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      headRefOid
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              state
+              contexts(first: 100, after: $after) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  __typename
+                  ... on CheckRun { name status conclusion checkSuite { app { slug } } }
+                  ... on StatusContext { context state }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}"#;
+
+/// The most further pages of checks read of one pull request.
+const MAX_CHECK_PAGES: usize = 20;
+const ROLLUP: &str = "/commits/nodes/0/commit/statusCheckRollup";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GreptileReview {
@@ -198,6 +229,15 @@ fn list_prs(
             after.as_deref().map(|after| ("after", after)).as_slice(),
             until,
         )?;
+        let mut data = data;
+        if let Some(nodes) = data
+            .pointer_mut("/data/repository/pullRequests/nodes")
+            .and_then(Value::as_array_mut)
+        {
+            for node in nodes {
+                read_all_checks(repo, gh, (&owner, &name), node, until)?;
+            }
+        }
         let (page_prs, next) = parse_open_prs_page(&data);
         prs.extend(page_prs);
         match next {
@@ -506,6 +546,76 @@ pub fn happened(pr: &PullRequest, on: PrEvent) -> bool {
     }
 }
 
+/// Adds to the pull request `node` its checks past the first page, so that
+/// what failed is named in full and nothing still running is missed. Only
+/// when some failed: for any other commit GitHub's verdict says enough.
+fn read_all_checks(
+    repo: &Path,
+    gh: Option<&Path>,
+    (owner, name): (&str, &str),
+    node: &mut Value,
+    until: Until<'_>,
+) -> Result<()> {
+    let failed = node
+        .pointer(&format!("{ROLLUP}/state"))
+        .and_then(Value::as_str)
+        .is_some_and(|state| matches!(state, "FAILURE" | "ERROR"));
+    let Some(number) = node.get("number").and_then(Value::as_u64) else {
+        return Ok(());
+    };
+    if !failed {
+        return Ok(());
+    }
+    let number = number.to_string();
+    let mut after = next_checks(node);
+    for _ in 0..MAX_CHECK_PAGES {
+        let Some(cursor) = after else {
+            break;
+        };
+        let mut data = graphql(
+            repo,
+            gh,
+            CHECKS_QUERY,
+            owner,
+            name,
+            &[("number", number.as_str()), ("after", cursor.as_str())],
+            until,
+        )?;
+        let Some(page) = data.pointer_mut("/data/repository/pullRequest") else {
+            break;
+        };
+        let further = if page.get("headRefOid") == node.get("headRefOid") {
+            after = next_checks(page);
+            page.pointer_mut(&format!("{ROLLUP}/contexts/nodes"))
+                .and_then(Value::as_array_mut)
+                .map(std::mem::take)
+                .unwrap_or_default()
+        } else {
+            // Pushed to meanwhile: these are another commit's checks, and the
+            // rest of this one's stay unknown, which is not finished.
+            after = None;
+            vec![serde_json::json!({
+                "__typename": "CheckRun", "name": "further checks", "status": "QUEUED"
+            })]
+        };
+        if let Some(checks) = node
+            .pointer_mut(&format!("{ROLLUP}/contexts/nodes"))
+            .and_then(Value::as_array_mut)
+        {
+            checks.extend(further);
+        }
+    }
+    Ok(())
+}
+
+/// Where the next page of a pull request's checks starts.
+fn next_checks(node: &Value) -> Option<String> {
+    let page = node.pointer(&format!("{ROLLUP}/contexts/pageInfo"))?;
+    (page.get("hasNextPage")?.as_bool()?)
+        .then(|| page.get("endCursor")?.as_str().map(str::to_owned))
+        .flatten()
+}
+
 fn check_failed(pr: &PullRequest) -> bool {
     // Past the checks the query lists, only GitHub's verdict tells.
     let unlisted = pr.cancelled_checks.is_empty()
@@ -531,12 +641,14 @@ pub fn fetch_pr(
         &[("number", number.as_str())],
         until,
     )?;
-    let Some(node) = data.pointer("/data/repository/pullRequest") else {
+    let mut data = data;
+    let Some(node) = data.pointer_mut("/data/repository/pullRequest") else {
         return Ok(None);
     };
     if node.get("state").and_then(Value::as_str) != Some("OPEN") {
         return Ok(None);
     }
+    read_all_checks(repo, gh, (&owner, &name), node, until)?;
     Ok(parse_pr_node(node))
 }
 

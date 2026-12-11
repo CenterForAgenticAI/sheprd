@@ -56,6 +56,16 @@ impl Store {
     /// Forgets since when `script` watches, so that what happened while it
     /// was off does not fire once it is back.
     pub fn stop_pr_watch(&self, script: &str) -> Result<()> {
+        // Asked on every tick: take the write lock only for something to write.
+        let watching: bool = self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM dispatches
+             WHERE script = ?1 AND kind LIKE 'on-pr-watch:%')",
+            params![script],
+            |row| row.get(0),
+        )?;
+        if !watching {
+            return Ok(());
+        }
         self.connection.execute(
             "DELETE FROM dispatches WHERE script = ?1 AND kind LIKE 'on-pr-watch:%'",
             params![script],
@@ -72,6 +82,16 @@ impl Store {
         head: &str,
     ) -> Result<bool> {
         self.has_dispatch(trigger.script, &trigger.fired(), &item(slug, number), head)
+    }
+
+    /// Forgets that `trigger` fired on the pull request, so that it fires
+    /// again while its state holds.
+    pub fn forget_fired_pr(&self, trigger: PrTrigger<'_>, slug: &str, number: u64) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM dispatches WHERE script = ?1 AND kind = ?2 AND item_key = ?3",
+            params![trigger.script, trigger.fired(), item(slug, number)],
+        )?;
+        Ok(())
     }
 
     pub fn record_fired_pr(
