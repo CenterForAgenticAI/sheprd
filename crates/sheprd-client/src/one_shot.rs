@@ -7,7 +7,10 @@
 //!
 //! Blocking: run it on a worker thread, never on a UI thread.
 
+mod codex;
 mod error;
+
+pub use codex::stdin_args as codex_stdin_args;
 
 pub use error::Error;
 
@@ -17,6 +20,7 @@ use std::{
     io::{Read, Write},
     process::Stdio,
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -77,42 +81,7 @@ pub fn ask(prompt: &str, input: &str, cancelled: &AtomicBool) -> Result<String, 
 /// Blocking: Claude's answer when the complete prompt (instructions and
 /// context together, such as a rendered template) is sent on standard input.
 pub fn ask_stdin(prompt: &str, cancelled: &AtomicBool) -> Result<String, Error> {
-    ask_agent(Agent::Claude, prompt, cancelled)
-}
-
-/// Codex's arguments for one answer to the prompt on its standard input: no
-/// saved session, none of the user's configuration, so no MCP server, and
-/// nothing that runs a command. What tools it keeps cannot read or write a
-/// file outside the empty folder it runs in. A Codex too old for one of these
-/// refuses to start rather than run without it.
-pub fn codex_stdin_args() -> Vec<OsString> {
-    [
-        "exec",
-        "--ignore-user-config",
-        "--ignore-rules",
-        "--ephemeral",
-        "--skip-git-repo-check",
-        "--sandbox",
-        "read-only",
-        "--color",
-        "never",
-        "-c",
-        "web_search=disabled",
-        "--disable",
-        "shell_tool",
-        "--disable",
-        "unified_exec",
-        "--disable",
-        "apps",
-        "--disable",
-        "plugins",
-        "--disable",
-        "hooks",
-        "-",
-    ]
-    .iter()
-    .map(OsString::from)
-    .collect()
+    ask_agent(Agent::Claude, prompt, cancelled).map_err(|unanswered| unanswered.error)
 }
 
 /// Whether `agent` can be run on its own for one answer. The others cannot
@@ -121,20 +90,44 @@ pub fn answers_alone(agent: Agent) -> bool {
     matches!(agent, Agent::Claude | Agent::Codex)
 }
 
+/// Why [`ask_agent`] got no answer: the last agent run, and its failure.
+#[derive(Debug)]
+pub struct Unanswered {
+    pub agent: Agent,
+    pub error: Error,
+}
+
 /// Blocking: [`ask_stdin`] answered by `agent`, or by Claude when `agent`
 /// does not answer alone ([`answers_alone`]), is not installed, or fails,
 /// as when it is signed out.
-pub fn ask_agent(agent: Agent, prompt: &str, cancelled: &AtomicBool) -> Result<String, Error> {
-    run_first(candidates(agent), prompt, WAIT, cancelled)
+pub fn ask_agent(agent: Agent, prompt: &str, cancelled: &AtomicBool) -> Result<String, Unanswered> {
+    run_candidates(candidates(agent), prompt, WAIT, cancelled)
+}
+
+/// A program [`ask_agent`] may run, and how its answer comes.
+struct Candidate {
+    /// The agent it runs. Codex prints its events ([`codex::read`]); the
+    /// others, the answer alone.
+    agent: Agent,
+    program: OsString,
+    args: Vec<OsString>,
 }
 
 /// What [`ask_agent`] runs for `agent`, in order.
-fn candidates(agent: Agent) -> Vec<(OsString, Vec<OsString>)> {
+fn candidates(agent: Agent) -> Vec<Candidate> {
     let mut candidates = Vec::new();
     if agent == Agent::Codex {
-        candidates.push(("codex".into(), codex_stdin_args()));
+        candidates.push(Candidate {
+            agent,
+            program: "codex".into(),
+            args: codex_stdin_args(),
+        });
     }
-    candidates.push(("claude".into(), claude_stdin_args()));
+    candidates.push(Candidate {
+        agent: Agent::Claude,
+        program: "claude".into(),
+        args: claude_stdin_args(),
+    });
     candidates
 }
 
@@ -149,23 +142,49 @@ pub fn run_first(
     wait: Duration,
     cancelled: &AtomicBool,
 ) -> Result<String, Error> {
-    let mut last = Error::NoAgent;
-    for (program, args) in candidates {
+    let candidates = candidates.into_iter().map(|(program, args)| Candidate {
+        agent: Agent::Claude,
+        program,
+        args,
+    });
+    run_candidates(candidates, input, wait, cancelled).map_err(|unanswered| unanswered.error)
+}
+
+/// [`run_first`] over `candidates`.
+fn run_candidates(
+    candidates: impl IntoIterator<Item = Candidate>,
+    input: &str,
+    wait: Duration,
+    cancelled: &AtomicBool,
+) -> Result<String, Unanswered> {
+    let mut last = Unanswered {
+        agent: Agent::Claude,
+        error: Error::NoAgent,
+    };
+    for candidate in candidates {
+        let agent = candidate.agent;
         if cancelled.load(Ordering::Acquire) {
-            return Err(Error::Cancelled);
+            let error = Error::Cancelled;
+            return Err(Unanswered { agent, error });
         }
-        match run_one(program, args, input, wait, cancelled) {
-            Err(error @ (Error::NoAgent | Error::Failed | Error::Empty)) => last = error,
-            answer => return answer,
+        match run_one(candidate, input, wait, cancelled) {
+            Ok(answer) => return Ok(answer),
+            Err(error @ (Error::NoAgent | Error::Failed | Error::Empty)) => {
+                last = Unanswered { agent, error };
+            }
+            Err(error) => return Err(Unanswered { agent, error }),
         }
     }
     Err(last)
 }
 
-/// `program`'s answer, or [`Error::NoAgent`] when it is not installed.
+/// `candidate`'s answer, or [`Error::NoAgent`] when it is not installed.
 fn run_one(
-    program: OsString,
-    args: Vec<OsString>,
+    Candidate {
+        agent,
+        program,
+        args,
+    }: Candidate,
     input: &str,
     wait: Duration,
     cancelled: &AtomicBool,
@@ -192,7 +211,13 @@ fn run_one(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     match command.spawn() {
-        Ok(child) => answer(child, input.to_owned(), wait, cancelled),
+        Ok(child) => answer(
+            child,
+            input.to_owned(),
+            agent == Agent::Codex,
+            wait,
+            cancelled,
+        ),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Error::NoAgent),
         Err(error) => Err(Error::Start(error)),
     }
@@ -201,9 +226,12 @@ fn run_one(
 fn answer(
     mut child: std::process::Child,
     input: String,
+    events: bool,
     wait: Duration,
     cancelled: &AtomicBool,
 ) -> Result<String, Error> {
+    // Set when Codex acts rather than answers: the run is stopped at once.
+    let acted = Arc::new(AtomicBool::new(false));
     if let Some(mut stdin) = child.stdin.take() {
         // A failed write shows as the agent's own failure or empty answer.
         thread::spawn(move || {
@@ -212,7 +240,12 @@ fn answer(
     }
     let (sender, output) = mpsc::sync_channel(1);
     if let Some(stdout) = child.stdout.take() {
+        let acted = acted.clone();
         thread::spawn(move || {
+            if events {
+                let _ = sender.send(codex::read(stdout, &acted));
+                return;
+            }
             let mut bytes = Vec::new();
             let mut limited = stdout.take(MAX_OUTPUT_BYTES);
             let _ = limited.read_to_end(&mut bytes);
@@ -226,6 +259,8 @@ fn answer(
         let stop = match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if cancelled.load(Ordering::Acquire) => Error::Cancelled,
+            // Another agent may answer instead.
+            Ok(None) if acted.load(Ordering::Acquire) => Error::Failed,
             Ok(None) if Instant::now() < deadline => {
                 thread::sleep(POLL);
                 continue;
@@ -240,7 +275,7 @@ fn answer(
     // What it started and left running would hold the output open.
     end_group(&child);
     let bytes = output.recv_timeout(DRAIN).unwrap_or_default();
-    if !status.success() {
+    if !status.success() || acted.load(Ordering::Acquire) {
         return Err(Error::Failed);
     }
     let text =

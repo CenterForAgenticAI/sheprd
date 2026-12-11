@@ -192,7 +192,17 @@ pub(super) fn alone<'a>(mut names: impl Iterator<Item = &'a str>) -> Agent {
 
 /// Blocking: `agent`'s answer to `prompt`, naming `agent` in its failures.
 fn answer(agent: Agent, prompt: &str, cancelled: &AtomicBool) -> Result<String, Error> {
-    one_shot::ask_agent(agent, prompt, cancelled).map_err(|error| unanswered(agent, error))
+    one_shot::ask_agent(agent, prompt, cancelled).map_err(|failure| {
+        if failure.agent == agent {
+            unanswered(agent, failure.error)
+        } else {
+            // `agent` gave nothing, and then neither did Claude.
+            Error::Fallback {
+                agent: agent.display_name().to_owned(),
+                source: failure.error,
+            }
+        }
+    })
 }
 
 /// `error` as told for `agent`: [`one_shot::Error`] speaks of Claude.

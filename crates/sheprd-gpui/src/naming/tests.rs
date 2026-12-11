@@ -126,4 +126,13 @@ fn failures_name_the_agent_that_was_run() {
         work::unanswered(Agent::Codex, OneShot::TimedOut),
         Error::TimedOut { agent } if agent == "Codex"
     ));
+    let fallback = Error::Fallback {
+        agent: "Codex".into(),
+        source: OneShot::NoAgent,
+    }
+    .to_string();
+    assert!(
+        fallback.starts_with("Codex gave no name, and Claude after it: Claude is not installed"),
+        "{fallback}"
+    );
 }
