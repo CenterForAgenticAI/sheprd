@@ -30,7 +30,7 @@ final class ChatScreenObserver {
     private(set) var name: String
     private(set) var subtitle = ""
     private(set) var promptCount = 0
-    private(set) var hasActivityPanel = false
+    private(set) var runningActivities = 0
     private(set) var usagePercent: Int?
     private(set) var isWorking = false
     private(set) var workingTools: [Tool] = []
@@ -233,8 +233,8 @@ final class ChatScreenObserver {
         let nextPrompts = ChatTurns.promptCount(in: raw.entries)
         if promptCount != nextPrompts { promptCount = nextPrompts }
 
-        let nextPanel = raw.hasActivityPanel
-        if hasActivityPanel != nextPanel { hasActivityPanel = nextPanel }
+        let nextRunning = raw.runningActivities
+        if runningActivities != nextRunning { runningActivities = nextRunning }
 
         let nextUsage = raw.usage?.percent
         if usagePercent != nextUsage { usagePercent = nextUsage }
