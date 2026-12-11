@@ -41,16 +41,23 @@ impl SheprdWindow {
             .is_some_and(|pr| pr_condition(when, &pr))
     }
 
-    /// Greptile's confidence in the pull request at `url`, out of 5, from
-    /// the chat's reviews.
-    #[cfg(feature = "greptile")]
+    /// The confidence in the pull request at `url`, out of 5, from the
+    /// chat's reviews: the lowest any enabled review service gave, so a
+    /// button waiting for a better score shows while one still scores low.
+    #[cfg(feature = "reviews")]
     fn greptile_score(&self, chat: &ChatPane, url: &str) -> Option<u8> {
         let (owner, repo, number) = crate::chat::rail_pulls::parts(url)?;
-        let insights = self.chat_greptile_insights(chat)?;
-        review_score(&insights.reviews, &format!("{owner}/{repo}"), number)
+        let (reviews, _, _) = self.chat_reviews(chat)?;
+        let repo = format!("{owner}/{repo}");
+        reviews
+            .services
+            .iter()
+            .filter_map(|service| service.insights)
+            .filter_map(|insights| review_score(&insights.reviews, &repo, number))
+            .min()
     }
 
-    #[cfg(not(feature = "greptile"))]
+    #[cfg(not(feature = "reviews"))]
     fn greptile_score(&self, _: &ChatPane, _: &str) -> Option<u8> {
         None
     }
@@ -185,9 +192,9 @@ pub(super) fn merge_url(button: &RailButton) -> Option<&str> {
 
 /// The lowest confidence Greptile gave pull request `number` of `repo`
 /// (`OWNER/REPO`) among `reviews`.
-#[cfg(feature = "greptile")]
+#[cfg(feature = "reviews")]
 pub(super) fn review_score(
-    reviews: &[sheprd_greptile::PullRequestReview],
+    reviews: &[sheprd_review::PullRequestReview],
     repo: &str,
     number: u64,
 ) -> Option<u8> {
@@ -198,10 +205,10 @@ pub(super) fn review_score(
         .min()
 }
 
-#[cfg(all(test, feature = "greptile"))]
+#[cfg(all(test, feature = "reviews"))]
 mod tests {
     use super::review_score;
-    use sheprd_greptile::PullRequestReview;
+    use sheprd_review::PullRequestReview;
 
     fn review(repository: &str, pr_number: u64, score: u8) -> PullRequestReview {
         PullRequestReview {

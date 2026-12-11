@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::{
-    Client, Config, Error, FindingKind, FindingStatus, FindingsFilter, PullRequestTarget, RepoRef,
-    SavedCredential, Severity,
+    Client, Error, FindingKind, FindingStatus, FindingsFilter, PullRequestTarget, RepoRef,
+    SavedCredential, ServiceConfig, Severity,
     client::build_analytics_filter_args,
     config::validate_api_url,
     mcp::{decode_tool_result, parse_sse_json},
@@ -19,6 +19,7 @@ use std::{
     time::Duration,
 };
 
+mod config;
 // The private credential file exists only on POSIX; Windows refuses it.
 #[cfg(unix)]
 mod store;
@@ -203,6 +204,11 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
         if method == "notifications/initialized" {
             return (202, "application/json", "{}".to_owned());
         }
+        if method == "tools/list" {
+            // Older servers: no tools/list, so every tool is assumed.
+            let reply = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } });
+            return (200, "application/json", reply.to_string());
+        }
         let tool = req["params"]["name"].as_str().unwrap_or("");
         let tool_json = match tool {
             "get_me" => json!({
@@ -298,14 +304,15 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
         }
     });
 
-    let config = Config {
+    let config = ServiceConfig {
         api_url: Some(base),
-        ..Config::default()
+        ..ServiceConfig::default()
     };
     let cred = SavedCredential::ApiKey {
         token: SecretString::from("grp_test_token".to_owned()),
         organization: None,
         label: None,
+        api_url: None,
     };
     let mut client = Client::from_credential(&config, &cred).unwrap();
     let me = client.get_me().unwrap();
@@ -352,6 +359,11 @@ fn chat_insights_flag_failed_finding_reads_as_incomplete() {
         if method == "notifications/initialized" {
             return (202, "application/json", "{}".to_owned());
         }
+        if method == "tools/list" {
+            // Older servers: no tools/list, so every tool is assumed.
+            let reply = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } });
+            return (200, "application/json", reply.to_string());
+        }
         let tool = req["params"]["name"].as_str().unwrap_or("");
         let reply = match tool {
             "get_merge_request" => {
@@ -373,14 +385,15 @@ fn chat_insights_flag_failed_finding_reads_as_incomplete() {
         };
         (200, "application/json", reply.to_string())
     });
-    let config = Config {
+    let config = ServiceConfig {
         api_url: Some(base),
-        ..Config::default()
+        ..ServiceConfig::default()
     };
     let cred = SavedCredential::ApiKey {
         token: SecretString::from("grp_test_token".to_owned()),
         organization: None,
         label: None,
+        api_url: None,
     };
     let mut client = Client::from_credential(&config, &cred).unwrap();
     let pr = PullRequestTarget {
@@ -533,6 +546,11 @@ fn trigger_code_review_and_code_review_polling_work_over_mcp() {
         if method == "notifications/initialized" {
             return (202, "application/json", "{}".to_owned());
         }
+        if method == "tools/list" {
+            // Older servers: no tools/list, so every tool is assumed.
+            let reply = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } });
+            return (200, "application/json", reply.to_string());
+        }
         let tool = req["params"]["name"].as_str().unwrap_or("");
         let args = &req["params"]["arguments"];
         let payload = match tool {
@@ -666,14 +684,15 @@ fn server_error_messages_are_cleaned_and_capped_for_display() {
             json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": message } });
         (200, "application/json", reply.to_string())
     });
-    let config = Config {
+    let config = ServiceConfig {
         api_url: Some(base),
-        ..Config::default()
+        ..ServiceConfig::default()
     };
     let cred = SavedCredential::ApiKey {
         token: SecretString::from("grp_test_token".to_owned()),
         organization: None,
         label: None,
+        api_url: None,
     };
     let mut client = Client::from_credential(&config, &cred).unwrap();
     let Err(Error::Mcp { message, .. }) = client.get_me() else {
@@ -682,4 +701,62 @@ fn server_error_messages_are_cleaned_and_capped_for_display() {
     assert!(!message.contains('\u{202e}'));
     assert!(!message.contains('\n'));
     assert!(message.chars().count() <= 241);
+}
+
+#[test]
+fn custom_server_without_an_authorization_server_never_falls_back_to_greptile() {
+    // Metadata that names no authorization server, then an empty list.
+    for prm in [
+        json!({ "resource": "x" }),
+        json!({ "authorization_servers": [] }),
+    ] {
+        let base = spawn_mock_server(move |_method, path, _body| {
+            assert_eq!(path, "/.well-known/oauth-protected-resource");
+            (200, "application/json", prm.to_string())
+        });
+        assert!(matches!(
+            crate::oauth::discover(&base, true),
+            Err(Error::OAuth(_))
+        ));
+    }
+}
+
+#[test]
+fn a_failed_pull_request_read_without_security_tools_is_incomplete() {
+    let base = spawn_mock_server(|_method, _path, body| {
+        let req: Value = serde_json::from_str(body).unwrap();
+        let id = req.get("id").cloned().unwrap_or(json!(1));
+        let result = match req["method"].as_str().unwrap_or("") {
+            "initialize" => json!({ "capabilities": {} }),
+            "notifications/initialized" => return (202, "application/json", "{}".to_owned()),
+            // Findings, but no repository-wide security pass to fall back on.
+            "tools/list" => json!({ "tools": [
+                { "name": "get_me" },
+                { "name": "get_merge_request" },
+                { "name": "list_merge_request_comments" }
+            ] }),
+            _ => {
+                let reply = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "upstream unavailable" } });
+                return (200, "application/json", reply.to_string());
+            }
+        };
+        let reply = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+        (200, "application/json", reply.to_string())
+    });
+    let config = ServiceConfig {
+        api_url: Some(base),
+        ..ServiceConfig::default()
+    };
+    let cred = SavedCredential::ApiKey {
+        token: SecretString::from("grp_test_token".to_owned()),
+        organization: None,
+        label: None,
+        api_url: None,
+    };
+    let mut client = Client::from_credential(&config, &cred).unwrap();
+    let target = PullRequestTarget::from_url("https://github.com/acme/app/pull/7", None).unwrap();
+    let insights = client
+        .fetch_chat_insights("acme/app", &[target], true)
+        .unwrap();
+    assert!(insights.incomplete);
 }

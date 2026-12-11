@@ -363,7 +363,7 @@ fn offer_stamped_skips_rebuilding_unchanged_visible_panes() {
         changed_len: 0,
         tick_sec: 0,
         locale: None,
-        greptile_rev: 0,
+        reviews_rev: 0,
         own_pull: None,
     };
     let mut builds = 0usize;

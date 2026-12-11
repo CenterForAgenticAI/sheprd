@@ -51,9 +51,9 @@ pub use runtime::{Limits, LogLine, Mod};
 pub use source::{MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, Sources, Stamp};
 pub use state::{
     Agent, AgentStatus, Backend, Chat, ChatActivity, ChatActivityState, ChatChangedFile,
-    ChatGreptile, ChatGreptileFinding, ChatLabels, ChatMainCi, ChatMainCiCheck, ChatPlanItem,
-    ChatPlanStatus, ChatPullRequest, Focus, Host, Keeper, PullRequest, State, Tab, Topic, Usage,
-    Workspace,
+    ChatLabels, ChatMainCi, ChatMainCiCheck, ChatPlanItem, ChatPlanStatus, ChatPullRequest,
+    ChatReviewFinding, ChatReviewService, ChatReviews, Focus, Host, Keeper, PullRequest, State,
+    Tab, Topic, Usage, Workspace,
 };
 
 #[cfg(test)]

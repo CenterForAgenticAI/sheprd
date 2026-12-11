@@ -26,27 +26,68 @@ fn merge_and_queue_parse_and_need_a_queue_change() {
 }
 
 #[test]
-fn greptile_trigger_parses_optional_url_and_branch() {
+fn review_trigger_parses_optional_url_branch_and_service() {
     assert_eq!(
-        command(&["pr", "greptile"]),
-        control::ControlCommand::Pr(control::PrCommand::Greptile {
+        command(&["pr", "review"]),
+        control::ControlCommand::Pr(control::PrCommand::Review {
             url: None,
             branch: None,
+            service: None,
         })
     );
     assert_eq!(
         command(&[
             "pr",
-            "greptile",
+            "review",
             "https://github.com/acme/app/pull/42",
             "--branch",
             "develop",
+            "--service",
+            "mine",
             "--json"
         ]),
-        control::ControlCommand::Pr(control::PrCommand::Greptile {
+        control::ControlCommand::Pr(control::PrCommand::Review {
             url: Some("https://github.com/acme/app/pull/42".into()),
             branch: Some("develop".into()),
+            service: Some("mine".into()),
         })
     );
-    assert!(LaunchOptions::parse(["pr", "greptile", "https://a", "extra"]).is_err());
+    // `pr greptile`, from before review services, asks Greptile alone.
+    assert_eq!(
+        command(&["pr", "greptile", "https://github.com/acme/app/pull/42"]),
+        control::ControlCommand::Pr(control::PrCommand::Review {
+            url: Some("https://github.com/acme/app/pull/42".into()),
+            branch: None,
+            service: Some("greptile".into()),
+        })
+    );
+    assert!(LaunchOptions::parse(["pr", "review", "https://a", "extra"]).is_err());
+}
+
+#[test]
+fn review_service_lists_and_checks() {
+    use control::ReviewServiceCommand;
+    assert_eq!(
+        command(&["review-service"]),
+        control::ControlCommand::ReviewService(ReviewServiceCommand::List)
+    );
+    assert_eq!(
+        command(&[
+            "review-service",
+            "check",
+            "http://127.0.0.1:8484",
+            "--pr",
+            "https://github.com/acme/app/pull/7",
+            "--trigger",
+        ]),
+        control::ControlCommand::ReviewService(ReviewServiceCommand::Check {
+            url: "http://127.0.0.1:8484".into(),
+            api_key: None,
+            pr: Some("https://github.com/acme/app/pull/7".into()),
+            trigger: true,
+            tenant: None,
+        })
+    );
+    assert!(LaunchOptions::parse(["review-service", "check"]).is_err());
+    assert!(LaunchOptions::parse(["review-service", "nope"]).is_err());
 }

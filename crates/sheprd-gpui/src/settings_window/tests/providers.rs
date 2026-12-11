@@ -1,5 +1,6 @@
 //! Settings > Providers exposes GitHub, GitLab, Azure DevOps, and (when the
-//! `greptile` feature is built and enabled) Greptile in one top-level pane.
+//! `reviews` feature is built and enabled) Review services in one top-level
+//! pane.
 
 use super::*;
 use crate::settings_window::providers::ProviderTab;
@@ -21,19 +22,23 @@ fn providers_pane_is_top_level_and_lists_all_supported_providers() {
             .iter()
             .any(|&i| catalog::CATALOG[i].id == "providers-tab-gitlab")
     );
-    #[cfg(feature = "greptile")]
+    #[cfg(feature = "reviews")]
     {
-        assert!(config.features.greptile);
-        assert!(tabs.contains(&ProviderTab::Greptile));
-        assert!(
-            catalog::search("greptile")
-                .iter()
-                .any(|&i| catalog::CATALOG[i].id == "providers-tab-greptile")
-        );
+        assert!(config.features.review_services);
+        assert!(tabs.contains(&ProviderTab::Reviews));
+        // Found by what it is, and by the service most people know.
+        for query in ["review services", "greptile", "self-hosted"] {
+            assert!(
+                catalog::search(query)
+                    .iter()
+                    .any(|&i| catalog::CATALOG[i].id == "providers-tab-reviews"),
+                "{query}"
+            );
+        }
 
         let mut off = Config::default();
-        off.features.greptile = false;
-        assert!(!ProviderTab::visible(&off).contains(&ProviderTab::Greptile));
+        off.features.review_services = false;
+        assert!(!ProviderTab::visible(&off).contains(&ProviderTab::Reviews));
     }
 }
 

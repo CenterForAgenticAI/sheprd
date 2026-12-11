@@ -318,15 +318,15 @@ impl Worker {
                         Effect::OpenUrl(url) if from_user => {
                             chat_effects.push(super::chat_rail::RailEffect::OpenUrl(url));
                         }
-                        Effect::ChatDraftGreptile(finding_id) if from_user => {
+                        Effect::ChatDraftReview(finding_id) if from_user => {
                             chat_effects
-                                .push(super::chat_rail::RailEffect::ChatDraftGreptile(finding_id));
+                                .push(super::chat_rail::RailEffect::ChatDraftReview(finding_id));
                         }
-                        Effect::ChatRefreshGreptile if from_user => {
-                            chat_effects.push(super::chat_rail::RailEffect::ChatRefreshGreptile);
+                        Effect::ChatRefreshReviews if from_user => {
+                            chat_effects.push(super::chat_rail::RailEffect::ChatRefreshReviews);
                         }
-                        Effect::ChatTriggerGreptile if from_user => {
-                            chat_effects.push(super::chat_rail::RailEffect::ChatTriggerGreptile);
+                        Effect::ChatTriggerReview if from_user => {
+                            chat_effects.push(super::chat_rail::RailEffect::ChatTriggerReview);
                         }
                         Effect::Run(_) => log.push(LogLine {
                             at: SystemTime::now(),
@@ -335,9 +335,9 @@ impl Worker {
                         Effect::ChatInspect(_)
                         | Effect::ChatStop(_)
                         | Effect::OpenUrl(_)
-                        | Effect::ChatDraftGreptile(_)
-                        | Effect::ChatRefreshGreptile
-                        | Effect::ChatTriggerGreptile => {
+                        | Effect::ChatDraftReview(_)
+                        | Effect::ChatRefreshReviews
+                        | Effect::ChatTriggerReview => {
                             log.push(LogLine {
                                 at: SystemTime::now(),
                                 text: "chat effect ignored: only a click or a palette command may run chat actions".to_owned(),

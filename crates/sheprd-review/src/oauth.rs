@@ -21,6 +21,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Greptile's authorization server, used when its API omits the metadata.
+const GREPTILE_AUTH_SERVER: &str = "https://auth.greptile.com";
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(180);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -66,13 +68,28 @@ pub fn discover(api_url: &str, custom_server: bool) -> Result<OAuthMetadata> {
     let agent = build_agent(custom_server, HTTP_TIMEOUT);
     let base = validate_api_url(api_url)?;
     let prm_url = format!("{base}/.well-known/oauth-protected-resource");
-    let prm = fetch_json(&agent, &prm_url).unwrap_or_default();
-    let auth_server = prm
+    // Only Greptile's own API is known to use Greptile's sign-in; any other
+    // server that names no authorization server does not offer OAuth.
+    let greptile = base == crate::config::DEFAULT_API_URL;
+    let prm = match fetch_json(&agent, &prm_url) {
+        Ok(prm) => prm,
+        Err(_) if greptile => Value::default(),
+        Err(error) => return Err(error),
+    };
+    let named = prm
         .get("authorization_servers")
         .and_then(Value::as_array)
         .and_then(|arr| arr.first())
-        .and_then(Value::as_str)
-        .unwrap_or("https://auth.greptile.com");
+        .and_then(Value::as_str);
+    let auth_server = match named {
+        Some(server) => server,
+        None if greptile => GREPTILE_AUTH_SERVER,
+        None => {
+            return Err(Error::OAuth(
+                "protected resource metadata names no authorization server".into(),
+            ));
+        }
+    };
     let auth_base = validate_api_url(auth_server)?;
     let as_url = format!("{auth_base}/.well-known/oauth-authorization-server");
     let meta = fetch_json(&agent, &as_url)
@@ -210,6 +227,63 @@ impl PendingOAuth {
     }
 }
 
+/// How a sign-in went without a browser, for the conformance checker.
+pub(crate) enum Headless {
+    /// The authorization endpoint did not redirect straight back: a person
+    /// has to approve in a browser.
+    NeedsPerson,
+    /// It redirected with a code, exchanged for this credential.
+    SignedIn(Box<SavedCredential>),
+}
+
+impl PendingOAuth {
+    /// Follows the authorization URL without a browser, as a server that
+    /// approves on its own (a development "fake OAuth" server) allows, and
+    /// exchanges the code. With `wrong_verifier`, sends a PKCE verifier that
+    /// does not match, which a correct server must refuse.
+    pub(crate) fn sign_in_headless(self, wrong_verifier: bool) -> Result<Headless> {
+        let agent = build_agent(self.custom_server, HTTP_TIMEOUT);
+        let response = agent.get(&self.authorize_url).call()?;
+        let status = response.status().as_u16();
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_owned();
+        if !(300..=399).contains(&status) || !location.starts_with(&self.redirect_uri) {
+            return Ok(Headless::NeedsPerson);
+        }
+        let url = url::Url::parse(&location)
+            .map_err(|_| Error::OAuth("redirect is not a valid URL".into()))?;
+        let param = |name: &str| {
+            url.query_pairs()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.into_owned())
+        };
+        if param("state").as_deref() != Some(self.state.as_str()) {
+            return Err(Error::OAuth(
+                "redirect did not return the state it was sent".into(),
+            ));
+        }
+        let code = param("code").ok_or_else(|| Error::OAuth("redirect carried no code".into()))?;
+        let verifier = if wrong_verifier {
+            SecretString::from(random_token(32)?)
+        } else {
+            self.verifier.clone()
+        };
+        let credential = exchange_code(
+            &self.token_endpoint,
+            self.custom_server,
+            &self.client_id,
+            &code,
+            &self.redirect_uri,
+            &verifier,
+        )?;
+        Ok(Headless::SignedIn(Box::new(credential)))
+    }
+}
+
 /// Refreshes an expired OAuth credential using its `refresh_token`.
 pub fn refresh(credential: &SavedCredential, custom_server: bool) -> Result<SavedCredential> {
     let SavedCredential::OAuth {
@@ -218,6 +292,7 @@ pub fn refresh(credential: &SavedCredential, custom_server: bool) -> Result<Save
         token_endpoint: Some(token_endpoint),
         tenant,
         email,
+        api_url,
         ..
     } = credential
     else {
@@ -255,6 +330,7 @@ pub fn refresh(credential: &SavedCredential, custom_server: bool) -> Result<Save
         token_endpoint: Some(endpoint),
         tenant: tenant.clone(),
         email: email.clone(),
+        api_url: api_url.clone(),
     })
 }
 
@@ -321,9 +397,7 @@ fn exchange_code(
         .send(form.as_bytes())?;
     let status = response.status().as_u16();
     if !(200..=299).contains(&status) {
-        return Err(Error::OAuth(format!(
-            "token exchange returned HTTP {status}"
-        )));
+        return Err(Error::TokenRejected(status));
     }
     let bytes = read_bounded(response)?;
     let reply: TokenReply = serde_json::from_slice(&bytes)?;
@@ -338,6 +412,7 @@ fn exchange_code(
         token_endpoint: Some(token_endpoint.to_owned()),
         tenant: None,
         email: None,
+        api_url: None,
     })
 }
 
@@ -369,10 +444,7 @@ fn handle_callback(stream: &mut TcpStream, expected_state: &str) -> Result<Optio
         }
     }
     if let Some(err) = error {
-        respond_html(
-            stream,
-            "Greptile sign-in was cancelled. You can close this tab.",
-        );
+        respond_html(stream, "Sign-in was cancelled. You can close this tab.");
         return Err(Error::OAuth(err));
     }
     if state.as_deref() != Some(expected_state) {
@@ -391,14 +463,14 @@ fn handle_callback(stream: &mut TcpStream, expected_state: &str) -> Result<Optio
     };
     respond_html(
         stream,
-        "Signed in to Greptile. You can close this tab and return to Sheprd.",
+        "Signed in. You can close this tab and return to Sheprd.",
     );
     Ok(Some(code))
 }
 
 fn respond_html(stream: &mut TcpStream, message: &str) {
     let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Sheprd · Greptile</title>\
+        "<!doctype html><meta charset=utf-8><title>Sheprd · Review service</title>\
          <body style=\"font-family:system-ui,sans-serif;padding:40px;text-align:center\">\
          <h2>{message}</h2></body>"
     );

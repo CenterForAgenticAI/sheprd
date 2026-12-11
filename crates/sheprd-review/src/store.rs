@@ -1,14 +1,19 @@
-//! Credential storage for Greptile sign-ins: OS keyring in release builds
-//! (macOS Keychain, Linux Secret Service, Windows Credential Manager) or a
-//! private `0600` file via `sheprd-credentials`, with `GREPTILE_API_KEY`
-//! environment variable precedence.
+//! Credential storage for review service sign-ins: OS keyring in release
+//! builds (macOS Keychain, Linux Secret Service, Windows Credential Manager)
+//! or a private `0600` file via `sheprd-credentials`.
+//!
+//! Greptile ([`GREPTILE_ID`]) keeps the entry it had before services existed,
+//! with `GREPTILE_API_KEY` environment variable precedence, so an older build
+//! still finds it. Every other service shares one entry holding a map from
+//! service id to credential.
 
-use crate::{Error, Result};
+use crate::{Error, Result, config::GREPTILE_ID};
 use chrono::{DateTime, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use sheprd_credentials::{Entry, Store, read_entry, save_entry};
 use std::{
+    collections::BTreeMap,
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
 };
@@ -27,12 +32,24 @@ const ENTRY: Entry<Error> = Entry {
     validate: validate_record,
 };
 
+const SERVICES_ENTRY: Entry<Error> = Entry {
+    service: "dev.herdr.gpui.reviews",
+    account: "credentials",
+    label: "Sheprd review service sign-ins",
+    file: c"review-credentials",
+    validate: validate_services_record,
+};
+
+/// Credentials of every service but Greptile, by service id.
+type ServiceCredentials = BTreeMap<String, SavedCredential>;
+
 /// Where the active credential came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// `GREPTILE_API_KEY` environment variable (read-only from the app).
+    /// `GREPTILE_API_KEY` environment variable (read-only from the app;
+    /// Greptile only).
     Environment,
-    /// Saved Greptile organization API key.
+    /// Saved organization API key.
     ApiKey,
     /// Saved browser OAuth 2.0 session.
     OAuth,
@@ -49,6 +66,10 @@ pub enum SavedCredential {
         organization: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        /// The API URL this credential was issued for; a service whose URL
+        /// differs refuses it. Absent on credentials saved before binding.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        api_url: Option<String>,
     },
     OAuth {
         #[serde(serialize_with = "serialize_secret")]
@@ -69,6 +90,10 @@ pub enum SavedCredential {
         tenant: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         email: Option<String>,
+        /// The API URL this credential was issued for; a service whose URL
+        /// differs refuses it. Absent on credentials saved before binding.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        api_url: Option<String>,
     },
 }
 
@@ -127,6 +152,21 @@ impl SavedCredential {
         match self {
             Self::ApiKey { token, .. } => token,
             Self::OAuth { access_token, .. } => access_token,
+        }
+    }
+
+    /// The API URL this credential is bound to, when bound.
+    pub fn api_url(&self) -> Option<&str> {
+        match self {
+            Self::ApiKey { api_url, .. } | Self::OAuth { api_url, .. } => api_url.as_deref(),
+        }
+    }
+
+    /// Binds this credential to `url` (normalized), so it is never sent to
+    /// a server at another address.
+    pub fn bind(&mut self, url: String) {
+        match self {
+            Self::ApiKey { api_url, .. } | Self::OAuth { api_url, .. } => *api_url = Some(url),
         }
     }
 
@@ -228,44 +268,132 @@ fn write_lock() -> MutexGuard<'static, ()> {
     WRITES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Serializes and saves `credential` (or removes it when `None`) in `store`.
-/// Blocks on the OS keyring or disk; call from a background worker.
-pub fn save(store: Store, directory: &Path, credential: Option<&SavedCredential>) -> Result<()> {
+/// Holds the credential directory's lock file across processes (the app,
+/// `sheprd pr review`, `review-service`), so two read-change-write passes
+/// over the shared services entry never lose each other's change. Released
+/// when dropped.
+fn process_lock(directory: &Path) -> Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(directory.join("review-credentials.lock"))
+        .map_err(Error::Read)?;
+    file.lock().map_err(Error::Read)?;
+    Ok(file)
+}
+
+fn validate_services_record(secret: &SecretString) -> Result<()> {
+    let raw = secret.expose_secret();
+    if raw.len() > sheprd_credentials::LIMIT {
+        return Err(Error::InvalidCredential);
+    }
+    let parsed: ServiceCredentials =
+        serde_json::from_str(raw).map_err(|_| Error::InvalidCredential)?;
+    if parsed.len() > 4 * crate::config::MAX_SERVICES {
+        return Err(Error::InvalidCredential);
+    }
+    for credential in parsed.values() {
+        validate_token(credential.bearer().expose_secret())?;
+    }
+    Ok(())
+}
+
+/// Serializes and saves `credential` for `service` (or removes it when
+/// `None`) in `store`. Blocks on the OS keyring or disk; call from a
+/// background worker.
+pub fn save(
+    store: Store,
+    directory: &Path,
+    service: &str,
+    credential: Option<&SavedCredential>,
+) -> Result<()> {
     let _writing = write_lock();
-    save_unlocked(store, directory, credential)
+    let _shared = process_lock(directory)?;
+    save_unlocked(store, directory, service, credential)
 }
 
 fn save_unlocked(
     store: Store,
     directory: &Path,
+    service: &str,
     credential: Option<&SavedCredential>,
 ) -> Result<()> {
-    let encoded = match credential {
+    if let Some(cred) = credential {
+        validate_token(cred.bearer().expose_secret())?;
+    }
+    if service == GREPTILE_ID {
+        let encoded = credential
+            .map(serde_json::to_string)
+            .transpose()?
+            .map(SecretString::from);
+        return save_entry(store, &ENTRY, directory, encoded.as_ref());
+    }
+    crate::config::validate_service_id(service)?;
+    let mut all = read_services(store, directory)?;
+    match credential {
         Some(cred) => {
-            validate_token(cred.bearer().expose_secret())?;
-            let json = serde_json::to_string(cred)?;
-            Some(SecretString::from(json))
+            all.insert(service.to_owned(), cred.clone());
         }
-        None => None,
+        None => {
+            if all.remove(service).is_none() {
+                return Ok(());
+            }
+        }
+    }
+    let encoded = if all.is_empty() {
+        None
+    } else {
+        Some(SecretString::from(serde_json::to_string(&all)?))
     };
-    save_entry(store, &ENTRY, directory, encoded.as_ref())
+    save_entry(store, &SERVICES_ENTRY, directory, encoded.as_ref())
 }
 
-/// Reads the persisted credential from `store`, ignoring environment variables.
-pub fn read_saved(store: Store, directory: &Path) -> Result<Option<SavedCredential>> {
-    let Some(secret) = read_entry(store, &ENTRY, directory)? else {
-        return Ok(None);
+fn read_services(store: Store, directory: &Path) -> Result<ServiceCredentials> {
+    let Some(secret) = read_entry(store, &SERVICES_ENTRY, directory)? else {
+        return Ok(ServiceCredentials::new());
     };
-    let parsed: SavedCredential =
-        serde_json::from_str(secret.expose_secret()).map_err(|_| Error::InvalidCredential)?;
+    serde_json::from_str(secret.expose_secret()).map_err(|_| Error::InvalidCredential)
+}
+
+/// Reads the persisted credential of `service` from `store`, ignoring
+/// environment variables.
+pub fn read_saved(
+    store: Store,
+    directory: &Path,
+    service: &str,
+) -> Result<Option<SavedCredential>> {
+    let parsed = if service == GREPTILE_ID {
+        let Some(secret) = read_entry(store, &ENTRY, directory)? else {
+            return Ok(None);
+        };
+        serde_json::from_str::<SavedCredential>(secret.expose_secret())
+            .map_err(|_| Error::InvalidCredential)?
+    } else {
+        let Some(found) = read_services(store, directory)?.remove(service) else {
+            return Ok(None);
+        };
+        found
+    };
     validate_token(parsed.bearer().expose_secret())?;
     Ok(Some(parsed))
 }
 
-/// Resolves the active Greptile credential: `GREPTILE_API_KEY` env var first,
-/// then the saved credential in `store`.
-pub fn resolve(store: Store, directory: &Path) -> Result<Option<ResolvedCredential>> {
-    resolve_with_env(store, directory, std::env::var(ENV_API_KEY).ok().as_deref())
+/// The environment override for `service`: `GREPTILE_API_KEY`, for Greptile only.
+fn env_key(service: &str) -> Option<String> {
+    (service == GREPTILE_ID)
+        .then(|| std::env::var(ENV_API_KEY).ok())
+        .flatten()
+}
+
+/// Resolves the active credential of `service`: for Greptile the
+/// `GREPTILE_API_KEY` env var first, then the saved credential in `store`.
+pub fn resolve(
+    store: Store,
+    directory: &Path,
+    service: &str,
+) -> Result<Option<ResolvedCredential>> {
+    resolve_with_env(store, directory, service, env_key(service).as_deref())
 }
 
 /// [`resolve`], then renews an expiring OAuth access token and saves the
@@ -280,23 +408,26 @@ pub fn resolve(store: Store, directory: &Path) -> Result<Option<ResolvedCredenti
 pub fn resolve_fresh(
     store: Store,
     directory: &Path,
+    service: &str,
     custom_server: bool,
 ) -> Result<Option<ResolvedCredential>> {
     resolve_fresh_with_env(
         store,
         directory,
+        service,
         custom_server,
-        std::env::var(ENV_API_KEY).ok().as_deref(),
+        env_key(service).as_deref(),
     )
 }
 
 pub(crate) fn resolve_fresh_with_env(
     store: Store,
     directory: &Path,
+    service: &str,
     custom_server: bool,
     env_key: Option<&str>,
 ) -> Result<Option<ResolvedCredential>> {
-    let Some(mut resolved) = resolve_with_env(store, directory, env_key)? else {
+    let Some(mut resolved) = resolve_with_env(store, directory, service, env_key)? else {
         return Ok(None);
     };
     if !resolved.credential.needs_refresh(Utc::now()) {
@@ -306,19 +437,21 @@ pub(crate) fn resolve_fresh_with_env(
         return Ok(Some(resolved));
     };
     let _writing = write_lock();
+    let _shared = process_lock(directory)?;
     let renewed = resolved.credential.bearer().expose_secret();
-    match read_saved(store, directory)? {
+    match read_saved(store, directory, service)? {
         None => return Ok(None),
         Some(saved) if saved.bearer().expose_secret() != renewed => {
             return Err(Error::CredentialChanged);
         }
         Some(_) => {}
     }
-    if let Err(error) = save_unlocked(store, directory, Some(&refreshed)) {
+    if let Err(error) = save_unlocked(store, directory, service, Some(&refreshed)) {
         tracing::debug!(
-            category = "greptile",
+            category = "reviews",
+            service,
             %error,
-            "Renewed Greptile token could not be saved"
+            "Renewed review service token could not be saved"
         );
     }
     resolved.credential = refreshed;
@@ -329,6 +462,7 @@ pub(crate) fn resolve_fresh_with_env(
 pub fn resolve_with_env(
     store: Store,
     directory: &Path,
+    service: &str,
     env_key: Option<&str>,
 ) -> Result<Option<ResolvedCredential>> {
     if let Some(raw) = env_key.map(str::trim).filter(|s| !s.is_empty()) {
@@ -339,10 +473,11 @@ pub fn resolve_with_env(
                 token,
                 organization: None,
                 label: Some(ENV_API_KEY.to_owned()),
+                api_url: None,
             },
         }));
     }
-    let Some(saved) = read_saved(store, directory)? else {
+    let Some(saved) = read_saved(store, directory, service)? else {
         return Ok(None);
     };
     Ok(Some(ResolvedCredential {

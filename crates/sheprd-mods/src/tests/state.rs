@@ -121,7 +121,7 @@ fn every_topic_reaches_the_view() {
                 tone: Some("accent".to_owned()),
                 mentioned: false,
             }],
-            greptile: None,
+            reviews: None,
             main_ci: None,
             labels: ChatLabels::default(),
         }),
@@ -177,15 +177,15 @@ fn chat_rail_place_actions_and_effects_validate() {
     };
     assert_eq!(
         g_row.action,
-        Some(Action::ChatDraftGreptile("sec-1".to_owned()))
+        Some(Action::ChatDraftReview("sec-1".to_owned()))
     );
     assert!(matches!(
         &g_row.children[1],
-        Node::Button(b) if b.action == Action::ChatTriggerGreptile
+        Node::Button(b) if b.action == Action::ChatTriggerReview
     ));
     assert!(matches!(
         &g_row.children[2],
-        Node::Button(b) if b.action == Action::ChatRefreshGreptile
+        Node::Button(b) if b.action == Action::ChatRefreshReviews
     ));
     assert!(view("ui.row { draft_greptile = '   ', ui.text('x') }").is_err());
 
@@ -212,9 +212,9 @@ fn chat_rail_place_actions_and_effects_validate() {
             Effect::ChatInspect("c1".to_owned()),
             Effect::ChatStop("c2".to_owned()),
             Effect::OpenUrl("https://example.com".to_owned()),
-            Effect::ChatDraftGreptile("sec-1".to_owned()),
-            Effect::ChatRefreshGreptile,
-            Effect::ChatTriggerGreptile,
+            Effect::ChatDraftReview("sec-1".to_owned()),
+            Effect::ChatRefreshReviews,
+            Effect::ChatTriggerReview,
         ]
     );
 
@@ -232,5 +232,48 @@ fn chat_rail_place_actions_and_effects_validate() {
         bad_url
             .update(&Data::String("go".into()), SystemTime::UNIX_EPOCH)
             .is_err()
+    );
+}
+
+#[test]
+fn review_actions_and_effects_take_their_new_names() {
+    let node = view(
+        "ui.row { draft_review = 'mine:sec-1', \
+          ui.button { label = 'Review', trigger_review = true }, \
+          ui.button { label = 'Refresh', refresh_reviews = true } }",
+    )
+    .unwrap();
+    let Node::Row(row) = node else {
+        panic!("expected row");
+    };
+    assert_eq!(
+        row.action,
+        Some(Action::ChatDraftReview("mine:sec-1".to_owned()))
+    );
+    assert!(matches!(&row.children[0], Node::Button(b) if b.action == Action::ChatTriggerReview));
+    assert!(matches!(&row.children[1], Node::Button(b) if b.action == Action::ChatRefreshReviews));
+    // A row takes one action, whatever names it uses.
+    assert!(view("ui.row { draft_review = 'a', draft_greptile = 'b', ui.text('x') }").is_err());
+
+    let mut module = load(
+        "local ui = require('@herdr/ui')\n\
+         return herdr.mod {\n\
+           update = function(state, msg)\n\
+             return state, { herdr.chat_draft_review('mine:sec-1'), herdr.chat_refresh_reviews(), herdr.chat_trigger_review() }\n\
+           end,\n\
+           view = function() return ui.text('ok') end\n\
+         }",
+    )
+    .unwrap();
+    let effects = module
+        .update(&Data::String("go".into()), SystemTime::UNIX_EPOCH)
+        .unwrap();
+    assert_eq!(
+        effects,
+        [
+            Effect::ChatDraftReview("mine:sec-1".to_owned()),
+            Effect::ChatRefreshReviews,
+            Effect::ChatTriggerReview,
+        ]
     );
 }

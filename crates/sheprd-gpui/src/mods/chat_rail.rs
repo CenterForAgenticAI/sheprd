@@ -47,9 +47,9 @@ pub(crate) enum RailEffect {
     ChatInspect(String),
     ChatStop(String),
     OpenUrl(String),
-    ChatDraftGreptile(String),
-    ChatRefreshGreptile,
-    ChatTriggerGreptile,
+    ChatDraftReview(String),
+    ChatRefreshReviews,
+    ChatTriggerReview,
 }
 
 /// What [`ChatRailHost::poll`] drained from the worker.
@@ -170,7 +170,7 @@ pub(crate) struct PaneStamp {
     pub(crate) changed_len: usize,
     pub(crate) tick_sec: u64,
     pub(crate) locale: Option<sheprd_i18n::Locale>,
-    pub(crate) greptile_rev: u64,
+    pub(crate) reviews_rev: u64,
     /// The checkout's own pull request, which changes with its branch.
     pub(crate) own_pull: Option<String>,
 }
@@ -703,14 +703,14 @@ impl RailWorker {
                         Effect::OpenUrl(url) if from_user => {
                             out_effects.push(RailEffect::OpenUrl(url));
                         }
-                        Effect::ChatDraftGreptile(finding_id) if from_user => {
-                            out_effects.push(RailEffect::ChatDraftGreptile(finding_id));
+                        Effect::ChatDraftReview(finding_id) if from_user => {
+                            out_effects.push(RailEffect::ChatDraftReview(finding_id));
                         }
-                        Effect::ChatRefreshGreptile if from_user => {
-                            out_effects.push(RailEffect::ChatRefreshGreptile);
+                        Effect::ChatRefreshReviews if from_user => {
+                            out_effects.push(RailEffect::ChatRefreshReviews);
                         }
-                        Effect::ChatTriggerGreptile if from_user => {
-                            out_effects.push(RailEffect::ChatTriggerGreptile);
+                        Effect::ChatTriggerReview if from_user => {
+                            out_effects.push(RailEffect::ChatTriggerReview);
                         }
                         Effect::Run(_) => log.push(LogLine {
                             at: SystemTime::now(),
@@ -719,9 +719,9 @@ impl RailWorker {
                         Effect::ChatInspect(_)
                         | Effect::ChatStop(_)
                         | Effect::OpenUrl(_)
-                        | Effect::ChatDraftGreptile(_)
-                        | Effect::ChatRefreshGreptile
-                        | Effect::ChatTriggerGreptile => {
+                        | Effect::ChatDraftReview(_)
+                        | Effect::ChatRefreshReviews
+                        | Effect::ChatTriggerReview => {
                             log.push(LogLine {
                                 at: SystemTime::now(),
                                 text: "chat effect ignored: only a click or a palette command may run chat actions".to_owned(),

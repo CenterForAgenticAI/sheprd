@@ -1,0 +1,17 @@
+reviews-rail-issues = 리뷰 이슈
+reviews-rail-open-count = { $count }개 열림
+reviews-rail-confidence = 신뢰도 { $score }/5
+reviews-rail-confidence-from = { $service } { $score }/5
+reviews-rail-incomplete = 발견 사항을 가져올 수 없음
+reviews-rail-sign-in-again = 다시 로그인하세요
+reviews-rail-pr = PR #{ $number }
+reviews-rail-trigger = 리뷰
+reviews-rail-triggering = 대기열에 넣는 중…
+reviews-rail-refresh = 새로 고침
+reviews-rail-more = +{ $count }개 더
+reviews-rail-sources = 보고한 곳: { $services }
+reviews-trigger-queuing = PR #{ $number }의 리뷰를 대기열에 넣는 중…
+reviews-trigger-queued = PR #{ $number }의 { $service } 리뷰를 대기열에 넣었습니다.
+reviews-trigger-no-pr = 이 채팅의 GitHub나 GitLab 풀 리퀘스트를 찾지 못했습니다.
+reviews-trigger-no-service = 리뷰를 대기열에 넣을 수 있는, 로그인한 리뷰 서비스가 없습니다. 설정 > 제공자 > 리뷰 서비스에서 설정하세요.
+reviews-trigger-failed = { $service } 리뷰를 대기열에 넣지 못했습니다: { $error }

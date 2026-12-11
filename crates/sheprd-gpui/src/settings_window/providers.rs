@@ -1,12 +1,13 @@
 //! Settings > Providers: unified sign-in and configuration for code hosts and
-//! review providers (GitHub, GitLab, Azure DevOps, and Greptile).
+//! review services (GitHub, GitLab, Azure DevOps, and review services such
+//! as Greptile or a self-hosted reviewer).
 // i18n: migrated
 
 mod azure_devops;
 mod github;
 mod gitlab;
-#[cfg(feature = "greptile")]
-mod greptile;
+#[cfg(feature = "reviews")]
+mod reviews;
 
 use super::{SettingsWindow, ui};
 use crate::{config::Config, direction::Logical, i18n::fl, search_input::SearchInput};
@@ -19,21 +20,21 @@ pub(super) enum ProviderTab {
     GitHub,
     GitLab,
     AzureDevOps,
-    #[cfg(feature = "greptile")]
-    Greptile,
+    #[cfg(feature = "reviews")]
+    Reviews,
 }
 
 impl ProviderTab {
     pub(super) fn visible(config: &Config) -> Vec<Self> {
-        #[cfg(feature = "greptile")]
+        #[cfg(feature = "reviews")]
         {
             let mut tabs = vec![Self::GitHub, Self::GitLab, Self::AzureDevOps];
-            if config.features.greptile {
-                tabs.push(Self::Greptile);
+            if config.features.review_services {
+                tabs.push(Self::Reviews);
             }
             tabs
         }
-        #[cfg(not(feature = "greptile"))]
+        #[cfg(not(feature = "reviews"))]
         {
             let _ = config;
             vec![Self::GitHub, Self::GitLab, Self::AzureDevOps]
@@ -45,8 +46,8 @@ impl ProviderTab {
             Self::GitHub => "github",
             Self::GitLab => "gitlab",
             Self::AzureDevOps => "azure-devops",
-            #[cfg(feature = "greptile")]
-            Self::Greptile => "greptile",
+            #[cfg(feature = "reviews")]
+            Self::Reviews => "reviews",
         }
     }
 
@@ -55,8 +56,8 @@ impl ProviderTab {
             Self::GitHub => fl!("settings-providers-tab-github"),
             Self::GitLab => fl!("settings-providers-tab-gitlab"),
             Self::AzureDevOps => fl!("settings-providers-tab-azure"),
-            #[cfg(feature = "greptile")]
-            Self::Greptile => fl!("settings-providers-tab-greptile"),
+            #[cfg(feature = "reviews")]
+            Self::Reviews => fl!("settings-providers-tab-reviews"),
         }
     }
 
@@ -65,8 +66,8 @@ impl ProviderTab {
             Self::GitHub => "icons/github.svg",
             Self::GitLab => "icons/gitlab.svg",
             Self::AzureDevOps => "icons/azure-devops.svg",
-            #[cfg(feature = "greptile")]
-            Self::Greptile => "icons/sparkles.svg",
+            #[cfg(feature = "reviews")]
+            Self::Reviews => "icons/sparkles.svg",
         }
     }
 }
@@ -78,8 +79,8 @@ pub(super) struct ProvidersPage {
     github: github::GitHubProvider,
     gitlab: gitlab::GitLabProvider,
     azure_devops: azure_devops::AzureDevOpsProvider,
-    #[cfg(feature = "greptile")]
-    greptile: greptile::GreptileProvider,
+    #[cfg(feature = "reviews")]
+    reviews: reviews::ReviewsProvider,
 }
 
 /// Creates a Settings-styled text field for a provider card.
@@ -201,8 +202,9 @@ impl SettingsWindow {
             "providers-tab-github" => ProviderTab::GitHub,
             "providers-tab-gitlab" => ProviderTab::GitLab,
             "providers-tab-azure-devops" => ProviderTab::AzureDevOps,
-            #[cfg(feature = "greptile")]
-            "providers-tab-greptile" => ProviderTab::Greptile,
+            #[cfg(feature = "reviews")]
+            // `greptile` was the tab before review services.
+            "providers-tab-reviews" | "providers-tab-greptile" => ProviderTab::Reviews,
             _ => return,
         };
     }
@@ -211,9 +213,9 @@ impl SettingsWindow {
         self.ensure_github_provider(cx);
         self.open_gitlab_provider(cx);
         self.open_azure_devops_provider(cx);
-        #[cfg(feature = "greptile")]
-        if self.config.features.greptile {
-            self.open_greptile_provider(cx);
+        #[cfg(feature = "reviews")]
+        if self.config.features.review_services {
+            self.open_reviews_provider(cx);
         }
     }
 
@@ -224,14 +226,14 @@ impl SettingsWindow {
         self.providers
             .azure_devops
             .sync_appearance(config, theme, cx);
-        #[cfg(feature = "greptile")]
-        self.providers.greptile.sync_appearance(config, theme, cx);
+        #[cfg(feature = "reviews")]
+        self.providers.reviews.sync_appearance(config, theme, cx);
     }
 
     pub(super) fn providers_config_changed(&mut self, cx: &mut Context<Self>) {
-        #[cfg(feature = "greptile")]
-        self.greptile_config_changed(cx);
-        #[cfg(not(feature = "greptile"))]
+        #[cfg(feature = "reviews")]
+        self.reviews_config_changed(cx);
+        #[cfg(not(feature = "reviews"))]
         let _ = cx;
     }
 
@@ -289,8 +291,8 @@ impl SettingsWindow {
             ProviderTab::GitHub => self.render_github_provider(cx),
             ProviderTab::GitLab => self.render_gitlab_provider(cx),
             ProviderTab::AzureDevOps => self.render_azure_devops_provider(cx),
-            #[cfg(feature = "greptile")]
-            ProviderTab::Greptile => self.render_greptile_provider(cx),
+            #[cfg(feature = "reviews")]
+            ProviderTab::Reviews => self.render_reviews_provider(cx),
         };
 
         div()
@@ -309,8 +311,8 @@ impl SettingsWindow {
             if win.menu.github.connected() {
                 count += 1;
             }
-            #[cfg(feature = "greptile")]
-            if win.greptile.is_signed_in() {
+            #[cfg(feature = "reviews")]
+            if win.review_services.is_signed_in() {
                 count += 1;
             }
         }

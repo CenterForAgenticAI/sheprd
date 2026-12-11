@@ -16,8 +16,8 @@ pub(crate) enum RailSection {
     PullRequests,
     Tasks,
     Automations,
-    #[cfg(feature = "greptile")]
-    Greptile,
+    #[cfg(feature = "reviews")]
+    Reviews,
     /// Last, so the other sections keep the indexes their ids are made of.
     MainCi,
     Shared,
@@ -36,8 +36,8 @@ impl RailSection {
         Self::PullRequests,
         Self::Tasks,
         Self::Automations,
-        #[cfg(feature = "greptile")]
-        Self::Greptile,
+        #[cfg(feature = "reviews")]
+        Self::Reviews,
         Self::MainCi,
         Self::Shared,
     ];
@@ -57,8 +57,8 @@ impl RailSection {
             | Self::Monitors
             | Self::Tasks
             | Self::Automations => true,
-            #[cfg(feature = "greptile")]
-            Self::Greptile => true,
+            #[cfg(feature = "reviews")]
+            Self::Reviews => true,
             Self::Changed | Self::PullRequests => !busy,
         }
     }

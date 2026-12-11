@@ -29,8 +29,8 @@ use sheprd_mods::{
     ChatLabels, ChatPlanItem, ChatPlanStatus, ChatPullRequest, Focus, Host, Keeper, State, Tab,
     Workspace,
 };
-#[cfg(feature = "greptile")]
-use sheprd_mods::{ChatGreptile, ChatGreptileFinding};
+#[cfg(feature = "reviews")]
+use sheprd_mods::{ChatReviewFinding, ChatReviewService};
 use sheprd_session::Keeper as SessionKeeper;
 
 const RAIL_ROWS: usize = 24;
@@ -203,6 +203,7 @@ impl SheprdWindow {
             .chain(mentioned.map(|pull| (pull, true)))
             .collect();
         let pr_count = pulls.len();
+        let review_labels = self.chat_review_labels(chat);
         Chat {
             pane: chat.target.pane_id.clone(),
             busy: transcript.running().total() > 0,
@@ -256,7 +257,7 @@ impl SheprdWindow {
                     }
                 })
                 .collect(),
-            greptile: self.chat_greptile_mod_state(chat),
+            reviews: self.chat_reviews_mod_state(chat),
             main_ci: self.chat_main_ci(chat).map(crate::chat::main_ci::mod_view),
             labels: ChatLabels {
                 plan: fl!("chat-rail-plan"),
@@ -288,106 +289,68 @@ impl SheprdWindow {
                 monitors_more,
                 tasks_more,
                 changed_more: more_label(changed_count),
-                greptile_issues: fl!("greptile-rail-issues"),
-                greptile_open_count: self.chat_greptile_open_label(chat),
-                greptile_footer: self.chat_greptile_footer_label(chat),
-                greptile_refresh: fl!("greptile-rail-refresh"),
-                greptile_trigger: fl!("greptile-rail-trigger"),
-                greptile_triggering: fl!("greptile-rail-triggering"),
-                greptile_more: self.chat_greptile_more_label(chat),
+                review_issues: fl!("reviews-rail-issues"),
+                review_open_count: review_labels.0,
+                review_footer: review_labels.1,
+                review_refresh: fl!("reviews-rail-refresh"),
+                review_trigger: fl!("reviews-rail-trigger"),
+                review_triggering: fl!("reviews-rail-triggering"),
+                review_more: review_labels.2,
             },
         }
     }
 
-    #[cfg(feature = "greptile")]
-    fn chat_greptile_open_label(&self, chat: &ChatPane) -> String {
-        let insights = self.chat_greptile_insights(chat);
-        if self.greptile.needs_sign_in() && insights.is_none_or(|i| i.total_open() == 0) {
-            return fl!("greptile-rail-sign-in-again");
-        }
-        let Some(insights) = insights else {
-            return String::new();
+    /// The review section's summary, footer, and `+N more` labels.
+    #[cfg(feature = "reviews")]
+    fn chat_review_labels(&self, chat: &ChatPane) -> (String, String, String) {
+        let Some((reviews, targets, _)) = self.chat_reviews(chat) else {
+            return Default::default();
         };
-        let total = insights.total_open();
-        if total == 0 && insights.incomplete {
-            return fl!("greptile-rail-incomplete");
+        let needs_sign_in = reviews.services.iter().any(|s| s.needs_sign_in);
+        if !reviews.has_content() && !needs_sign_in {
+            return (
+                String::new(),
+                reviews.footer_label(targets.first().map(|t| t.pr_number)),
+                String::new(),
+            );
         }
-        if total == 0
-            && let Some(score) = insights.best_confidence()
-        {
-            return fl!("greptile-rail-confidence", score = score);
-        }
-        fl!("greptile-rail-open-count", count = total)
+        (
+            reviews.summary_label(),
+            reviews.footer_label(targets.first().map(|t| t.pr_number)),
+            reviews.more_label(RAIL_ROWS),
+        )
     }
 
-    #[cfg(not(feature = "greptile"))]
-    fn chat_greptile_open_label(&self, _chat: &ChatPane) -> String {
-        String::new()
+    #[cfg(not(feature = "reviews"))]
+    fn chat_review_labels(&self, _chat: &ChatPane) -> (String, String, String) {
+        Default::default()
     }
 
-    #[cfg(feature = "greptile")]
-    fn chat_greptile_footer_label(&self, chat: &ChatPane) -> String {
-        let Some((key, targets)) = self.chat_greptile_scope(chat) else {
-            return String::new();
-        };
-        let insights = self.greptile.get(&key);
+    #[cfg(feature = "reviews")]
+    fn chat_reviews_mod_state(&self, chat: &ChatPane) -> Option<sheprd_mods::ChatReviews> {
+        let (reviews, targets, key) = self.chat_reviews(chat)?;
         // The pull request Review queues, never another one's cached review.
         let primary_pr = targets.first().map(|t| t.pr_number);
-        [
-            insights
-                .and_then(|i| i.best_confidence())
-                .map(|score| fl!("greptile-rail-confidence", score = score)),
-            primary_pr.map(|number| fl!("greptile-rail-pr", number = number)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
-    }
-
-    #[cfg(not(feature = "greptile"))]
-    fn chat_greptile_footer_label(&self, _chat: &ChatPane) -> String {
-        String::new()
-    }
-
-    #[cfg(feature = "greptile")]
-    fn chat_greptile_more_label(&self, chat: &ChatPane) -> String {
-        let Some(insights) = self.chat_greptile_insights(chat) else {
-            return String::new();
-        };
-        let total = insights.total_open();
-        if total > RAIL_ROWS {
-            fl!("greptile-rail-more", count = total - RAIL_ROWS)
-        } else {
-            String::new()
-        }
-    }
-
-    #[cfg(not(feature = "greptile"))]
-    fn chat_greptile_more_label(&self, _chat: &ChatPane) -> String {
-        String::new()
-    }
-
-    #[cfg(feature = "greptile")]
-    fn chat_greptile_mod_state(&self, chat: &ChatPane) -> Option<ChatGreptile> {
-        let (key, targets) = self.chat_greptile_scope(chat)?;
-        let insights = self.greptile.get(&key);
-        let has_content = insights.is_some_and(sheprd_greptile::ChatInsights::has_content);
-        // The pull request Review queues, never another one's cached review.
-        let primary_pr = targets.first().map(|t| t.pr_number);
-        if !has_content && !(self.greptile.is_signed_in() && primary_pr.is_some()) {
+        if !reviews.has_content() && !(reviews.signed_in() && primary_pr.is_some()) {
             return None;
         }
-        let triggering = self.greptile.is_triggering(&key);
-        let map_finding = |finding: &sheprd_greptile::Finding| -> ChatGreptileFinding {
+        let several = reviews.several();
+        let map_finding = |merged: &crate::reviews::MergedFinding<'_>| -> ChatReviewFinding {
+            let finding = merged.finding;
             let tone = match finding.severity {
-                sheprd_greptile::Severity::P0 => "danger",
-                sheprd_greptile::Severity::P1 => "warning",
-                sheprd_greptile::Severity::P2 => "accent",
-                sheprd_greptile::Severity::Info => "muted",
+                sheprd_review::Severity::P0 => "danger",
+                sheprd_review::Severity::P1 => "warning",
+                sheprd_review::Severity::P2 => "accent",
+                sheprd_review::Severity::Info => "muted",
             };
-            ChatGreptileFinding {
-                id: finding.id.clone(),
+            ChatReviewFinding {
+                id: merged.qualified_id(),
+                sources: if several {
+                    merged.tags.clone()
+                } else {
+                    Vec::new()
+                },
+                source_names: merged.names.join(", "),
                 title: safe_text(&finding.title, 200),
                 severity: finding.severity.badge().to_owned(),
                 tone: tone.to_owned(),
@@ -399,44 +362,44 @@ impl SheprdWindow {
                 is_security: finding.is_security(),
             }
         };
-        let findings = insights
-            .map(|i| {
-                crate::greptile::unified_findings(i)
-                    .into_iter()
-                    .take(MAX_CHAT_ITEMS)
-                    .map(map_finding)
-                    .collect()
-            })
-            .unwrap_or_default();
-        Some(ChatGreptile {
-            confidence_score: insights.and_then(|i| i.best_confidence()),
+        let pick = |security: bool| -> Vec<ChatReviewFinding> {
+            reviews
+                .findings
+                .iter()
+                .filter(|m| m.finding.is_security() == security)
+                .take(MAX_CHAT_ITEMS)
+                .map(map_finding)
+                .collect()
+        };
+        Some(sheprd_mods::ChatReviews {
+            confidence_score: reviews.confidences().iter().map(|(_, s)| *s).max(),
+            services: reviews
+                .services
+                .iter()
+                .map(|s| ChatReviewService {
+                    id: s.id.to_owned(),
+                    name: s.name.to_owned(),
+                    tag: s.tag.clone(),
+                    confidence_score: s.insights.and_then(|i| i.best_confidence()),
+                })
+                .collect(),
             pr_number: primary_pr,
-            triggering,
-            incomplete: insights.is_some_and(|i| i.incomplete),
-            findings,
-            review_findings: insights
-                .map(|i| {
-                    i.review_findings
-                        .iter()
-                        .take(MAX_CHAT_ITEMS)
-                        .map(map_finding)
-                        .collect()
-                })
-                .unwrap_or_default(),
-            security_findings: insights
-                .map(|i| {
-                    i.security_findings
-                        .iter()
-                        .take(MAX_CHAT_ITEMS)
-                        .map(map_finding)
-                        .collect()
-                })
-                .unwrap_or_default(),
+            triggering: self.review_services.is_triggering(&key),
+            can_review: reviews.can_review(),
+            incomplete: reviews.incomplete(),
+            findings: reviews
+                .findings
+                .iter()
+                .take(MAX_CHAT_ITEMS)
+                .map(map_finding)
+                .collect(),
+            review_findings: pick(false),
+            security_findings: pick(true),
         })
     }
 
-    #[cfg(not(feature = "greptile"))]
-    fn chat_greptile_mod_state(&self, _chat: &ChatPane) -> Option<sheprd_mods::ChatGreptile> {
+    #[cfg(not(feature = "reviews"))]
+    fn chat_reviews_mod_state(&self, _chat: &ChatPane) -> Option<sheprd_mods::ChatReviews> {
         None
     }
 }

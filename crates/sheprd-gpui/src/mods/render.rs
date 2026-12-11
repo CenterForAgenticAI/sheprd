@@ -214,39 +214,39 @@ impl SheprdWindow {
                 }
             }
             Action::OpenUrl(url) => self.open_mod_external_url(url, cx),
-            Action::ChatDraftGreptile(finding_id) => {
-                #[cfg(feature = "greptile")]
+            Action::ChatDraftReview(finding_id) => {
+                #[cfg(feature = "reviews")]
                 {
                     let target = pane
                         .map(str::to_owned)
                         .or_else(|| self.focused_chat_pane_id(window, cx));
                     if let Some(pane_id) = target {
-                        self.draft_greptile_fix_by_id(&pane_id, finding_id, cx);
+                        self.draft_review_fix_by_id(&pane_id, finding_id, cx);
                         cx.notify();
                     }
                 }
-                #[cfg(not(feature = "greptile"))]
+                #[cfg(not(feature = "reviews"))]
                 let _ = finding_id;
             }
-            Action::ChatRefreshGreptile => {
-                #[cfg(feature = "greptile")]
+            Action::ChatRefreshReviews => {
+                #[cfg(feature = "reviews")]
                 {
                     let target = pane
                         .map(str::to_owned)
                         .or_else(|| self.focused_chat_pane_id(window, cx));
                     if let Some(pane_id) = target {
-                        self.refresh_chat_greptile(&pane_id, cx);
+                        self.refresh_chat_reviews(&pane_id, cx);
                     }
                 }
             }
-            Action::ChatTriggerGreptile => {
-                #[cfg(feature = "greptile")]
+            Action::ChatTriggerReview => {
+                #[cfg(feature = "reviews")]
                 {
                     let target = pane
                         .map(str::to_owned)
                         .or_else(|| self.focused_chat_pane_id(window, cx));
                     if let Some(pane_id) = target {
-                        self.trigger_chat_greptile_review(&pane_id, cx);
+                        self.trigger_chat_review(&pane_id, cx);
                     }
                 }
             }

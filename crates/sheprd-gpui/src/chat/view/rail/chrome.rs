@@ -85,8 +85,8 @@ impl SheprdWindow {
         let groups = [
             ("main_ci", fl!("chat-rail-main-ci-section")),
             ("pull_requests", fl!("chat-rail-pull-requests")),
-            #[cfg(feature = "greptile")]
-            ("greptile", fl!("greptile-rail-issues")),
+            #[cfg(feature = "reviews")]
+            ("greptile", fl!("reviews-rail-issues")),
             ("worktree", fl!("chat-rail-worktree-panels")),
             ("automations", fl!("chat-rail-automations")),
             ("agent", fl!("chat-rail-agent-panels")),

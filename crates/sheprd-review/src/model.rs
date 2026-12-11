@@ -760,7 +760,7 @@ pub(crate) fn parse_triggered_review(
     pr_number: u64,
     value: &Value,
 ) -> TriggeredReview {
-    let default_message = format!("Queued Greptile review for {repository}#{pr_number}");
+    let default_message = format!("Queued review for {repository}#{pr_number}");
     if let Some(text) = value.as_str() {
         let cleaned = clean_line(text, MAX_TITLE);
         return TriggeredReview {

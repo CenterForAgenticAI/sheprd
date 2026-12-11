@@ -398,12 +398,12 @@ local function work_section(
 	return section
 end
 
-local function greptile_issue_row(index, item)
+local function review_issue_row(index, item)
 	local has_id = type(item.id) == "string" and item.id ~= ""
 	local has_url = type(item.url) == "string" and item.url ~= ""
 	local has_loc = type(item.location) == "string" and item.location ~= ""
 	local has_rule = type(item.rule) == "string" and item.rule ~= ""
-	local row_id = "chat-rail-greptile-issue-" .. tostring(index - 1)
+	local row_id = "chat-rail-review-issue-" .. tostring(index - 1)
 
 	local top_props: { [any]: any } = {
 		gap = "small",
@@ -412,7 +412,7 @@ local function greptile_issue_row(index, item)
 	if not (has_loc or has_rule) then
 		top_props.id = row_id
 		if has_id then
-			top_props.draft_greptile = item.id
+			top_props.draft_review = item.id
 		elseif has_url then
 			top_props.open_url = item.url
 		end
@@ -422,6 +422,14 @@ local function greptile_issue_row(index, item)
 		table.insert(top_props, ui.icon({ name = "shield", tone = "danger" }))
 	end
 	table.insert(top_props, ui.text({ text = item.title, truncate = true }))
+	-- Which services reported it, when several are in play.
+	if type(item.sources) == "table" and #item.sources > 0 then
+		local tags = ui.text({ text = table.concat(item.sources, "+"), tone = "muted", size = "small" })
+		if type(item.source_names) == "string" and item.source_names ~= "" then
+			tags = ui.tooltip({ text = item.source_names, tags })
+		end
+		table.insert(top_props, tags)
+	end
 	local top = ui.row(top_props)
 
 	if has_loc or has_rule then
@@ -440,7 +448,7 @@ local function greptile_issue_row(index, item)
 			ui.row(meta_props),
 		}
 		if has_id then
-			col_props.draft_greptile = item.id
+			col_props.draft_review = item.id
 		elseif has_url then
 			col_props.open_url = item.url
 		end
@@ -449,8 +457,8 @@ local function greptile_issue_row(index, item)
 	return top
 end
 
-local function greptile_issues_section(state, chat)
-	local g = chat.greptile
+local function review_issues_section(state, chat)
+	local g = chat.reviews or chat.greptile
 	if not g then
 		return nil
 	end
@@ -474,7 +482,7 @@ local function greptile_issues_section(state, chat)
 	end
 	local labels = chat.labels or {}
 	local folded = is_folded(state, "greptile", false)
-	local badge_text = label_or(labels.greptile_open_count, tostring(total) .. " open")
+	local badge_text = label_or(labels.review_open_count, tostring(total) .. " open")
 	local badge_tone = "muted"
 	for _, item in items do
 		if item.severity == "P0" or item.is_security then
@@ -494,7 +502,7 @@ local function greptile_issues_section(state, chat)
 		section_header(
 			"chat-rail-section-7",
 			"greptile",
-			label_or(labels.greptile_issues, "GREPTILE ISSUES"),
+			label_or(labels.review_issues, "REVIEW ISSUES"),
 			badge_text,
 			badge_tone,
 			nil,
@@ -502,22 +510,22 @@ local function greptile_issues_section(state, chat)
 		)
 	)
 	if not folded then
-		local body = ui.column({ id = "chat-greptile-issues", gap = "small" })
+		local body = ui.column({ id = "chat-review-issues", gap = "small" })
 		local shown = math.min(total, MAX_ROWS)
 		for i = 1, shown do
-			table.insert(body, greptile_issue_row(i, items[i]))
+			table.insert(body, review_issue_row(i, items[i]))
 		end
 		if total > MAX_ROWS then
 			table.insert(
 				body,
 				ui.text({
-					text = label_or(labels.greptile_more, "+" .. tostring(total - MAX_ROWS) .. " more"),
+					text = label_or(labels.review_more, "+" .. tostring(total - MAX_ROWS) .. " more"),
 					tone = "muted",
 					size = "small",
 				})
 			)
 		end
-		local footer = labels.greptile_footer
+		local footer = labels.review_footer
 		if (type(footer) ~= "string" or footer == "") and (g.confidence_score ~= nil or g.pr_number ~= nil) then
 			local parts = {}
 			if g.confidence_score ~= nil then
@@ -536,28 +544,29 @@ local function greptile_issues_section(state, chat)
 			table.insert(footer_row, ui.text({ text = footer, tone = "muted", size = "small", truncate = true }))
 		end
 		table.insert(footer_row, ui.spacer())
-		if g.pr_number ~= nil then
+		-- Shown while some signed-in service can queue a review.
+		if g.pr_number ~= nil and (g.can_review ~= false or g.triggering) then
 			local trigger_label = if g.triggering
-				then label_or(labels.greptile_triggering, "Queuing…")
-				else label_or(labels.greptile_trigger, "Review")
+				then label_or(labels.review_triggering, "Queuing…")
+				else label_or(labels.review_trigger, "Review")
 			table.insert(
 				footer_row,
 				ui.button({
-					id = "chat-rail-greptile-trigger",
+					id = "chat-rail-review-trigger",
 					label = trigger_label,
 					tone = if g.triggering then "muted" else "accent",
 					disabled = g.triggering == true,
-					trigger_greptile = true,
+					trigger_review = true,
 				})
 			)
 		end
 		table.insert(
 			footer_row,
 			ui.button({
-				id = "chat-rail-greptile-refresh",
-				label = label_or(labels.greptile_refresh, "Refresh"),
+				id = "chat-rail-review-refresh",
+				label = label_or(labels.review_refresh, "Refresh"),
 				tone = "accent",
-				refresh_greptile = true,
+				refresh_reviews = true,
 			})
 		)
 		table.insert(body, ui.divider())
@@ -667,7 +676,7 @@ return herdr.mod({
 
 		add(main_ci_section(state, chat))
 		add(pull_requests_section(state, chat))
-		add(greptile_issues_section(state, chat))
+		add(review_issues_section(state, chat))
 		add(plan_section(state, chat))
 		add(
 			work_section(

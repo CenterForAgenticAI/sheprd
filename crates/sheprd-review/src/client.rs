@@ -3,7 +3,8 @@
 //! analytics findings) with Greptile v2 REST endpoints (indexing, search, query).
 
 use crate::{
-    Config, Error, Result,
+    Error, Result, ServiceConfig,
+    capabilities::Capabilities,
     mcp::{DEFAULT_TIMEOUT, McpTransport},
     model::{
         AccountInfo, AnalyticsFindings, ChatInsights, CodeReviewRun, Finding, FindingKind,
@@ -121,7 +122,7 @@ impl PullRequestTarget {
         let remote = self.remote.trim().to_ascii_lowercase();
         if remote != "github" && remote != "gitlab" {
             return Err(Error::InvalidTarget(format!(
-                "unsupported remote '{remote}'; Greptile supports github and gitlab"
+                "unsupported remote '{remote}'; review services support github and gitlab"
             )));
         }
         Ok(())
@@ -135,9 +136,10 @@ fn origin_string(parsed: &url::Url, host: &str) -> String {
     }
 }
 
-/// Blocking Greptile API client. Run all calls on a background worker thread.
+/// Blocking review service API client. Run all calls on a background worker thread.
 pub struct Client {
     api_url: String,
+    capabilities: Option<Capabilities>,
     custom_server: bool,
     token: SecretString,
     tenant: Option<String>,
@@ -155,9 +157,14 @@ impl std::fmt::Debug for Client {
 }
 
 impl Client {
-    /// Creates a client from [`Config`] and a [`SavedCredential`].
-    pub fn from_credential(config: &Config, credential: &SavedCredential) -> Result<Self> {
+    /// Creates a client from a [`ServiceConfig`] and a [`SavedCredential`].
+    /// A credential bound to another API URL is refused, so a token is
+    /// never sent to a server it was not issued for.
+    pub fn from_credential(config: &ServiceConfig, credential: &SavedCredential) -> Result<Self> {
         let api_url = config.resolved_api_url()?;
+        if credential.api_url().is_some_and(|bound| bound != api_url) {
+            return Err(Error::CredentialForOtherServer);
+        }
         let tenant = match credential {
             // API keys are bound to a single org; Greptile ignores tenant headers for them.
             SavedCredential::ApiKey { .. } => None,
@@ -193,12 +200,44 @@ impl Client {
         );
         Ok(Self {
             api_url,
+            capabilities: None,
             custom_server,
             token,
             tenant,
             timeout,
             mcp,
         })
+    }
+
+    /// What the server offers, from `tools/list` (asked once per client).
+    /// A server that does not answer it is assumed to offer everything, so
+    /// each call reports its own error; a rejected credential is an error.
+    pub fn capabilities(&mut self) -> Result<Capabilities> {
+        if let Some(known) = &self.capabilities {
+            return Ok(known.clone());
+        }
+        let found = match self.mcp.list_tools() {
+            Ok(tools) => Capabilities::from_tools(&tools),
+            Err(
+                error @ (Error::Authentication
+                | Error::Forbidden
+                | Error::TenantRequired
+                | Error::InsufficientScope),
+            ) => {
+                return Err(error);
+            }
+            Err(error) => {
+                tracing::debug!(category = "reviews", %error, "tools/list failed; assuming every tool");
+                Capabilities::assumed()
+            }
+        };
+        self.capabilities = Some(found.clone());
+        Ok(found)
+    }
+
+    /// The tool names the server lists (`tools/list`), unfiltered.
+    pub fn list_tools(&mut self) -> Result<Vec<String>> {
+        self.mcp.list_tools()
     }
 
     /// Validates credentials and returns user + accessible organizations (`get_me`).
@@ -249,6 +288,9 @@ impl Client {
     /// or [`Self::get_merge_request`] to observe completion and findings.
     pub fn trigger_code_review(&mut self, target: &PullRequestTarget) -> Result<TriggeredReview> {
         target.validate()?;
+        if !self.capabilities()?.reviews {
+            return Err(Error::Unsupported("code reviews"));
+        }
         let remote = target.remote.trim().to_ascii_lowercase();
         let mut args = Map::new();
         args.insert("name".into(), json!(target.repository.trim()));
@@ -317,7 +359,7 @@ impl Client {
             .call_tool("get_code_review", json!({ "reviewId": trimmed }))?;
         parse_code_review_run(&value).ok_or_else(|| Error::Mcp {
             code: -32603,
-            message: "Greptile returned an unrecognized code review payload".to_owned(),
+            message: "the review service returned an unrecognized code review payload".to_owned(),
         })
     }
 
@@ -362,7 +404,11 @@ impl Client {
             "includeAddressed": include_addressed,
             "limit": limit.clamp(1, 50),
         });
-        let value = self.mcp.call_tool("search_greptile_comments", args)?;
+        let tool = self
+            .capabilities()?
+            .search_comments
+            .ok_or(Error::Unsupported("comment search"))?;
+        let value = self.mcp.call_tool(tool, args)?;
         Ok(parse_comments(&value, None, None))
     }
 
@@ -407,6 +453,12 @@ impl Client {
         let mut security_findings = Vec::new();
         let mut seen_ids: HashSet<String> = HashSet::new();
         let mut incomplete = false;
+        let capabilities = self.capabilities()?;
+        let pull_requests = if capabilities.findings {
+            pull_requests
+        } else {
+            &[]
+        };
 
         for pr in pull_requests {
             match self.get_merge_request(pr, true) {
@@ -449,6 +501,9 @@ impl Client {
                 }
                 Err(Error::InsufficientScope) => return Err(Error::InsufficientScope),
                 Err(error) => {
+                    // Without the repository-wide findings to fall back on,
+                    // a pull request that could not be read may hide some.
+                    incomplete |= !capabilities.security;
                     tracing::debug!(
                         category = "greptile",
                         repo = %pr.repository,
@@ -469,7 +524,12 @@ impl Client {
             repository_names: repo_list.clone(),
             ..FindingsFilter::default()
         };
-        match self.list_analytics_findings(&all_filter) {
+        let analytics = if capabilities.security {
+            self.list_analytics_findings(&all_filter)
+        } else {
+            Ok(AnalyticsFindings::default())
+        };
+        match analytics {
             Ok(analytics) => {
                 for finding in analytics.findings {
                     if finding.status != FindingStatus::Open {
@@ -503,7 +563,7 @@ impl Client {
 
         // Dedicated Greptile Security pass (`security: true`) so security
         // vulnerabilities always surface even when general findings are crowded.
-        if include_security {
+        if include_security && capabilities.security {
             match self.list_security_findings(&repo_list) {
                 Ok(sec) => {
                     for mut finding in sec.findings {

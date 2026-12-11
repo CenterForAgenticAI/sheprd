@@ -384,7 +384,8 @@ impl Props {
     }
 
     /// At most one of `command`, `msg`, `inspect`, `stop`, `open_url`,
-    /// `draft_greptile`, or `refresh_greptile`.
+    /// `draft_review`, `refresh_reviews`, or `trigger_review` (or their
+    /// names from before review services, `*_greptile`).
     fn optional_action(&mut self) -> Found<Option<Action>> {
         let command = self.text("command", MAX_LABEL)?;
         let msg = self.data("msg")?;
@@ -395,6 +396,9 @@ impl Props {
         } else {
             None
         };
+        let draft_review = self.text("draft_review", MAX_TEXT)?;
+        let refresh_reviews = self.bool("refresh_reviews")?;
+        let trigger_review = self.bool("trigger_review")?;
         let draft_greptile = self.text("draft_greptile", MAX_TEXT)?;
         let refresh_greptile = self.bool("refresh_greptile")?;
         let trigger_greptile = self.bool("trigger_greptile")?;
@@ -435,17 +439,32 @@ impl Props {
         if let Some(url) = open_url {
             pick("open_url", Action::OpenUrl(url))?;
         }
-        if let Some(finding_id) = draft_greptile {
-            if finding_id.trim().is_empty() {
-                return Err((self.at("draft_greptile"), Problem::Empty));
+        for (key, draft) in [
+            ("draft_review", draft_review),
+            ("draft_greptile", draft_greptile),
+        ] {
+            if let Some(finding_id) = draft {
+                if finding_id.trim().is_empty() {
+                    return Err((self.at(key), Problem::Empty));
+                }
+                pick(key, Action::ChatDraftReview(finding_id))?;
             }
-            pick("draft_greptile", Action::ChatDraftGreptile(finding_id))?;
         }
-        if refresh_greptile == Some(true) {
-            pick("refresh_greptile", Action::ChatRefreshGreptile)?;
+        for (key, refresh) in [
+            ("refresh_reviews", refresh_reviews),
+            ("refresh_greptile", refresh_greptile),
+        ] {
+            if refresh == Some(true) {
+                pick(key, Action::ChatRefreshReviews)?;
+            }
         }
-        if trigger_greptile == Some(true) {
-            pick("trigger_greptile", Action::ChatTriggerGreptile)?;
+        for (key, trigger) in [
+            ("trigger_review", trigger_review),
+            ("trigger_greptile", trigger_greptile),
+        ] {
+            if trigger == Some(true) {
+                pick(key, Action::ChatTriggerReview)?;
+            }
         }
         Ok(chosen.map(|(_, action)| action))
     }
