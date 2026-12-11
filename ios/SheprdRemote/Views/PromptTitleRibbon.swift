@@ -8,6 +8,12 @@ struct PromptTitleRibbon: View {
     /// Lines of the prompt the panel shows; "Go to prompt" has the rest.
     static let promptLines = 12
 
+    /// How the panel opens and closes: unfolding in, folding out faster.
+    static func motion(opening: Bool, reduceMotion: Bool) -> Animation {
+        let duration = opening ? Tokens.Motion.quick : Tokens.Motion.leave
+        return reduceMotion ? .easeOut(duration: duration) : .timingCurve(opening ? Tokens.Easing.enter : Tokens.Easing.exit, duration: duration)
+    }
+
     let title: String
     let subtitle: String
     let prompt: String

@@ -105,8 +105,20 @@ final class PromptTitleRibbonTests: XCTestCase {
         XCTAssertEqual(star.label, "Remove from Favorites")
         star.tap()
 
-        app.buttons["Close the prompt"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        app.buttons["Close the prompt"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(star.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testATapOnTheComposerClosesThePanel() {
+        let (app, title) = launch()
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        XCTAssertTrue(app.buttons[goToPrompt].waitForExistence(timeout: 5))
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.93)).tap()
+        XCTAssertTrue(app.buttons[goToPrompt].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
     }
 }
 

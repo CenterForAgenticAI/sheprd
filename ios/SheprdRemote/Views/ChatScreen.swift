@@ -423,6 +423,10 @@ struct ChatDocument: View {
     @State private var shownTurns = 5
     /// Scroll chrome published by `ChatTableController` only when a flag flips.
     @State private var chrome = ChatChromeState()
+    /// Whether the title's prompt panel is open; its scrim covers the
+    /// composer's bar as well as the chat.
+    @State private var promptPanelOpen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
     /// Lines stay this wide at most on an iPad or an unfolded iPhone, so
@@ -484,7 +488,8 @@ struct ChatDocument: View {
                 activeMachine: activeMachine,
                 showingMachine: $showingMachine,
                 expandedMachine: $expandedMachine,
-                machineStream: machineStream
+                machineStream: machineStream,
+                panelOpen: $promptPanelOpen
             )
         }
         .overlay(alignment: .bottomTrailing) {
@@ -518,6 +523,16 @@ struct ChatDocument: View {
                 .frame(maxWidth: .infinity)
             }
             .animation(.snappy, value: observer.isWorking)
+            // The bar is drawn over the chat's own scrim, so it gets its own.
+            .overlay {
+                if promptPanelOpen {
+                    PromptPanelScrim {
+                        withAnimation(PromptTitleRibbon.motion(opening: false, reduceMotion: reduceMotion)) {
+                            promptPanelOpen = false
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -753,7 +768,7 @@ private struct ChatTopChromeOverlay: View {
     @Binding var showingMachine: Bool
     @Binding var expandedMachine: Bool
     let machineStream: LiveMachineStream
-    @State private var panelOpen = false
+    @Binding var panelOpen: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -836,8 +851,7 @@ private struct ChatTopChromeOverlay: View {
     }
 
     private func setPanel(open: Bool) {
-        let duration = open ? Tokens.Motion.quick : Tokens.Motion.leave
-        withAnimation(reduceMotion ? .easeOut(duration: duration) : .timingCurve(open ? Tokens.Easing.enter : Tokens.Easing.exit, duration: duration)) {
+        withAnimation(PromptTitleRibbon.motion(opening: open, reduceMotion: reduceMotion)) {
             panelOpen = open
         }
     }
