@@ -666,7 +666,8 @@ fun ChatScreen(
                             }
 
                             items(askedSecrets, key = { "secret:${it.id}" }, contentType = { "secret" }) { secret ->
-                                CommandSecretCard(fleet, key, secret, activity, settings.requireBiometricLock)
+                                val asked = meta.secrets.any { it.id == secret.id }
+                                CommandSecretCard(fleet, key, secret, activity, settings.requireBiometricLock, asked)
                             }
 
                             // Queued / steered prompts, each as the person's prompt not yet sent

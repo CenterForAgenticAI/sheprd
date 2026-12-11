@@ -22,7 +22,6 @@ use crate::window::main_window::MainWindow;
 use gpui::{App, AppContext, Context, Entity, Global, WindowId};
 use sheprd_chat_protocol::EntryId;
 use sheprd_control_protocol::protocol::modal::{CueKind, ModalScope, ModalSummary, RunbookStep};
-use sheprd_remote_control::control::vault::CommandRequest;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -172,7 +171,7 @@ pub(crate) struct ActiveInteraction {
     pub(crate) feedback: Option<String>,
     /// For `sheprd modal secret` run in a chat: what phones may answer,
     /// until someone does (`offered`).
-    pub(crate) offered: Option<CommandRequest>,
+    pub(crate) offered: Option<offered::Offered>,
 }
 
 impl ActiveInteraction {

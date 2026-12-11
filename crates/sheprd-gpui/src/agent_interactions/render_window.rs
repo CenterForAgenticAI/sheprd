@@ -631,6 +631,7 @@ impl SheprdWindow {
                 let pane = item.source.pane_id.clone();
                 let item_workspace_root = item.workspace_root.clone();
                 let store_paste = store.clone();
+                let takes = item.takes_secret();
                 Some(
                     div()
                         .flex()
@@ -659,9 +660,10 @@ impl SheprdWindow {
                                 .text_color(rgb(0xffffff))
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .cursor_pointer()
+                                .when(takes, |button| button.cursor_pointer())
+                                .when(!takes, |button| button.opacity(0.5))
                                 .child("Inject from clipboard securely")
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .when(takes, |button| button.on_click(cx.listener(move |this, _, _, cx| {
                                     let Some(raw) = cx.read_from_clipboard().and_then(|c| c.text())
                                     else {
                                         store_paste.update(cx, |s, cx| {
@@ -685,7 +687,7 @@ impl SheprdWindow {
                                         raw,
                                         cx,
                                     );
-                                })),
+                                }))),
                         )
                         .into_any_element(),
                 )

@@ -75,7 +75,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         case entry(Entry)
         case agentMessage(id: EntryId, text: String, message: AgentMessage)
         case showFullHere(turnId: EntryId)
-        case secret(Home.Secret)
+        case secret(Home.Secret, asked: Bool)
         case queued(Queued)
         case outgoing(Outgoing, computer: String, agent: String)
         case problem(String)
@@ -396,11 +396,14 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         }
 
         let home = model.fleet.machines.first { $0.id == key.device }?.home
-        for secret in home?.secrets(forPane: key.pane) ?? [] where !askedSecrets.contains(where: { $0.id == secret.id }) {
+        let asked = home?.secrets(forPane: key.pane) ?? []
+        for secret in asked where !askedSecrets.contains(where: { $0.id == secret.id }) {
             askedSecrets.append(secret)
         }
         for secret in askedSecrets {
-            append("secret/\(secret.id)", .secret(secret), signature: 1)
+            // Still listed or not: a card whose request closed checks again.
+            let open = asked.contains { $0.id == secret.id }
+            append("secret/\(secret.id)", .secret(secret, asked: open), signature: open ? 1 : 2)
         }
         for queued in transcript.queued {
             var h = Hasher()
@@ -716,9 +719,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                     .font(.footnote).foregroundStyle(.secondary)
             }
 
-        case let .secret(secret):
+        case let .secret(secret, asked):
             return hostedCell(table, indexPath, id: id) {
-                AgentInteractionCard(interaction: secret.interaction, secretRequest: secret.id)
+                AgentInteractionCard(interaction: secret.interaction, secretRequest: secret.id, secretAsked: asked)
                     .id(secret.id)
             }
 

@@ -62,7 +62,11 @@ private object SecretCardModels {
         }
 }
 
-/** The card for a secret that `sheprd modal secret` asks for, which no transcript shows. */
+/**
+ * The card for a secret that `sheprd modal secret` asks for, which no transcript shows.
+ * Once the computer no longer lists it as [asked], the card checks again, so one answered
+ * elsewhere stops offering actions.
+ */
 @Composable
 internal fun CommandSecretCard(
     fleet: FleetController,
@@ -70,10 +74,11 @@ internal fun CommandSecretCard(
     secret: Home.Secret,
     activity: FragmentActivity?,
     appLockOn: Boolean,
+    asked: Boolean,
 ) {
     val payload = InteractionPayload.Secret(secret.key, secret.dest, saveKeychain = false)
     val interaction = AgentInteraction(InteractionDirective.SECRET, secret.title, body = "", cue = null, payload = payload)
-    SecretRequestCard(fleet, pane, "command:${secret.id}", interaction, payload, activity, appLockOn, requestId = secret.id)
+    SecretRequestCard(fleet, pane, "command:${secret.id}", interaction, payload, activity, appLockOn, requestId = secret.id, asked = asked)
 }
 
 /** The phone's answer to a `:::secret` block: the pending request from the chat's computer, and ways to fill it. */
@@ -88,6 +93,7 @@ internal fun SecretRequestCard(
     activity: FragmentActivity?,
     appLockOn: Boolean,
     requestId: String? = null,
+    asked: Boolean = true,
 ) {
     val context = LocalContext.current
     val vault = remember { SheprdApp.from(context).vault }
@@ -102,7 +108,8 @@ internal fun SecretRequestCard(
     }
     var sheet by remember { mutableStateOf<SecretSheet?>(null) }
 
-    LaunchedEffect(model) {
+    // Fetched again when a command's request closes, unless this phone's own write is showing.
+    LaunchedEffect(model, asked) {
         if (vault.state.value.phase == VaultPhase.Loading) vault.load()
         model.refresh()
     }

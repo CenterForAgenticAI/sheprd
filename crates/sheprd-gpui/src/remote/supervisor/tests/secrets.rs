@@ -113,7 +113,41 @@ async fn a_modal_secret_is_offered_until_a_phone_answers(cx: &mut TestAppContext
 
     // Taken here after a phone was first, the phone's receipt stands.
     let taken = cx.update(|cx| Supervisor::take_secret(cx, &first.id)).await;
-    assert_eq!(taken.as_deref(), Some("Injected API_KEY"));
+    assert_eq!(taken, Take::Phone("Injected API_KEY".into()));
     let taken = cx.update(|cx| Supervisor::take_secret(cx, "cmd-new")).await;
-    assert_eq!(taken, None);
+    assert_eq!(taken, Take::Ours);
+}
+
+/// A daemon that cannot say whether a phone answered.
+fn silent(_: &Path, request: &Request) -> Result<Response, control::Error> {
+    match request {
+        Request::Status => Ok(Response::Status(status(1))),
+        Request::SecretRequests(_) => Err(control::Error::NoAnswer),
+        _ => Ok(Response::Done),
+    }
+}
+
+/// No daemon listens.
+fn away(_: &Path, _: &Request) -> Result<Response, control::Error> {
+    Err(control::Error::Connect(std::io::ErrorKind::NotFound.into()))
+}
+
+#[gpui::test]
+async fn a_take_the_daemon_cannot_confirm_writes_nothing(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Supervisor::fixture(cx, on(), silent);
+        Supervisor::set_health(cx, Health::Running(Box::new(status(1))), None);
+    });
+    let taken = cx.update(|cx| Supervisor::take_secret(cx, "cmd-a")).await;
+    assert!(matches!(taken, Take::Unknown(_)), "{taken:?}");
+}
+
+#[gpui::test]
+async fn without_a_daemon_the_desktop_answers(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Supervisor::fixture(cx, on(), away);
+        Supervisor::set_health(cx, Health::NotRunning("stopped".into()), None);
+    });
+    let taken = cx.update(|cx| Supervisor::take_secret(cx, "cmd-a")).await;
+    assert_eq!(taken, Take::Ours);
 }

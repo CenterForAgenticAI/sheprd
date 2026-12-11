@@ -14,6 +14,8 @@ use tokio::sync::watch;
 const LEASE: Duration = Duration::from_secs(15);
 /// Receipts kept for Sheprd to read.
 const MAX_ANSWERED: usize = 64;
+/// Requests Sheprd took, kept closed to phones; more than it ever has open.
+const MAX_TAKEN: usize = 64;
 
 pub(crate) struct Commands {
     inner: Mutex<Inner>,
@@ -24,6 +26,10 @@ pub(crate) struct Commands {
 #[derive(Default)]
 struct Inner {
     answered: VecDeque<Answered>,
+    /// Requests being or already answered in Sheprd. An offer sent before
+    /// the take may arrive after it, and must not open one again; Sheprd
+    /// offers a card anew under a new id.
+    taken: VecDeque<String>,
     offered_at: Option<Instant>,
 }
 
@@ -53,8 +59,17 @@ impl Commands {
             })
             .cloned()
             .collect();
+        if let Some(taking) = taking
+            && !answered.iter().any(|one| one.id == taking)
+            && !inner.taken.contains(&taking)
+        {
+            if inner.taken.len() >= MAX_TAKEN {
+                inner.taken.pop_front();
+            }
+            inner.taken.push_back(taking);
+        }
         requests.retain(|request| {
-            taking.as_ref() != Some(&request.id) && !answered.iter().any(|one| one.id == request.id)
+            !inner.taken.contains(&request.id) && !answered.iter().any(|one| one.id == request.id)
         });
         self.set(requests);
         answered

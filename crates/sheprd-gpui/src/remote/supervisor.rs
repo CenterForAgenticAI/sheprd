@@ -26,6 +26,7 @@ mod machines;
 mod pull_requests;
 mod push_status;
 mod secrets;
+pub(crate) use secrets::Take;
 mod update;
 mod usage;
 pub(crate) use links::Links;

@@ -59,3 +59,17 @@ fn a_request_taken_by_the_desktop_is_closed_unless_a_phone_was_first() {
     let heard = commands.offer(offer(&[], Some("b")), now);
     assert_eq!(heard[0].id, "b");
 }
+
+#[test]
+fn an_offer_sent_before_a_take_does_not_open_it_again() {
+    let commands = Commands::default();
+    let (a, b, now) = (request("a"), request("b"), Instant::now());
+    commands.offer(offer(&[&a, &b], None), now);
+    commands.offer(offer(&[&b], Some("a")), now);
+    // A renewal built before the take arrives after it.
+    assert_eq!(commands.offer(offer(&[&a, &b], None), now), []);
+    assert_eq!(commands.open(now), std::slice::from_ref(&b));
+    // Taken again, it is still the desktop's.
+    assert_eq!(commands.offer(offer(&[&b], Some("a")), now), []);
+    assert_eq!(commands.open(now), [b]);
+}

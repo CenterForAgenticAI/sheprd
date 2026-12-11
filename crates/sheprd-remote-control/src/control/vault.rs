@@ -73,8 +73,10 @@ pub struct CommandRequest {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Offer {
     pub requests: Vec<CommandRequest>,
-    /// The request being answered in Sheprd now, no longer offered to
-    /// phones. Already answered by one, it is in [`Answered`] instead.
+    /// The request being answered in Sheprd now, closed to phones for
+    /// good: an offer that still lists it does not open it again, so Sheprd
+    /// offers a card anew under a new id. Already answered by a phone, it is
+    /// in [`Answered`] instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taking: Option<String>,
 }

@@ -78,14 +78,14 @@ impl Supervisor {
         cx.refresh_windows();
     }
 
-    /// Keeps phones from answering `request`, which is being answered here.
-    /// The receipt, when a phone was first. Without a daemon no phone was.
-    pub(crate) fn take_secret(cx: &App, request: &str) -> Task<Option<String>> {
-        let running = cx
+    /// Keeps phones from answering `request`, which is being answered here,
+    /// and says who answers it. Without a daemon no phone can.
+    pub(crate) fn take_secret(cx: &App, request: &str) -> Task<Take> {
+        let on = cx
             .try_global::<Self>()
-            .is_some_and(|supervisor| matches!(supervisor.health, Health::Running(_)));
-        let Some(client) = Self::client(cx).filter(|_| running) else {
-            return Task::ready(None);
+            .is_some_and(|supervisor| !matches!(supervisor.health, Health::Off));
+        let Some(client) = Self::client(cx).filter(|_| on) else {
+            return Task::ready(Take::Ours);
         };
         let requests = InteractionStore::try_global(cx)
             .map(|store| store.read(cx).offered_secrets())
@@ -95,14 +95,39 @@ impl Supervisor {
             requests,
             taking: Some(id.clone()),
         }));
-        cx.background_executor().spawn(async move {
-            match answer.await {
-                Ok(Response::SecretRequests { answered }) => answered
-                    .into_iter()
-                    .find(|one| one.id == id)
-                    .map(|one| one.summary),
-                _ => None,
-            }
-        })
+        cx.background_executor()
+            .spawn(async move { Take::from_answer(answer.await, &id) })
+    }
+}
+
+/// Who answers a request the desktop means to.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Take {
+    /// The desktop: no phone can any more.
+    Ours,
+    /// A phone was first; its receipt.
+    Phone(String),
+    /// The daemon could not say, so a phone may have answered: nothing is
+    /// written until a later take does.
+    Unknown(String),
+}
+
+impl Take {
+    fn from_answer(answer: Result<Response, control::Error>, id: &str) -> Self {
+        match answer {
+            Ok(Response::SecretRequests { answered }) => answered
+                .into_iter()
+                .find(|one| one.id == id)
+                .map_or(Self::Ours, |one| Self::Phone(one.summary)),
+            // No daemon listens, so none offered it to phones.
+            Err(control::Error::Connect(_)) => Self::Ours,
+            // A daemon older than offers never showed it to phones.
+            Err(control::Error::Daemon {
+                code: control::ErrorCode::Unsupported,
+                ..
+            }) => Self::Ours,
+            Err(error) => Self::Unknown(error.to_string()),
+            Ok(_) => Self::Unknown("the remote control daemon answered something else".into()),
+        }
     }
 }
