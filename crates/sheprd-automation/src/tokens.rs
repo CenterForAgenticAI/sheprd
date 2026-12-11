@@ -313,6 +313,8 @@ impl Call {
                 space,
                 cwd,
                 wait,
+                reuse,
+                read_only,
             } => Step::Agent {
                 harness: fill(harness),
                 mode: *mode,
@@ -323,6 +325,8 @@ impl Call {
                 space: fill_opt(space),
                 cwd: fill_opt(cwd),
                 wait: *wait,
+                reuse: *reuse,
+                read_only: *read_only,
             },
             Step::IssueAgents {
                 harness,
@@ -385,6 +389,14 @@ impl Call {
             },
             Step::Pull { branch } => Step::Pull {
                 branch: fill(branch),
+            },
+            Step::RailPanel { cwd, panel } => Step::RailPanel {
+                cwd: fill_opt(cwd),
+                panel: Box::new(crate::step::rail::expand_panel(panel, &|s| values.fill(s))),
+            },
+            Step::RailRemove { id, cwd } => Step::RailRemove {
+                id: id.clone(),
+                cwd: fill_opt(cwd),
             },
             Step::Run { name } => Step::Run { name: name.clone() },
             Step::UsageCheck { .. } => self.step.clone(),

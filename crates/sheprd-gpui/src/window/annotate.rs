@@ -388,7 +388,7 @@ impl SheprdWindow {
             }
         }
         if let Some(text) = clipboard.text() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
         }
     }
 

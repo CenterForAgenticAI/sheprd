@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -37,6 +38,7 @@ import org.sheprd.github.PullRequestDetail
 import org.sheprd.github.PullRequestLists
 import org.sheprd.github.ReactionContent
 import org.sheprd.github.ReactionGroup
+import org.sheprd.model.AgentPicks
 import org.sheprd.model.ApiModels
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
@@ -64,6 +66,7 @@ import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
+import org.sheprd.model.RecentWorkspace
 import org.sheprd.model.favoriteState
 import org.sheprd.model.withFavorite
 import org.sheprd.model.SheprdJson
@@ -103,11 +106,17 @@ class FleetController(
     val push = PushCoordinator(context)
     val relayManager = RelayManager(context)
 
+    /** What was sent in the chats of every paired computer; built when a screen first shows it. */
+    val library: LibraryController by lazy { LibraryController(this, scope) }
+
     val settings: StateFlow<UserSettings> = repository.settingsFlow
         .stateIn(scope, SharingStarted.Eagerly, UserSettings())
 
     private val _state = MutableStateFlow(FleetUiState())
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
+
+    /** Each chat's agent picks, sent in order, and the agent it switches to next. */
+    val agentPicks = AgentPicks(scope) { key, command -> sendChatCommand(key, command) }
 
     /** Each computer's latest address attempts, for its page. */
     val attempts = LinkAttempts()
@@ -131,6 +140,12 @@ class FleetController(
         sessionProvider = { device -> sessionFor(device) },
         onComputerLinked = { addComputer(it) },
         onUpdateComputer = { device, transform -> updateComputer(device, transform) },
+    )
+
+    private val shortcutSync = ShortcutSyncCoordinator(
+        scope = scope,
+        repository = repository,
+        sessionFor = { device -> sessionFor(device) },
     )
 
     private val hostLinks = HostLinksCoordinator(
@@ -339,12 +354,16 @@ class FleetController(
         cachedSessions.remove(computer.device)
         attempts.forget(computer.device)
         driver.forget(computer.device)
+        creations.forget(computer.device)
         DeviceKey.delete(computer)
         push.onComputerRemoved(computer.device)
         relayManager.removeComputer(computer.device)
         hostLinks.forget(computer)
+        shortcutSync.offline(computer.device)
+        library.forget(computer.device)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
+        if (repository.recentWorkspace?.device == computer.device) repository.recentWorkspace = null
         _state.update { st ->
             st.copy(
                 machines = st.machines.filterNot { it.computer.device == computer.device },
@@ -409,10 +428,12 @@ class FleetController(
     /** Lets [device]'s agents drive this app (`sheprd phone`), or stops them. */
     fun setAgentsAllowed(device: String, allowed: Boolean) {
         updateComputer(device) { it.copy(agentsOff = !allowed) }
+        if (!allowed) driver.stopGuiding(device)
         activeLinks[device]?.send(LiveRequest.AgentControl(allowed))
     }
 
     fun observeChat(key: PaneKey): StateFlow<ChatViewState> {
+        paneViewOwners.acquire(LiveView.Chat(key.pane) to key.device)
         val flow = chats.getOrPut(key) { MutableStateFlow(ChatViewState(key)) }
         if (DemoData.owns(key.device)) {
             val transcript = DemoData.transcript(key.pane)
@@ -448,12 +469,15 @@ class FleetController(
         return flow.asStateFlow()
     }
 
+    /** Closes one screen's hold on [key]'s chat; the subscription ends with the last one. */
     fun closeChat(key: PaneKey) {
+        if (!paneViewOwners.release(LiveView.Chat(key.pane) to key.device)) return
         resetChatFlush(key)
         if (!DemoData.owns(key.device)) unsubscribe(key.device, LiveView.Chat(key.pane))
     }
 
     fun observeTerm(key: PaneKey, size: TermSize? = null): StateFlow<TermViewState> {
+        paneViewOwners.acquire(LiveView.Term(key.pane) to key.device)
         val flow = terms.getOrPut(key) { MutableStateFlow(TermViewState(key, size = size)) }
         if (DemoData.owns(key.device)) {
             val screen = DemoData.screen(key.pane)
@@ -464,7 +488,9 @@ class FleetController(
         return flow.asStateFlow()
     }
 
+    /** Closes one screen's hold on [key]'s terminal; the subscription ends with the last one. */
     fun closeTerm(key: PaneKey) {
+        if (!paneViewOwners.release(LiveView.Term(key.pane) to key.device)) return
         if (!DemoData.owns(key.device)) unsubscribe(key.device, LiveView.Term(key.pane))
     }
 
@@ -479,9 +505,34 @@ class FleetController(
             val (client, bearer) = sessionFor(key.device)
             client.sendCommand(command, key.pane, bearer)
         }.getOrElse { it.message ?: "Command failed" }
-        if (error == null && command is ChatCommand.SetAgent) recordRecentAgent(command.agent)
+        if (error == null) {
+            when (command) {
+                is ChatCommand.SetAgent -> recordRecentAgent(command.agent)
+                is ChatCommand.SwitchAgentWhenIdle -> recordRecentAgent(command.agent)
+                else -> Unit
+            }
+        }
         return error
     }
+
+    /**
+     * Asks the agent to end one activity; returns why it could not, or null.
+     * Sent in the fleet's scope, so leaving the chat while its computer
+     * reconnects does not drop the request.
+     */
+    suspend fun stopActivity(key: PaneKey, callId: String): String? =
+        scope.async { sendChatCommand(key, ChatCommand.StopActivity(callId)) }.await()
+
+    /**
+     * Starts a failed chat's agent again; returns why it could not, or null,
+     * and shows a refusal as a notice. Sent in the fleet's scope, so
+     * scrolling its row away does not drop the request.
+     */
+    suspend fun restartAgent(key: PaneKey): String? = scope.async {
+        sendChatCommand(key, ChatCommand.Restart)?.also { error ->
+            _state.update { it.copy(notice = "Could not restart the agent: $error") }
+        }
+    }.await()
 
     suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send prompts."
@@ -609,9 +660,12 @@ class FleetController(
         }
     }
 
+    private val readRequests = OrderedRequests(scope)
+
+    /** Marks [panes] read or unread, after any earlier such request to [device] has finished. */
     fun setRead(device: String, panes: List<String>, read: Boolean) {
         if (DemoData.owns(device) || panes.isEmpty()) return
-        scope.launch {
+        readRequests.launch(device) {
             runCatching {
                 val (client, bearer) = sessionFor(device)
                 client.setRead(read, panes, bearer)
@@ -642,6 +696,21 @@ class FleetController(
         return runCatching {
             val (client, bearer) = sessionFor(device)
             client.renameWorkspace(workspaceId, label, bearer)
+        }
+    }
+
+    /**
+     * Closes a row's agent on its computer: a chat's pane, which stops its
+     * agent, or a terminal agent's whole tab. The next `home` drops the row
+     * on every device; a refusal shows as a notice.
+     */
+    fun closeAgent(key: PaneKey, wholeTab: Boolean) {
+        if (DemoData.owns(key.device)) return
+        scope.launch {
+            runCatching {
+                val (client, bearer) = sessionFor(key.device)
+                client.termAction(if (wholeTab) TermAction.CLOSE_TAB else TermAction.CLOSE_PANE, key.pane, bearer)
+            }.onFailure { err -> _state.update { it.copy(notice = err.message ?: "It did not close") } }
         }
     }
 
@@ -677,6 +746,18 @@ class FleetController(
         }
     }
 
+    suspend fun fetchHome(device: String): Result<Home> {
+        if (DemoData.owns(device)) {
+            val demoHome = _state.value.machines.firstOrNull { it.computer.device == device }?.home
+            return if (demoHome != null) Result.success(demoHome)
+            else Result.failure(IllegalStateException("Demo home unavailable"))
+        }
+        return runCatching {
+            val (client, bearer) = sessionFor(device)
+            client.getHome(bearer)
+        }
+    }
+
     suspend fun newSources(device: String, cwd: String): NewSources? {
         if (DemoData.owns(device)) return NewSources(branches = listOf("main", "feat/chart-legend"))
         return runCatching {
@@ -703,6 +784,65 @@ class FleetController(
         }
     }
 
+    /** New workspaces being made in the background, for the creation toasts. */
+    val creations = CreationTracker(
+        scope = scope,
+        begin = { device, req ->
+            val (client, bearer) = sessionFor(device)
+            client.startCreation(req, bearer)
+        },
+        poll = { device, remote ->
+            val (client, bearer) = sessionFor(device)
+            client.creationStatus(remote, bearer)
+        },
+    )
+
+    /**
+     * Asks [device] to make [req] in the background and returns once it is
+     * accepted. False when the computer is too old for background creation.
+     */
+    suspend fun startCreation(
+        device: String,
+        req: NewWorkspaceRequest,
+        origin: String,
+        onMade: () -> Unit = {},
+    ): Result<Boolean> {
+        if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
+        return runCatching {
+            creations.start(device, req, origin, onMade).also { started ->
+                if (started && req.opens != "shell") recordRecentAgent(req.agent)
+            }
+        }.onFailure { if (it is CancellationException) throw it }
+    }
+
+    /** What the last workspace was made with, from this phone or another: the New Workspace form opens with it. */
+    fun recentWorkspace(): RecentWorkspace.Made? = RecentWorkspace.latest(
+        repository.recentWorkspace,
+        _state.value.machines.map { it.computer.device to it.home },
+    )
+
+    /**
+     * Keeps what the form was created with, and tells its computer, whose home tells the person's
+     * other phones. One too old to answers 404, and this phone alone remembers.
+     */
+    fun rememberWorkspace(made: RecentWorkspace.Made) {
+        repository.recentWorkspace = made
+        scope.launch {
+            try {
+                val (client, bearer) = sessionFor(made.device)
+                val kept = client.madeWorkspace(made.workspace, bearer)
+                // By the computer's clock, as the other phones read it.
+                if (repository.recentWorkspace == made) {
+                    repository.recentWorkspace = made.copy(workspace = made.workspace.copy(updatedMs = kept.updatedMs))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The workspace was made; only its choices stay on this phone.
+            }
+        }
+    }
+
     suspend fun startWorktreeFromShare(
         device: String,
         req: NewWorkspaceRequest,
@@ -724,6 +864,25 @@ class FleetController(
             if (expectsPrompt && !created.prompted) {
                 throw IllegalStateException(
                     "Worktree was created, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
+                )
+            }
+        }.onFailure { if (it is CancellationException) throw it }
+
+    suspend fun startChatInWorktreeFromShare(
+        device: String,
+        workspaceId: String,
+        req: NewChatRequest,
+        images: List<ByteArray>,
+    ): Result<Unit> =
+        if (DemoData.owns(device)) Result.failure(IllegalStateException("Demo mode")) else runCatching {
+            val (client, bearer) = sessionFor(device)
+            val ids = images.map { client.uploadImage(it, bearer) }
+            val built = if (ids.isEmpty()) req else req.copy(attachments = ids)
+            val expectsPrompt = built.prompt.isNotBlank() || ids.isNotEmpty()
+            val created = client.startChat(built, workspaceId, bearer)
+            if (expectsPrompt && !created.prompted) {
+                throw IllegalStateException(
+                    "Chat opened in the worktree, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
                 )
             }
         }.onFailure { if (it is CancellationException) throw it }
@@ -814,6 +973,14 @@ class FleetController(
         }
     }
 
+    suspend fun loadDisplayFrame(device: String, id: String, width: Int, quality: Int, since: String?): Result<MachineFrameResult> {
+        if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
+        return runCatching {
+            val (client, bearer) = sessionFor(device)
+            client.getDisplayFrame(id, width, quality, since, bearer)
+        }
+    }
+
     suspend fun sendFailingCheckLog(device: String, workspaceId: String, job: Long, targetPane: String): Result<Unit> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
@@ -882,6 +1049,31 @@ class FleetController(
         if (_state.value.demoMode) return@runCatching org.sheprd.model.DemoProviderUsage.forDevice(device) ?: ProviderUsage()
         val (client, bearer) = sessionFor(device)
         if (forceRefresh) client.refreshProviderUsage(bearer) else client.providerUsage(bearer)
+    }
+
+    suspend fun loadComputerAgents(device: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.computerAgents(bearer)
+    }
+
+    suspend fun installComputerAgent(device: String, agentId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.installComputerAgent(agentId, bearer)
+    }
+
+    suspend fun startComputerAgentAuth(device: String, agentId: String, methodId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.startComputerAgentAuth(agentId, methodId, bearer)
+    }
+
+    suspend fun submitComputerAgentAuth(device: String, agentId: String, code: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.submitComputerAgentAuth(agentId, code, bearer)
+    }
+
+    suspend fun cancelComputerAgentAuth(device: String, agentId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.cancelComputerAgentAuth(agentId, bearer)
     }
 
     fun refreshIssues(
@@ -958,6 +1150,7 @@ class FleetController(
     }
     fun clearCache() {
         repository.clearCache()
+        library.clear()
         _state.update { it.copy(notice = "Cache cleared") }
     }
 
@@ -988,6 +1181,9 @@ class FleetController(
         relayManager.closeAll()
     }
 
+    // Screens holding each chat or terminal view, keyed by view and device.
+    private val paneViewOwners = ViewOwners<Pair<LiveView, String>>()
+
     private fun subscribe(device: String, view: LiveView, size: TermSize? = null) {
         subscribedViews.getOrPut(device) { ConcurrentHashMap.newKeySet() }.add(view)
         activeLinks[device]?.send(LiveRequest.Subscribe(view, size = size))
@@ -1000,6 +1196,9 @@ class FleetController(
 
     private fun updateMachineStatus(device: String, status: MachineLinkState, origin: String? = null, diagnostic: String? = null) {
         val before = _state.value.machines.firstOrNull { it.computer.device == device }
+        if (before != null && before.status != status && status == MachineLinkState.OFFLINE) {
+            shortcutSync.offline(device)
+        }
         if (before != null && before.status != status) {
             driver.logStatus(before.computer, status, origin, diagnostic, attempts.state.value[device])
         }
@@ -1031,6 +1230,7 @@ class FleetController(
                     )
                 }
                 driver.seen(device)
+                if (!DemoData.owns(device)) shortcutSync.home(device, event.home.shortcutsMs)
                 if (!_state.value.demoMode && hadGitHubHosts) {
                     if (_state.value.pullRequests == null) {
                         refreshPullRequests(force = false)

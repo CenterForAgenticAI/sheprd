@@ -256,21 +256,22 @@ impl SheprdWindow {
 }
 
 /// Opens machine `name` in the window `source` names, from the Settings
-/// window, which has no tabs of its own.
+/// window, which has no tabs of its own. Falls back to the frontmost open
+/// main window if `source` has closed.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn open_in(source: &WeakEntity<SheprdWindow>, name: Name, cx: &mut App) {
     let source = source.clone();
     cx.defer(move |cx| {
-        let windows = cx.windows();
+        let windows = crate::window::main_window::MainWindow::all(cx);
         let window = windows
             .iter()
-            .filter_map(|window| window.downcast::<SheprdWindow>())
             .find(|window| {
-                window.read_with(cx, |_, _| ()).is_ok()
-                    && window
-                        .entity(cx)
-                        .is_ok_and(|entity| entity.downgrade() == source)
-            });
+                window
+                    .entity(cx)
+                    .is_ok_and(|entity| entity.downgrade() == source)
+            })
+            .or_else(|| windows.first())
+            .cloned();
         if let Some(window) = window {
             let _ = window.update(cx, |view, window, cx| {
                 window.activate_window();

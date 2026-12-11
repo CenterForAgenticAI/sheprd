@@ -209,7 +209,10 @@ impl Fleet {
             .into_iter()
             .filter(|(id, _)| {
                 !this.acting.contains(id)
-                    && this.links.get(id).is_none_or(|link| link.due(&[], now))
+                    && this
+                        .links
+                        .get(id)
+                        .is_none_or(|link| link.due(id, &[], now).is_some())
             })
             .collect();
         for (id, machine) in due {
@@ -305,7 +308,7 @@ fn discover(cx: &mut App, id: String, machine: Machine) {
                     }
                     Err(error) => {
                         tracing::debug!(%error, "Could not ask a machine for its fleet");
-                        link.standing = Standing::Failed;
+                        link.fail();
                         link.offer = None;
                     }
                 }
@@ -358,7 +361,15 @@ pub(crate) fn join(
             )
             .await?
             {
-                Answer::Bundle { bundle, signature } => Admission { bundle, signature },
+                Answer::Bundle {
+                    bundle,
+                    signature,
+                    level,
+                } => Admission {
+                    bundle,
+                    signature,
+                    level,
+                },
                 _ => return Err(Error::Unexpected),
             };
             let target = machine.target.clone();
@@ -405,10 +416,11 @@ async fn take_log(
         let part = executor
             .spawn(async move { remote::apply(&target, &ask, &AtomicBool::new(false)) })
             .await?;
-        if part.ops.is_empty() {
+        if part.ops.is_empty() && part.checkpoint.is_none() {
             return Ok(());
         }
         let more = part.more;
+        pulled.record_checkpoint(part.checkpoint.as_deref());
         pulled.record_encoded(&part.ops);
         let kept = applied(
             client,
@@ -416,6 +428,7 @@ async fn take_log(
                 fleet: Some(fleet.to_owned()),
                 heads: part.heads,
                 ops: part.ops,
+                checkpoint: part.checkpoint,
                 ..Apply::default()
             },
         )

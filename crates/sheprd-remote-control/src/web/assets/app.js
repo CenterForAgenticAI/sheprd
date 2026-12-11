@@ -1873,6 +1873,7 @@ const vmLive = {
   open: false,
   name: "",
   host: "",
+  url: "",
   mode: savedVmMode,
   paused: false,
   hash: "",
@@ -1911,6 +1912,7 @@ function resetVmLive() {
   vmLive.open = false;
   vmLive.name = "";
   vmLive.host = "";
+  vmLive.url = "";
   vmLive.paused = false;
   vmLive.hash = "";
   vmLive.streak = 0;
@@ -1947,10 +1949,12 @@ function syncVmAction() {
   }
   const name = toggle.getAttribute("data-vm-toggle") || "";
   const host = toggle.getAttribute("data-vm-host") || "";
+  const url = toggle.getAttribute("data-vm-url") || "";
   const seq = Number(toggle.getAttribute("data-vm-action-seq") || "0") || 0;
   const action = toggle.getAttribute("data-vm-action") || "";
   panel.dataset.vmName = name;
   panel.dataset.vmHost = host;
+  panel.dataset.vmUrl = url;
   const title = panel.querySelector("[data-vm-title]");
   if (title) title.textContent = name;
   const pill = panel.querySelector("[data-vm-action-pill]");
@@ -1958,7 +1962,7 @@ function syncVmAction() {
     pill.textContent = action;
     pill.classList.toggle("hidden", !action);
   }
-  if (vmLive.open && (vmLive.name !== name || vmLive.host !== host)) {
+  if (vmLive.open && (vmLive.name !== name || vmLive.host !== host || vmLive.url !== url)) {
     stopVmLive();
     clearVmPreview(panel);
     if (!name) {
@@ -1968,6 +1972,7 @@ function syncVmAction() {
     }
     vmLive.name = name;
     vmLive.host = host;
+    vmLive.url = url;
     vmLive.hash = "";
     vmLive.streak = 0;
     vmLive.actionSeq = seq;
@@ -2002,12 +2007,14 @@ async function pollVmFrame(singleShot = false) {
     !vmLive.name ||
     panel.dataset.vmName !== vmLive.name ||
     (panel.dataset.vmHost || "") !== vmLive.host ||
+    (panel.dataset.vmUrl || "") !== vmLive.url ||
     !app.session?.token
   ) {
     return resetVmLive();
   }
   const reqName = vmLive.name;
   const reqHost = vmLive.host;
+  const reqUrl = vmLive.url;
   const width = vmLive.mode === "slow" ? Math.min(vmLive.width, 480) : vmLive.width;
   const quality = vmLive.mode === "slow" ? 45 : vmLive.mode === "action" ? 65 : 55;
   const params = new URLSearchParams({ width: String(width), quality: String(quality) });
@@ -2017,12 +2024,16 @@ async function pollVmFrame(singleShot = false) {
   vmLive.abort = ctrl;
   const started = performance.now();
   let changed = false;
+  const endpoint = reqUrl
+    ? `${app.origin}${reqUrl}?${params}`
+    : `${app.origin}/api/v2/machines/${encodeURIComponent(reqName)}/frame?${params}`;
   try {
-    const res = await fetch(`${app.origin}/api/v2/machines/${encodeURIComponent(reqName)}/frame?${params}`, {
+    const res = await fetch(endpoint, {
       headers: { Authorization: `Bearer ${app.session.token}` },
       signal: ctrl.signal,
     });
-    if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost) return;
+    if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost || vmLive.url !== reqUrl)
+      return;
     const rtt = performance.now() - started;
     if (rtt > 600) vmLive.width = Math.max(256, Math.floor((vmLive.width * 3) / 4));
     else if (rtt < 200) vmLive.width = Math.min(640, vmLive.width + 64);
@@ -2031,7 +2042,8 @@ async function pollVmFrame(singleShot = false) {
     const modeLabel = VM_MODE_LABELS[vmLive.mode] || "Live";
     if (res.status === 200) {
       const blob = await res.blob();
-      if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost) return;
+      if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost || vmLive.url !== reqUrl)
+        return;
       const url = URL.createObjectURL(blob);
       const img = panel.querySelector("[data-vm-img]");
       const placeholder = panel.querySelector("[data-vm-placeholder]");
@@ -2054,7 +2066,8 @@ async function pollVmFrame(singleShot = false) {
     if (err?.name === "AbortError") return;
     setVmStatus("Reconnecting…");
   }
-  if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost) return;
+  if (!vmLive.open || vmLive.name !== reqName || vmLive.host !== reqHost || vmLive.url !== reqUrl)
+    return;
   if (vmLive.mode === "action" || singleShot || vmLive.paused) {
     return;
   }
@@ -2070,9 +2083,10 @@ document.addEventListener("click", (event) => {
   if (toggle) {
     const name = toggle.getAttribute("data-vm-toggle") || "";
     const host = toggle.getAttribute("data-vm-host") || "";
+    const url = toggle.getAttribute("data-vm-url") || "";
     const panel = document.getElementById("chat-vm-panel");
     if (!panel || !name) return;
-    if (vmLive.open && vmLive.name === name && vmLive.host === host) {
+    if (vmLive.open && vmLive.name === name && vmLive.host === host && vmLive.url === url) {
       resetVmLive();
       panel.classList.add("hidden");
       return;
@@ -2081,12 +2095,14 @@ document.addEventListener("click", (event) => {
     vmLive.open = true;
     vmLive.name = name;
     vmLive.host = host;
+    vmLive.url = url;
     vmLive.paused = false;
     vmLive.hash = "";
     vmLive.streak = 0;
     vmLive.actionSeq = Number(toggle.getAttribute("data-vm-action-seq") || "0") || 0;
     panel.dataset.vmName = name;
     panel.dataset.vmHost = host;
+    panel.dataset.vmUrl = url;
     const title = panel.querySelector("[data-vm-title]");
     if (title) title.textContent = name;
     updateVmControls();

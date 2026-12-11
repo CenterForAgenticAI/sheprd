@@ -21,6 +21,8 @@ enum Route: Codable, Hashable {
     case changes(WorkspaceKey)
     /// A browser tab the computer serves (`ServedBrowserScreen`).
     case browser(BrowserKey, title: String)
+    /// What the chats sent and received, on every computer (`LibraryScreen`).
+    case library(LibraryQuery)
 
     /// Whether this opens the same tab as `other`, whatever either's title:
     /// a renamed chat, or a tab opened before its name arrived, is still it.
@@ -30,6 +32,7 @@ enum Route: Codable, Hashable {
         case let (.workspace(one), .workspace(two)), let (.worktrees(one), .worktrees(two)),
              let (.changes(one), .changes(two)): one == two
         case let (.browser(one, _), .browser(two, _)): one == two
+        case let (.library(one), .library(two)): one == two
         default: false
         }
     }
@@ -117,6 +120,21 @@ final class AppModel {
     var recentAgent = UserDefaults.standard.string(forKey: "recentAgent") {
         didSet { UserDefaults.standard.set(recentAgent, forKey: "recentAgent") }
     }
+    /// What the New Workspace form was last created with on this phone,
+    /// for computers too old to keep it (`recentWorkspace`). Kept across
+    /// launches.
+    @ObservationIgnored var ownRecentWorkspace = UserDefaults.standard.data(forKey: "recentWorkspace")
+        .flatMap({ try? JSONDecoder().decode(RecentWorkspace.Made.self, from: $0) }) {
+        didSet { UserDefaults.standard.set(ownRecentWorkspace.flatMap { try? JSONEncoder().encode($0) }, forKey: "recentWorkspace") }
+    }
+    /// Agents picked while a chat's agent answered, which each chat switches
+    /// to once that turn ends.
+    var nextAgents: [PaneKey: NextAgent] = [:]
+    /// Sends each chat's agent picks in order (`AgentPicks`).
+    @ObservationIgnored let agentPicks = AgentPicks()
+    /// When the workspace `ownRecentWorkspace` tells of was asked for: one
+    /// asked for earlier that takes longer to make does not replace it.
+    @ObservationIgnored var ownRecentAsked = Date.distantPast
     /// What new chats start with, by agent name, kept across launches.
     private(set) var startChoices = AppModel.savedStartChoices() {
         didSet {
@@ -294,6 +312,12 @@ final class AppModel {
     /// Settings' "Start Test Activity".
     let activityTest: ActivityTest
     let fleet: Fleet
+    /// DigitalOcean server deployment, shared across sheets and Workspaces so
+    /// a VM being created stays visible immediately even when the sheet hides.
+    let serverDeploy = ServerDeployModel()
+    /// The vault on this phone, shared by Settings > Vault and the chats'
+    /// `:::secret` cards, and by every window, so its changes run one at a time.
+    let vault = VaultStore.shared
     /// Pairing with the hosts each computer's Sheprd knows.
     let hostLinks: HostLinks
     /// This phone as a member of the person's fleet.
@@ -397,10 +421,21 @@ final class AppModel {
         fleet.onShortcuts = { [shortcuts] in shortcuts.received($0, offered: $1, from: $2) }
         fleet.onShortcutsFetchFailed = { [shortcuts] in shortcuts.fetchFailed($0) }
         fleet.onOffline = { [shortcuts] in shortcuts.offline($0) }
-        fleet.onSummary = { [spotlight] in
+        fleet.onSummary = { [weak self, spotlight] in
             let summary = WidgetSummary.load()
             spotlight.update(summary)
             WatchLink.shared.publish(summary)
+            if let self {
+                var snapshots: [String: [ShareOptionsCache.CachedWorkspace]] = [:]
+                for machine in self.fleet.machines {
+                    if let home = machine.home {
+                        snapshots[machine.computer.fingerprint.hex] = home.workspaces.map(
+                            ShareOptionsCache.CachedWorkspace.init(workspace:)
+                        )
+                    }
+                }
+                ShareOptionsCache.recordWorkspaces(snapshots)
+            }
         }
         // At launch too: Spotlight may hold chats from before the lock.
         spotlight.update(WidgetSummary.load())
@@ -447,6 +482,23 @@ final class AppModel {
         hostLinks.check(computer, force: true)
         // A computer in a fleet offers joining it.
         if computer.via == nil { Task { await fleetMembership.check(computer) } }
+        return saved
+    }
+
+    /// Adds a newly deployed cloud server, saving its relay first (so the new
+    /// link's proxy starts once), clearing any filter that would hide it, and
+    /// leaving it expanded in Workspaces.
+    @discardableResult
+    func addDeployedServer(_ computer: Computer, relayURL: String?) -> Bool {
+        if let relayURL {
+            _ = addRelay(relayURL)
+        }
+        let saved = add(computer)
+        collapsed.computers.forget(computer.device)
+        if !tagFilter.shown(among: shownComputers).contains(computer.device) {
+            tagFilter.tag = nil
+            tagFilter.device = nil
+        }
         return saved
     }
 
@@ -575,6 +627,7 @@ final class AppModel {
     func forget(_ computer: Computer) {
         computers.removeAll { $0.device == computer.device }
         save()
+        if ownRecentWorkspace?.device == computer.device { ownRecentWorkspace = nil }
         try? NotifyKey.forget(computer.fingerprint)
         if ActivityGrouping.shared(for: computer.fingerprint) {
             Task { await tokens.groupingChanged(sharedChanged: true) }

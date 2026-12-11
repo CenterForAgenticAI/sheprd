@@ -3,9 +3,14 @@
 # shown as reported.
 
 usage-section-title = Usage
-# The section's two pages: agents' plan limits, and machines' CPU and memory.
-usage-section-plans = Plans
+# The section's pages: what agents cost and used, their plan limits, and
+# machines' CPU and memory.
+usage-section-cost = Cost
+usage-section-tokens = Tokens
+usage-section-limits = Limits
 usage-section-machines = Machines
+# Your own use of Sheprd: prompts, hours, streaks, clicks.
+usage-section-you = You
 usage-refresh = Refresh
 usage-updating = Updating…
 usage-off = Plan usage is off. Turn on Usage in Settings to read your agents' limits.

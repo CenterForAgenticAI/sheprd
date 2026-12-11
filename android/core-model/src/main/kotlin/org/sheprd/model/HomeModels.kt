@@ -30,13 +30,24 @@ data class Home(
     val workspaces: List<Workspace> = emptyList(),
     val tags: Tags? = null,
     @SerialName("shortcuts_ms") val shortcutsMs: Long? = null,
+    /** What the last workspace a phone made here was made with; null until one is, and from older computers. */
+    @SerialName("recent_workspace") val recentWorkspace: RecentWorkspace? = null,
     @SerialName("github_hosts") val githubHosts: List<GitHubAccount>? = null,
     val machines: List<Machine> = emptyList(),
+    val displays: List<Display> = emptyList(),
 ) {
     val needsUpdate: Boolean get() = (api ?: 0) < REQUIRED_API
 
     fun machineFor(pane: String, workspaceId: String?): Machine? =
         machines.firstOrNull { pane in it.panes }
+            ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
+
+    fun displayFor(pane: String): Display? =
+        displays.firstOrNull { pane in it.panes }
+
+    fun liveTargetFor(pane: String, workspaceId: String?): Machine? =
+        machines.firstOrNull { pane in it.panes }
+            ?: displayFor(pane)?.asLiveMachine()
             ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
 
     @Serializable
@@ -50,8 +61,41 @@ data class Home(
         val workspaces: List<String> = emptyList(),
         @SerialName("action_seq") val actionSeq: Long = 0L,
         @SerialName("last_action") val lastAction: String? = null,
+        val displayId: String? = null,
     ) {
-        val isRunning: Boolean get() = state == "running"
+        val isRunning: Boolean get() = state == "running" || state == "ready" || state == "device"
+        val isAndroid: Boolean get() = os == "android"
+    }
+
+    @Serializable
+    data class Display(
+        val id: String,
+        val target: String,
+        val kind: String,
+        val label: String,
+        val state: String,
+        val host: String? = null,
+        @SerialName("host_id") val hostId: String? = null,
+        val model: String? = null,
+        val panes: List<String> = emptyList(),
+        @SerialName("action_seq") val actionSeq: Long = 0L,
+        @SerialName("last_action") val lastAction: String? = null,
+    ) {
+        val isAndroid: Boolean get() = kind == "android_device"
+        val isOnline: Boolean get() = state == "device" || state == "ready"
+
+        fun asLiveMachine(): Machine = Machine(
+            name = label,
+            os = if (isAndroid) "android" else "desktop",
+            state = state,
+            host = host,
+            hostId = hostId,
+            panes = panes,
+            workspaces = emptyList(),
+            actionSeq = actionSeq,
+            lastAction = lastAction,
+            displayId = id,
+        )
     }
 
     @Serializable
@@ -127,6 +171,32 @@ data class Home(
             val seen = HashSet<String>()
             return ((agent.orEmpty()) + (labels.orEmpty())).filter { seen.add(it.lowercase()) }
         }
+
+        /**
+         * Multi-token search matcher for choosing an existing worktree in the
+         * Share Sheet. Searches worktree name, branch, repository name, path,
+         * labels, and PR numbers (e.g. `2048`, `#2048`, `pr#2048`, `pr 2048`).
+         */
+        fun matchesShareQuery(query: String): Boolean {
+            val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) return true
+            val haystack = buildList {
+                add(label.lowercase())
+                add(cwd.lowercase())
+                branch?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+                worktree?.label?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+                labels.orEmpty().filter { it.isNotEmpty() }.forEach { add(it.lowercase()) }
+                pullRequest?.number?.let { num ->
+                    val digits = num.toString()
+                    add(digits)
+                    add("#$digits")
+                    add("pr$digits")
+                    add("pr#$digits")
+                    add("pr")
+                }
+            }
+            return tokens.all { token -> haystack.any { it.contains(token) } }
+        }
     }
 
     @Serializable
@@ -180,6 +250,8 @@ data class Home(
     data class Summary(
         val connected: Boolean = false,
         val status: TranscriptStatus = TranscriptStatus.Starting,
+        /** Where the chat stands; absent from older computers, which only send [status] and [question]. */
+        val standing: Standing? = null,
         val question: Permission? = null,
         val questions: Int = 0,
         @SerialName("last_text") val lastText: String? = null,
@@ -188,7 +260,33 @@ data class Home(
         @SerialName("turn_started_ms") val turnStartedMs: Long? = null,
         @SerialName("last_turn_ended_ms") val lastTurnEndedMs: Long? = null,
         @SerialName("usage_percent") val usagePercent: Int? = null,
+        /** Work its agent started that runs on past its turn, such as a background shell. */
+        val running: Int = 0,
     )
+
+    /** What a chat is doing, or needs from the person, as the computer reads its transcript. */
+    @Serializable(with = Standing.Serializer::class)
+    enum class Standing(val wire: String) {
+        STARTING("starting"),
+        IDLE("idle"),
+        WORKING("working"),
+        ASKING("asking"),
+        SIGN_IN("sign_in"),
+        FAILED("failed"),
+        EXITED("exited"),
+
+        /** One a newer computer added; a row reads the status instead. */
+        OTHER("");
+
+        object Serializer : KSerializer<Standing> {
+            override val descriptor = PrimitiveSerialDescriptor("Standing", PrimitiveKind.STRING)
+            override fun serialize(encoder: Encoder, value: Standing) = encoder.encodeString(value.wire)
+            override fun deserialize(decoder: Decoder): Standing {
+                val raw = decoder.decodeString()
+                return entries.firstOrNull { it.wire == raw } ?: OTHER
+            }
+        }
+    }
 
     @Serializable(with = RowSummary.Serializer::class)
     sealed class RowSummary {

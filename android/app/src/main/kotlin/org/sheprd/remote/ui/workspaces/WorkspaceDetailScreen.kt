@@ -1,13 +1,9 @@
 package org.sheprd.remote.ui.workspaces
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,15 +15,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Difference
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
@@ -50,7 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -66,27 +57,23 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentChoice
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
-import org.sheprd.model.ChangedFile
 import org.sheprd.model.ChatItem
-import org.sheprd.model.DiffLine
-import org.sheprd.model.FileDiff
 import org.sheprd.model.Home
 import org.sheprd.model.NewChatRequest
 import org.sheprd.model.PaneKey
@@ -96,15 +83,15 @@ import org.sheprd.model.TerminalItem
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineState
-import org.sheprd.remote.ui.components.ChatAgentRow
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.LoadGauge
 import org.sheprd.remote.ui.components.MachineStatusBadge
-import org.sheprd.remote.ui.components.PullRequestPill
-import org.sheprd.remote.ui.components.TagPill
-import org.sheprd.remote.ui.components.TerminalAgentRow
-import org.sheprd.remote.ui.components.UncommittedMark
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.design.ChatAgentRow
+import org.sheprd.remote.ui.design.PullRequestPill
+import org.sheprd.remote.ui.design.TagPill
+import org.sheprd.remote.ui.design.TerminalAgentRow
+import org.sheprd.remote.ui.design.UncommittedMark
 import org.sheprd.remote.ui.theme.SheprdColors
 
 @Immutable
@@ -113,7 +100,7 @@ private data class WorkspaceDetailSlice(
     val workspace: Home.Workspace? = null,
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkspaceDetailScreen(
     fleet: FleetController,
@@ -148,7 +135,8 @@ fun WorkspaceDetailScreen(
     var newName by remember { mutableStateOf("") }
     var confirmingClose by remember { mutableStateOf(false) }
     var confirmingDelete by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
+    var deleteRefusal by remember { mutableStateOf<String?>(null) }
+    var starting by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(key, machine?.status) {
@@ -251,6 +239,7 @@ fun WorkspaceDetailScreen(
                     onToggleFavorite = { fleet.setFavorite(item.key, !item.favorite) },
                     onSummarize = { fleet.summarizeChat(item.key) },
                     onToggleRead = { fleet.setRead(key.device, listOf(chat.pane), item.unread) },
+                    onRestart = { fleet.restartAgent(item.key) },
                 )
             }
 
@@ -309,71 +298,44 @@ fun WorkspaceDetailScreen(
 
             // Start new tab launcher
             item {
-                Text("Start a tab", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        enabled = !busy,
-                        onClick = {
-                            busy = true
-                            scope.launch {
-                                fleet.startTerminal(key.device, key.workspace)
-                                    .onSuccess { onOpenTerm(it, "Terminal") }
-                                    .onFailure { error = it.message }
-                                busy = false
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Terminal")
-                    }
-                    agents.forEach { agent ->
-                        Button(
-                            enabled = !busy,
-                            onClick = {
-                                busy = true
-                                scope.launch {
-                                    fleet.startChat(key.device, key.workspace, NewChatRequest(agent = agent.id))
-                                        .onSuccess { pane -> if (pane != null) onOpenChat(pane, agent.name) }
-                                        .onFailure { error = it.message }
-                                    busy = false
-                                }
-                            },
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(agent.name)
+                WorkspaceLauncher(
+                    agents = agents,
+                    recentAgent = settings.recentAgent,
+                    enabled = starting == null,
+                    starting = starting,
+                    onTerminal = {
+                        starting = TERMINAL_LAUNCH_ID
+                        scope.launch {
+                            fleet.startTerminal(key.device, key.workspace)
+                                .onSuccess { onOpenTerm(it, "Terminal") }
+                                .onFailure { error = it.message }
+                            starting = null
                         }
-                    }
-                }
+                    },
+                    onAgent = { agent ->
+                        starting = agent.id
+                        scope.launch {
+                            fleet.startChat(key.device, key.workspace, NewChatRequest(agent = agent.id))
+                                .onSuccess { pane -> if (pane != null) onOpenChat(pane, agent.name) }
+                                .onFailure { error = it.message }
+                            starting = null
+                        }
+                    },
+                )
             }
 
             if (error != null) {
                 item { Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
 
-            // Danger zone: Close Workspace / Delete Linked Worktree
+            // Close Workspace / Delete Linked Worktree
             item {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = { confirmingClose = true }, enabled = !busy) {
-                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Close Workspace")
-                    }
-                    if (workspace.worktree?.linked == true) {
-                        Button(
-                            onClick = { confirmingDelete = true },
-                            enabled = !busy,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        ) {
-                            Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Delete Worktree")
-                        }
-                    }
-                }
+                WorkspaceEndings(
+                    linked = workspace.worktree?.linked == true,
+                    enabled = starting == null,
+                    onClose = { confirmingClose = true },
+                    onDelete = { confirmingDelete = true },
+                )
             }
         }
     }
@@ -432,17 +394,38 @@ fun WorkspaceDetailScreen(
     }
 
     if (confirmingDelete) {
+        val deletion = WorktreeDeletion(changedCount ?: 0, refusal = deleteRefusal)
         AlertDialog(
-            onDismissRequest = { confirmingDelete = false },
-            title = { Text("Delete linked worktree?") },
-            text = { Text("Removes this Git worktree directory and closes its tabs.") },
+            onDismissRequest = { confirmingDelete = false; deleteRefusal = null },
+            title = { Text(deletion.question) },
+            text = { Text(deletion.consequence) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmingDelete = false
-                    scope.launch { fleet.removeWorktree(key.device, key.workspace, discard = false).onSuccess { onBack() }.onFailure { error = it.message } }
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    deleteRefusal = null
+                    scope.launch {
+                        fleet.removeWorktree(key.device, key.workspace, discard = deletion.discards)
+                            .onSuccess { onBack() }
+                            .onFailure { failure ->
+                                // Changes made since the phone counted them are a conflict (409):
+                                // recount and offer to discard them, as iOS does.
+                                val recount = if (WorktreeDeletion.isConflict(failure, deletion.discards)) {
+                                    fleet.loadChanges(key.device, key.workspace, ChangeScope.UNCOMMITTED).getOrNull()?.total
+                                } else {
+                                    null
+                                }
+                                if (recount != null && recount > 0) {
+                                    changedCount = recount
+                                    deleteRefusal = failure.message
+                                    confirmingDelete = true
+                                } else {
+                                    error = failure.message
+                                }
+                            }
+                    }
+                }) { Text(deletion.action, color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmingDelete = false; deleteRefusal = null }) { Text("Cancel") } },
         )
     }
 }
@@ -453,20 +436,18 @@ fun ChangesScreen(
     fleet: FleetController,
     key: WorkspaceKey,
     onBack: () -> Unit,
+    onOpenFile: (path: String, scope: ChangeScope) -> Unit,
 ) {
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var changeScope by remember { mutableStateOf(ChangeScope.UNCOMMITTED) }
+    var changeScope by rememberSaveable { mutableStateOf(ChangeScope.UNCOMMITTED) }
     var changes by remember { mutableStateOf<ChangeList?>(null) }
     var checks by remember { mutableStateOf<PullRequestChecks?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var selectedFile by remember { mutableStateOf<ChangedFile?>(null) }
-    var fileDiff by remember { mutableStateOf<FileDiff?>(null) }
-    var diffLoading by remember { mutableStateOf(false) }
 
     val workspace = state.machines.firstOrNull { it.computer.device == key.device }
         ?.home?.workspaces?.firstOrNull { it.id == key.workspace }
@@ -481,77 +462,6 @@ fun ChangesScreen(
         loading = false
     }
 
-    if (selectedFile != null) {
-        LaunchedEffect(selectedFile, changeScope) {
-            diffLoading = true
-            fileDiff = fleet.loadFileDiff(key.device, key.workspace, selectedFile!!.path, changeScope).getOrNull()
-            diffLoading = false
-        }
-        Column(Modifier.fillMaxSize()) {
-            TopAppBar(
-                title = { Text(selectedFile!!.path.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = { selectedFile = null; fileDiff = null }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to files")
-                    }
-                },
-            )
-            if (diffLoading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            } else {
-                val diff = fileDiff
-                val lines = diff?.lines.orEmpty()
-                val note = diff?.note
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().background(SheprdColors.TerminalBackground).horizontalScroll(rememberScrollState()),
-                    contentPadding = PaddingValues(12.dp),
-                ) {
-                    if (note != null) {
-                        item {
-                            Text(
-                                text = note,
-                                color = Color(0xFF8B949E),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(bottom = 8.dp),
-                            )
-                        }
-                    }
-                    items(lines) { line ->
-                        val bg = when (line.kind) {
-                            DiffLine.Kind.ADDED -> Color(0xFF133A23)
-                            DiffLine.Kind.REMOVED -> Color(0xFF44181E)
-                            DiffLine.Kind.HUNK -> Color(0xFF1A2A42)
-                            DiffLine.Kind.CONTEXT, DiffLine.Kind.META -> Color.Transparent
-                        }
-                        val fg = when (line.kind) {
-                            DiffLine.Kind.ADDED -> Color(0xFF7EE787)
-                            DiffLine.Kind.REMOVED -> Color(0xFFFF7B72)
-                            DiffLine.Kind.HUNK -> Color(0xFF79C0FF)
-                            DiffLine.Kind.META -> Color(0xFF8B949E)
-                            DiffLine.Kind.CONTEXT -> SheprdColors.TerminalForeground
-                        }
-                        val numPrefix = when (line.kind) {
-                            DiffLine.Kind.HUNK, DiffLine.Kind.META -> ""
-                            else -> {
-                                val oldCol = line.old?.toString()?.padStart(4) ?: "    "
-                                val newCol = line.new?.toString()?.padStart(4) ?: "    "
-                                "$oldCol $newCol "
-                            }
-                        }
-                        val rendered = "$numPrefix${line.mark}${line.text}"
-                        Text(
-                            text = rendered.ifEmpty { " " },
-                            color = fg,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 4.dp, vertical = 1.dp),
-                        )
-                    }
-                }
-            }
-        }
-        return
-    }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -652,7 +562,7 @@ fun ChangesScreen(
 
                     items(files, key = { it.path }) { file ->
                     Card(
-                        modifier = Modifier.fillMaxWidth().clickable { selectedFile = file },
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenFile(file.path, changeScope) },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     ) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -722,6 +632,14 @@ fun ComputerDetailScreen(
                 }
             }
             item { ComputerAddressesCard(fleet, machine) }
+            item {
+                ComputerAgentsCard(
+                    fleet = fleet,
+                    device = pc.device,
+                    computerName = pc.name,
+                    online = machine.status == org.sheprd.remote.data.MachineLinkState.ONLINE,
+                )
+            }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     ListItem(

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -31,19 +30,16 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.TaskAlt
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -58,8 +54,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -75,6 +69,7 @@ import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.R
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.account.LocalTabChrome
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.components.ScrollToTopFab
@@ -100,7 +95,9 @@ internal fun IssuesListContent(
     computers: List<ComputerWorkspaces>,
     scrollToTopTrigger: Int = 0,
     query: String,
-    onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
+    /** Picks pull requests or issues, ahead of the filter chips. */
+    sectionSwitch: @Composable () -> Unit,
     filter: IssueFilter,
     onFilterChange: (IssueFilter) -> Unit,
     sort: IssueSort,
@@ -140,55 +137,52 @@ internal fun IssuesListContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            placeholder = { Text("Title, repository, author, label") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            singleLine = true,
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(IssueFilter.Scope.entries, key = { "scope:${it.name}" }) { scope ->
-                FilterChip(
-                    selected = filter.scope == scope,
-                    onClick = { onFilterChange(filter.copy(scope = scope)) },
-                    label = { Text(scope.label) },
-                )
-            }
-            item(key = "state-closed") {
-                val includesClosed = IssueFilter.State.CLOSED in filter.effectiveStates
-                FilterChip(
-                    selected = includesClosed,
-                    onClick = { onFilterChange(filter.togglingState(IssueFilter.State.CLOSED)) },
-                    label = { Text("Closed") },
-                )
-            }
-            item(key = "contributed-only") {
-                FilterChip(
-                    selected = filter.contributedOnly,
-                    onClick = { onFilterChange(filter.copy(contributedOnly = !filter.contributedOnly)) },
-                    label = { Text("Contributed") },
-                )
-            }
-            val repos = state.issues?.owners?.flatMap { it.repositories }.orEmpty()
-            if (repos.size > 1 || filter.normalizedRepository != null) {
-                items(repos, key = { "repo:$it" }) { repoName ->
-                    val shortName = repoName.substringAfter('/')
+            sectionSwitch()
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 8.dp, end = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(IssueFilter.Scope.entries, key = { "scope:${it.name}" }) { scope ->
                     FilterChip(
-                        selected = filter.normalizedRepository == repoName,
-                        onClick = {
-                            onFilterChange(
-                                filter.copy(repository = if (filter.normalizedRepository == repoName) null else repoName),
-                            )
-                        },
-                        label = { Text(shortName) },
+                        selected = filter.scope == scope,
+                        onClick = { onFilterChange(filter.copy(scope = scope)) },
+                        label = { Text(scope.label) },
                     )
+                }
+                item(key = "state-closed") {
+                    val includesClosed = IssueFilter.State.CLOSED in filter.effectiveStates
+                    FilterChip(
+                        selected = includesClosed,
+                        onClick = { onFilterChange(filter.togglingState(IssueFilter.State.CLOSED)) },
+                        label = { Text("Closed") },
+                    )
+                }
+                item(key = "contributed-only") {
+                    FilterChip(
+                        selected = filter.contributedOnly,
+                        onClick = { onFilterChange(filter.copy(contributedOnly = !filter.contributedOnly)) },
+                        label = { Text("Contributed") },
+                    )
+                }
+                val repos = state.issues?.owners?.flatMap { it.repositories }.orEmpty()
+                if (repos.size > 1 || filter.normalizedRepository != null) {
+                    items(repos, key = { "repo:$it" }) { repoName ->
+                        val shortName = repoName.substringAfter('/')
+                        FilterChip(
+                            selected = filter.normalizedRepository == repoName,
+                            onClick = {
+                                onFilterChange(
+                                    filter.copy(repository = if (filter.normalizedRepository == repoName) null else repoName),
+                                )
+                            },
+                            label = { Text(shortName) },
+                        )
+                    }
                 }
             }
         }
@@ -266,7 +260,7 @@ internal fun IssuesListContent(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + LocalTabChrome.current.bottomInset),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         if (state.error != null) {
@@ -328,7 +322,7 @@ internal fun IssuesListContent(
                                     accent = if (searching) MaterialTheme.colorScheme.secondary else SheprdColors.PrReady,
                                     primaryActionLabel = if (searching) "Clear Search" else null,
                                     onPrimaryAction = if (searching) {
-                                        { onQueryChange("") }
+                                        { onClearQuery() }
                                     } else null,
                                     prominentPrimary = false,
                                     compact = true,
@@ -341,7 +335,7 @@ internal fun IssuesListContent(
                         listState = listState,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(16.dp),
+                            .padding(end = 16.dp, bottom = 16.dp + LocalTabChrome.current.bottomInset),
                     )
                 }
             }

@@ -203,6 +203,7 @@ pub async fn run(options: Options) -> Result<()> {
     let (pull_requests, _) = watch::channel(Arc::new(Default::default()));
     let (browser_tabs, _) = watch::channel(Arc::new(Default::default()));
     let (machines, _) = watch::channel(Arc::new(Default::default()));
+    let (displays, _) = watch::channel(Arc::new(Default::default()));
     let load_history = Arc::new(crate::load::history::Store::open(&options.state_dir));
     let load = crate::load::start(load_history.clone());
     // Kept even with no relay set, for ones another computer shares later.
@@ -253,6 +254,7 @@ pub async fn run(options: Options) -> Result<()> {
         demo: options.demo,
         drivers: Default::default(),
         labels: web::labels::Labels::load(&options.state_dir),
+        library: web::library::start(options.demo),
         favorites: web::Favorites::load(crate::app::favorites::file(&options.state_dir)),
         fingerprint,
         fleet,
@@ -281,6 +283,8 @@ pub async fn run(options: Options) -> Result<()> {
         browser_tabs,
         machines,
         machine_frames: Default::default(),
+        displays,
+        display_frames: Default::default(),
         push,
         launches: Default::default(),
         pushes: Default::default(),
@@ -288,12 +292,20 @@ pub async fn run(options: Options) -> Result<()> {
         reports: Mutex::new(web::report_limit()),
         seen: Mutex::new(seen),
         sharing,
+        recent_workspace: web::RecentWorkspaces::load(crate::app::recent_workspace::file(
+            &options.state_dir,
+        )),
         shortcuts: web::Shortcuts::load(crate::app::shortcuts::file(&options.state_dir)),
         tags: web::Tags::load(crate::app::tags::file(&options.state_dir)),
         typed: web::Typed::default(),
         updates: Mutex::default(),
         uploads: web::Uploads::new(&options.state_dir),
         usage: Default::default(),
+        vault: crate::vault::Vault::new(
+            &options.state_dir,
+            sheprd_credentials::Store::for_policy(false),
+        ),
+        agents: Default::default(),
     });
     remember_origins(&state);
     // The port first: a second daemon on this state fails here before it
@@ -345,7 +357,8 @@ pub async fn run(options: Options) -> Result<()> {
     }
     tokio::spawn(crate::fleet::grants::follow(state.clone()));
     if let Some(fleet) = state.fleet.clone() {
-        tokio::spawn(crate::fleet::removals::flood(fleet));
+        tokio::spawn(crate::fleet::removals::flood(fleet.clone()));
+        tokio::spawn(crate::fleet::spread::run(fleet));
     }
     tokio::spawn(web::follow_favorite_boot(state.clone()));
     tokio::spawn(web::attention::keep(state.clone()));

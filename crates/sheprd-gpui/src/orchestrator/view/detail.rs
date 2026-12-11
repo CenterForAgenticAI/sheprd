@@ -281,7 +281,7 @@ impl OrchestratorView {
                 item.state.replace('_', " "),
                 look.hue(look.state_hue(&item.state)),
             ))
-            .when_some(item.priority, |el, priority| {
+            .when_some(item.urgency(), |el, priority| {
                 el.child(look.tag(
                     format!("P{priority}"),
                     look.hue(look.priority_hue(priority)),

@@ -13,6 +13,7 @@ mod busy;
 mod guards;
 pub mod invitations;
 mod rates;
+pub mod snapshots;
 pub(crate) mod tally;
 mod web;
 
@@ -80,6 +81,7 @@ pub struct Hub {
     pub limits: Limits,
     busy_dials: BusyDials,
     listens: PerAddress,
+    static_publishes: PerAddress,
     pub metrics: Metrics,
     next: AtomicU64,
     /// Large listener messages being read ([`invitations::Reading`]); only
@@ -112,6 +114,9 @@ struct State {
     /// Shared sessions' sealed invitations, and their link-preview cards.
     invitations: invitations::Invitations,
     cards: invitations::Invitations,
+    /// Encrypted static session snapshots (and their cards) that survive after
+    /// their publisher disconnects.
+    snapshots: snapshots::Snapshots,
     /// Dials and sessions held with each dial key.
     keys: Counts<Key>,
     listeners: HashMap<RouteId, Listener>,
@@ -307,6 +312,11 @@ impl Hub {
     #[must_use]
     pub fn new(limits: Limits, access: Access) -> Self {
         let origin = Instant::now();
+        let static_rate = if access.requires_token() {
+            snapshots::PUBLISHES_PER_MINUTE_PRIVATE
+        } else {
+            snapshots::PUBLISHES_PER_MINUTE_PUBLIC
+        };
         Self {
             access,
             bans: tokio::sync::broadcast::channel(16).0,
@@ -318,6 +328,7 @@ impl Hub {
             limits,
             busy_dials: BusyDials::default(),
             listens: PerAddress::new(limits.listens_per_minute, origin),
+            static_publishes: PerAddress::new(static_rate, origin),
             metrics: Metrics::default(),
             next: AtomicU64::new(1),
             #[cfg(feature = "quic-server")]
@@ -427,6 +438,11 @@ impl Hub {
     /// Whether `address` may start another listen now.
     pub fn allow_listen(&self, address: IpAddr) -> Outcome {
         self.listens.check(address)
+    }
+
+    /// Whether `address` may publish or delete a static snapshot now.
+    pub fn allow_static_publish(&self, address: IpAddr) -> Outcome {
+        self.static_publishes.check(address)
     }
 
     /// Whether `address` may start another QUIC connection now.

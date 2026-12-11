@@ -14,8 +14,11 @@ final class HomeRowStyle {
     let title: UIFont
     let titleBold: UIFont
     let detail: UIFont
+    /// A chat's status line, with digits that hold still as they count.
+    let status: UIFont
+    /// The side of the status line's glyph, which grows with the text.
+    let glyphSide: CGFloat
     let time: UIFont
-    let timeMedium: UIFont
     let timeBold: UIFont
     let pill: UIFont
     let tag: UIFont
@@ -39,22 +42,26 @@ final class HomeRowStyle {
     /// The shortest a row may be, a list row's.
     nonisolated static let minimumHeight: CGFloat = 44
     /// Width of the leading status rail capsule.
-    nonisolated static let railWidth: CGFloat = 3.5
+    nonisolated static let railWidth: CGFloat = Tokens.Size.statusRail
     /// Offset from the row's leading text edge to the rail's leading edge.
     nonisolated static let railInset: CGFloat = 11
     /// Side of the status symbol shown in place of the capsule when
     /// Differentiate Without Color is enabled.
-    nonisolated static let railSymbolSide: CGFloat = 12
+    nonisolated static let railSymbolSide: CGFloat = Tokens.Icon.xs
     /// Offset from the row's leading text edge to the status symbol's leading edge.
-    nonisolated static let railSymbolInset: CGFloat = 15
+    nonisolated static let railSymbolInset: CGFloat = 16
     /// Diameter of the unread dot paired before the trailing timestamp.
-    nonisolated static let dotSide: CGFloat = 7
+    nonisolated static let dotSide: CGFloat = Tokens.Size.unreadDot
     /// Space between the unread dot and its paired timestamp.
     nonisolated static let dotGap: CGFloat = 4
     /// Between items on a line.
     nonisolated static let itemGap: CGFloat = 6
     /// Between the title, preview, footer, and tag lines.
     nonisolated static let lineGap: CGFloat = 3
+    /// Between the status line's glyph and its words.
+    nonisolated static let glyphGap: CGFloat = Tokens.Space.s
+    /// Above the button under a row.
+    nonisolated static let buttonGap: CGFloat = Tokens.Space.m
     /// Between the text and the disclosure chevron.
     nonisolated static let chevronGap: CGFloat = 10
     /// Between tag pills, across and down.
@@ -76,9 +83,10 @@ final class HomeRowStyle {
         title = .preferredFont(forTextStyle: .body, compatibleWith: traits)
         titleBold = Self.weighted(title, .semibold)
         detail = .preferredFont(forTextStyle: .subheadline, compatibleWith: traits)
+        status = .monospacedDigitSystemFont(ofSize: detail.pointSize, weight: .medium)
+        glyphSide = max(round(UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: Tokens.Icon.xs, compatibleWith: traits)), Tokens.Icon.xs)
         let footnote = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traits)
         time = .monospacedDigitSystemFont(ofSize: footnote.pointSize, weight: .regular)
-        timeMedium = .monospacedDigitSystemFont(ofSize: footnote.pointSize, weight: .medium)
         timeBold = .monospacedDigitSystemFont(ofSize: footnote.pointSize, weight: .semibold)
         let caption = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
         pill = .monospacedDigitSystemFont(ofSize: caption.pointSize, weight: .semibold)

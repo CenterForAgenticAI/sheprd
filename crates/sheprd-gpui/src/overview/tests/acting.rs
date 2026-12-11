@@ -144,7 +144,14 @@ fn long_idle_agents_fold_into_one_row_that_opens(cx: &mut gpui::TestAppContext) 
             let agent = agent.unwrap();
             agent.agent_status = AgentStatus::Idle;
             let agents = snapshot.agents.clone();
-            view.overview.since.observe(&endpoint, &agents, hour_ago);
+            for agent in &agents {
+                view.overview.since.observe_one(
+                    &endpoint,
+                    &agent.pane_id,
+                    agent.agent_status,
+                    hour_ago,
+                );
+            }
             view.live.snapshot = Some(Arc::new(snapshot));
             view.poll_overview(cx);
         })

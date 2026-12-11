@@ -1,7 +1,7 @@
 # VS Code 탭: 페이지로 보이는 VS Code 서버와, 그전까지 탭에 보이는 문구입니다. VS Code는 제품 이름입니다.
 browser-vscode-still-finding = 아직 VS Code를 찾는 중
 browser-vscode-set-server = 설정에서 VS Code 서버를 지정하세요
-browser-vscode-unsupported = 이 빌드는 창 안에서 페이지를 보여 줄 수 없습니다.
+browser-vscode-unsupported = 이 세션은 창 안에서 페이지를 보여 줄 수 없습니다.
 browser-vscode-no-server = 여기에 VS Code를 보이려면 설정에서 VS Code 서버를 지정하세요.
 browser-vscode-finding = VS Code를 찾는 중…
 browser-vscode-missing = VS Code가 설치되어 있지 않습니다. 설치하거나, 설정에서 직접 실행하는 서버의 주소를 지정하세요.

@@ -523,6 +523,8 @@ pub(super) fn row(
     indicators: Indicators,
     removing: bool,
     closed: bool,
+    // Monitors whose pulse takes the status slot; zero keeps the status.
+    monitors: usize,
     dormant: bool,
     state: RowState,
     tree: RowTree,
@@ -643,7 +645,7 @@ pub(super) fn row(
     } else {
         0.
     };
-    let status_color = indicators.color(status);
+    let status_color = indicators.word_color(status);
     let glyph = glyph_width(font);
     // A workspace's second line carries the counts after its branch, as the
     // TUI does. A one-line row has no branch line, so a trailing column keeps
@@ -720,6 +722,8 @@ pub(super) fn row(
                         .child(removing_dot("worktree-removing", font, theme))
                 } else if closed {
                     closed_mark(font, indicators, theme)
+                } else if monitors > 0 {
+                    super::monitors::slot(key, monitors, indicators.width(font), font, theme)
                 } else if let Some(token) = leading_icon {
                     configured_status(token, status, cx)
                 } else {

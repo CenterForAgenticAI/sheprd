@@ -189,6 +189,7 @@ impl HerdrCore {
         self.start_chat_in_dir(
             &checkout,
             start.harness,
+            &[],
             start.label,
             None,
             Some(start.branch),
@@ -204,6 +205,7 @@ impl HerdrCore {
         &self,
         checkout: &Path,
         harness: &str,
+        agent_args: &[String],
         label: &str,
         space: Option<&str>,
         name: Option<&str>,
@@ -213,10 +215,7 @@ impl HerdrCore {
     ) -> Result<Started> {
         let core = self.core()?;
         until.check()?;
-        let argv = vec![
-            acp_program.to_string_lossy().into_owned(),
-            harness.to_owned(),
-        ];
+        let argv = crate::chat::argv(acp_program, harness, agent_args);
         let cwd = checkout.to_string_lossy();
         let mut labels = BTreeMap::from([
             (RUN_LABEL, label),

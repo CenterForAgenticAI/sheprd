@@ -36,6 +36,7 @@ impl OrchestratorView {
             .child(self.render_header(cx))
             .child(self.render_search_row(window, cx))
             .children(self.render_pills(cx))
+            .children(self.render_scope(cx))
             .children(self.render_chips(cx))
             .children(self.render_banners(cx))
             .child(
@@ -689,7 +690,7 @@ const SPIN: std::time::Duration = std::time::Duration::from_millis(900);
 const FACET_LABELS: usize = 12;
 
 /// The busy Refresh icon, turning, also standing for a source's sync.
-fn spinner(id: ElementId, size: f32, color: u32) -> AnyElement {
+pub(super) fn spinner(id: ElementId, size: f32, color: u32) -> AnyElement {
     svg()
         .path("icons/refresh.svg")
         .size(px(size))

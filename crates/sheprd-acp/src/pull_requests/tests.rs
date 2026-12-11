@@ -2,6 +2,13 @@
 
 use super::*;
 
+mod reads;
+
+/// What a call names with no folder known.
+fn found(tool: &Tool, command: Option<&str>) -> Vec<PullRequest> {
+    super::found(tool, command, &mut |_| None)
+}
+
 fn call(title: &str, output: &str) -> Tool {
     Tool {
         call_id: "call".to_owned(),
@@ -85,15 +92,13 @@ fn each_changing_gh_pr_command_names_what_it_did() {
 }
 
 #[test]
-fn commands_that_only_read_name_no_pull_request() {
+fn commands_about_no_one_pull_request_name_none() {
     for command in [
-        "gh pr view 7 --repo o/r",
         "gh pr list",
-        "gh pr checks 7",
-        "gh pr diff https://github.com/o/r/pull/7",
-        "gh pr checkout 7",
-        "gh api repos/o/r/pulls/7",
-        "gh api repos/o/r/pulls/7 --method GET -f per_page=5",
+        "gh pr list --repo o/r --json number,url",
+        "gh pr status",
+        "gh api repos/o/r/pulls",
+        "gh api repos/o/r/issues/7",
         "gh issue comment 7 --body https://github.com/o/r/pull/7",
         "cat notes.md",
         "echo 'gh pr merge 7 --repo o/r'",
@@ -215,12 +220,30 @@ fn quotes_and_separators_split_words_as_a_shell_would() {
             text("b c"),
             text("d \" e"),
             text("f g"),
-            Word::Break,
+            Word::Break(Then::Always),
             text("h"),
-            Word::Break,
+            Word::Break(Then::And),
             text("i"),
-            Word::Break,
+            Word::Break(Then::Pipe),
             text("j"),
+        ]
+    );
+    assert_eq!(
+        super::words("a 2>&1;(b) || c |& d &> e &\n".to_owned()),
+        [
+            text("a"),
+            text("2>&1"),
+            Word::Break(Then::Always),
+            Word::Group,
+            text("b"),
+            Word::Group,
+            Word::Break(Then::Or),
+            text("c"),
+            Word::Break(Then::Pipe),
+            text("d"),
+            text("&>"),
+            text("e"),
+            Word::Break(Then::Background),
         ]
     );
     assert_eq!(command_text("`echo \\`date\\``"), "echo `date`");

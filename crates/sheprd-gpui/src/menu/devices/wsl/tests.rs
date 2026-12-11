@@ -14,7 +14,7 @@ fn wsl(distro: &str) -> WslHost {
 }
 
 fn open_form(view: &mut SheprdWindow, distros: &[&str], cx: &mut Context<SheprdWindow>) {
-    view.menu.wsl_setup = Some(WslSetup {
+    view.menu.add.wsl_setup = Some(WslSetup {
         distros: Distros::Ready(distros.iter().map(|d| (*d).to_owned()).collect()),
         selected: None,
         session: cx.new(SearchInput::new),
@@ -22,7 +22,7 @@ fn open_form(view: &mut SheprdWindow, distros: &[&str], cx: &mut Context<SheprdW
         task: None,
         error: None,
     });
-    view.menu.page = Some(Page::AddWsl);
+    view.menu.add.page = Some(Page::AddWsl);
 }
 
 fn key(key: &str) -> KeyDownEvent {
@@ -89,7 +89,8 @@ fn the_form_skips_saved_distributions_and_cycles_with_arrows(cx: &mut TestAppCon
         view.endpoints[0].connection.target = ConnectTarget::Local;
         view.reconcile_catalog(Vec::new(), vec![wsl("Ubuntu")], cx);
         open_form(view, &["Ubuntu", "Arch", "Debian"], cx);
-        let selected = |view: &SheprdWindow| view.menu.wsl_setup.as_ref().unwrap().selected.clone();
+        let selected =
+            |view: &SheprdWindow| view.menu.add.wsl_setup.as_ref().unwrap().selected.clone();
         view.add_wsl_key(&key("down"), window, cx);
         assert_eq!(selected(view).as_deref(), Some("Arch"));
         view.add_wsl_key(&key("down"), window, cx);
@@ -98,10 +99,11 @@ fn the_form_skips_saved_distributions_and_cycles_with_arrows(cx: &mut TestAppCon
         view.add_wsl_key(&key("up"), window, cx);
         assert_eq!(selected(view).as_deref(), Some("Debian"));
         // A distribution that is already a device is refused before any probe.
-        view.menu.wsl_setup.as_mut().unwrap().selected = Some("Ubuntu".into());
-        view.submit_add_wsl(window, cx);
+        view.menu.add.wsl_setup.as_mut().unwrap().selected = Some("Ubuntu".into());
+        view.submit_add_wsl(cx);
         assert_eq!(
             view.menu
+                .add
                 .wsl_setup
                 .as_ref()
                 .unwrap()
@@ -110,26 +112,26 @@ fn the_form_skips_saved_distributions_and_cycles_with_arrows(cx: &mut TestAppCon
                 .map(|error| error.replace(['\u{2068}', '\u{2069}'], "")),
             Some("Ubuntu is already a device.".to_owned())
         );
-        let setup = view.menu.wsl_setup.as_ref().unwrap();
+        let setup = view.menu.add.wsl_setup.as_ref().unwrap();
         assert_eq!(setup.step, Step::Form);
         assert!(setup.task.is_none());
         view.add_wsl_key(&key("escape"), window, cx);
-        assert!(view.menu.page.is_none());
-        assert!(view.menu.wsl_setup.is_none());
+        assert!(view.menu.add.page.is_none());
+        assert!(view.menu.add.wsl_setup.is_none());
     });
 }
 
 #[gpui::test]
 fn nothing_is_submitted_without_a_distribution(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(fixture_window);
-    view.update_in(cx, |view, window, cx| {
+    view.update_in(cx, |view, _, cx| {
         open_form(view, &[], cx);
-        view.submit_add_wsl(window, cx);
+        view.submit_add_wsl(cx);
         assert_eq!(
-            view.menu.wsl_setup.as_ref().unwrap().error.as_deref(),
+            view.menu.add.wsl_setup.as_ref().unwrap().error.as_deref(),
             Some("Pick a distribution.")
         );
-        assert!(view.menu.wsl_setup.as_ref().unwrap().task.is_none());
+        assert!(view.menu.add.wsl_setup.as_ref().unwrap().task.is_none());
     });
 }
 

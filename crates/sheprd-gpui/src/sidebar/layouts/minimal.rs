@@ -66,12 +66,14 @@ fn shell(
 fn configured<'a>(
     key: &'a str,
     lines: &'a [Vec<ResolvedToken>],
-    (look, removing, closed): (TokenLook, bool, bool),
+    (look, removing, closed, monitors): (TokenLook, bool, bool, usize),
     line: Line<'a>,
     lead: impl FnOnce(Line<'a>) -> Line<'a>,
     cx: &'a RowContext<'a>,
 ) -> Line<'a> {
-    let line = match parts::configured_status(lines, look.status, removing, closed, cx) {
+    let mark =
+        parts::configured_status(lines, look.status, (removing, closed), (key, monitors), cx);
+    let line = match mark {
         Some(mark) => line.fixed(cx.indicators.width(cx.font), mark),
         None => line,
     };
@@ -127,7 +129,13 @@ impl RowLayout for Minimal {
         let line = if row.lines.is_empty() {
             line.fixed(
                 cx.indicators.width(cx.font),
-                parts::status(status, row.removing, row.closed, cx),
+                parts::workspace_status(
+                    (row.label, row.monitors),
+                    status,
+                    row.removing,
+                    row.closed,
+                    cx,
+                ),
             )
             .when_some(worktree, |line, glyph| line.fixed(mark, glyph))
             .fill(
@@ -157,6 +165,7 @@ impl RowLayout for Minimal {
                     },
                     row.removing,
                     row.closed,
+                    row.monitors,
                 ),
                 line,
                 |line| match worktree {
@@ -287,6 +296,7 @@ impl RowLayout for Minimal {
                     },
                     false,
                     false,
+                    0,
                 ),
                 line,
                 |line| line.fixed(size, icon),
@@ -320,7 +330,7 @@ impl RowLayout for Minimal {
                 line.keep(
                     div()
                         .debug_selector(|| format!("status-{}", agent.key))
-                        .text_color(rgb(cx.indicators.color(agent.status))),
+                        .text_color(rgb(cx.indicators.word_color(agent.status))),
                     text,
                     parts::glyph_at(font, font.size),
                     0.3,

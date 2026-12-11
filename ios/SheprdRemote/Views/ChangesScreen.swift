@@ -173,9 +173,7 @@ struct ChangesScreen: View {
         let (device, id, scope) = (key.device, key.workspace, scope)
         files = .waiting
         do {
-            let list = try await model.fleet.call(device) { client, token in
-                try await client.changes(workspace: id, scope: scope, bearer: token)
-            }
+            let list = try await model.fleet.changes(device, workspace: id, scope: scope)
             guard !Task.isCancelled, scope == self.scope else { return }
             files = .loaded(list)
         } catch {
@@ -188,6 +186,9 @@ struct ChangesScreen: View {
     /// that this branch has no PR. Failures remain visible and retryable.
     private func loadChecks() async {
         let (device, id) = (key.device, key.workspace)
+        // The demo has no pull request to check, and a notice here would
+        // repeat what its bar already says.
+        guard !DemoFleet.owns(device) else { return }
         let generation = UUID()
         checksGeneration = generation
         let branch = workspace?.branch
@@ -430,9 +431,7 @@ private struct FileDiffScreen: View {
         }
         let (device, id, scope, path) = (key.device, key.workspace, scope, file.path)
         do {
-            diff = .loaded(try await model.fleet.call(device) { client, token in
-                try await client.fileDiff(path, workspace: id, scope: scope, bearer: token)
-            })
+            diff = .loaded(try await model.fleet.fileDiff(device, path: path, workspace: id, scope: scope))
         } catch {
             diff = .failed(error.localizedDescription)
         }

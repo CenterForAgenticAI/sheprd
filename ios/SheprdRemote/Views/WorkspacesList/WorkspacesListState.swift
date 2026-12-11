@@ -129,17 +129,57 @@ struct HostRowData: Equatable {
     }
 }
 
+/// Live status row for a DigitalOcean VM currently being created or whose setup failed.
+struct DeployingRowData: Equatable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let progress: Double?
+    let elapsed: String?
+    let failed: Bool
+    let accessibilityLabel: String
+}
+
+/// What tapping an empty computer's status row opens.
+enum EmptyMachineAction: Equatable {
+    case newWorkspace(device: String)
+    case openDetails(device: String)
+    case pairAgain
+}
+
+/// Status/action row shown under an uncollapsed computer that has no workspaces yet.
+struct EmptyMachineRowData: Equatable {
+    let id: String
+    let device: String
+    let title: String
+    let subtitle: String
+    let action: EmptyMachineAction
+    let accessibilityLabel: String
+}
+
 /// A row in the Workspaces table.
 enum WorkspacesRowItem: Equatable {
     case workspace(WorkspaceRowData)
     case host(HostRowData)
+    case deploying(DeployingRowData)
+    case emptyMachine(EmptyMachineRowData)
 
     var id: String {
         switch self {
         case let .workspace(row): row.id
         case let .host(row): row.id
+        case let .deploying(row): row.id
+        case let .emptyMachine(row): row.id
         }
     }
+}
+
+/// Header data for a DigitalOcean VM being deployed.
+struct DeployingHeaderData: Equatable {
+    let id: String
+    let name: String
+    let detail: String
+    let failed: Bool
 }
 
 /// One computer's section header data.
@@ -178,12 +218,14 @@ struct RepoHeaderData: Equatable {
 
 /// A section header kind in the Workspaces table.
 enum WorkspacesSectionKind: Equatable {
+    case deploying(DeployingHeaderData)
     case machine(MachineHeaderData)
     case session(id: String, name: String)
     case repository(RepoHeaderData)
 
     var id: String {
         switch self {
+        case let .deploying(data): data.id
         case let .machine(data): data.id
         case let .session(id, _): id
         case let .repository(data): data.id
@@ -192,6 +234,7 @@ enum WorkspacesSectionKind: Equatable {
 
     var indexLabel: String? {
         switch self {
+        case let .deploying(data): data.name.first.map { String($0).uppercased() }
         case let .machine(data): data.displayName.first.map { String($0).uppercased() }
         case .session, .repository: "•"
         }
@@ -226,6 +269,55 @@ struct WorkspacesListState {
         var state = WorkspacesListState()
         state.machineIDs = machines.map(\.id)
 
+        if let entry = model.serverDeploy.workspaceEntry {
+            let sectionID = "deploy-section/\(entry.id)"
+            let rowID = "deploy-row/\(entry.id)"
+            let header: DeployingHeaderData
+            let row: DeployingRowData
+            switch entry {
+            case let .deploying(pending):
+                let detail = "\(pending.region) · \(pending.sizeSlug)"
+                let subtitle: String = switch pending.step {
+                case let .bootingAndInstalling(ip, _, _), let .waitingForServer(ip, _, _):
+                    "IP \(ip) · Tap for live progress"
+                default:
+                    "DigitalOcean · Tap for live progress"
+                }
+                header = DeployingHeaderData(id: sectionID, name: pending.name, detail: detail, failed: false)
+                row = DeployingRowData(
+                    id: rowID,
+                    title: pending.step.title,
+                    subtitle: subtitle,
+                    progress: pending.step.progress,
+                    elapsed: "\(pending.elapsedSeconds)s",
+                    failed: false,
+                    accessibilityLabel: "\(pending.name), \(pending.step.title), \(pending.elapsedSeconds) seconds"
+                )
+            case let .failed(failed):
+                header = DeployingHeaderData(
+                    id: sectionID,
+                    name: failed.name,
+                    detail: "\(failed.region) · \(failed.sizeSlug)",
+                    failed: true
+                )
+                row = DeployingRowData(
+                    id: rowID,
+                    title: "Server setup failed",
+                    subtitle: failed.message,
+                    progress: nil,
+                    elapsed: nil,
+                    failed: true,
+                    accessibilityLabel: "\(failed.name), Server setup failed, \(failed.message)"
+                )
+            }
+            let kind = WorkspacesSectionKind.deploying(header)
+            state.rows[rowID] = .deploying(row)
+            state.unseparated.insert(rowID)
+            state.sections.append(WorkspacesSection(kind: kind, rows: [rowID]))
+            state.sectionByID[sectionID] = kind
+            state.arrangement.append(WorkspacesSectionArrangement(id: sectionID, rows: [rowID]))
+        }
+
         for machine in machines {
             let collapsed = model.collapsed.computers.contains(machine.id)
             let displayName = model.displayName(machine.computer)
@@ -236,13 +328,15 @@ struct WorkspacesListState {
             } else {
                 nil
             }
+            let isCloudOrRemote = machine.computer.via != nil
+                || (machine.computer.origins.isEmpty && machine.computer.relay != nil)
             let machineData = MachineHeaderData(
                 id: "machine/\(machine.id)",
                 device: machine.id,
                 computer: machine.computer,
                 displayName: displayName,
                 collapsed: collapsed,
-                isRemoteHost: machine.computer.via != nil,
+                isRemoteHost: isCloudOrRemote,
                 status: machine.status,
                 presentedStatus: machine.presentedStatus,
                 waiting: machine.home?.waiting ?? 0,
@@ -252,7 +346,7 @@ struct WorkspacesListState {
                 tags: machine.computer.tags
             )
 
-            var hostIDs: [String] = []
+            var sectionRows: [String] = []
             if !collapsed {
                 let hostLinks = model.hostLinks.rows(machine.computer)
                 for host in hostLinks {
@@ -278,15 +372,20 @@ struct WorkspacesListState {
                         actionTitle: actionTitle,
                         posting: posting
                     )
-                    hostIDs.append(row.id)
+                    sectionRows.append(row.id)
                     state.rows[row.id] = .host(row)
                 }
+                if sectionRows.isEmpty, workspaceCount == 0 {
+                    let emptyRow = Self.emptyMachineRow(for: machine, displayName: displayName)
+                    sectionRows.append(emptyRow.id)
+                    state.rows[emptyRow.id] = .emptyMachine(emptyRow)
+                }
             }
-            if let last = hostIDs.last { state.unseparated.insert(last) }
+            if let last = sectionRows.last { state.unseparated.insert(last) }
             let machineKind = WorkspacesSectionKind.machine(machineData)
-            state.sections.append(WorkspacesSection(kind: machineKind, rows: hostIDs))
+            state.sections.append(WorkspacesSection(kind: machineKind, rows: sectionRows))
             state.sectionByID[machineKind.id] = machineKind
-            state.arrangement.append(WorkspacesSectionArrangement(id: machineKind.id, rows: hostIDs))
+            state.arrangement.append(WorkspacesSectionArrangement(id: machineKind.id, rows: sectionRows))
 
             guard !collapsed else { continue }
             for (groupIndex, group) in (machine.home?.sessionGroups ?? []).enumerated() {
@@ -328,6 +427,66 @@ struct WorkspacesListState {
             }
         }
         return state
+    }
+
+    private static func emptyMachineRow(for machine: Fleet.Machine, displayName: String) -> EmptyMachineRowData {
+        let id = "empty/\(machine.id)"
+        switch machine.presentedStatus {
+        case .online:
+            return EmptyMachineRowData(
+                id: id,
+                device: machine.id,
+                title: "No workspaces yet",
+                subtitle: "Tap to open a chat or terminal",
+                action: .newWorkspace(device: machine.id),
+                accessibilityLabel: "\(displayName), No workspaces yet, tap to open a chat or terminal"
+            )
+        case .connecting:
+            return EmptyMachineRowData(
+                id: id,
+                device: machine.id,
+                title: "Connecting…",
+                subtitle: "Tap for connection details",
+                action: .openDetails(device: machine.id),
+                accessibilityLabel: "\(displayName), Connecting, tap for connection details"
+            )
+        case .offline:
+            return EmptyMachineRowData(
+                id: id,
+                device: machine.id,
+                title: "Offline",
+                subtitle: "Tap for connection details",
+                action: .openDetails(device: machine.id),
+                accessibilityLabel: "\(displayName), Offline, tap for connection details"
+            )
+        case .revoked:
+            return EmptyMachineRowData(
+                id: id,
+                device: machine.id,
+                title: "Unpaired",
+                subtitle: "Tap to pair again",
+                action: .pairAgain,
+                accessibilityLabel: "\(displayName), Unpaired, tap to pair again"
+            )
+        case .relayBanned:
+            return EmptyMachineRowData(
+                id: id,
+                device: machine.id,
+                title: "Relay ban",
+                subtitle: "Tap for connection details",
+                action: .openDetails(device: machine.id),
+                accessibilityLabel: "\(displayName), Relay ban, tap for connection details"
+            )
+        case .outdated:
+            return EmptyMachineRowData(
+                id: id,
+                device: machine.id,
+                title: "Needs a newer Sheprd",
+                subtitle: "Tap for details",
+                action: .openDetails(device: machine.id),
+                accessibilityLabel: "\(displayName), Needs a newer Sheprd, tap for details"
+            )
+        }
     }
 }
 
@@ -402,7 +561,7 @@ final class WorkspacesStyle {
         outdatedIcon = art.painted("arrow.up.circle", font: machineTitle, color: .systemOrange)
         banIcon = art.painted("nosign", font: counts, color: .systemRed)
         uncommittedImage = Self.makeUncommitted(traits: traits)
-        onlineDot = Self.makeCircle(diameter: 8, fill: .systemGreen, stroke: nil, traits: traits)
+        onlineDot = Self.makeCircle(diameter: Tokens.Size.unreadDot, fill: UIColor(Home.AgentStatus.idle.color), stroke: nil, traits: traits)
 
         let vPad: CGFloat = 11
         let titleH = ceil(title.lineHeight)
@@ -435,16 +594,16 @@ final class WorkspacesStyle {
     }
 
     func pullRequestPill(_ pr: Home.PullRequest) -> UIImage {
-        art.pill("#\(pr.number)", font: pillFont, color: UIColor(pr.tone.color), horizontal: 7, vertical: 2)
+        art.pill("#\(pr.number)", font: pillFont, color: UIColor(pr.tone.color), ink: UIColor(pr.tone.ink), horizontal: Tokens.Space.m, vertical: 2, symbol: pr.tone.symbol)
     }
 
     func unopenedPill() -> UIImage {
-        art.pill("+PR", font: pillFont, color: .systemYellow, horizontal: 7, vertical: 2)
+        art.pill("+PR", font: pillFont, color: UIColor(Home.PullRequest.Tone.waiting.color), ink: UIColor(Home.PullRequest.Tone.waiting.ink), horizontal: Tokens.Space.m, vertical: 2)
     }
 
     func tagPill(_ tag: String) -> UIImage {
         if let image = tagPills[tag] { return image }
-        let image = art.pill(tag, font: tagFont, color: UIColor(RepositoryAvatar.tint(tag)), horizontal: 7, vertical: 2)
+        let image = art.pill(tag, font: tagFont, color: UIColor(RepositoryAvatar.tint(tag)), ink: UIColor(Tokens.repoInk(for: tag)), horizontal: 7, vertical: 2)
         tagPills[tag] = image
         return image
     }
@@ -470,7 +629,7 @@ final class WorkspacesStyle {
     func repoAvatar(_ label: String, side: CGFloat = 20) -> UIImage {
         if let image = avatars[label] { return image }
         let initial = label.first.map { String($0).uppercased() } ?? "?"
-        let tint = UIColor(RepositoryAvatar.tint(label)).resolvedColor(with: traits)
+        let tint = UIColor(Tokens.repoSolid(for: label))
         let format = UIGraphicsImageRendererFormat(for: traits)
         format.opaque = false
         let font = UIFont.systemFont(ofSize: side * 0.55, weight: .bold)
@@ -514,6 +673,16 @@ final class WorkspacesStyle {
         return ceil(height)
     }
 
+    /// Exact height for a deploying server section header.
+    var deployingHeaderHeight: CGFloat {
+        ceil(8 + machineLine1Height + 4 + machineLoadHeight + 8)
+    }
+
+    /// Exact height for a deploying server status row (with progress bar or failure copy).
+    var deployingRowHeight: CGFloat {
+        max(68, ceil(title.lineHeight) + ceil(counts.lineHeight) + 34)
+    }
+
     private static func makeCircle(diameter: CGFloat, fill: UIColor?, stroke: UIColor?, traits: UITraitCollection) -> UIImage {
         let format = UIGraphicsImageRendererFormat(for: traits)
         format.opaque = false
@@ -555,7 +724,7 @@ final class WorkspacesStyle {
     private static func makeUncommitted(traits: UITraitCollection, side: CGFloat = 20) -> UIImage {
         let format = UIGraphicsImageRendererFormat(for: traits)
         format.opaque = false
-        let yellow = UIColor.systemYellow.resolvedColor(with: traits)
+        let yellow = UIColor(Home.PullRequest.Tone.waiting.color).resolvedColor(with: traits)
         let config = UIImage.SymbolConfiguration(pointSize: side * 0.55, weight: .semibold)
         let pencil = UIImage(systemName: "pencil", withConfiguration: config)
         return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in

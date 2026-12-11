@@ -1,0 +1,247 @@
+{
+  "$comment": "Sheprd's mobile design tokens (docs/mobile-design-system.md). Edit here, then run `just mobile-tokens` to regenerate ios/SheprdRemote/Design/Tokens.swift and android/app/src/main/kotlin/org/sheprd/remote/ui/design/Tokens.kt.",
+  "colors": {
+    "status": {
+      "blocked": {
+        "light": "#E5484D",
+        "dark": "#E5484D"
+      },
+      "working": {
+        "light": "#B67400",
+        "dark": "#F5A623"
+      },
+      "done": {
+        "light": "#109384",
+        "dark": "#12A594"
+      },
+      "idle": {
+        "light": "#2B9361",
+        "dark": "#30A46C"
+      },
+      "unknown": {
+        "light": "#79848F",
+        "dark": "#8B949E"
+      }
+    },
+    "statusInk": {
+      "blocked": {
+        "light": "#AB181D",
+        "dark": "#EF9194"
+      },
+      "working": {
+        "light": "#7B4E00",
+        "dark": "#F5A623"
+      },
+      "done": {
+        "light": "#0B6359",
+        "dark": "#15BFAB"
+      },
+      "idle": {
+        "light": "#1E6543",
+        "dark": "#38C07F"
+      },
+      "unknown": {
+        "light": "#525A62",
+        "dark": "#A6ADB4"
+      }
+    },
+    "tone": {
+      "attention": {
+        "light": "#E5484D",
+        "dark": "#E5484D"
+      },
+      "held": {
+        "light": "#DC5808",
+        "dark": "#F76B15"
+      },
+      "waiting": {
+        "light": "#AE7800",
+        "dark": "#E5A00D"
+      },
+      "queued": {
+        "light": "#A77952",
+        "dark": "#AD7F58"
+      },
+      "ready": {
+        "light": "#2B9361",
+        "dark": "#30A46C"
+      },
+      "merged": {
+        "light": "#8E4EC6",
+        "dark": "#975CCA"
+      },
+      "other": {
+        "light": "#79848F",
+        "dark": "#8B949E"
+      }
+    },
+    "toneInk": {
+      "attention": {
+        "light": "#AB181D",
+        "dark": "#EF9194"
+      },
+      "held": {
+        "light": "#953C05",
+        "dark": "#F98F4E"
+      },
+      "waiting": {
+        "light": "#775200",
+        "dark": "#E5A00D"
+      },
+      "queued": {
+        "light": "#725238",
+        "dark": "#C6A68B"
+      },
+      "ready": {
+        "light": "#1E6543",
+        "dark": "#38C07F"
+      },
+      "merged": {
+        "light": "#7838AF",
+        "dark": "#C19EE0"
+      },
+      "other": {
+        "light": "#525A62",
+        "dark": "#A6ADB4"
+      }
+    },
+    "agent": {
+      "agy": "#2B6BF3",
+      "claude": "#D9643A",
+      "codex": "#1A1D24",
+      "copilot": "#6E40C9",
+      "cursor": "#22272E",
+      "gemini": "#4285F4",
+      "opencode": "#1D9A6C",
+      "pi": "#8E4EC6"
+    },
+    "repo": [
+      {
+        "light": "#2B9556",
+        "dark": "#2E9E5B"
+      },
+      {
+        "light": "#C76916",
+        "dark": "#E67E22"
+      },
+      {
+        "light": "#2F7CF6",
+        "dark": "#2F7CF6"
+      },
+      {
+        "light": "#8E4EC6",
+        "dark": "#975CCA"
+      },
+      {
+        "light": "#D6409F",
+        "dark": "#D6409F"
+      },
+      {
+        "light": "#109384",
+        "dark": "#12A594"
+      },
+      {
+        "light": "#5B5BD6",
+        "dark": "#6B6BDA"
+      },
+      {
+        "light": "#9C6644",
+        "dark": "#A36B47"
+      }
+    ],
+    "repoInk": [
+      {
+        "light": "#1D663B",
+        "dark": "#39C270"
+      },
+      {
+        "light": "#89480F",
+        "dark": "#EB984E"
+      },
+      {
+        "light": "#0851C3",
+        "dark": "#7DADF9"
+      },
+      {
+        "light": "#7838AF",
+        "dark": "#C19EE0"
+      },
+      {
+        "light": "#9E2271",
+        "dark": "#E78FC7"
+      },
+      {
+        "light": "#0B6359",
+        "dark": "#15BFAB"
+      },
+      {
+        "light": "#4343D0",
+        "dark": "#A6A6E9"
+      },
+      {
+        "light": "#7A5035",
+        "dark": "#CCA48A"
+      }
+    ],
+    "$comment": "status and tone fill rails, dots, glyphs and pill backgrounds, at least 3:1 on every surface; statusInk and toneInk are the same hues for text, at least 4.5:1 on every surface and on their own 15% tint (docs/mobile-design-system.md#platform-guidelines)."
+  },
+  "space": {
+    "xxs": 2,
+    "xs": 4,
+    "s": 6,
+    "m": 8,
+    "l": 12,
+    "xl": 16,
+    "xxl": 20,
+    "xxxl": 24
+  },
+  "radius": {
+    "xs": 8,
+    "sm": 12,
+    "md": 16,
+    "lg": 22,
+    "xl": 28
+  },
+  "ratio": {
+    "tileRadius": 0.28,
+    "tileGlyph": 0.62
+  },
+  "size": {
+    "agentIconSmall": 20,
+    "agentIconMedium": 28,
+    "agentIconLarge": 40,
+    "settingsTileIOS": 30,
+    "settingsTileAndroid": 40,
+    "statusBadge": 18,
+    "statusRail": 3.5,
+    "orbitStroke": 1.8,
+    "unreadDot": 8,
+    "workspaceMark": 10,
+    "iconCircle": 36,
+    "tapTargetIOS": 44,
+    "tapTargetAndroid": 48
+  },
+  "icon": {
+    "$comment": "Glyph sizes. badge is only for the glyph inside a status badge; nothing else goes below xs.",
+    "badge": 11,
+    "xs": 13,
+    "sm": 16,
+    "md": 20,
+    "lg": 24,
+    "xl": 28
+  },
+  "opacity": {
+    "tint": 0.15,
+    "tintBorder": 0.35,
+    "bannerFill": 0.12,
+    "bannerBorder": 0.3,
+    "selected": 0.14,
+    "orbitTrack": 0.3
+  },
+  "motion": {
+    "quick": 0.25,
+    "arrive": 0.35,
+    "push": 0.22,
+    "orbitPeriod": 0.9
+  }
+}

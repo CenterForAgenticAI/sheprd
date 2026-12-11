@@ -70,6 +70,28 @@ data class Transcript(
     val hasActivityPanel: Boolean
         get() = activities.isNotEmpty() || plan.isNotEmpty() || changedFiles.isNotEmpty() || pullRequests.isNotEmpty()
 
+    /**
+     * The pull requests as the desktop rail lists them: the one of the branch
+     * the chat's workspace has out, whose page is [page], then every other,
+     * newest first, which the chat only mentions.
+     */
+    fun pullRequests(page: String?): Pair<ChatPullRequest?, List<ChatPullRequest>> {
+        val newest = pullRequests.asReversed()
+        val own = page?.let(ChatPullRequest::ofPage) ?: return null to newest
+        return (newest.firstOrNull { it.isSameAs(own) } ?: own) to newest.filterNot { it.isSameAs(own) }
+    }
+
+    /**
+     * This transcript with the branch's own pull request, whose page is
+     * [page], beside any it lists, for an open panel to show and count. What
+     * opens the panel reads the transcript as it came, so the pull request
+     * alone is no reason to.
+     */
+    fun withPullRequest(page: String?): Transcript {
+        val own = pullRequests(page).first ?: return this
+        return if (pullRequests.any { it.isSameAs(own) }) this else copy(pullRequests = pullRequests + own)
+    }
+
     fun entry(id: Long): Entry? = positionOf(id)?.let { entries[it] }
 
     fun brief(id: Long): Brief? = briefs.firstOrNull { it.entry == id }
@@ -94,7 +116,58 @@ data class Transcript(
     }
 }
 
-data class ChangedText(val path: String, val old: String?, val new: String)
+data class ChangedText(val path: String, val old: String?, val new: String) {
+    /**
+     * The removed and added lines, in the file's order: a longest common
+     * subsequence, so repeated and reordered lines count. A change too large
+     * to compare line by line is shown as all removed, then all added. A final
+     * newline ends the last line rather than starting another; when it is all
+     * that changed, the last line shows as replaced.
+     */
+    val changedLines: List<DiffLine>
+        get() {
+            val before = old?.let(::fileLines).orEmpty()
+            val after = fileLines(new)
+            if (before == after && old != null && old != new) return diff(before.takeLast(1), emptyList()) + diff(emptyList(), after.takeLast(1))
+            val shorter = minOf(before.size, after.size)
+            var head = 0
+            while (head < shorter && before[head] == after[head]) head++
+            var tail = 0
+            while (tail < shorter - head && before[before.size - 1 - tail] == after[after.size - 1 - tail]) tail++
+            return diff(before.subList(head, before.size - tail), after.subList(head, after.size - tail))
+        }
+
+    private fun fileLines(text: String): List<String> = if (text.isEmpty()) emptyList() else text.removeSuffix("\n").split("\n")
+
+    private fun diff(before: List<String>, after: List<String>): List<DiffLine> {
+        fun removed(line: String) = DiffLine(DiffLine.Kind.REMOVED, text = line)
+        fun added(line: String) = DiffLine(DiffLine.Kind.ADDED, text = line)
+        if (before.size.toLong() * after.size > MAX_COMPARED) return before.map(::removed) + after.map(::added)
+        // common[i][j]: the most lines before[i..] and after[j..] can share in order.
+        val common = Array(before.size + 1) { IntArray(after.size + 1) }
+        for (i in before.indices.reversed()) {
+            for (j in after.indices.reversed()) {
+                common[i][j] = if (before[i] == after[j]) common[i + 1][j + 1] + 1 else maxOf(common[i + 1][j], common[i][j + 1])
+            }
+        }
+        val lines = ArrayList<DiffLine>()
+        var i = 0
+        var j = 0
+        while (i < before.size || j < after.size) {
+            when {
+                i < before.size && j < after.size && before[i] == after[j] -> { i++; j++ }
+                j == after.size || (i < before.size && common[i + 1][j] >= common[i][j + 1]) -> lines.add(removed(before[i++]))
+                else -> lines.add(added(after[j++]))
+            }
+        }
+        return lines
+    }
+
+    private companion object {
+        /** Line pairs compared at most, so a rewritten large file does not hold up the screen. */
+        const val MAX_COMPARED = 250_000L
+    }
+}
 
 data class AgentActivityGroup(
     val running: List<AgentActivity>,
@@ -115,7 +188,11 @@ sealed class TranscriptStatus {
     data object Working : TranscriptStatus()
 
     @Serializable
-    data class Failed(val message: String) : TranscriptStatus()
+    data class Failed(
+        val message: String = "",
+        /** Whether [ChatCommand.Restart] starts the agent again; false from older computers. */
+        val restarts: Boolean = false,
+    ) : TranscriptStatus()
 
     @Serializable
     data class Exited(val message: String) : TranscriptStatus()
@@ -308,7 +385,12 @@ enum class Author {
 data class ChatImage(
     val data: String,
     @SerialName("mime_type") val mimeType: String,
-)
+) {
+    companion object {
+        /** The most base64 text one image carries, as `MAX_IMAGE_DATA` in `sheprd-chat-protocol`. */
+        const val MAX_DATA = 5 * 1024 * 1024
+    }
+}
 
 @Serializable
 data class QuestionAnswer(
@@ -631,7 +713,7 @@ data class ChatPullRequest(
     enum class Action(val wire: String) {
         CREATED("created"), PUSHED("pushed"), EDITED("edited"), COMMENTED("commented"),
         REVIEWED("reviewed"), READY("ready"), MERGED("merged"), CLOSED("closed"),
-        REOPENED("reopened"), OTHER("other");
+        REOPENED("reopened"), VIEWED("viewed"), OTHER("other");
 
         object Serializer : KSerializer<Action> {
             override val descriptor = PrimitiveSerialDescriptor("ChatPullRequestAction", PrimitiveKind.STRING)
@@ -645,5 +727,12 @@ data class ChatPullRequest(
 
     companion object {
         const val LIMIT = 64
+        private val PAGE = Regex("https://github\\.com/([^/]+/[^/]+)/pull/([1-9][0-9]*)")
+
+        /** The pull request a page on github.com shows; null for any other address. */
+        fun ofPage(page: String): ChatPullRequest? {
+            val (repo, number) = PAGE.matchEntire(page)?.destructured ?: return null
+            return ChatPullRequest(number = number.toLongOrNull() ?: return null, repo = repo)
+        }
     }
 }

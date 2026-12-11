@@ -39,6 +39,7 @@ mod navigation_resize;
 mod navigation_scroll;
 mod page_messages;
 mod pages_behaviour;
+mod providers;
 mod quit_saves;
 mod remote_control;
 mod remote_github;

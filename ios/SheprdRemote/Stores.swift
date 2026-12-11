@@ -382,12 +382,43 @@ final class ShortcutStore {
         if migrated { persist() }
     }
 
-    /// No more fit: computers keep at most `TextShortcuts.maxCount`.
+    /// No more fit: computers keep at most `TextShortcuts.maxCount`,
+    /// reserved entries included.
     var isFull: Bool { shortcuts.count >= TextShortcuts.maxCount }
+
+    /// The shortcuts the composer and the shortcut settings show: all but
+    /// reserved entries such as the issue prompt template.
+    var visible: [TextShortcut] { TextShortcuts.visible(shortcuts) }
+
+    /// The issue prompt template the person set, or `nil` for the default.
+    var customIssuePrompt: String? { TextShortcuts.customIssuePrompt(in: shortcuts) }
+
+    /// The issue prompt template in use.
+    var issuePromptTemplate: String { TextShortcuts.issuePromptTemplate(in: shortcuts) }
+
+    /// An issue prompt the person changed but that could not be saved yet,
+    /// such as while every shortcut place is taken. Kept in memory only, so
+    /// leaving and reopening its settings page does not lose it.
+    var unsavedIssuePrompt: String?
+
+    /// Whether saving `template` needs a shortcut place none is free for: a
+    /// custom template takes one, the default (or blank) none.
+    func issuePromptNeedsPlace(_ template: String) -> Bool {
+        let text = template.trimmingCharacters(in: .whitespacesAndNewlines)
+        return customIssuePrompt == nil && isFull
+            && !text.isEmpty && text != IssuePrompt.defaultTemplate
+    }
+
+    /// Sets the issue prompt template, synced like any edit; `nil` (or the
+    /// default text) goes back to the default.
+    func setIssuePrompt(_ template: String?) {
+        edit(TextShortcuts.settingIssuePrompt(template, in: shortcuts))
+    }
 
     /// Adds the shortcut, or replaces the one with its id (keeping its use
     /// count).
     func save(_ shortcut: TextShortcut) {
+        guard !shortcut.isReserved else { return }
         var edited = shortcuts
         if let index = edited.firstIndex(where: { $0.id == shortcut.id }) {
             var updated = shortcut
@@ -419,26 +450,30 @@ final class ShortcutStore {
         edit(edited)
     }
 
+    /// Deletes at `offsets` among the visible pinned or unpinned shortcuts,
+    /// as the settings list shows them; reserved entries stay.
     func delete(pinned: Bool, at offsets: IndexSet) {
-        var pinnedItems = shortcuts.filter(\.pinned)
-        var unpinnedItems = shortcuts.filter { !$0.pinned }
+        var pinnedItems = visible.filter(\.pinned)
+        var unpinnedItems = visible.filter { !$0.pinned }
         if pinned {
             pinnedItems.remove(atOffsets: offsets)
         } else {
             unpinnedItems.remove(atOffsets: offsets)
         }
-        edit(pinnedItems + unpinnedItems)
+        edit(TextShortcuts.keepingReserved(pinnedItems + unpinnedItems, from: shortcuts))
     }
 
+    /// Moves among the visible pinned or unpinned shortcuts, as the
+    /// settings list shows them; reserved entries stay.
     func move(pinned: Bool, from offsets: IndexSet, to destination: Int) {
-        var pinnedItems = shortcuts.filter(\.pinned)
-        var unpinnedItems = shortcuts.filter { !$0.pinned }
+        var pinnedItems = visible.filter(\.pinned)
+        var unpinnedItems = visible.filter { !$0.pinned }
         if pinned {
             pinnedItems.move(fromOffsets: offsets, toOffset: destination)
         } else {
             unpinnedItems.move(fromOffsets: offsets, toOffset: destination)
         }
-        edit(pinnedItems + unpinnedItems)
+        edit(TextShortcuts.keepingReserved(pinnedItems + unpinnedItems, from: shortcuts))
     }
 
     /// A computer's home reported when its copy was edited.

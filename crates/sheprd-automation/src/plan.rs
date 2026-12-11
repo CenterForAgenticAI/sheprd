@@ -198,6 +198,11 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// How many steps remain on the current plan branch (including the next one).
+    pub fn remaining(&self) -> usize {
+        self.steps.len().saturating_sub(self.at)
+    }
+
     /// Whether `call` is the step the plan has next.
     pub fn expects(&self, call: &Call) -> bool {
         self.steps
@@ -249,7 +254,7 @@ impl fmt::Display for Plan {
                 writeln!(
                     f,
                     "    {}",
-                    crate::script::input_label(for_each, trigger.batch)
+                    crate::script::trigger_input_label(&trigger.schedule, for_each, trigger.batch)
                 )?;
             }
             if trigger.steps.is_empty() {

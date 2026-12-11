@@ -9,6 +9,7 @@ use crate::{
         favorites::Favorites,
         github::valid_login,
         pull_requests::{PullRequests, Tone, WorkspacePullRequest},
+        recent_workspace::RecentWorkspace,
         tags::ComputerTags,
     },
     hub::{self, ChatRow, Layout, Summary},
@@ -68,10 +69,18 @@ pub(crate) struct Home {
     /// Older servers leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) shortcuts_ms: Option<u64>,
+    /// What the last workspace a phone made here was made with, which the
+    /// New Workspace form opens with; absent until one is made, and from
+    /// older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recent_workspace: Option<RecentWorkspace>,
     /// Active virtual machine sessions on or borrowed by this computer, and
     /// which chats are using them; older servers leave it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) machines: Vec<super::machines::Machine>,
+    /// Active remote host displays and ADB-connected Android devices; older servers leave it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) displays: Vec<super::displays::Display>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -192,6 +201,10 @@ pub(crate) struct Chat {
 pub(crate) struct ChatSummary {
     pub(crate) connected: bool,
     pub(crate) status: Status,
+    /// Where the chat stands: `starting`, `idle`, `working`, `asking`,
+    /// `sign_in`, `failed`, or `exited`; absent from older computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) standing: Option<sheprd_chat_protocol::Standing>,
     /// The oldest permission request waiting.
     pub(crate) question: Option<Permission>,
     pub(crate) questions: usize,
@@ -462,6 +475,7 @@ impl From<Summary> for ChatSummary {
     fn from(summary: Summary) -> Self {
         Self {
             connected: summary.connected,
+            standing: Some(summary.standing),
             status: summary.status,
             question: summary.question,
             questions: summary.questions,
@@ -680,7 +694,9 @@ impl Home {
             working: Some(layout.working),
             tags: Some(tags),
             shortcuts_ms: Some(shortcuts_ms),
+            recent_workspace: None,
             machines: Vec::new(),
+            displays: Vec::new(),
             version: Some(version.to_owned()),
             workspaces,
         }

@@ -114,6 +114,15 @@ one agent stays on. A chat started by name, as `sheprd chat new codex` does,
 still starts. The phone's agent menu comes from the chat's own program and is
 not narrowed.
 
+A Pi chat starts the pi-family program picked in **Settings > Chat > Pi
+program** (`chat.pi_program`, default `pi`): pi itself, Pi-Bolt, or pig,
+builds of pi under their own names that speak its protocol. A chat falls back
+to the other installed programs when the picked one is missing:
+
+```sh
+sheprd config set chat.pi_program pi-bolt
+```
+
 ## Chats in Herdr 2 panes
 
 In a Herdr 2 (herdr-core) tab, starting a chat from the tab strip's launcher
@@ -127,6 +136,39 @@ in herdr-core. Because herdr-core keeps the label, the chat view comes back
 after a restart and appears in every window that shows the pane.
 `sheprd-acp` reports its status to herdr-core with OSC 7501, so the pane's
 activity dot behaves as it does in Herdr.
+
+### Status marks
+
+`Transcript::standing` in `sheprd-chat-protocol` is the one reading of where a
+chat stands. `sheprd-acp` reports it, and the window's marks show it:
+
+- **Reports.** A permission request, a question, a sign-in, and a failed
+  session all reach Herdr 1 as `blocked`; a chat still starting is `idle`, so
+  its start is not announced as a finished turn. An agent that exited is `idle`
+  too, unless it quit signed out: signing in is what starts it again. A report Herdr does not take
+  is sent again every two seconds until it does.
+- **Marks.** While the window is attached to a chat, its agent row, tab,
+  workspace, and Overview row show the chat's own standing
+  (`sidebar/agents/live.rs`). The daemon's status stands for agents with no
+  chat here, for observed agents, and for whether a finished turn was seen.
+- **Work past the turn.** A background shell or sub-agent keeps an idle
+  agent's row, tab, and workspace on the working mark. A finished turn not yet
+  seen stays `done` on the tab and workspace, and in the Overview a finished
+  turn counts as finished whatever still runs.
+
+- **Detail.** A chat's agent row ends with a word: how long its turn has run
+  (by the minute, as the sidebar is cached), Question, Permission, Sign in,
+  Failed, Starting, how much still runs past the turn, or how long ago it
+  answered. A failed chat, one starting, and one with only background work
+  draw marks of their own in every status set. A tab or workspace draws one
+  only when it holds for each of its agents in that status, so a failure never
+  hides a question.
+- **Restart.** A failed status says whether the agent `restarts`; then
+  `Command::Restart` starts it again in its own session. The phone apps offer
+  it on the chat's row.
+
+Sounds, notifications, the app badge, lock release, waits, and the order of
+the agents list follow the reported status, never the marks.
 
 The window attaches to this computer's core and cores on saved SSH, cloud,
 and WSL hosts. The host's own ACP opens its endpoint through the existing
@@ -535,7 +577,9 @@ composer shows that meter in its header, when the pane is wide enough.
 
 During a turn, the tool activity pane above the composer shows up to five rows.
 Its header counts the turn's calls and how many are running, waiting, failed,
-and done. By default, **Timeline** shows calls in the order they started; scroll
+and done. Click the tool count to collapse or expand the list.
+The chat keeps this choice for later turns in the same session.
+By default, **Timeline** shows calls in the order they started; scroll
 up to read earlier calls and click **Latest** to follow new calls again.
 **By tool** groups calls by kind, and commands by the program they
 run (`git`, `cargo`, `bun`), so an agent that runs everything through one shell
@@ -544,7 +588,7 @@ a command that starts with `cd DIR &&` shows the folder as a tag before what
 ran there. A group keeps pending, running, failed and stopped states visible even
 when a newer call succeeds. Expand the group to inspect individual calls.
 A running call shows how long it has run.
-Screen readers can expand and collapse both groups and completed-turn summaries.
+Screen readers can expand and collapse the list and its groups.
 At the end of the turn, click the tool-call count beneath the
 reply to reopen the pane. Selecting a call opens its original card at its place
 in the conversation. Permission requests stay beside the composer.
@@ -606,9 +650,10 @@ the **Plan** section; an assistant's Markdown checklist does not. Child tasks
 remain separate from the parent's plan. Sheprd does not enable agent tools
 or change OpenCode configuration automatically.
 
-**Pull requests** lists each pull request the agent created, pushed to,
-commented on, reviewed, merged, or closed in this chat, newest first; a click
-opens it in Sheprd's Pull requests section when that lists it, else on GitHub.
+**Pull requests** shows the pull request of the branch the chat's workspace has
+out and, muted under **Mentioned**, every other one the agent worked on or read
+in this chat, newest first; a click opens it in Sheprd's Pull requests section
+when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
@@ -662,7 +707,15 @@ long_message_lines = 12      # 1–999
 
 Write normal Markdown and TeX in user and agent messages. Rich chat supports
 headings, lists, links, aligned tables with horizontal scrolling, Mermaid and
-Graphviz diagrams, attached images, and explicitly loaded remote pictures. Conversation prose uses
+Graphviz diagrams, attached images, and explicitly loaded remote pictures.
+A Markdown image's alt text and optional quoted title
+(`![Variant A · glass pill](/path/a.png "Matches the viewer's buttons")`) render
+as a caption over the image in the conversation and in the full-screen viewer,
+so agents do not need to bake labels into screenshots or mockups. Hovering an
+image or opening it full screen offers **Copy** (pasteboard, `Cmd/Ctrl+C` in the
+viewer) and **Download** (`Cmd/Ctrl+S` in the viewer); local file attachment
+cards offer **Download** and **Copy** alongside **Open** and **Show in
+Finder**/**Show in Folder**. Conversation prose uses
 the UI font (the terminal font in **Terminal** layout), at the terminal's
 configured font size with the same zoom controls. Inline code and code fences
 use the terminal font. Code blocks
@@ -776,7 +829,8 @@ of them. A host without the program is skipped.
 Automations can run on a chat too. When the chat's host has an approved
 automation whose trigger runs `for_each = "pr"` (see
 [Automations](automations.md)), an automations button shows beside the
-shortcuts button. Its popover names the chat's pull request, switches between
+shortcuts button. Its popover names the chat's pull request, the last the
+agent worked on rather than only read, switches between
 **This chat's PR** and **All open PRs**, and lists those automations, each
 with **Run**. **This chat's PR** runs the trigger once, for the pull request of
 the agent in this pane (`sheprd-automate run-now SCRIPT --trigger NAME --pane
@@ -888,7 +942,13 @@ All 214 tests pass.
 - `:::slam`, `:::loud`, `:::gentle`, and `:::ink`, closed by `:::`, play on the
   Markdown between them. Invisible ink (`ink`) hides its text under moving
   specks until the pointer is over it. A message holds at most eight; one
-  still streaming reaches the end of the message.
+  still streaming reaches the end of the message. Agents do not always write
+  the fences on lines of their own, so two slips still play: a second effect
+  name picks the effect (`:::slam loud` is `:::loud`), and the text and its
+  closing `:::` may share the opening's line
+  (`:::loud Rotate the key. :::`) or end the text's last line
+  (`Rotate the key. :::`). The `:::` needs a space before it there, so
+  `2:::` stays text.
 - A line `::balloons`, `::celebration`, `::confetti`, `::echo`,
   `::fireworks`, `::lasers`, `::love`, `::spotlight`, or `::zap` plays over
   the chat's own pane for three to five seconds. In `zap`, the message's first
@@ -910,7 +970,17 @@ directives as text, though its size spans still apply. Each effect plays once,
 as its message arrives: a transcript loaded, reopened, or received again after
 reconnecting shows each message at rest, with a **Replay** link under it. With
 the system's reduce motion setting on, nothing moves, and invisible ink still
-hides until hovered. The agent learns the syntax from the note Sheprd sends
+hides until hovered.
+
+Every reader of a reply reads a directive line the same way: the desktop
+chat, terminal views, and push excerpts through
+`sheprd_chat_protocol::directive`, and the iPhone and iPad app
+(`Chat/Effects/ChatDirective.swift`) and Android app (`ChatDirective.kt`)
+through ports of it. All of them run the cases in
+`ios/SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/chat_directives.json`,
+so a change to the syntax starts there.
+
+The agent learns the syntax from the note Sheprd sends
 with the first prompt on a desktop (`desktop.md` and `remote.md` in
 `crates/sheprd-acp/prompts`) and in the iPhone and iPad app (`phone-app.md`).
 
@@ -972,16 +1042,22 @@ ChatGPT services such as account history, voice/video chat or hosted tools.
 
 When a reply ends a turn and the person's next message is obvious, such as
 committing finished work, the agent may end it with a hidden line suggesting
-that message:
+that message. When two or three are each likely, it gives each on its own
+line, the likeliest first:
 
 ```markdown
 Tests pass and the branch is pushed.
 ::next Commit and open a PR
+::next Run it 50 times to confirm
+::next Apply the fix to iOS too
 ```
 
-The iPhone and iPad app and the Android app show it as a button above the
-composer that sends it as a prompt; long-pressing puts it in the composer to
-edit. Every client hides the line, whether or not it offers the button: the
+The iPhone and iPad app and the Android app show them above the composer:
+one suggestion as a single button, several as a card with one row each, the
+first one emphasised. Tapping a row sends it as a prompt; long-pressing puts
+it in the composer to edit; ✕ dismisses them all. The desktop chat shows them
+as chips above an empty composer: a click sends one, Option-click puts it in
+the composer, and ✕ dismisses them. Every client hides the lines: the
 desktop chat, the terminal chat view, the phone web app, voice reading, a
 list row's excerpt, and a push's text. The rule for a line
 (`sheprd_chat_protocol::next_step`) is shared by every Rust reader:
@@ -990,15 +1066,52 @@ list row's excerpt, and a push's text. The rule for a line
   and is `::next`, then at least one space or tab, then the suggestion,
   trimmed. A bare `::next` suggests nothing but is still hidden.
 - Inside a bubble effect or an interaction block, the same rule holds.
-- The last suggestion in a reply wins. One longer than 200 characters is
-  dropped, not cut, and its line is still hidden.
+- A reply offers its suggestions in the order written, exact repeats
+  dropped, three at most; the first is the main one. One longer than 200
+  characters is dropped, not cut, and its line is still hidden.
 
-A client that shows the button sets `suggests` in each prompt's origin, and
-only then does the agent's note ask for the line ([What the agent is
+A client that shows the suggestions sets `suggests` in each prompt's origin,
+and only then does the agent's note ask for the lines ([What the agent is
 told](#what-the-agent-is-told)). A finished turn's push carries this turn's
-suggestion as `next`, under excerpt privacy only, which the phone offers as a
-notification action ([iOS app plan](ios-app-plan.md#notifications-exactly)).
-The desktop chat does not offer the button yet.
+main suggestion as `next` and the others as `more`, under excerpt privacy
+only, which the phone offers as notification actions ([iOS app
+plan](ios-app-plan.md#notifications-exactly)). `more` is dropped before
+`next` when the push does not fit. Android shows at most three buttons on a
+notification, so the other suggestions take whatever buttons the main
+suggestion, Reply, and Open PR leave.
+
+### Action buttons
+
+When a reply hands the person something to open, such as an over-the-air
+install, a pull request, or a preview, the agent may offer it as a button,
+one per line:
+
+```markdown
+The Android build is ready.
+::button[Install with OTA](https://example.com/ota/abc)
+::button[Open the PR](https://github.com/o/r/pull/1)
+```
+
+The desktop chat, the iPhone and iPad app, the Android app, and the phone
+web app draw these as pill buttons. Consecutive button lines, blank lines between them allowed,
+make one wrapping row whose first button is the primary one. A tap opens the
+link exactly as the same link in prose would, under the same rules for
+`sheprd://` links, shared files, and install links. The rule for a line
+(`sheprd_chat_protocol::action_button`) is shared by every Rust reader, and
+the apps mirror it:
+
+- It sits outside a code fence, indented by three spaces at most and no
+  tab, and is `::button[label](url)` with nothing after it but spaces.
+- The label is 1 to 40 characters without brackets; the destination has no
+  spaces or parentheses and is at most 2,048 bytes. Any other line shows as
+  written.
+- A reply draws at most 8 buttons; later button lines show as links.
+- A destination the client would not open from prose shows as a link, not a
+  button: the web app opens only `http(s)` and `mailto:`.
+
+Where buttons cannot be drawn, a line still reads well: the terminal chat
+view shows `▸` and a link, and a push or a list row's excerpt and voice
+reading use its label.
 
 ## Voice mode
 

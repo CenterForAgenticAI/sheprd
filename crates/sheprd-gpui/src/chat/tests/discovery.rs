@@ -176,12 +176,8 @@ fn a_chat_on_screen_attaches_past_the_bound() {
     let bounded = discovery::bounded(targets, |pane| u8::from(pane != last));
     let kept: Vec<_> = bounded.iter().map(|t| t.pane_id.as_str()).collect();
     assert_eq!(kept.len(), MAX_CHATS);
-    assert_eq!(kept[..MAX_CHATS - 1], panes[..MAX_CHATS - 1]);
-    assert_eq!(
-        kept[MAX_CHATS - 1],
-        last,
-        "order is kept, the shown chat last"
-    );
+    assert_eq!(kept[0], last, "the shown chat is ordered first");
+    assert_eq!(kept[1..], panes[..MAX_CHATS - 1]);
 }
 
 #[test]
@@ -383,7 +379,7 @@ fn hidden_chats_holding_files_never_crowd_out_the_one_on_screen() {
     let kept = discovery::bounded(targets, |pane| if pane == shown { 0 } else { 1 });
     assert_eq!(kept.len(), MAX_CHATS);
     assert_eq!(
-        kept.last().map(|t| t.pane_id.as_str()),
+        kept.first().map(|t| t.pane_id.as_str()),
         Some(shown.as_str())
     );
 }

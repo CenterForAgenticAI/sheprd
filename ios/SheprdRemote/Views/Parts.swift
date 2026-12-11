@@ -1,149 +1,13 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// An agent's mark: its logo, the one Sheprd and the web app draw
-/// (`assets/icons/agent-*.svg`), on its brand's color, or on a plain tile
-/// for marks without one.
-struct AgentIcon: View {
-    var agent: String?
-    var size: CGFloat = 28
-
-    private var look: (mark: String, tile: AnyShapeStyle, ink: Color) {
-        let mark = AgentMark.named(agent)
-        let brand: [String: Color] = [
-            "claude": Color(red: 0xD9 / 255, green: 0x64 / 255, blue: 0x3A / 255),
-            "codex": Color(red: 0x11 / 255, green: 0x11 / 255, blue: 0x11 / 255),
-            "gemini": Color(red: 0x3B / 255, green: 0x7C / 255, blue: 0xF0 / 255),
-            "copilot": Color(red: 0x6E / 255, green: 0x40 / 255, blue: 0xC9 / 255),
-        ]
-        guard let tile = brand[mark] else { return (mark, AnyShapeStyle(.fill.secondary), .primary) }
-        return (mark, AnyShapeStyle(tile), .white)
-    }
-
-    var body: some View {
-        let look = look
-        Image("Agents/\(look.mark)")
-            .resizable()
-            .renderingMode(.template)
-            .scaledToFit()
-            .foregroundStyle(look.ink)
-            .frame(width: size * 0.62, height: size * 0.62)
-            .frame(width: size, height: size)
-            .background(look.tile, in: .rect(cornerRadius: size * 0.28))
-            .accessibilityLabel(agent ?? "Agent")
-    }
-}
-
-/// Sheprd's working orbit: a faint ring with an arc turning on it once
-/// every `period`. Every orbit reads the same clock, so all working
-/// agents turn in step, as on the desktop. Held still under Reduce Motion.
-struct WorkingOrbit: View {
-    var color: Color = Home.AgentStatus.working.color
-    var lineWidth: CGFloat = 1.8
-    @Environment(\.accessibilityReduceMotion) private var still
-
-    /// One turn, as the desktop's spinner takes.
-    static let period = 0.9
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
-            let turn = still ? 0 : context.date.timeIntervalSinceReferenceDate
-                .truncatingRemainder(dividingBy: Self.period) / Self.period
-            ZStack {
-                Circle().stroke(color.opacity(0.3), lineWidth: lineWidth)
-                // A quarter of the way round, as `status-orbit.svg` draws it.
-                Circle().trim(from: 0, to: 0.25)
-                    .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                    .rotationEffect(.degrees(-90 + 360 * turn))
-            }
-        }
-        .accessibilityLabel("Working")
-    }
-}
-
-extension Home.AgentStatus {
-    /// The color Sheprd's sidebar gives this status in its default
-    /// palette: red for blocked, yellow for working, teal for done, green
-    /// for idle.
-    var color: Color {
-        switch self {
-        case .blocked: .red
-        case .working: .yellow
-        case .done: .teal
-        case .idle: .green
-        case .unknown: .secondary
-        }
-    }
-    /// The shape used alongside or in place of color when Differentiate
-    /// Without Color is enabled: none while idle or unknown.
-    var railSymbol: String? {
-        switch self {
-        case .blocked: "exclamationmark.circle.fill"
-        case .working: "ellipsis.circle.fill"
-        case .done: "checkmark.circle.fill"
-        case .idle, .unknown: nil
-        }
-    }
-}
-
-/// A slim leading status rail on an agent row: red when it needs you,
-/// yellow while working, teal when done, and hidden while idle or unknown.
-/// When Differentiate Without Color is enabled, draws a distinct SF Symbol
-/// instead of a bare colored capsule so status does not rely on color alone.
-struct StatusRail: View {
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
-    var status: Home.AgentStatus
-    var asking = false
-
-    private var shown: Home.AgentStatus { asking ? .blocked : status }
-
-    var body: some View {
-        if let symbol = shown.railSymbol {
-            if differentiateWithoutColor {
-                Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(shown.color)
-                    .frame(width: 12, height: 12)
-                    .accessibilityLabel(shown.label)
-            } else {
-                Capsule()
-                    .fill(shown.color)
-                    .frame(width: 3.5)
-                    .accessibilityLabel(shown.label)
-            }
-        }
-    }
-}
-
-/// Places a row's leading `StatusRail` in the leading margin, stepping out
-/// slightly further for the 12pt glyph when Differentiate Without Color is on.
-private struct LeadingStatusRailModifier: ViewModifier {
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
-    var status: Home.AgentStatus
-    var asking = false
-
-    func body(content: Content) -> some View {
-        content.overlay(alignment: differentiateWithoutColor ? .topLeading : .leading) {
-            StatusRail(status: status, asking: asking)
-                .padding(.vertical, differentiateWithoutColor ? 4 : 2)
-                .offset(x: differentiateWithoutColor ? -15 : -11)
-        }
-    }
-}
-
-private extension View {
-    func leadingStatusRail(status: Home.AgentStatus, asking: Bool = false) -> some View {
-        modifier(LeadingStatusRailModifier(status: status, asking: asking))
-    }
-}
-
 /// Compact unread dot paired with a row's trailing timestamp.
 private struct InlineUnreadDot: View {
     var body: some View {
         Circle()
             .fill(.tint)
-            .frame(width: 7, height: 7)
-            .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 3.5 }
+            .frame(width: Tokens.Size.unreadDot, height: Tokens.Size.unreadDot)
+            .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + Tokens.Size.unreadDot / 2 }
             .accessibilityLabel("Unread")
     }
 }
@@ -203,6 +67,41 @@ private struct AgentLabels: View {
     }
 }
 
+/// The button under a chat row that waits on the person: Sign in opens the
+/// chat, where the sign-in card is, and Restart agent starts an agent that
+/// stopped again, off while the restart is on its way.
+private struct StatusActionButton: View {
+    @Environment(AppModel.self) private var model: AppModel?
+    @Environment(\.routeOpener) private var opener
+    @Environment(\.stackPush) private var stack
+    @Environment(\.appFont) private var appFont
+    var item: ChatItem
+    var action: ChatStatusLine.Action
+
+    var body: some View {
+        switch action {
+        case .signIn:
+            // Off a stack's path the row itself is the only link.
+            if let push = opener?.open ?? stack?.push {
+                button { push(.chat(item.key, title: item.chat.title)) }
+            }
+        case .restart, .restarting:
+            button { Task { await model?.restart(item.key) } }
+        }
+    }
+
+    private func button(_ run: @escaping @MainActor () -> Void) -> some View {
+        Button(action: run) {
+            Text(action.title).font(appFont.font(for: .subheadline, weight: .semibold))
+        }
+        .buttonKind(.secondary)
+        .disabled(!action.isEnabled)
+        .frame(minHeight: Tokens.Size.tapTargetIOS)
+        .contentShape(.rect)
+        .padding(.top, Tokens.Space.xxs)
+    }
+}
+
 struct ChatRowLabel: View {
     @Environment(\.appFont) private var appFont
     @AppStorage(RowLines.key) private var lines = RowLines.detailDefault
@@ -217,11 +116,13 @@ struct ChatRowLabel: View {
     var showsPullRequest = true
 
     var body: some View {
-        // Pure typographic hierarchy: title + time, full-width preview,
-        // and a quiet worktree · host footer with the pull request pill.
+        let line = item.statusLine
+        // Pure typographic hierarchy: title + time, status line, full-width
+        // preview, and a quiet worktree · host footer with the pull request
+        // pill.
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(title).lineLimit(RowLines.clamped(titleLines))
+                RowMarkdownText.text(title).lineLimit(RowLines.clamped(titleLines))
                     .font(appFont.font(for: .body, weight: item.unread ? .semibold : .regular))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if item.drafted {
@@ -231,16 +132,12 @@ struct ChatRowLabel: View {
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if item.unread { InlineUnreadDot() }
-                    if item.working, let started = item.chat.summary?.turnStartedMs {
-                        Text(timerInterval: Date(timeIntervalSince1970: Double(started) / 1000)...Date.distantFuture, countsDown: false)
-                            .font(.footnote.monospacedDigit().weight(.medium))
-                            .foregroundStyle(Home.AgentStatus.working.color)
-                            .fixedSize()
-                    } else if !item.needsYou, let date = item.lastAnswer {
+                    if !line.carriesTime, let date = item.lastAnswer {
                         LastAnswer(date: date, unread: item.unread)
                     }
                 }
             }
+            StatusLine(line: line)
             detail
                 .font(appFont.font(for: .subheadline))
                 .foregroundStyle(item.unread ? .primary : .secondary)
@@ -254,10 +151,11 @@ struct ChatRowLabel: View {
                 showsWorkspace: showsWorkspace,
                 showsPullRequest: showsPullRequest
             )
+            if let action = line.action { StatusActionButton(item: item, action: action) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // In the row's leading margin, so active and idle rows share one text edge.
-        .leadingStatusRail(status: item.chat.status, asking: item.question != nil)
+        .leadingStatusRail(status: line.rail ?? .idle, dashed: line.dashedRail, spoken: false)
     }
 
     private var title: String { RowText.title(of: item) }
@@ -267,8 +165,8 @@ struct ChatRowLabel: View {
     /// The preview line under the title (`RowText.detail`).
     private var detail: Text {
         let (symbol, said) = RowText.detail(of: item)
-        let text = said ?? RowText.emptyLine(item)
-        guard let symbol else { return Text(text) }
+        let text = RowMarkdownText.text(said ?? RowText.emptyLine(item))
+        guard let symbol else { return text }
         return Text("\(Image(systemName: symbol)) \(text)")
     }
 }
@@ -355,7 +253,7 @@ enum RowPlace {
     /// merged, so a row whose badge is hidden still says it is done.
     static func name(of workspace: Home.Workspace) -> AttributedString {
         var name = AttributedString(workspace.label)
-        if workspace.merged { name.foregroundColor = Home.PullRequest.Tone.merged.color }
+        if workspace.merged { name.foregroundColor = Home.PullRequest.Tone.merged.ink }
         return name
     }
 
@@ -375,7 +273,7 @@ enum RowPlace {
     static func workspace(_ workspace: Home.Workspace) -> Text {
         let base = Text(workspace.label).fontWeight(.medium)
         if workspace.merged {
-            return base.foregroundStyle(Home.PullRequest.Tone.merged.color)
+            return base.foregroundStyle(Home.PullRequest.Tone.merged.ink)
         }
         return base.foregroundStyle(Color.primary.opacity(0.78))
     }
@@ -498,7 +396,7 @@ struct AnswerCard: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Text("Needs you")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(Home.AgentStatus.blocked.color)
+                                .foregroundStyle(Home.AgentStatus.blocked.ink)
                                 .fixedSize()
                         }
                         if let place = RowPlace.place(workspace: item.workspace, computer: item.computer.name) {
@@ -577,6 +475,21 @@ extension AppModel {
         guard await OwnerCheck.allows(option) else { return nil }
         Feedback.shared.touch(.send)
         return await fleet.send(.answer(permission: question.id, option: option.id), to: key)
+    }
+}
+
+extension AppModel {
+    /// Starts `key`'s stopped agent again and tells why when it was not;
+    /// the row says it is on its way until the chat shows it. Whether the
+    /// computer took it.
+    @discardableResult
+    func restart(_ key: PaneKey) async -> Bool {
+        guard !fleet.pending.restarting(key) else { return true }
+        Feedback.shared.touch(.tap)
+        guard let problem = await fleet.send(.restart, to: key) else { return true }
+        noticeTitle = String(localized: "Agent not restarted")
+        notice = problem
+        return false
     }
 }
 

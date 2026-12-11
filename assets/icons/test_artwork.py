@@ -47,6 +47,15 @@ class ArtworkTests(unittest.TestCase):
         self.assertEqual(source.find(f"{SVG}g").get("fill"), "#fff8f0")
         self.assertEqual([stop.get("stop-color") for stop in source.iter(f"{SVG}stop")], ["#df4b62", "#991f43"])
 
+    def test_ember_uses_the_canonical_paw_geometry(self):
+        source = (ASSETS / "sheprd-avatar.svg").read_text()
+        dark = (ASSETS / "sheprd-ember.svg").read_text()
+        self.assertEqual(dark, GENERATOR["ember_artwork"](source))
+        paw = ET.fromstring(source).find(f"{SVG}g")
+        ember = ET.fromstring(dark).find(f"{SVG}g")
+        self.assertEqual([(e.tag, e.attrib) for e in paw], [(e.tag, e.attrib) for e in ember])
+        self.assertEqual(ember.get("fill"), "url(#ember)")
+
     def test_windows_containers_have_all_native_png_sizes(self):
         for name in ("Sheprd.ico", "Sheprd-worktree.ico"):
             data = (ASSETS / name).read_bytes()

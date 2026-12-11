@@ -2933,10 +2933,21 @@ without a GitHub remote has no GitHub source; the header says "no GitHub
 remote" when none of them has one.
 
 - **Issues** lists open GitHub or GitLab issues and beads together, grouped by
-  priority. A bead's children sit under it. The **Filters** button unfolds a
+  priority: a bead's own, else the most urgent priority label an issue
+  carries, such as `P0-critical`, `priority/p1`, or a team's `hp:P0` (`P`
+  and a number as the label's last part, after any `:` or `/`). A bead's
+  children sit under it. The **Filters** button unfolds a
   column narrowing to items with a run, blocked ones, one source, or one
-  label; folded, the filters in use show as chips that clear them. Five sorts
-  are offered. Search matches every word you type across title, id, author,
+  label; folded, the filters in use show as chips that clear them. Once an
+  account reads a repository, scope tabs above the list show **Assigned to
+  me**, **Opened by me**, **Unassigned**, and **Everyone**, each with its
+  count, matched to the account reading each repository: its GitHub login,
+  the username GitLab says its token signs in as, or on Azure DevOps the
+  reader's identity, which namesakes do not share. Each tab lists every
+  matching issue on its own line, including children of folded beads.
+  Until you pick one, the list opens on Assigned to me while anything is
+  assigned to you, else on Everyone. Issues listed before an update show
+  their assignees after the next full sync. Five sorts are offered. Search matches every word you type across title, id, author,
   labels, state, and body, case-insensitively unless a word has a capital, and
   keeps a match's parents in view. **Start agent** on a row opens the dispatch
   dialog.
@@ -3837,17 +3848,21 @@ and opens the page in that workspace, once per request:
   `0.0.0.0`) is forwarded first, as `sheprd ports open` does, and the tab
   shows the forwarded `127.0.0.1` port with the same path and query.
 - Only `browser open` and `browser reload` work from a host; every other
-  command exits 8. Files on the host are not shown: serve their folder (for
-  example `python3 -m http.server 8000`) and open its port. Addresses are
-  limited to 960 characters.
+  command exits 8. A file on the host opens too: the shim sends its absolute
+  path, and the window fetches the page and the files beside it that it
+  loads over its own connection to the host, as the page asks, confined to
+  the page's folder (see `docs/remote-core-browser.md`). Addresses and paths
+  are limited to 960 characters.
 - Notes you send on such a page are typed into the agent's pane once it is
   idle, as for a local agent; `browser feedback` cannot reach the app from
   the host.
 - Anything on the host that can run `herdr` can set the same tokens, so a
-  request can do no more than open an http or https page in the workspace
-  that carries it, or reload the tabs its pane opened. A bad address is
-  refused with a notice in the window.
-- Every Sheprd connected to the host acts on the request, and a request
+  request can do no more than open an http or https page, or a file in a
+  folder of that host, in the workspace that carries it, or reload the tabs
+  its pane opened. A bad address is refused with a notice in the window.
+- Every Sheprd connected to the host acts on the request (a Herdr 2 request
+  goes to the window the person used last; see `docs/remote-core-browser.md`),
+  and a request
   made while no window is connected is dropped when its tokens expire. Each
   request names its own tokens, so requests made together from several panes
   all open; a workspace holds at most 32 tokens, so a burst of long addresses

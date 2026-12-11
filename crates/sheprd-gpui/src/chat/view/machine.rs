@@ -6,7 +6,7 @@
 //!
 //! Zero frames are captured while the panel is closed, paused, or off screen.
 
-mod ripple;
+pub(super) mod ripple;
 use ripple::{RIPPLE_DURATION, paint_click_ripple};
 
 use super::Hues;
@@ -54,7 +54,7 @@ struct Watch {
     dismissed: bool,
     tall: bool,
     cadence: Cadence,
-    frame: Option<Arc<Image>>,
+    frame: Option<ImageSource>,
     frame_size: (u32, u32),
     hash: Option<String>,
     frame_bytes: usize,
@@ -315,7 +315,7 @@ impl SheprdWindow {
             match snap.status {
                 StreamStatus::Streaming | StreamStatus::Connecting => {
                     if let Some(streamed) = snap.frame {
-                        frame = Some(streamed.image.clone());
+                        frame = Some(streamed.texture.clone().into());
                         frame_size = (streamed.width, streamed.height);
                         frame_bytes = streamed.jpeg.len();
                         problem = None;
@@ -326,17 +326,18 @@ impl SheprdWindow {
                                 0
                             };
                         // Persist pushed frame in `Watch` so pausing freezes the last image.
-                        if let Some(watch) = cx
+                        let replaced = cx
                             .default_global::<ChatMachineWatches>()
                             .0
                             .get_mut(&pane_id)
-                        {
-                            watch.frame = frame.clone();
-                            watch.frame_size = frame_size;
-                            watch.frame_bytes = frame_bytes;
-                            watch.hash = Some(streamed.hash.clone());
-                            watch.problem = None;
-                        }
+                            .and_then(|watch| {
+                                watch.frame_size = frame_size;
+                                watch.frame_bytes = frame_bytes;
+                                watch.hash = Some(streamed.hash.clone());
+                                watch.problem = None;
+                                std::mem::replace(&mut watch.frame, frame.clone())
+                            });
+                        retire_frame(replaced, &streamed.texture, cx);
                     }
                 }
                 StreamStatus::Unsupported => {
@@ -344,7 +345,7 @@ impl SheprdWindow {
                 }
                 StreamStatus::Failed(msg) => {
                     if let Some(streamed) = snap.frame {
-                        frame = Some(streamed.image.clone());
+                        frame = Some(streamed.texture.clone().into());
                         frame_size = (streamed.width, streamed.height);
                         frame_bytes = streamed.jpeg.len();
                         if let Some(watch) = cx
@@ -907,10 +908,10 @@ impl SheprdWindow {
                             watch.frame_size = (captured.width, captured.height);
                             if let Some(bytes) = captured.jpeg {
                                 watch.frame_bytes = bytes.len();
-                                watch.frame = Some(Arc::new(Image::from_bytes(
-                                    ImageFormat::Jpeg,
-                                    bytes.to_vec(),
-                                )));
+                                watch.frame = Some(
+                                    Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes.to_vec()))
+                                        .into(),
+                                );
                                 true
                             } else {
                                 false
@@ -960,9 +961,19 @@ pub(crate) fn seed_preview(
     watch.open = true;
     watch.tall = tall;
     watch.running = true;
-    watch.frame = Some(Arc::new(Image::from_bytes(ImageFormat::Png, png_bytes)));
+    watch.frame = Some(Arc::new(Image::from_bytes(ImageFormat::Png, png_bytes)).into());
     watch.frame_size = frame_size;
     watch.frame_bytes = frame_bytes;
     watch.drawn = Instant::now();
     watches.0.insert(pane_id.to_owned(), watch);
+}
+
+/// Frees the stream texture a viewer stopped showing, unless it is the one it
+/// shows now.
+pub(super) fn retire_frame(replaced: Option<ImageSource>, shown: &Arc<RenderImage>, cx: &mut App) {
+    if let Some(ImageSource::Render(old)) = replaced
+        && !Arc::ptr_eq(&old, shown)
+    {
+        stream::texture::retire(old, cx);
+    }
 }

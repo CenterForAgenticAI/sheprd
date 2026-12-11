@@ -5,6 +5,7 @@ fn the_service_keeps_the_directories_it_was_installed_with() {
     let paths = Paths {
         state: PathBuf::from("/custom/state 100%/herdr-automate"),
         config: PathBuf::from("/custom/config/herdr-automate"),
+        worktree_rail: None,
     };
     let Ok(service) = describe(Path::new("/opt/herdr-automate"), &paths) else {
         // No home directory to put the service in.

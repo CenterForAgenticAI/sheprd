@@ -9,8 +9,8 @@ use crate::{
     pin::{self, Pin, SERVER_NAME, client_transport},
     web_share::{AcmeValue, INCOMING_WEB, VISITOR_LEN, decode_visitor},
     wire::{
-        self, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, InvitationId, KEY_LEN, Key, Message, Request,
-        Status,
+        self, DeleteToken, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, INVITATION_ID_LEN, InvitationId,
+        KEY_LEN, Key, Message, Request, Status,
     },
 };
 use p256::ecdsa::{Signature, SigningKey, signature::Signer as _};
@@ -19,7 +19,7 @@ use std::{net::SocketAddr, sync::Arc};
 
 mod reach;
 pub use reach::{
-    first_reachable, reach, reach_listen, reach_listen_info, reach_pinned, reach_share,
+    fetch_info, first_reachable, reach, reach_listen, reach_listen_info, reach_pinned, reach_share,
     reach_with_info,
 };
 
@@ -422,4 +422,67 @@ pub async fn dial(
         .await?;
     expect_ok(&mut recv).await?;
     Ok((send, recv))
+}
+
+/// Uploads an encrypted static session snapshot (and optional PNG card) to the
+/// relay over `connection`, so it stays available for `seconds` even after the
+/// publisher disconnects.
+#[allow(clippy::too_many_arguments)]
+pub async fn publish_static(
+    connection: &Connection,
+    token: &[u8],
+    id: InvitationId,
+    seconds: u32,
+    delete_hash: [u8; 32],
+    sealed: &[u8],
+    card: Option<(InvitationId, &[u8])>,
+) -> Result<()> {
+    let payload_len = u32::try_from(sealed.len()).map_err(|_| Error::Malformed)?;
+    let (card_id, card_len) = match card {
+        Some((cid, png)) => (cid, u32::try_from(png.len()).map_err(|_| Error::Malformed)?),
+        None => ([0; INVITATION_ID_LEN], 0),
+    };
+    let request = Request::PublishStatic {
+        id,
+        seconds,
+        delete_hash,
+        payload_len,
+        card_id,
+        card_len,
+        token: token.to_vec(),
+    };
+    let encoded = request.encode().map_err(|_| Error::Malformed)?;
+    let (mut send, mut recv) = connection.open_bi().await?;
+    send.write_all(&encoded).await?;
+    expect_ok(&mut recv).await?;
+    send.write_all(sealed).await?;
+    if let Some((_, png)) = card {
+        send.write_all(png).await?;
+    }
+    let _ = send.finish();
+    expect_ok(&mut recv).await
+}
+
+/// Deletes a previously published static snapshot (and its card) early.
+/// Returns `Ok(true)` when deleted, `Ok(false)` when already absent/expired.
+pub async fn delete_static(
+    connection: &Connection,
+    token: &[u8],
+    id: InvitationId,
+    delete_token: &DeleteToken,
+) -> Result<bool> {
+    let request = Request::DeleteStatic {
+        id,
+        delete_token: *delete_token,
+        token: token.to_vec(),
+    };
+    let encoded = request.encode().map_err(|_| Error::Malformed)?;
+    let (mut send, mut recv) = connection.open_bi().await?;
+    send.write_all(&encoded).await?;
+    let _ = send.finish();
+    match status(&mut recv).await? {
+        Status::Ok => Ok(true),
+        Status::Offline => Ok(false),
+        other => Err(Error::Refused(other)),
+    }
 }

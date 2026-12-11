@@ -496,7 +496,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             switch block {
             case .paragraph, .heading, .list: ChatTextBlockCell.reuseID
             case .quote: ChatQuoteCell.reuseID
-            case .code: ChatCodeCell.reuseID
+            case let .code(language, _): HTMLFence.isHTML(language) ? Self.hostedID : ChatCodeCell.reuseID
             case .rule: ChatDividerCell.reuseID
             case .table: Self.hostedID
             }
@@ -579,6 +579,10 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let attr = style.attributedMarkdown(text, color: .secondaryLabel)
                 (cell as? ChatQuoteCell)?.show(attributed: attr, bottomPadding: gap, onOpenURL: openURL)
                 return cell
+            case let .code(language, text) where HTMLFence.isHTML(language):
+                return hostedCell(table, indexPath, id: id) {
+                    HTMLFenceCard(code: text)
+                }
             case let .code(language, text):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatCodeCell.reuseID, for: indexPath)
                 (cell as? ChatCodeCell)?.show(language: language, text: text, bottomPadding: gap, style: style)
@@ -700,6 +704,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         let replyAction = actions.sendChatReply
         let pictures = chatPictures
         let device = key.device
+        let pane = key
         let padBottom = bottomPadding ?? spacing
         cell.contentConfiguration = UIHostingConfiguration {
             content()
@@ -709,6 +714,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 .environment(\.chatEffects, effects)
                 .environment(\.interactionReplies, replies)
                 .environment(\.sendChatReply, replyAction)
+                .environment(\.chatPane, pane)
                 .environment(\.chatPictures, pictures)
                 .opensScreenLinks(on: device)
                 .browsesLinks(schemes: MarkdownView.webSchemes)
@@ -769,6 +775,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .quote(text):
                 let attr = style.attributedMarkdown(text, color: .secondaryLabel)
                 computed = style.measureTextView(attr, width: max(width - 13, 20)) + gap
+            case let .code(language, _) where HTMLFence.isHTML(language):
+                computed = nil
             case let .code(_, text):
                 computed = ChatCodeCell.height(text: text, bottomPadding: gap, style: style)
             case .rule:

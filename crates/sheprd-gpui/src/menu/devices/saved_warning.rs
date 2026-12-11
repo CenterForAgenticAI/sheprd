@@ -9,7 +9,7 @@ impl SheprdWindow {
     pub(super) fn device_save_succeeded(&mut self, outcome: SaveOutcome, cx: &mut Context<Self>) {
         // Record the person's explicit "Add to your fleet" choice for this
         // saved SSH target before overwriting `step`.
-        let approved_target = self.menu.device_setup.as_ref().and_then(|form| {
+        let approved_target = self.menu.add.device_setup.as_ref().and_then(|form| {
             (form.add_to_fleet && form.host_keys == sheprd_client::HostKeys::Verify)
                 .then(|| match &form.step {
                     Step::Saving(request, _) | Step::Installing { request, .. } => {
@@ -23,7 +23,7 @@ impl SheprdWindow {
         });
         // Saving is already complete. Keep recovery advice in the scrollable
         // dialog until dismissed, rather than timing out a truncated flash.
-        if let Some(form) = &mut self.menu.device_setup {
+        if let Some(form) = &mut self.menu.add.device_setup {
             form.step = outcome.warning().map_or(Step::Saved, Step::SavedWarning);
             form.clear_failure();
         }
@@ -39,23 +39,24 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        match self.menu.device_setup.as_ref().map(|form| &form.step) {
+        match self.menu.add.device_setup.as_ref().map(|form| &form.step) {
             Some(Step::Saved) => {
                 // While another source of Add Device shows, only the finished
                 // SSH form goes; the next visit to SSH starts a fresh one.
-                if self.menu.page != Some(Page::AddDevice) {
-                    self.menu.device_setup = None;
+                if !self.add_device_shows(Page::AddDevice) {
+                    self.menu.add.device_setup = None;
                     cx.notify();
                 } else {
-                    self.dismiss_menu(window, cx);
+                    self.close_add_device(cx);
                 }
                 true
             }
             Some(Step::SavedWarning(_)) => {
                 // The summary replaced the input fields. Focus its menu so
                 // Enter/Escape work, without taking focus from another source.
-                if self.menu.page == Some(Page::AddDevice) && !self.menu.focus.is_focused(window) {
-                    window.focus(&self.menu.focus, cx);
+                if self.add_device_shows(Page::AddDevice) {
+                    let focus = self.menu.add.focus.clone();
+                    self.focus_add_device(&focus, window, cx);
                 }
                 true
             }
@@ -111,8 +112,8 @@ impl SheprdWindow {
                                 s.bg(rgb(self.theme.active)
                                     .blend(rgba((self.theme.foreground << 8) | 0x20)))
                             })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.dismiss_menu(window, cx);
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_add_device(cx);
                             }))
                             .child(fl!("devices-setup-done")),
                     ),

@@ -63,11 +63,18 @@ impl Links {
         }
     }
 
+    /// Whether a click on `destination` would open anything: in a chat from
+    /// another host only a web link does, as its files, shared files, and
+    /// `sheprd://` ids are that host's.
+    pub(in crate::chat::view) fn opens(&self, destination: &str) -> bool {
+        self.local || crate::browser::WebUrl::try_from(destination).is_ok()
+    }
+
     pub(in crate::chat::view) fn open_attachment(&self, destination: &str, cx: &mut App) {
         self.open_with(destination, true, cx);
     }
 
-    pub(super) fn open(&self, destination: &str, window: &mut Window, cx: &mut App) {
+    pub(in crate::chat::view) fn open(&self, destination: &str, window: &mut Window, cx: &mut App) {
         use sheprd_remote_control::app::shared_files;
         if let Some(key) = shared_files::link_key(destination) {
             if self.local
@@ -143,6 +150,22 @@ impl Links {
     pub(in crate::chat::view) fn reveal_attachment(&self, destination: &str, cx: &mut App) {
         self.with_file(destination, cx, |view, file, cx| {
             view.reveal_file_link(file, cx);
+        });
+    }
+
+    /// Saves a copy of a local file attachment via the native save dialog,
+    /// under the same session fence as opening it.
+    pub(in crate::chat::view) fn download_attachment(&self, destination: &str, cx: &mut App) {
+        self.with_file(destination, cx, |view, file, cx| {
+            view.download_file_link(file, cx);
+        });
+    }
+
+    /// Copies a local file attachment to the pasteboard, under the same
+    /// session fence as opening it.
+    pub(in crate::chat::view) fn copy_attachment(&self, destination: &str, cx: &mut App) {
+        self.with_file(destination, cx, |view, file, cx| {
+            view.copy_file_link(file, cx);
         });
     }
 

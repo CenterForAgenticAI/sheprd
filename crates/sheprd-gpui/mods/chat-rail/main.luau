@@ -1,5 +1,5 @@
 --!strict
--- The default ACP chat right pane: TODO progress, pull requests, sub-agents,
+-- The default ACP chat right pane: CI on the default branch, TODO progress, pull requests, sub-agents,
 -- background shells, monitors, tasks, and changed files. Copy this folder into
 -- <config>/sheprd/gpui-mods/<your-name>/ to customize it in Luau.
 local ui = require("@herdr/ui")
@@ -189,6 +189,62 @@ local function plan_section(state, chat)
 	return section
 end
 
+local CI_MARKS = { success = "✓", danger = "✕", accent = "◌", muted = "–" }
+
+-- CI on the default branch, when the chat's checkout has it out: the newest
+-- commit's run, its verdict, and each check that failed or still runs.
+local function main_ci_section(state, chat)
+	local ci = chat.main_ci
+	if not ci then
+		return nil
+	end
+	local folded = is_folded(state, "main_ci", false)
+	local section = ui.column({ gap = "small" })
+	table.insert(
+		section,
+		section_header("chat-rail-section-main-ci", "main_ci", ci.title, ci.summary, ci.tone, nil, folded)
+	)
+	if not folded then
+		local body = ui.column({ id = "chat-main-ci", gap = "small" })
+		table.insert(
+			body,
+			ui.row({
+				id = "chat-rail-main-ci-commit",
+				gap = "small",
+				align = "center",
+				open_url = ci.url,
+				ui.text({ text = CI_MARKS[ci.tone] or "–", tone = ci.tone }),
+				ui.text({ text = ci.headline, truncate = true }),
+				ui.spacer(),
+				ui.text({ text = ci.short_oid, tone = "muted", size = "small" }),
+			})
+		)
+		local total = #ci.checks
+		for i = 1, math.min(total, MAX_ROWS) do
+			local check = ci.checks[i]
+			local row = ui.row({
+				id = "chat-rail-main-ci-check-" .. tostring(i - 1),
+				gap = "small",
+				align = "center",
+				ui.text({ text = CI_MARKS[check.tone] or "–", tone = check.tone, size = "small" }),
+				ui.text({ text = check.name, truncate = true, size = "small" }),
+			})
+			if check.url then
+				row.open_url = check.url
+			end
+			table.insert(body, row)
+		end
+		if total > MAX_ROWS then
+			table.insert(
+				body,
+				ui.text({ text = "+" .. tostring(total - MAX_ROWS) .. " more", tone = "muted", size = "small" })
+			)
+		end
+		table.insert(section, body)
+	end
+	return section
+end
+
 local function pull_requests_section(state, chat)
 	local total = #chat.pull_requests
 	if total == 0 then
@@ -215,6 +271,16 @@ local function pull_requests_section(state, chat)
 		for i = 1, shown do
 			local pr = chat.pull_requests[i]
 			local tone = pr.tone or "accent"
+			local text_tone = nil
+			if pr.mentioned then
+				text_tone = "muted"
+				if i == 1 or not chat.pull_requests[i - 1].mentioned then
+					table.insert(
+						body,
+						ui.text({ text = label_or(labels.mentioned, "Mentioned"), tone = "muted", size = "small" })
+					)
+				end
+			end
 			table.insert(
 				body,
 				ui.row({
@@ -223,7 +289,7 @@ local function pull_requests_section(state, chat)
 					align = "center",
 					open_url = pr.url,
 					ui.icon({ name = "pull-request", tone = tone }),
-					ui.text({ text = pr.title, truncate = true }),
+					ui.text({ text = pr.title, truncate = true, tone = text_tone }),
 					ui.spacer(),
 					ui.badge({ text = "#" .. tostring(pr.number), tone = tone }),
 				})
@@ -332,6 +398,175 @@ local function work_section(
 	return section
 end
 
+local function greptile_issue_row(index, item)
+	local has_id = type(item.id) == "string" and item.id ~= ""
+	local has_url = type(item.url) == "string" and item.url ~= ""
+	local has_loc = type(item.location) == "string" and item.location ~= ""
+	local has_rule = type(item.rule) == "string" and item.rule ~= ""
+	local row_id = "chat-rail-greptile-issue-" .. tostring(index - 1)
+
+	local top_props: { [any]: any } = {
+		gap = "small",
+		align = "center",
+	}
+	if not (has_loc or has_rule) then
+		top_props.id = row_id
+		if has_id then
+			top_props.draft_greptile = item.id
+		elseif has_url then
+			top_props.open_url = item.url
+		end
+	end
+	table.insert(top_props, ui.badge({ text = item.severity or "Info", tone = item.tone or "muted" }))
+	if item.is_security then
+		table.insert(top_props, ui.icon({ name = "shield", tone = "danger" }))
+	end
+	table.insert(top_props, ui.text({ text = item.title, truncate = true }))
+	local top = ui.row(top_props)
+
+	if has_loc or has_rule then
+		local meta_props: { [any]: any } = { gap = "small", align = "center" }
+		if has_loc then
+			table.insert(meta_props, ui.text({ text = item.location, tone = "muted", size = "small", truncate = true }))
+		end
+		table.insert(meta_props, ui.spacer())
+		if has_rule then
+			table.insert(meta_props, ui.text({ text = item.rule, tone = "muted", size = "small" }))
+		end
+		local col_props: { [any]: any } = {
+			id = row_id,
+			gap = "none",
+			top,
+			ui.row(meta_props),
+		}
+		if has_id then
+			col_props.draft_greptile = item.id
+		elseif has_url then
+			col_props.open_url = item.url
+		end
+		return ui.column(col_props)
+	end
+	return top
+end
+
+local function greptile_issues_section(state, chat)
+	local g = chat.greptile
+	if not g then
+		return nil
+	end
+	local items = g.findings
+	if not items or #items == 0 then
+		items = {}
+		if g.security_findings then
+			for _, item in g.security_findings do
+				table.insert(items, item)
+			end
+		end
+		if g.review_findings then
+			for _, item in g.review_findings do
+				table.insert(items, item)
+			end
+		end
+	end
+	local total = #items
+	if total == 0 and g.confidence_score == nil and g.pr_number == nil then
+		return nil
+	end
+	local labels = chat.labels or {}
+	local folded = is_folded(state, "greptile", false)
+	local badge_text = label_or(labels.greptile_open_count, tostring(total) .. " open")
+	local badge_tone = "muted"
+	for _, item in items do
+		if item.severity == "P0" or item.is_security then
+			badge_tone = "danger"
+			break
+		elseif item.severity == "P1" then
+			badge_tone = "warning"
+		end
+	end
+	if total == 0 and g.confidence_score ~= nil and not g.incomplete then
+		badge_tone = "success"
+	end
+
+	local section = ui.column({ gap = "small" })
+	table.insert(
+		section,
+		section_header(
+			"chat-rail-section-7",
+			"greptile",
+			label_or(labels.greptile_issues, "GREPTILE ISSUES"),
+			badge_text,
+			badge_tone,
+			nil,
+			folded
+		)
+	)
+	if not folded then
+		local body = ui.column({ id = "chat-greptile-issues", gap = "small" })
+		local shown = math.min(total, MAX_ROWS)
+		for i = 1, shown do
+			table.insert(body, greptile_issue_row(i, items[i]))
+		end
+		if total > MAX_ROWS then
+			table.insert(
+				body,
+				ui.text({
+					text = label_or(labels.greptile_more, "+" .. tostring(total - MAX_ROWS) .. " more"),
+					tone = "muted",
+					size = "small",
+				})
+			)
+		end
+		local footer = labels.greptile_footer
+		if (type(footer) ~= "string" or footer == "") and (g.confidence_score ~= nil or g.pr_number ~= nil) then
+			local parts = {}
+			if g.confidence_score ~= nil then
+				table.insert(parts, "Confidence " .. tostring(g.confidence_score) .. "/5")
+			end
+			if g.pr_number ~= nil then
+				table.insert(parts, "PR #" .. tostring(g.pr_number))
+			end
+			footer = table.concat(parts, " · ")
+		end
+		local footer_row: { [any]: any } = {
+			gap = "small",
+			align = "center",
+		}
+		if type(footer) == "string" and footer ~= "" then
+			table.insert(footer_row, ui.text({ text = footer, tone = "muted", size = "small", truncate = true }))
+		end
+		table.insert(footer_row, ui.spacer())
+		if g.pr_number ~= nil then
+			local trigger_label = if g.triggering
+				then label_or(labels.greptile_triggering, "Queuing…")
+				else label_or(labels.greptile_trigger, "Review")
+			table.insert(
+				footer_row,
+				ui.button({
+					id = "chat-rail-greptile-trigger",
+					label = trigger_label,
+					tone = if g.triggering then "muted" else "accent",
+					disabled = g.triggering == true,
+					trigger_greptile = true,
+				})
+			)
+		end
+		table.insert(
+			footer_row,
+			ui.button({
+				id = "chat-rail-greptile-refresh",
+				label = label_or(labels.greptile_refresh, "Refresh"),
+				tone = "accent",
+				refresh_greptile = true,
+			})
+		)
+		table.insert(body, ui.divider())
+		table.insert(body, ui.row(footer_row))
+		table.insert(section, body)
+	end
+	return section
+end
+
 local function changed_section(state, chat)
 	local total = #chat.changed
 	if total == 0 then
@@ -430,7 +665,9 @@ return herdr.mod({
 			end
 		end
 
+		add(main_ci_section(state, chat))
 		add(pull_requests_section(state, chat))
+		add(greptile_issues_section(state, chat))
 		add(plan_section(state, chat))
 		add(
 			work_section(

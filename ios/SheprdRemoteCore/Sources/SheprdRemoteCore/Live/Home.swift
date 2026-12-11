@@ -33,15 +33,23 @@ public struct Home: Codable, Hashable, Sendable {
     /// fetched only when it changes (`ShortcutSync`); older computers leave
     /// it out.
     public var shortcutsMs: UInt64?
+    /// What the last workspace a phone made here was made with; nil until
+    /// one is, and from older computers.
+    public var recentWorkspace: RecentWorkspace?
     /// The GitHub accounts this computer lends this phone, one per host
     /// (`GitHubLeases`); older computers leave it out, and lend none.
     public var githubHosts: [GitHubAccount]?
     /// Active virtual machine sessions on or borrowed by this computer, and
     /// which chats are using them; older computers leave it out.
     public var machines: [Machine]?
+    /// Active remote host displays and ADB-connected Android devices; older computers leave it out.
+    public var displays: [Display]?
 
     /// Active virtual machines, empty from older computers.
     public var activeMachines: [Machine] { machines ?? [] }
+
+    /// Active remote host displays and Android devices, empty from older computers.
+    public var activeDisplays: [Display] { displays ?? [] }
 
     /// The active virtual machine bound to `pane` (or open in `workspace`), if any.
     public func machine(forPane pane: String, workspace: String?) -> Machine? {
@@ -54,13 +62,34 @@ public struct Home: Codable, Hashable, Sendable {
         return nil
     }
 
+    /// The active remote host display or Android device bound to `pane`, if any.
+    public func display(forPane pane: String) -> Display? {
+        activeDisplays.first(where: { $0.panes.contains(pane) })
+    }
+
+    /// Resolves either the active Sheprd VM or the bound remote/Android display for `pane`,
+    /// preferring direct pane bindings before falling back to a VM open in `workspace`.
+    public func liveTarget(forPane pane: String, workspace: String?) -> Machine? {
+        if let directMachine = activeMachines.first(where: { $0.panes.contains(pane) }) {
+            return directMachine
+        }
+        if let directDisplay = display(forPane: pane) {
+            return directDisplay.asLiveMachine()
+        }
+        if let workspace, let inSpace = activeMachines.first(where: { $0.workspaces.contains(workspace) }) {
+            return inSpace
+        }
+        return nil
+    }
+
     enum CodingKeys: String, CodingKey {
-        case api, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines
+        case api, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays
         case shortcutsMs = "shortcuts_ms"
+        case recentWorkspace = "recent_workspace"
         case githubHosts = "github_hosts"
     }
 
-    public init(api: Int? = nil, computer: String, fingerprint: String, connected: Bool, waiting: Int, load: Load? = nil, working: Int? = nil, version: String? = nil, workspaces: [Workspace], tags: Tags? = nil, shortcutsMs: UInt64? = nil, githubHosts: [GitHubAccount]? = nil, machines: [Machine]? = nil) {
+    public init(api: Int? = nil, computer: String, fingerprint: String, connected: Bool, waiting: Int, load: Load? = nil, working: Int? = nil, version: String? = nil, workspaces: [Workspace], tags: Tags? = nil, shortcutsMs: UInt64? = nil, githubHosts: [GitHubAccount]? = nil, machines: [Machine]? = nil, displays: [Display]? = nil) {
         self.api = api
         self.computer = computer
         self.fingerprint = fingerprint
@@ -74,11 +103,12 @@ public struct Home: Codable, Hashable, Sendable {
         self.shortcutsMs = shortcutsMs
         self.githubHosts = githubHosts
         self.machines = machines
+        self.displays = displays
     }
 
     /// An active virtual machine session on or borrowed by this computer.
     public struct Machine: Codable, Hashable, Sendable, Identifiable {
-        public var id: String { (hostId ?? host).map { "\($0):\(name)" } ?? name }
+        public var id: String { displayId ?? (hostId ?? host).map { "\($0):\(name)" } ?? name }
         public var name: String
         public var os: String
         public var state: String
@@ -88,10 +118,13 @@ public struct Home: Codable, Hashable, Sendable {
         public var workspaces: [String]
         public var actionSeq: UInt64
         public var lastAction: String?
+        /// Non-nil when backed by `/api/v2/displays/{displayId}/frame` (remote host display or Android device).
+        public var displayId: String?
 
-        public var isRunning: Bool { state == "running" }
+        public var isRunning: Bool { state == "running" || state == "ready" || state == "device" }
+        public var isAndroid: Bool { os == "android" }
 
-        public init(name: String, os: String, state: String, host: String? = nil, hostId: String? = nil, panes: [String] = [], workspaces: [String] = [], actionSeq: UInt64 = 0, lastAction: String? = nil) {
+        public init(name: String, os: String, state: String, host: String? = nil, hostId: String? = nil, panes: [String] = [], workspaces: [String] = [], actionSeq: UInt64 = 0, lastAction: String? = nil, displayId: String? = nil) {
             self.name = name
             self.os = os
             self.state = state
@@ -101,6 +134,7 @@ public struct Home: Codable, Hashable, Sendable {
             self.workspaces = workspaces
             self.actionSeq = actionSeq
             self.lastAction = lastAction
+            self.displayId = displayId
         }
 
         public init(from decoder: Decoder) throws {
@@ -114,10 +148,92 @@ public struct Home: Codable, Hashable, Sendable {
             workspaces = try container.decodeIfPresent([String].self, forKey: .workspaces) ?? []
             actionSeq = try container.decodeIfPresent(UInt64.self, forKey: .actionSeq) ?? 0
             lastAction = try container.decodeIfPresent(String.self, forKey: .lastAction)
+            displayId = nil
         }
 
         enum CodingKeys: String, CodingKey {
             case name, os, state, host, panes, workspaces
+            case hostId = "host_id"
+            case actionSeq = "action_seq"
+            case lastAction = "last_action"
+        }
+    }
+
+    /// An active remote host desktop display or ADB-connected Android device.
+    public struct Display: Codable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var target: String
+        public var kind: String
+        public var label: String
+        public var state: String
+        public var host: String?
+        public var hostId: String?
+        public var model: String?
+        public var panes: [String]
+        public var actionSeq: UInt64
+        public var lastAction: String?
+
+        public var isAndroid: Bool { kind == "android_device" }
+        public var isOnline: Bool { state == "device" || state == "ready" }
+
+        public func asLiveMachine() -> Machine {
+            Machine(
+                name: label,
+                os: isAndroid ? "android" : "desktop",
+                state: state,
+                host: host,
+                hostId: hostId,
+                panes: panes,
+                workspaces: [],
+                actionSeq: actionSeq,
+                lastAction: lastAction,
+                displayId: id
+            )
+        }
+
+        public init(
+            id: String,
+            target: String,
+            kind: String,
+            label: String,
+            state: String,
+            host: String? = nil,
+            hostId: String? = nil,
+            model: String? = nil,
+            panes: [String] = [],
+            actionSeq: UInt64 = 0,
+            lastAction: String? = nil
+        ) {
+            self.id = id
+            self.target = target
+            self.kind = kind
+            self.label = label
+            self.state = state
+            self.host = host
+            self.hostId = hostId
+            self.model = model
+            self.panes = panes
+            self.actionSeq = actionSeq
+            self.lastAction = lastAction
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            target = try container.decode(String.self, forKey: .target)
+            kind = try container.decode(String.self, forKey: .kind)
+            label = try container.decode(String.self, forKey: .label)
+            state = try container.decode(String.self, forKey: .state)
+            host = try container.decodeIfPresent(String.self, forKey: .host)
+            hostId = try container.decodeIfPresent(String.self, forKey: .hostId)
+            model = try container.decodeIfPresent(String.self, forKey: .model)
+            panes = try container.decodeIfPresent([String].self, forKey: .panes) ?? []
+            actionSeq = try container.decodeIfPresent(UInt64.self, forKey: .actionSeq) ?? 0
+            lastAction = try container.decodeIfPresent(String.self, forKey: .lastAction)
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id, target, kind, label, state, host, model, panes
             case hostId = "host_id"
             case actionSeq = "action_seq"
             case lastAction = "last_action"
@@ -293,6 +409,9 @@ public struct Home: Codable, Hashable, Sendable {
     public struct Summary: Codable, Hashable, Sendable {
         public var connected: Bool
         public var status: Status
+        /// Where the chat stands, which says what `status` cannot: that it
+        /// asks, or needs a sign-in; absent from older computers.
+        public var standing: Standing? = nil
         /// The oldest question waiting.
         public var question: Permission?
         public var questions: Int
@@ -318,13 +437,27 @@ public struct Home: Codable, Hashable, Sendable {
         public var stillRunning: Bool { (running ?? 0) > 0 }
 
         enum CodingKeys: String, CodingKey {
-            case connected, status, question, questions, running
+            case connected, status, standing, question, questions, running
             case lastText = "last_text"
             case firstPrompt = "first_prompt"
             case rowSummary = "row_summary"
             case turnStartedMs = "turn_started_ms"
             case lastTurnEndedMs = "last_turn_ended_ms"
             case usagePercent = "usage_percent"
+        }
+    }
+
+    /// What a chat is doing, or needs from the person, as its computer reads
+    /// it (`sheprd_chat_protocol::Standing`).
+    public enum Standing: String, Codable, Hashable, Sendable {
+        case starting, idle, working, asking
+        case signIn = "sign_in"
+        case failed, exited
+        /// A standing from a newer computer.
+        case other
+
+        public init(from decoder: Decoder) throws {
+            self = (try? decoder.singleValueContainer().decode(String.self)).flatMap(Self.init(rawValue:)) ?? .other
         }
     }
 

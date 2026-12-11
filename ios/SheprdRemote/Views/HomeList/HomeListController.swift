@@ -450,7 +450,9 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     private static let cardID = "HomeCard"
 
     var style: HomeRowStyle {
-        if let currentStyle { return currentStyle }
+        if let currentStyle, currentStyle.serves(table.traitCollection, titleLines: lines.title, detailLines: lines.detail) {
+            return currentStyle
+        }
         let style = HomeRowStyle(traits: table.traitCollection, titleLines: lines.title, detailLines: lines.detail)
         currentStyle = style
         return style
@@ -487,8 +489,20 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         let cell = table.dequeueReusableCell(withIdentifier: HomeRowCell.reuseID, for: indexPath)
         guard let row = cell as? HomeRowCell else { return cell }
         row.reportsGeometry = { [weak self] in self?.reported($0) }
+        row.act = { [weak self] in self?.act($0, on: content) }
         row.show(content, style: style, last: unseparated.contains(id), now: .now)
         return row
+    }
+
+    /// Does what a row's button offers: opens the chat to sign in, or starts
+    /// its agent again.
+    private func act(_ action: ChatStatusLine.Action, on content: HomeRowContent) {
+        guard let route = content.route else { return }
+        if action == .signIn {
+            actions.open(route)
+        } else if case let .chat(key, _) = route {
+            Task { await model.restart(key, row: content.id, in: table) }
+        }
     }
 
     /// A SwiftUI card as a row, for a computer that unpaired this phone:

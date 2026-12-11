@@ -110,7 +110,10 @@ impl SheprdWindow {
         };
         match notice.mismatch {
             VersionMismatch::DaemonOutdated { .. } => {
-                cx.write_to_clipboard(ClipboardItem::new_string(UPDATE_COMMAND.into()));
+                crate::window::clipboard::write::write_item(
+                    ClipboardItem::new_string(UPDATE_COMMAND.into()),
+                    cx,
+                );
                 self.show_flash(
                     Flash::success(fl!("version-mismatch-copied", command = UPDATE_COMMAND)),
                     cx,

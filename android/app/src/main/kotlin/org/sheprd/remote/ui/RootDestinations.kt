@@ -1,0 +1,261 @@
+package org.sheprd.remote.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import org.sheprd.github.GitHubIssueSummary
+import org.sheprd.github.GitHubPullSummary
+import org.sheprd.model.AgentScreen
+import org.sheprd.model.LibraryQuery
+import org.sheprd.model.PaneKey
+import org.sheprd.model.WorkspaceKey
+import org.sheprd.remote.data.AgentDriver
+import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.ui.chat.ChatScreen
+import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.github.GitHubScreen
+import org.sheprd.remote.ui.github.IssueDetailView
+import org.sheprd.remote.ui.github.PullRequestDetailView
+import org.sheprd.remote.ui.home.HomeScreen
+import org.sheprd.remote.ui.library.LibraryScreen
+import org.sheprd.remote.ui.settings.SettingsPage
+import org.sheprd.remote.ui.settings.SettingsScreen
+import org.sheprd.remote.ui.terminal.TerminalScreen
+import org.sheprd.remote.ui.workspaces.ChangesScreen
+import org.sheprd.remote.ui.workspaces.ComputerDetailScreen
+import org.sheprd.remote.ui.workspaces.DeployingServerRow
+import org.sheprd.remote.ui.workspaces.FileDiffScreen
+import org.sheprd.remote.ui.workspaces.WorkspaceDetailScreen
+import org.sheprd.remote.ui.workspaces.WorkspacesScreen
+
+/**
+ * The screen in front, as an agent driving this app reads it: null for one
+ * no `control::phone::Screen` names, such as the voice sheet. The account
+ * sheet holds Settings, so it reads as Settings.
+ */
+internal fun agentFront(
+    tab: RootTab,
+    settingsPage: SettingsPage,
+    detail: DetailRoute?,
+    newWorkspace: Pair<String?, String?>?,
+    voice: Boolean,
+    accountSheet: Boolean,
+): AgentDriver.Front? = when {
+    newWorkspace != null -> AgentDriver.Front(AgentScreen.NewWorkspace.toJson(), newWorkspace.first)
+    voice -> null
+    accountSheet -> AgentDriver.Front(AgentScreen.Settings.toJson())
+    else -> when (detail) {
+        null -> when (tab) {
+            RootTab.HOME -> AgentDriver.Front(AgentScreen.Home.toJson())
+            RootTab.WORKSPACES -> AgentDriver.Front(AgentScreen.Workspaces.toJson())
+            RootTab.GITHUB -> AgentDriver.Front(AgentScreen.PullRequests.toJson())
+            RootTab.SETTINGS -> when {
+                settingsPage == SettingsPage.HUB -> AgentDriver.Front(AgentScreen.Settings.toJson())
+                else -> settingsPage.agentPage?.let { AgentDriver.Front(AgentScreen.SettingsPage(it).toJson()) }
+            }
+        }
+        // Another computer hears nothing of which computer's page is open.
+        is DetailRoute.Computer -> AgentDriver.Front(AgentDriver.computerScreen(detail.device), detail.device)
+        is DetailRoute.Chat -> AgentDriver.paneScreen("chat", "pane", detail.key.pane, detail.key.device)
+        is DetailRoute.Term -> AgentDriver.paneScreen("term", "pane", detail.key.pane, detail.key.device)
+        is DetailRoute.Workspace -> AgentDriver.paneScreen("workspace", "workspace", detail.key.workspace, detail.key.device)
+        is DetailRoute.Changes -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
+        // A diff is part of Changes, and a pull request or issue part of the GitHub tab, as before they were pushed.
+        is DetailRoute.Diff -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
+        is DetailRoute.PullRequest, is DetailRoute.Issue -> AgentDriver.Front(AgentScreen.PullRequests.toJson())
+        // No `control::phone::Screen` names the Library.
+        is DetailRoute.Library -> null
+    }
+}
+
+/** What a tab root may open, shared by the phone and split layouts. */
+internal class TabRootActions(
+    val onOpenChat: (PaneKey, String) -> Unit,
+    val onOpenTerm: (PaneKey, String) -> Unit,
+    val onOpenWorkspace: (WorkspaceKey) -> Unit,
+    val onOpenComputer: (String) -> Unit,
+    val onOpenPullRequest: (GitHubPullSummary) -> Unit,
+    val onOpenIssue: (GitHubIssueSummary) -> Unit,
+    val onOpenLibrary: (LibraryQuery) -> Unit,
+    val onOpenPair: () -> Unit,
+    val onOpenDeployServer: () -> Unit,
+    val onDismissFailedDeploy: () -> Unit,
+    val onOpenVoice: () -> Unit,
+    val onNewWorkspace: (String?, String?) -> Unit,
+    val onNewProject: (String) -> Unit,
+    val onOpenGitHubSettings: () -> Unit,
+    val onSettingsPageChange: (SettingsPage) -> Unit,
+    /** Leaves Settings where it lies over a tab; null where it is a tab itself. */
+    val onLeaveSettings: (() -> Unit)?,
+)
+
+@Composable
+internal fun TabRootContent(
+    tab: RootTab,
+    scrollToTopTrigger: Int,
+    settingsPage: SettingsPage,
+    settingsRoot: SettingsPage,
+    fleet: FleetController,
+    activity: FragmentActivity?,
+    deploying: DeployingServerRow?,
+    actions: TabRootActions,
+) {
+    when (tab) {
+        RootTab.HOME -> HomeScreen(
+            fleet = fleet,
+            activity = activity,
+            scrollToTopTrigger = scrollToTopTrigger,
+            onOpenChat = actions.onOpenChat,
+            onOpenTerm = actions.onOpenTerm,
+            onOpenWorkspace = actions.onOpenWorkspace,
+            onOpenLibrary = actions.onOpenLibrary,
+            onOpenPair = actions.onOpenPair,
+            onOpenDeployServer = actions.onOpenDeployServer,
+            onOpenVoice = actions.onOpenVoice,
+            onNewWorkspace = { actions.onNewWorkspace(null, null) },
+        )
+
+        RootTab.WORKSPACES -> WorkspacesScreen(
+            fleet = fleet,
+            scrollToTopTrigger = scrollToTopTrigger,
+            deploying = deploying,
+            onOpenDeployServer = actions.onOpenDeployServer,
+            onDismissFailedDeploy = actions.onDismissFailedDeploy,
+            onOpenWorkspace = actions.onOpenWorkspace,
+            onOpenComputer = actions.onOpenComputer,
+            onNewProject = actions.onNewProject,
+            onNewWorkspace = actions.onNewWorkspace,
+        )
+
+        RootTab.GITHUB -> GitHubScreen(
+            fleet = fleet,
+            scrollToTopTrigger = scrollToTopTrigger,
+            onOpenWorkspace = actions.onOpenWorkspace,
+            onOpenChat = actions.onOpenChat,
+            onOpenTerm = actions.onOpenTerm,
+            onOpenPullRequest = actions.onOpenPullRequest,
+            onOpenIssue = actions.onOpenIssue,
+            onOpenGitHubSettings = actions.onOpenGitHubSettings,
+        )
+
+        RootTab.SETTINGS -> SettingsScreen(
+            fleet = fleet,
+            activity = activity,
+            initialPage = settingsPage,
+            rootPage = settingsRoot,
+            onPageChange = actions.onSettingsPageChange,
+            onBack = actions.onLeaveSettings,
+            scrollToTopTrigger = scrollToTopTrigger,
+            onOpenPair = actions.onOpenPair,
+            onOpenDeployServer = actions.onOpenDeployServer,
+            onOpenComputer = actions.onOpenComputer,
+        )
+    }
+}
+
+@Composable
+internal fun DetailContent(
+    route: DetailRoute,
+    fleet: FleetController,
+    activity: FragmentActivity?,
+    showBack: Boolean,
+    onBack: () -> Unit,
+    onPush: (DetailRoute) -> Unit,
+) {
+    when (route) {
+        is DetailRoute.Chat -> ChatScreen(
+            fleet = fleet,
+            key = route.key,
+            fallbackTitle = route.title,
+            activity = activity,
+            showBack = showBack,
+            onBack = onBack,
+            onOpenWorkspace = { onPush(DetailRoute.Workspace(it)) },
+            onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+            onOpenPullRequest = { onPush(DetailRoute.PullRequest(it)) },
+        )
+
+        is DetailRoute.Term -> TerminalScreen(
+            fleet = fleet,
+            key = route.key,
+            title = route.title,
+            showBack = showBack,
+            onBack = onBack,
+            onSwitchPane = { k, t -> onPush(DetailRoute.Term(k, t)) },
+            onOpenConvertedChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
+        )
+
+        is DetailRoute.Workspace -> WorkspaceDetailScreen(
+            fleet = fleet,
+            key = route.key,
+            onBack = onBack,
+            onOpenChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
+            onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+            onOpenChanges = { onPush(DetailRoute.Changes(it)) },
+            onOpenComputer = { onPush(DetailRoute.Computer(it)) },
+        )
+
+        is DetailRoute.Changes -> ChangesScreen(
+            fleet = fleet,
+            key = route.key,
+            onBack = onBack,
+            onOpenFile = { path, scope -> onPush(DetailRoute.Diff(route.key, path, scope)) },
+        )
+
+        is DetailRoute.Diff -> FileDiffScreen(
+            fleet = fleet,
+            key = route.key,
+            path = route.path,
+            scope = route.scope,
+            onBack = onBack,
+        )
+
+        is DetailRoute.Computer -> ComputerDetailScreen(
+            fleet = fleet,
+            device = route.device,
+            onBack = onBack,
+        )
+
+        is DetailRoute.PullRequest -> {
+            val settings by fleet.settings.collectAsState()
+            val context = LocalContext.current
+            PullRequestDetailView(
+                fleet = fleet,
+                pr = route.pr,
+                onBack = onBack,
+                onOpenBrowser = { openWebLink(context, route.pr.url, settings.linkOpening) },
+            )
+        }
+
+        is DetailRoute.Issue -> {
+            val settings by fleet.settings.collectAsState()
+            val context = LocalContext.current
+            val computers by remember(fleet) {
+                fleet.state.map { it.computerWorkspaces() }.distinctUntilChanged()
+            }.collectAsState(initial = emptyList())
+            IssueDetailView(
+                fleet = fleet,
+                issue = route.issue,
+                computers = computers,
+                onBack = onBack,
+                onOpenWorkspace = { onPush(DetailRoute.Workspace(it)) },
+                onCreatedChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
+                onCreatedTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+                onOpenBrowser = { url -> openWebLink(context, url, settings.linkOpening) },
+            )
+        }
+
+        is DetailRoute.Library -> LibraryScreen(
+            fleet = fleet,
+            initial = route.query,
+            onBack = onBack,
+            onOpenChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
+            onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+        )
+    }
+}

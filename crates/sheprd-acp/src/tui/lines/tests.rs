@@ -169,6 +169,63 @@ fn interaction_directives_keep_their_title_and_body_in_terminals() {
 }
 
 #[test]
+fn a_bubble_written_on_one_line_keeps_only_its_text_in_terminals() {
+    let entry = Entry {
+        id: EntryId(5),
+        kind: EntryKind::Agent {
+            text: ":::slam loud Rotate the key. :::\n:::gentle\nSoft note. :::\nAfter".to_owned(),
+        },
+    };
+    let shown = plain(&super::entry(&entry, 60));
+    let shown: Vec<&str> = shown.iter().map(|line| line.trim()).collect();
+    for text in ["Rotate the key.", "Soft note.", "After"] {
+        assert!(shown.contains(&text), "{text} missing from {shown:?}");
+    }
+    assert!(!shown.iter().any(|line| line.contains(":::")), "{shown:?}");
+}
+
+#[test]
+fn a_code_fence_opened_beside_a_bubbles_name_is_code_in_terminals() {
+    let entry = Entry {
+        id: EntryId(6),
+        kind: EntryKind::Agent {
+            text: ":::slam ```text\nalpha\n```\n:::\nAfter".to_owned(),
+        },
+    };
+    let shown = plain(&super::entry(&entry, 60));
+    let shown: Vec<&str> = shown.iter().map(|line| line.trim()).collect();
+    assert!(
+        shown.iter().any(|line| line.ends_with("┃ alpha")),
+        "{shown:?}"
+    );
+    assert!(shown.contains(&"After"), "{shown:?}");
+    assert!(
+        !shown
+            .iter()
+            .any(|line| line.contains(":::") || line.contains("```")),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn inline_code_beside_a_bubbles_name_is_shown_not_taken_for_a_fence() {
+    let entry = Entry {
+        id: EntryId(7),
+        kind: EntryKind::Agent {
+            text: ":::slam ```git status``` is clean\n:::\nAfter".to_owned(),
+        },
+    };
+    let shown = plain(&super::entry(&entry, 60));
+    let shown: Vec<&str> = shown.iter().map(|line| line.trim()).collect();
+    assert!(
+        shown.iter().any(|line| line.contains("git status")),
+        "{shown:?}"
+    );
+    assert!(shown.contains(&"After"), "{shown:?}");
+    assert!(!shown.iter().any(|line| line.contains(":::")), "{shown:?}");
+}
+
+#[test]
 fn a_suggested_next_message_is_never_shown_in_terminals() {
     let entry = Entry {
         id: EntryId(3),
@@ -213,6 +270,25 @@ fn directives_inside_tilde_and_longer_fences_stay_as_code() {
     assert!(!shown.iter().any(|line| line.contains("~~~")), "{shown:?}");
     assert!(
         !shown.iter().any(|line| line.contains("Hidden")),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn an_action_button_reads_as_its_link() {
+    let entry = Entry {
+        id: EntryId(1),
+        kind: EntryKind::Agent {
+            text: "Ready.\n::button[Install](https://x.test/ota)".to_owned(),
+        },
+    };
+    let shown = plain(&super::entry(&entry, 60));
+    assert!(
+        shown.iter().any(|line| line.contains("▸ Install")),
+        "{shown:?}"
+    );
+    assert!(
+        !shown.iter().any(|line| line.contains("::button")),
         "{shown:?}"
     );
 }

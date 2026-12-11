@@ -10,12 +10,14 @@ mod claude;
 mod cli;
 mod codex;
 mod context;
+mod display;
 mod error;
 mod files;
 mod harness;
 mod herdr;
 mod history;
 mod known;
+mod library;
 mod locks;
 mod mcp;
 mod mirror;
@@ -59,6 +61,13 @@ fn main() -> ExitCode {
             println!("sheprd-acp {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        Ok(cli::Parsed::Display(command)) => match display::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::Agents { json }) => {
             let path = agents::search_path(
                 std::env::var_os("PATH").as_deref(),
@@ -115,6 +124,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(cli::Parsed::Library(command)) => match library::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::Traces(command)) => match traces::run(command) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

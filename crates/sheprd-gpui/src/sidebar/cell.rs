@@ -44,6 +44,15 @@ pub(super) struct RowContext<'a> {
 }
 
 impl RowContext<'_> {
+    /// The same inputs for one row that shows `mark` in place of its
+    /// status's own, and whose status word is `quiet`.
+    pub(super) fn marked(&self, mark: Option<super::ChatMark>, quiet: bool) -> Self {
+        Self {
+            indicators: self.indicators.marked(mark).worded(quiet),
+            ..*self
+        }
+    }
+
     /// The indicators for a status mark in one of these rows: faded with
     /// the row's own fade and the host's dimming, which a mark drawn in the
     /// window's mark layer does not inherit.
@@ -90,6 +99,9 @@ pub(super) struct WorkspaceRow<'a> {
     pub(super) lines: Vec<Vec<super::tokens::ResolvedToken>>,
     /// Progress an agent reported on the space with `sheprd progress`.
     pub(super) progress: Option<&'a crate::control::protocol::work::Progress>,
+    /// Monitors its chats run, which a pulse in its status slot counts; none
+    /// while the slot has something more pressing to show (`monitors::shown`).
+    pub(super) monitors: usize,
 }
 
 impl<'a> WorkspaceRow<'a> {

@@ -330,6 +330,7 @@ pub(crate) fn run(options: T3Options) -> anyhow::Result<()> {
                     }
                     shown.status = Status::Failed {
                         message: format!("The T3 Code connection ended: {reason}"),
+                        restarts: false,
                     };
                     // Nothing reaches T3 any more.
                     shown.permissions.clear();

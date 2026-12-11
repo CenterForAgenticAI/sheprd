@@ -475,7 +475,7 @@ pub(crate) fn prompt_for_location(
     // i18n: data
     let mut text = String::from("Feedback on the page you showed me in Sheprd");
     match location {
-        Some(location @ Location::Local { .. }) => {
+        Some(location @ (Location::Local { .. } | Location::HostFile { .. })) => {
             text.push_str(&format!(
                 // i18n: data
                 ": {}\nSelectors are paths from <body>, or from an element's id, in that file.",

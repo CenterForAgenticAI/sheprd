@@ -95,7 +95,7 @@ fn live_tool_output_never_answers_a_permission_or_unlocks_a_blocked_session() {
     let permission = ask_permission(&mut harness, 91);
     harness.update(progress("work reported while a different permission waits"));
     assert_eq!(harness.transcript().status, Status::Working);
-    assert_eq!(harness.reports.borrow().last(), Some(&Activity::Blocked));
+    assert_eq!(harness.reports.borrow().last(), Some(&Standing::Asking));
     assert_eq!(harness.transcript().permissions.len(), 1);
     assert_eq!(harness.transcript().permissions[0].id, permission);
     assert_eq!(command(&harness).status, ToolStatus::InProgress);

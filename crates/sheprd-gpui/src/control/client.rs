@@ -4,6 +4,7 @@
 mod app;
 mod browser;
 mod chat;
+mod display;
 mod events;
 mod fleet;
 mod help;
@@ -123,6 +124,12 @@ impl Output {
     /// failed: printed in full, exiting [`exit::REFUSED`].
     pub(crate) fn failed(mut self) -> Self {
         self.status = exit::REFUSED;
+        self
+    }
+
+    /// The status of a command this ran, which exits as it did.
+    pub(crate) fn exiting(mut self, status: u8) -> Self {
+        self.status = status;
         self
     }
 
@@ -580,6 +587,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Labels(command) => labels::run(command),
         ControlCommand::Lock(command) => locks::run(command, context),
         ControlCommand::Notes(command) => work::notes(command, context),
+        ControlCommand::Library(command) => work::library(command, context),
         ControlCommand::Memory(command) => work::memory(command, context),
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(command) => crate::mcp::command(command),
@@ -635,6 +643,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Wait { what, timeout } => events::wait(what, timeout, context),
         ControlCommand::Logs { path, lines } => local::logs(path, lines),
         ControlCommand::Demo(command) => local::demo(command),
+        ControlCommand::Display(command) => display::display(command, context),
         ControlCommand::Update(command) => settings::update(command, context),
         ControlCommand::Diagnostics { output } => local::diagnostics(&output),
         ControlCommand::Integrations(command) => settings::integrations(command, context),

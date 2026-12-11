@@ -320,9 +320,27 @@ impl SheprdWindow {
                                 .text_color(rgb(theme.subtext()))
                                 .child(safe_text(&one_line(&shortcut.text), 200)),
                         )
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             cx.stop_propagation();
-                            this.use_chat_shortcut(&pane_id, &id, &text, Picked::Slash, window, cx);
+                            if crate::keymap::secondary(&event.modifiers()) {
+                                this.stage_chat_shortcut(
+                                    &pane_id,
+                                    &id,
+                                    &text,
+                                    Picked::Slash,
+                                    window,
+                                    cx,
+                                );
+                            } else {
+                                this.use_chat_shortcut(
+                                    &pane_id,
+                                    &id,
+                                    &text,
+                                    Picked::Slash,
+                                    window,
+                                    cx,
+                                );
+                            }
                         }))
                 }
                 Completion::Resume => {

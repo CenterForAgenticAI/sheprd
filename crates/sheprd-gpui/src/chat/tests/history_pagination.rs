@@ -64,6 +64,17 @@ fn live_truncated(at: Cursor, entries: Vec<Entry>) -> Session {
     session
 }
 
+/// The next message, past the outline a truncated chat asks for first.
+fn read_past_outline(stream: &mut Peer) -> Option<ClientMessage> {
+    match read(stream) {
+        Some(ClientMessage::Command {
+            command: Command::LoadOutline { .. },
+            ..
+        }) => read(stream),
+        message => message,
+    }
+}
+
 #[test]
 fn session_pages_older_entries_and_preserves_them_across_live_truncation_and_reconnect() {
     let mut session = live_truncated(cursor(1, 5), vec![user(10, "Commit"), agent(11, "Pushed")]);
@@ -287,7 +298,7 @@ fn clicking_load_earlier_pages_entries_and_updates_turns_and_changed_files(
     let Some(ClientMessage::Command {
         id,
         command: Command::LoadHistory { before, .. },
-    }) = read(&mut stream)
+    }) = read_past_outline(&mut stream)
     else {
         panic!("expected LoadHistory command");
     };
@@ -322,10 +333,12 @@ fn clicking_load_earlier_pages_entries_and_updates_turns_and_changed_files(
 
     let (turns, changed_paths): (Vec<String>, Vec<String>) = view.read_with(cx, |view, _| {
         let pane = view.chats.pane("w1:p1").unwrap();
-        let turns = crate::chat::turns::turns(&pane.session.transcript().entries)
-            .into_iter()
-            .map(|turn| turn.label)
-            .collect();
+        let turns =
+            crate::chat::turns::turns(std::iter::empty(), &pane.session.transcript().entries, None)
+                .0
+                .into_iter()
+                .map(|turn| turn.label)
+                .collect();
         let changed = pane
             .prepared
             .changed()
@@ -373,7 +386,7 @@ fn scrolling_near_top_auto_loads_earlier_history(cx: &mut TestAppContext) {
     let Some(ClientMessage::Command {
         id,
         command: Command::LoadHistory { before, .. },
-    }) = read(&mut stream)
+    }) = read_past_outline(&mut stream)
     else {
         panic!("expected automatic LoadHistory command");
     };

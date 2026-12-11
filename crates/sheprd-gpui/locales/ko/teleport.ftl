@@ -23,6 +23,7 @@ teleport-name-only = 이름으로만 맞췄습니다. 그곳의 이 저장소는
 teleport-tab = 탭 { $number }
 teleport-tab-labeled = 탭 { $number }: { $label }
 teleport-tab-herdr-2 = { $tab } · Herdr 2
+teleport-tab-tmux = { $tab } · tmux
 teleport-too-many-tabs = 열린 탭이 너무 많아 Herdr 2 탭 { $count }개를 더할 수 없습니다
 teleport-pane-shell = 셸
 teleport-pane-resume = { $agent }: 세션 이어 가기

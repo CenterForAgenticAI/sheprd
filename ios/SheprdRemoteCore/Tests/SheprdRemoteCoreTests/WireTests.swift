@@ -38,6 +38,9 @@ struct WireTests {
         #expect(workspace.uncommitted == nil)
         #expect(home.workspaces[2].uncommitted == true)
         #expect(home.shortcutsMs == 1_770_000_000_000)
+        #expect(home.recentWorkspace?.start == "new_branch")
+        #expect(home.recentWorkspace?.agent == "codex")
+        #expect(home.recentWorkspace?.leastBusy == false)
     }
 
     @Test func aSummaryWithoutRunningWorkIsNotStillRunning() throws {

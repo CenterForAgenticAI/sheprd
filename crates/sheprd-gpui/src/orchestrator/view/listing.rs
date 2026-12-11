@@ -75,6 +75,17 @@ impl OrchestratorView {
             .retain(|key| specs.iter().any(|spec| spec.key == *key));
         specs.retain(|spec| !self.skipped_repos.contains(&spec.key));
         self.adopt_stores(&specs);
+        // Keep each repository's live workspace id current: a repo first seen
+        // through a Herdr 2 space or a workspace closed since moves onto the
+        // live Herdr 1 workspace as soon as one is available.
+        for repo in self.repos.iter_mut().filter(|repo| repo.remote.is_none()) {
+            if let Some(spec) = specs.iter().find(|spec| spec.key == repo.key) {
+                repo.request
+                    .workspace_id
+                    .clone_from(&spec.request.workspace_id);
+                repo.host.clone_from(&spec.host);
+            }
+        }
         let checkouts = self.repos.iter().filter(|repo| repo.remote.is_none());
         let same = specs.len() == checkouts.clone().count()
             && specs
@@ -243,7 +254,9 @@ impl OrchestratorView {
         if self.revealed.as_ref() != open {
             self.revealed = None;
         }
-        let revealed = self.revealed.as_deref();
+        // Owned, so the scopes can be applied while it is in hand.
+        let revealed = self.revealed.clone();
+        let revealed = revealed.as_deref();
         for (index, repo) in self.repos.iter_mut().enumerate() {
             let found = crate::orchestrator::naming::found_runs(
                 &repo.snapshot.items,
@@ -321,8 +334,13 @@ impl OrchestratorView {
             } else {
                 Vec::new()
             };
+            let mut matched = if self.tab == Tab::Issues {
+                rows::issue_matches(items, &runs, &self.query, self.filters, self.sort)
+            } else {
+                Vec::new()
+            };
             if let Some(label) = &self.label {
-                for rows in [&mut issues, &mut tasks] {
+                for rows in [&mut issues, &mut tasks, &mut matched] {
                     rows.retain(|row| items[row.item].labels.iter().any(|has| has == label));
                     // A child kept without its parent stands on its own.
                     for row in rows {
@@ -355,12 +373,21 @@ impl OrchestratorView {
                     }),
                 }
             }
-            for row in issues.iter_mut().chain(&mut pulls).chain(&mut tasks) {
+            for row in issues
+                .iter_mut()
+                .chain(&mut pulls)
+                .chain(&mut tasks)
+                .chain(&mut matched)
+            {
                 row.repo = index;
             }
+            repo.issue_matches = matched;
             repo.issue_rows = issues;
             repo.pull_request_rows = pulls;
             repo.task_rows = tasks;
+        }
+        if self.tab == Tab::Issues {
+            self.apply_scope(revealed);
         }
         // The backends and projects picked narrow what every repository
         // lists, then all of it is one list.

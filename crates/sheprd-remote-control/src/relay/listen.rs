@@ -144,6 +144,10 @@ async fn session(
     } else {
         relays.set_install_links(endpoint, Some(false));
     }
+    let static_max = info
+        .static_share_max_secs
+        .filter(|&secs| secs > 0 && info.share_viewer && info.websocket && info.quic.is_some());
+    relays.set_static_max(endpoint, static_max);
     // The round trip first, so whoever sees `Listening` sees it too.
     relays.set_rtt(endpoint, Some(listener.rtt()));
     relays.set_status(endpoint, Status::Listening { rtt_ms: None });

@@ -51,6 +51,22 @@ sidebar-status-idle = idle
 sidebar-status-closed = closed
 sidebar-status-unknown = unknown
 
+# The word at the end of a chat's row, kept short.
+# How long ago a chat answered.
+sidebar-word-age-days = { $count }d
+sidebar-word-age-hours = { $count }h
+sidebar-word-failed = Failed
+sidebar-word-hours = { $hours }h { $minutes }m
+sidebar-word-minutes = { $count }m
+sidebar-word-now = now
+sidebar-word-permission = Permission
+sidebar-word-question = Question
+sidebar-word-running = { $count } running
+sidebar-word-sign-in = Sign in
+sidebar-word-starting = Starting
+# A turn that began less than a minute ago.
+sidebar-word-under-minute = <1m
+
 # A row's name for screen readers is its parts joined by this separator.
 sidebar-spoken-separator = {", "}
 sidebar-spoken-linked-worktree = linked worktree
@@ -138,3 +154,15 @@ sidebar-agent-watching = { $count ->
 # Hovering the lock mark on a workspace row that comes from the Herdr desktop
 # app's read-only document.
 sidebar-herdr-app-read-only-hint = Owned by the Herdr app (read-only). Open new tabs and splits there.
+# The Spaces header toggle switching between merged projects across hosts and grouped by host.
+sidebar-merge-hosts-merged = Merged
+sidebar-merge-hosts-by-host = By host
+sidebar-merge-hosts-merged-hint = Showing unique projects across all hosts (click to group by host)
+sidebar-merge-hosts-by-host-hint = Grouping by host (click to merge all hosts by project)
+
+# The pulse in a workspace row's status slot while a chat in it runs a
+# monitor, as the chat's right rail lists them under Monitors.
+sidebar-monitors-running = { $count ->
+    [one] A monitor is running
+   *[other] { $count } monitors are running
+}

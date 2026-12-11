@@ -1,7 +1,10 @@
 # 요금제 사용량: 상태 표시줄 칸, 칸이 여는 패널, 활동 막대의 사용량 섹션입니다. 서비스, 계정, 요금제, 호스트 이름은 보고된 그대로입니다.
 usage-section-title = 사용량
-usage-section-plans = 요금제
+usage-section-cost = 비용
+usage-section-tokens = 토큰
+usage-section-limits = 한도
 usage-section-machines = 기기
+usage-section-you = 나
 usage-refresh = 새로 고침
 usage-updating = 업데이트하는 중…
 usage-off = 요금제 사용량이 꺼져 있습니다. 에이전트의 한도를 읽으려면 설정에서 사용량을 켜세요.

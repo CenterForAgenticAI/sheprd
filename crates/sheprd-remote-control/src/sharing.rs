@@ -13,6 +13,7 @@ mod model;
 mod projection;
 pub(crate) mod remote;
 pub(crate) mod service;
+pub(crate) mod static_share;
 mod storage;
 pub mod worker;
 

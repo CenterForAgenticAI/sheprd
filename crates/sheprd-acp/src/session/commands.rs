@@ -55,6 +55,14 @@ impl<R: FnMut(Update)> Session<R> {
             );
             return;
         }
+        if let Command::LoadOutline { before } = command {
+            self.load_outline(conn, id, before);
+            self.send_to(
+                conn,
+                sheprd_chat_protocol::ServerMessage::Ack { id, rejected: None },
+            );
+            return;
+        }
         if let Some((_, rejected)) = self.handled.iter().find(|(handled, _)| *handled == id) {
             let rejected = *rejected;
             return self.send_to(
@@ -100,10 +108,15 @@ impl<R: FnMut(Update)> Session<R> {
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
+            Command::Restart => self.restart_stopped(),
             Command::UpsertRailPanel { panel } => self.upsert_rail_panel(*panel),
             Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
-            // Taken by `LoadHistory` or `guest_command` above.
-            Command::LoadHistory { .. } | Command::GuestPrompt { .. } => Err(Rejection::Other),
+            Command::UpsertWorktreeRailPanel { panel } => self.upsert_worktree_rail_panel(*panel),
+            Command::RemoveWorktreeRailPanel { id } => self.remove_worktree_rail_panel(&id),
+            // Answered above.
+            Command::LoadHistory { .. }
+            | Command::LoadOutline { .. }
+            | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
         self.ack(conn, id, rejected);
@@ -206,7 +219,15 @@ impl<R: FnMut(Update)> Session<R> {
         self.context
             .running(crate::context::Running::of(&self.transcript));
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
-        let note = self.context.before_prompt(origin, text);
+        // An agent runs one of its slash commands only when the prompt
+        // starts with it: the note and handoff wait for the next prompt.
+        // A guest's command keeps the note that marks it as a guest's.
+        let command = guest.is_none() && self.runs_command(text);
+        let note = if command {
+            None
+        } else {
+            self.context.before_prompt(origin, text)
+        };
         if let Some(note) = &note {
             let block = wire::ContentBlock::Text(wire::TextContent::new(note));
             if let Some(part) = crate::steer_hook::block_text(&block, None) {
@@ -214,7 +235,9 @@ impl<R: FnMut(Update)> Session<R> {
             }
             blocks.push(block);
         }
-        let handoff = starts_turn.then(|| self.thread.take_handoff()).flatten();
+        let handoff = (starts_turn && !command)
+            .then(|| self.thread.take_handoff())
+            .flatten();
         if let Some(handoff) = &handoff {
             let block = wire::ContentBlock::Text(wire::TextContent::new(handoff));
             if let Some(part) = crate::steer_hook::block_text(&block, None) {
@@ -241,13 +264,18 @@ impl<R: FnMut(Update)> Session<R> {
             blocks.push(block);
         }
         let mut images = Vec::new();
+        let mut by_path = Vec::new();
         for (path, item) in prepared {
+            if item.image.is_none() {
+                by_path.push(std::path::PathBuf::from(path));
+            }
             images.extend(item.image);
             if let Some(part) = crate::steer_hook::block_text(&item.block, Some(path)) {
                 hook_parts.push(part);
             }
             blocks.push(item.block);
         }
+        self.share_files(by_path, text);
         Some(Outgoing {
             blocks,
             files: attachments.len(),
@@ -258,6 +286,20 @@ impl<R: FnMut(Update)> Session<R> {
             sent,
             shown,
         })
+    }
+
+    /// Whether `text` runs one of the slash commands the agent offers.
+    fn runs_command(&self, text: &str) -> bool {
+        let Some(rest) = text.trim_start().strip_prefix('/') else {
+            return false;
+        };
+        let name = rest.split_whitespace().next().unwrap_or_default();
+        !name.is_empty()
+            && self
+                .transcript
+                .commands
+                .iter()
+                .any(|command| command.name == name)
     }
 
     /// Starts a turn with `outgoing`, shown in the transcript.
@@ -543,6 +585,25 @@ impl<R: FnMut(Update)> Session<R> {
             .any(|panel| panel.id == id)
         {
             self.emit(Change::RailPanelRemove { id: id.to_owned() });
+        }
+        Ok(())
+    }
+
+    fn upsert_worktree_rail_panel(
+        &mut self,
+        panel: sheprd_chat_protocol::WorktreeRailPanel,
+    ) -> Result<(), Rejection> {
+        let panels = self.worktree_rail.upsert(&panel)?;
+        if panels != self.transcript.worktree_rail_panels {
+            self.emit(Change::WorktreeRailPanels { panels });
+        }
+        Ok(())
+    }
+
+    fn remove_worktree_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
+        let panels = self.worktree_rail.remove(id)?;
+        if panels != self.transcript.worktree_rail_panels {
+            self.emit(Change::WorktreeRailPanels { panels });
         }
         Ok(())
     }

@@ -9,7 +9,7 @@ use super::{
     agents_sort,
     cell::{Cell, Fold, RowContext, RowData, WorkspaceRow, layout_for},
     cull, label_text, layout, line_height,
-    reorder::{self, KeeperPlan},
+    reorder::KeeperPlan,
     repository,
     row::{RowBadge, RowIcon, RowLift, RowTree, shared_mark::SharedMark},
     scaled, sidebar_width, sticky,
@@ -35,8 +35,10 @@ mod fold_hosts;
 mod header;
 mod lines_under;
 mod menu_overlay;
+mod merged;
 mod nested_agents;
 mod nesting;
+mod project_header;
 mod sections;
 
 pub(super) use header::header;
@@ -155,7 +157,8 @@ impl SheprdWindow {
         sticky::settle(&self.sidebar_scroll[0]);
         spaces = spaces.track_scroll(&self.sidebar_scroll[0]);
         let multi = self.endpoints.len() > 1;
-        let headed = multi || devices;
+        let merge_hosts = multi && !devices && self.merge_hosts_active();
+        let headed = (multi && !merge_hosts) || devices;
         let placement = self
             .config
             .show_agents
@@ -202,7 +205,31 @@ impl SheprdWindow {
         };
         let host_mark = self.sidebar_host_marks();
         let culling = self.spaces_culling(width);
-        for (endpoint_index, endpoint) in self.displayed_devices() {
+        if merge_hosts {
+            let args = merged::MergedRenderArgs {
+                indicators,
+                width,
+                look,
+                rows,
+                menu_target,
+                nested_agents,
+            };
+            spaces = self.render_merged_spaces(
+                spaces,
+                args,
+                &mut highlighted,
+                &mut nested_focus,
+                &mut sliding,
+                window,
+                cx,
+            );
+        }
+        let displayed = if merge_hosts {
+            Vec::new()
+        } else {
+            self.displayed_devices()
+        };
+        for (endpoint_index, endpoint) in displayed {
             if !self.device_visible(&endpoint.id)
                 || (devices && !self.device_listed(endpoint_index, &query))
             {
@@ -282,6 +309,7 @@ impl SheprdWindow {
             // under it whichever backend keeps each.
             let merged = sessions.merged();
             let sharing = crate::shared_checkout::HostSharing::of_sessions([&*merged]);
+            let monitored = self.monitored_workspaces(endpoint_index, &sessions);
             let activity = (!multi || !endpoint.collapsed).then(|| {
                 self.device_activity(endpoint_index, endpoint, selected, &merged, kept_front, cx)
             });
@@ -352,8 +380,28 @@ impl SheprdWindow {
                 if multi && endpoint.collapsed {
                     break;
                 }
-                let indented = depth > 0;
+                let workspace = &workspaces[index];
+                let (extract_main, skip_collapsed) = self.maybe_append_three_pane_project_header(
+                    &mut spaces,
+                    &mut space_rows,
+                    &mut previous_indented,
+                    endpoint_index,
+                    endpoint,
+                    workspace,
+                    depth,
+                    group.as_deref(),
+                    collapsed_repos,
+                    repository_gap,
+                    row_cx.nest,
+                    look,
+                    cx,
+                );
+                if skip_collapsed {
+                    continue;
+                }
+                let indented = depth > 0 || extract_main;
                 let nesting::Place { tree, passing } = places[position];
+                let tree = if extract_main { RowTree::Child } else { tree };
                 // A hub child's worktree steps in one more indent, under
                 // its own checkout; the hub's trunk passes it to the next.
                 let parent_cx = &row_cx;
@@ -373,7 +421,6 @@ impl SheprdWindow {
                         .flatten()
                 };
                 let (pass_row, pass_below) = (pass(""), pass("-below"));
-                let workspace = &workspaces[index];
                 let linked = crate::worktree_identity::is_linked(workspace);
                 let focused = selected
                     && crate::session_model::Sessions::front_of(
@@ -381,7 +428,12 @@ impl SheprdWindow {
                         &merged,
                         kept_front,
                     ) == Some(workspace.id.as_str());
-                if focused {
+                let revealed = self
+                    .sidebar_link
+                    .hovered
+                    .as_ref()
+                    .is_some_and(|(ep, ws)| ep == &endpoint_id && ws == &workspace.id);
+                if revealed || (focused && self.sidebar_link.hovered.is_none()) {
                     highlighted = Some(space_rows);
                 }
                 let unit = units.get(position).copied().flatten();
@@ -417,17 +469,30 @@ impl SheprdWindow {
                 let navigate_endpoint = endpoint_id.clone();
                 let collapse_endpoint = endpoint_id.clone();
                 let grouped = group.is_some() || indented;
-                let fold_toggle = group.clone().map(|key| (endpoint_id.clone(), key));
-                let fold = group.map(|key| Fold {
-                    id: SharedString::from(format!("collapse-{endpoint_id}-{id}")).into(),
-                    index,
-                    collapsed: collapsed_repos.contains(&key),
-                    toggle: Box::new(cx.listener(move |this, _, _, cx| {
-                        this.toggle_repository(&collapse_endpoint, &key, cx);
-                    })),
-                });
+                let fold_toggle = (!extract_main)
+                    .then(|| group.clone().map(|key| (endpoint_id.clone(), key)))
+                    .flatten();
+                let fold = if extract_main {
+                    None
+                } else {
+                    group.map(|key| Fold {
+                        id: SharedString::from(format!("collapse-{endpoint_id}-{id}")).into(),
+                        index,
+                        collapsed: collapsed_repos.contains(&key),
+                        toggle: Box::new(cx.listener(move |this, _, _, cx| {
+                            this.toggle_repository(&collapse_endpoint, &key, cx);
+                        })),
+                    })
+                };
                 let folds = fold.as_ref().map(|fold| fold.collapsed).zip(fold_toggle);
-                let label = workspace_label(workspace, indented);
+                let label = if extract_main {
+                    project_header::extracted_main_label(workspace)
+                } else {
+                    workspace_label(workspace, indented)
+                };
+                let pick_project = repository::name(workspace).unwrap_or(label).to_owned();
+                let pick_label = label.to_owned();
+                let pick_is_project = !linked && !indented;
                 let shown_status = if self.config.usage.inline {
                     displayed_workspace_status(
                         workspaces,
@@ -438,6 +503,9 @@ impl SheprdWindow {
                 } else {
                     workspace.status
                 };
+                let folded = shown_status != workspace.status
+                    || self.config.usage.inline && fold.as_ref().is_some_and(|fold| fold.collapsed);
+                let drawn = sessions.mark(workspace, folded);
                 let muted = silenced.workspace(&workspace.id);
                 let picked = self.space_selection.contains(&endpoint_id, &workspace.id);
                 let lines = if spaces_custom {
@@ -611,11 +679,17 @@ impl SheprdWindow {
                         status: shown_status,
                         lines,
                         progress: super::progress::of(cx, &endpoint_id, &id),
+                        monitors: super::monitors::shown(
+                            monitored.get(id.as_str()).copied().unwrap_or(0),
+                            shown_status,
+                            removing_row,
+                            closed_project,
+                        ),
                     })),
-                    &row_cx,
+                    &row_cx.marked(drawn, false),
                 )
                 .selected(focused)
-                .highlighted(picked || (selected && menu_target == Some(id.as_str())))
+                .highlighted(revealed || picked || (selected && menu_target == Some(id.as_str())))
                 .lift(match (carried, floating) {
                     (true, _) => RowLift::Lifted,
                     (false, true) => RowLift::Passed,
@@ -695,6 +769,14 @@ impl SheprdWindow {
                     }
                     let selected =
                         this.activate_sidebar_workspace(&navigate_endpoint, &id, window, cx);
+                    this.record_sidebar_workspace_pick(
+                        &navigate_endpoint,
+                        &id,
+                        pick_is_project,
+                        pick_project.clone(),
+                        pick_label.clone(),
+                    );
+                    cx.notify();
                     window.focus(&this.focus, cx);
                     // The first click of a double-click has already selected
                     // the row, so the second only opens the rename dialog its
@@ -856,126 +938,27 @@ impl SheprdWindow {
             .filter(|_| device_plan.is_none() && !unfolding)
             .and_then(|pinned| self.pinned_host_row(pinned, look, width, cx));
         self.reveal_sidebar_row(0, highlighted, cover, headed, window);
-        let spaces = div()
-            .debug_selector(|| "spaces-section".into())
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            // With search on, the heading is its field. Beside it,
-            // the button that collapses every host.
-            .child(
-                div()
-                    .row()
-                    .items_center()
-                    .child(
-                        searchable
-                            .then_some(super::search::Heading::Spaces)
-                            .or(tree_search.then_some(super::search::Heading::DeviceTree))
-                            .and_then(|heading| self.search_heading(heading, look, window, cx))
-                            .unwrap_or_else(|| {
-                                let (key, label) = if devices {
-                                    ("devices", fl!("sidebar-header-devices"))
-                                } else {
-                                    ("spaces", fl!("sidebar-header-spaces"))
-                                };
-                                header(key, &label, font, theme, look)
-                            })
-                            .flex_1()
-                            .min_w_0(),
-                    )
-                    .children(self.sidebar_heading_buttons(look, cx)),
-            )
-            .children(headed.then(|| self.tag_switch(cx)).flatten())
-            // The wrapper clips the pinned header as the next host's
-            // pushes it up, so it never paints over the title above.
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .map(|list| {
-                        if self.showing_host_drop_zones(cx) {
-                            list.child(self.render_host_drop_zones(look, cx))
-                        } else {
-                            match search {
-                                Some(results) => list.child(results),
-                                None => list
-                                    .child(spaces)
-                                    .children(pinned_host.map(crate::mark_layer::covering)),
-                            }
-                        }
-                    }),
-            );
-        let drag = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                // Capture globally so dragging continues outside the narrow divider,
-                // and terminal handlers never receive the resize gesture's release.
-                let moving = view.clone();
-                let device_drop = device_plan.map(|plan| plan.drop);
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture {
-                        let _ = moving.update(cx, |this, cx| {
-                            let scroll = this.sidebar_scroll[0].clone();
-                            if this.move_nested_tab_drag(
-                                event.position,
-                                event.pressed_button == Some(MouseButton::Left),
-                                cx,
-                            ) || this.move_workspace_drag(
-                                event.position,
-                                event.pressed_button == Some(MouseButton::Left),
-                                |lift| {
-                                    reorder::resolve(
-                                        &drop_rows,
-                                        &drop_requests,
-                                        drop_dragged,
-                                        &scroll,
-                                        lift,
-                                    )
-                                },
-                                cx,
-                            ) || this.move_device_drag(
-                                event.position,
-                                event.pressed_button == Some(MouseButton::Left),
-                                device_drop.as_ref(),
-                                cx,
-                            ) {
-                                cx.stop_propagation();
-                            } else if let Some(drag) = this.sidebar_drag {
-                                this.follow_sidebar_edge(drag, event.position, bounds, window);
-                                cx.stop_propagation();
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
-                let released = view.clone();
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        let _ = released.update(cx, |this, cx| {
-                            // A lifted row's release is its drop, not a click.
-                            if this.release_nested_tab_drag(event.position, cx)
-                                || this.release_workspace_drag(cx)
-                                || this.release_device_drag(cx)
-                            {
-                                cx.stop_propagation();
-                            } else if this.sidebar_drag.take().is_some() {
-                                this.save_chrome();
-                                cx.stop_propagation();
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
+        let spaces = self.spaces_section(
+            header::SpacesFrame {
+                devices,
+                headed,
+                searchable,
+                tree_search,
+                look,
             },
-        )
-        .absolute()
-        .size_full();
-        (spaces, drag.into_any_element())
+            spaces,
+            search,
+            pinned_host,
+            window,
+            cx,
+        );
+        let drag = Self::sidebar_drag_overlay(
+            view,
+            drop_rows,
+            drop_requests,
+            drop_dragged,
+            device_plan.map(|plan| plan.drop),
+        );
+        (spaces, drag)
     }
 }

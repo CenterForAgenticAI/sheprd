@@ -93,13 +93,7 @@ fn open_deferred(cx: &mut App) {
     }
     let bounds = Bounds::centered(None, size(px(1100.), px(650.)), cx);
     match cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(620.), px(360.))),
-            titlebar: Some(crate::titlebar::options(&fl!("log-window-title"))),
-            app_owns_titlebar_drag: cfg!(target_os = "macos"),
-            ..Default::default()
-        },
+        crate::aux_window::options(bounds, size(px(620.), px(360.)), &fl!("log-window-title")),
         |window, cx| {
             crate::taskbar::mark(window, cx);
             cx.new(|cx| LogWindow::new(window, cx))
@@ -422,7 +416,10 @@ impl LogWindow {
                 this.exporting = false;
                 match result {
                     Ok(Some(text)) => {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        crate::window::clipboard::write::write_item(
+                            ClipboardItem::new_string(text),
+                            cx,
+                        );
                         this.status = fl!("log-window-copied");
                     }
                     Ok(None) => this.status = fl!("log-window-exported"),

@@ -4,6 +4,7 @@ use std::path::Path;
 
 #[cfg(unix)]
 mod checkout;
+mod library_commands;
 mod memory_commands;
 mod memory_lines;
 

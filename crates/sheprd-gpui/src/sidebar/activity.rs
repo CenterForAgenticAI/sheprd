@@ -47,7 +47,7 @@ const TITLE_END: f32 = 4.;
 /// One breath of a busy icon's pulse.
 const BUSY_PULSE: std::time::Duration = std::time::Duration::from_millis(1600);
 
-pub(super) fn label(panel: ActivityPanel) -> SharedString {
+pub(crate) fn label(panel: ActivityPanel) -> SharedString {
     match panel {
         ActivityPanel::Overview => fl!("sidebar-activity-overview"),
         ActivityPanel::Workspaces => fl!("sidebar-activity-workspaces"),
@@ -60,11 +60,12 @@ pub(super) fn label(panel: ActivityPanel) -> SharedString {
         ActivityPanel::Usage => fl!("sidebar-activity-usage"),
         ActivityPanel::Traces => fl!("sidebar-activity-traces"),
         ActivityPanel::Memory => fl!("sidebar-activity-memory"),
+        ActivityPanel::Library => fl!("sidebar-activity-library"),
     }
     .into()
 }
 
-pub(super) fn icon(panel: ActivityPanel) -> &'static str {
+pub(crate) fn icon(panel: ActivityPanel) -> &'static str {
     match panel {
         ActivityPanel::Overview => "icons/pulse.svg",
         ActivityPanel::Workspaces => "icons/terminal.svg",
@@ -77,6 +78,7 @@ pub(super) fn icon(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Usage => "icons/chart.svg",
         ActivityPanel::Traces => "icons/sessions.svg",
         ActivityPanel::Memory => "icons/brain.svg",
+        ActivityPanel::Library => "icons/library.svg",
     }
 }
 
@@ -301,6 +303,19 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.observe_nav_history(Some(window), cx);
+        self.show_activity_panel_without_recording(panel, window, cx);
+        self.observe_nav_history(Some(window), cx);
+    }
+
+    /// Shows `panel` without pushing an extra navigation history entry (used
+    /// when Back/Forward itself is traveling to a panel).
+    pub(crate) fn show_activity_panel_without_recording(
+        &mut self,
+        panel: ActivityPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.activity_panel_listed(panel) {
             return;
         }
@@ -322,7 +337,8 @@ impl SheprdWindow {
                 | ActivityPanel::Ports
                 | ActivityPanel::Usage
                 | ActivityPanel::Traces
-                | ActivityPanel::Memory,
+                | ActivityPanel::Memory
+                | ActivityPanel::Library,
             ) => {
                 let focus = self
                     .activity
@@ -355,6 +371,7 @@ impl SheprdWindow {
             ActivityPanel::Usage => self.render_usage_section(cx),
             ActivityPanel::Traces => self.render_traces_section(cx),
             ActivityPanel::Memory => self.render_memory_section(window, cx),
+            ActivityPanel::Library => self.render_library_section(window, cx),
             ActivityPanel::PullRequests | ActivityPanel::Issues | ActivityPanel::Tasks => {
                 return self.render_orchestrator_section();
             }
@@ -505,34 +522,7 @@ impl SheprdWindow {
                     this.select_activity_panel(panel, window, cx);
                 }))
                 .when(panel == ActivityPanel::Automations, |button| {
-                    button
-                        .on_drag_move(cx.listener(
-                            |this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
-                                let paths = event.drag(cx);
-                                let items = this.external_paths_context(paths, cx);
-                                let label = format!("{} file(s)", items.len());
-                                this.note_droplet_drag(
-                                    crate::automations::Machine::Local,
-                                    label,
-                                    items,
-                                    cx,
-                                );
-                            },
-                        ))
-                        .on_drag_move(cx.listener(
-                            |this,
-                             event: &DragMoveEvent<crate::automations::DraggedDroplet>,
-                             _,
-                             cx| {
-                                let dragged = event.drag(cx).clone();
-                                this.note_droplet_drag(
-                                    dragged.machine,
-                                    dragged.label,
-                                    dragged.items,
-                                    cx,
-                                );
-                            },
-                        ))
+                    self.droplet_icon_target(button, cx)
                 });
             tabs = tabs.child(button);
         }
@@ -788,5 +778,6 @@ fn panel_selector(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Usage => "activity-usage",
         ActivityPanel::Traces => "activity-traces",
         ActivityPanel::Memory => "activity-memory",
+        ActivityPanel::Library => "activity-library",
     }
 }

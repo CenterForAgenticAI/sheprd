@@ -1,0 +1,15 @@
+error-demo-already-running = { $path }에서 이미 데모가 실행 중입니다
+error-demo-core = 데모의 가상 코어를 실행하지 못했습니다: { $error }
+error-demo-declined = 휴대폰을 승인하지 않았습니다
+error-demo-exited = 데모 앱이 시작하면서 종료했습니다({ $status }). { $log }을(를) 보세요
+error-demo-io = 데모 프로필을 준비하지 못했습니다: { $error }
+error-demo-no-daemon = 원격 제어 데몬이 Sheprd 옆에 없어서 어떤 휴대폰도 데모를 볼 수 없습니다
+error-demo-no-phone = 휴대폰에 보이는 실행 중인 데모가 없습니다. sheprd demo start --phone으로 시작하세요
+error-demo-no-state = 상태 디렉터리가 없습니다. HOME이나 XDG_STATE_HOME을 정하세요
+error-demo-not-claimed = 제시간에 페어링 링크를 받은 휴대폰이 없습니다
+error-demo-pair = 데모의 휴대폰 데몬이 거부했습니다: { $error }
+error-demo-not-running = 실행 중인 데모가 없습니다
+error-demo-profile = { $path }은(는) Sheprd가 만든 데모 프로필이 아닙니다
+error-demo-quit = 데모에 종료를 요청하지 못했습니다: { $error }
+error-demo-unsupported = 이 플랫폼에서는 아직 데모를 쓸 수 없습니다
+error-demo-start-timeout = 데모 앱이 제시간에 답하지 않았습니다. { $log }을(를) 보세요

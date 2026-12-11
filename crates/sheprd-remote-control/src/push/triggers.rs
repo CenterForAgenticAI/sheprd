@@ -3,7 +3,7 @@
 
 use super::{
     EventId, Message, Urgency,
-    directives::{next_step, without_directives, wizzes},
+    directives::{next_steps, without_directives, wizzes},
     plain::{plain, verdict_first},
 };
 use serde::{Deserialize, Serialize};
@@ -75,10 +75,10 @@ pub(crate) struct Notification {
     /// This decision's id, the same in every copy of the push.
     pub event: EventId,
     pub kind: Kind,
-    /// The message the agent suggested the person send next (`::next`), for
-    /// the native app's action: only a finished turn's own answer under
-    /// excerpt privacy. The Web Push message leaves it out.
-    pub next: Option<String>,
+    /// The messages the agent suggested the person send next (`::next`),
+    /// main first, for the native app's actions: only a finished turn's own
+    /// answer under excerpt privacy. The Web Push message leaves them out.
+    pub next: Vec<String>,
     pub pane: String,
     /// The permission request a question is, for the native app's answer
     /// buttons; the Web Push message leaves it out.
@@ -108,7 +108,7 @@ impl Notification {
             clear: false,
             event: EventId::new(),
             kind,
-            next: None,
+            next: Vec::new(),
             pane: chat.pane.to_owned(),
             permission: None,
             pr: None,
@@ -136,7 +136,7 @@ impl Notification {
             clear: true,
             event: EventId::new(),
             kind: Kind::Question,
-            next: None,
+            next: Vec::new(),
             pane: pane.to_owned(),
             permission: None,
             pr: None,
@@ -261,7 +261,7 @@ pub(crate) fn decide(
         },
         Change::Status { status } if *status != before.status => {
             let (title, message) = match status {
-                Status::Failed { message } => (format!("{} failed", chat.agent), message),
+                Status::Failed { message, .. } => (format!("{} failed", chat.agent), message),
                 // An agent that quits while it waits on a question leaves it
                 // unanswerable; any other exit is the user's doing.
                 Status::Exited { message, .. } if before.is_blocked() => {
@@ -297,7 +297,10 @@ fn turn_ended(
     // Only this turn's reply may nudge or suggest: an older one already did.
     let this_turn = this_turns_answer(before);
     let wizz = this_turn.is_some_and(wizzes);
-    let next = this_turn.filter(|_| shown).and_then(next_step);
+    let next = this_turn
+        .filter(|_| shown)
+        .map(next_steps)
+        .unwrap_or_default();
     let answer = last
         .filter(|_| shown)
         .map(|text| sentences(&verdict_first(&without_directives(text))));

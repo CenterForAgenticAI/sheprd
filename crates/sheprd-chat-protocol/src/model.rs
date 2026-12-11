@@ -11,12 +11,14 @@ mod activity;
 mod pull_request;
 mod question;
 mod question_answers;
+mod standing;
 pub use activity::{
     Activity, ActivityKind, ActivityState, MAX_ACTIVITIES, MAX_ACTIVITY_TEXT, Running,
 };
 pub use pull_request::{MAX_PULL_REQUESTS, PullRequest, PullRequestAction};
 pub use question::{MAX_ANSWER_TEXT, MAX_QUESTION_CHOICES, Question, QuestionOption};
 pub use question_answers::{MAX_QUESTION_ANSWERS, MAX_QUESTION_TEXT, valid_question_answers};
+pub use standing::Standing;
 
 /// An entry's identity, assigned by the program in increasing order.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -96,6 +98,9 @@ pub struct Transcript {
     /// Agent-authored panels shown in the chat right sidebar (revision 10).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rail_panels: Vec<crate::RailPanel>,
+    /// Worktree-scoped panels shared across every chat in this worktree (revision 11).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktree_rail_panels: Vec<crate::WorktreeRailPanel>,
     /// Prompts waiting for the current turn to end, oldest first.
     #[serde(default)]
     pub queued: Vec<Queued>,
@@ -210,7 +215,13 @@ pub enum Status {
     /// A prompt turn is running.
     Working,
     /// The session could not start or the agent stopped answering.
-    Failed { message: String },
+    Failed {
+        message: String,
+        /// Whether [`Command::Restart`](crate::Command::Restart) starts the
+        /// agent again. A program that predates it leaves this out.
+        #[serde(default, skip_serializing_if = "is_false")]
+        restarts: bool,
+    },
     /// The agent process ended.
     Exited {
         message: String,

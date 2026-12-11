@@ -1,0 +1,16 @@
+sidebar-drop-heading = 호스트나 워크트리에 놓으세요
+sidebar-drop-inbox = ~/sheprd-inbox/
+sidebar-drop-here = 여기에 놓기
+sidebar-drop-more-worktrees = +{ $count }개 더
+sidebar-drop-paused = 파일을 놓으려면 호스트를 재개하세요
+sidebar-drop-offline = 오프라인
+sidebar-drop-unsupported = 이 플랫폼에서는 쓸 수 없습니다
+sidebar-drop-percent = { $percent }%
+sidebar-drop-copy-path = 경로 복사
+sidebar-drop-copied = 복사됨
+sidebar-drop-failed = 실패
+sidebar-drop-retry = 다시 시도
+sidebar-drop-cancel = 업로드 취소
+sidebar-drop-dismiss = 닫기
+sidebar-drop-path-copied = { $path }을(를) 복사했습니다
+sidebar-drop-busy = { $host }에서 진행 중인 업로드가 끝날 때까지 기다리세요.

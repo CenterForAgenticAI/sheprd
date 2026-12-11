@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import org.sheprd.model.AgentInteraction
 import org.sheprd.model.AgentMessage
 import org.sheprd.model.BubbleEffect
+import org.sheprd.model.HtmlFence
 import org.sheprd.model.InlineTextSize
 import org.sheprd.model.InteractionPayload
 import org.sheprd.model.MarkdownBlock
@@ -112,6 +113,7 @@ fun AgentMessageView(
                 is AgentMessage.Part.Markdown -> MarkdownBlocksView(part.blocks, onOpenLink)
                 is AgentMessage.Part.Bubble -> BubbleEffectView(part.effect, part.blocks, onOpenLink)
                 is AgentMessage.Part.Interaction -> AgentInteractionCard(part.interaction, onSendQuickReply)
+                is AgentMessage.Part.Buttons -> ActionButtonRow(part.buttons, onOpenLink)
                 is AgentMessage.Part.Cue -> {}
             }
         }
@@ -150,7 +152,9 @@ internal fun MarkdownBlockItem(block: MarkdownBlock, onOpenLink: (String) -> Uni
             )
         }
 
-        is MarkdownBlock.Code -> {
+        is MarkdownBlock.Code -> if (HtmlFence.isHtml(block.language)) {
+            HtmlFenceCard(block.text, onOpenLink)
+        } else {
             Surface(
                 color = SheprdColors.TerminalBackground,
                 shape = MaterialTheme.shapes.small,
@@ -295,6 +299,26 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdow
                     i = end + 1
                 } else { append('*'); i++ }
             }
+            // A Markdown picture of a local file shows as its caption, as on iOS: the
+            // daemon adds the picture itself after the message. A web picture stays
+            // a link the person can open.
+            text.startsWith("![", i) && PictureLink.at(text, i) != null -> {
+                val link = PictureLink.at(text, i)!!
+                if (link.isLocal) {
+                    append(link.caption)
+                } else {
+                    withLink(
+                        LinkAnnotation.Clickable(
+                            tag = link.target,
+                            styles = linkStyles,
+                            linkInteractionListener = { onOpenLink(link.target) },
+                        ),
+                    ) {
+                        append(link.caption.ifBlank { link.target })
+                    }
+                }
+                i = link.end + 1
+            }
             text[i] == '[' -> {
                 val mid = text.indexOf("](", i + 1)
                 val end = if (mid > i) text.indexOf(')', mid + 2) else -1
@@ -401,7 +425,14 @@ internal fun BubbleEffectView(
 internal fun AgentInteractionCard(
     interaction: AgentInteraction,
     onQuickReply: (String) -> Unit,
+    secretCard: (@Composable (InteractionPayload.Secret) -> Unit)? = null,
 ) {
+    val payload = interaction.payload
+    // A `:::secret` block is answered from the phone where the chat knows its computer.
+    if (payload is InteractionPayload.Secret && secretCard != null) {
+        secretCard(payload)
+        return
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -455,6 +486,16 @@ internal fun AgentInteractionCard(
                 is InteractionPayload.OAuth -> {
                     p.code?.let { Text("Code: $it", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) }
                     if (p.url.isNotEmpty()) Text(p.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+
+                is InteractionPayload.Secret -> {
+                    if (p.key.isNotEmpty()) Text("Key: ${p.key}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    if (p.dest.isNotEmpty()) Text("Destination: ${p.dest}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Open this chat to answer from the vault.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 else -> {}

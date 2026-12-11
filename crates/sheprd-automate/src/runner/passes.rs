@@ -64,6 +64,21 @@ impl Pass {
             Self::Batch { repo, .. } => repo.clone(),
         }
     }
+
+    /// Worktree directory associated with this pass, used for worktree-scoped
+    /// right-sidebar panels and automatic progress bars.
+    pub(super) fn worktree_cwd(&self) -> Option<PathBuf> {
+        let non_empty = |text: &str| (!text.is_empty()).then(|| PathBuf::from(text));
+        match self {
+            Self::Once | Self::Pr(_) => None,
+            Self::Space(space) => non_empty(&space.path),
+            Self::Pane(pane) => non_empty(&pane.cwd),
+            Self::Issue(issue) => non_empty(&issue.repo).filter(|p| p.is_dir()),
+            Self::Repo(repo) => non_empty(&repo.path),
+            Self::File(file) => non_empty(&file.repo).or_else(|| non_empty(&file.dir)),
+            Self::Batch { repo, .. } => repo.clone(),
+        }
+    }
 }
 
 fn plural_kind(kind: &str, count: usize) -> String {

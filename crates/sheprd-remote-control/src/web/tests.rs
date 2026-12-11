@@ -20,6 +20,7 @@ mod browser_pages;
 mod changes;
 mod convert;
 mod demo;
+mod displays;
 #[cfg(unix)]
 mod echo;
 mod empty_core;
@@ -35,6 +36,7 @@ mod hosts;
 mod indicators;
 mod layout;
 mod lend;
+mod library;
 mod load_history;
 mod machines;
 mod nearby;
@@ -45,6 +47,7 @@ mod pairing;
 mod presence;
 mod prompt;
 mod pull_requests;
+mod recent_workspace;
 mod relay_share;
 mod rename;
 mod routes;
@@ -67,6 +70,8 @@ mod unread;
 mod update;
 mod uploads;
 mod usage;
+#[cfg(unix)]
+mod vault;
 mod workspace;
 
 pub(crate) const ORIGIN: &str = "https://192.168.1.20:7443";
@@ -112,6 +117,7 @@ pub(crate) fn state_lending(
         demo: false,
         drivers: Default::default(),
         labels: labels::Labels::load(dir),
+        library: Some(dir.join("library").join("library.sqlite3")),
         favorites: Favorites::load(crate::app::favorites::file(dir)),
         fingerprint: authority.fingerprint().to_owned(),
         fleet: None,
@@ -134,6 +140,8 @@ pub(crate) fn state_lending(
         browser_tabs,
         machines: tokio::sync::watch::channel(Arc::new(Default::default())).0,
         machine_frames: Default::default(),
+        displays: tokio::sync::watch::channel(Arc::new(Default::default())).0,
+        display_frames: Default::default(),
         push: None,
         launches: Default::default(),
         pushes: Default::default(),
@@ -141,12 +149,16 @@ pub(crate) fn state_lending(
         reports: Mutex::new(report_limit()),
         seen: Mutex::new(seen),
         sharing: None,
+        recent_workspace: RecentWorkspaces::load(crate::app::recent_workspace::file(dir)),
         shortcuts: Shortcuts::load(crate::app::shortcuts::file(dir)),
         tags: Tags::load(crate::app::tags::file(dir)),
         typed: Typed::default(),
         updates: Mutex::default(),
         uploads: Uploads::new(dir),
         usage: Default::default(),
+        // Never this computer's own keychain.
+        vault: crate::vault::Vault::new(dir, sheprd_credentials::Store::File),
+        agents: Default::default(),
     })
 }
 

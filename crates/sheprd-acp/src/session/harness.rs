@@ -270,6 +270,21 @@ impl<R: FnMut(Update)> Session<R> {
         self.switch(agent, available, true);
     }
 
+    /// Starts an agent that failed or exited again, as the person asked.
+    pub(super) fn restart_stopped(&mut self) -> Result<(), Rejection> {
+        if !matches!(
+            self.transcript.status,
+            Status::Failed { .. } | Status::Exited { .. }
+        ) {
+            return Err(Rejection::NotReady);
+        }
+        if !self.restarts() {
+            return Err(Rejection::Unsupported);
+        }
+        self.restart();
+        Ok(())
+    }
+
     pub(super) fn switch_after_auth(&mut self, agent: Agent) {
         self.switch(agent, vec![agent], true);
     }
@@ -349,6 +364,11 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.thread = self.transcript.thread.take();
         // What the conversation worked on stays listed, added by hand too.
         transcript.pull_requests = std::mem::take(&mut self.transcript.pull_requests);
+        // Worktree-scoped panels belong to the checkout, not the agent process.
+        transcript.worktree_rail_panels = self
+            .worktree_rail
+            .reload()
+            .unwrap_or_else(|| std::mem::take(&mut self.transcript.worktree_rail_panels));
         // Prompts typed while the old agent started go to the new one.
         transcript.queued = std::mem::take(&mut self.transcript.queued);
         for queued in &mut transcript.queued {
@@ -414,7 +434,7 @@ impl<R: FnMut(Update)> Session<R> {
         if !restart {
             (self.report)(Update::Harness(agent));
         }
-        self.report_activity();
+        self.report_standing();
         self.launch = Some(agent);
     }
 

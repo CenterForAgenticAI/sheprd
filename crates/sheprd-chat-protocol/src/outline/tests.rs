@@ -1,0 +1,52 @@
+use super::*;
+
+fn user(id: u64, text: &str) -> Entry {
+    Entry {
+        id: EntryId(id),
+        kind: EntryKind::User {
+            files: 0,
+            guest: None,
+            note: None,
+            text: text.into(),
+        },
+    }
+}
+
+fn agent(id: u64, text: &str) -> Entry {
+    Entry {
+        id: EntryId(id),
+        kind: EntryKind::Agent { text: text.into() },
+    }
+}
+
+#[test]
+fn each_prompt_keeps_one_bounded_line_and_the_start_of_its_reply() {
+    let long = "word ".repeat(400);
+    let turns = turns(&[
+        agent(1, "Hello."),
+        user(2, "first\n\tsecond\u{7} line"),
+        agent(3, "The\nreply."),
+        agent(4, "More."),
+        user(5, &long),
+    ]);
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0].id, EntryId(2));
+    assert_eq!(turns[0].label, "first second line");
+    assert_eq!(turns[0].summary, "The reply.");
+    assert_eq!(turns[1].label.chars().count(), LABEL);
+    assert_eq!(turns[1].summary, "");
+}
+
+#[test]
+fn the_oldest_summaries_go_first_past_the_budget() {
+    let mut turns = turns(&[
+        user(1, "a"),
+        agent(2, "12345"),
+        user(3, "b"),
+        agent(4, "12345"),
+    ]);
+    bound_summaries(&mut turns, 7);
+    assert_eq!(turns[0].summary, "");
+    assert_eq!(turns[0].label, "a");
+    assert_eq!(turns[1].summary, "12345");
+}

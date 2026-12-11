@@ -15,13 +15,23 @@ workspace = true
 default = ["engine"]
 # The Luau sandbox, plans and schedules. Clients that only read the daemon's
 # reports (Sheprd) turn it off and build no Luau.
-engine = ["dep:sheprd-luau", "dep:jiff", "dep:mlua", "dep:sha2", "dep:unicode-properties"]
+engine = [
+    "dep:sheprd-chat-protocol",
+    "dep:sheprd-luau",
+    "dep:jiff",
+    "dep:mlua",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:unicode-properties",
+]
 
 [dependencies]
+sheprd-chat-protocol = { optional = true, workspace = true }
 sheprd-luau = { optional = true, workspace = true }
 jiff      = { optional = true, workspace = true }
 mlua      = { optional = true, workspace = true }
 serde.workspace     = true
+serde_json = { optional = true, workspace = true }
 sha2      = { optional = true, workspace = true }
 thiserror.workspace = true
 # Refuses invisible formatting characters by Unicode category.

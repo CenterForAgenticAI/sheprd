@@ -95,8 +95,9 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSCameraUsageDescription: Sheprd reads the pairing QR code Sheprd shows on your computer, and takes photos you send to a chat.
-        NSFaceIDUsageDescription: Sheprd asks for Face ID before a chat allows every tool call without asking.
+        NSFaceIDUsageDescription: Sheprd asks for Face ID before a chat allows every tool call without asking, and before it opens a secret in your vault.
         NSMicrophoneUsageDescription: Sheprd listens while you dictate a prompt or talk to it, transcribing it on your phone.
+        NSPhotoLibraryAddUsageDescription: Sheprd saves pictures and videos from your chats to Photos when you ask.
         NSSpeechRecognitionUsageDescription: Sheprd transcribes your dictated prompts and spoken commands on your phone.
         NSLocalNetworkUsageDescription: Sheprd talks to Sheprd on your computers over your local network.
         NSBonjourServices: [_herdr-remote._tcp]
@@ -186,6 +187,7 @@ targets:
       - path: SheprdRemote/Keychain.swift
       - path: SheprdRemote/PreparedImage.swift
       - path: SheprdRemote/RemoteClient.swift
+      - path: SheprdRemote/Sessions.swift
     dependencies:
       - package: SheprdRemoteCore
     info:

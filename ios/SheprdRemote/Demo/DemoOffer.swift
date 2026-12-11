@@ -119,9 +119,19 @@ struct SafariView: UIViewControllerRepresentable {
 
 extension View {
     /// The search of a first list, while there is anything to search.
-    @ViewBuilder func searchable(_ query: Binding<String>, when shown: Bool) -> some View {
+    /// `presented` says whether the person is in it, even with nothing typed.
+    @ViewBuilder func searchable(_ query: Binding<String>, presented: Binding<Bool>, when shown: Bool) -> some View {
         if shown {
-            searchable(text: query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Workspaces, chats, terminals")
+            searchable(text: query, isPresented: presented, placement: .navigationBarDrawer(displayMode: .always), prompt: "Agents, media, links")
+        } else {
+            self
+        }
+    }
+
+    /// A search field under `prompt` only while `shown`.
+    @ViewBuilder func searchable(_ query: Binding<String>, prompt: String, when shown: Bool) -> some View {
+        if shown {
+            searchable(text: query, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
         } else {
             self
         }

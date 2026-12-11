@@ -7,6 +7,7 @@ use mlua::{Lua, MultiValue, Table, Value};
 use serde::Serialize;
 use std::{fmt, time::Duration};
 
+pub(crate) mod rail;
 mod types;
 
 pub use types::{AgentMode, Dedupe, IssueSort, PrCheck, PrCondition, UsageWindow};
@@ -68,6 +69,8 @@ kinds! {
     PrCheck => "pr_check", "pr_check(\"ci_passed\", { wait = \"30m\", check = false })", "Check the current PR of a for_each = \"pr\" trigger: no_conflicts, ci_passed, greptile_5 or approved; waits while it is pending";
     PromptAgent => "prompt_agent", "prompt_agent { target = \"pane\", prompt = \"...\" }", "Send a prompt to an already-opened agent or native chat";
     Pull => "pull", "pull(\"main\")", "Fast-forward a branch in the repository's main checkout; fails if it is dirty or has diverged";
+    RailPanel => "rail_panel", "rail_panel { id = \"security\", title = \"Security\", cwd = fire.space.path, below_header = { ... }, body = { ... } }", "Add or update a structured panel (such as progress or findings) in the worktree's chat right sidebar";
+    RailRemove => "rail_remove", "rail_remove(\"security\", { cwd = fire.space.path })", "Remove a panel from the worktree's chat right sidebar";
     Run => "run", "run(\"setup\") or run(\"run\")", "Run the setup or run script from .herdr/worktree.toml and keep its output";
     Sh => "sh", "sh(\"command\")", "Run a shell command and keep its output; the plan marks it as an arbitrary command";
     UsageCheck => "usage_check", "usage_check(\"claude\", { window = \"weekly\", spare = 20, check = false })", "Check an AI provider's plan usage on this host: passes when, at the rate used so far, at least `spare` percent of each window is left at its reset";
@@ -98,6 +101,14 @@ pub enum Step {
         cwd: Option<String>,
         /// Whether the step waits for the agent to finish.
         wait: bool,
+        /// Prompt the agent this script started in the same space or
+        /// directory, when it is still open, instead of starting another.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reuse: bool,
+        /// Start the chat so it can read but not change anything: no shell,
+        /// no edits, no network (Claude and Codex chats only).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        read_only: bool,
     },
     IssueAgents {
         harness: String,
@@ -141,6 +152,18 @@ pub enum Step {
     Pull {
         branch: String,
     },
+    RailPanel {
+        /// Optional worktree directory; defaults to the current pass's worktree
+        /// or repository checkout.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        panel: Box<sheprd_chat_protocol::RailPanel>,
+    },
+    RailRemove {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+    },
     Run {
         name: String,
     },
@@ -174,6 +197,8 @@ impl Step {
             Self::PrCheck { .. } => Kind::PrCheck,
             Self::PromptAgent { .. } => Kind::PromptAgent,
             Self::Pull { .. } => Kind::Pull,
+            Self::RailPanel { .. } => Kind::RailPanel,
+            Self::RailRemove { .. } => Kind::RailRemove,
             Self::Run { .. } => Kind::Run,
             Self::Sh { .. } => Kind::Sh,
             Self::UsageCheck { .. } => Kind::UsageCheck,
@@ -218,12 +243,16 @@ impl Call {
             | Kind::IssueAgents
             | Kind::PrAgents
             | Kind::PromptAgent
+            | Kind::RailPanel
             | Kind::Worktree => {
                 let Value::Table(table) = first else {
                     let expected = match kind {
                         Kind::IssueAgents => "a table, as in issue_agents { ... }",
                         Kind::PrAgents => "a table, as in pr_agents { ... }",
                         Kind::PromptAgent => "a table, as in prompt_agent { ... }",
+                        Kind::RailPanel => {
+                            "a table, as in rail_panel { id = \"...\", title = \"...\", body = { ... } }"
+                        }
                         Kind::Worktree => "a table, as in worktree { ... }",
                         _ => "a table, as in agent { ... }",
                     };
@@ -238,6 +267,7 @@ impl Call {
                     Kind::IssueAgents => read_issue_agents(site, &table)?,
                     Kind::PrAgents => read_pr_agents(site, &table)?,
                     Kind::PromptAgent => read_prompt_agent(site, &table)?,
+                    Kind::RailPanel => rail::read_rail_panel(site, &table)?,
                     _ => {
                         site.only(&table, &["name", "base", "check", "timeout"])?;
                         Step::Worktree {
@@ -252,6 +282,7 @@ impl Call {
                     timeout,
                 })
             }
+            Kind::RailRemove => rail::read_rail_remove(site, first, second),
             Kind::UsageCheck => read_usage_check(site, first, second),
             Kind::Notify | Kind::PrCheck | Kind::Pull | Kind::Run | Kind::Sh => {
                 if kind == Kind::PrCheck {
@@ -450,11 +481,22 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
             "space",
             "cwd",
             "wait",
+            "reuse",
+            "read_only",
             "check",
             "timeout",
         ],
     )?;
     let (prompt, follow_ups) = read_prompts(site, table)?;
+    let reuse = site.optional_bool(table, "reuse")?.unwrap_or(false);
+    let read_only = site.optional_bool(table, "read_only")?.unwrap_or(false);
+    let mode = read_mode(site, table, AgentMode::Terminal)?;
+    if read_only && mode != AgentMode::Chat {
+        return Err(site.refuse(crate::Problem::Shape {
+            field: "read_only",
+            rule: "given with `mode = \"chat\"`: only a chat can be started read-only",
+        }));
+    }
     let space = site.optional_text(table, Text::name("space"))?;
     let cwd = site.optional_text(table, Text::body("cwd", 4_096))?;
     let worktree = site.optional_text(table, Text::reference("worktree"))?;
@@ -471,9 +513,21 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
             rule: "given without `worktree` and `base`: the agent opens in that existing directory",
         }));
     }
+    if read_only && space.is_none() && cwd.is_none() {
+        return Err(site.refuse(crate::Problem::Shape {
+            field: "read_only",
+            rule: "given with `space` or `cwd`: a read-only agent reads a checkout that exists",
+        }));
+    }
+    if reuse && space.is_none() && cwd.is_none() {
+        return Err(site.refuse(crate::Problem::Shape {
+            field: "reuse",
+            rule: "given with `space` or `cwd`: it reuses the agent started there",
+        }));
+    }
     Ok(Step::Agent {
         harness: site.required_text(table, Text::identifier("harness"))?,
-        mode: read_mode(site, table, AgentMode::Terminal)?,
+        mode,
         prompt,
         follow_ups,
         worktree,
@@ -481,6 +535,8 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
         space,
         cwd,
         wait: site.optional_bool(table, "wait")?.unwrap_or(false),
+        reuse,
+        read_only,
     })
 }
 
@@ -637,8 +693,12 @@ impl fmt::Display for Call {
                 space,
                 cwd,
                 wait,
+                reuse,
+                read_only,
             } => {
-                if *mode == AgentMode::Chat {
+                if *read_only {
+                    write!(f, "agent read-only chat {harness}")?;
+                } else if *mode == AgentMode::Chat {
                     write!(f, "agent chat {harness}")?;
                 } else {
                     write!(f, "agent {harness}")?;
@@ -651,6 +711,9 @@ impl fmt::Display for Call {
                 }
                 if let Some(base) = base {
                     write!(f, " off {base}")?;
+                }
+                if *reuse {
+                    f.write_str(", or the one it started there if still open")?;
                 }
                 write!(f, ", prompt {} chars", prompt.chars().count())?;
                 if !follow_ups.is_empty() {
@@ -745,6 +808,23 @@ impl fmt::Display for Call {
                 }
             }
             Step::Pull { branch } => write!(f, "pull {branch}")?,
+            Step::RailPanel { cwd, panel } => {
+                write!(
+                    f,
+                    "rail_panel {} \"{}\"",
+                    panel.id,
+                    shorten(&panel.title, 48)
+                )?;
+                if let Some(cwd) = cwd {
+                    write!(f, " in {cwd}")?;
+                }
+            }
+            Step::RailRemove { id, cwd } => {
+                write!(f, "rail_remove {id}")?;
+                if let Some(cwd) = cwd {
+                    write!(f, " in {cwd}")?;
+                }
+            }
             Step::Run { name } => write!(f, "run worktree script {name}")?,
             Step::Sh { command } => write!(f, "sh `{}` (arbitrary command)", shorten(command, 60))?,
             Step::UsageCheck {
@@ -802,12 +882,66 @@ impl Call {
                 vec![("prompt", prompt.as_str())]
             }
             Step::Notify { text } if shorten(text, 60) != *text => vec![("text", text.as_str())],
+            Step::RailPanel { panel, .. } => rail_panel_full_texts(panel),
             Step::Sh { command } if shorten(command, 60) != *command => {
                 vec![("command", command.as_str())]
             }
             _ => Vec::new(),
         }
     }
+}
+
+fn push_rail_action<'a>(
+    out: &mut Vec<(&'static str, &'a str)>,
+    action: &'a sheprd_chat_protocol::RailAction,
+) {
+    use sheprd_chat_protocol::RailAction;
+    match action {
+        RailAction::Draft { prompt } => out.push(("draft action", prompt.as_str())),
+        RailAction::Send { prompt } => out.push(("send action", prompt.as_str())),
+        RailAction::OpenUrl { url } => out.push(("open url", url.as_str())),
+        RailAction::Copy { text } => out.push(("copy action", text.as_str())),
+    }
+}
+
+fn rail_panel_full_texts(panel: &sheprd_chat_protocol::RailPanel) -> Vec<(&'static str, &str)> {
+    use sheprd_chat_protocol::RailComponent;
+    let mut texts = Vec::new();
+    if shorten(&panel.title, 48) != panel.title {
+        texts.push(("title", panel.title.as_str()));
+    }
+    for component in &panel.body {
+        match component {
+            RailComponent::Text { text, .. } => texts.push(("text", text.as_str())),
+            RailComponent::Callout { title, text, .. } => {
+                if let Some(title) = title {
+                    texts.push(("callout title", title.as_str()));
+                }
+                texts.push(("callout", text.as_str()));
+            }
+            RailComponent::Actions { buttons } => {
+                for button in buttons {
+                    push_rail_action(&mut texts, &button.action);
+                }
+            }
+            RailComponent::List { items, .. } => {
+                for item in items {
+                    if let Some(action) = &item.action {
+                        push_rail_action(&mut texts, action);
+                    }
+                }
+            }
+            RailComponent::Kv { rows } => {
+                for row in rows {
+                    if let Some(url) = &row.url {
+                        texts.push(("link", url.as_str()));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    texts
 }
 
 /// The first line of `text`, at most `limit` characters.

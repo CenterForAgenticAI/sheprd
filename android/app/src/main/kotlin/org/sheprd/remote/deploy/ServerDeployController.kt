@@ -45,7 +45,6 @@ data class ServerDeployUiState(
     val signingIn: Boolean = false,
     val loadingCatalog: Boolean = false,
     val catalog: DigitalOceanCatalog = DigitalOceanCatalog(),
-    val preset: ServerPreset = ServerPreset.FAST,
     val selectedSizeSlug: String = ServerPreset.FAST.slug,
     val region: String = "nyc3",
     val serverName: String = ServerCloudInit.defaultServerName("nyc3"),
@@ -58,9 +57,17 @@ data class ServerDeployUiState(
     val completedRelayUrl: String? = null,
     val errorMessage: String? = null,
     val destroyingIds: Set<Long> = emptySet(),
+    /** The server being created, kept after a failure until dismissed. */
+    val target: DeployTarget? = null,
+    /** Why the deploy of [target] failed. */
+    val failure: String? = null,
 ) {
     val isDeploying: Boolean
         get() = activeStep != null
+
+    /** Whether Workspaces lists [target]: while it deploys, or after it failed. */
+    val showsInWorkspaces: Boolean
+        get() = target != null && (isDeploying || failure != null)
 
     val hasAccount: Boolean
         get() = tokenSaved || token.isNotBlank()
@@ -74,6 +81,13 @@ data class ServerDeployUiState(
     val selectedSize: DropletSize?
         get() = availableSizes.firstOrNull { it.slug == selectedSizeSlug }
 }
+
+/** The droplet a deploy creates, named as Workspaces shows it before it pairs. */
+data class DeployTarget(
+    val name: String,
+    val region: String,
+    val sizeSlug: String,
+)
 
 /**
  * Coordinates one-tap DigitalOcean full Sheprd server + private relay deployment
@@ -333,13 +347,6 @@ class ServerDeployController(
         }
     }
 
-    fun selectPreset(preset: ServerPreset) {
-        _ui.update { cur ->
-            val resolved = DropletSizing.resolveForRegion(preset.slug, cur.region, cur.catalog.sizes) ?: preset.slug
-            cur.copy(preset = preset, selectedSizeSlug = resolved)
-        }
-    }
-
     fun selectSize(slug: String) {
         _ui.update { it.copy(selectedSizeSlug = slug) }
     }
@@ -442,6 +449,12 @@ class ServerDeployController(
                 completedServerName = null,
                 completedRelayUrl = null,
                 errorMessage = null,
+                target = DeployTarget(
+                    name = snap.serverName.trim().ifBlank { ServerCloudInit.defaultServerName(snap.region) },
+                    region = snap.region,
+                    sizeSlug = snap.selectedSizeSlug,
+                ),
+                failure = null,
             )
         }
         startTimer(gen)
@@ -499,7 +512,12 @@ class ServerDeployController(
                 ensureActive()
 
                 if (deployGeneration == gen) {
-                    _ui.update { it.copy(activeStep = ServerDeployStep.WaitingForIp(created.name)) }
+                    _ui.update {
+                        it.copy(
+                            activeStep = ServerDeployStep.WaitingForIp(created.name),
+                            target = DeployTarget(created.name, snap.region, sizeSlug),
+                        )
+                    }
                 }
                 val active = client.waitForPublicIp(token, created.id)
                 createdDroplet = active
@@ -587,6 +605,8 @@ class ServerDeployController(
                         cur.copy(
                             completedServerName = info.computer,
                             completedRelayUrl = relayUrl,
+                            target = null,
+                            serverName = ServerCloudInit.defaultServerName(snap.region),
                         )
                     }
                     finishDeploy(gen)
@@ -611,7 +631,8 @@ class ServerDeployController(
                 finishDeploy(gen)
             } catch (err: Exception) {
                 if (deployGeneration == gen) {
-                    _ui.update { it.copy(errorMessage = err.message ?: "Deployment failed.") }
+                    val message = err.message ?: "Deployment failed."
+                    _ui.update { it.copy(errorMessage = message, failure = message) }
                     finishDeploy(gen)
                 }
             }
@@ -623,6 +644,12 @@ class ServerDeployController(
         deployJob?.cancel()
         deployJob = null
         clearDeployUi()
+        dismissFailedDeploy()
+    }
+
+    /** Drops a failed deploy from Workspaces. */
+    fun dismissFailedDeploy() {
+        _ui.update { it.copy(target = null, failure = null) }
     }
 
     fun destroyDroplet(droplet: DropletSummary) {

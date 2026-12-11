@@ -16,7 +16,7 @@ orchestrator-filter-placeholder = Filter: title, id, author, label, body…
 orchestrator-message-placeholder = Send a message to the agent…
 orchestrator-comment-placeholder = Leave a comment…
 orchestrator-branch-placeholder = Branch name
-orchestrator-extra-placeholder = Extra instructions, appended verbatim (optional)
+orchestrator-extra-placeholder = Extra instructions for the agent (optional)
 orchestrator-model-placeholder = Agent default
 # Under an empty Model field: the model the agent starts with instead of its own default.
 orchestrator-model-picked = Empty starts it with { $model }, last picked in a chat
@@ -46,6 +46,12 @@ orchestrator-facets-labels = LABELS
 orchestrator-facets-status = STATUS
 orchestrator-facets-priority = PRIORITY
 orchestrator-facets-assignee = ASSIGNEE
+# The Issues list's scope tabs, and what the first says when it holds nothing.
+orchestrator-scope-assigned = Assigned to me
+orchestrator-scope-opened = Opened by me
+orchestrator-scope-unassigned = Unassigned
+orchestrator-scope-everyone = Everyone
+orchestrator-scope-assigned-none = Nothing open is assigned to you
 orchestrator-sort-updated = Recently updated
 orchestrator-sort-newest = Newest
 orchestrator-sort-oldest = Oldest
@@ -384,6 +390,7 @@ orchestrator-delete = Delete
 orchestrator-dismiss = Dismiss
 
 # What a finished action did, in the banner.
+orchestrator-starting-agent = Starting agent…
 orchestrator-done-started = Agent started
 orchestrator-done-recovered = Agent terminal recovered; the initial prompt was not resent
 orchestrator-done-adopted = Control granted over the verified current process

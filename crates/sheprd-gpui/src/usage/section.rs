@@ -1,7 +1,8 @@
-//! The activity bar's Usage section: every host's plan limits across the
-//! window's body, one card per signed-in agent, drawn from the same reports
-//! as the status bar's usage panel. Only the selected host is read; another
-//! host shows what was read while it was selected.
+//! The activity bar's Usage section: what agents cost and used (the Cost
+//! and Tokens pages, in `activity`), every host's plan limits, one card per
+//! signed-in agent, drawn from the same reports as the status bar's usage
+//! panel, and machines' CPU and memory. Only the selected host's limits are
+//! read; another host shows what was read while it was selected.
 
 use super::{Host, machines, text, ui::Ui};
 use crate::{
@@ -23,8 +24,11 @@ impl SheprdWindow {
         let look = self.overview_look(cx);
         let view = self.machines.view;
         let pages = [
-            (Page::Plans, "plans", fl!("usage-section-plans")),
+            (Page::Cost, "cost", fl!("usage-section-cost")),
+            (Page::Tokens, "tokens", fl!("usage-section-tokens")),
+            (Page::Plans, "plans", fl!("usage-section-limits")),
             (Page::Machines, "machines", fl!("usage-section-machines")),
+            (Page::You, "you", fl!("usage-section-you")),
         ]
         .map(|(page, name, label)| {
             machines::segment(
@@ -38,6 +42,8 @@ impl SheprdWindow {
             }))
         });
         let machines_shown = view.page == Page::Machines;
+        let activity_shown = self.usage_activity_shown();
+        let you_shown = self.usage_you_shown();
         let header = div()
             .debug_selector(|| "usage-section-header".into())
             .flex_none()
@@ -59,41 +65,61 @@ impl SheprdWindow {
             .when(machines_shown, |header| {
                 header.child(machines::controls(&look, view, cx))
             })
-            .when(self.config.usage.show && !machines_shown, |header| {
-                header.child(
-                    div()
-                        .id("usage-section-refresh")
-                        .debug_selector(|| "usage-section-refresh".into())
-                        .px(px(10.))
-                        .h(px(24.))
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .rounded(px(crate::config::corners::CONTROL))
-                        .border_1()
-                        .border_color(rgb(theme.active))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(theme.active)))
-                        .text_size(small)
-                        .child(
-                            svg()
-                                .path("icons/refresh.svg")
-                                .size(px(12.))
-                                .text_color(rgb(theme.subtext())),
-                        )
-                        .child(if self.usage.busy() {
-                            fl!("usage-updating")
-                        } else {
-                            fl!("usage-refresh")
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.usage.refresh(Instant::now());
-                            cx.notify();
-                        })),
-                )
-            });
+            .when(activity_shown, |header| {
+                header.child(self.usage_activity_controls(&look, cx))
+            })
+            .when(you_shown, |header| {
+                header.child(self.usage_you_controls(&look, cx))
+            })
+            .when(
+                !machines_shown && (activity_shown || you_shown || self.config.usage.show),
+                |header| {
+                    header.child(
+                        div()
+                            .id("usage-section-refresh")
+                            .debug_selector(|| "usage-section-refresh".into())
+                            .px(px(10.))
+                            .h(px(24.))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .rounded(px(crate::config::corners::CONTROL))
+                            .border_1()
+                            .border_color(rgb(theme.active))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(theme.active)))
+                            .text_size(small)
+                            .child(
+                                svg()
+                                    .path("icons/refresh.svg")
+                                    .size(px(12.))
+                                    .text_color(rgb(theme.subtext())),
+                            )
+                            .child(if self.usage.busy() {
+                                fl!("usage-updating")
+                            } else {
+                                fl!("usage-refresh")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.usage.refresh(Instant::now());
+                                this.refresh_usage_activity(cx);
+                                this.refresh_usage_you(cx);
+                                cx.notify();
+                            })),
+                    )
+                },
+            );
+        let ui = Ui {
+            theme: self.theme.clone(),
+            font_size: font.size,
+            now,
+        };
         let mut body = div().p_5().flex().flex_col().gap_5();
-        if machines_shown {
+        if activity_shown {
+            body = body.child(self.usage_activity_body(&ui, cx));
+        } else if you_shown {
+            body = body.child(self.usage_you_body(cx));
+        } else if machines_shown {
             let recording = self.config.record_capacity;
             body = body.child(machines::body(&look, &self.machines, recording));
         } else if !self.config.usage.show {
@@ -104,17 +130,12 @@ impl SheprdWindow {
                     .child(fl!("usage-off")),
             );
         }
-        let ui = Ui {
-            theme: self.theme.clone(),
-            font_size: font.size,
-            now,
-        };
         for (index, endpoint) in self.endpoints.iter().enumerate() {
             let Some(host) = Host::of(&endpoint.connection.target).filter(|_| endpoint.enabled)
             else {
                 continue;
             };
-            if !self.config.usage.show || machines_shown {
+            if !self.config.usage.show || machines_shown || activity_shown {
                 break;
             }
             body = body.child(self.usage_host(index, &endpoint.label, &host, &ui));

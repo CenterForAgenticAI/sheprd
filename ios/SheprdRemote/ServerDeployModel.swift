@@ -3,6 +3,61 @@ import Foundation
 import SheprdRemoteCore
 import UIKit
 
+/// A DigitalOcean server currently being created/installed, shown live in
+/// Workspaces until cloud-init completes and the paired `Computer` takes over.
+struct PendingServerDeploy: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let region: String
+    let sizeSlug: String
+    let step: ServerDeployStep
+    let elapsedSeconds: Int
+}
+
+/// A DigitalOcean server deployment that failed after starting, kept visible in
+/// Workspaces until dismissed or retried so hidden deploys never vanish silently.
+struct FailedServerDeploy: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let region: String
+    let sizeSlug: String
+    let message: String
+}
+
+/// What Workspaces shows for an active or recently failed DigitalOcean deploy.
+enum WorkspaceDeployEntry: Equatable {
+    case deploying(PendingServerDeploy)
+    case failed(FailedServerDeploy)
+
+    var id: String {
+        switch self {
+        case let .deploying(item): item.id
+        case let .failed(item): item.id
+        }
+    }
+
+    var name: String {
+        switch self {
+        case let .deploying(item): item.name
+        case let .failed(item): item.name
+        }
+    }
+
+    var region: String {
+        switch self {
+        case let .deploying(item): item.region
+        case let .failed(item): item.region
+        }
+    }
+
+    var sizeSlug: String {
+        switch self {
+        case let .deploying(item): item.sizeSlug
+        case let .failed(item): item.sizeSlug
+        }
+    }
+}
+
 /// Coordinates DigitalOcean authentication (OAuth 2.0 PKCE + DCR via in-app
 /// `ASWebAuthenticationSession`, or Keychain-stored API token fallback), live
 /// droplet catalog loading up to the largest droplets, parallel server + relay
@@ -18,7 +73,6 @@ final class ServerDeployModel {
     private(set) var loadingCatalog = false
     private(set) var catalog = DigitalOceanCatalog()
 
-    var preset: ServerPreset = .fast
     var selectedSizeSlug = ServerPreset.fast.slug
     var region = "nyc3"
     var serverName = ServerCloudInit.defaultServerName(region: "nyc3")
@@ -28,6 +82,10 @@ final class ServerDeployModel {
 
     private(set) var activeStep: ServerDeployStep?
     private(set) var elapsedSeconds = 0
+    private(set) var deployingName: String?
+    private(set) var deployingRegion: String?
+    private(set) var deployingSizeSlug: String?
+    private(set) var failedDeploy: FailedServerDeploy?
     private(set) var completedServerName: String?
     private(set) var completedRelayURL: String?
     private(set) var accountErrorMessage: String?
@@ -38,11 +96,33 @@ final class ServerDeployModel {
     private var deployGeneration: UInt64 = 0
     private var accountGeneration: UInt64 = 0
     private var timerTask: Task<Void, Never>?
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var authAnchor: WebAuthAnchor?
+    private var authSession: ASWebAuthenticationSession?
     private let client = DigitalOceanClient()
     private let oauth = DigitalOceanOAuth()
 
     var isDeploying: Bool { activeStep != nil }
+    var pendingDeploy: PendingServerDeploy? {
+        guard let activeStep else { return nil }
+        let trimmed = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = (deployingName?.isEmpty == false ? deployingName : nil)
+            ?? (trimmed.isEmpty ? "DigitalOcean server" : trimmed)
+        return PendingServerDeploy(
+            id: "deploy/\(deployGeneration)",
+            name: name,
+            region: deployingRegion ?? region,
+            sizeSlug: deployingSizeSlug ?? selectedSizeSlug,
+            step: activeStep,
+            elapsedSeconds: elapsedSeconds
+        )
+    }
+    var workspaceEntry: WorkspaceDeployEntry? {
+        if let pending = pendingDeploy { return .deploying(pending) }
+        if let failed = failedDeploy { return .failed(failed) }
+        return nil
+    }
+    var hasWorkspaceEntry: Bool { workspaceEntry != nil }
     var tokenSaved: Bool { storedAuth != nil }
     var isSignedInWithOAuth: Bool { storedAuth?.isOAuth == true }
     var hasAccount: Bool {
@@ -58,6 +138,19 @@ final class ServerDeployModel {
         availableSizes.first(where: { $0.slug == selectedSizeSlug })
     }
 
+    /// The selected region's name, such as "New York 3".
+    var regionName: String {
+        catalog.regions.first(where: { $0.slug == region })?.name ?? region
+    }
+
+    /// Deploying needs a saved account, not only a typed token.
+    var canDeploy: Bool { tokenSaved && !isDeploying && !signingIn }
+
+    /// The price DigitalOcean lists, or about what it was before its catalog loads.
+    func price(of size: DropletSize) -> String {
+        catalog.sizes.isEmpty ? "~\(size.monthlyPrice)" : size.monthlyPrice
+    }
+
     #if DEBUG
     private var isDemoDeploy: Bool {
         UserDefaults.standard.bool(forKey: "demoServerDeploy")
@@ -65,12 +158,19 @@ final class ServerDeployModel {
     #endif
 
     func loadSavedTokenAndCatalog() async {
+        guard !isDeploying else { return }
         #if DEBUG
         if isDemoDeploy {
-            storedAuth = .personalToken("demo-token")
+            applyDemoState()
             return
         }
         #endif
+        if storedAuth != nil {
+            if catalog.sizes.isEmpty, !loadingCatalog {
+                await refreshCatalog()
+            }
+            return
+        }
         if let data = try? Keychain.read(Self.tokenAccount, group: nil),
            let saved = String(data: data, encoding: .utf8),
            let auth = DigitalOceanStoredAuth.decodeStored(saved)
@@ -90,6 +190,10 @@ final class ServerDeployModel {
         let gen = accountGeneration
         signingIn = true
         accountErrorMessage = nil
+        #if DEBUG
+        // The demo never opens DigitalOcean: it stays signing in until cancelled.
+        if isDemoDeploy { return }
+        #endif
         do {
             let authRequest = try await oauth.beginAuthorization()
             guard accountGeneration == gen else { return }
@@ -120,15 +224,35 @@ final class ServerDeployModel {
             loadingCatalog = false
             signingIn = false
             authAnchor = nil
+            authSession = nil
         }
+    }
+
+    /// Stops a sign-in in flight, closing DigitalOcean's page if it is open.
+    func cancelSignIn() {
+        guard signingIn else { return }
+        accountGeneration &+= 1
+        authSession?.cancel()
+        authSession = nil
+        signingIn = false
+        loadingCatalog = false
+        authAnchor = nil
     }
 
     func saveTokenAndRefresh() async {
         accountGeneration &+= 1
         let gen = accountGeneration
         signingIn = false
+        authSession?.cancel()
+        authSession = nil
         authAnchor = nil
         accountErrorMessage = nil
+        #if DEBUG
+        if isDemoDeploy {
+            saveDemoToken()
+            return
+        }
+        #endif
         do {
             let cleaned = try DigitalOceanClient.cleanToken(token)
             token = cleaned
@@ -154,6 +278,10 @@ final class ServerDeployModel {
 
     func refreshCatalog() async {
         guard hasAccount else { return }
+        #if DEBUG
+        // The demo's sample account has nothing to fetch.
+        if isDemoDeploy { return }
+        #endif
         let gen = accountGeneration
         loadingCatalog = true
         accountErrorMessage = nil
@@ -182,10 +310,13 @@ final class ServerDeployModel {
         token = ""
         loadingCatalog = false
         signingIn = false
+        authSession?.cancel()
+        authSession = nil
         authAnchor = nil
         catalog = DigitalOceanCatalog()
         completedServerName = nil
         completedRelayURL = nil
+        failedDeploy = nil
         accountErrorMessage = nil
         deployErrorMessage = nil
         if case let .oauth(tokens) = oldAuth {
@@ -244,15 +375,15 @@ final class ServerDeployModel {
             }
             session.presentationContextProvider = anchor
             session.prefersEphemeralWebBrowserSession = false
+            authSession = session
             if !session.start() {
                 continuation.resume(throwing: DigitalOceanOAuthError.invalidResponse("Could not start DigitalOcean sign-in sheet."))
             }
         }
     }
 
-    func selectPreset(_ preset: ServerPreset) {
-        self.preset = preset
-        selectedSizeSlug = DropletSizing.resolve(desiredSlug: preset.slug, in: region, from: catalog.sizes) ?? preset.slug
+    func selectSize(_ slug: String) {
+        selectedSizeSlug = slug
     }
 
     func selectRegion(_ newRegion: String) {
@@ -264,13 +395,25 @@ final class ServerDeployModel {
     }
 
     func deploy(into appModel: AppModel) {
-        guard !isDeploying else { return }
+        guard !isDeploying, tokenSaved else { return }
+        let currentRegion = region
+        let currentSize = selectedSizeSlug
+        let currentName = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentDomain = customDomain.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackName = currentName.isEmpty
+            ? ServerCloudInit.defaultServerName(region: currentRegion)
+            : currentName
+
         deployGeneration &+= 1
         let gen = deployGeneration
         accountErrorMessage = nil
         deployErrorMessage = nil
         completedServerName = nil
         completedRelayURL = nil
+        failedDeploy = nil
+        deployingName = fallbackName
+        deployingRegion = currentRegion
+        deployingSizeSlug = currentSize
 
         // Immediate synchronous feedback before any await or network round trip.
         activeStep = .creatingDroplet
@@ -281,10 +424,8 @@ final class ServerDeployModel {
         if isDemoDeploy { return }
         #endif
 
-        let currentRegion = region
-        let currentSize = selectedSizeSlug
-        let currentName = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let currentDomain = customDomain.trimmingCharacters(in: .whitespacesAndNewlines)
+        beginDeployBackgroundTask()
+
         let agents = CodingAgentChoice.allCases.filter { selectedAgents.contains($0) }
         let sshKeys = catalog.sshKeys.map(\.id)
         let liveSizes = catalog.sizes
@@ -310,9 +451,10 @@ final class ServerDeployModel {
                     throw DigitalOceanClient.Failure.invalidResponse
                 }
 
-                let resolvedName = try ServerCloudInit.normalizeServerName(
-                    currentName.isEmpty ? ServerCloudInit.defaultServerName(region: currentRegion) : currentName
-                )
+                let resolvedName = try ServerCloudInit.normalizeServerName(fallbackName)
+                if self.deployGeneration == gen {
+                    self.deployingName = resolvedName
+                }
                 let resolvedDomain = try ServerCloudInit.normalizeDomain(currentDomain.isEmpty ? nil : currentDomain)
                 guard let resolvedSize = DropletSizing.resolve(
                     desiredSlug: currentSize,
@@ -320,6 +462,9 @@ final class ServerDeployModel {
                     from: liveSizes
                 ) else {
                     throw DigitalOceanClient.Failure.api(status: 422, message: "Selected size is unavailable in \(currentRegion).")
+                }
+                if self.deployGeneration == gen {
+                    self.deployingSizeSlug = resolvedSize
                 }
 
                 let bootstrapSecret = ServerCloudInit.randomSecret()
@@ -351,6 +496,7 @@ final class ServerDeployModel {
                 try Task.checkCancellation()
 
                 if self.deployGeneration == gen {
+                    self.deployingName = created.name
                     self.activeStep = .waitingForIP(name: created.name)
                 }
                 let active = try await client.waitForPublicIP(token: cleanedToken, dropletID: created.id)
@@ -410,15 +556,13 @@ final class ServerDeployModel {
                     keyData: deviceKey.data,
                     relay: relayRecord
                 )
-                _ = appModel.add(computer)
-                if shouldAddRelay {
-                    _ = appModel.addRelay(relayURL)
-                }
+                _ = appModel.addDeployedServer(computer, relayURL: shouldAddRelay ? relayURL : nil)
 
                 self.upsertDroplet(active)
                 if self.deployGeneration == gen {
                     self.completedServerName = info.computer
                     self.completedRelayURL = relayURL
+                    self.serverName = ServerCloudInit.defaultServerName(region: currentRegion)
                     self.finishDeploy(for: gen)
                 }
             } catch is CancellationError {
@@ -435,7 +579,15 @@ final class ServerDeployModel {
                 self.finishDeploy(for: gen)
             } catch {
                 if self.deployGeneration == gen {
-                    self.deployErrorMessage = error.localizedDescription
+                    let message = error.localizedDescription
+                    self.deployErrorMessage = message
+                    self.failedDeploy = FailedServerDeploy(
+                        id: "deploy-failed/\(gen)",
+                        name: self.deployingName ?? fallbackName,
+                        region: self.deployingRegion ?? currentRegion,
+                        sizeSlug: self.deployingSizeSlug ?? currentSize,
+                        message: message
+                    )
                     self.finishDeploy(for: gen)
                 }
             }
@@ -446,11 +598,29 @@ final class ServerDeployModel {
         deployGeneration &+= 1
         deployTask?.cancel()
         deployTask = nil
+        failedDeploy = nil
         clearDeployUI()
+    }
+
+    /// Puts away the server that just went live, back to the form for another.
+    func startAnother() {
+        completedServerName = nil
+        completedRelayURL = nil
+    }
+
+    func dismissFailedDeploy() {
+        failedDeploy = nil
     }
 
     func destroyDroplet(_ droplet: DropletSummary) async {
         guard !destroyingIDs.contains(droplet.id) else { return }
+        #if DEBUG
+        // The demo's servers are samples: destroying one only removes its row.
+        if isDemoDeploy {
+            catalog.droplets.removeAll { $0.id == droplet.id }
+            return
+        }
+        #endif
         let gen = accountGeneration
         destroyingIDs.insert(droplet.id)
         deployErrorMessage = nil
@@ -509,7 +679,72 @@ final class ServerDeployModel {
         timerTask?.cancel()
         timerTask = nil
         activeStep = nil
+        deployingName = nil
+        deployingRegion = nil
+        deployingSizeSlug = nil
+        endDeployBackgroundTask()
     }
+
+    private func beginDeployBackgroundTask() {
+        endDeployBackgroundTask()
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "Deploy Sheprd Server") { [weak self] in
+            Task { @MainActor in
+                self?.endDeployBackgroundTask()
+            }
+        }
+    }
+
+    private func endDeployBackgroundTask() {
+        guard backgroundTaskID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTaskID)
+        backgroundTaskID = .invalid
+    }
+
+    #if DEBUG
+    /// `-demoServerDeploy YES` signs in with sample sizes and a running
+    /// server, never reaching DigitalOcean; `-demoServerDeployState`
+    /// `signedOut`, `deploying`, `done`, or `failed` starts in that state.
+    private func applyDemoState() {
+        let state = UserDefaults.standard.string(forKey: "demoServerDeployState")
+        // Applied once: reopening the sheet keeps what the demo did since.
+        guard storedAuth == nil, state != "signedOut" else { return }
+        storedAuth = .personalToken("demo-token")
+        catalog = ServerDeployDemo.catalog
+        switch state {
+        case "deploying":
+            deployGeneration &+= 1
+            deployingName = "sheprd-nyc3-6a9a"
+            elapsedSeconds = 74
+            activeStep = .bootingAndInstalling(
+                ip: "203.0.113.7",
+                relayURL: "https://203-0-113-7.sslip.io",
+                status: ServerDeployDemo.bootstrapStatus
+            )
+        case "done":
+            completedServerName = "sheprd-nyc3-6a9a"
+            completedRelayURL = "https://203-0-113-7.sslip.io"
+        case "failed":
+            let message = DigitalOceanClient.Failure.bootstrapTimeout.localizedDescription
+            deployErrorMessage = message
+            failedDeploy = FailedServerDeploy(
+                id: "deploy-failed/demo", name: "sheprd-nyc3-6a9a", region: region,
+                sizeSlug: selectedSizeSlug, message: message
+            )
+        default:
+            break
+        }
+    }
+
+    /// The demo takes "demo" as a token and rejects any other, as DigitalOcean would.
+    private func saveDemoToken() {
+        guard token.trimmingCharacters(in: .whitespacesAndNewlines) == "demo" else {
+            accountErrorMessage = DigitalOceanClient.Failure.unauthorized.localizedDescription
+            return
+        }
+        storedAuth = .personalToken("demo-token")
+        catalog = ServerDeployDemo.catalog
+    }
+    #endif
 }
 
 private final class WebAuthAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {

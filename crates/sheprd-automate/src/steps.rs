@@ -53,10 +53,16 @@ pub enum Error {
     Tmux(#[from] crate::tmux::Error),
     #[error("worktree scripts need a Unix shell")]
     NeedsUnixShell,
+    #[error("{harness} cannot be started read-only; read_only works only for claude chats")]
+    ReadOnlyHarness { harness: String },
     #[error("{} has no {name} script", path.display())]
     NoWorktreeScript { path: PathBuf, name: String },
     #[error("a personal script has no repository; move it to a repository's .herdr/automations")]
     NoRepository,
+    #[error("no worktree directory is known for this step; pass `cwd` or run against a space/repo")]
+    NoWorktree,
+    #[error(transparent)]
+    WorktreeRail(#[from] sheprd_chat_protocol::worktree_rail::Error),
     #[error("pr_check runs only in a pass of a for_each = \"pr\" trigger")]
     NoPullRequest,
     #[error(
@@ -103,6 +109,8 @@ pub struct StepContext<'a> {
     pub script_name: &'a str,
     /// The repository a repository script runs against.
     pub repo: Option<&'a Path>,
+    /// The worktree directory targeted by the current pass, if any.
+    pub worktree_cwd: Option<&'a Path>,
     /// Its worktree scripts as approved and read when the run started.
     pub worktree: Option<&'a WorktreeScripts>,
     pub stop: &'a Arc<AtomicBool>,
@@ -151,6 +159,7 @@ pub fn execute(
         script_path: context.script_path,
         script_name: context.script_name,
         repo: context.repo,
+        worktree_cwd: context.worktree_cwd,
         worktree: context.worktree,
         stop: context.stop,
         reserved: context.reserved,
@@ -164,6 +173,8 @@ pub fn execute(
     };
     let result = match &step.call.step {
         Step::Pull { branch } => pull(context, &log, branch, timeout),
+        Step::RailPanel { cwd, panel } => rail_panel(context, cwd.as_deref(), panel),
+        Step::RailRemove { id, cwd } => rail_remove(context, id, cwd.as_deref()),
         Step::Run { name } => worktree_script(context, &log, name, timeout),
         Step::Sh { command } => shell(context, &log, command, &step.env, timeout),
         Step::Worktree { name, base } => worktree(context, name, base.as_deref(), until),
@@ -177,6 +188,8 @@ pub fn execute(
             space,
             cwd,
             wait,
+            reuse,
+            read_only,
         } => agents::execute_agent(
             context,
             &log,
@@ -191,6 +204,8 @@ pub fn execute(
                 space: space.as_deref(),
                 cwd: cwd.as_deref(),
                 wait: wait.then_some(timeout),
+                reuse: *reuse,
+                read_only: *read_only,
             },
             until,
         ),
@@ -509,6 +524,76 @@ fn notify(context: &StepContext<'_>, text: &str, until: Until<'_>) -> Outcome {
     Ok(StepResult {
         ok: true,
         log_tail: format!("notified: {text}"),
+        ..StepResult::default()
+    })
+}
+
+fn target_worktree<'a>(
+    context: &'a StepContext<'a>,
+    cwd: Option<&'a str>,
+) -> Result<&'a Path, Error> {
+    cwd.filter(|path| !path.is_empty())
+        .map(Path::new)
+        .or(context.worktree_cwd)
+        .or(context.repo)
+        .ok_or(Error::NoWorktree)
+}
+
+fn rail_panel(
+    context: &StepContext<'_>,
+    cwd: Option<&str>,
+    panel: &sheprd_chat_protocol::RailPanel,
+) -> Outcome {
+    let target = target_worktree(context, cwd)?;
+    let root = sheprd_chat_protocol::worktree_rail::resolve_worktree_root(target);
+    let base = context
+        .paths
+        .worktree_rail
+        .as_deref()
+        .ok_or(sheprd_chat_protocol::worktree_rail::Error::NoDir)?;
+    let owner = crate::rail_progress::clean_label(context.script_name, "automation");
+    let entry = sheprd_chat_protocol::WorktreeRailPanel {
+        panel: panel.clone(),
+        source: sheprd_chat_protocol::RailSource::Automation,
+        owner: Some(owner),
+        run_id: Some(context.run),
+        updated_at: Some((context.now)()),
+    };
+    sheprd_chat_protocol::worktree_rail::upsert_in(base, &root, &entry)?;
+    Ok(StepResult {
+        ok: true,
+        log_tail: format!(
+            "updated worktree rail panel `{}` ({}) for {}",
+            panel.id,
+            panel.title,
+            root.display()
+        ),
+        worktree: Some(root.to_string_lossy().into_owned()),
+        ..StepResult::default()
+    })
+}
+
+fn rail_remove(context: &StepContext<'_>, id: &str, cwd: Option<&str>) -> Outcome {
+    let target = target_worktree(context, cwd)?;
+    let root = sheprd_chat_protocol::worktree_rail::resolve_worktree_root(target);
+    let base = context
+        .paths
+        .worktree_rail
+        .as_deref()
+        .ok_or(sheprd_chat_protocol::worktree_rail::Error::NoDir)?;
+    let removed = sheprd_chat_protocol::worktree_rail::remove_in(base, &root, id)?;
+    let log_tail = if removed {
+        format!("removed worktree rail panel `{id}` for {}", root.display())
+    } else {
+        format!(
+            "worktree rail panel `{id}` was already absent for {}",
+            root.display()
+        )
+    };
+    Ok(StepResult {
+        ok: true,
+        log_tail,
+        worktree: Some(root.to_string_lossy().into_owned()),
         ..StepResult::default()
     })
 }

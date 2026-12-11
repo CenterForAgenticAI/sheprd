@@ -68,8 +68,10 @@ fn a_short_agent_offers_one_with_room(cx: &mut TestAppContext) {
     match read(&mut stream) {
         Some(ClientMessage::Command { command, .. }) => assert_eq!(
             command,
-            Command::SetAgent {
-                agent: Agent::Codex
+            Command::SwitchAgent {
+                agent: Agent::Codex,
+                model: None,
+                when_idle: true,
             }
         ),
         other => panic!("a command, got {other:?}"),

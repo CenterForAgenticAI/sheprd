@@ -7,6 +7,7 @@ import SwiftUI
 struct WorkspaceScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.routeOpener) private var opener
+    @Environment(\.stackPush) private var stackPush
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let key: WorkspaceKey
     @State private var agents: [AgentChoice] = []
@@ -15,7 +16,8 @@ struct WorkspaceScreen: View {
     @State private var problem: String?
     /// The agents beyond the two large buttons are unfolded.
     @State private var showsOthers = false
-    /// A tab just started, shown as soon as it exists.
+    /// A tab just started, shown as soon as it exists, where the stack
+    /// takes no routes (`show`).
     @State private var opened: Route?
     /// Files changed and not committed; `nil` until Sheprd says.
     @State private var changedFiles: Int?
@@ -28,6 +30,10 @@ struct WorkspaceScreen: View {
     @State private var pendingName: String?
     /// What a row's swipe asked to close, waiting for confirmation.
     @State private var closing: CloseTarget?
+    #if DEBUG
+    /// `-openChanges` has opened the changes.
+    @State private var openedChanges = false
+    #endif
     /// The repository's worktrees are open, for the simulator loop.
     @State private var showsWorktrees = false
     /// The agent asked for a name, shown with a spinner until it answers.
@@ -74,7 +80,15 @@ struct WorkspaceScreen: View {
                         ComputerRow(computer: machine.computer, name: model.displayName(machine.computer), status: machine.presentedStatus)
                     }
                 }
-                if let pullRequest = workspace.pullRequest, let url = URL(string: pullRequest.url) {
+                if let pullRequest = workspace.pullRequest, DemoPullRequest.shows(pullRequest, on: key.device) {
+                    // The demo's has a conversation of its own to show.
+                    NavigationLink {
+                        PullRequestDetailScreen(target: DemoPullRequest.target, summary: DemoPullRequest.summary)
+                            .makesRoomForConnectionToast()
+                    } label: {
+                        WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest) }
+                    }
+                } else if let pullRequest = workspace.pullRequest, let url = URL(string: pullRequest.url) {
                     // Plain text and a chevron, like the rows below, not a
                     // tinted web link.
                     Link(destination: url) {
@@ -140,7 +154,7 @@ struct WorkspaceScreen: View {
                     .contentTransition(.numericText(value: Double(count)))
             }
             .navigationLinkIndicatorVisibility(.hidden)
-            WorkspacePictures(pictures: pictures, chats: chats, open: show)
+            attachments(workspace, chats)
             launcher(workspace, online: isOnline(machine))
             endings(workspace, online: isOnline(machine))
         }
@@ -199,7 +213,11 @@ struct WorkspaceScreen: View {
             // and `-renameWorkspace YES` opens the rename alert.
             if UserDefaults.standard.bool(forKey: "otherAgents") { showsOthers = true }
             // `-openChanges YES` opens the workspace's changes.
-            if UserDefaults.standard.bool(forKey: "openChanges"), opened == nil { opened = .changes(key) }
+            // Once: this screen appears again on the way back.
+            if UserDefaults.standard.bool(forKey: "openChanges"), !openedChanges {
+                openedChanges = true
+                show(.changes(key))
+            }
             // `-openWorktrees YES` opens the repository's worktrees.
             if UserDefaults.standard.bool(forKey: "openWorktrees") { showsWorktrees = true }
             // `-summarizeFirst YES` asks for the summary of the first chat
@@ -225,7 +243,7 @@ struct WorkspaceScreen: View {
         .task(id: machine.status) {
             guard isOnline(machine) else { return }
             while agents.isEmpty, !Task.isCancelled {
-                if let loaded = try? await model.fleet.call(key.device, { client, token in try await client.newOptions(bearer: token) }).agents {
+                if let loaded = try? await model.fleet.newOptions(key.device).agents {
                     agents = loaded
                     return
                 }
@@ -241,9 +259,7 @@ struct WorkspaceScreen: View {
         .task(id: ChangesLoad(status: machine.status, uncommitted: workspace.uncommitted)) {
             guard isOnline(machine), workspace.branch != nil else { return }
             let (device, id) = (key.device, key.workspace)
-            changedFiles = try? await model.fleet.call(device) { client, token in
-                try await client.changes(workspace: id, scope: .uncommitted, bearer: token)
-            }.total
+            changedFiles = try? await model.fleet.changes(device, workspace: id, scope: .uncommitted).total
         }
         .closeConfirmation($closing)
         .alert("The tab did not start", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
@@ -356,9 +372,7 @@ struct WorkspaceScreen: View {
     /// 0 when it cannot say.
     private func uncommitted() async -> Int {
         let (device, id) = (key.device, key.workspace)
-        let count = try? await model.fleet.call(device) { client, token in
-            try await client.changes(workspace: id, scope: .uncommitted, bearer: token)
-        }.total
+        let count = try? await model.fleet.changes(device, workspace: id, scope: .uncommitted).total
         if let count { changedFiles = count }
         return count ?? 0
     }
@@ -546,8 +560,14 @@ struct WorkspaceScreen: View {
     }
 
     /// A tab just started: beside the sidebar on an iPad, else pushed.
+    private func attachments(_ workspace: Home.Workspace, _ chats: [ChatItem]) -> some View {
+        let repository = workspace.worktree.flatMap { LibraryQuery.repository(gitDirectory: $0.key) }
+        return WorkspacePictures(pictures: pictures, chats: chats, repository: repository, open: show)
+    }
+
     private func show(_ route: Route) {
-        if let opener { opener.open(route) } else { opened = route }
+        // On the stack's path, so what it opens in turn stacks above it.
+        if let opener { opener.open(route) } else if let stackPush { stackPush.push(route) } else { opened = route }
     }
 
     private func start(_ agent: AgentChoice, in workspace: Home.Workspace) {

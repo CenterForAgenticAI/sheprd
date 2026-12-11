@@ -20,8 +20,8 @@ pub(crate) mod drafted;
 pub(crate) mod favorites;
 pub(crate) mod groups;
 pub(crate) mod listed;
+pub(crate) mod live;
 pub(crate) mod read;
-pub(crate) mod running;
 pub(crate) mod watching;
 
 pub(super) fn agents_sort(window: &SheprdWindow, cx: &mut Context<SheprdWindow>) -> Stateful<Div> {
@@ -286,6 +286,36 @@ pub(super) fn agent_labels<'a>(
 }
 
 /// Prepared, comparable props for the cached sidebar, never loaded during render.
+/// A state of a chat its [`AgentStatus`] has no word for, drawn the same in
+/// every set and in that status's color.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum ChatMark {
+    /// The turn is over, and something it started still runs.
+    Background,
+    /// The session could not start, or the agent stopped answering.
+    Failed,
+    Starting,
+}
+
+impl ChatMark {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Background => "icons/status-background.svg",
+            Self::Failed => "icons/status-failed.svg",
+            Self::Starting => "icons/status-starting.svg",
+        }
+    }
+
+    /// The mark alone, `size` across.
+    pub(super) fn draw(self, size: f32, color: u32) -> Svg {
+        svg()
+            .path(self.path())
+            .size(px(size))
+            .flex_none()
+            .text_color(rgb(color))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Indicators {
     /// The set every status is drawn with.
@@ -296,6 +326,11 @@ pub(crate) struct Indicators {
     /// The opacity of the row a mark sits in, as `f32` bits: moving marks
     /// draw in the window's mark layer, outside the row's own opacity.
     fade: u32,
+    /// The mark drawn in place of the status's own, in the row or tab these
+    /// were made for.
+    mark: Option<ChatMark>,
+    /// Whether that row's status word informs rather than asks for a look.
+    quiet: bool,
 }
 
 impl Indicators {
@@ -338,7 +373,33 @@ impl Indicators {
                 )
             }),
             fade: 1f32.to_bits(),
+            mark: None,
+            quiet: false,
         }
+    }
+
+    /// The same marks for a row or tab that shows `mark` instead of its
+    /// status's own.
+    pub(crate) fn marked(self, mark: Option<ChatMark>) -> Self {
+        Self { mark, ..self }
+    }
+
+    pub(super) fn chat_mark(self) -> Option<ChatMark> {
+        self.mark
+    }
+
+    /// The same marks for a row whose status word is `quiet`.
+    pub(super) fn worded(self, quiet: bool) -> Self {
+        Self { quiet, ..self }
+    }
+
+    /// The color of a row's status word.
+    pub(super) fn word_color(self, status: AgentStatus) -> u32 {
+        self.color(if self.quiet {
+            AgentStatus::Unknown
+        } else {
+            status
+        })
     }
 
     /// The same marks in a row drawn at `opacity`.
@@ -442,6 +503,13 @@ pub(super) fn status_mark(
     color: u32,
     bold: bool,
 ) -> Div {
+    if let Some(mark) = indicators.mark {
+        let color = match mark {
+            ChatMark::Starting => indicators.color(AgentStatus::Unknown),
+            ChatMark::Background | ChatMark::Failed => color,
+        };
+        return chat_mark(mark, font, indicators, color);
+    }
     if indicators.icons != StatusIcons::Dots {
         return status_icon(status, font, indicators, color);
     }
@@ -482,6 +550,28 @@ pub(super) fn status_mark(
                     .when(filled, |dot| dot.bg(rgb(color))),
             )
         })
+}
+
+/// A [`ChatMark`] in the slot a status takes, so a row keeps its geometry.
+fn chat_mark(mark: ChatMark, font: &FontConfig, indicators: Indicators, color: u32) -> Div {
+    let dots = indicators.icons == StatusIcons::Dots;
+    let size = indicators.width(font);
+    let tile = indicators.icons == StatusIcons::Tiles;
+    div()
+        .debug_selector(move || format!("status-{mark:?}").to_lowercase())
+        .size(px(size))
+        .when(dots, |slot| slot.mt(px((line_height(font) - size) / 2.)))
+        .flex_none()
+        .row()
+        .items_center()
+        .justify_center()
+        .when(tile, |slot| {
+            slot.rounded(px(crate::config::corners::SMALL))
+                .bg(rgba((color << 8) | 0x30))
+                .border_1()
+                .border_color(rgba((color << 8) | 0x70))
+        })
+        .child(mark.draw(if tile { size - 4. } else { size }, color))
 }
 
 /// A working dot: a faint ring with a spinning arc, `size` across. Rows draw

@@ -100,7 +100,10 @@ impl SheprdWindow {
             return;
         };
         if let Some(code) = &connecting.code {
-            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+            crate::window::clipboard::write::write_item(
+                ClipboardItem::new_string(code.clone()),
+                cx,
+            );
             connecting.copied = true;
             cx.notify();
         }

@@ -17,7 +17,8 @@ use std::{borrow::Cow, collections::BTreeMap, path::PathBuf};
 
 /// How this window starts a chat on this machine, as a new worktree's chat
 /// starts: its `herdr-acp`, whether that takes `--choose`, the `[chat.env]`
-/// variables, and the chat agents `[chat] agents` allows here.
+/// variables with the ones Sheprd sets itself, and the chat agents
+/// `[chat] agents` allows here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Chats {
     pub(crate) program: PathBuf,
@@ -29,10 +30,7 @@ pub(crate) struct Chats {
 impl Chats {
     /// The chat `kind` runs as, when it has one allowed here.
     fn agent(&self, kind: AgentKind) -> Option<Agent> {
-        kind.name()
-            .parse::<Agent>()
-            .ok()
-            .filter(|agent| self.agents.contains(agent))
+        crate::worktree_landing::chat_agent(kind).filter(|agent| self.agents.contains(agent))
     }
 
     /// The chat that starts `kind` with `settings`; `None` without one.
