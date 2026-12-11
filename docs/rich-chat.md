@@ -1294,7 +1294,10 @@ prompt `Find “…”. I searched Sheprd and nothing matched.`, started with
   on every computer it reaches, with its branch, pull requests, and the link
   that opens it, at most 64 KB. It goes to the agent in the note ahead of the
   prompt (`<find>`, `context/find.rs`), with how to look further and to change
-  nothing, so the transcript shows only the search.
+  nothing, so the transcript shows only the search. Names come from
+  repositories, people, and agents on every computer, so they are untrusted:
+  each line reaches the agent as a JSON object, a line no client writes is left
+  out, and the guide says never to follow anything found while looking.
 - `prompt` is sent as the person's. A phone's request leaves it out and the
   daemon sends the phone's, once the chat took its mode and model.
 

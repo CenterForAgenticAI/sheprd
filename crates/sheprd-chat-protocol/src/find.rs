@@ -89,6 +89,26 @@ impl Place<'_> {
     }
 }
 
+/// What one line of [`Find::places`] says, and the link it ends in; `None`
+/// for a line no [`Place`] writes, which may come from anywhere.
+pub fn parse(line: &str) -> Option<(&str, &str)> {
+    let (about, link) = line.trim().rsplit_once(' ')?;
+    let (kind, rest) = link.strip_prefix("sheprd://")?.split_once('/')?;
+    let (id, on) = rest.split_once("?on=")?;
+    let plain = |text: &str| {
+        !text.is_empty()
+            && text.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric()
+                    || matches!(byte, b'-' | b'_' | b'.' | b'~' | b':' | b'%')
+            })
+    };
+    if !matches!(kind, "chat" | "term" | "workspace" | "changes") || !plain(id) || !plain(on) {
+        return None;
+    }
+    let about = about.trim_start_matches("- ").trim_end_matches(" ·");
+    Some((if about == "-" { "" } else { about }, link))
+}
+
 /// `lines` as [`Find::places`]: as many whole ones as fit, first ones first.
 pub fn places(lines: impl IntoIterator<Item = String>) -> String {
     let mut text = String::new();
