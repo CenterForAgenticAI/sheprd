@@ -942,6 +942,11 @@ sheprd modal cue yubikey|decision|secret|countdown|done
 sheprd modal clear [--id ID | --all]
 ```
 
+With remote control on, a `modal secret` run in a chat on this computer also
+shows in that chat on paired phones, which can answer it from their vault.
+The first answer, here or on a phone, closes it everywhere, and the chat gets
+a receipt that never holds the value.
+
 The floating HUD and progress pill stay on the macOS Space they opened on.
 `urgent`, `otp`, and `oauth` follow the person to every Space so a blocker
 such as a YubiKey touch is never missed. Pass `--spaces all` (or the

@@ -63,6 +63,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -135,6 +136,7 @@ private data class ChatScreenMeta(
     val link: MachineLinkState? = null,
     val computerName: String = "",
     val linkDiagnostic: String? = null,
+    val secrets: List<Home.Secret> = emptyList(),
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -168,6 +170,7 @@ fun ChatScreen(
                 link = computer?.status.takeUnless { st.demoMode },
                 computerName = computer?.computer?.name.orEmpty(),
                 linkDiagnostic = computer?.diagnostic,
+                secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
             )
         }.distinctUntilChanged()
     }
@@ -187,6 +190,11 @@ fun ChatScreen(
     val terminal = meta.terminal
     val workspace = meta.workspace
     val activeMachine = meta.activeMachine
+    // Kept once seen, so an answered card shows its receipt until the chat is left.
+    val askedSecrets = remember(key) { mutableStateListOf<Home.Secret>() }
+    LaunchedEffect(askedSecrets, meta.secrets) {
+        askedSecrets += meta.secrets.filter { new -> askedSecrets.none { it.id == new.id } }
+    }
     val title = meta.title
     val favoriteKey = item?.key ?: terminal?.let { t -> t.agent?.pane?.let { PaneKey(t.computer.device, it) } }
     val isFavorite = item?.favorite ?: terminal?.favorite ?: false
@@ -655,6 +663,10 @@ fun ChatScreen(
                                         onAnswerQuestion = { answers -> fleet.sendChatCommand(key, ChatCommand.AnswerQuestion(perm.id, answers)) },
                                     )
                                 }
+                            }
+
+                            items(askedSecrets, key = { "secret:${it.id}" }, contentType = { "secret" }) { secret ->
+                                CommandSecretCard(fleet, key, secret, activity, settings.requireBiometricLock)
                             }
 
                             // Queued / steered prompts, each as the person's prompt not yet sent

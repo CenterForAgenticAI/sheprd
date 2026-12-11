@@ -20,10 +20,10 @@ struct SecretRequestSection: View {
     @State private var entering = false
     @State private var choosing = false
 
-    init(key: String, dest: String) {
+    init(key: String, dest: String, requestID: String? = nil) {
         self.key = key
         self.dest = dest
-        _model = State(initialValue: SecretRequestModel(key: key, dest: dest))
+        _model = State(initialValue: SecretRequestModel(key: key, dest: dest, requestID: requestID))
     }
 
     var body: some View {

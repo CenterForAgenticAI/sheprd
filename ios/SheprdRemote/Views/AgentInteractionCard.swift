@@ -20,6 +20,8 @@ struct AgentInteractionCard: View {
     let interaction: AgentInteraction
     /// What the person replied (or queued) after this card's message, if anything.
     var reply: InteractionReply?
+    /// The command's request a `.secret` card is for (`Home.Secret`).
+    var secretRequest: String?
     var onReply: (@MainActor (String) async -> String?)?
 
     @State private var completedSteps: Set<Int> = []
@@ -333,7 +335,7 @@ struct AgentInteractionCard: View {
                 }
             }
         case let .secret(key, dest, _):
-            SecretRequestSection(key: key, dest: dest)
+            SecretRequestSection(key: key, dest: dest, requestID: secretRequest)
         case let .progress(percent, step, done):
             VStack(alignment: .leading, spacing: 6) {
                 if !step.isEmpty {
