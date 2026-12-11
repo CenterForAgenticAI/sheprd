@@ -15,6 +15,24 @@ const LINK_MAX_WIDTH: f32 = 200.;
 /// The tallest the expanded text grows before it scrolls, so a long notice
 /// never pushes the terminal out of a short window.
 const EXPANDED_MAX_HEIGHT: f32 = 160.;
+/// How far an arrow key scrolls the expanded text.
+const LINE_STEP: f32 = 20.;
+
+/// Where `key` moves the expanded text's scroll offset, which runs from 0
+/// down to `-max`; `None` for a key that does not scroll it.
+fn scrolled(key: &str, offset: Pixels, max: Pixels) -> Option<Pixels> {
+    let page = px(EXPANDED_MAX_HEIGHT - LINE_STEP);
+    let next = match key {
+        "down" => offset - px(LINE_STEP),
+        "up" => offset + px(LINE_STEP),
+        "pagedown" | "space" => offset - page,
+        "pageup" => offset + page,
+        "home" => px(0.),
+        "end" => -max,
+        _ => return None,
+    };
+    Some(next.clamp(-max, px(0.)))
+}
 
 /// The ANSI palette slot each level takes its color from, and its glyph.
 fn look(level: Level) -> (usize, &'static str) {
@@ -105,10 +123,32 @@ impl SheprdWindow {
                     .flex_1()
                     .cursor_pointer()
                     .rounded(px(crate::config::corners::CONTROL))
-                    .child(announcement_text(message, expanded, theme.muted))
+                    .child(announcement_text(
+                        message,
+                        expanded,
+                        theme.muted,
+                        &self.announcement_scroll,
+                    ))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         Announcements::toggle_expanded(&toggled, cx);
+                    })
+                    // The arrows, Page Up and Down, Home, and End scroll the
+                    // expanded text, so the keyboard can read all of it.
+                    .when(expanded, |text| {
+                        let scroll = self.announcement_scroll.clone();
+                        text.on_key_down(move |event: &KeyDownEvent, window, cx| {
+                            if event.keystroke.modifiers != Modifiers::default() {
+                                return;
+                            }
+                            let offset = scroll.offset();
+                            let max = scroll.max_offset().y;
+                            if let Some(y) = scrolled(&event.keystroke.key, offset.y, max) {
+                                scroll.set_offset(point(offset.x, y));
+                                cx.stop_propagation();
+                                window.refresh();
+                            }
+                        })
                     }),
             )
             .children(message.link.as_ref().map(|link| {
@@ -167,7 +207,12 @@ impl SheprdWindow {
 
 /// The title and body: on one line, each shrinking and truncated so Close
 /// stays in a narrow window, or all of them wrapped, line breaks kept.
-fn announcement_text(message: &Message, expanded: bool, muted: u32) -> AnyElement {
+fn announcement_text(
+    message: &Message,
+    expanded: bool,
+    muted: u32,
+    scroll: &ScrollHandle,
+) -> AnyElement {
     let title = div()
         .debug_selector(|| "sheprd-announcement-title".into())
         .font_weight(FontWeight::SEMIBOLD)
@@ -185,6 +230,7 @@ fn announcement_text(message: &Message, expanded: bool, muted: u32) -> AnyElemen
             .debug_selector(|| "sheprd-announcement-scroll".into())
             .max_h(px(EXPANDED_MAX_HEIGHT))
             .overflow_y_scroll()
+            .track_scroll(scroll)
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -206,4 +252,25 @@ fn announcement_text(message: &Message, expanded: bool, muted: u32) -> AnyElemen
             text.child(body.min_w_0().flex_1().truncate().child(line))
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EXPANDED_MAX_HEIGHT, LINE_STEP, scrolled};
+    use gpui::px;
+
+    #[test]
+    fn keys_scroll_the_expanded_text_within_its_range() {
+        let max = px(300.);
+        assert_eq!(scrolled("down", px(0.), max), Some(px(-LINE_STEP)));
+        assert_eq!(scrolled("up", px(0.), max), Some(px(0.)));
+        assert_eq!(
+            scrolled("pagedown", px(0.), max),
+            Some(px(LINE_STEP - EXPANDED_MAX_HEIGHT))
+        );
+        assert_eq!(scrolled("pagedown", px(-290.), max), Some(-max));
+        assert_eq!(scrolled("end", px(0.), max), Some(-max));
+        assert_eq!(scrolled("home", -max, max), Some(px(0.)));
+        assert_eq!(scrolled("a", px(0.), max), None);
+    }
 }
