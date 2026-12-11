@@ -265,6 +265,13 @@ impl Stream {
     /// user serves it, and refuses one another user owns. A pipe name is open
     /// to every local account, so one could create it first and wait for the
     /// client; and the server may only identify this client, never act as it.
+    ///
+    /// A server that names no owner for its pipe, as herdr-core does, leaves
+    /// it owned by its token's default owner. For a full administrator token
+    /// (UAC off) that is the `Administrators` group rather than the user, so
+    /// a pipe owned by this process's own default owner is accepted too: only
+    /// a token holding that group could have made it, and such a token can
+    /// act as this user anyway.
     pub fn connect_owned(path: impl AsRef<Path>) -> io::Result<Self> {
         let pipe = OpenOptions::new()
             .read(true)
@@ -273,7 +280,9 @@ impl Stream {
             .security_qos_flags(crate::private_endpoint::IDENTIFICATION)
             .open(path.as_ref())?;
         let owner = crate::private_endpoint::owner_sid(pipe.as_handle())?;
-        if owner != crate::private_endpoint::user_sid()? {
+        if owner != crate::private_endpoint::user_sid()?
+            && owner != crate::private_endpoint::default_owner_sid()?
+        {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Self::duplex(OwnedHandle::from(pipe))

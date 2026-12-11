@@ -291,6 +291,7 @@ final class Fleet {
                         workspace: workspace,
                         chat: chat,
                         answered: answered,
+                        restarting: chat.summary?.status.restarts == true && pending.restarting(key),
                         lastAnswer: ended ?? machine.answers[chat.pane],
                         drafted: drafts.marked.contains(key)
                     )
@@ -600,14 +601,13 @@ final class Fleet {
     }
 
     /// Whether the chat shows what `command` changes: its open transcript,
-    /// or for an answer from the home list, the question it lists.
+    /// or for what a row sent, the summary the home lists.
     private func shown(_ command: PendingCommand) -> Bool {
         guard let expected = command.expected else { return true }
         if let transcript = chats[command.key]?.transcript { return expected.shown(in: transcript) }
-        guard case let .answer(permission) = expected else { return false }
         let item = machines.first { $0.id == command.key.device }?.home?.workspaces
             .flatMap(\.chats).first { $0.pane == command.key.pane }
-        return item?.summary?.question?.id != permission
+        return expected.shown(in: item?.summary)
     }
 
     /// Calls the daemon of `device` at the address its link is using, over

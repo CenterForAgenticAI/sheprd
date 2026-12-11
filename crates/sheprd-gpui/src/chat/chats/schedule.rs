@@ -8,7 +8,7 @@
 //! pipe ahead of visible panes.
 
 use super::{ChatPane, Chats, Connect};
-use crate::chat::Route;
+use crate::chat::{Route, Target};
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
@@ -63,7 +63,7 @@ impl Chats {
     pub(super) fn dial_due(
         &mut self,
         now: Instant,
-        on_screen: impl Fn(&str) -> bool,
+        shown: impl Fn(&Target) -> bool,
         connect: &mut Connect<'_>,
     ) -> bool {
         let mut blocked_routes: HashSet<Route> = HashSet::new();
@@ -72,7 +72,7 @@ impl Chats {
             if pane.target.is_local() {
                 continue;
             }
-            if on_screen(&pane.target.pane_id) {
+            if shown(&pane.target) {
                 if pane.blocks_remote_background(now) {
                     blocked_routes.insert(pane.target.route.clone());
                 }
@@ -94,7 +94,7 @@ impl Chats {
             if !due {
                 continue;
             }
-            let visible = on_screen(&pane.target.pane_id);
+            let visible = shown(&pane.target);
             if !pane.target.is_local() && !visible {
                 let route = &pane.target.route;
                 if blocked_routes.contains(route) {

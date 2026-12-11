@@ -11,6 +11,8 @@ fn messages_use_stable_tagged_json() {
         version: VERSION,
         drafts: false,
         auth: false,
+        initial_tail: 0,
+        lazy_media: false,
         viewed: false,
     };
     assert_eq!(
@@ -99,6 +101,7 @@ fn a_snapshot_round_trips_every_entry_kind() {
     transcript.permissions = vec![permission(1)];
     transcript.status = Status::Failed {
         message: "boom".to_owned(),
+        restarts: false,
     };
     let message = ServerMessage::Snapshot {
         cursor: Cursor {

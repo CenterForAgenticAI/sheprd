@@ -85,7 +85,9 @@ fn an_attached_client_sees_the_threads_status_change() {
     let mut mirror = Mirror::new(working.clone(), None);
     let (outbox, queue) = bounded(16);
     mirror.input(Input::Attach(crate::session::Attach {
+        caps: crate::session::ClientCaps::default(),
         conn: ConnId(1),
+        delta: false,
         local: false,
         outbox,
         since: None,
@@ -97,6 +99,7 @@ fn an_attached_client_sees_the_threads_status_change() {
     let mut ended = working;
     ended.status = Status::Failed {
         message: "The T3 Code connection ended: gone".to_owned(),
+        restarts: false,
     };
     mirror.update(ended.clone());
     let mut statuses = 0;

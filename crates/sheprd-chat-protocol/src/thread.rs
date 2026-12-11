@@ -281,7 +281,16 @@ impl Record {
 /// ownership or let another process lock a different inode.
 #[derive(Debug)]
 pub struct Lock {
-    _file: std::fs::File,
+    file: std::fs::File,
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Explicitly unlock before closing so a concurrently forked child that
+        // briefly holds a duplicated descriptor before `exec` cannot keep the
+        // `flock` alive past this owner's drop.
+        let _ = self.file.unlock();
+    }
 }
 
 impl Lock {
@@ -296,7 +305,7 @@ impl Lock {
             std::fs::TryLockError::WouldBlock => Error::Locked,
             std::fs::TryLockError::Error(error) => Error::Io(error),
         })?;
-        Ok(Self { _file: file })
+        Ok(Self { file })
     }
 }
 

@@ -370,8 +370,8 @@ and Nix build include these dependencies. Custom notification sounds are MP3 onl
 
 ### Windows
 
-Windows is tested natively. On every change, CI checks
-formatting, lints every target and feature, and runs workspace tests with default
+Windows is tested natively. Before a release, and on `main`, CI
+lints every target and feature, and runs workspace tests with default
 and all features on `windows-2025` (x86_64) and `windows-11-arm` (ARM64). On the
 same two runners it also opens real windows in a desktop session for the native
 sidebar, notification, and paint-probe fixtures. On x86_64 it runs the live GUI

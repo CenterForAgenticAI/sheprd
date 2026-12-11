@@ -548,17 +548,41 @@ impl SheprdWindow {
     /// [`Self::start_chat`], reporting a failure as a flash.
     /// Herdr-core chats open in a new tab, like Herdr 1 chats.
     pub(crate) fn start_chat_or_flash(&mut self, agent: Agent, cx: &mut Context<Self>) {
-        let started = match self.core_chat_group_tab(None, cx) {
+        if let Err(error) = self.start_chat_here(agent, cx) {
+            self.flash_chat_error(&error, cx);
+        }
+        cx.notify();
+    }
+
+    /// [`Self::start_chat_or_flash`] with `brief` as the chat's first
+    /// prompt. A brief no chat will read is deleted off the UI thread.
+    pub(crate) fn start_chat_with_brief(
+        &mut self,
+        agent: Agent,
+        brief: super::brief::Brief,
+        cx: &mut Context<Self>,
+    ) {
+        let kept = brief.clone();
+        self.chats.brief = Some(brief);
+        let started = self.start_chat_here(agent, cx);
+        self.chats.brief = None;
+        if let Err(error) = started {
+            cx.background_executor()
+                .spawn(async move { kept.discard() })
+                .detach();
+            self.flash_chat_error(&error, cx);
+        }
+        cx.notify();
+    }
+
+    fn start_chat_here(&mut self, agent: Agent, cx: &mut Context<Self>) -> Result<(), Error> {
+        match self.core_chat_group_tab(None, cx) {
             Some(tab) => self.start_core_chat_in_tab(agent, tab, None, cx),
             None if self.kept_in_front().is_some() => {
                 self.start_kept_core_chat(agent, None, None, true, cx)
             }
             None => self.start_chat(agent, None, None),
-        };
-        if let Err(error) = started {
-            self.flash_chat_error(&error, cx);
         }
-        cx.notify();
     }
 
     /// Starts a chat from a tab strip's launcher, so its tab opens in that

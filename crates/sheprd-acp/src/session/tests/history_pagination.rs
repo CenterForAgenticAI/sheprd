@@ -8,7 +8,7 @@ fn kept_ready(dir: &std::path::Path, id: ThreadId) -> Harness {
     let mut cfg = config();
     cfg.cwd = kept::work();
     cfg.harness = Some(Agent::Claude);
-    cfg.thread = Some(ThreadStart::read(dir.to_owned(), id).unwrap());
+    cfg.thread = Some(kept::reopen(dir, id));
     let mut harness = harness_with(cfg);
     harness.session.start();
     let init = harness.sent()[0]["id"].as_i64().unwrap();
@@ -161,7 +161,7 @@ fn load_history_after_thread_reopen_skips_recovered_duplicates() {
     cfg.harness = Some(Agent::Claude);
     cfg.load = Some("s1".to_owned());
     cfg.history = Some(history);
-    cfg.thread = Some(ThreadStart::read(dir.path().to_owned(), thread).unwrap());
+    cfg.thread = Some(kept::reopen(dir.path(), thread));
     let mut harness = harness_with(cfg);
     harness.session.start();
     let init = harness.sent()[0]["id"].as_i64().unwrap();
@@ -292,7 +292,7 @@ fn disk_trimmed_thread_reports_trimmed_when_reaching_the_end() {
     cfg.harness = Some(Agent::Claude);
     cfg.load = Some("s1".to_owned());
     cfg.history = Some(history);
-    cfg.thread = Some(ThreadStart::read(dir.path().to_owned(), thread).unwrap());
+    cfg.thread = Some(kept::reopen(dir.path(), thread));
     let mut harness = harness_with(cfg);
     harness.session.start();
     let init = harness.sent()[0]["id"].as_i64().unwrap();
@@ -363,7 +363,7 @@ fn load_history_returns_reopened_entries_after_live_truncation() {
     cfg.harness = Some(Agent::Claude);
     cfg.load = Some("s1".to_owned());
     cfg.history = Some(history);
-    cfg.thread = Some(ThreadStart::read(dir.path().to_owned(), thread).unwrap());
+    cfg.thread = Some(kept::reopen(dir.path(), thread));
     let mut harness = harness_with(cfg);
     harness.session.start();
     let init = harness.sent()[0]["id"].as_i64().unwrap();

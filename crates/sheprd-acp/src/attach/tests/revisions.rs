@@ -74,6 +74,7 @@ fn a_current_client_resumes_and_sees_activities() {
     let since = Cursor::new_epoch();
     let (mut reader, _writer, attach) = attached(&fixture, REVISION, since);
     assert_eq!(attach.since, Some(since));
+    assert!(attach.delta);
     let message = ServerMessage::Change {
         change: activity(),
         cursor: Cursor { seq: 1, ..since },
@@ -83,4 +84,13 @@ fn a_current_client_resumes_and_sees_activities() {
         read_frame::<_, ServerMessage>(&mut reader).unwrap(),
         Some(message)
     );
+}
+
+#[test]
+fn a_revision_eleven_client_disables_delta_snapshot_and_resumes_with_snapshot() {
+    let fixture = server();
+    let since = Cursor::new_epoch();
+    let (_reader, _writer, attach) = attached(&fixture, 11, since);
+    assert!(!attach.delta);
+    assert_eq!(attach.since, None);
 }

@@ -51,6 +51,8 @@ mod widgets;
 mod working;
 
 pub(super) use settings::matching;
+#[cfg(test)]
+pub(super) use shortcuts::shortcut_mark;
 mod visuals;
 
 use crate::chat::chats::{ChatInput, ChatPane};
@@ -874,7 +876,9 @@ impl SheprdWindow {
                 }))
         };
         let message = match status {
-            Status::Failed { message } | Status::Exited { message, .. } if !message.is_empty() => {
+            Status::Failed { message, .. } | Status::Exited { message, .. }
+                if !message.is_empty() =>
+            {
                 Some(crate::notifications::safe_text(message, 400))
             }
             _ => None,

@@ -235,7 +235,8 @@ pub fn dispatch(
         Command::SetDraft { .. }
         | Command::StartAuth { .. }
         | Command::SubmitAuthCode { .. }
-        | Command::CancelAuth => return Err(Rejection::Unsupported),
+        | Command::CancelAuth
+        | Command::Restart => return Err(Rejection::Unsupported),
         Command::Prompt {
             text, attachments, ..
         } => {
@@ -310,7 +311,7 @@ pub fn dispatch(
         | Command::RemoveWorktreeRailPanel { .. } => {
             return Err(Rejection::NotReady);
         }
-        Command::LoadHistory { .. } | Command::LoadOutline { .. } => {
+        Command::LoadHistory { .. } | Command::LoadMedia { .. } | Command::LoadOutline { .. } => {
             return Err(Rejection::Unsupported);
         }
     };

@@ -19,7 +19,7 @@ mod draw;
 pub(crate) mod format;
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
-mod parts;
+pub(super) mod parts;
 
 /// How often a page left open reads the index again.
 const REFRESH: Duration = Duration::from_secs(60);
@@ -70,14 +70,14 @@ impl Activity {
     }
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as i64)
 }
 
 /// The viewer's offset from UTC, so days start at local midnight.
-fn offset_ms() -> i64 {
+pub(crate) fn offset_ms() -> i64 {
     i64::from(chrono::Local::now().offset().local_minus_utc()) * 1000
 }
 

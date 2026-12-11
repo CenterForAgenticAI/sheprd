@@ -363,6 +363,9 @@ impl SheprdWindow {
         #[cfg(any(not(any(target_os = "macos", windows)), test))]
         self.poll_loopback(window, cx);
         self.forget_favicons(window, cx);
+        super::remote_machine_tab::forget_closed(cx);
+        #[cfg(target_os = "linux")]
+        super::machine_display::forget_closed(cx);
         if let Some(store) = store(cx) {
             let gone: HashSet<TabId> = self
                 .browser

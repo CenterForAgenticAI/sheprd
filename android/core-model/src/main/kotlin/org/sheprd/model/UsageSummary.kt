@@ -193,12 +193,15 @@ data class UsageMachine(
 
 /** A percentage change against the previous period of the same length. */
 data class UsageChange(val percent: Double) {
-    fun describe(range: UsageRange): String {
+    fun describe(range: UsageRange): String = describe(range.label)
+
+    /** `▲ 12% vs previous <periodLabel>`, `▼ …`, or no change. */
+    fun describe(periodLabel: String): String {
         val rounded = kotlin.math.abs(percent).let { if (it >= 10.0) Math.round(it).toString() else UsageFormat.oneDecimal(it) }
         return when {
-            rounded == "0" || rounded == "0.0" -> "No change vs previous ${range.label}"
-            percent > 0.0 -> "▲ $rounded% vs previous ${range.label}"
-            else -> "▼ $rounded% vs previous ${range.label}"
+            rounded == "0" || rounded == "0.0" -> "No change vs previous $periodLabel"
+            percent > 0.0 -> "▲ $rounded% vs previous $periodLabel"
+            else -> "▼ $rounded% vs previous $periodLabel"
         }
     }
 }

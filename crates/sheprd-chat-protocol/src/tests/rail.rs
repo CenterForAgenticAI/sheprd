@@ -39,6 +39,7 @@ fn sample_panel(id: &str, title: &str) -> RailPanel {
                     action: RailAction::Draft {
                         prompt: "Tag v0.14.2".to_owned(),
                     },
+                    when: Vec::new(),
                 }],
             },
         ],
@@ -88,6 +89,7 @@ fn rail_panel_rejects_bad_ids_urls_and_over_limit() {
             action: RailAction::OpenUrl {
                 url: "javascript:alert(1)".to_owned(),
             },
+            when: Vec::new(),
         }],
     });
     assert!(matches!(bad_id.validate(), Err(RailError::InvalidUrl)));
@@ -115,4 +117,71 @@ fn rail_panel_round_trips_json_and_command() {
     let encoded = serde_json::to_string(&cmd).unwrap();
     let decoded: Command = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, cmd);
+}
+
+#[test]
+fn live_buttons_read_from_agent_json_and_are_validated() {
+    let panel: RailPanel = serde_json::from_value(serde_json::json!({
+        "id": "ship",
+        "title": "Ship #7",
+        "body": [{"type": "actions", "buttons": [
+            {"label": "Merge PR", "tone": "success",
+             "action": {"kind": "merge_pull_request", "url": "https://github.com/o/r/pull/7"},
+             "when": [{"kind": "pr_ready", "url": "https://github.com/o/r/pull/7"}]},
+            {"label": "Fix this", "tone": "danger",
+             "action": {"kind": "send", "prompt": "Resolve the conflicts"},
+             "when": [
+                {"kind": "pr_conflicts", "url": "https://github.com/o/r/pull/7"},
+                {"kind": "greptile_below", "url": "https://github.com/o/r/pull/7", "score": 5}
+             ]}
+        ]}]
+    }))
+    .unwrap();
+    assert_eq!(panel.validate(), Ok(()));
+    assert!(panel.has_live_buttons());
+    let mut older = panel.clone();
+    older.without_live_buttons();
+    assert!(older.body.is_empty(), "both buttons need revision 11");
+
+    let with = |action: serde_json::Value, when: serde_json::Value| {
+        serde_json::from_value::<RailPanel>(serde_json::json!({
+            "id": "p", "title": "P",
+            "body": [{"type": "actions", "buttons": [{"label": "Go", "action": action, "when": when}]}]
+        }))
+        .unwrap()
+        .validate()
+    };
+    let pr = "https://github.com/o/r/pull/7";
+    assert_eq!(
+        with(
+            serde_json::json!({"kind": "merge_pull_request", "url": "https://example.com/x"}),
+            serde_json::json!([])
+        ),
+        Err(RailError::InvalidPullRequest)
+    );
+    assert_eq!(
+        with(
+            serde_json::json!({"kind": "copy", "text": "x"}),
+            serde_json::json!([{"kind": "greptile_below", "url": pr, "score": 9}])
+        ),
+        Err(RailError::Bounds("when.score"))
+    );
+    let many: Vec<_> = (0..=crate::rail::MAX_CONDITIONS)
+        .map(|_| serde_json::json!({"kind": "checks_failed", "url": pr}))
+        .collect();
+    assert_eq!(
+        with(
+            serde_json::json!({"kind": "copy", "text": "x"}),
+            serde_json::json!(many)
+        ),
+        Err(RailError::Bounds("button.when"))
+    );
+    let row_merge: RailPanel = serde_json::from_value(serde_json::json!({
+        "id": "p", "title": "P",
+        "body": [{"type": "list", "items": [
+            {"title": "#7", "action": {"kind": "merge_pull_request", "url": pr}}
+        ]}]
+    }))
+    .unwrap();
+    assert_eq!(row_merge.validate(), Err(RailError::MergeOutsideButton));
 }

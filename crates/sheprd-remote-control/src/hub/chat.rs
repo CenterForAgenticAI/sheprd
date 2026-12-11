@@ -76,6 +76,9 @@ pub(crate) struct View {
 pub(crate) struct Summary {
     pub(crate) connected: bool,
     pub(crate) status: sheprd_chat_protocol::Status,
+    /// Where the chat stands, which says what `status` cannot: that it asks,
+    /// or needs the person to sign in.
+    pub(crate) standing: sheprd_chat_protocol::Standing,
     /// The oldest question waiting for an answer.
     pub(crate) question: Option<sheprd_chat_protocol::Permission>,
     pub(crate) questions: usize,
@@ -95,20 +98,6 @@ pub(crate) struct Summary {
     /// background shell ([`Transcript::still_running`]): a row keeps its
     /// working mark until it ends.
     pub(crate) running: usize,
-}
-
-/// When the latest turn ended: `None` when none has, or the program that
-/// ended it predates the time stamp, rather than an older turn's time.
-pub(crate) fn last_turn_ended_ms(transcript: &Transcript) -> Option<u64> {
-    transcript
-        .entries
-        .iter()
-        .rev()
-        .find_map(|entry| match &entry.kind {
-            sheprd_chat_protocol::EntryKind::Turn(turn) => Some(turn.ended_ms),
-            _ => None,
-        })
-        .flatten()
 }
 
 /// The start of the first prompt in `transcript` that says anything, on
@@ -339,6 +328,7 @@ impl Chat {
         let transcript = &state.transcript;
         Summary {
             connected: state.connected,
+            standing: transcript.standing(),
             status: transcript.status.clone(),
             question: transcript.permissions.first().cloned(),
             questions: transcript.permissions.len(),
@@ -356,7 +346,7 @@ impl Chat {
             first_prompt: first_prompt(transcript),
             row_summary: lock(&self.row_summary).clone(),
             turn_started_ms: transcript.turn.map(|turn| turn.started_ms),
-            last_turn_ended_ms: last_turn_ended_ms(transcript),
+            last_turn_ended_ms: transcript.last_turn_ended_ms(),
             agent: transcript.agent.clone(),
             usage_percent: transcript
                 .usage
@@ -453,6 +443,8 @@ impl Chat {
             version: VERSION,
             drafts: true,
             auth: true,
+            initial_tail: 0,
+            lazy_media: false,
             viewed: true,
         };
         if thread::Builder::new()
@@ -495,6 +487,30 @@ impl Chat {
                 self.publish(Event::Reset { transcript, cursor }, all);
                 true
             }
+            ServerMessage::DeltaSnapshot(delta) => {
+                let transcript = {
+                    let mut state = lock(&self.state);
+                    let valid = state.cursor.is_some_and(|known| {
+                        known.epoch == delta.cursor.epoch
+                            && known.seq == delta.base_seq
+                            && delta.cursor.seq >= delta.base_seq
+                    });
+                    if !valid || state.transcript.apply_delta(&delta, false).is_err() {
+                        state.cursor = None;
+                        return false;
+                    }
+                    state.cursor = Some(delta.cursor);
+                    Arc::new(state.transcript.clone())
+                };
+                self.publish(
+                    Event::Reset {
+                        transcript,
+                        cursor: delta.cursor,
+                    },
+                    all,
+                );
+                true
+            }
             ServerMessage::Change { change, cursor } => {
                 let change = Arc::new(change);
                 {
@@ -509,7 +525,9 @@ impl Chat {
                 self.publish(Event::Change { change, cursor }, all);
                 true
             }
-            ServerMessage::History { .. } | ServerMessage::Outline { .. } => false,
+            ServerMessage::History { .. }
+            | ServerMessage::Media { .. }
+            | ServerMessage::Outline { .. } => false,
             ServerMessage::Ack { id, rejected } => {
                 if let Some(sender) = lock(&self.acks).remove(&id) {
                     let _ = sender.send(rejected);

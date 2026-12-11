@@ -201,6 +201,10 @@ pub(crate) struct Chat {
 pub(crate) struct ChatSummary {
     pub(crate) connected: bool,
     pub(crate) status: Status,
+    /// Where the chat stands: `starting`, `idle`, `working`, `asking`,
+    /// `sign_in`, `failed`, or `exited`; absent from older computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) standing: Option<sheprd_chat_protocol::Standing>,
     /// The oldest permission request waiting.
     pub(crate) question: Option<Permission>,
     pub(crate) questions: usize,
@@ -471,6 +475,7 @@ impl From<Summary> for ChatSummary {
     fn from(summary: Summary) -> Self {
         Self {
             connected: summary.connected,
+            standing: Some(summary.standing),
             status: summary.status,
             question: summary.question,
             questions: summary.questions,

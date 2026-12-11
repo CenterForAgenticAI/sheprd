@@ -223,29 +223,39 @@ fn open_report_distinguishes_failed_starts_from_backoff() {
     let registry = Registry::default();
 
     let first_unreachable =
-        registry.open_detailed("unreachable", &endpoint(), 0, || Err(Failed::Unreachable));
+        registry.open_detailed("unreachable", &endpoint(), Priority::High, 0, || {
+            Err(Failed::Unreachable)
+        });
     assert!(first_unreachable.started_mux);
     assert_eq!(first_unreachable.reason, "start_failed");
     let second_unreachable =
-        registry.open_detailed("unreachable", &endpoint(), 0, || Ok(echoing()));
+        registry.open_detailed("unreachable", &endpoint(), Priority::High, 0, || {
+            Ok(echoing())
+        });
     assert!(!second_unreachable.started_mux);
     assert_eq!(second_unreachable.reason, "direct_backoff");
 
-    let first_refused = registry.open_detailed("old", &endpoint(), 0, || Err(Failed::Refused));
+    let first_refused = registry.open_detailed("old", &endpoint(), Priority::High, 0, || {
+        Err(Failed::Refused)
+    });
     assert!(first_refused.started_mux);
     assert_eq!(first_refused.reason, "start_refused");
-    let second_refused = registry.open_detailed("old", &endpoint(), 0, || Ok(echoing()));
+    let second_refused =
+        registry.open_detailed("old", &endpoint(), Priority::High, 0, || Ok(echoing()));
     assert!(!second_refused.started_mux);
     assert_eq!(second_refused.reason, "refused_backoff");
 
-    let first_wait = registry.open_detailed("relay", &endpoint(), 0, || Err(Failed::NoSharedLogin));
+    let first_wait = registry.open_detailed("relay", &endpoint(), Priority::High, 0, || {
+        Err(Failed::NoSharedLogin)
+    });
     assert!(first_wait.started_mux);
     assert_eq!(first_wait.reason, "no_shared_login");
-    let second_wait = registry.open_detailed("relay", &endpoint(), 0, || Ok(echoing()));
+    let second_wait =
+        registry.open_detailed("relay", &endpoint(), Priority::High, 0, || Ok(echoing()));
     assert!(!second_wait.started_mux);
     assert_eq!(second_wait.reason, "wait_for_shared");
 
-    let ended = registry.open_detailed("ended", &endpoint(), 0, || {
+    let ended = registry.open_detailed("ended", &endpoint(), Priority::High, 0, || {
         let mux = echoing();
         mux.shutdown();
         Ok(mux)
@@ -273,7 +283,7 @@ fn prewarm_starts_mux_once_and_subsequent_open_reuses_it() {
     assert_eq!(starts.load(Ordering::SeqCst), 1);
 
     // Opening a chat stream reuses the pre-warmed mux without restarting it.
-    let report = registry.open_detailed("host", &endpoint(), 0, || {
+    let report = registry.open_detailed("host", &endpoint(), Priority::High, 0, || {
         starts.fetch_add(1, Ordering::SeqCst);
         Ok(echoing())
     });

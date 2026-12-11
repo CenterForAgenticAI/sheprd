@@ -239,9 +239,20 @@
     "orbitTrack": 0.3
   },
   "motion": {
+    "$comment": "Seconds. quick: chrome, toggles, folds, list changes. arrive: toasts and banners (a spring). push: Android's shared-axis push and pop. leave: anything dismissed. fadeThrough: Android's switch between top-level tabs. press: a control's pressed state. orbitPeriod: one turn of the working orbit.",
     "quick": 0.25,
     "arrive": 0.35,
     "push": 0.22,
+    "leave": 0.15,
+    "fadeThrough": 0.3,
+    "press": 0.1,
     "orbitPeriod": 0.9
+  },
+  "easing": {
+    "$comment": "Cubic Bézier curves [x1, y1, x2, y2], Material 3's own (androidx MotionTokens). standard: moves and stays. enter: arrives on screen (emphasized decelerate). exit: leaves for good (emphasized accelerate). backProgress: follows a predictive back gesture (standard decelerate).",
+    "standard": [0.2, 0, 0, 1],
+    "enter": [0.05, 0.7, 0.1, 1],
+    "exit": [0.3, 0, 0.8, 0.15],
+    "backProgress": [0, 0, 0, 1]
   }
 }

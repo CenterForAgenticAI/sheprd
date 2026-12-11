@@ -156,6 +156,17 @@ chat stands. `sheprd-acp` reports it, and the window's marks show it:
   seen stays `done` on the tab and workspace, and in the Overview a finished
   turn counts as finished whatever still runs.
 
+- **Detail.** A chat's agent row ends with a word: how long its turn has run
+  (by the minute, as the sidebar is cached), Question, Permission, Sign in,
+  Failed, Starting, how much still runs past the turn, or how long ago it
+  answered. A failed chat, one starting, and one with only background work
+  draw marks of their own in every status set. A tab or workspace draws one
+  only when it holds for each of its agents in that status, so a failure never
+  hides a question.
+- **Restart.** A failed status says whether the agent `restarts`; then
+  `Command::Restart` starts it again in its own session. The phone apps offer
+  it on the chat's row.
+
 Sounds, notifications, the app badge, lock release, waits, and the order of
 the agents list follow the reported status, never the marks.
 
@@ -646,6 +657,23 @@ when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
+Agents add their own sections to the rail with the `sheprd-rail` MCP tools
+(`rail_upsert`). A section's buttons can draft a prompt into the composer,
+send one to the agent, open a link, copy text, or merge a pull request. A
+send button first shows its whole prompt under it, and only **Send** sends
+it as your message. A merge button asks for a second click within five
+seconds, reads the pull request afresh, and merges it only if it is still
+open, passing its checks, and free of conflicts at the commit you saw, by
+the repository's first allowed method or its merge queue. An agent can
+attach conditions to a button (`pr_ready`, `pr_conflicts`, `checks_failed`,
+`greptile_below`); Sheprd checks them live, reading pull requests no
+workspace follows itself, and shows the button only while one holds, so
+**Merge PR** waits for green checks and **Fix this** appears on a conflict,
+even after the agent stopped.
+An app from before these buttons (chat protocol revision 15) leaves them out.
+Scripts and other programs add the same sections with `sheprd chat rail add`;
+see [Panels in a chat's right sidebar](cli.md#panels-in-a-chats-right-sidebar).
+
 Every rail section folds to one line. While anything runs, **Plan**,
 **Changed**, and **Pull requests** fold on their own to leave room, showing
 the current step and the change totals; once nothing runs they open again. Clicking a section's header
@@ -805,15 +833,16 @@ desktop and mobile. Type `/` in the composer to see them first, above the
 agent's own slash commands, matched against what follows the slash by label or
 text; **Tab** or a click takes the selected one. The shortcuts button beside
 **+** opens them in a popover with a search field, where **Enter** takes the
-first match. Either way a shortcut sends at once when nothing else is drafted,
-as on the phone, and otherwise joins the end of the draft. Add, pin, choose
-**Most used** or **Manual** order, reorder, edit, and delete them in
-Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of the popover;
-`sheprd chat shortcuts` lists them. They are one list: each computer's
-`sheprd-remote-control` keeps a copy for its phones, and Sheprd reads this
-computer's and every connected SSH host's that has the program, keeps the
-latest edit, and offers it to the others, so an edit made anywhere reaches all
-of them. A host without the program is skipped.
+first match. In both lists a pin marks a pinned shortcut and a speech bubble
+marks the rest, as on the phone. Either way a shortcut sends at once when
+nothing else is drafted, as on the phone, and otherwise joins the end of the
+draft. Add, pin, choose **Most used** or **Manual** order, reorder, edit, and
+delete them in Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of
+the popover; `sheprd chat shortcuts` lists them. They are one list: each
+computer's `sheprd-remote-control` keeps a copy for its phones, and Sheprd
+reads this computer's and every connected SSH host's that has the program,
+keeps the latest edit, and offers it to the others, so an edit made anywhere
+reaches all of them. A host without the program is skipped.
 
 Automations can run on a chat too. When the chat's host has an approved
 automation whose trigger runs `for_each = "pr"` (see

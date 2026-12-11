@@ -56,7 +56,7 @@ class RelayAgentJob(unittest.TestCase):
         def gate(event, inputs, result):
             return subprocess.run(
                 ["bash", "-e", "-c", script], capture_output=True,
-                env={**os.environ, "CODE": "true", "RESULT": "success", "WINDOWS": "success",
+                env={**os.environ, "CODE": "true", "RESULT": "success", "SOURCE": "success", "WINDOWS": "success",
                      "NATIVE": "skipped", "NATIVE_INPUTS": "false", "COMMITS": "success", "FULL": "true",
                      "WINDOWS_SCOPE": "true",
                      "PACKAGE_INPUTS": "false", "PACKAGE": "skipped", "EVENT": event,

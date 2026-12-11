@@ -9,6 +9,7 @@ mod diagrams;
 mod history;
 mod input;
 mod launcher;
+mod media;
 mod origin_pull;
 mod remeasure;
 mod retry;
@@ -147,6 +148,9 @@ pub(crate) struct ChatPane {
     pub(crate) rail: bool,
     /// Which of the rail's sections show.
     pub(crate) rail_folds: super::rail_folds::RailFolds,
+    /// Jobs in the Pull requests section the user opened or closed, against
+    /// the default of opening the first failed one.
+    pub(crate) rail_ci_toggled: HashSet<u64>,
     pub(crate) rail_state: super::rail_state::RailPanelState,
     /// The `/resume` picker's project folders, found when it opens.
     pub(crate) resume: super::resume::Picker,
@@ -173,6 +177,8 @@ pub(crate) struct ChatPane {
     pub(crate) pending_shortcut_uses: Vec<String>,
     /// Whether the steps running now show in full under the working row.
     pub(crate) steps: crate::motion::Toggle,
+    /// Multiplexed stream scheduling priority for this chat.
+    stream_priority: sheprd_chat_protocol::mux::Priority,
     /// Showing a rested or disk-cached transcript while reconnecting live.
     syncing: bool,
     pub(super) tool_pane: super::tool_pane::ToolPane,
@@ -325,6 +331,7 @@ impl ChatPane {
             rail: true,
             resume: Default::default(),
             rail_folds: Default::default(),
+            rail_ci_toggled: HashSet::new(),
             rail_state: Default::default(),
             read_only_focus: None,
             retry_at: None,
@@ -337,6 +344,7 @@ impl ChatPane {
             shortcuts: Default::default(),
             pending_shortcut_uses: Vec::new(),
             steps: Default::default(),
+            stream_priority: sheprd_chat_protocol::mux::Priority::Background,
             syncing: false,
             tool_pane: Default::default(),
             target,
@@ -406,6 +414,25 @@ impl ChatPane {
         self.link.is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn stream_priority(&self) -> sheprd_chat_protocol::mux::Priority {
+        self.link
+            .as_ref()
+            .map_or(self.stream_priority, |(_, link)| link.priority())
+    }
+
+    /// Updates this pane's multiplexed stream priority, forwarding immediately
+    /// to any open link.
+    pub(crate) fn set_stream_priority(&mut self, priority: sheprd_chat_protocol::mux::Priority) {
+        if self.stream_priority == priority {
+            return;
+        }
+        self.stream_priority = priority;
+        if let Some((_, link)) = &self.link {
+            link.set_priority(priority);
+        }
+    }
+
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
@@ -446,7 +473,10 @@ impl ChatPane {
         self.dialed = Some((Instant::now(), self.session.snapshots()));
         diagnostics::connecting(self, since.is_some(), order, total);
         match connect(&self.target, since, resend) {
-            Ok(link) => self.link = Some((self.generation, link)),
+            Ok(link) => {
+                link.set_priority(self.stream_priority);
+                self.link = Some((self.generation, link));
+            }
             // The lookup has not returned yet: try again next poll. This is
             // not a failure of the observer or its transport.
             Err(Error::Start(super::StartError::ProgramUnknown)) => {}
@@ -488,6 +518,11 @@ impl ChatPane {
     /// Off screen (`shown` false) only the transcript follows: the list and
     /// prepared text, the costly part, catch up at once when it shows.
     fn poll(&mut self, now: Instant, shown: bool) -> bool {
+        self.set_stream_priority(if shown {
+            sheprd_chat_protocol::mux::Priority::High
+        } else {
+            sheprd_chat_protocol::mux::Priority::Background
+        });
         self.check_seek();
         let caught_up = shown && std::mem::take(&mut self.view_stale);
         if caught_up {
@@ -548,6 +583,8 @@ impl ChatPane {
             self.rail_folds
                 .follow(transcript.running().total() > 0, crate::motion::now());
         }
+        changed |= self.apply_received_media();
+        self.flush_media_requests();
         if shown {
             self.load_outline();
             if changed || caught_up {
@@ -573,6 +610,18 @@ impl ChatPane {
             ChatInput::Composer
         }
     }
+}
+
+/// Which endpoint route owns `Surface::Herdr` lookups in [`Chats`].
+#[derive(Default)]
+enum SelectedRoute {
+    /// No window route filter set (unit tests exercising `Chats` directly).
+    #[default]
+    Any,
+    /// Only the selected endpoint's route is foreground; other hosts'
+    /// `Surface::Herdr` chats sync in the background without colliding on
+    /// `pane_id`.
+    Only(Option<super::Route>),
 }
 
 /// Every chat pane of the window's daemon, in its snapshot's order.
@@ -643,6 +692,9 @@ pub(crate) struct Chats {
     /// The panes on screen, most recently seen first, which the bound
     /// keeps attached ahead of the others.
     pub(crate) seen: Seen,
+    /// The selected endpoint's route, isolating foreground `Surface::Herdr`
+    /// lookups from background SSH host chats that share the same `pane_id`.
+    selected_route: SelectedRoute,
     /// The `herdr-acp` new chats run.
     pub(crate) program: super::Program,
     /// Whether that program lets a new chat switch agents.
@@ -662,6 +714,10 @@ pub(crate) struct Chats {
     pub(super) age_clock: super::text::AgeClock,
     /// The second a running turn's timer last redrew at.
     pub(crate) ticked: u64,
+    /// What the sidebar and tabs last showed of the chats
+    /// (`SheprdWindow::chat_marks_stamp`), times included, which move on
+    /// with no change from any chat.
+    pub(crate) marks: u64,
     /// A new chat whose tab is being made.
     pub(crate) starting: Option<super::start::Starting>,
     /// The visible pane offered a worker next, so busy splits take turns.
@@ -741,17 +797,17 @@ impl Chats {
         now: Instant,
         connect: &mut Connect<'_>,
     ) -> bool {
-        self.reconcile_prioritized(targets, known, |_| true, now, connect)
+        self.reconcile_prioritized(targets, known, now, |_| true, connect)
     }
 
-    /// [`Self::reconcile_within`], prioritizing panes for which `on_screen`
-    /// returns true when scheduling remote connects.
+    /// [`Self::reconcile_within`], prioritizing panes for which `shown` returns
+    /// true both for multiplexed stream priority and remote dial scheduling.
     pub(crate) fn reconcile_prioritized(
         &mut self,
         targets: Vec<Target>,
         known: &[Target],
-        on_screen: impl Fn(&str) -> bool,
         now: Instant,
+        shown: impl Fn(&Target) -> bool,
         connect: &mut Connect<'_>,
     ) -> bool {
         let mut changed = self.detach_unmatched(&targets, known, now);
@@ -770,18 +826,33 @@ impl Chats {
         self.resting.retain(known);
         self.raw.retain(|target| known.contains(target));
         self.parked.retain(|target, _| known.contains(target));
+        for pane in &mut self.panes {
+            let priority = if shown(&pane.target) {
+                sheprd_chat_protocol::mux::Priority::High
+            } else {
+                sheprd_chat_protocol::mux::Priority::Background
+            };
+            pane.set_stream_priority(priority);
+        }
         let active_panes = &self.panes;
         self.remote_dial
             .retain(|route| active_panes.iter().any(|pane| pane.target.route == *route));
-        changed |= self.dial_due(now, on_screen, connect);
+        changed |= self.dial_due(now, shown, connect);
         changed
     }
 
     /// Applies what every link read; whether anything shown changed.
     /// `shown` says which panes are on screen.
+    #[cfg(test)]
     pub(crate) fn poll(&mut self, now: Instant, shown: impl Fn(&str) -> bool) -> bool {
+        self.poll_targets(now, |target| shown(&target.pane_id))
+    }
+
+    /// Applies what every link read and keeps each pane's multiplexed stream
+    /// priority aligned with whether it is shown on screen.
+    pub(crate) fn poll_targets(&mut self, now: Instant, shown: impl Fn(&Target) -> bool) -> bool {
         self.panes.iter_mut().fold(false, |changed, pane| {
-            let on_screen = shown(&pane.target.pane_id);
+            let on_screen = shown(&pane.target);
             pane.poll(now, on_screen) | changed
         })
     }
@@ -834,18 +905,50 @@ impl Chats {
         std::mem::take(&mut self.released)
     }
 
-    pub(crate) fn panes(&self) -> impl Iterator<Item = &ChatPane> {
+    /// Sets the selected endpoint's route so `Surface::Herdr` lookups,
+    /// rendering, and focus never match a background host's chat that shares
+    /// the same `pane_id`.
+    pub(crate) fn set_selected_route(&mut self, route: Option<super::Route>) {
+        self.selected_route = SelectedRoute::Only(route);
+    }
+
+    pub(in crate::chat) fn is_foreground_target(&self, target: &Target) -> bool {
+        target.surface != super::Surface::Herdr
+            || match &self.selected_route {
+                SelectedRoute::Any => true,
+                SelectedRoute::Only(selected) => selected.as_ref() == Some(&target.route),
+            }
+    }
+
+    fn is_foreground(&self, pane: &ChatPane) -> bool {
+        self.is_foreground_target(&pane.target)
+    }
+
+    pub(in crate::chat) fn all_panes(&self) -> impl Iterator<Item = &ChatPane> {
         self.panes.iter()
     }
 
-    pub(crate) fn panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
+    pub(in crate::chat) fn all_panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
         self.panes.iter_mut()
     }
 
+    pub(crate) fn panes(&self) -> impl Iterator<Item = &ChatPane> {
+        self.panes.iter().filter(|pane| self.is_foreground(pane))
+    }
+
+    pub(crate) fn panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
+        let selected = &self.selected_route;
+        self.panes.iter_mut().filter(move |pane| {
+            pane.target.surface != super::Surface::Herdr
+                || match selected {
+                    SelectedRoute::Any => true,
+                    SelectedRoute::Only(route) => route.as_ref() == Some(&pane.target.route),
+                }
+        })
+    }
+
     pub(crate) fn pane(&self, pane_id: &str) -> Option<&ChatPane> {
-        self.panes
-            .iter()
-            .find(|pane| pane.target.pane_id == pane_id)
+        self.panes().find(|pane| pane.target.pane_id == pane_id)
     }
 
     /// Whether `pane_id` is currently kept resting after being set aside for room.
@@ -854,9 +957,7 @@ impl Chats {
     }
 
     pub(crate) fn pane_mut(&mut self, pane_id: &str) -> Option<&mut ChatPane> {
-        self.panes
-            .iter_mut()
-            .find(|pane| pane.target.pane_id == pane_id)
+        self.panes_mut().find(|pane| pane.target.pane_id == pane_id)
     }
 
     /// Whether `pane_id` shows the chat view rather than its terminal.

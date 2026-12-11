@@ -83,8 +83,15 @@ pub(crate) fn targets(snapshot: &ClientShellSnapshot, route: Option<&Route>) -> 
 /// recently, so the chat the user is looking at, or just left, attaches first
 /// however many chats run elsewhere. An SSH host's limit counts only that
 /// host's chats: chats on this machine never take its slots.
+#[cfg(test)]
 pub(crate) fn bounded(targets: Vec<Target>, rank: impl Fn(&str) -> u8) -> Vec<Target> {
-    bounded_with(targets, rank, Route::multiplexed)
+    bounded_targets_with(targets, |target| rank(&target.pane_id), Route::multiplexed)
+}
+
+/// [`bounded`], ranking each full [`Target`] so background-host chats never
+/// inherit a foreground pane's rank by sharing a `pane_id`.
+pub(crate) fn bounded_targets(targets: Vec<Target>, rank: impl Fn(&Target) -> u8) -> Vec<Target> {
+    bounded_targets_with(targets, rank, Route::multiplexed)
 }
 
 /// [`bounded`], with `multiplexed` saying, once per route, whether its host's
@@ -92,15 +99,24 @@ pub(crate) fn bounded(targets: Vec<Target>, rank: impl Fn(&str) -> u8) -> Vec<Ta
 /// the chats that dial on their own, observed existing agents among them,
 /// share what channels are left ([`Route::max_direct_chats`]), so one the
 /// user focuses displaces a direct chat in the background.
+#[cfg(test)]
 pub(in crate::chat) fn bounded_with(
     targets: Vec<Target>,
     rank: impl Fn(&str) -> u8,
     multiplexed: impl Fn(&Route) -> bool,
 ) -> Vec<Target> {
+    bounded_targets_with(targets, |target| rank(&target.pane_id), multiplexed)
+}
+
+fn bounded_targets_with(
+    targets: Vec<Target>,
+    rank: impl Fn(&Target) -> u8,
+    multiplexed: impl Fn(&Route) -> bool,
+) -> Vec<Target> {
     let mut order: Vec<(u8, usize)> = targets
         .iter()
         .enumerate()
-        .map(|(index, target)| (rank(&target.pane_id), index))
+        .map(|(index, target)| (rank(target), index))
         .collect();
     order.sort_unstable();
     let mut kept_indices = Vec::with_capacity(targets.len().min(MAX_CHATS));

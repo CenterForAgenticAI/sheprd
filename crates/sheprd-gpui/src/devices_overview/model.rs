@@ -152,6 +152,8 @@ pub(crate) struct Device {
     names: Vec<String>,
     /// Where load samples come from; None for a cloud machine.
     pub host: Option<Host>,
+    /// How the app reaches it.
+    pub route: super::Route,
 }
 
 impl Device {
@@ -227,6 +229,7 @@ impl Device {
             agents: lines,
             names,
             host: Host::load_of(&endpoint.connection.target),
+            route: super::Route::of(index, &endpoint.connection.target),
         }
     }
 
@@ -259,6 +262,7 @@ impl Device {
             agents: Vec::new(),
             names: vec!["claude".into(), "herdr-gpui".into()],
             host: None,
+            route: super::Route::Ssh,
         }
     }
 }

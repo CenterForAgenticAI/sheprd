@@ -94,6 +94,30 @@ impl Args {
         Ok(values)
     }
 
+    /// Every `--flag VALUE` of `flags`, in the order given, for flags whose
+    /// order across each other matters.
+    pub(crate) fn ordered_options(
+        &mut self,
+        flags: &[&'static str],
+    ) -> Result<Vec<(&'static str, String)>, CliError> {
+        let mut values = Vec::new();
+        let mut at = 0;
+        while let Some(arg) = self.rest.get(at) {
+            let Some(flag) = flags.iter().copied().find(|flag| arg == flag) else {
+                at += 1;
+                continue;
+            };
+            let _ = self.rest.remove(at);
+            let value = self
+                .rest
+                .remove(at)
+                .filter(|value| !value.is_empty() && !is_flag(value))
+                .ok_or(CliError::MissingValue(flag))?;
+            values.push((flag, utf8(value)?));
+        }
+        Ok(values)
+    }
+
     pub(crate) fn text_option(&mut self, flag: &'static str) -> Result<Option<String>, CliError> {
         self.option(flag)?.map(utf8).transpose()
     }

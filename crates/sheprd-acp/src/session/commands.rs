@@ -55,6 +55,10 @@ impl<R: FnMut(Update)> Session<R> {
             );
             return;
         }
+        if let Command::LoadMedia { id: media_id } = command {
+            self.load_media(conn, id, media_id);
+            return;
+        }
         if let Command::LoadOutline { before } = command {
             self.load_outline(conn, id, before);
             self.send_to(
@@ -108,12 +112,14 @@ impl<R: FnMut(Update)> Session<R> {
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
+            Command::Restart => self.restart_stopped(),
             Command::UpsertRailPanel { panel } => self.upsert_rail_panel(*panel),
             Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
             Command::UpsertWorktreeRailPanel { panel } => self.upsert_worktree_rail_panel(*panel),
             Command::RemoveWorktreeRailPanel { id } => self.remove_worktree_rail_panel(&id),
             // Answered above.
             Command::LoadHistory { .. }
+            | Command::LoadMedia { .. }
             | Command::LoadOutline { .. }
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }

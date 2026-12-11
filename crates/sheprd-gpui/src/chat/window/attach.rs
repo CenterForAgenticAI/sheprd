@@ -119,12 +119,18 @@ impl SheprdWindow {
         loaded: Option<cache::CachedTranscript>,
         cx: &mut Context<Self>,
     ) {
+        let selected_route = self
+            .endpoints
+            .get(self.selected_endpoint)
+            .and_then(|endpoint| discovery::route(&endpoint.connection.target, &self.live));
         let on_screen = self.on_screen_chat_panes(cx);
         let painted = self.chat_turns.panes();
-        let shown = on_screen
-            .iter()
-            .chain(&painted)
-            .any(|pane| pane == &target.pane_id);
+        let shown = crate::chat::background::is_shown_target(
+            target,
+            selected_route.as_ref(),
+            &on_screen,
+            &painted,
+        );
         if self.chats.finish_cache_lookup(target, loaded, shown) {
             self.redraw_terminal(cx);
         }
@@ -132,7 +138,7 @@ impl SheprdWindow {
 
     /// Hands debounced live and rested transcript snapshots to the background
     /// cache writer without blocking the UI thread.
-    pub(super) fn flush_chat_cache_writes(&mut self, now: Instant, cx: &gpui::App) {
+    pub(in crate::chat) fn flush_chat_cache_writes(&mut self, now: Instant, cx: &gpui::App) {
         for (target, item) in self.chats.take_cache_writes(now) {
             cache::TranscriptCache::save(cx, &target, item);
         }

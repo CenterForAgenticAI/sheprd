@@ -61,7 +61,7 @@ sheprd-relay-agent.workspace            = true
 sheprd-rex = { optional = true, workspace = true }
 sheprd-updater.workspace        = true
 sheprd-tmux = { optional = true, workspace = true }
-sheprd-traces.workspace         = true
+sheprd-traces                   = { features = ["card"], workspace = true }
 sheprd-usage.workspace          = true
 sheprd-vcs.workspace            = true
 if-addrs.workspace             = true
@@ -228,6 +228,7 @@ windows = { features = [
   "Data_Xml_Dom",
   "UI_Notifications",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_DirectComposition",
   "Win32_Graphics_DirectWrite",
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
