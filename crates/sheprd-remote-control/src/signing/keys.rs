@@ -14,10 +14,10 @@ use std::{
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     // keep-sorted start
-    #[error("could not forget this device's signing key")]
-    Forget(#[source] io::Error),
     #[error("could not make the signing folder")]
     Folder(#[source] io::Error),
+    #[error("could not forget this device's signing key")]
+    Forget(#[source] io::Error),
     #[error("could not save this device's signing key")]
     Save(#[from] crate::app::Error),
     // keep-sorted end
