@@ -9,7 +9,7 @@ use super::{
     agents_sort,
     cell::{Cell, Fold, RowContext, RowData, WorkspaceRow, layout_for},
     cull, label_text, layout, line_height,
-    reorder::KeeperPlan,
+    reorder::MixedPlan,
     repository,
     row::{RowBadge, RowIcon, RowLift, RowTree, shared_mark::SharedMark},
     scaled, sidebar_width, sticky,
@@ -324,24 +324,25 @@ impl SheprdWindow {
                 collapsed_repos,
                 &self.config.sidebar_style.workspace_groups,
             );
-            // A drag reorders its keeper's rows. Retained rows follow all
-            // live rows and have no daemon reorder target.
+            // A drag reorders both keepers' rows as one list. Retained rows
+            // follow all live rows and have no reorder target.
+            let live = |row: &sheprd_session::Workspace| {
+                !self.is_closed_project_row(&endpoint_id, &row.id, cx)
+            };
             let drag = self.workspace_drag.as_ref().filter(|drag| {
-                let own = workspaces.iter().filter(|row| row.keeper == drag.keeper);
                 selected
                     && drag.previewing(
-                        own.take_while(|row| {
-                            !self.is_closed_project_row(&endpoint_id, &row.id, cx)
-                        })
-                        .map(|row| row.id.as_str()),
+                        workspaces
+                            .iter()
+                            .filter(|row| live(row))
+                            .map(|row| row.id.as_str()),
                     )
             });
             let floating = drag.is_some_and(|drag| drag.floating());
             let plan = drag.and_then(|drag| {
-                KeeperPlan::new(
+                MixedPlan::new(
                     workspaces,
-                    drag.keeper,
-                    |rows| self.live_workspace_count(rows, cx),
+                    live,
                     &self.config.sidebar_style.workspace_groups,
                     &drag.workspace,
                 )
