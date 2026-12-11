@@ -104,7 +104,15 @@ pub(in crate::sidebar) struct Landing {
 
 impl Landing {
     /// `request` made against `live`, the live rows in the list's order.
-    pub(in crate::sidebar) fn of(live: &[Workspace], request: &MoveBlock) -> Self {
+    /// `herdr_1` and `app` are each keeper's own order of its live rows,
+    /// which the list may show otherwise: worktrees interleaved by when
+    /// they were made take each other's places ([`crate::session_model::Births`]).
+    pub(in crate::sidebar) fn of(
+        live: &[Workspace],
+        request: &MoveBlock,
+        herdr_1: &[String],
+        app: &[String],
+    ) -> Self {
         let moved = |row: &&Workspace| request.workspace_ids.contains(&row.id);
         let mut order: Vec<&Workspace> = live.iter().filter(|row| !moved(row)).collect();
         let at = (request.before.as_ref())
@@ -113,29 +121,39 @@ impl Landing {
         let block =
             (request.workspace_ids.iter()).filter_map(|id| live.iter().find(|row| &row.id == id));
         order.splice(at..at, block);
-        let keeper_move = |keeper: Keeper| {
-            let own = |rows: &mut dyn Iterator<Item = &Workspace>| -> Vec<String> {
-                rows.filter(|row| row.keeper == keeper)
-                    .map(|row| row.id.clone())
-                    .collect()
-            };
-            let after = own(&mut order.iter().copied());
-            if after == own(&mut live.iter()) {
+        let keeper_move = |keeper: Keeper, current: &[String]| {
+            let after: Vec<String> = (order.iter())
+                .filter(|row| row.keeper == keeper)
+                .map(|row| row.id.clone())
+                .collect();
+            if after == current {
                 return None;
             }
             let workspace_ids: Vec<String> = (request.workspace_ids.iter())
                 .filter(|id| after.contains(id))
                 .cloned()
                 .collect();
-            let last = after.iter().rposition(|id| workspace_ids.contains(id))?;
-            Some(MoveBlock {
-                before: after.get(last + 1).cloned(),
-                workspace_ids,
-            })
+            let block = after
+                .iter()
+                .rposition(|id| workspace_ids.contains(id))
+                .map(|last| MoveBlock {
+                    before: after.get(last + 1).cloned(),
+                    workspace_ids,
+                });
+            // One block move when it gives the new order, else the whole
+            // list moved as one block, in its new order.
+            Some(
+                block
+                    .filter(|block| block.applied(current) == after)
+                    .unwrap_or(MoveBlock {
+                        workspace_ids: after,
+                        before: None,
+                    }),
+            )
         };
         Self {
-            herdr_1: keeper_move(Keeper::Herdr1),
-            app: keeper_move(Keeper::App),
+            herdr_1: keeper_move(Keeper::Herdr1, herdr_1),
+            app: keeper_move(Keeper::App, app),
             order: order.iter().map(|row| row.id.clone()).collect(),
         }
     }

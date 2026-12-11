@@ -49,6 +49,17 @@ fn rows(workspaces: &[Workspace]) -> Vec<(&str, u8)> {
         .collect()
 }
 
+/// The landing of `request`, with each keeper's own order as `live` lists it.
+fn land(live: &[Workspace], request: &MoveBlock) -> Landing {
+    let own = |keeper| -> Vec<String> {
+        (live.iter())
+            .filter(|row| row.keeper == keeper)
+            .map(|row| row.id.clone())
+            .collect()
+    };
+    Landing::of(live, request, &own(Keeper::Herdr1), &own(Keeper::App))
+}
+
 fn plan(workspaces: &[Workspace], pressed: &str) -> Option<MixedPlan> {
     MixedPlan::new(workspaces, |_| true, &Default::default(), pressed)
 }
@@ -101,7 +112,7 @@ fn a_herdr_2_row_lands_among_herdr_1_rows() {
     );
     let request = plan.requests()[0].clone().unwrap();
     assert_eq!(Some(request.clone()), self::request(&["c"], Some("a")));
-    let landing = Landing::of(plan.live(), &request);
+    let landing = land(plan.live(), &request);
     assert_eq!(landing.order, ["c", "a", "b", "a-tree"]);
     assert_eq!(landing.herdr_1, None, "Herdr 1's own order stands");
     assert_eq!(landing.app, None, "c already lists before a-tree");
@@ -121,14 +132,14 @@ fn each_keeper_is_sent_only_the_move_its_own_rows_make() {
     let merged = sessions.merged();
     let plan = plan(&merged.workspaces, "b").unwrap();
     let below_c = plan.requests()[3].clone().unwrap();
-    let landing = Landing::of(plan.live(), &below_c);
+    let landing = land(plan.live(), &below_c);
     assert_eq!(landing.order, ["a", "c", "a-tree", "b"]);
     assert_eq!((landing.herdr_1, landing.app), (None, None));
 
     let plan = self::plan(&merged.workspaces, "a").unwrap();
     let last = plan.requests()[3].clone().unwrap();
     assert_eq!(Some(last.clone()), request(&["a", "a-tree"], None));
-    let landing = Landing::of(plan.live(), &last);
+    let landing = land(plan.live(), &last);
     assert_eq!(landing.order, ["b", "c", "a", "a-tree"]);
     assert_eq!(landing.herdr_1, request(&["a"], None));
     assert_eq!(landing.app, None, "a-tree already follows c");
@@ -159,11 +170,11 @@ fn worktrees_of_both_keepers_reorder_among_each_other() {
     let plan = plan(&merged.workspaces, "k1").unwrap();
     assert_eq!(plan.len(), 3, "the three worktrees");
     let first = plan.landing("a1", false).unwrap();
-    let landing = Landing::of(plan.live(), &first);
+    let landing = land(plan.live(), &first);
     assert_eq!(landing.order, ["a", "k1", "a1", "a2"]);
     assert_eq!((landing.herdr_1, landing.app), (None, None));
     let plan = self::plan(&merged.workspaces, "a2").unwrap();
-    let landing = Landing::of(plan.live(), &plan.landing("a1", false).unwrap());
+    let landing = land(plan.live(), &plan.landing("a1", false).unwrap());
     assert_eq!(landing.order, ["a", "a2", "a1", "k1"]);
     assert_eq!(landing.herdr_1, request(&["a2"], Some("a1")));
 }
@@ -203,4 +214,77 @@ fn one_keepers_list_needs_no_saved_order() {
     let only = [workspace("a", None), workspace("b", None)];
     assert!(!Landing::mixes(&only));
     assert!(Landing::mixes(&[workspace("a", None), kept("k", None)]));
+}
+
+/// Herdr 1 holds `[a, x]`, `a` a worktree of the app's `main`; the app's
+/// older worktree `k` takes `a`'s place, so the list reads
+/// `[k, x, main, a]` though Herdr 1 still has `a` above `x`. Dropping `x`
+/// above the group must still send Herdr 1 its move.
+#[test]
+fn a_keepers_own_order_decides_its_move_not_the_interleaved_list() {
+    let at = |path: &str, tree: (&str, bool), keeper| Workspace {
+        cwd: format!("/src/{path}"),
+        keeper,
+        ..workspace(path, Some(tree))
+    };
+    let sessions = Sessions {
+        births: crate::session_model::Births::new(
+            [("/src/a", 20), ("/src/k", 10)]
+                .into_iter()
+                .map(|(cwd, secs)| {
+                    let at =
+                        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+                    (cwd.to_owned(), at)
+                })
+                .collect(),
+        ),
+        herdr_1: Some(Arc::new(Session {
+            workspaces: vec![
+                at("a", ("repo-r", true), Keeper::Herdr1),
+                workspace("x", None),
+            ],
+            ..Session::default()
+        })),
+        core: Some(Arc::new(Session {
+            workspaces: vec![
+                at("main", ("repo-r", false), Keeper::App),
+                at("k", ("repo-r", true), Keeper::App),
+            ],
+            ..Session::default()
+        })),
+        core_answers: true,
+        ..Sessions::default()
+    };
+    let merged = sessions.merged();
+    let ids: Vec<_> = merged.workspaces.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["k", "x", "main", "a"]);
+    let plan = plan(&merged.workspaces, "x").unwrap();
+    let above = plan.requests()[0].clone().unwrap();
+    let landing = Landing::of(
+        plan.live(),
+        &above,
+        &["a".to_owned(), "x".to_owned()],
+        &["main".to_owned(), "k".to_owned()],
+    );
+    assert_eq!(landing.order, ["x", "k", "main", "a"]);
+    assert_eq!(landing.herdr_1, request(&["x"], Some("a")));
+    assert_eq!(
+        landing.app,
+        request(&["k", "main"], None),
+        "the app keeps the order the list showed its rows in"
+    );
+}
+
+/// When no one block move gives a keeper's new order, the whole list goes
+/// as one block in that order.
+#[test]
+fn a_keeper_whose_order_one_move_cannot_make_gets_the_whole_list() {
+    let live = [
+        workspace("b", None),
+        workspace("a", None),
+        workspace("c", None),
+    ];
+    let current = ["c".to_owned(), "a".to_owned(), "b".to_owned()];
+    let landing = Landing::of(&live, &request(&["b"], Some("a")).unwrap(), &current, &[]);
+    assert_eq!(landing.herdr_1, request(&["b", "a", "c"], None));
 }

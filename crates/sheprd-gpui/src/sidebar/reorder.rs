@@ -127,6 +127,20 @@ pub(super) struct MoveBlock {
 }
 
 impl MoveBlock {
+    /// `ids` once this move is made in them, as the daemon makes it.
+    fn applied(&self, ids: &[String]) -> Vec<String> {
+        let mut order: Vec<String> = (ids.iter())
+            .filter(|id| !self.workspace_ids.contains(id))
+            .cloned()
+            .collect();
+        let at = (self.before.as_ref())
+            .and_then(|before| order.iter().position(|id| id == before))
+            .unwrap_or(order.len());
+        let block = (self.workspace_ids.iter()).filter(|id| ids.contains(id));
+        order.splice(at..at, block.cloned());
+        order
+    }
+
     #[cfg(test)]
     fn params(&self) -> serde_json::Value {
         serde_json::json!({
@@ -470,15 +484,24 @@ impl SheprdWindow {
     ) -> Option<Vec<String>> {
         let endpoint = &self.endpoints[self.selected_endpoint];
         let scope = crate::browser::scope(endpoint);
-        let live: Vec<Workspace> = {
+        let (live, herdr_1, app) = {
             let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
             let merged = sessions.merged();
-            (merged.workspaces.iter())
-                .filter(|row| !self.is_closed_project_row(&endpoint.id, &row.id, cx))
-                .cloned()
-                .collect()
+            let is_live = |row: &&Workspace| !self.is_closed_project_row(&endpoint.id, &row.id, cx);
+            let ids = |session: Option<&sheprd_session::Session>| -> Vec<String> {
+                session
+                    .iter()
+                    .flat_map(|session| &session.workspaces)
+                    .filter(is_live)
+                    .map(|row| row.id.clone())
+                    .collect()
+            };
+            let live: Vec<Workspace> = merged.workspaces.iter().filter(is_live).cloned().collect();
+            let herdr_1 = ids(sessions.herdr_1.as_deref());
+            let app = ids(sessions.core.as_deref());
+            (live, herdr_1, app)
         };
-        let landing = Landing::of(&live, request);
+        let landing = Landing::of(&live, request, &herdr_1, &app);
         let mut sent = None;
         if let Some(herdr_1) = &landing.herdr_1 {
             let connection = &endpoint.connection;
