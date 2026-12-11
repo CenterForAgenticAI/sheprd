@@ -98,10 +98,14 @@ gh run watch "$run_id" --repo "$repo" --exit-status
 conclusion=$(gh run view "$run_id" --repo "$repo" --json conclusion --jq .conclusion)
 [[ "$conclusion" == success ]] || fail "Release run concluded: $conclusion"
 if [[ $channel == beta ]]; then
-    # By commit, not the newest listed: a merge's beta may have come out since,
-    # and Android releases crowd the listing.
+    # The version ends in the run number, so this finds the release this run
+    # published: the newest one may be a merge's beta, and the same commit may
+    # carry the tag of another run that failed before publishing.
+    number=$(gh run view "$run_id" --repo "$repo" --json number --jq .number)
     published=$(gh api --paginate "repos/$repo/git/matching-refs/tags/v" \
-        | jq -r --arg sha "$sha" '.[] | select(.object.sha == $sha) | .ref | ltrimstr("refs/tags/")' \
+        | jq -r --arg sha "$sha" --arg run ".$number" '.[]
+            | select(.object.sha == $sha and (.ref | endswith($run)))
+            | .ref | ltrimstr("refs/tags/")' \
         | sort -V | tail -n 1) || published=''
     published=${published:-unknown}
     printf 'Beta %s completed successfully. Promote it with: just release-promote %s\n' \

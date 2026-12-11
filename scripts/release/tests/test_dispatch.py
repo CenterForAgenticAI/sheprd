@@ -53,10 +53,11 @@ FAKE_GH = textwrap.dedent("""\
             f"repos/{repo}/git/matching-refs/heads/release/{sha}":
                 json.loads(os.environ["MOCK_REFS"]),
             f"repos/{repo}/git/refs": {},
-            # A later commit's beta, and two releases of this commit.
+            # This is run 10. Run 11 released a later commit, run 9 this one, and
+            # run 12 tagged this one but failed before publishing.
             f"repos/{repo}/git/matching-refs/tags/v": [
                 {"ref": f"refs/tags/v20261209.{counter}", "object": {"sha": commit}}
-                for counter, commit in ((10, sha), (11, "c" * 40), (9, sha))],
+                for counter, commit in ((10, sha), (11, "c" * 40), (9, sha), (12, sha))],
             f"repos/{repo}/releases/latest": {"tag_name": "v20261126.1"},
         }
         if endpoint not in responses:
@@ -75,7 +76,7 @@ FAKE_GH = textwrap.dedent("""\
     elif args[:2] == ["run", "watch"]:
         options(args[3:], ("--repo",), ("--exit-status",))
     elif args[:2] == ["run", "view"]:
-        emit({"conclusion": "success"}, options(args[3:], ("--repo", "--json", "--jq")))
+        emit({"conclusion": "success", "number": 10}, options(args[3:], ("--repo", "--json", "--jq")))
     else:
         sys.exit(f"gh: unexpected command {args}")
 """)
@@ -132,7 +133,7 @@ class Dispatch(unittest.TestCase):
                        "-f", "channel=stable"], calls)
         self.assertIn("Release v20261126.1 completed successfully.", result.stdout)
 
-    def test_a_beta_reports_the_tag_of_its_own_commit(self):
+    def test_a_beta_reports_the_tag_of_its_own_run(self):
         self.env["MOCK_CHANNEL"] = "beta"
         result, _ = self.dispatch([], "--beta")
         self.assertEqual(result.returncode, 0, result.stderr)
