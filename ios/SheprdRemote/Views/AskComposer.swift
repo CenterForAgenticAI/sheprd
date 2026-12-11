@@ -31,10 +31,14 @@ struct AskComposer: View {
             card
         }
         .onAppear {
+            model.quick.showing = true
             if device == nil { device = model.findComputer }
             focused = true
         }
-        .onDisappear { Task { await dictation.stop() } }
+        .onDisappear {
+            model.quick.showing = false
+            Task { await dictation.stop() }
+        }
         // Sent, perhaps from a composer since closed and opened again.
         .onChange(of: model.quick.sent) { close() }
         // One that was not connected when this opened, or came back.

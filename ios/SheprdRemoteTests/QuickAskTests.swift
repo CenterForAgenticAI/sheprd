@@ -85,6 +85,8 @@ final class QuickAskTests: XCTestCase {
         XCTAssertNotNil(model.quick.problem)
         XCTAssertEqual(model.quick.sent, 0)
         XCTAssertEqual(model.quick.draft, "Which flags? ")
+        // Nothing else says so, as the composer is closed.
+        XCTAssertEqual(model.notice?.hasSuffix("Your question is still in Ask."), true)
     }
 
     func testOnlyTheSameWordsAreLetGoAndANewDraftIsNeverReplaced() {

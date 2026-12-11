@@ -15,6 +15,8 @@ final class QuickAsk {
     fileprivate(set) var problem: String?
     /// Counts the questions a computer took, for the composer to close.
     fileprivate(set) var sent = 0
+    /// The composer is open, and says itself why a question did not go.
+    @ObservationIgnored var showing = false
     /// The chats that answer one asked on this phone since it opened: only
     /// their answers open a screen by themselves.
     @ObservationIgnored fileprivate(set) var chats: Set<PaneKey> = []
@@ -46,12 +48,15 @@ extension AppModel {
             defer { quick.sending = false }
             do {
                 quick.problem = try await ask(question, on: device, options: options, agent: agent, project: project)
-                guard quick.problem == nil else { return }
-                quick.took(question)
-                quick.sent += 1
             } catch {
                 quick.problem = error.localizedDescription
             }
+            if let problem = quick.problem {
+                if !quick.showing { notice = "\(problem)\n\nYour question is still in Ask." }
+                return
+            }
+            quick.took(question)
+            quick.sent += 1
         }
     }
 
