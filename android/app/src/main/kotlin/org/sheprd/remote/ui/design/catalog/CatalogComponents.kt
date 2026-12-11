@@ -67,6 +67,8 @@ import org.sheprd.model.LibraryKind
 import org.sheprd.model.HomeRow
 import org.sheprd.remote.ui.chat.NextStepPill
 import org.sheprd.remote.ui.chat.NextStepSuggestions
+import org.sheprd.remote.ui.chat.PromptPanel
+import org.sheprd.remote.ui.chat.PromptTitle
 import org.sheprd.remote.ui.design.AccountButton
 import org.sheprd.remote.ui.design.AccountLink
 import org.sheprd.remote.ui.design.AccountPerson
@@ -403,6 +405,21 @@ internal fun SurfacesPage() {
             dismissLabel = "Close",
             iconLabel = "Critical",
         )
+    }
+    CatalogSection("Prompt title · a chat named after its latest prompt") {
+        var open by remember { mutableStateOf(true) }
+        var favorite by remember { mutableStateOf(false) }
+        PromptTitle("Fix the widget refresh and open a pull request once…", open, onToggle = { open = !open })
+        if (open) {
+            PromptPanel(
+                prompt = "Fix the widget refresh and open a pull request once the tests pass. Keep the timeline when the app is in the background.",
+                session = "Claude · Opus 5.5 · Default",
+                favorite = favorite,
+                onReveal = { open = false },
+                onSession = {},
+                onFavorite = { favorite = !favorite },
+            )
+        }
     }
     CatalogSection("Toasts") {
         Toast("studio is offline", ToastLead.Glyph(Icons.Rounded.WifiOff, Tokens.Tone.held.current), detail = "Last seen 4 min ago")

@@ -122,8 +122,9 @@ struct ChatScreen: View {
             // Keeps the system from drawing a second truncated title between
             // the space pill and the trailing buttons; the full title lives in
             // the ribbon right under the bar.
+            // An `EmptyView` counts as no item, and the title comes back.
             ToolbarItem(placement: .principal) {
-                EmptyView()
+                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
             }
             if let computer = observer.computer, model.openNearby.showsButton(visit: nearbyVisit, setting: openNearby) {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -347,7 +348,7 @@ struct ContextRing: View {
     }
 }
 
-private struct ChatDocument: View {
+struct ChatDocument: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let key: PaneKey
@@ -600,38 +601,18 @@ private struct ActiveToolbarGlass: ViewModifier {
 /// chat title and model line room to breathe. The prompts filter shows only
 /// as the selected toolbar button, so filtering adds nothing here.
 ///
-/// When the title is only the start of the pinned prompt, the ribbon takes
-/// the prompt's place: one card with the prompt (a tap scrolls to it) over
-/// the model line (a tap opens the session), instead of two cards saying
-/// the same thing.
+/// A chat named after its latest prompt has a `PromptTitleRibbon` instead.
 private struct ChatTitleRibbon: View {
     let title: String
     let subtitle: String
-    let prompt: (text: String, reveal: () -> Void)?
     let favorite: FavoriteTarget?
     let canOpenSession: Bool
     let openSession: () -> Void
     let toggleFavorite: () -> Void
 
     var body: some View {
-        HStack(alignment: prompt == nil ? .center : .top, spacing: 10) {
-            if let prompt {
-                Rectangle().fill(.tint).frame(width: 3)
-                VStack(alignment: .leading, spacing: 4) {
-                    Button(action: prompt.reveal) {
-                        Text(prompt.text).font(.subheadline.weight(.semibold)).lineLimit(3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat-pinned-prompt")
-                    .accessibilityLabel("Your prompt: \(prompt.text)")
-                    .accessibilityHint("Scrolls to it")
-                    if !subtitle.isEmpty { session(showsTitle: false) }
-                }
-            } else {
-                session(showsTitle: true)
-            }
+        HStack(spacing: 10) {
+            session
             if let favorite {
                 Button(action: toggleFavorite) {
                     FavoriteStarIcon(favorite: favorite.favorite)
@@ -648,7 +629,7 @@ private struct ChatTitleRibbon: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14)
-        .padding(.vertical, prompt == nil ? 8 : 10)
+        .padding(.vertical, 8)
         .chatBarGlass(.rect(cornerRadius: 18))
         .frame(maxWidth: ChatDocument.readableWidth + 40)
         .padding(.horizontal, 14)
@@ -663,12 +644,10 @@ private struct ChatTitleRibbon: View {
         return lines.isEmpty ? fallback : lines.joined(separator: ", ")
     }
 
-    private func session(showsTitle: Bool) -> some View {
+    private var session: some View {
         Button(action: openSession) {
             VStack(alignment: .leading, spacing: 1) {
-                if showsTitle {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                }
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 if !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
@@ -681,13 +660,13 @@ private struct ChatTitleRibbon: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("chat-session-title")
-        .accessibilityLabel(Self.sessionLabel(title: showsTitle ? title : "", subtitle: subtitle, fallback: title))
+        .accessibilityLabel(Self.sessionLabel(title: title, subtitle: subtitle, fallback: title))
         .disabled(!canOpenSession)
         .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
     }
 }
 
-private extension View {
+extension View {
     /// Glass for the bars over the top of the chat. Plain glass over a white
     /// page all but vanishes, so a hairline and a soft shadow outline it.
     func chatBarGlass(_ shape: some InsettableShape) -> some View {
@@ -714,26 +693,48 @@ private struct ChatTopChromeOverlay: View {
     @Binding var showingMachine: Bool
     @Binding var expandedMachine: Bool
     let machineStream: LiveMachineStream
+    @State private var panelOpen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let barsVisible = !chrome.topBarsHidden
-        let promptVisible = barsVisible && !promptsOnly && chrome.promptAbove && chrome.latestPrompt != nil && chrome.latestTurnId != nil
-        // A title cut from the pinned prompt merges the two into one card.
-        let merged = promptVisible && !subtitle.isEmpty
-            && chrome.latestPrompt.map { ChatTitle.repeats(title, prompt: $0) } == true
+        // A title cut from the latest prompt opens a panel with the whole
+        // prompt, so the prompt is not pinned under it as well.
+        let titlePrompt = chrome.latestPrompt.flatMap { ChatTitle.repeats(title, prompt: $0) ? $0 : nil }
+        let promptVisible = barsVisible && !promptsOnly && chrome.promptAbove && titlePrompt == nil
+            && chrome.latestPrompt != nil && chrome.latestTurnId != nil
         VStack(spacing: 6) {
             if barsVisible {
-                ChatTitleRibbon(
-                    title: title,
-                    subtitle: subtitle,
-                    prompt: merged ? chrome.latestPrompt.flatMap { text in
-                        chrome.latestTurnId.map { id in (text, { chrome.scrollToPrompt(id, animated: true) }) }
-                    } : nil,
-                    favorite: favorite,
-                    canOpenSession: canOpenSession,
-                    openSession: openSession,
-                    toggleFavorite: toggleFavorite
-                )
+                Group {
+                    if let titlePrompt, let latestId = chrome.latestTurnId {
+                        PromptTitleRibbon(
+                            title: title,
+                            subtitle: subtitle,
+                            prompt: titlePrompt,
+                            open: panelOpen,
+                            favorite: favorite?.favorite,
+                            toggle: { setPanel(open: !panelOpen) },
+                            reveal: {
+                                setPanel(open: false)
+                                chrome.scrollToPrompt(latestId, animated: true)
+                            },
+                            openSession: canOpenSession ? {
+                                setPanel(open: false)
+                                openSession()
+                            } : nil,
+                            toggleFavorite: toggleFavorite
+                        )
+                    } else {
+                        ChatTitleRibbon(
+                            title: title,
+                            subtitle: subtitle,
+                            favorite: favorite,
+                            canOpenSession: canOpenSession,
+                            openSession: openSession,
+                            toggleFavorite: toggleFavorite
+                        )
+                    }
+                }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
@@ -753,7 +754,7 @@ private struct ChatTopChromeOverlay: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            if promptVisible, !merged, let prompt = chrome.latestPrompt, let latestId = chrome.latestTurnId {
+            if promptVisible, let prompt = chrome.latestPrompt, let latestId = chrome.latestTurnId {
                 PinnedPrompt(text: prompt) {
                     chrome.scrollToPrompt(latestId, animated: true)
                 }
@@ -762,7 +763,22 @@ private struct ChatTopChromeOverlay: View {
         }
         .animation(.snappy(duration: 0.25), value: barsVisible)
         .animation(.snappy(duration: 0.25), value: promptVisible)
-        .animation(.snappy(duration: 0.25), value: merged)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background {
+            if panelOpen {
+                PromptPanelScrim { setPanel(open: false) }
+            }
+        }
+        .onChange(of: barsVisible && titlePrompt != nil) { _, shown in
+            if !shown { panelOpen = false }
+        }
+    }
+
+    private func setPanel(open: Bool) {
+        let duration = open ? Tokens.Motion.quick : Tokens.Motion.leave
+        withAnimation(reduceMotion ? .easeOut(duration: duration) : .timingCurve(open ? Tokens.Easing.enter : Tokens.Easing.exit, duration: duration)) {
+            panelOpen = open
+        }
     }
 }
 

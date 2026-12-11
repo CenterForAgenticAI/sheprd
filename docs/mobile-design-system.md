@@ -128,6 +128,7 @@ not use a system transition. `arrive` is a spring: on iOS
 | A status changes | The rail and glyph cross-fade over `motion.quick`; working starts the orbit. | The same. |
 | Toast or banner | Arrives from the bottom edge with the `arrive` spring and leaves with a fade over `motion.leave`. | The same. |
 | Needs-you card answered | The card collapses over `motion.quick` once the answer is acknowledged. A spinner or step shows within 50 ms before that. | The same. |
+| Open or close the prompt panel | The ribbon unfolds over `motion.quick` with `easing.enter` and folds over `motion.leave` with `easing.exit`, the scrim fading with it. | The same, under the top bar. |
 | Press a control | System button styles. | Material's ripple, plus the pressed state over `motion.press`. |
 | Message effects (confetti, slam, …) | Their own timings, outside these tokens. | The same. |
 
@@ -189,6 +190,7 @@ the same change.
 | `NewWorkspaceAccessory` | iOS phones: New Workspace in the system bar above the tabs (`tabViewBottomAccessory`), its label across the bar; scrolling down minimizes the tabs and folds it into a + beside them. Hidden in the Search tab. Android draws it in `FloatingTabBar`. |
 | `AccountAvatar`, `AccountButton` | Phones: the person's GitHub picture (GitHub's mark while it loads, their initial when it fails or on GitHub Enterprise, a portrait with no GitHub) ending each tab's header or bar. Its dot is green when every computer is connected, gray while one connects, and orange when one needs a look (on iOS with an exclamation mark), and is spoken with the button. Opens the account sheet. |
 | `QuickTile` | One tap on something done often, two to a row in the account sheet. A toggle fills while on; its value line always says where it stands. |
+| `PromptTitle`, `PromptPanel` | The title of a chat named after its latest prompt: one line with a chevron that never grows or repeats the prompt while the chat scrolls. A tap opens a panel with the whole prompt, Go to prompt, the session line, and the favorite star; the scrim closes it, as does Back on Android. Android draws the title in the top bar, iOS in the ribbon under it (`PromptTitleRibbon`), whose panel unfolds from the ribbon. A chat with its own name keeps its title, and its latest prompt pins over the chat. |
 | `EmptyState` | Plain, no card: symbol, title, one sentence, up to two actions. |
 | `LibraryTile`, `LibraryCard`, `LibraryRow` | The Library: a kind with its count, a picture or page with its caption in grids and strips, and any item as a row with its chat, computer, and time. |
 | `ChatComponentCard`, `ComponentFenceCard` | A view an agent wrote in Luau, in its chat message (iOS and Android names). A card frames itself in one of four looks: card, quiet, tiles, or instrument. Anything else gets a frame that says Component. **Show code** switches to its source; one that stopped says why, with **Run again**. Its elements are `design/components/kit.luau`'s, never an app's own screens'. |

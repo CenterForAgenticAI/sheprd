@@ -62,3 +62,50 @@ final class ChatTitleRibbonTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5))
     }
 }
+
+/// A chat named after its latest prompt (the demo's `c5`) says the prompt
+/// once, in its title, and shows the rest of it on a tap.
+final class PromptTitleRibbonTests: XCTestCase {
+    private let goToPrompt = "chat-prompt-reveal"
+
+    @MainActor
+    private func launch() -> (app: XCUIApplication, title: XCUIElement) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-demoChat", "c5", "-hideDemoBar", "YES", "-provisionalAlerts", "YES"]
+        app.launch()
+        return (app, app.buttons["chat-prompt-title"])
+    }
+
+    @MainActor
+    func testTitleOpensThePromptAndGoingToItCloses() {
+        let (app, title) = launch()
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertEqual(title.value as? String, "Collapsed")
+        XCTAssertFalse(app.buttons["chat-pinned-prompt"].exists)
+
+        title.tap()
+        XCTAssertTrue(app.buttons[goToPrompt].waitForExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String, "Expanded")
+
+        app.buttons[goToPrompt].tap()
+        XCTAssertTrue(app.buttons[goToPrompt].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String, "Collapsed")
+    }
+
+    @MainActor
+    func testPanelTogglesFavoriteAndClosesOnATapOutside() {
+        let (app, title) = launch()
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+
+        let star = app.buttons["chat-favorite-button"]
+        XCTAssertTrue(star.waitForExistence(timeout: 5))
+        XCTAssertEqual(star.label, "Add to Favorites")
+        star.tap()
+        XCTAssertEqual(star.label, "Remove from Favorites")
+        star.tap()
+
+        app.buttons["Close the prompt"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        XCTAssertTrue(star.waitForNonExistence(timeout: 5))
+    }
+}
