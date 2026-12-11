@@ -122,6 +122,7 @@ pub(super) fn home() -> Home {
     });
     let summary = Summary {
         connected: true,
+        standing: sheprd_chat_protocol::Standing::Asking,
         status: Status::Working,
         question: Some(permission(3)),
         questions: 1,

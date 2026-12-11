@@ -239,6 +239,7 @@ fun WorkspaceDetailScreen(
                     onToggleFavorite = { fleet.setFavorite(item.key, !item.favorite) },
                     onSummarize = { fleet.summarizeChat(item.key) },
                     onToggleRead = { fleet.setRead(key.device, listOf(chat.pane), item.unread) },
+                    onRestart = { fleet.restartAgent(item.key) },
                 )
             }
 

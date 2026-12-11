@@ -662,6 +662,10 @@ pub(crate) struct Chats {
     pub(super) age_clock: super::text::AgeClock,
     /// The second a running turn's timer last redrew at.
     pub(crate) ticked: u64,
+    /// What the sidebar and tabs last showed of the chats
+    /// (`SheprdWindow::chat_marks_stamp`), times included, which move on
+    /// with no change from any chat.
+    pub(crate) marks: u64,
     /// A new chat whose tab is being made.
     pub(crate) starting: Option<super::start::Starting>,
     /// The visible pane offered a worker next, so busy splits take turns.

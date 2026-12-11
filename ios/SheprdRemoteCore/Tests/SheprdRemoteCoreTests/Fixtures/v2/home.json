@@ -47,6 +47,7 @@
               "status": {
                 "state": "working"
               },
+              "standing": "asking",
               "question": {
                 "call_id": "call-1",
                 "id": 3,

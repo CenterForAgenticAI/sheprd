@@ -185,6 +185,7 @@ fn failing_or_quitting_while_asking_is_an_error() {
     let failed = Change::Status {
         status: Status::Failed {
             message: "crashed".to_owned(),
+            restarts: false,
         },
     };
     let exited = Change::Status {
