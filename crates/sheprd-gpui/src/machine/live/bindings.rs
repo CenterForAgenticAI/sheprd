@@ -94,19 +94,26 @@ impl PaneMachines {
         }
     }
 
-    /// The machine to show: the held one, else another that still runs.
+    /// The machine to show: the held one while it runs, else another that
+    /// runs, else a claimed one that stopped.
     pub(super) fn shown(&self, alive: impl Fn(&PaneBinding) -> bool) -> Option<&PaneBinding> {
-        self.machines
-            .iter()
-            .find(|machine| machine.claimed || alive(machine))
+        let mut machines = self.machines.iter();
+        machines
+            .clone()
+            .find(|machine| alive(machine))
+            .or_else(|| machines.find(|machine| machine.claimed))
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &PaneBinding> {
         self.machines.iter()
     }
 
-    pub(super) fn named_mut(&mut self, name: &str) -> Option<&mut PaneBinding> {
-        self.machines.iter_mut().find(|m| m.name == name)
+    pub(super) fn get_mut(
+        &mut self,
+        name: &str,
+        host_id: Option<&str>,
+    ) -> Option<&mut PaneBinding> {
+        self.machines.iter_mut().find(|m| m.is(name, host_id))
     }
 
     /// Forgets machines long unused; false once none is left.

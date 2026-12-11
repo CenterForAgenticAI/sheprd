@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 use super::*;
 
 fn used(name: &str, at: Instant) -> PaneBinding {
@@ -75,4 +76,37 @@ fn a_claim_lasts_through_later_uses_and_the_shown_one_is_never_evicted() {
     assert_eq!(shown(&pane), Some("one"));
     assert!(pane.prune(start + BINDING_TTL * 2));
     assert_eq!(pane.iter().count(), 1);
+}
+
+#[test]
+fn a_running_machine_is_shown_before_a_claimed_one_that_stopped() {
+    let start = Instant::now();
+    let mut pane = PaneMachines::default();
+    let mut claim = used("one", start);
+    claim.claimed = true;
+    pane.note(claim, |_| true);
+    pane.note(used("two", start), |_| true);
+    let only_two = |machine: &PaneBinding| machine.name == "two";
+    assert_eq!(pane.shown(only_two).map(|m| m.name.as_str()), Some("two"));
+    // The claim stays, so the stopped machine shows once nothing runs.
+    let none = |_: &PaneBinding| false;
+    assert_eq!(pane.shown(none).map(|m| m.name.as_str()), Some("one"));
+}
+
+#[test]
+fn a_release_clears_the_claim_on_its_own_host_only() {
+    let start = Instant::now();
+    let mut pane = PaneMachines::default();
+    for host in ["a", "b"] {
+        let mut claim = used("dev", start);
+        claim.remote = Some((host.into(), host.into()));
+        claim.claimed = true;
+        pane.note(claim, |_| true);
+    }
+    pane.get_mut("dev", Some("b")).unwrap().claimed = false;
+    let claims: Vec<_> = pane
+        .iter()
+        .map(|m| (m.remote.as_ref().unwrap().0.as_str(), m.claimed))
+        .collect();
+    assert!(claims.contains(&("a", true)) && claims.contains(&("b", false)));
 }

@@ -105,6 +105,9 @@ impl Watch {
             self.frame_bytes = 0;
             self.problem = None;
             self.cadence.unchanged_streak = 0;
+            // Each machine counts its own actions.
+            self.last_seen_action_seq = 0;
+            self.last_pill_timer_seq = 0;
         }
         retired
     }
@@ -643,3 +646,6 @@ pub(crate) fn seed_preview(
     watch.drawn = Instant::now();
     watches.0.insert(pane_id.to_owned(), watch);
 }
+
+#[cfg(test)]
+mod tests;

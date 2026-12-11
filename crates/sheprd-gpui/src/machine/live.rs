@@ -304,21 +304,26 @@ fn sanitize_action_label(text: &str) -> String {
     }
 }
 
-/// Records that `pane` released its claim on VM `name`.
-pub(crate) fn note_pane_release(pane: Option<String>, name: &str, cx: &mut App) {
+/// Records that `pane` released its claim on VM `name`, local or on the
+/// computer `host_id`.
+pub(crate) fn note_pane_release(
+    pane: Option<String>,
+    name: &str,
+    host_id: Option<&str>,
+    cx: &mut App,
+) {
     let live = cx.default_global::<LiveMachines>();
-    let mut host_id = None;
     if let Some(pane) = pane
         && let Some(binding) = live
             .panes
             .get_mut(&pane)
-            .and_then(|machines| machines.named_mut(name))
+            .and_then(|machines| machines.get_mut(name, host_id))
     {
-        host_id = binding.remote.as_ref().map(|(id, _)| id.clone());
         binding.claimed = false;
         binding.updated_at = Instant::now();
     }
-    *live.activity.entry((name.to_owned(), host_id)).or_default() += 1;
+    let key = (name.to_owned(), host_id.map(str::to_owned));
+    *live.activity.entry(key).or_default() += 1;
     live.bump_version();
 }
 
