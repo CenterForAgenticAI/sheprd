@@ -181,7 +181,12 @@ impl SheprdWindow {
                 // A phone may have written: write nothing, and let the next
                 // click ask again under the same id.
                 Take::Unknown(error) => Some((
-                    format!("Could not check with paired phones ({error}). Try again."),
+                    match error {
+                        Some(error) => {
+                            format!("Could not check with paired phones ({error}). Try again.")
+                        }
+                        None => "Could not check with paired phones. Try again.".to_owned(),
+                    },
                     offered.clone().map(Offered::Open),
                 )),
             };

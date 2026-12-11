@@ -124,8 +124,9 @@ pub(crate) enum Take {
     /// A phone was first; its receipt.
     Phone(String),
     /// The daemon could not say, so a phone may have answered: nothing is
-    /// written until a later take does.
-    Unknown(String),
+    /// written until a later take does. Its error, unless it answered
+    /// something else.
+    Unknown(Option<String>),
 }
 
 impl Take {
@@ -141,8 +142,8 @@ impl Take {
             Err(control::Error::Connect(_)) => Self::Ours,
             // A daemon that never took an offer never showed it to phones.
             Err(error) if !supported && refuses_offers(&error) => Self::Ours,
-            Err(error) => Self::Unknown(error.to_string()),
-            Ok(_) => Self::Unknown("the remote control daemon answered something else".into()),
+            Err(error) => Self::Unknown(Some(error.to_string())),
+            Ok(_) => Self::Unknown(None),
         }
     }
 }
