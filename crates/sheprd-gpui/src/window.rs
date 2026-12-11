@@ -555,6 +555,7 @@ pub(crate) struct SheprdWindow {
     /// SSH tunnels to remote ports that listen on their host's loopback only.
     pub(crate) tunnels: crate::listening_ports::Tunnels,
     pub(crate) update_preview: Option<updater::State>,
+    pub(crate) update_reader: crate::update_panel::reader::Reader,
     pub(crate) updater: updater::Updater,
     pub(crate) usage: crate::usage::Usage,
     pub(crate) usage_activity: crate::usage::activity::Activity,
@@ -717,6 +718,9 @@ impl SheprdWindow {
                 // i18n: data
                 Err(error) => eprintln!("App update restart failed: {error}"),
             }
+            if self.menu.page == Some(menu::Page::AppUpdate) {
+                self.refresh_changelog(cx);
+            }
             cx.notify();
         }
         crate::remote::Supervisor::follow_updater(&mut self.updater, cx);
@@ -746,6 +750,7 @@ impl SheprdWindow {
         };
         let old_tab = focused_tab(&self.live);
         self.poll_endpoints(cx);
+        self.refresh_pane_menu_neighbors(cx);
         let own = window.window_handle().window_id();
         self.follow_focus(own, std::time::Instant::now(), cx);
         if self

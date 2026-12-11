@@ -84,16 +84,19 @@ struct Composer: View {
             if case let .failed(reason) = dictation.phase {
                 Text(reason).font(.footnote).foregroundStyle(.secondary)
             }
-            HStack(alignment: .bottom, spacing: 10) {
+            // One capsule holds it all: + at its start, then the text, then
+            // dictation and the voice, send, or stop circle at its end.
+            HStack(alignment: .bottom, spacing: 2) {
                 attachMenu
                 ComposerField(placeholder: "Message \(transcript.agent)", text: $draft, focused: $focused, composing: $composing) { images in
                     for image in images.prefix(4 - pictures.count) { add(image) }
                 }
                 .disabled(readOnly)
-                .padding(.horizontal, 16).padding(.vertical, 11)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                .padding(.leading, 2).padding(.vertical, 11)
                 trailingButton
             }
+            .padding(2)
+            .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
         }
         .padding(.horizontal, 16).padding(.bottom, 6)
         .animation(.snappy, value: nextStep)
@@ -199,29 +202,29 @@ struct Composer: View {
             Button {
                 Task { await dictation.stop() }
             } label: {
-                Image(systemName: dictation.phase == .preparing ? "ellipsis" : "stop.circle.fill")
-                    .font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: dictation.phase == .preparing ? "ellipsis" : "stop.fill")
                     .symbolEffect(.pulse, isActive: dictation.phase == .listening)
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.red)
+            .buttonStyle(ComposerCircleStyle(fill: .red, ink: .white))
             .accessibilityLabel("Stop dictating")
         } else if draft.isEmpty && pictures.isEmpty && !stopping {
             Button {
                 beforeDictation = draft
                 Task { await dictation.start() }
             } label: {
-                Image(systemName: "mic.fill").font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: "mic").font(.title3).foregroundStyle(.secondary)
+                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS).contentShape(.rect)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .buttonStyle(.plain)
             .disabled(readOnly)
             .accessibilityLabel("Dictate")
             if destination == .chat {
                 Button {
                     talking = true
                 } label: {
-                    Image(systemName: "waveform").font(.body.bold()).frame(width: 36, height: 36)
+                    Image(systemName: "waveform")
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+                .buttonStyle(ComposerCircleStyle())
                 .disabled(readOnly)
                 .accessibilityLabel("Talk with \(transcript.agent)")
             }
@@ -238,9 +241,9 @@ struct Composer: View {
                     send(.cancel)
                 }
             } label: {
-                Image(systemName: stopping ? "stop.fill" : "arrow.up").font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: stopping ? "stop.fill" : "arrow.up")
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+            .buttonStyle(ComposerCircleStyle())
             .disabled(readOnly)
             .accessibilityLabel(stopping ? "Stop" : "Send")
         }
@@ -643,7 +646,7 @@ private struct AttachMenu: View {
         StableMenu(
             systemImage: "plus",
             accessibilityLabel: "Add a picture or shortcut",
-            look: .glassCircle(diameter: 36),
+            look: .inline(side: 44),
             isDisabled: readOnly,
             entries: entries
         )

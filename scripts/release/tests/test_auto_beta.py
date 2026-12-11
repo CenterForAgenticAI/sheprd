@@ -120,9 +120,9 @@ class StableOrder(unittest.TestCase):
 
 
 class Runs(unittest.TestCase):
-    def test_a_merge_cancels_only_the_previous_beta(self):
+    def test_a_merge_never_cancels_the_running_beta(self):
         self.assertIn("  group: ${{ github.event_name == 'push' && 'main-beta' || 'manual-release' }}\n"
-                      "  cancel-in-progress: ${{ github.event_name == 'push' }}\n", RELEASE)
+                      "  cancel-in-progress: false\n", RELEASE)
 
     def test_a_merge_is_always_a_beta(self):
         self.assertIn("CHANNEL: ${{ github.event_name == 'push' && 'beta' || inputs.channel }}", RELEASE)

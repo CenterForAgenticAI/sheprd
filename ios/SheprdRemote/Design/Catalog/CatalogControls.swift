@@ -48,18 +48,20 @@ struct CatalogControls: View {
                 }
                 .pickerStyle(.segmented)
             }
-            CatalogSection(title: "Composer", note: "Attach, the field, then mic, send, or stop as the draft and the agent allow.") {
-                HStack(alignment: .bottom, spacing: Tokens.Space.s) {
-                    IconCircleButton(systemImage: "plus", label: "Attach") {}
+            CatalogSection(title: "Composer", note: "One capsule: attach, the field, then mic and talk, send, or stop as the draft and the agent allow.") {
+                HStack(alignment: .bottom, spacing: 2) {
+                    IconCircleButton(systemImage: "plus", label: "Attach", inline: true) {}
                     ComposerField(placeholder: "Message Claude", text: $draft, focused: $focused) { _ in }
-                        .padding(.horizontal, Tokens.Space.xl).padding(.vertical, 11)
-                        .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+                        .padding(.leading, 2).padding(.vertical, 11)
                     if draft.isEmpty {
-                        IconCircleButton(systemImage: "mic.fill", label: "Dictate") {}
+                        IconCircleButton(systemImage: "mic", label: "Dictate", inline: true, muted: true) {}
+                        Button {} label: { Image(systemName: "waveform") }.buttonStyle(ComposerCircleStyle()).accessibilityLabel("Talk")
                     } else {
-                        IconCircleButton(systemImage: "arrow.up", label: "Send", prominent: true) { draft = "" }
+                        Button { draft = "" } label: { Image(systemName: "arrow.up") }.buttonStyle(ComposerCircleStyle()).accessibilityLabel("Send")
                     }
                 }
+                .padding(2)
+                .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
             }
             CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
@@ -97,10 +99,42 @@ private struct CatalogAccount: View {
                 }
             }
             // The tab bar's accessory, as it draws over the tabs.
-            NewWorkspaceAccessory()
+            AskAccessory(agent: "claude", ask: {}, create: {})
                 .frame(height: Tokens.Size.tapTargetIOS)
                 .glassEffect(.regular, in: .capsule)
+            // The choices under the quick question's field.
+            HStack(spacing: Tokens.Space.s) {
+                ChoiceChip(title: "No project") { Image(systemName: "bubble.left").foregroundStyle(.secondary) }
+                ChoiceChip(title: "Claude") { AgentIcon(agent: "claude", size: Tokens.Size.agentIconSmall) }
+            }
         }
+    }
+}
+
+/// The ribbon of a chat named after its latest prompt, closed and open.
+private struct CatalogPromptTitle: View {
+    @State private var open = true
+    @State private var favorite = false
+
+    var body: some View {
+        CatalogSection(title: "Prompt title", note: "For a chat named after its latest prompt. One line that stays put; a tap opens the whole prompt.") {
+            ribbon(open: false, toggle: {})
+            ribbon(open: open) { withAnimation(.timingCurve(Tokens.Easing.standard, duration: Tokens.Motion.quick)) { open.toggle() } }
+        }
+    }
+
+    private func ribbon(open: Bool, toggle: @escaping () -> Void) -> some View {
+        PromptTitleRibbon(
+            title: "Fix the widget refresh and open a pull request once…",
+            subtitle: "Claude · Opus 5.5 · Default",
+            prompt: "Fix the widget refresh and open a pull request once the tests pass. Keep the timeline when the app is in the background.",
+            open: open,
+            favorite: favorite,
+            toggle: toggle,
+            reveal: {},
+            openSession: {},
+            toggleFavorite: { favorite.toggle() }
+        )
     }
 }
 
@@ -134,6 +168,7 @@ struct CatalogSurfaces: View {
                 BannerCard(symbol: "exclamationmark.octagon.fill", tint: .red, title: "Update Sheprd before Friday",
                            message: "", primary: SurfaceAction(label: "Read More") {}, dismiss: {})
             }
+            CatalogPromptTitle()
             CatalogSection(title: "Toasts", note: "Shown at once; anything over a second says its step and how long it has run.") {
                 ToastCapsule(lead: .symbol("wifi.slash", .orange), title: "studio is offline") { Text("Showing chats as of 9:41") }
                 ToastCapsule(lead: .progress, title: "Creating relay-fix") { Text("Git is checking out files · 3 s").monospacedDigit() }
