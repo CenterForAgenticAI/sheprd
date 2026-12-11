@@ -63,6 +63,9 @@ final class SigningStore {
         didSet { UserDefaults.standard.set(holders.sorted(), forKey: Self.holdersKey) }
     }
     private static let holdersKey = "signing.holders"
+    /// Counts the reads of each computer: checking a large commit takes a
+    /// while, and what it finds must not replace what a later read found.
+    private var reads: [String: Int] = [:]
 
     init() {
         key = (try? SigningKey.publicKey()) ?? nil
@@ -132,6 +135,8 @@ final class SigningStore {
     }
 
     private func read(_ device: String, mine: String, fleet: Fleet) async {
+        let turn = reads[device, default: 0] + 1
+        reads[device] = turn
         if enrollments[device] != .enrolled { enrollments[device] = .sending }
         do {
             var waiting = try await fleet.call(device) { client, token in
@@ -153,6 +158,7 @@ final class SigningStore {
                     return await withdraw(from: device, fleet: fleet)
                 }
             }
+            guard reads[device] == turn else { return }
             enrollments[device] = .enrolled
             // Off the main thread: proving a large commit's files takes a while.
             let held = Set(pending.map(\.id))
@@ -160,13 +166,16 @@ final class SigningStore {
             let read = await Task.detached(priority: .userInitiated) {
                 new.compactMap { PendingSignature(device: device, request: $0) }
             }.value
-            // Deleted meanwhile: nothing here can sign them.
-            guard key != nil else { return }
+            // Deleted meanwhile, nothing here can sign them; read again
+            // meanwhile, these are out of date.
+            guard key != nil, reads[device] == turn else { return }
             take(waiting.requests, read: read, from: device)
         } catch is CancellationError {
         } catch RemoteError.status(404, _) {
+            guard reads[device] == turn else { return }
             enrollments[device] = .unsupported
         } catch {
+            guard reads[device] == turn else { return }
             enrollments[device] = .failed(error.localizedDescription)
         }
     }
