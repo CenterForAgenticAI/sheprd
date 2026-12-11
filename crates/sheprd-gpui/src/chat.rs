@@ -20,6 +20,7 @@ mod background;
 pub(crate) mod brief;
 pub(crate) mod cache;
 pub(crate) mod chats;
+pub(crate) mod ci_steps;
 pub(crate) mod code_block;
 mod code_choices;
 mod convert;
@@ -49,8 +50,11 @@ pub(crate) mod preview;
 pub(crate) mod pull_requests;
 pub(crate) mod rail_cli;
 pub(crate) mod rail_folds;
+pub(crate) mod rail_merge;
+pub(crate) mod rail_pulls;
 pub(crate) mod rail_run;
 pub(crate) mod rail_state;
+pub(crate) mod rail_target;
 mod reader;
 pub(crate) mod remote_route;
 mod restore;
@@ -78,8 +82,13 @@ pub(crate) mod widgets;
 mod window;
 
 pub(crate) use auto_convert::Typed;
+// The host map draws its diagram as chat answers do.
 pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
+#[cfg(feature = "diagram")]
+pub(crate) use diagram::Chart;
 pub(crate) use text::duration as format_duration;
+#[cfg(feature = "diagram")]
+pub(crate) use view::diagram::picture::{Palette as DiagramPalette, picture as diagram_picture};
 
 /// The wall clock in milliseconds since the Unix epoch, which the program
 /// on this machine stamps a running turn with.

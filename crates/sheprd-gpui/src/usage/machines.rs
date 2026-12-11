@@ -83,7 +83,7 @@ impl SheprdWindow {
         }
     }
 
-    pub(super) fn set_machines_view(&mut self, view: View, cx: &mut Context<Self>) {
+    pub(crate) fn set_machines_view(&mut self, view: View, cx: &mut Context<Self>) {
         self.machines.view = view;
         capacity::set_view(view);
         self.poll_machines(true);

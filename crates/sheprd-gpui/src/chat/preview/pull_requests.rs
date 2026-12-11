@@ -100,15 +100,16 @@ pub(super) fn apply(transcript: &mut Transcript, case: &str) {
     .collect();
 }
 
-/// What the app's lookups know of three of them: the branch's own, open with
-/// a failed check, one merged, and one a draft; and for `pull-requests-ci`,
-/// the default branch's CI.
+/// What the app's lookups know of three of them: the branch's own, open
+/// with failed CI and its jobs' steps, one merged, and one a draft; and for
+/// `pull-requests-ci`, the default branch's CI.
 #[cfg(feature = "mockup")]
 pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str) {
     if case == "pull-requests-ci" {
         seed_main_ci(&mut view.main_ci);
     }
-    use crate::pull_request::{Input, State, fixture};
+    use crate::pull_request::{Input, State, ci_fixture, fixture};
+    crate::chat::ci_steps::seed_fixture(&mut view.ci_steps);
     const OPEN: &str = "Chat rail: list the pull requests an agent works on"; // i18n: data
     const MERGED: &str = "Keep the composer's draft across reconnects"; // i18n: data
     const DRAFT: &str = "Document the Pull requests section"; // i18n: data
@@ -119,7 +120,12 @@ pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str) {
     ];
     let now = std::time::Instant::now();
     for (number, title, state, draft) in known {
-        let Ok(mut pr) = fixture() else {
+        let pr = if state == State::Open && !draft {
+            ci_fixture()
+        } else {
+            fixture()
+        };
+        let Ok(mut pr) = pr else {
             return;
         };
         pr.number = number;

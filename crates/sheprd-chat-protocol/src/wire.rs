@@ -28,11 +28,12 @@ pub const VERSION: u32 = 1;
 /// 12 is `PullRequestAction::Viewed`: pull requests the agent only read,
 /// 13 is the conversation's outline: `Command::LoadOutline` and
 /// `ServerMessage::Outline`, 14 is `Command::Restart` and `restarts` on a
-/// failed status, 15 is entry-level delta snapshots:
+/// failed status, 15 is live rail buttons: `RailButton::when` and
+/// `RailAction::MergePullRequest`, 16 is entry-level delta snapshots:
 /// `ServerMessage::DeltaSnapshot`.
 /// A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 15;
+pub const REVISION: u32 = 16;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -287,7 +288,7 @@ pub enum ServerMessage {
         transcript: Box<Transcript>,
     },
     /// Entries created or modified since `base_seq` plus current transcript
-    /// metadata, bringing a revision 15+ client up to `cursor` in one frame.
+    /// metadata, bringing a revision 16+ client up to `cursor` in one frame.
     DeltaSnapshot(Box<crate::DeltaSnapshot>),
     /// One change, which brings the client to `cursor`.
     Change { change: Change, cursor: Cursor },

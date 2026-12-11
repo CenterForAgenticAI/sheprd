@@ -3,7 +3,7 @@ use sheprd_chat_protocol::{Cursor, DeltaSnapshot, REVISION, ServerMessage, Trans
 use super::*;
 
 #[test]
-fn delta_snapshot_reaches_only_revision_fifteen_or_later() {
+fn delta_snapshot_reaches_only_revision_sixteen_or_later() {
     let transcript = Transcript::new("Claude");
     let delta = ServerMessage::DeltaSnapshot(Box::new(DeltaSnapshot {
         cursor: Cursor {
@@ -16,7 +16,7 @@ fn delta_snapshot_reaches_only_revision_fifteen_or_later() {
         meta: transcript.meta(),
     }));
 
-    let mut older = Downgrade::new(14, false, false, false);
+    let mut older = Downgrade::new(15, false, false, false);
     assert!(!older.supports_delta());
     assert_eq!(older.message(delta.clone()), None);
 

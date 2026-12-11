@@ -41,8 +41,12 @@ const VIEWED: u32 = 12;
 /// The revision that added the conversation's outline: `Command::LoadOutline`
 /// and `ServerMessage::Outline`.
 const OUTLINE: u32 = 13;
+/// The revision that added live rail buttons: `RailButton::when` and
+/// `RailAction::MergePullRequest`, which an earlier client's panel would not
+/// decode, so they are left out of its panels.
+const LIVE_BUTTONS: u32 = 15;
 /// The revision that added entry-level delta snapshots (`ServerMessage::DeltaSnapshot`).
-const DELTA_SNAPSHOT: u32 = 15;
+const DELTA_SNAPSHOT: u32 = 16;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -81,7 +85,7 @@ impl Downgrade {
         self.revision >= REVISION
     }
 
-    /// Whether the client decodes `ServerMessage::DeltaSnapshot` (revision 15+).
+    /// Whether the client decodes `ServerMessage::DeltaSnapshot` (revision 16+).
     pub(crate) fn supports_delta(&self) -> bool {
         self.revision >= DELTA_SNAPSHOT
     }
@@ -116,9 +120,17 @@ impl Downgrade {
                 }
                 if self.revision < RAIL_PANELS {
                     transcript.rail_panels.clear();
+                } else if self.revision < LIVE_BUTTONS {
+                    for panel in &mut transcript.rail_panels {
+                        panel.without_live_buttons();
+                    }
                 }
                 if self.revision < WORKTREE_RAIL_PANELS {
                     transcript.worktree_rail_panels.clear();
+                } else if self.revision < LIVE_BUTTONS {
+                    for shared in &mut transcript.worktree_rail_panels {
+                        shared.panel.without_live_buttons();
+                    }
                 }
                 if !self.viewed {
                     transcript.pull_requests.retain_mut(without_viewed);
@@ -153,6 +165,16 @@ impl Downgrade {
                     Change::Replace { entry } if self.revision < THREADS => Change::Replace {
                         entry: entry_before_threads(entry),
                     },
+                    Change::RailPanelUpsert { mut panel } if self.revision < LIVE_BUTTONS => {
+                        panel.without_live_buttons();
+                        Change::RailPanelUpsert { panel }
+                    }
+                    Change::WorktreeRailPanels { mut panels } if self.revision < LIVE_BUTTONS => {
+                        for shared in &mut panels {
+                            shared.panel.without_live_buttons();
+                        }
+                        Change::WorktreeRailPanels { panels }
+                    }
                     change => change,
                 };
                 let change = if self.revision < GUESTS {

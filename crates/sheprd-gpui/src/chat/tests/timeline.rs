@@ -136,8 +136,10 @@ fn empty_chat_keeps_rail_toggle_available_on_demand(cx: &mut TestAppContext) {
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail").is_some());
     assert!(cx.debug_bounds("chat-rail-empty").is_some());
-    let close = cx.debug_bounds("chat-rail-close").unwrap();
-    cx.simulate_click(close.center(), Modifiers::default());
+    // The header's panel button closes it; the rail has no close of its own.
+    assert!(cx.debug_bounds("chat-rail-close").is_none());
+    let toggle = cx.debug_bounds("chat-rail-toggle").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail").is_none());
 }

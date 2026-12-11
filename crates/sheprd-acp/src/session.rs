@@ -129,7 +129,7 @@ pub(crate) struct SteerLease {
 pub(crate) struct Attach {
     pub caps: ClientCaps,
     pub conn: ConnId,
-    /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 15+).
+    /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 16+).
     pub delta: bool,
     /// The program's own view, which does not count as an attached client.
     pub local: bool,

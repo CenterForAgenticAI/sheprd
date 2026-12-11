@@ -60,14 +60,15 @@ pub(crate) struct RailHandler {
 impl Handler for RailHandler {
     fn instructions(&mut self) -> Option<String> {
         Some(
-            "These tools manage structured panels in the chat right sidebar (beside Pull \
-             requests, TODO, Shells, and Changed files). Use `rail_upsert` with a stable `id` \
-             to create or update a live progress tracker, interactive checklist, metric grid, \
-             findings list, key-value metadata, score bar, table, or log tail in place without \
-             spamming the transcript. Pass `\"scope\": \"worktree\"` to share panels (such as \
-             security findings or review checklists) across every chat tab in the same worktree; \
-             omit `scope` (or pass `\"tab\"`) for this chat tab only. Use `rail_remove` when \
-             finished. To show tests live while they run, which a tool call between commands \
+            "These tools manage structured panels in the chat right sidebar, which the user \
+             may call the context pane or right pane (beside Pull requests, TODO, Shells, and \
+             Changed files). Use `rail_upsert` with a stable `id` to create or update a live \
+             progress tracker, interactive checklist, metric grid, findings list, key-value \
+             metadata, score bar, table, or log tail in place without spamming the transcript. \
+             Pass `\"scope\": \"worktree\"` to share panels (such as security findings or review \
+             checklists) across every chat tab in the same worktree; omit `scope` (or pass \
+             `\"tab\"`) for this chat tab only. Use `rail_remove` when finished. \
+             To show tests live while they run, which a tool call between commands \
              cannot, run them with `sheprd chat rail run --name NAME -- COMMAND` instead."
                 .to_owned(),
         )
@@ -98,7 +99,13 @@ impl Handler for RailHandler {
                      default `\"tab\"` updates only this chat. Each item in `body` is tagged with \
                      `type` (see `$defs.component` in the input schema). Example: \
                      `{{\"scope\":\"worktree\",\"id\":\"security\",\"title\":\"Security Findings\",\"body\":[\
-                     {{\"type\":\"list\",\"items\":[{{\"title\":\"SQL injection in auth.rs:42\",\"dot\":\"danger\",\"action\":{{\"kind\":\"draft\",\"prompt\":\"Fix SQL injection in auth.rs:42\"}}}}]}}]}}`."
+                     {{\"type\":\"list\",\"items\":[{{\"title\":\"SQL injection in auth.rs:42\",\"dot\":\"danger\",\"action\":{{\"kind\":\"draft\",\"prompt\":\"Fix SQL injection in auth.rs:42\"}}}}]}}]}}`. \
+                     A button's `send` action shows its whole prompt and sends it to you once \
+                     the user confirms; `merge_pull_request` merges a pull request after the \
+                     user confirms and the app re-reads it as ready. Give a \
+                     button `when` conditions (`pr_ready`, `pr_conflicts`, `checks_failed`, \
+                     `greptile_below`) and the app shows it only while one holds, so a Merge \
+                     button can wait for green checks and a Fix button for a conflict."
                 ),
                 input_schema: schema::upsert_input_schema(),
                 annotations: write,

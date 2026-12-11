@@ -1,5 +1,6 @@
-use super::{key_input, named};
-use gpui::{Keystroke, Modifiers};
+use super::{Watch, Watches, forget_closed, key_input, named};
+use crate::browser::{Location, Scope, Store};
+use gpui::{Keystroke, Modifiers, TestAppContext};
 use sheprd_control_protocol::protocol::tabs::{MachineModifier, TabOp};
 
 fn stroke(text: &'static str) -> Keystroke {
@@ -41,4 +42,31 @@ fn input_is_aimed_at_the_tabs_machine() {
         "default".to_owned(),
     );
     assert!(matches!(op, TabOp::MachineType { name, .. } if name == "default"));
+}
+
+/// A tab hidden for a while has no frame loop left to clean up after it.
+#[gpui::test]
+fn closing_a_tab_whose_loop_stopped_drops_its_watch(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let opened = Store::update(cx, |store| {
+            store.open(
+                Scope::local(std::path::Path::new("/tmp/sheprd-watch-test.sock")),
+                "w0",
+                Some(Location::Devices),
+                None,
+            )
+        });
+        let Some(id) = opened else {
+            panic!("the tab did not open");
+        };
+        let watch = Watch::new(cx.focus_handle());
+        assert!(!watch.running);
+        cx.default_global::<Watches>().watches.insert(id, watch);
+
+        forget_closed(cx);
+        assert!(cx.global::<Watches>().watches.contains_key(&id));
+        Store::update(cx, |store| store.close(id));
+        forget_closed(cx);
+        assert!(cx.global::<Watches>().watches.is_empty());
+    });
 }

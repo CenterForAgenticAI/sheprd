@@ -11,6 +11,7 @@ use serde_json::{Map, Number, Value as JsonValue};
 use sheprd_chat_protocol::{
     RailAction, RailBadge, RailButton, RailCell, RailCheckItem, RailComponent, RailKvRow,
     RailListItem, RailLogLine, RailMetric, RailPanel, RailProgress, RailSegment, RailStat,
+    RailWhen,
 };
 
 /// Maximum nesting depth accepted when converting a Luau table into JSON.
@@ -271,6 +272,19 @@ fn expand_action(action: &RailAction, fill: &dyn Fn(&str) -> String) -> RailActi
         },
         RailAction::OpenUrl { url } => RailAction::OpenUrl { url: fill(url) },
         RailAction::Copy { text } => RailAction::Copy { text: fill(text) },
+        RailAction::MergePullRequest { url } => RailAction::MergePullRequest { url: fill(url) },
+    }
+}
+
+fn expand_when(when: &RailWhen, fill: &dyn Fn(&str) -> String) -> RailWhen {
+    match when {
+        RailWhen::PrReady { url } => RailWhen::PrReady { url: fill(url) },
+        RailWhen::PrConflicts { url } => RailWhen::PrConflicts { url: fill(url) },
+        RailWhen::ChecksFailed { url } => RailWhen::ChecksFailed { url: fill(url) },
+        RailWhen::GreptileBelow { url, score } => RailWhen::GreptileBelow {
+            url: fill(url),
+            score: *score,
+        },
     }
 }
 
@@ -410,6 +424,11 @@ fn expand_component(
                     label: fill(&btn.label),
                     tone: btn.tone,
                     action: expand_action(&btn.action, fill),
+                    when: btn
+                        .when
+                        .iter()
+                        .map(|when| expand_when(when, fill))
+                        .collect(),
                 })
                 .collect(),
         },

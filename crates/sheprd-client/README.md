@@ -192,9 +192,11 @@ the user's own programs (the `sheprd-acp` chat and the app attached to it): on
 Unix a socket of mode 0600 in a directory of mode 0700, on Windows a named pipe
 created as the first instance with a DACL admitting only the user and refusing
 remote clients. A client checks the pipe's owner is the caller before sending
-anything; `user_sid` and `owner_sid` are those checks, also used by the app's
-control pipe. A connection splits into a reader, a writer, and a closer that
-ends the reader from any thread. Windows reads peek before reading, like the
+anything (`Stream::connect_owned` also accepts the token's default owner, which
+is `Administrators` for a full administrator token, as when UAC is off);
+`user_sid` and `owner_sid` are those checks, also used by the app's control
+pipe. A connection splits into a reader, a writer, and a closer that ends the
+reader from any thread. Windows reads peek before reading, like the
 control pipe, so a read honours its timeout and a closer can end it; the SID
 lookups are the module's only `unsafe`.
 

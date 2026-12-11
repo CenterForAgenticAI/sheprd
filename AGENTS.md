@@ -30,7 +30,7 @@ Keep crate descriptions there so this file stays within the 32,768-byte project 
 - Keep session transitions separate from socket scheduling, and connection ownership separate from window rendering.
 - Reuse `ConnectionBridge`, domain targets, geometry helpers, and the test sandbox rather than duplicating their policies.
 - **File size limit: 1,000 lines.** No Rust, Python, shell, or Swift file may exceed it,
-  tests included; `just check-file-size` enforces it in `just ci` and CI's checks job.
+  tests included; `just check-file-size` enforces it in `just ci` and CI's source checks job.
   There is no allowlist: when a change would cross the limit, split the file by
   responsibility in the same change rather than adding an exception.
 - Split modules by responsibility; the line limit is a ceiling, not a reason for arbitrary cuts. Prefer wiring and exports in entry points as code grows; do not perform unrelated file reshuffles.

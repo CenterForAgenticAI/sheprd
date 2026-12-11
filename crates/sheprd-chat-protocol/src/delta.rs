@@ -1,6 +1,6 @@
-//! Entry-level delta snapshots for protocol revision 15+.
+//! Entry-level delta snapshots for protocol revision 16+.
 //!
-//! When a revision 15+ client reconnects in the same epoch more than `CATCH_UP`
+//! When a revision 16+ client reconnects in the same epoch more than `CATCH_UP`
 //! changes behind (or past the server's change log), the server sends a
 //! [`DeltaSnapshot`] carrying only the entries created or modified since the
 //! client's `base_seq` together with the small non-entry [`TranscriptMeta`].

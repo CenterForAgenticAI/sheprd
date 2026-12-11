@@ -3,8 +3,9 @@
 
 use serde_json::{Value, json};
 use sheprd_chat_protocol::rail::{
-    MAX_ACTION_PROMPT_BYTES, MAX_ACTIONS, MAX_CHOICES, MAX_ID_BYTES, MAX_LABEL_BYTES,
-    MAX_PANEL_COMPONENTS, MAX_PANEL_ITEMS, MAX_SEGMENTS, MAX_TABLE_COLUMNS, MAX_TEXT_BYTES,
+    MAX_ACTION_PROMPT_BYTES, MAX_ACTIONS, MAX_CHOICES, MAX_CONDITIONS, MAX_ID_BYTES,
+    MAX_LABEL_BYTES, MAX_PANEL_COMPONENTS, MAX_PANEL_ITEMS, MAX_SEGMENTS, MAX_TABLE_COLUMNS,
+    MAX_TEXT_BYTES,
 };
 
 fn id_str() -> Value {
@@ -33,6 +34,46 @@ fn https_url() -> Value {
         "type": "string",
         "pattern": "^https://",
         "maxLength": MAX_TEXT_BYTES
+    })
+}
+
+fn pull_request_url() -> Value {
+    json!({
+        "type": "string",
+        "pattern": "^https://github\\.com/[^/]+/[^/]+/pull/[0-9]+$",
+        "description": "A GitHub pull request: https://github.com/OWNER/REPO/pull/N"
+    })
+}
+
+/// A condition the client checks live; a button with some shows while any
+/// holds.
+fn when_schema() -> Value {
+    let simple = |kind: &str, description: &str| {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "url"],
+            "description": description,
+            "properties": { "kind": { "const": kind }, "url": pull_request_url() }
+        })
+    };
+    json!({
+        "oneOf": [
+            simple("pr_ready", "Open, not a draft, every check passed, and GitHub can merge it cleanly"),
+            simple("pr_conflicts", "Its branch conflicts with its base"),
+            simple("checks_failed", "A check failed"),
+            {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "url", "score"],
+                "description": "Greptile's confidence in it is below `score` of 5",
+                "properties": {
+                    "kind": { "const": "greptile_below" },
+                    "url": pull_request_url(),
+                    "score": { "type": "integer", "minimum": 1, "maximum": 5 }
+                }
+            }
+        ]
     })
 }
 
@@ -77,6 +118,16 @@ fn action_schema() -> Value {
                 "properties": {
                     "kind": { "const": "copy" },
                     "text": text_str()
+                }
+            },
+            {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "url"],
+                "description": "Buttons only. The user confirms, and the app merges only a pull request it sees open, green, and free of conflicts, with the repository's first allowed method or its merge queue",
+                "properties": {
+                    "kind": { "const": "merge_pull_request" },
+                    "url": pull_request_url()
                 }
             }
         ]
@@ -333,6 +384,7 @@ fn defs() -> Value {
         }),
     );
     map.insert("action".into(), action_schema());
+    map.insert("when".into(), when_schema());
     map.insert(
         "check_item".into(),
         json!({
@@ -406,7 +458,13 @@ fn defs() -> Value {
             "properties": {
                 "label": label_str(),
                 "tone": ref_def("tone"),
-                "action": ref_def("action")
+                "action": ref_def("action"),
+                "when": {
+                    "type": "array",
+                    "maxItems": MAX_CONDITIONS,
+                    "description": "Show the button only while any of these holds; the app checks them live, also after you stop. Omit to always show it",
+                    "items": ref_def("when")
+                }
             }
         }),
     );

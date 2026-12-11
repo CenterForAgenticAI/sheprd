@@ -165,6 +165,7 @@ impl SettingsWindow {
                 None,
             ))
             .child(sound_card)
+            .children(self.suggestions_settings(cx))
     }
 
     /// The "when closed" row's description, with what the service last
