@@ -1,14 +1,17 @@
 import Foundation
 
-/// A link an agent writes in its chat to a screen of its own computer, so
-/// the person opens what it just made with a tap: `sheprd://chat/PANE` (an
-/// agent's chat, else its terminal), `sheprd://term/PANE`,
-/// `sheprd://workspace/WORKSPACE`, or `sheprd://changes/WORKSPACE`, with
-/// Herdr's ids. It names no computer: the chat it is in opens it on that
-/// chat's, so text from one computer can never reach another's screens.
+/// A link an agent writes in its chat to a screen, so the person opens what
+/// it made or found with a tap: `sheprd://chat/PANE` (an agent's chat, else
+/// its terminal), `sheprd://term/PANE`, `sheprd://workspace/WORKSPACE`, or
+/// `sheprd://changes/WORKSPACE`, with Herdr's ids. It opens on the computer
+/// of the chat it is in, unless `?on=ID` names another paired one by the
+/// start of its fingerprint; one that names no single paired computer
+/// opens nothing, rather than a screen of the wrong computer.
 /// It only shows a screen, as `sheprd phone open` does, and never acts.
 public enum ScreenLink {
     public static let scheme = "sheprd"
+    /// The fewest hex digits of a fingerprint `on` names a computer by.
+    public static let shortestComputer = 16
 
     /// The screen `url` names; `nil` for any other URL or kind.
     public static func screen(_ url: URL) -> AgentScreen? {
@@ -17,7 +20,7 @@ public enum ScreenLink {
               let kind = components.host?.lowercased()
         else { return nil }
         // One path segment: the id, as written (Herdr's ids keep their case).
-        let segments = components.path.split(separator: "/", omittingEmptySubsequences: true)
+        let segments = components.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: true)
         guard segments.count == 1, let id = String(segments[0]).removingPercentEncoding, !id.isEmpty
         else { return nil }
         switch kind {
@@ -27,6 +30,17 @@ public enum ScreenLink {
         case "changes": return .changes(workspace: id)
         default: return nil
         }
+    }
+
+    /// The device of the computer `url` opens on: `own`, the computer of
+    /// the chat it is in, when it names none; `nil` when what it names is
+    /// not exactly one of `computers`.
+    public static func device(_ url: URL, own: String, among computers: [Computer]) -> String? {
+        let named = (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).filter { $0.name == "on" }
+        guard !named.isEmpty else { return own }
+        guard named.count == 1, let start = named[0].value?.uppercased(), start.count >= shortestComputer else { return nil }
+        let matching = computers.filter { $0.fingerprint.hex.hasPrefix(start) }
+        return matching.count == 1 ? matching[0].device : nil
     }
 
     /// Whether `listed`, a pane id as the phone lists it, is the pane

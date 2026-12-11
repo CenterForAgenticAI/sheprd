@@ -45,7 +45,7 @@ struct SearchResults: View {
         .navigationDestination(item: $openedRoute) { $0.screen }
         .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
         .overlay {
-            if isEmpty { ContentUnavailableView.search(text: query) }
+            if isEmpty { AskAgentEmpty(query: query) }
         }
     }
 
