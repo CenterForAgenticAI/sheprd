@@ -184,7 +184,7 @@ impl SheprdWindow {
                 .map_or_else(|| cwd.clone(), |name| name.to_string_lossy().into_owned())
         });
         let id = Store::update(cx, |store| {
-            store.keep_workspace(scope, &label, &cwd, custom)
+            store.keep_workspace(scope, &label, &cwd, custom).ok()
         });
         if id.is_some() {
             self.refresh_core_session(cx);

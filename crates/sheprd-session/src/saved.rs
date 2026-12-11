@@ -19,8 +19,12 @@ pub fn lock_path(tabs: &std::path::Path) -> std::path::PathBuf {
     tabs.with_extension("lock")
 }
 
-/// The largest saved tabs file read.
-pub const MAX_SAVED_BYTES: usize = 1024 * 1024;
+/// The largest saved tabs file read, by the app and every other reader
+/// alike. It holds [`MAX_SAVED_TABS`] workspaces whose folders take
+/// [`MAX_CWD_BYTES`] each, even with every byte escaped in JSON (six bytes
+/// for one), and room for as many tabs besides: the app must read back
+/// whatever its caps let it write.
+pub const MAX_SAVED_BYTES: usize = 16 * 1024 * 1024;
 /// The most saved tabs read.
 pub const MAX_SAVED_TABS: usize = 256;
 

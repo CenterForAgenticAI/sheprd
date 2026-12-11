@@ -71,10 +71,7 @@ fn herdrs_spaces_follow_the_kept_workspaces_and_are_never_saved_or_shared() {
     assert!(view.workspaces.iter().all(|w| !is_herdr_app(&w.id)));
     assert!(!store.unnamed_shared_tabs(&scope));
     // Herdr's spaces take none of the room the app keeps workspaces in.
-    assert_eq!(
-        store.kept_room(),
-        crate::browser::store::kept::MAX_WORKSPACES - 2
-    );
+    assert_eq!(store.kept_room(&scope), MAX_HOST_WORKSPACES - 2);
 }
 
 #[test]

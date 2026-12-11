@@ -724,17 +724,16 @@ impl SheprdWindow {
             .child(div().max_w(px(360.)).px_4().text_center().child(note))
             // The group in use carries the window's flash, as a page's
             // toolbar and the terminal do.
-            .children(self.flash_shown().filter(|_| self.flash_in_slot(slot)).map(
-                |(flash, shown)| {
-                    div()
-                        .debug_selector(|| "flash".into())
-                        .opacity(shown)
-                        .max_w_full()
-                        .truncate()
-                        .text_color(rgb(flash.accent(&self.theme)))
-                        .child(flash.text.clone())
-                },
-            ))
+            .children(self.inline_flash_shown(slot).map(|(flash, shown)| {
+                div()
+                    .debug_selector(|| "flash".into())
+                    .opacity(shown)
+                    .max_w_full()
+                    .truncate()
+                    .text_color(rgb(flash.accent(&self.theme)))
+                    .child(flash.text.clone())
+            }))
+            .children(self.render_sticky_flash(slot, cx))
             .when(elsewhere, |stand_in| {
                 stand_in.child(
                     div()

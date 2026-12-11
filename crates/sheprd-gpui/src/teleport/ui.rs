@@ -525,9 +525,6 @@ impl SheprdWindow {
 
     fn submit_teleport(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let room = cx.try_global::<Store>().map_or(usize::MAX, Store::room);
-        let kept_room = cx
-            .try_global::<Store>()
-            .map_or(usize::MAX, Store::kept_room);
         let unclaimed = cx.default_global::<Unclaimed>().clone();
         let destination = match self.teleport.as_ref().map(|teleport| &teleport.stage) {
             Some(Stage::Ready(candidate, _)) => {
@@ -553,8 +550,11 @@ impl SheprdWindow {
                 // full list would leave its programs with no tab.
                 let new_kept = candidate.lands_in == Keeper::App
                     && !matches!(candidate.destination, job::Destination::Reclaim { .. });
-                if new_kept && kept_room == 0 {
-                    self.show_flash(Flash::warning(fl!("core-workspaces-too-many")), cx);
+                let refused = cx
+                    .try_global::<Store>()
+                    .and_then(|store| store.room_refusal(&destination));
+                if let Some(refused) = refused.filter(|_| new_kept) {
+                    self.show_flash(crate::core_terminals::refused_workspace(refused), cx);
                     return;
                 }
                 // The tabs rebuilt in Herdr 2 must all open once the move

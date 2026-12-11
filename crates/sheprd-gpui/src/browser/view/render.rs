@@ -317,17 +317,15 @@ impl SheprdWindow {
                     .child(self.group_address(slot.id, cx)),
             )
             // A split shows the window's flash once, in the group in use.
-            .children(self.flash_shown().filter(|_| self.flash_in_slot(slot)).map(
-                |(flash, shown)| {
-                    div()
-                        .flex_none()
-                        .opacity(shown)
-                        .max_w(px(240.))
-                        .truncate()
-                        .text_color(rgb(flash.accent(&self.theme)))
-                        .child(flash.text.clone())
-                },
-            ))
+            .children(self.inline_flash_shown(slot).map(|(flash, shown)| {
+                div()
+                    .flex_none()
+                    .opacity(shown)
+                    .max_w(px(240.))
+                    .truncate()
+                    .text_color(rgb(flash.accent(&self.theme)))
+                    .child(flash.text.clone())
+            }))
             .children(self.zoom_chip(slot, tab, cx))
             .children(annotate_button)
             .child(self.toolbar_button(
@@ -410,6 +408,11 @@ impl SheprdWindow {
             // VS Code fills its tab: it is an editor, not a page to browse,
             // so it has no address, navigation, or notes of a browser's.
             .when(!code, |browser| browser.child(toolbar))
+            // A sticky flash wants a full read and a close button, which the
+            // toolbar's one line has no room for.
+            .when(!code, |browser| {
+                browser.children(self.render_sticky_flash(slot, cx))
+            })
             .child(
                 div()
                     .flex()

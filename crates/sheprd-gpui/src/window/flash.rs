@@ -3,15 +3,17 @@
 //! user's own gesture, so it needs no dismissing and retires on its own. Any
 //! window code can raise one with [`SheprdWindow::show_flash`]; nothing here
 //! names individual messages. It fades in where it shows and fades back out
-//! when its time is up.
+//! when its time is up. A sticky one, for a refusal the user has to act on,
+//! stays until they close it or a newer flash takes its place.
 // i18n: migrated
 
 use super::SheprdWindow;
+use crate::i18n::fl;
 use crate::{
     config::{ClipboardToastPosition, Theme},
     motion::{self, ENTER, LEAVE},
 };
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb, svg};
 use std::time::{Duration, Instant};
 
 /// How long a flash stays up, matching herdr's own clipboard feedback.
@@ -37,6 +39,8 @@ pub(crate) enum Tone {
 pub(crate) struct Flash {
     pub(crate) tone: Tone,
     pub(crate) text: SharedString,
+    /// Stays up until closed or replaced, rather than retiring on a timer.
+    pub(crate) sticky: bool,
 }
 
 impl Flash {
@@ -44,6 +48,7 @@ impl Flash {
         Self {
             tone: Tone::Success,
             text: text.into(),
+            sticky: false,
         }
     }
 
@@ -51,6 +56,7 @@ impl Flash {
         Self {
             tone: Tone::Warning,
             text: text.into(),
+            sticky: false,
         }
     }
 
@@ -58,6 +64,16 @@ impl Flash {
         Self {
             tone: Tone::Hint,
             text: text.into(),
+            sticky: false,
+        }
+    }
+
+    /// Keeps the flash up until the user closes it or a newer one replaces
+    /// it: for a refusal that asks them to do something first.
+    pub(crate) fn sticky(self) -> Self {
+        Self {
+            sticky: true,
+            ..self
         }
     }
 
@@ -132,7 +148,7 @@ impl SheprdWindow {
     /// The flash over the terminal cells, as it fades and slides in or out.
     /// Direct feedback for the user's own gesture, not a daemon notice: it
     /// sits over the cells it copied and needs no dismissing.
-    pub(super) fn render_flash(&self) -> Option<impl IntoElement> {
+    pub(super) fn render_flash(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         use ClipboardToastPosition::*;
         let (flash, shown) = self.flash_shown()?;
         let position = self.config.clipboard_toast.position;
@@ -158,30 +174,107 @@ impl SheprdWindow {
                 .px(px(12.))
                 .flex()
                 .overflow_hidden()
-                .child(
-                    div()
-                        .debug_selector(|| "flash".into())
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .px(px(12.))
-                        .py(px(6.))
-                        .rounded(px(crate::config::corners::CONTROL))
-                        .border_1()
-                        .border_color(rgb(flash.accent(&self.theme)))
-                        .bg(rgb(self.theme.surface))
-                        .text_color(rgb(self.theme.foreground))
-                        .child(
-                            div()
-                                .size(px(6.))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(rgb(flash.accent(&self.theme))),
-                        )
-                        .child(div().truncate().child(flash.text.clone())),
-                ),
+                .child(self.flash_pill(flash, cx)),
         )
+    }
+
+    /// The flash's bordered pill. A sticky one asks for a read: it wraps
+    /// rather than cutting the text short, and carries a close button.
+    fn flash_pill(&self, flash: &Flash, cx: &mut Context<Self>) -> gpui::Div {
+        let sticky = flash.sticky;
+        div()
+            .debug_selector(|| "flash".into())
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(6.))
+            .rounded(px(crate::config::corners::CONTROL))
+            .border_1()
+            .border_color(rgb(flash.accent(&self.theme)))
+            .bg(rgb(self.theme.surface))
+            .text_color(rgb(self.theme.foreground))
+            .child(
+                div()
+                    .size(px(6.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(rgb(flash.accent(&self.theme))),
+            )
+            .child(if sticky {
+                div().min_w_0().child(flash.text.clone())
+            } else {
+                div().truncate().child(flash.text.clone())
+            })
+            .when(sticky, |row| row.child(self.render_flash_close(cx)))
+    }
+
+    /// A sticky flash in `slot` as a full-width bar, for a page's toolbar or
+    /// a stand-in, whose own one-line flash would cut it short and offer no
+    /// close button. None when the flash up is not sticky or not this slot's.
+    pub(crate) fn render_sticky_flash(
+        &self,
+        slot: crate::browser::Slot,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (flash, shown) = self
+            .flash_shown()
+            .filter(|(flash, _)| flash.sticky && self.flash_in_slot(slot))?;
+        Some(
+            div()
+                .flex_none()
+                .w_full()
+                .px(px(12.))
+                .py(px(6.))
+                .flex()
+                .justify_center()
+                .opacity(shown)
+                .child(self.flash_pill(flash, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// The flash a one-line display shows in `slot`: a non-sticky one, as a
+    /// sticky one shows in [`Self::render_sticky_flash`] instead.
+    pub(crate) fn inline_flash_shown(&self, slot: crate::browser::Slot) -> Option<(&Flash, f32)> {
+        self.flash_shown()
+            .filter(|(flash, _)| !flash.sticky && self.flash_in_slot(slot))
+    }
+
+    /// The sticky flash's close button.
+    fn render_flash_close(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("flash-dismiss")
+            .debug_selector(|| "flash-dismiss".into())
+            .role(gpui::Role::Button)
+            .aria_label(fl!("window-dismiss"))
+            .flex_none()
+            .size(px(20.))
+            .rounded(px(crate::config::corners::CONTROL))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(self.theme.active)))
+            .child(
+                svg()
+                    .path("icons/close.svg")
+                    .size(px(10.))
+                    .text_color(rgb(self.theme.foreground)),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.dismiss_flash(cx);
+            }))
+    }
+
+    /// Retires the flash up now, fading it out.
+    pub(crate) fn dismiss_flash(&mut self, cx: &mut Context<Self>) {
+        if let Some((flash, _)) = self.flash.take() {
+            self.flash_motion.leaving = Some((flash, motion::now()));
+            cx.notify();
+        }
     }
 
     /// Whether `slot` is the group that carries the window's flash: the active
@@ -193,10 +286,15 @@ impl SheprdWindow {
 
     /// Overlays the active flash on a group's body when that group is in use
     /// and does not render the flash inside its own chrome.
-    pub(super) fn with_flash(&self, body: AnyElement, slot: crate::browser::Slot) -> AnyElement {
+    pub(super) fn with_flash(
+        &self,
+        body: AnyElement,
+        slot: crate::browser::Slot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(flash) = self
             .flash_in_slot(slot)
-            .then(|| self.render_flash())
+            .then(|| self.render_flash(cx))
             .flatten()
         else {
             return body;
@@ -225,7 +323,7 @@ impl SheprdWindow {
         if self
             .flash
             .as_ref()
-            .is_none_or(|(_, expires)| now < *expires)
+            .is_none_or(|(flash, expires)| flash.sticky || now < *expires)
         {
             return false;
         }

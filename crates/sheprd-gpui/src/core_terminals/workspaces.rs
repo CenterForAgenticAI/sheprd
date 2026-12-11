@@ -8,7 +8,7 @@
 use super::{Host, Purpose, WORKSPACE};
 use crate::{
     SheprdWindow,
-    browser::{Location, Scope, Store, scope},
+    browser::{Location, MAX_HOST_WORKSPACES, MAX_WORKSPACES, Refused, Scope, Store, scope},
     i18n::fl,
     window::Flash,
 };
@@ -558,9 +558,12 @@ impl SheprdWindow {
         let kept = Store::update(cx, |store| {
             store.keep_workspace(scope, &label, folder.as_deref().unwrap_or(""), custom)
         });
-        let Some(id) = kept else {
-            self.show_flash(Flash::warning(fl!("core-workspaces-too-many")), cx);
-            return None;
+        let id = match kept {
+            Ok(id) => id,
+            Err(refused) => {
+                self.show_flash(refused_workspace(refused), cx);
+                return None;
+            }
         };
         self.refresh_core_session(cx);
         Some(id)
@@ -795,6 +798,28 @@ impl SheprdWindow {
         let label = fl!("core-workspaces-default");
         Store::update(cx, |store| store.keep_default(scope, WORKSPACE, &label))
     }
+}
+
+/// The warning that the app keeps the most workspaces it can, and what
+/// bounds them. It stays up: making room takes the user a moment.
+pub(crate) fn too_many_workspaces() -> Flash {
+    Flash::warning(fl!(
+        "core-workspaces-too-many",
+        host = MAX_HOST_WORKSPACES,
+        total = MAX_WORKSPACES
+    ))
+    .sticky()
+}
+
+/// The warning for a workspace the app did not keep, saying why.
+pub(crate) fn refused_workspace(refused: Refused) -> Flash {
+    let text = match refused {
+        Refused::HostFull => fl!("core-workspaces-host-full", most = MAX_HOST_WORKSPACES),
+        Refused::AllFull => fl!("core-workspaces-all-full", most = MAX_WORKSPACES),
+        Refused::FolderTooLong => fl!("core-workspaces-folder-too-long"),
+        Refused::Invalid => fl!("core-workspaces-invalid"),
+    };
+    Flash::warning(text).sticky()
 }
 
 /// The name a new kept workspace in `cwd` gets: `label`, else its folder's,
