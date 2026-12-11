@@ -12,6 +12,9 @@ use sheprd_announcements::{Level, MAX_BODY, MAX_LABEL, MAX_TITLE, Message};
 /// The widest the link may grow, leaving the title and Close room in a
 /// narrow window.
 const LINK_MAX_WIDTH: f32 = 200.;
+/// The tallest the expanded text grows before it scrolls, so a long notice
+/// never pushes the terminal out of a short window.
+const EXPANDED_MAX_HEIGHT: f32 = 160.;
 
 /// The ANSI palette slot each level takes its color from, and its glyph.
 fn look(level: Level) -> (usize, &'static str) {
@@ -164,7 +167,7 @@ impl SheprdWindow {
 
 /// The title and body: on one line, each shrinking and truncated so Close
 /// stays in a narrow window, or all of them wrapped, line breaks kept.
-fn announcement_text(message: &Message, expanded: bool, muted: u32) -> Div {
+fn announcement_text(message: &Message, expanded: bool, muted: u32) -> AnyElement {
     let title = div()
         .debug_selector(|| "sheprd-announcement-title".into())
         .font_weight(FontWeight::SEMIBOLD)
@@ -178,6 +181,10 @@ fn announcement_text(message: &Message, expanded: bool, muted: u32) -> Div {
             .split('\n')
             .map(|line| div().min_h(px(8.)).child(safe_text(line, MAX_BODY)));
         return div()
+            .id("sheprd-announcement-scroll")
+            .debug_selector(|| "sheprd-announcement-scroll".into())
+            .max_h(px(EXPANDED_MAX_HEIGHT))
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -185,7 +192,8 @@ fn announcement_text(message: &Message, expanded: bool, muted: u32) -> Div {
             .child(title)
             .when(!message.body.is_empty(), |text| {
                 text.child(body.flex().flex_col().children(lines))
-            });
+            })
+            .into_any_element();
     }
     let line = safe_text(&message.body.replace('\n', " "), MAX_BODY);
     div()
@@ -197,4 +205,5 @@ fn announcement_text(message: &Message, expanded: bool, muted: u32) -> Div {
         .when(!line.is_empty(), |text| {
             text.child(body.min_w_0().flex_1().truncate().child(line))
         })
+        .into_any_element()
 }

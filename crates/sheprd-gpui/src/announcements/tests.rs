@@ -177,3 +177,22 @@ fn clicking_the_text_shows_all_of_it_and_clicking_again_one_line(cx: &mut TestAp
         one_line
     );
 }
+
+#[gpui::test]
+fn an_expanded_notice_scrolls_instead_of_outgrowing_a_short_window(cx: &mut TestAppContext) {
+    let mut tall = message("tall", 0);
+    tall.body = vec!["line"; 60].join("\n");
+    let mut held = file(vec![tall]);
+    held.expires = u64::MAX;
+    cx.update(|cx| Announcements::hold(cx, held, None));
+    let (_view, cx) = cx.add_window_view(fixture_window);
+    cx.simulate_resize(size(px(640.), px(500.)));
+    draw(cx);
+    let text = cx.debug_bounds("sheprd-announcement-text").unwrap();
+    cx.simulate_click(text.center(), Default::default());
+    draw(cx);
+    let strip = cx.debug_bounds("sheprd-announcement").unwrap();
+    let scroll = cx.debug_bounds("sheprd-announcement-scroll").unwrap();
+    assert!(scroll.size.height <= px(160.), "{scroll:?}");
+    assert!(strip.size.height < px(250.), "{strip:?}");
+}
