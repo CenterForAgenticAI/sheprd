@@ -82,7 +82,7 @@ pub(crate) use sheprd_session::panes;
 pub(crate) use spaces::edits_for_test as spaces_edits_for_test;
 pub(crate) use start::StartReply;
 pub(crate) use view::{CoreTerminalView, LinkClick, Look};
-pub(crate) use workspaces::kept_label;
+pub(crate) use workspaces::{kept_label, refused_workspace, too_many_workspaces};
 
 use crate::config::TerminalBackend;
 use crate::{

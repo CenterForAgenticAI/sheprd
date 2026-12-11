@@ -574,7 +574,7 @@ impl Render for SheprdWindow {
                     .children(
                         terminal_slot
                             .filter(|slot| self.flash_in_slot(*slot))
-                            .and_then(|_| self.render_flash()),
+                            .and_then(|_| self.render_flash(cx)),
                     );
                 // The sub-row remainder of the box falls above the first row,
                 // so the last row sits on the terminal's bottom edge. Top-edge
@@ -671,7 +671,7 @@ impl Render for SheprdWindow {
             let body = if carries_flash {
                 body
             } else {
-                self.with_flash(body, slot)
+                self.with_flash(body, slot, cx)
             };
             let ends = merged.then(|| crate::titlebar::Ends::of(slot.index, count));
             let reach = Reach::of(&pages, slot.index);

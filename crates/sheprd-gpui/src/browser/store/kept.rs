@@ -28,6 +28,19 @@ pub(crate) enum WorkspacePromotion {
     PreservedAtLimit,
 }
 
+/// Why the app did not keep a new workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// Its host already has [`MAX_HOST_WORKSPACES`].
+    HostFull,
+    /// Every host together already has [`MAX_WORKSPACES`].
+    AllFull,
+    /// Its folder's path is longer than the saved file holds.
+    FolderTooLong,
+    /// It is not one the saved file could hold, such as with no host.
+    Invalid,
+}
+
 /// Active Herdr 1 archive-script tab that will run `herdr worktree remove`
 /// when its script succeeds.
 pub(super) struct ArchivingHerdr {
@@ -44,8 +57,11 @@ impl ArchivingHerdr {
     }
 }
 
-/// The most workspaces the app keeps, across every host.
-pub(crate) const MAX_WORKSPACES: usize = 64;
+/// The most workspaces the app keeps for one host.
+pub(crate) const MAX_HOST_WORKSPACES: usize = 64;
+/// The most workspaces the app keeps across every host: as many as the
+/// saved file, which holds only the app's own, may carry.
+pub(crate) const MAX_WORKSPACES: usize = sheprd_session::saved::MAX_SAVED_TABS;
 /// How long an explicit Herdr 1 workspace close or a promotion stays remembered
 /// in memory so other windows reconcile the same snapshot consistently.
 /// Exceeds remote-control's worktree-removal wait (70s) so slow phone removals
@@ -96,9 +112,21 @@ impl Store {
         })
     }
 
-    /// How many more workspaces the app can keep, across every host.
-    pub(crate) fn kept_room(&self) -> usize {
-        MAX_WORKSPACES.saturating_sub(self.own_workspaces())
+    /// How many more workspaces the app can keep for `scope`'s host: the
+    /// smaller of that host's room and the room left across every host.
+    #[cfg(test)]
+    pub(crate) fn kept_room(&self, scope: &Scope) -> usize {
+        let host = MAX_HOST_WORKSPACES.saturating_sub(self.own_workspaces_in(scope));
+        host.min(MAX_WORKSPACES.saturating_sub(self.own_workspaces()))
+    }
+
+    /// How many workspaces the app keeps for `scope`'s host.
+    pub(super) fn own_workspaces_in(&self, scope: &Scope) -> usize {
+        (self.workspaces.iter())
+            .filter(|workspace| {
+                workspace.scope == scope.as_str() && !super::is_herdr_app(&workspace.id)
+            })
+            .count()
     }
 
     /// How many workspaces the app keeps, across every host: the Herdr
@@ -110,29 +138,48 @@ impl Store {
     }
 
     /// Keeps a new workspace at the end of `scope`'s, and answers its ID, or
-    /// `None` when the app already keeps the most it does. `custom` when the
-    /// user gave its name, rather than the app taking its folder's.
+    /// why not when it cannot keep it. `custom` when the user gave its name,
+    /// rather than the app taking its folder's.
     pub(crate) fn keep_workspace(
         &mut self,
         scope: &Scope,
         label: &str,
         cwd: &str,
         custom: bool,
-    ) -> Option<String> {
+    ) -> Result<String, Refused> {
         // Random, so two clients of one core never hand out the same ID,
         // and a closed workspace's ID is never given to another.
         let id = super::spaces::new_id(PREFIX);
-        let kept = self.keep_as(scope, &id, label, cwd, custom);
-        kept.then_some(id)
+        self.keep_as(scope, &id, label, cwd, custom)?;
+        Ok(id)
     }
 
     /// Keeps `id`, unless it is kept already, as the workspace a window with
     /// no Herdr 1 installed gathers its tabs in.
     pub(crate) fn keep_default(&mut self, scope: &Scope, id: &str, label: &str) -> bool {
-        self.kept_workspace(scope, id).is_none() && self.keep_as(scope, id, label, "", false)
+        self.kept_workspace(scope, id).is_none()
+            && self.keep_as(scope, id, label, "", false).is_ok()
     }
 
-    fn keep_as(&mut self, scope: &Scope, id: &str, label: &str, cwd: &str, custom: bool) -> bool {
+    /// Why a new workspace for `scope` finds no room, if it does not.
+    pub(crate) fn room_refusal(&self, scope: &Scope) -> Option<Refused> {
+        if self.own_workspaces() >= MAX_WORKSPACES {
+            Some(Refused::AllFull)
+        } else if self.own_workspaces_in(scope) >= MAX_HOST_WORKSPACES {
+            Some(Refused::HostFull)
+        } else {
+            None
+        }
+    }
+
+    fn keep_as(
+        &mut self,
+        scope: &Scope,
+        id: &str,
+        label: &str,
+        cwd: &str,
+        custom: bool,
+    ) -> Result<(), Refused> {
         let workspace = SavedWorkspace {
             cwd: cwd.to_owned(),
             custom,
@@ -140,17 +187,20 @@ impl Store {
             label: clean_label(label),
             scope: scope.as_str().to_owned(),
         };
-        if self.own_workspaces() >= MAX_WORKSPACES
-            || cwd.len() > MAX_CWD_BYTES
-            || !workspace.valid()
-        {
-            return false;
+        if let Some(refused) = self.room_refusal(scope) {
+            return Err(refused);
+        }
+        if cwd.len() > MAX_CWD_BYTES {
+            return Err(Refused::FolderTooLong);
+        }
+        if !workspace.valid() {
+            return Err(Refused::Invalid);
         }
         self.forget_closed_project_path(scope, cwd);
         let at = self.own_workspace_slot(scope);
         self.workspaces.insert(at, workspace);
         self.save();
-        true
+        Ok(())
     }
 
     /// Whether [`Self::follow_kept_folder`] would change workspace `id`'s
@@ -504,7 +554,7 @@ impl Store {
 
     /// Promotes a closing Herdr 1 workspace that still holds driving Herdr 2
     /// terminal tabs into a kept workspace, or rescues its tabs non-destructively
-    /// when at `MAX_WORKSPACES` so live Herdr 2 terminals are never killed.
+    /// when no room is left for its host so live Herdr 2 terminals are never killed.
     /// Idempotent across windows.
     pub(crate) fn promote_or_rescue_workspace(
         &mut self,
@@ -538,11 +588,11 @@ impl Store {
         } else {
             label
         };
-        if let Some(kept_id) = self.keep_workspace(scope, safe_label, safe_cwd, custom) {
+        if let Ok(kept_id) = self.keep_workspace(scope, safe_label, safe_cwd, custom) {
             self.move_workspace_tabs(scope, old_workspace, &kept_id, true, now);
             return Some(WorkspacePromotion::Promoted(kept_id));
         }
-        // At MAX_WORKSPACES: rescue tabs into an existing workspace on the same
+        // No room for this host: rescue tabs into an existing workspace on the same
         // host rather than dropping them and killing live Herdr 2 terminals.
         let rescue_target = self
             .kept_rescue_target(scope, safe_cwd)
@@ -556,7 +606,7 @@ impl Store {
             self.move_workspace_tabs(scope, old_workspace, &target, false, now);
             return Some(WorkspacePromotion::Rescued { target, kept });
         }
-        // No workspace exists on this host and the global cap is full: keep the
+        // No workspace exists on this host and no room is left for one: keep the
         // tabs intact in the store so live terminals are never terminated.
         Some(WorkspacePromotion::PreservedAtLimit)
     }

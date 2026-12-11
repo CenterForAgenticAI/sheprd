@@ -10,8 +10,6 @@ use super::{scope, store};
 use crate::{
     SheprdWindow,
     browser::{Layouts, Scope, Store, store::WorkspacePromotion},
-    i18n::fl,
-    window::Flash,
 };
 use gpui::{App, Context};
 use sheprd_client::{ConnectTarget, protocol::ClientShellSnapshot};
@@ -222,7 +220,7 @@ impl SheprdWindow {
             promotion_full |= batch_full;
         }
         if promotion_full {
-            self.show_flash(Flash::warning(fl!("core-workspaces-too-many")), cx);
+            self.show_flash(crate::core_terminals::too_many_workspaces(), cx);
             changed = true;
         }
         if changed {
@@ -465,12 +463,12 @@ impl SheprdWindow {
                         &[(id, target, kept)],
                         cx,
                     );
-                    self.show_flash(Flash::warning(fl!("core-workspaces-too-many")), cx);
+                    self.show_flash(crate::core_terminals::too_many_workspaces(), cx);
                     cx.notify();
                     return;
                 }
                 Some(WorkspacePromotion::PreservedAtLimit) => {
-                    self.show_flash(Flash::warning(fl!("core-workspaces-too-many")), cx);
+                    self.show_flash(crate::core_terminals::too_many_workspaces(), cx);
                     cx.notify();
                     return;
                 }

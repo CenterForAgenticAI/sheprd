@@ -171,24 +171,25 @@ impl SheprdWindow {
             Landed::New { checkout, label } => {
                 let (label, custom) =
                     crate::core_terminals::kept_label(label.as_deref(), Some(Path::new(checkout)));
-                let kept = cx
-                    .try_global::<Store>()
-                    .and_then(|store| {
-                        store
-                            .kept_workspaces(scope)
-                            .find(|workspace| workspace.cwd == *checkout)
-                            .map(|workspace| workspace.id.clone())
-                    })
-                    .or_else(|| {
-                        Store::update(cx, |store| {
-                            store.keep_workspace(scope, &label, checkout, custom)
-                        })
-                    });
-                let Some(id) = kept else {
-                    self.show_flash(Flash::warning(fl!("core-workspaces-too-many")), cx);
-                    return None;
+                let held = cx.try_global::<Store>().and_then(|store| {
+                    store
+                        .kept_workspaces(scope)
+                        .find(|workspace| workspace.cwd == *checkout)
+                        .map(|workspace| workspace.id.clone())
+                });
+                let kept = match held {
+                    Some(id) => Ok(id),
+                    None => Store::update(cx, |store| {
+                        store.keep_workspace(scope, &label, checkout, custom)
+                    }),
                 };
-                id
+                match kept {
+                    Ok(id) => id,
+                    Err(refused) => {
+                        self.show_flash(crate::core_terminals::refused_workspace(refused), cx);
+                        return None;
+                    }
+                }
             }
         };
         if !outcome.core_tabs.is_empty() {

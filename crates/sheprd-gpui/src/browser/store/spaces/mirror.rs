@@ -260,9 +260,8 @@ impl Store {
             Some(_) => !pending.forgotten.contains(&workspace.id),
             None => !gone(Record::Workspace(&workspace.id)),
         };
-        let mut room = kept::MAX_WORKSPACES
-            .saturating_sub(others)
-            .saturating_sub(mine.iter().filter(|w| staying(w)).count());
+        let limit = kept::MAX_HOST_WORKSPACES.min(kept::MAX_WORKSPACES.saturating_sub(others));
+        let mut room = limit.saturating_sub(mine.iter().filter(|w| staying(w)).count());
         let mut taken: Vec<SavedWorkspace> = Vec::new();
         for workspace in &document.workspaces {
             if pending.forgotten.contains(&workspace.id) {
