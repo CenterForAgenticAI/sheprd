@@ -76,9 +76,7 @@ async fn reopen(directory: std::path::PathBuf) -> Service {
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
             match Service::open(&directory) {
-                Err(ServiceError::Sharing(crate::sharing::Error::Busy))
-                    if std::time::Instant::now() < deadline =>
-                {
+                Err(Error::Busy) if std::time::Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 opened => break opened.unwrap(),
