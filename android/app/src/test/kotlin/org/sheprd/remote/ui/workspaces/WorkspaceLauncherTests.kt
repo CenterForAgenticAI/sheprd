@@ -1,10 +1,12 @@
 package org.sheprd.remote.ui.workspaces
 
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -126,6 +128,41 @@ class LauncherAgentsLoadTests {
         assertNull(launcher.problem)
         assertEquals(claude, launcher.agents)
         job.join()
+        assertEquals(codex, launcher.agents)
+    }
+
+    /** A pull held up until after the computer dropped and came back, ending with [late]. */
+    private suspend fun TestScope.pullOutrunByAReconnect(late: Result<List<AgentChoice>>): LauncherAgentsLoad {
+        val held = CompletableDeferred<Result<List<AgentChoice>>>()
+        var loads = 0
+        val launcher = LauncherAgentsLoad { if (++loads == 1) held.await() else Result.success(codex) }
+        val pull = launch { launcher.refresh() }
+        runCurrent()
+        launcher.disconnected()
+        launcher.follow()
+        held.complete(late)
+        pull.join()
+        return launcher
+    }
+
+    @Test
+    fun anOldPullNeverReplacesANewerAnswer() = runTest {
+        assertEquals(codex, pullOutrunByAReconnect(Result.success(claude)).agents)
+        val failed = pullOutrunByAReconnect(Result.failure(IOException("reset")))
+        assertEquals(codex, failed.agents)
+        assertNull(failed.problem)
+    }
+
+    @Test
+    fun anOlderLoadNeverReplacesAPullOnTheSameConnection() = runTest {
+        val held = CompletableDeferred<Result<List<AgentChoice>>>()
+        var loads = 0
+        val launcher = LauncherAgentsLoad { if (++loads == 1) held.await() else Result.success(codex) }
+        val follow = launch { launcher.follow() }
+        runCurrent()
+        launcher.refresh()
+        held.complete(Result.success(claude))
+        follow.join()
         assertEquals(codex, launcher.agents)
     }
 

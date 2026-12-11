@@ -129,22 +129,40 @@ internal class LauncherAgentsLoad(private val load: suspend () -> Result<List<Ag
     var problem by mutableStateOf<String?>(null)
         private set
 
+    /** Loads are numbered as they start, so one that ends late never replaces a later one's answer. */
+    private var started = 0
+    private var settled = 0
+
     /** Reads the agents on a new connection, trying again until it can; quiet while some are offered. */
-    suspend fun follow() = loaded(retryUntilLoaded(load) { if (agents.isEmpty()) failed(it) })
+    suspend fun follow() {
+        retryUntilLoaded({ read {} }) { if (agents.isEmpty()) failed(it) }
+    }
 
     /** Reads the agents once, as a pull asks, saying why when it cannot. */
     suspend fun refresh() {
-        load().onSuccess(::loaded).onFailure(::failed)
+        read(::failed)
     }
 
-    /** Drops the problem: the computer's own status says why nothing loads now. */
+    /**
+     * Drops the problem, as the computer's own status says why nothing loads now, and the loads
+     * under way, as the next connection reads the agents again.
+     */
     fun disconnected() {
+        settled = started
         problem = null
     }
 
-    private fun loaded(read: List<AgentChoice>) {
-        agents = read
-        problem = null
+    private suspend fun read(onFailure: (Throwable) -> Unit): Result<List<AgentChoice>> {
+        val turn = ++started
+        val answer = load()
+        if (turn > settled) {
+            answer.onSuccess {
+                settled = turn
+                agents = it
+                problem = null
+            }.onFailure(onFailure)
+        }
+        return answer
     }
 
     private fun failed(reason: Throwable) {
