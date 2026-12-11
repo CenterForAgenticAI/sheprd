@@ -920,7 +920,9 @@ switches it back. A plain `luau` fence stays code.
 An agent need not write the fence itself: Sheprd's tools give it `show`, which
 takes a short `id` and the component's `source`. The component is tried out in
 the same sandbox first, along with its first 24 controls, and an error goes
-back to the agent instead of into the chat. Whether a diagram's source parses
+back to the agent instead of into the chat. The static Linux `sheprd-acp` that
+runs chats on SSH and cloud machines has no Luau, so a component from there is
+not tried out first and its error shows in the chat. Whether a diagram's source parses
 is only known once the app draws it; one that does not shows as code. Calling
 `show` again with the same `id` updates the component in place until the
 person's next prompt; after that it appears as a new message.
