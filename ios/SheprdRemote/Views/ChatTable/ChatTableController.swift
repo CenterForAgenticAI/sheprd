@@ -86,6 +86,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         case entry(Entry)
         case agentMessage(id: EntryId, text: String, message: AgentMessage)
         case showFullHere(turnId: EntryId)
+        case secret(Home.Secret, asked: Bool)
         case queued(Queued)
         case outgoing(Outgoing, computer: String, agent: String)
         case problem(String)
@@ -117,6 +118,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var interactionStates: [EntryId: InteractionReply] = [:]
     private var chatPictures: [GalleryPicture] = []
     private var latestPromptRowID: String?
+    /// Secrets commands asked for, kept once seen so an answered card shows
+    /// its receipt until the chat is left.
+    private var askedSecrets: [Home.Secret] = []
 
     private var expandedSteps: Set<EntryId> = []
     private var expandedChanges: Set<EntryId> = []
@@ -398,6 +402,16 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
         }
 
+        let home = model.fleet.machines.first { $0.id == key.device }?.home
+        let asked = home?.secrets(forPane: key.pane) ?? []
+        for secret in asked where !askedSecrets.contains(where: { $0.id == secret.id }) {
+            askedSecrets.append(secret)
+        }
+        for secret in askedSecrets {
+            // Still listed or not: a card whose request closed checks again.
+            let open = asked.contains { $0.id == secret.id }
+            append("secret/\(secret.id)", .secret(secret, asked: open), signature: open ? 1 : 2)
+        }
         for queued in transcript.queued {
             var h = Hasher()
             h.combine(queued.id); h.combine(queued.text)
@@ -526,7 +540,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             brief == nil ? ChatPromptCell.reuseID : Self.hostedID
         case .steps:
             ChatStepsCell.reuseID
-        case .tool, .agentMessage, .showFullHere, .loadMore, .truncated, .queued, .outgoing:
+        case .tool, .agentMessage, .showFullHere, .loadMore, .truncated, .secret, .queued, .outgoing:
             Self.hostedID
         case let .markdownBlock(block):
             switch block {
@@ -710,6 +724,12 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             return hostedCell(table, indexPath, id: id) {
                 Label("Older messages stay on the computer", systemImage: "clock.arrow.circlepath")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+
+        case let .secret(secret, asked):
+            return hostedCell(table, indexPath, id: id) {
+                AgentInteractionCard(interaction: secret.interaction, secretRequest: secret.id, secretAsked: asked)
+                    .id(secret.id)
             }
 
         case let .queued(queued):
