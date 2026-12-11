@@ -88,6 +88,8 @@ fn add(address: &Path, url: &str) -> std::io::Result<()> {
     let mut writer = BufWriter::new(writer);
     let hello = ClientMessage::Hello {
         client: ClientKind::Cli,
+        initial_tail: 0,
+        lazy_media: false,
         revision: REVISION,
         since: None,
         version: VERSION,

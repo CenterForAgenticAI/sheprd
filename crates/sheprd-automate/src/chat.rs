@@ -221,6 +221,8 @@ pub(crate) fn handshake_stream(
             version: VERSION,
             drafts: false,
             auth: false,
+            initial_tail: 0,
+            lazy_media: false,
             viewed: false,
         },
     )?;
@@ -248,7 +250,9 @@ pub(crate) fn handshake_stream(
                 });
             }
             ServerMessage::Change { .. }
+            | ServerMessage::DeltaSnapshot(_)
             | ServerMessage::History { .. }
+            | ServerMessage::Media { .. }
             | ServerMessage::Outline { .. }
             | ServerMessage::Ack { .. } => {}
         }

@@ -80,13 +80,26 @@ another's replace its text only while none of its own waits to be sent.
 
 **History pagination** (revision 8): while the live `Transcript` stays bounded
 to fit in a single snapshot frame, a client reading revision 8 can page older
-entries from the thread's on-disk transcript file (`thread::page`) by sending
+entries from both the in-memory transcript (when it asked for a slim initial
+tail) and the thread's on-disk transcript file (`thread::page`) by sending
 `Command::LoadHistory { before, limit }`. The program answers the requesting
 connection directly with `ServerMessage::History { id, entries, has_more, trimmed }`
 followed by `Ack`, returning entries strictly older than `before` in ascending
 id order within bounded entry, text, and media caps. Older programs reject
 `Command::LoadHistory` with `Rejection::Unsupported` without dropping the
 connection.
+
+**Slim initial snapshots and lazy media** (opt-in `Hello` capabilities): a
+client may set `Hello::initial_tail` (non-zero entry limit) to receive only the
+most recent entries in `ServerMessage::Snapshot` (marking `transcript.truncated`
+when older entries exist) and page earlier entries via `Command::LoadHistory`.
+Setting `Hello::lazy_media` lets the program strip inline base64 `Image::data`
+down to a content-addressed lowercase hex SHA-256 `Image::id` (with decoded
+`byte_len`) on snapshots, history pages, and changes; the client fetches image
+bytes on demand with `Command::LoadMedia { id }` and receives
+`ServerMessage::Media { id, media_id, image }` followed by `Ack`. Legacy clients
+that omit these fields continue receiving full snapshots with inline base64
+images.
 
 **Outline** (`outline`, revision 13): so a client shows a long conversation's
 whole timeline before paging any of it back, `Command::LoadOutline { before }`
@@ -98,7 +111,6 @@ The ids are those `LoadHistory` pages bring. Prompts trimmed from the file, or
 past the cap, are not named: `gap` counts each kind after the first,
 which is always kept, as each trimmed range in the file counts its prompts. Older programs reject it as they
 do `LoadHistory`.
-
 Sub-agents and background shells the agent started are `Activity` records
 in `activities`, keyed by the tool call that started them: a label (the
 sub-agent's description or the shell's command), when it started and ended,

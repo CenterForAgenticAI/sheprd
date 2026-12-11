@@ -17,7 +17,8 @@ pub(super) use mux::{multiplexed, prewarm as prewarm_mux};
 
 use super::{Error, MAX_EVENTS, MAX_PENDING, Result};
 use sheprd_chat_protocol::{
-    ClientKind, ClientMessage, Cursor, REVISION, ServerMessage, VERSION, read_frame, write_frame,
+    ClientKind, ClientMessage, Cursor, REVISION, ServerMessage, VERSION, mux::Priority, read_frame,
+    write_frame,
 };
 use sheprd_client::private_endpoint::Connection;
 
@@ -28,7 +29,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
     },
     thread,
@@ -37,6 +38,10 @@ use std::{
 
 /// How long connecting waits for a free pipe instance on Windows.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Most recent entries requested in an initial `ServerMessage::Snapshot` so
+/// cold opens arrive quickly and page older history on demand via `LoadHistory`.
+pub(crate) const INITIAL_TAIL: u32 = 64;
 
 /// Commands queued for the writer: room for every command a session may
 /// have waiting, resent on a new connection, and as many more.
@@ -233,35 +238,103 @@ pub(crate) struct Link {
     socket: Arc<Socket>,
 }
 
-/// The connection's closer, kept so dropping the link closes it at once: the
-/// threads end on their own, and nothing joins them.
-#[derive(Default)]
+struct SocketState {
+    closed: bool,
+    closer: Option<Closer>,
+    priority: Priority,
+}
+
+/// The connection's closer and stream priority, kept so dropping the link
+/// closes it at once and changing pane focus updates the mux priority without
+/// waiting for I/O.
 struct Socket {
     closed: AtomicBool,
-    closer: Mutex<Option<Closer>>,
+    priority: AtomicU8,
+    state: Mutex<SocketState>,
+}
+
+impl Default for Socket {
+    fn default() -> Self {
+        Self {
+            closed: AtomicBool::new(false),
+            priority: AtomicU8::new(priority_byte(Priority::Background)),
+            state: Mutex::new(SocketState {
+                closed: false,
+                closer: None,
+                priority: Priority::Background,
+            }),
+        }
+    }
+}
+
+fn priority_byte(priority: Priority) -> u8 {
+    match priority {
+        Priority::Background => 0,
+        Priority::High => 1,
+    }
+}
+
+fn priority_from_byte(byte: u8) -> Priority {
+    match byte {
+        1 => Priority::High,
+        _ => Priority::Background,
+    }
 }
 
 impl Socket {
-    /// Keeps `closer`, closing at once if the link was dropped while it
-    /// connected. The flag is read after the store, so a close that missed
-    /// the connection is seen here.
-    fn attach(&self, closer: &Closer) {
-        if let Ok(clone) = closer.try_clone()
-            && let Ok(mut slot) = self.closer.lock()
-        {
-            *slot = Some(clone);
+    fn priority(&self) -> Priority {
+        priority_from_byte(self.priority.load(Ordering::Acquire))
+    }
+
+    /// Updates the desired stream priority, forwarding immediately if the
+    /// multiplexed stream is already open. Serialized with [`Self::attach`] so
+    /// a concurrent attach never overwrites a newer priority. Never blocks on
+    /// I/O.
+    fn set_priority(&self, priority: Priority) {
+        if let Ok(mut state) = self.state.lock() {
+            state.priority = priority;
+            self.priority
+                .store(priority_byte(priority), Ordering::Release);
+            if let Some(Closer::Stream(stream)) = state.closer.as_ref() {
+                stream.set_priority(priority);
+            }
         }
-        if self.closed.load(Ordering::SeqCst) {
+    }
+
+    /// Keeps `closer`, applying the latest priority under the same lock so
+    /// concurrent [`Self::set_priority`] calls cannot reorder, and closing
+    /// outside the lock if the link was dropped while connecting.
+    fn attach(&self, closer: &Closer) {
+        let clone = closer.try_clone().ok();
+        let close_now = match self.state.lock() {
+            Ok(mut state) => {
+                if state.closed {
+                    true
+                } else {
+                    if let Some(clone) = clone {
+                        state.closer = Some(clone);
+                    }
+                    if let Closer::Stream(stream) = closer {
+                        stream.set_priority(state.priority);
+                    }
+                    false
+                }
+            }
+            Err(_) => self.closed.load(Ordering::Acquire),
+        };
+        if close_now {
             closer.close();
         }
     }
 
-    /// Never waits: a connection being attached meanwhile sees the flag.
+    /// Marks the socket closed and closes any attached handle outside the lock.
     fn close(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        if let Ok(slot) = self.closer.try_lock()
-            && let Some(closer) = slot.as_ref()
-        {
+        self.closed.store(true, Ordering::Release);
+        let closer = self.state.lock().ok().and_then(|mut state| {
+            state.closed = true;
+            state.closer.take()
+        });
+        if let Some(closer) = closer {
             closer.close();
         }
     }
@@ -328,6 +401,16 @@ impl Link {
     /// Queues `message` for the writer without waiting.
     pub(crate) fn send(&self, message: ClientMessage) -> Result<()> {
         self.commands.try_send(message)
+    }
+
+    /// Updates this link's multiplexed stream priority without waiting for I/O.
+    pub(crate) fn set_priority(&self, priority: Priority) {
+        self.socket.set_priority(priority);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn priority(&self) -> Priority {
+        self.socket.priority()
     }
 
     /// Takes at most `budget` messages, and the reason the connection ended
@@ -442,7 +525,7 @@ fn run(
     }
     if let Dial::Mux(host, endpoint) = dial {
         let asked = Instant::now();
-        let report = mux::open(&host, &endpoint);
+        let report = mux::open_with_priority(&host, &endpoint, socket.priority());
         let stream_id = match &report.opened {
             mux::Opened::Stream(stream) => Some(stream.id()),
             _ => None,
@@ -533,6 +616,8 @@ fn serve(
         version: VERSION,
         drafts: false,
         auth: false,
+        initial_tail: INITIAL_TAIL,
+        lazy_media: true,
         viewed: false,
     };
     let writer_queued = Arc::clone(queued);
@@ -570,12 +655,15 @@ fn serve(
                         );
                         None
                     }
-                    ServerMessage::Snapshot { transcript, .. } => Some(transcript.entries.len()),
+                    ServerMessage::Snapshot { transcript, .. } => {
+                        Some((false, transcript.entries.len()))
+                    }
+                    ServerMessage::DeltaSnapshot(delta) => Some((true, delta.entries.len())),
                     _ => None,
                 };
                 match events.try_send(message) {
                     Ok(()) => {
-                        if let Some(entries) = snapshot_info {
+                        if let Some((delta, entries)) = snapshot_info {
                             let snapshot_ms = super::millis_since(started);
                             let after_welcome_ms = welcome_at.map(super::millis_since);
                             if first_snapshot {
@@ -583,6 +671,7 @@ fn serve(
                                 tracing::info!(
                                     pane,
                                     stream_id,
+                                    delta,
                                     snapshot_ms,
                                     after_welcome_ms,
                                     read_ms = frame_ms,
@@ -594,6 +683,7 @@ fn serve(
                                 tracing::debug!(
                                     pane,
                                     stream_id,
+                                    delta,
                                     snapshot_ms,
                                     read_ms = frame_ms,
                                     bytes = frame_bytes,
@@ -707,6 +797,7 @@ fn write(writer: impl Write, closer: &Closer, hello: ClientMessage, queued: &Com
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     #[test]
     fn only_a_relay_hosts_chats_wait_for_its_shared_connection() {
@@ -734,5 +825,83 @@ mod tests {
         // Dropping frees the slots immediately.
         assert!(budget.try_acquire(host, 5).is_some());
         drop(other);
+    }
+
+    #[test]
+    fn socket_priority_and_attach_never_overwrite_newer_priority() {
+        use super::{Closer, Socket};
+        use sheprd_chat_protocol::{
+            EndpointId,
+            mux::{MAX_STREAMS, Mux, Priority},
+        };
+        use std::{
+            sync::{Arc, Barrier},
+            thread,
+            time::Duration,
+        };
+
+        let (client, host) = (Mux::client(), Mux::host(MAX_STREAMS));
+        let (from_client, to_host) = std::io::pipe().unwrap();
+        let (from_host, to_client) = std::io::pipe().unwrap();
+        for (mux, reader, writer) in [
+            (client.clone(), from_host, to_host),
+            (host.clone(), from_client, to_client),
+        ] {
+            let receiver = mux.clone();
+            thread::spawn(move || receiver.receive_loop(reader));
+            thread::spawn(move || mux.send_loop(writer));
+        }
+        client.wait_hello(Duration::from_secs(5)).unwrap();
+
+        let endpoint: EndpointId = "0123456789abcdef0123456789abcdef".parse().unwrap();
+
+        // Both directions (`Background -> High` and `High -> Background`) raced
+        // against `Socket::attach` must always converge on the latest priority.
+        for round in 0..64 {
+            let (initial, updated) = if round % 2 == 0 {
+                (Priority::Background, Priority::High)
+            } else {
+                (Priority::High, Priority::Background)
+            };
+            let stream = client.open_with_priority(&endpoint, initial).unwrap();
+            let (_id, host_stream) = host.accept().unwrap();
+            let socket = Arc::new(Socket::default());
+            socket.set_priority(initial);
+
+            let barrier = Arc::new(Barrier::new(2));
+            let attach_socket = socket.clone();
+            let attach_barrier = barrier.clone();
+            let attach_closer = Closer::Stream(stream.clone());
+            let attacher = thread::spawn(move || {
+                attach_barrier.wait();
+                attach_socket.attach(&attach_closer);
+            });
+
+            barrier.wait();
+            socket.set_priority(updated);
+            attacher.join().unwrap();
+
+            assert_eq!(socket.priority(), updated);
+            assert_eq!(
+                stream.priority(),
+                updated,
+                "round {round}: stale attach overwrote concurrent set_priority"
+            );
+            stream.close();
+            host_stream.close();
+        }
+
+        // Closing before attach must close the newly attached stream immediately.
+        let mut stream = client
+            .open_with_priority(&endpoint, Priority::Background)
+            .unwrap();
+        let (_id, host_stream) = host.accept().unwrap();
+        let socket = Socket::default();
+        socket.close();
+        socket.attach(&Closer::Stream(stream.clone()));
+        assert_eq!(std::io::Read::read(&mut stream, &mut [0u8; 1]).unwrap(), 0);
+        host_stream.close();
+        client.shutdown();
+        host.shutdown();
     }
 }
