@@ -64,10 +64,15 @@ reads. Move `RUN_LABEL` there too; `herdr_core.rs` re-exports it.
 
 - Herdr 2 and tmux: read the label from `TerminalInfo.labels`, which sidebar
   rows (`CoreAgent`) and `core_overview_rows` already hold.
-- Herdr 1: join on the runs in the latest status, matching
-  `StepRecord.pane` to the row's pane. Status keeps only the last 50 runs,
-  so an agent from an older run loses its tag; that is acceptable for a
-  hint. Do not match on agent names, which people can reuse.
+- Herdr 1: the status Sheprd polls has only `RunSummary` values, and the
+  panes an agent step used are in `StepRecord.pane`, which only `runs show
+  ID` returns. `RunSummary` therefore gains an optional `agents` list: the
+  pane or terminal each agent step of the run opened (`#[serde(default)]`,
+  so a status from an older daemon reads as empty). Sheprd matches a row's
+  pane against it. Report structs accept unknown fields, so older desktops
+  ignore the new list. Status keeps only the last 50 runs, so an agent from
+  an older run loses its tag; that is acceptable for a hint. Do not match
+  on agent names, which people can reuse.
 
 **What shows.**
 
@@ -129,9 +134,12 @@ end)
 (`crates/sheprd-automation/src/step.rs`), its reader and plan text, token
 fill (`tokens.rs`), and an executor beside `pr_gate.rs` that writes a
 pending confirm to the store and naps like `pr_gate::nap` until it is
-answered, stopped, or expired. Add `StepState::Waiting`, through the store,
-`watch`, and the GUI's run views, and an optional `RunSummary.waiting {
-step, question, detail, asked_at, expires_at, id }` for the status JSON.
+answered, stopped, or expired. The waiting step stays `StepState::Running`
+in reports: desktops reject unknown `StepState` and `RunState` values, so a
+new value would make `runs show` unreadable to older ones. What waits goes
+in an optional `RunSummary.waiting { step, question, detail, asked_at,
+expires_at, id }` instead, which older desktops ignore and newer ones use
+to draw the step as waiting.
 
 **Answering.** `herdr-automate confirm ID --allow|--deny` records the answer
 and the run wakes within a second. `id` is a random value per question, so a
@@ -176,25 +184,30 @@ an agent or a Luau view.
 
 ## Phases
 
-1. Origin tag on desktop (Herdr 2 label, Herdr 1 join, filter). Small,
-   desktop only, no protocol change.
+1. Origin tag on desktop (Herdr 2 label, Herdr 1 join through
+   `RunSummary.agents`, filter). Small; its only report change is that
+   optional list.
 2. Needs-you items on desktop, with `approved_before`.
 3. `confirm` in the daemon, `confirms`/`confirm` commands, desktop card and
    notification.
 4. Phone card, push actions, and tag.
 5. The later items, each on its own.
 
-Each phase ships on its own and keeps older daemons working: new report
-fields are optional, and a script using `confirm` is refused as invalid by
-an older daemon rather than misread.
+Each phase ships on its own, and `report::PROTOCOL` stays 1. A newer
+desktop reads an older daemon because every new report field is optional
+with a default. An older desktop reads a newer daemon because report
+structs accept unknown fields and no report enum gains a value. A script
+using `confirm` is refused as invalid by an older daemon rather than
+misread.
 
 ## Tests
 
 - `RunLabel` round trip, including script names with hyphens.
 - Sidebar and Overview rows show the chip for a labelled Herdr 2 terminal
   and for a Herdr 1 pane matched through a run step, and not for others.
-- `needs_you` covers each cause; an older status without `approved_before`
-  still loads.
+- `needs_you` covers each cause; an older status without `approved_before`,
+  `agents`, or `waiting` still loads, and a status with them still loads
+  into the current report types (fixture of each direction).
 - Plan text and both outcomes for `confirm`, with and without `check`.
 - The runner: allow continues, deny stops, timeout stops, stop during the
   wait ends the run, and an answer with a stale `id` is refused.
