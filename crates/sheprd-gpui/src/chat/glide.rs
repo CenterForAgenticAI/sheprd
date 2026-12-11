@@ -119,6 +119,14 @@ impl Glide {
         self.scrolled.get() || !self.following.get()
     }
 
+    /// Whether the list followed its end as of its last layout. Unlike
+    /// [`Self::stopped`], a scroll that layout has not judged yet does not
+    /// count: one at the end leaves it following, so what render picks by
+    /// it, such as the pinned prompt, does not switch for that one frame.
+    pub(crate) fn following(&self) -> bool {
+        self.following.get()
+    }
+
     /// Where the last layout left the list's top.
     pub(crate) fn top(&self) -> ListOffset {
         self.top.get()
@@ -161,8 +169,10 @@ impl Glide {
                     window.request_animation_frame();
                 }
                 let left = behind(&list);
-                if !held {
-                    settle(&following, &scrolled, left);
+                // What render picks by following must catch up with a scroll
+                // that changed it.
+                if !held && settle(&following, &scrolled, left) {
+                    window.request_animation_frame();
                 }
                 let stopped = held || scrolled.get() || !following.get();
                 let now = motion::now();
@@ -263,11 +273,9 @@ impl Glide {
 }
 
 /// Settles a user's scroll, `remaining` pixels from the end as laid out: it
-/// leaves the list following only at its end.
-fn settle(following: &Cell<bool>, scrolled: &Cell<bool>, remaining: f32) {
-    if scrolled.take() {
-        following.set(remaining <= AT_END);
-    }
+/// leaves the list following only at its end. Says whether following changed.
+fn settle(following: &Cell<bool>, scrolled: &Cell<bool>, remaining: f32) -> bool {
+    scrolled.take() && following.replace(remaining <= AT_END) != (remaining <= AT_END)
 }
 
 /// How far `list`'s top is above its end, in pixels, as of its last layout.

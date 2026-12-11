@@ -141,3 +141,19 @@ fn a_steady_stream_moves_steadily_rather_than_a_dash_per_chunk() {
     }
     assert!(end - top < 60., "keeps up: {} behind", end - top);
 }
+
+#[test]
+fn scrolling_at_the_end_never_reads_as_leaving_it() {
+    let glide = glide();
+    // A wheel tick at the end, not yet laid out: the scroll is pending,
+    // but what render picks by following must not switch for that frame.
+    glide.user_scrolled();
+    assert!(glide.stopped());
+    assert!(glide.following());
+    assert!(!settle(&glide.following, &glide.scrolled, 0.));
+    assert!(glide.following() && !glide.stopped());
+    // Leaving the end changes following, and says so.
+    glide.user_scrolled();
+    assert!(settle(&glide.following, &glide.scrolled, 200.));
+    assert!(!glide.following());
+}
