@@ -68,7 +68,9 @@ jobs:
       matrix:
         # Split so an advisory filed upstream does not mask a license or
         # source regression introduced by the change under review.
-        check: [advisories, bans licenses sources]
+        # Advisories fail for dependencies a pull request did not touch, so
+        # they run on main and the weekly schedule.
+        check: ${{ fromJSON(github.event_name == 'pull_request' && '["bans licenses sources"]' || '["advisories", "bans licenses sources"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
