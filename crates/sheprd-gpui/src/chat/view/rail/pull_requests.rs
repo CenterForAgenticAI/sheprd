@@ -1,12 +1,9 @@
 //! The rail's Pull requests section: the pull request of the branch the
-//! chat's checkout has out, colored as its badge is, plus compact GitHub
-//! stats (commits, comments, unresolved review threads, CI checks, and diff
-//! size) when cached. Every other one the agent worked on or read follows
-//! under Mentioned, newest first, muted and without stats.
+//! chat's checkout has out, colored as its badge is, with its branch, merge
+//! state, and CI (see `checks`) when known. Every other one the agent worked
+//! on or read follows under Mentioned, newest first, muted and without them.
 
-use super::{
-    Heading, LINE, ROWS, chat_rail_badge, chat_section_rows, components::render_stat_strip,
-};
+use super::{Heading, LINE, ROWS, chat_rail_badge, chat_section_rows};
 use crate::{
     SheprdWindow,
     chat::{Surface, chats::ChatPane, rail_folds::RailSection},
@@ -17,8 +14,8 @@ use crate::{
     pull_request::{Tone, tone_color},
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::{PullRequest, RailStat, RailTone};
-use sheprd_github::pull_request::{MergeState, Outcome, PullRequest as CachedPr};
+use sheprd_chat_protocol::PullRequest;
+use sheprd_github::pull_request::MergeState;
 
 /// What a row shows of a pull request beyond its number.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -35,82 +32,6 @@ pub(super) fn state_tone(state: &str) -> Option<Tone> {
         "closed" => Some(Tone::Attention),
         _ => None,
     }
-}
-
-pub(super) fn github_stats(pr: &CachedPr) -> Vec<RailStat> {
-    let mut stats = Vec::new();
-    if pr.commits_count > 0 {
-        let noun = if pr.commits_count == 1 {
-            "commit"
-        } else {
-            "commits"
-        };
-        stats.push(RailStat {
-            icon: Some("●".to_owned()),
-            label: format!("{} {noun}", pr.commits_count),
-            tone: RailTone::Normal,
-        });
-    }
-    let review_comments = pr.review_comments_count.max(pr.review_threads_total);
-    let total_comments = pr.comments_count.saturating_add(review_comments);
-    if total_comments > 0 || pr.review_threads_unresolved > 0 || pr.review_threads_truncated {
-        let (label, tone) = if pr.review_threads_truncated {
-            let label = if pr.review_threads_unresolved > 0 {
-                format!("{total_comments}+ ({}+ open)", pr.review_threads_unresolved)
-            } else {
-                format!("{total_comments}+ (100+ threads)")
-            };
-            (label, RailTone::Warning)
-        } else if pr.review_threads_unresolved > 0 {
-            (
-                format!("{total_comments} ({} open)", pr.review_threads_unresolved),
-                RailTone::Warning,
-            )
-        } else if total_comments == 1 {
-            ("1 comment".to_owned(), RailTone::Muted)
-        } else {
-            (format!("{total_comments} comments"), RailTone::Muted)
-        };
-        stats.push(RailStat {
-            icon: Some("💬".to_owned()),
-            label,
-            tone,
-        });
-    }
-    let mut ci_pass = 0usize;
-    let mut ci_fail = 0usize;
-    let mut ci_pend = 0usize;
-    for (_, outcome) in pr.check_list() {
-        match outcome {
-            Outcome::Passed => ci_pass += 1,
-            Outcome::Failed => ci_fail += 1,
-            Outcome::Pending => ci_pend += 1,
-            Outcome::Skipped => {}
-        }
-    }
-    let ci_total = ci_pass + ci_fail + ci_pend;
-    if ci_total > 0 {
-        let (icon, tone) = if ci_fail > 0 {
-            ("✕", RailTone::Danger)
-        } else if ci_pend > 0 {
-            ("◌", RailTone::Accent)
-        } else {
-            ("✓", RailTone::Success)
-        };
-        stats.push(RailStat {
-            icon: Some(icon.to_owned()),
-            label: format!("{ci_pass}/{ci_total} CI"),
-            tone,
-        });
-    }
-    if pr.additions > 0 || pr.deletions > 0 {
-        stats.push(RailStat {
-            icon: None,
-            label: format!("+{} \u{2212}{}", pr.additions, pr.deletions),
-            tone: RailTone::Muted,
-        });
-    }
-    stats
 }
 
 impl SheprdWindow {
@@ -151,7 +72,11 @@ impl SheprdWindow {
     /// Records `pr` as what a lookup found for the branch of the Herdr 1
     /// workspace holding `pane`.
     #[cfg(any(test, feature = "mockup"))]
-    pub(crate) fn seed_chat_own_pull_request(&mut self, pane: &str, pr: CachedPr) {
+    pub(crate) fn seed_chat_own_pull_request(
+        &mut self,
+        pane: &str,
+        pr: sheprd_github::pull_request::PullRequest,
+    ) {
         let sessions = self.sessions(self.selected_endpoint);
         let input = self.live.snapshot.as_deref().and_then(|snapshot| {
             let pane = snapshot.panes.iter().find(|shown| shown.pane_id == pane)?;
@@ -169,7 +94,7 @@ impl SheprdWindow {
     /// What the app's pull request lookups, or else the Pull requests
     /// section, know of `pull`.
     pub(crate) fn chat_pull_request_known(&self, pull: &PullRequest, cx: &App) -> Known {
-        if let Some(pr) = self.menu.pr_cache.by_url(&pull.url) {
+        if let Some(pr) = self.rail_pull_request(&pull.url) {
             return Known {
                 title: Some(pr.title.clone()),
                 tone: Some(pr.tone()),
@@ -213,7 +138,7 @@ impl SheprdWindow {
             .take(ROWS)
             .enumerate()
             .map(|(index, (pull, own))| {
-                let cached = own.then(|| self.menu.pr_cache.by_url(&pull.url)).flatten();
+                let cached = own.then(|| self.rail_pull_request(&pull.url)).flatten();
                 let known = self.chat_pull_request_known(pull, cx);
                 let color = match known.tone {
                     _ if !own => theme.muted,
@@ -262,7 +187,6 @@ impl SheprdWindow {
                     });
 
                 let details = cached.as_deref().map(|pr| {
-                    let stats = github_stats(pr);
                     let merge_chip = match pr.merge_state_status {
                         MergeState::Clean => Some((fl!("chat-rail-merge-clean"), hues.green)),
                         MergeState::Dirty => Some((fl!("chat-rail-merge-conflicts"), hues.red)),
@@ -292,10 +216,8 @@ impl SheprdWindow {
                                 })),
                         );
                     }
-                    if !stats.is_empty() {
-                        col = col.child(render_stat_strip(&stats, theme, small * 0.92));
-                    }
-                    col
+                    // Only the branch's own pull request has details, and its CI.
+                    col.children(self.render_chat_rail_checks(chat, pr, index, cx))
                 });
 
                 div()

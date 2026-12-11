@@ -126,6 +126,7 @@ fn a_client_before_pull_requests_gets_the_count_in_their_place() {
 }
 
 mod briefs;
+mod live_buttons;
 
 fn handoff_entry() -> Entry {
     Entry {

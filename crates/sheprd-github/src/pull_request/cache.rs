@@ -579,6 +579,15 @@ impl Cache {
         Ref::filter_map(store, |store| store.by_url(url)).ok()
     }
 
+    /// Whether a checkout's lookup, which refreshes on its own, holds the
+    /// pull request at `url`, rather than [`Self::by_url`] answering only
+    /// from what it remembers of a dropped one.
+    pub fn has_live(&self, url: &str) -> bool {
+        self.store
+            .try_borrow()
+            .is_ok_and(|store| store.live_by_url(url))
+    }
+
     pub fn peek_input(&self, view: &View, input: &Input) -> Option<Ref<'_, PullRequest>> {
         let store = self.store.try_borrow().ok()?;
         Ref::filter_map(store, |store| {

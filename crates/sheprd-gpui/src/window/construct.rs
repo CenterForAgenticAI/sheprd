@@ -202,6 +202,7 @@ impl SheprdWindow {
             chats: Default::default(),
             checkpoints: Default::default(),
             chrome_region: None,
+            ci_steps: Default::default(),
             #[cfg(feature = "cloud")]
             cloud_jobs: Default::default(),
             #[cfg(feature = "cloud")]
@@ -323,6 +324,8 @@ impl SheprdWindow {
             presentation: Default::default(),
             pressed_terminal_link: None,
             project_activity: Default::default(),
+            rail_merge: Default::default(),
+            rail_pulls: Default::default(),
             recent_panes: Default::default(),
             regions: Vec::new(),
             remote_browser: Vec::new(),

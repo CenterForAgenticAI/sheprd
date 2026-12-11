@@ -1,0 +1,84 @@
+use super::*;
+use crate::pull_request::fixture;
+use sheprd_chat_protocol::{RailButton, RailTone, RailWhen};
+
+const URL: &str = "https://github.com/Example/Project/pull/8";
+
+#[test]
+fn a_shown_pull_request_is_read_again_only_after_a_while() {
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    assert!(pulls.due(URL, now));
+    pulls.start(URL);
+    assert!(!pulls.due(URL, now), "one read at a time");
+    pulls.finish(URL, Some(fixture().unwrap()), now);
+    assert_eq!(
+        pulls
+            .get("https://github.com/example/project/pull/8")
+            .map(|pr| pr.number),
+        Some(8),
+        "kept by address, whatever its case"
+    );
+    assert!(!pulls.due(URL, now + Duration::from_secs(30)));
+    assert!(pulls.due(URL, now + EVERY));
+
+    // A failed read keeps what an earlier one found, and waits longer when
+    // nothing was ever found.
+    pulls.finish(URL, None, now);
+    assert!(pulls.get(URL).is_some());
+    let gone = "https://github.com/example/project/pull/9";
+    pulls.finish(gone, None, now);
+    assert!(pulls.get(gone).is_none());
+    assert!(!pulls.due(gone, now + EVERY));
+    assert!(pulls.due(gone, now + RETRY));
+}
+
+#[test]
+fn reads_in_flight_and_kept_pull_requests_are_bounded() {
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    let url = |number: usize| format!("https://github.com/o/r/pull/{number}");
+    for number in 1..=MAX_IN_FLIGHT {
+        pulls.start(&url(number));
+    }
+    assert!(!pulls.due(&url(99), now));
+    let mut pulls = RailPulls::default();
+    for number in 1..=(MAX_KEPT + 5) {
+        pulls.finish(&url(number), None, now + Duration::from_secs(number as u64));
+    }
+    assert_eq!(pulls.read.len(), MAX_KEPT);
+    assert!(!pulls.read.contains_key(&key(&url(1))));
+}
+
+#[test]
+fn a_panel_names_the_pull_requests_its_buttons_merge_or_wait_for() {
+    let button = |action, when| RailButton {
+        label: "Go".into(),
+        tone: RailTone::Normal,
+        action,
+        when,
+    };
+    let panel = RailPanel {
+        id: "ship".into(),
+        title: "Ship".into(),
+        icon: None,
+        badge: None,
+        pinned: false,
+        below_header: None,
+        body: vec![RailComponent::Actions {
+            buttons: vec![
+                button(
+                    RailAction::MergePullRequest { url: URL.into() },
+                    vec![RailWhen::ChecksFailed {
+                        url: "https://github.com/o/r/pull/2".into(),
+                    }],
+                ),
+                button(RailAction::Copy { text: "x".into() }, Vec::new()),
+            ],
+        }],
+    };
+    let urls: Vec<_> = panel_urls(&panel).collect();
+    assert_eq!(urls, [URL, "https://github.com/o/r/pull/2"]);
+    assert_eq!(parts(URL), Some(("Example".into(), "Project".into(), 8)));
+    assert_eq!(parts("https://example.com/o/r/pull/2"), None);
+}

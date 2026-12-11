@@ -20,6 +20,7 @@ mod memory;
 mod modal;
 mod mods;
 mod phone;
+mod rail;
 mod remote;
 mod settings;
 mod share;
@@ -37,7 +38,7 @@ pub use crate::control::{
 pub use app::{AppCommand, UiCommand, WindowCommand};
 pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
-pub use chat::{BriefSource, ChatCommand, ChatPrCommand, ChatRailCommand, ChatRailRun};
+pub use chat::{BriefSource, ChatCommand, ChatPrCommand};
 pub use demo::DemoCommand;
 #[cfg(test)]
 pub use demo::DemoResetOverrides;
@@ -55,6 +56,7 @@ pub use memory::{MemoryAdd, MemoryCommand};
 pub use modal::ModalCommand;
 pub use mods::ModCommand;
 pub use phone::{PhoneCommand, PhoneTarget};
+pub use rail::{ChatRailCommand, ChatRailRun, PanelSource, RailTarget};
 pub use remote::RemoteCommand;
 pub use settings::{
     CaffeineCommand, ConfigCommand, IntegrationsCommand, KeybindsCommand, LanguageCommand,

@@ -194,6 +194,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) checkpoints: crate::checkpoint::Checkpoints,
     /// The chrome region whose controls take Tab; see `chrome_focus`.
     pub(crate) chrome_region: Option<chrome_focus::Region>,
+    /// The steps of the failed and running jobs chat rails show.
+    pub(crate) ci_steps: crate::chat::ci_steps::CiSteps,
     /// Cloud machines being added; see `cloud::Jobs`.
     #[cfg(feature = "cloud")]
     pub(crate) cloud_jobs: crate::cloud::Jobs,
@@ -410,6 +412,10 @@ pub(crate) struct SheprdWindow {
     pub(crate) pressed_terminal_link: Option<PressedLink>,
     /// Cached last-touched timestamps for local checkouts, for dimming dormant rows.
     pub(crate) project_activity: crate::project_activity::ProjectActivity,
+    /// Merges agent rail buttons ask for, and their confirmations.
+    pub(crate) rail_merge: crate::chat::rail_merge::RailMerge,
+    /// Pull requests chat rails name that no checkout's lookup follows.
+    pub(crate) rail_pulls: crate::chat::rail_pulls::RailPulls,
     /// Ctrl-Tab's order: the panes focused on any endpoint, most recent first.
     pub(crate) recent_panes: recent_panes::RecentPanes,
     /// The terminal grid's cached regions; see `host_regions`.
@@ -871,7 +877,7 @@ impl SheprdWindow {
         self.report_agent_focus(window, cx);
         self.update_merged_cleanup(window, cx);
         self.follow_removed_front(cx);
-        if self.update_git() {
+        if self.update_git() | self.update_rail_merge(cx) {
             cx.notify();
         }
         self.update_auto_pull(cx);

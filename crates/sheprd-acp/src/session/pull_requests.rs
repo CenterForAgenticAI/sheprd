@@ -1,6 +1,11 @@
 //! The pull requests the agent worked on or only read: found in its
 //! finished tool calls, or added by `sheprd chat pr add`, and kept in the
-//! transcript every client shows.
+//! transcript every client shows. A delegated chat also adds those it opens
+//! or pushes to to the chat that started it ([`Parent`]).
+
+mod parent;
+
+pub(super) use parent::Parent;
 
 use std::{collections::VecDeque, path::PathBuf};
 
@@ -198,6 +203,9 @@ impl<R: FnMut(Update)> Session<R> {
             });
             let room = known.is_some() || self.transcript.pull_requests.len() < MAX_PULL_REQUESTS;
             let turn = room && self.turn_pulls.take(&tool.call_id, &pull);
+            if let Some(parent) = self.briefs.parent.as_mut() {
+                parent.forward(&pull);
+            }
             if (new || turn) && room {
                 self.emit(Change::PullRequest { pull_request: pull });
             }
