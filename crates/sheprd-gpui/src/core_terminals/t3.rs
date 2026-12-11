@@ -1,0 +1,430 @@
+//! A T3 Code server on this computer (`docs/t3-plan.md`): each of its
+//! projects shown as a workspace after the ones the app keeps, as the Herdr
+//! app's spaces are, and each thread as an agent in it. Opening a thread
+//! starts its chat (`sheprd-acp t3 THREAD`) in a herdr-core tab of that
+//! workspace; until then a thread runs nothing here.
+//!
+//! T3 Code owns its projects and threads: the store holds them only while
+//! the server answers, never saves them, and nothing here changes T3.
+//! Reading needs a token: when a server answers without one, a notice asks
+//! the user before Sheprd runs `t3 auth pairing create` to sign in, as the
+//! plan decides. Every read, sign-in, and start runs on a worker thread.
+
+mod notice;
+mod worker;
+
+use super::{Host, panes::Panes};
+use crate::{
+    SheprdWindow,
+    browser::{HerdrSpace, HerdrSpaces, HerdrTab, Scope, Store, scope, t3_id},
+    chat::start::Program,
+    i18n::fl,
+    window::Flash,
+};
+use gpui::{App, Context, Global, Window};
+use sheprd_backend::{AgentStatus, Spawn, TerminalId};
+use sheprd_chat_protocol::{EndpointId, TOKEN};
+use sheprd_session::{Agent, Session};
+use sheprd_t3::shell::ThreadSummary;
+use std::{
+    collections::BTreeSet,
+    sync::mpsc::{Receiver, TryRecvError},
+    time::{Duration, Instant},
+};
+use worker::{Found, Listing};
+
+/// How often the server is read again.
+const READ_EVERY: Duration = Duration::from_secs(3);
+/// How a thread not yet opened names its pane in the session, apart from
+/// every herdr-core terminal id.
+const PANE_PREFIX: &str = "t3-thread:";
+
+/// The server's last read and the work on its way. The app's, not a
+/// window's: whichever window ticks first moves it along.
+#[derive(Default)]
+pub(crate) struct T3 {
+    read: Option<Instant>,
+    pending: Option<Receiver<Found>>,
+    listing: Option<Listing>,
+    /// A server answers that Sheprd holds no token for.
+    unpaired: bool,
+    /// The user put the sign-in notice away for this run.
+    dismissed: bool,
+    pairing: Option<Receiver<Result<(), String>>>,
+    /// The thread whose chat is starting, and the start.
+    opening: Option<(String, Receiver<Result<TerminalId, String>>)>,
+    /// A thread the user asked to open while the chat program was still
+    /// being looked for.
+    wanted: Option<String>,
+    /// The tab, by its store id, to show once the mirror holds it, and the
+    /// chat in it.
+    focus: Option<(String, TerminalId)>,
+    mirrored: Option<HerdrSpaces>,
+}
+
+impl Global for T3 {}
+
+/// `listing` as the store shows it: a workspace per project, in title
+/// order, each with a tab per thread whose chat runs, newest first.
+fn project(listing: &Listing) -> HerdrSpaces {
+    let environment = &listing.environment;
+    let mut listed = BTreeSet::new();
+    let mut projects: Vec<_> = listing.shell.projects.values().collect();
+    projects.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.id.cmp(&b.id)));
+    let spaces = projects
+        .into_iter()
+        .map(|project| {
+            let id = t3_id(environment, &project.id);
+            listed.insert(id.clone());
+            let tabs = threads_of(&listing.shell, &project.id)
+                .into_iter()
+                .filter_map(|thread| {
+                    let id = t3_id(environment, &thread.id);
+                    listed.insert(id.clone());
+                    let terminal = listing.opened.get(&thread.id)?;
+                    Some(HerdrTab {
+                        id,
+                        name: Some(thread.title.clone()).filter(|title| !title.is_empty()),
+                        panes: Panes::single(terminal.clone()),
+                    })
+                })
+                .collect();
+            HerdrSpace {
+                id,
+                label: project.title.clone(),
+                custom: true,
+                cwd: project.workspace_root.clone(),
+                tabs,
+            }
+        })
+        .collect();
+    HerdrSpaces { spaces, listed }
+}
+
+/// `project`'s threads, the most recently updated first.
+fn threads_of<'a>(shell: &'a sheprd_t3::shell::Shell, project: &str) -> Vec<&'a ThreadSummary> {
+    let mut threads: Vec<_> = (shell.threads.values())
+        .filter(|thread| thread.project_id == project)
+        .collect();
+    threads.sort_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    threads
+}
+
+/// A thread's status as the sidebar's dot shows it.
+fn status(thread: &ThreadSummary) -> AgentStatus {
+    if thread.waiting() {
+        return AgentStatus::Blocked;
+    }
+    match thread.status.as_deref() {
+        Some("running" | "starting" | "preparing" | "pending" | "active") => AgentStatus::Working,
+        _ => AgentStatus::Idle,
+    }
+}
+
+/// The agents of `listing`'s threads in the workspaces `session` holds,
+/// apart from a running chat that reports itself as an agent.
+fn agents(listing: &Listing, session: &Session) -> Vec<Agent> {
+    let mut agents = Vec::new();
+    for project in listing.shell.projects.values() {
+        let workspace = t3_id(&listing.environment, &project.id);
+        if session.workspace(&workspace).is_none() {
+            continue;
+        }
+        for thread in threads_of(&listing.shell, &project.id) {
+            let reported = listing.opened.get(&thread.id).is_some_and(|terminal| {
+                (session.agents.iter()).any(|agent| agent.pane == terminal.as_str())
+            });
+            if reported {
+                continue;
+            }
+            agents.push(Agent {
+                focused: false,
+                identity: Some("t3code".to_owned()),
+                name: thread.title.clone(),
+                pane: format!("{PANE_PREFIX}{}", thread.id),
+                status: status(thread),
+                tab: String::new(),
+                workspace: workspace.clone(),
+            });
+        }
+    }
+    agents
+}
+
+impl SheprdWindow {
+    /// Moves the server's read along on this computer: takes a finished
+    /// read into the store, answers a finished sign-in or start, and sends
+    /// the next read.
+    pub(super) fn sync_t3(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.core_host() else {
+            return;
+        };
+        let scope = scope(&self.endpoints[index]);
+        if !cx.has_global::<T3>() {
+            cx.set_global(T3::default());
+        }
+        let mut changed = false;
+        let lost = || Found::Failed("the worker ended".to_owned());
+        if let Some(found) = take(&mut cx.global_mut::<T3>().pending, lost) {
+            changed |= self.take_t3_read(found, &scope, cx);
+        }
+        if let Some(paired) = take(&mut cx.global_mut::<T3>().pairing, lost_worker) {
+            let state = cx.global_mut::<T3>();
+            state.read = None;
+            match paired {
+                Ok(()) => {
+                    state.unpaired = false;
+                    self.show_flash(Flash::success(fl!("core-terminals-t3-connected")), cx);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "Could not sign in to T3 Code");
+                    self.show_flash(Flash::warning(fl!("core-terminals-t3-connect-failed")), cx);
+                }
+            }
+            changed = true;
+        }
+        let started = match &cx.global::<T3>().opening {
+            Some((thread, receiver)) => match receiver.try_recv() {
+                Ok(answer) => Some((thread.clone(), answer)),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some((thread.clone(), lost_worker())),
+            },
+            None => None,
+        };
+        if let Some((thread, started)) = started {
+            let state = cx.global_mut::<T3>();
+            state.opening = None;
+            match started {
+                Ok(terminal) => {
+                    state.read = None;
+                    if let Some(listing) = &state.listing {
+                        state.focus = Some((t3_id(&listing.environment, &thread), terminal));
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "Could not open a T3 Code thread");
+                    self.show_flash(Flash::warning(fl!("core-terminals-t3-open-failed")), cx);
+                }
+            }
+        }
+        let now = Instant::now();
+        let state = cx.global::<T3>();
+        if state.pending.is_none()
+            && (state.read).is_none_or(|read| now.saturating_duration_since(read) >= READ_EVERY)
+            && let Some(token_file) = worker::token_file()
+        {
+            let core = self.core_terminals.backend_of(&Host::Local).cloned();
+            let state = cx.global_mut::<T3>();
+            state.read = Some(now);
+            state.pending = worker::send_read(core, token_file);
+        }
+        if cx.global::<T3>().listing.is_some() {
+            // Ready before a thread is clicked: a chat needs the program.
+            self.locate_chat_program(cx);
+        }
+        if cx.global::<T3>().wanted.is_some() && self.chats.program.found().is_ok() {
+            let wanted = cx.global_mut::<T3>().wanted.take().unwrap_or_default();
+            self.open_t3_thread(&format!("{PANE_PREFIX}{wanted}"), cx);
+        }
+        self.show_t3_focus(&scope, window, cx);
+        let state = cx.global::<T3>();
+        // Whether the sign-in notice shows: a server answers, Sheprd holds
+        // no token for it, and the user has not put the notice away.
+        let notice = state.unpaired && !state.dismissed;
+        if notice != self.core_terminals.t3_notice {
+            self.core_terminals.t3_notice = notice;
+            changed = true;
+        }
+        if changed {
+            self.sync_core_views(cx);
+            cx.notify();
+        }
+    }
+
+    /// Takes a finished read. Whether the store or the notice changed.
+    fn take_t3_read(&mut self, found: Found, scope: &Scope, cx: &mut Context<Self>) -> bool {
+        let state = cx.global_mut::<T3>();
+        let was_unpaired = state.unpaired;
+        match found {
+            Found::NoServer => {
+                state.listing = None;
+                state.unpaired = false;
+            }
+            Found::Unpaired { environment } => {
+                tracing::debug!(environment, "T3 Code answers, not signed in");
+                state.listing = None;
+                state.unpaired = true;
+            }
+            Found::Listed(listing) => {
+                state.listing = Some(listing);
+                state.unpaired = false;
+            }
+            // Kept as last read: a slow server says nothing of its threads.
+            Found::Failed(error) => {
+                tracing::debug!(%error, "Could not read T3 Code's threads");
+                return false;
+            }
+        }
+        let spaces = (state.listing.as_ref()).map(project).unwrap_or_default();
+        let unchanged = match &state.mirrored {
+            Some(mirrored) => *mirrored == spaces,
+            None => spaces.spaces.is_empty(),
+        };
+        let unpaired_changed = was_unpaired != state.unpaired;
+        if unchanged || !cx.has_global::<Store>() {
+            return unpaired_changed;
+        }
+        cx.global_mut::<T3>().mirrored = Some(spaces.clone());
+        Store::update(cx, |store| store.mirror_t3(scope, &spaces)) || unpaired_changed
+    }
+
+    /// Shows the tab of a thread just opened once the mirror holds it.
+    fn show_t3_focus(&mut self, scope: &Scope, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((space, terminal)) = cx.global::<T3>().focus.clone() else {
+            return;
+        };
+        let tab = cx.try_global::<Store>().and_then(|store| {
+            (store.in_scope(scope))
+                .find(|tab| tab.space.as_deref() == Some(space.as_str()))
+                .map(|tab| tab.id)
+        });
+        if let Some(tab) = tab {
+            cx.global_mut::<T3>().focus = None;
+            self.sync_core_views(cx);
+            self.show_core_pane(tab, &terminal, window, cx);
+        }
+    }
+
+    /// This computer's threads, as agents of their projects' workspaces in
+    /// `session`, unless a chat of theirs reports one.
+    pub(super) fn add_t3_agents(session: &mut Session, cx: &App) {
+        let Some(listing) = cx.try_global::<T3>().and_then(|t3| t3.listing.as_ref()) else {
+            return;
+        };
+        let agents = agents(listing, session);
+        session.agents.extend(agents);
+    }
+
+    /// Opens the thread an agent row names by `pane`, starting its chat in
+    /// a tab of its project's workspace. Whether `pane` named a thread.
+    pub(crate) fn open_t3_thread(&mut self, pane: &str, cx: &mut Context<Self>) -> bool {
+        let Some(thread) = pane.strip_prefix(PANE_PREFIX) else {
+            return false;
+        };
+        if cx.try_global::<T3>().is_none_or(|t3| t3.opening.is_some()) {
+            return true;
+        }
+        let Some(listing) = cx.try_global::<T3>().and_then(|t3| t3.listing.clone()) else {
+            return true;
+        };
+        let Some(summary) = listing.shell.threads.get(thread) else {
+            return true;
+        };
+        if let Some(terminal) = listing.opened.get(thread) {
+            // Its chat runs already: show its tab.
+            cx.global_mut::<T3>().focus =
+                Some((t3_id(&listing.environment, thread), terminal.clone()));
+            return true;
+        }
+        let title = crate::truncate::one_line(&summary.title, 64);
+        let opening = Flash::hint(fl!("core-terminals-t3-opening", title = title));
+        if matches!(self.chats.program, Program::Unknown | Program::Looking) {
+            // Opened once the lookup finishes (`sync_t3`).
+            self.locate_chat_program(cx);
+            cx.global_mut::<T3>().wanted = Some(thread.to_owned());
+            self.show_flash(opening, cx);
+            return true;
+        }
+        let started = self.t3_chat_spawn(&listing, summary).and_then(|spawn| {
+            let core = self.core_terminals.backend_of(&Host::Local).cloned()?;
+            worker::send_start(core, spawn)
+        });
+        match started {
+            Some(started) => {
+                cx.global_mut::<T3>().opening = Some((thread.to_owned(), started));
+                self.show_flash(opening, cx);
+            }
+            None => self.show_flash(Flash::warning(fl!("core-terminals-t3-open-failed")), cx),
+        }
+        true
+    }
+
+    /// The chat that follows `thread`, in its project's folder.
+    fn t3_chat_spawn(&self, listing: &Listing, thread: &ThreadSummary) -> Option<Spawn> {
+        if !self.config.features.acp_chats {
+            return None;
+        }
+        let program = self.chats.program.found().ok()?;
+        let token = worker::token_file()?;
+        let cwd = (listing.shell.projects.get(&thread.project_id))
+            .map(|project| std::path::PathBuf::from(&project.workspace_root));
+        let endpoint = EndpointId::random().to_string();
+        Some(Spawn {
+            argv: vec![
+                program.to_string_lossy().into_owned(),
+                "t3".into(),
+                thread.id.clone(),
+                "--token-file".into(),
+                token.to_string_lossy().into_owned(),
+                "--endpoint".into(),
+                endpoint.clone(),
+            ],
+            cwd,
+            labels: [
+                (TOKEN.to_owned(), endpoint),
+                (
+                    worker::THREAD_LABEL.to_owned(),
+                    format!("{}/{}", listing.environment, thread.id),
+                ),
+            ]
+            .into(),
+            // No name: herdr-core takes only short slugs, and the tab shows
+            // the thread's title.
+            ..Spawn::default()
+        })
+    }
+
+    /// Signs in to the server found on this computer, as the user asked.
+    pub(crate) fn connect_t3(&mut self, cx: &mut Context<Self>) {
+        let state = cx.global::<T3>();
+        if state.pairing.is_some() {
+            return;
+        }
+        let Some(token_file) = worker::token_file() else {
+            return;
+        };
+        cx.global_mut::<T3>().pairing = worker::send_pair(token_file);
+        cx.notify();
+    }
+
+    /// Puts the sign-in notice away until the app starts again.
+    pub(crate) fn dismiss_t3(&mut self, cx: &mut Context<Self>) {
+        cx.global_mut::<T3>().dismissed = true;
+        self.core_terminals.t3_notice = false;
+        cx.notify();
+    }
+}
+
+/// The answer `receiver` holds, if it finished, or `lost` when its worker
+/// ended without one; `receiver` is emptied either way once it does.
+fn take<T>(receiver: &mut Option<Receiver<T>>, lost: impl FnOnce() -> T) -> Option<T> {
+    let answer = match receiver.as_ref()?.try_recv() {
+        Ok(answer) => answer,
+        Err(TryRecvError::Empty) => return None,
+        Err(TryRecvError::Disconnected) => lost(),
+    };
+    *receiver = None;
+    Some(answer)
+}
+
+fn lost_worker<T>() -> Result<T, String> {
+    Err("the worker ended".to_owned())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;
