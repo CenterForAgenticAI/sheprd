@@ -101,6 +101,8 @@ fn only_explicit_text_crosses_the_boundary() {
             image: Image {
                 data: "private-image".into(),
                 kind: ImageType::Png,
+                id: None,
+                byte_len: None,
             },
             caption: None,
         },

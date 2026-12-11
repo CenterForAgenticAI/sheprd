@@ -109,7 +109,9 @@ fn attach(inputs: &Sender<Input>, since: Option<Cursor>) -> Receiver<ServerMessa
     let (outbox, receiver) = bounded(QUEUE);
     let _ = inputs.send(Input::Detach(LOCAL));
     let _ = inputs.send(Input::Attach(Attach {
+        caps: crate::session::ClientCaps::default(),
         conn: LOCAL,
+        delta: true,
         local: true,
         outbox,
         since,

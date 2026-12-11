@@ -320,11 +320,39 @@ fn collapsed_tools_request_no_code_jobs_and_table_math_keeps_display_style() {
     assert!(prepared.visuals.finish(id, ticket, result));
 }
 
+fn pump_until_visual_ready(
+    view: &gpui::Entity<crate::SheprdWindow>,
+    program: &Program,
+    id: VisualId,
+    cx: &mut gpui::VisualTestContext,
+) {
+    use super::super::overlay::poll;
+    // Each poll drains at most `MAX_RUNNING` jobs on GPUI's synchronous test
+    // executor and schedules the next visible batch, so a full rich budget must
+    // complete within `MAX_RICH_VISUALS` polls regardless of host CPU load.
+    let max_polls = visual::MAX_RICH_VISUALS;
+    for _ in 0..max_polls {
+        cx.run_until_parked();
+        poll(view, program, cx);
+        let ready = view.read_with(cx, |view, _| {
+            match view.chats.pane("w1:p1").unwrap().prepared.visuals.shown(id) {
+                Shown::Ready(_) => true,
+                Shown::Pending => false,
+                Shown::Failed(error) => panic!("visual failed: {error}"),
+            }
+        });
+        if ready {
+            return;
+        }
+    }
+    panic!("visual {id:?} did not become ready within {max_polls} render polls");
+}
+
 #[gpui::test]
 fn idle_lazy_list_render_and_scroll_schedule_visible_jobs_without_new_agent_output(
     cx: &mut TestAppContext,
 ) {
-    use super::super::overlay::{attach_with, open, poll};
+    use super::super::overlay::{attach_with, open};
     let (view, _peer, cx) = open(cx, sheprd_client::ConnectTarget::Local);
     let program = Program::new();
     let mut entries: Vec<_> = (0..visual::MAX_RICH_VISUALS)
@@ -341,21 +369,7 @@ fn idle_lazy_list_render_and_scroll_schedule_visible_jobs_without_new_agent_outp
         rich::Scale::ONE,
         r"d4/\chi4/R2",
     ));
-    wait_until(|| {
-        cx.run_until_parked();
-        poll(&view, &program, cx);
-        view.read_with(cx, |view, _| {
-            matches!(
-                view.chats
-                    .pane("w1:p1")
-                    .unwrap()
-                    .prepared
-                    .visuals
-                    .shown(latest),
-                Shown::Ready(_)
-            )
-        })
-    });
+    pump_until_visual_ready(&view, &program, latest, cx);
     let missing = view.read_with(cx, |view, _| {
         let visuals = &view.chats.pane("w1:p1").unwrap().prepared.visuals;
         (0..visual::MAX_RICH_VISUALS)
@@ -384,20 +398,6 @@ fn idle_lazy_list_render_and_scroll_schedule_visible_jobs_without_new_agent_outp
         pane.glide.user_scrolled();
         view.redraw_terminal(cx);
     });
-    wait_until(|| {
-        cx.run_until_parked();
-        poll(&view, &program, cx);
-        view.read_with(cx, |view, _| {
-            matches!(
-                view.chats
-                    .pane("w1:p1")
-                    .unwrap()
-                    .prepared
-                    .visuals
-                    .shown(old),
-                Shown::Ready(_)
-            )
-        })
-    });
+    pump_until_visual_ready(&view, &program, old, cx);
     assert!(cx.debug_bounds("chat-math-inline").is_some());
 }

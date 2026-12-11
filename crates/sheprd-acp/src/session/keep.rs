@@ -202,6 +202,20 @@ impl Keep {
         self.created_ms.is_some()
     }
 
+    /// Reads the specific saved entries from the kept thread file when kept.
+    pub(super) fn read_saved_entries(&mut self, ids: &[EntryId]) -> Option<Vec<Entry>> {
+        if !self.kept() {
+            return None;
+        }
+        self.writer.read_entries(ids).ok()
+    }
+
+    pub(super) fn saved_id(&self, display_id: EntryId) -> EntryId {
+        self.recovered
+            .get(&display_id)
+            .map_or(display_id, |saved| saved.id)
+    }
+
     fn write_record(&mut self, thread: &Thread) -> Result<(), thread::Error> {
         let Some(created_ms) = self.created_ms else {
             return Ok(());
@@ -482,8 +496,9 @@ impl<R: FnMut(Update)> Session<R> {
         (start, exclude)
     }
 
-    /// Serves one page of older entries strictly before `before` from the
-    /// kept thread file, directly to `conn`.
+    /// Serves one page of older entries strictly before `before` from both the
+    /// in-memory transcript (for slim-tail clients) and the kept thread file,
+    /// directly to `conn`.
     pub(super) fn load_history(
         &mut self,
         conn: super::ConnId,
@@ -491,30 +506,100 @@ impl<R: FnMut(Update)> Session<R> {
         before: EntryId,
         limit: u32,
     ) {
-        self.keep_entries();
-        let (start, exclude) = self.older_on_disk(before);
-        let page = match self.keep.as_mut().filter(|keep| keep.kept()) {
-            Some(keep) => keep
-                .writer
-                .page_before(start, limit as usize, &exclude)
-                .unwrap_or_else(|_| thread::HistoryPage {
+        let lazy_media = self.subscriber_lazy_media(conn);
+        let cap = if limit == 0 {
+            thread::MAX_HISTORY_PAGE_ENTRIES
+        } else {
+            (limit as usize).min(thread::MAX_HISTORY_PAGE_ENTRIES)
+        };
+        let mem = super::media::page_memory(&self.transcript.entries, before, limit, lazy_media);
+        let mut entries = mem.entries;
+        let mut has_more = mem.has_more;
+        let mut trimmed = false;
+        let mut disk_entries = Vec::new();
+
+        if !has_more {
+            self.keep_entries();
+            let disk_before = entries.first().map_or(before, |entry| entry.id);
+            let remaining_cap = cap.saturating_sub(entries.len());
+            let remaining_text = thread::MAX_HISTORY_PAGE_BYTES.saturating_sub(mem.text_bytes);
+            let remaining_media = thread::MAX_HISTORY_PAGE_MEDIA.saturating_sub(mem.media_bytes);
+            let (start, exclude) = self.older_on_disk(disk_before);
+            let query_limit = if remaining_cap == 0 { 1 } else { remaining_cap };
+
+            let disk_page = match self.keep.as_mut().filter(|keep| keep.kept()) {
+                Some(keep) => keep
+                    .writer
+                    .page_before(start, query_limit, &exclude)
+                    .unwrap_or_else(|_| thread::HistoryPage {
+                        entries: Vec::new(),
+                        has_more: false,
+                        trimmed: true,
+                    }),
+                None => thread::HistoryPage {
                     entries: Vec::new(),
                     has_more: false,
-                    trimmed: true,
-                }),
-            None => thread::HistoryPage {
-                entries: Vec::new(),
-                has_more: false,
-                trimmed: self.transcript.truncated,
-            },
-        };
+                    trimmed: self.transcript.truncated,
+                },
+            };
+
+            if remaining_cap == 0 {
+                has_more = !disk_page.entries.is_empty() || disk_page.has_more;
+                trimmed = !has_more && disk_page.trimmed;
+            } else if entries.is_empty() {
+                disk_entries = disk_page.entries;
+                has_more = disk_page.has_more;
+                trimmed = disk_page.trimmed;
+            } else {
+                let mut taken_disk = Vec::new();
+                let mut used_text = 0usize;
+                let mut used_media = 0usize;
+                let mut disk_overflow = false;
+                for entry in disk_page.entries.into_iter().rev() {
+                    let entry_text = super::entry_size(&entry);
+                    let entry_media = if lazy_media {
+                        0
+                    } else {
+                        super::entry_media(&entry)
+                    };
+                    if used_text.saturating_add(entry_text) > remaining_text
+                        || used_media.saturating_add(entry_media) > remaining_media
+                    {
+                        disk_overflow = true;
+                        break;
+                    }
+                    used_text = used_text.saturating_add(entry_text);
+                    used_media = used_media.saturating_add(entry_media);
+                    taken_disk.push(entry);
+                }
+                taken_disk.reverse();
+                disk_entries = taken_disk;
+                has_more = disk_overflow || disk_page.has_more;
+                trimmed = !has_more && disk_page.trimmed;
+            }
+        }
+
+        if lazy_media {
+            for entry in &mut disk_entries {
+                let disk_id = entry.id;
+                self.media.strip_entry(entry, Some(disk_id));
+            }
+            for entry in &mut entries {
+                self.media.strip_entry(entry, None);
+            }
+        }
+        if !disk_entries.is_empty() {
+            disk_entries.append(&mut entries);
+            entries = disk_entries;
+        }
+        self.advance_subscriber_floor(conn, entries.first().map(|entry| entry.id), has_more);
         self.send_to(
             conn,
             sheprd_chat_protocol::ServerMessage::History {
                 id,
-                entries: page.entries,
-                has_more: page.has_more,
-                trimmed: page.trimmed,
+                entries,
+                has_more,
+                trimmed,
             },
         );
     }

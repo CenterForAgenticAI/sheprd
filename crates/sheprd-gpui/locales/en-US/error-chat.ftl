@@ -89,6 +89,8 @@ error-chat-visual-fetch = the picture could not be fetched
 error-chat-visual-math = the formula could not be drawn: { $reason }
 error-chat-visual-math-limit = the formula exceeds the rendering limits
 error-chat-visual-math-parse = the formula could not be parsed
+error-chat-visual-media-mismatch = the picture did not match its expected digest
+error-chat-visual-media-unavailable = the picture is no longer available
 error-chat-visual-not-an-image = the address does not answer with a picture
 error-chat-visual-panicked = the formula renderer failed
 

@@ -194,6 +194,26 @@ impl View {
                 self.cursor = Some(cursor);
                 self.cache.clear();
             }
+            ServerMessage::DeltaSnapshot(delta) => {
+                let valid = self.cursor.is_some_and(|known| {
+                    known.epoch == delta.cursor.epoch
+                        && known.seq == delta.base_seq
+                        && delta.cursor.seq >= delta.base_seq
+                });
+                if !valid || self.transcript.apply_delta(&delta, false).is_err() {
+                    self.cursor = None;
+                    return Received::Resync;
+                }
+                self.cursor = Some(delta.cursor);
+                if delta.truncated_before.is_some() {
+                    let entries = &self.transcript.entries;
+                    self.cache
+                        .retain(|id, _| entries.binary_search_by_key(id, |entry| entry.id).is_ok());
+                }
+                for entry in &delta.entries {
+                    self.cache.remove(&entry.id);
+                }
+            }
             ServerMessage::Change { change, cursor } => {
                 let follows = self.cursor.is_some_and(|known| {
                     known.epoch == cursor.epoch && known.seq + 1 == cursor.seq
@@ -205,7 +225,9 @@ impl View {
                 self.cursor = Some(cursor);
                 self.invalidate(&change);
             }
-            ServerMessage::History { .. } | ServerMessage::Outline { .. } => {}
+            ServerMessage::History { .. }
+            | ServerMessage::Media { .. }
+            | ServerMessage::Outline { .. } => {}
             ServerMessage::Ack { rejected, .. } => {
                 self.flash = rejected.map(|rejected: Rejection| rejected.to_string());
             }

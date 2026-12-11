@@ -45,6 +45,8 @@ const OUTLINE: u32 = 13;
 /// `RailAction::MergePullRequest`, which an earlier client's panel would not
 /// decode, so they are left out of its panels.
 const LIVE_BUTTONS: u32 = 15;
+/// The revision that added entry-level delta snapshots (`ServerMessage::DeltaSnapshot`).
+const DELTA_SNAPSHOT: u32 = 16;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -54,6 +56,8 @@ pub(crate) struct Downgrade {
     clients: Option<u32>,
     /// The client asked for drafts whatever its revision.
     drafts: bool,
+    /// The client opted into lazy content-addressed media (`ServerMessage::Media`).
+    lazy_media: bool,
     revision: u32,
     /// The client asked for pull requests only read whatever its revision.
     viewed: bool,
@@ -65,9 +69,15 @@ impl Downgrade {
             auth: auth || revision >= AUTH,
             clients: None,
             drafts: drafts || revision >= DRAFTS,
+            lazy_media: false,
             revision,
             viewed: viewed || revision >= VIEWED,
         }
+    }
+
+    pub(crate) fn with_lazy_media(mut self, lazy_media: bool) -> Self {
+        self.lazy_media = lazy_media;
+        self
     }
 
     /// Whether the client reads everything this program sends.
@@ -75,10 +85,18 @@ impl Downgrade {
         self.revision >= REVISION
     }
 
+    /// Whether the client decodes `ServerMessage::DeltaSnapshot` (revision 16+).
+    pub(crate) fn supports_delta(&self) -> bool {
+        self.revision >= DELTA_SNAPSHOT
+    }
+
     /// `message` as the client can read it, or `None` when it cannot be put
     /// so, which ends the connection; the client then reconnects for a
     /// snapshot.
     pub(crate) fn message(&mut self, message: ServerMessage) -> Option<ServerMessage> {
+        if !self.lazy_media && matches!(message, ServerMessage::Media { .. }) {
+            return None;
+        }
         if self.current() {
             return Some(message);
         }
@@ -166,6 +184,7 @@ impl Downgrade {
                 };
                 Some(ServerMessage::Change { change, cursor })
             }
+            ServerMessage::DeltaSnapshot(_) if self.revision < DELTA_SNAPSHOT => None,
             ServerMessage::History { .. } if self.revision < HISTORY => None,
             ServerMessage::Outline { .. } if self.revision < OUTLINE => None,
             message => Some(message),
