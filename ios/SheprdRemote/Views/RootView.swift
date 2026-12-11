@@ -354,7 +354,7 @@ struct RootView: View {
                     .connectionToast(pairing: $window.pairing)
             }
             if showsTabs {
-                Tab(value: RootTab.search, role: .search) {
+                Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .apart) {
                     NavigationStack(path: $searchPath) { SearchTab(path: $searchPath).makesRoomForConnectionToast().withRoutes() }
                         .pushesRoutes(onto: $searchPath, tracking: $searchRoutes)
                         .slidesTabBar(hidden: !searchPath.isEmpty)
@@ -556,5 +556,13 @@ extension Route {
         case let .browser(key, title): ServedBrowserScreen(key: key, title: title)
         case let .library(query): LibraryScreen(query: query)
         }
+    }
+}
+
+private extension TabRole {
+    /// Search in a button of its own beside the tabs. iOS 26 sets its search
+    /// tab apart by itself; from iOS 27 only a prominent tab is.
+    static var apart: TabRole {
+        if #available(iOS 27.0, *) { .prominent } else { .search }
     }
 }

@@ -18,6 +18,11 @@ final class PhoneTabsTests: XCTestCase {
         XCTAssertEqual(newWorkspace.label, "New Workspace")
         attach(app, "Home, New Workspace across the bar")
 
+        // Search is a button of its own beside the tabs, not one of them.
+        let search = app.buttons["Search"].firstMatch
+        let gitHub = app.buttons["GitHub"].firstMatch
+        XCTAssertGreaterThan(search.frame.minX - gitHub.frame.maxX, 8)
+
         // Scrolling down folds it into a + beside the minimized tabs: it
         // leaves its bar above them for their row, still a tap away.
         let above = newWorkspace.frame
