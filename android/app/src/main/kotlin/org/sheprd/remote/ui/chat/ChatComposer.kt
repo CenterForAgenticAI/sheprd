@@ -16,7 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ShortText
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.DropdownMenu
@@ -42,6 +43,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -72,9 +74,11 @@ internal fun ChatComposerCard(
     onDraftChange: (String) -> Unit,
     placeholder: String,
     imageCount: Int,
+    pasting: Boolean,
     action: ComposerAction,
     canSend: Boolean,
     onAttach: () -> Unit,
+    onPaste: () -> Unit,
     shortcuts: List<TextShortcut>,
     onUseShortcut: (TextShortcut) -> Unit,
     onClearImages: () -> Unit,
@@ -112,11 +116,19 @@ internal fun ChatComposerCard(
             },
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            AttachButton(shortcuts, onAttach, onUseShortcut)
+            AttachButton(imageCount >= MAX_CHAT_PICTURES, pasting, shortcuts, onAttach, onPaste, onUseShortcut)
             // Weighted, so the fixed-size buttons are measured first and the
             // chip can never take the trailing button's width.
             Box(Modifier.weight(1f)) {
-                if (imageCount > 0) {
+                if (pasting) {
+                    Text(
+                        "Adding photo…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (imageCount > 0) {
                     ImagesChip(imageCount, onClearImages)
                 }
             }
@@ -145,35 +157,54 @@ internal fun ChatComposerCard(
 }
 
 /**
- * The + button: straight to the photo picker, or, once there are text
- * shortcuts, a menu of Photos and then the shortcuts, as on iOS.
+ * The + button: straight to the photo picker, or, once there is a copied photo
+ * or a text shortcut to offer, a menu of the photos and then the shortcuts, as on iOS.
  */
 @Composable
 private fun AttachButton(
+    picturesFull: Boolean,
+    pasting: Boolean,
     shortcuts: List<TextShortcut>,
     onAttach: () -> Unit,
+    onPaste: () -> Unit,
     onUseShortcut: (TextShortcut) -> Unit,
 ) {
-    if (shortcuts.isEmpty()) {
-        RoundButton(Icons.Default.Add, "Attach photos", onClick = onAttach)
-        return
-    }
     var open by remember { mutableStateOf(false) }
+    var canPaste by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val takesPictures = !picturesFull && !pasting
     Box {
-        RoundButton(Icons.Default.Add, "Add a photo or shortcut", onClick = { open = true })
+        RoundButton(Icons.Default.Add, "Add a photo or shortcut") {
+            // Checked on each tap: the clipboard may change while another app is open.
+            canPaste = ClipboardPictures.available(context)
+            if (shortcuts.isEmpty() && !canPaste && takesPictures) onAttach() else open = true
+        }
         DropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
             modifier = Modifier.heightIn(max = 420.dp),
         ) {
+            if (canPaste) {
+                DropdownMenuItem(
+                    text = { Text("Paste Photo") },
+                    leadingIcon = { Icon(Icons.Outlined.ContentPaste, contentDescription = null) },
+                    enabled = takesPictures,
+                    onClick = {
+                        open = false
+                        onPaste()
+                    },
+                )
+            }
             DropdownMenuItem(
-                text = { Text("Photos") },
+                text = { Text("Photo Library") },
                 leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
+                enabled = takesPictures,
                 onClick = {
                     open = false
                     onAttach()
                 },
             )
+            if (shortcuts.isEmpty()) return@DropdownMenu
             HorizontalDivider()
             Text(
                 "Shortcuts",
@@ -186,7 +217,7 @@ private fun AttachButton(
                     text = { Text(shortcut.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = {
                         Icon(
-                            if (shortcut.pinned) Icons.Outlined.PushPin else Icons.AutoMirrored.Outlined.ShortText,
+                            if (shortcut.pinned) Icons.Outlined.PushPin else Icons.Outlined.ChatBubbleOutline,
                             contentDescription = null,
                         )
                     },
