@@ -3,7 +3,7 @@
 //! scripts and refs the desktop's checkpoints dialog uses
 //! (`sheprd_vcs::checkpoint::direct`), so both always agree.
 
-use super::write::{Error, listed};
+use super::write::{blocking, resolved};
 use crate::web::{ApiError, Device, Shared};
 use axum::{
     Json,
@@ -11,13 +11,13 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sheprd_usage::Host;
-use sheprd_vcs::checkpoint::{Checkout, Checkpoint, direct, valid_id};
-use std::time::{Duration, Instant};
+use sheprd_vcs::{
+    checkpoint::{Checkout, Checkpoint, direct, valid_id},
+    git::claim,
+};
 
 /// The longest label a phone may give a checkpoint.
 pub(crate) const MAX_LABEL: usize = 200;
-/// Finding the repository is one quick Git call.
-const LOOKUP: Duration = Duration::from_secs(15);
 
 /// One checkpoint, newest first in a listing.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -73,8 +73,9 @@ pub(crate) async fn list(
     _device: Device,
     Path(workspace): Path<String>,
 ) -> Result<Json<Listing>, ApiError> {
-    let (_, checkout) = checkout(&state, &workspace).await?;
-    let checkpoints = blocking(move || direct::list(&checkout, direct::here)).await?;
+    let checkout = resolved(&state, &workspace).await?;
+    let checkpoints =
+        blocking(move || direct::list(&checkpoints_of(&checkout)?, direct::here)).await?;
     Ok(Json(Listing {
         checkpoints: checkpoints.into_iter().map(Listed::from).collect(),
     }))
@@ -96,9 +97,10 @@ pub(crate) async fn take(
         "" => "From the phone".to_owned(),
         label => label.to_owned(),
     };
-    let (cwd, checkout) = checkout(&state, &workspace).await?;
-    let id = claimed(&state, cwd, checkout, move |checkout| {
-        direct::create(checkout, &label, direct::here)
+    let checkout = resolved(&state, &workspace).await?;
+    let id = blocking(move || {
+        let _claim = claim::claim(&checkout)?;
+        direct::create(&checkpoints_of(&checkout)?, &label, direct::here)
     })
     .await?;
     Ok(Json(Taken { id }))
@@ -112,63 +114,21 @@ pub(crate) async fn restore(
     if !valid_id(&id) {
         return Err(ApiError::NotFound);
     }
-    let (cwd, checkout) = checkout(&state, &workspace).await?;
-    claimed(&state, cwd, checkout, move |checkout| {
-        direct::restore(checkout, &id, direct::here)
+    let checkout = resolved(&state, &workspace).await?;
+    blocking(move || {
+        let _claim = claim::claim(&checkout)?;
+        direct::restore(&checkpoints_of(&checkout)?, &id, direct::here)
     })
     .await?;
     Ok(Json(Restored {}))
 }
 
-/// `workspace`'s folder, and the checkout it shows, found by its
-/// repository's common Git folder and its branch, as the desktop names it.
-async fn checkout(state: &Shared, workspace: &str) -> Result<(String, Checkout), ApiError> {
-    let (cwd, branch) = listed(state, workspace)?;
-    let folder = cwd.clone();
-    let checkout = blocking(move || {
-        let deadline = Instant::now() + LOOKUP;
-        let key = sheprd_vcs::git::git(
-            &cwd,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            "find the repository",
-            deadline,
-            &|| false,
-        )?;
-        Checkout::new(Host::Local, key.trim(), Some(&branch))
-            .ok_or(sheprd_vcs::checkpoint::Error::Checkout.into())
-    })
-    .await
-    .map_err(|error| match error {
-        // Not a checkout at all, rather than Git failing in one.
-        ApiError::GitWrite(Error::Vcs(sheprd_vcs::Error::Git(_))) => Error::NoRepository.into(),
-        error => error,
-    })?;
-    Ok((folder, checkout))
-}
-
-/// Runs `work` on `checkout` while no other Git change runs in the
-/// workspace's folder `cwd`, which Commit and Push claim too.
-async fn claimed<T: Send + 'static>(
-    state: &Shared,
-    cwd: String,
-    checkout: Checkout,
-    work: impl FnOnce(&Checkout) -> sheprd_vcs::Result<T> + Send + 'static,
-) -> Result<T, ApiError> {
-    let state = state.clone();
-    blocking(move || {
-        let Some(_claimed) = state.git_writes.claim(&cwd) else {
-            return Err(sheprd_vcs::Error::Git(sheprd_vcs::git::Error::Busy));
-        };
-        work(&checkout)
-    })
-    .await
-}
-
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> sheprd_vcs::Result<T> + Send + 'static,
-) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|_| Error::Worker)?
-        .map_err(|error| Error::Vcs(error).into())
+/// The checkpoints' name for `checkout`: its repository and the branch it
+/// has checked out, which `claim::resolve` checked is the listed one. The
+/// scripts find the worktree by that branch, and Git keeps a branch in one
+/// worktree, so it is this folder's checkout.
+fn checkpoints_of(checkout: &claim::Resolved) -> sheprd_vcs::Result<Checkout> {
+    let branch = checkout.branch.clone();
+    Checkout::new(Host::Local, &checkout.common_dir, Some(&branch))
+        .ok_or_else(|| sheprd_vcs::checkpoint::Error::Checkout.into())
 }

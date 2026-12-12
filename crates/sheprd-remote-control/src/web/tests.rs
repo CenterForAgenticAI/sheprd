@@ -161,7 +161,6 @@ pub(crate) fn state_lending(
         // Never this computer's own keychain.
         vault: crate::vault::Vault::new(dir, sheprd_credentials::Store::File),
         agents: Default::default(),
-        git_writes: Default::default(),
     })
 }
 
