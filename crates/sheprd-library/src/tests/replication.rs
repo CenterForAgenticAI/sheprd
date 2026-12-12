@@ -177,3 +177,39 @@ fn a_page_preview_is_its_top() {
     let preview = image::load_from_memory(&jpeg).unwrap();
     assert_eq!((preview.width(), preview.height()), (400, 300));
 }
+
+#[test]
+fn a_preview_taken_on_another_computer_reaches_the_owner_and_its_peers() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let [mut a, mut b, mut c] = [0, 1, 2].map(|index| open(dirs[index].path()));
+    let html = b"<h1>Shown on b</h1>".to_vec();
+    let page = a
+        .record(
+            &host("a"),
+            new(Kind::Mockup, 10, Content::Bytes(html.clone())),
+        )
+        .unwrap();
+    pull(&mut b, "a", &a);
+    pull(&mut c, "a", &a);
+    let version = a.get(page).unwrap().unwrap().version;
+
+    assert_eq!(b.show_page(&html, &png(64)).unwrap(), 1);
+    assert_eq!(
+        b.get(page).unwrap().unwrap().version,
+        version,
+        "a's to change"
+    );
+    pull(&mut a, "b", &b);
+    pull(&mut c, "b", &b);
+    for library in [&a, &c] {
+        assert!(library.get(page).unwrap().unwrap().has_thumb);
+        assert!(library.thumb(page).unwrap().is_some());
+    }
+    assert_eq!(a.get(page).unwrap().unwrap().version, version);
+
+    // Once filled, the same preview changes nothing again.
+    let settled = a.sequence().unwrap();
+    pull(&mut a, "b", &b);
+    pull(&mut a, "c", &c);
+    assert_eq!(a.sequence().unwrap(), settled);
+}

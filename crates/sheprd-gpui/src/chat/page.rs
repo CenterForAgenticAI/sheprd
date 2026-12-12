@@ -74,6 +74,8 @@ pub(crate) struct ChatPage {
     pub(crate) result: Option<String>,
     /// The copy it loads, whose bytes name it in the Library.
     pub(crate) file: Option<PathBuf>,
+    /// Whether it has said how tall it is, so it has laid out.
+    pub(crate) sized: bool,
     /// Whether a picture of it for its Library preview was asked for.
     pub(crate) previewed: bool,
 }
@@ -86,6 +88,7 @@ impl ChatPage {
             height: PAGE_HEIGHT,
             result: None,
             file: None,
+            sized: false,
             previewed: false,
         }
     }

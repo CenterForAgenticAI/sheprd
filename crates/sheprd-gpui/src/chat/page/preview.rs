@@ -2,7 +2,8 @@
 //! has none of its own, so the rail and the Library show what it looked
 //! like once a chat drew it. One is taken a moment after the page first
 //! says how tall it is, while it shows, and only when the Library has a
-//! page with those bytes that waits for one. macOS and Linux X11 take them.
+//! page with those bytes that waits for one; a page out of view by then is
+//! tried again when it shows. macOS and Linux X11 take them.
 
 use crate::{SheprdWindow, browser::TabId};
 use gpui::Context;
@@ -20,6 +21,21 @@ const POLL: Duration = Duration::from_millis(100);
 const POLLS: usize = 50;
 
 impl SheprdWindow {
+    /// Starts the previews of the chat pages among `shown` that have laid
+    /// out and have none yet, such as one scrolled away while it waited.
+    pub(crate) fn preview_shown_chat_pages(&mut self, shown: &[TabId], cx: &mut Context<Self>) {
+        let waiting: Vec<TabId> = self
+            .chats
+            .panes()
+            .flat_map(|pane| pane.pages.iter())
+            .filter(|page| page.sized && !page.previewed && shown.contains(&page.id))
+            .map(|page| page.id)
+            .collect();
+        for id in waiting {
+            self.preview_chat_page(id, cx);
+        }
+    }
+
     /// Takes a picture of chat page `id` for its Library preview, once.
     pub(super) fn preview_chat_page(&mut self, id: TabId, cx: &mut Context<Self>) {
         let Some(page) = self
@@ -67,7 +83,7 @@ impl SheprdWindow {
                     })
                     .unwrap_or(false);
                 if !asked {
-                    // Another report tries again.
+                    // Tried again once it shows (`preview_shown_chat_pages`).
                     let _ = this.update(cx, |this, _| this.unpreview_chat_page(id));
                     return;
                 }
