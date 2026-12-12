@@ -107,9 +107,12 @@ impl TabScroll {
         growing: bool,
     ) -> bool {
         let strip = self.strips.entry(group).or_default();
-        // The frame after the tab stops growing still judges it by a layout
-        // in which it was narrower, so it is brought into view once more.
+        // Once the tab stops growing, the last layout still has it narrower,
+        // so bringing it into view starts over, at its whole width.
         let settled = !growing && std::mem::replace(&mut strip.grew, growing);
+        if settled || growing {
+            strip.tries = 0;
+        }
         let same = strip
             .revealed
             .as_ref()
@@ -117,7 +120,7 @@ impl TabScroll {
         if !same {
             strip.revealed = Some((pick.clone(), width));
             strip.tries = 0;
-        } else if !growing && !settled && strip.tries >= MAX_TRIES {
+        } else if !growing && strip.tries >= MAX_TRIES {
             return false;
         }
         // GPUI scrolls to an item by the strip's last layout, before this
@@ -131,7 +134,7 @@ impl TabScroll {
         }
         strip.handle.scroll_to_item(index);
         strip.tries += 1;
-        strip.tries < MAX_TRIES || growing || settled
+        strip.tries < MAX_TRIES || growing
     }
 
     /// The thumb `group`'s strip draws, as the strip last laid out.
