@@ -73,6 +73,10 @@ pub(crate) struct ChatPage {
     /// until the person adds it.
     pub(crate) result: Option<String>,
     /// The copy it loads, whose bytes name it in the Library.
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "linux")),
+        expect(dead_code, reason = "only macOS and Linux capture page previews")
+    )]
     pub(crate) file: Option<PathBuf>,
     /// Whether it has said how tall it is, so it has laid out.
     pub(crate) sized: bool,
