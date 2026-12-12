@@ -60,6 +60,10 @@ pub(crate) enum Command {
     Usage {
         range: sheprd_traces::usage::summary::Range,
         host: Option<String>,
+        /// Where to write the cost card, a PNG.
+        card: Option<std::path::PathBuf>,
+        /// How the card looks.
+        design: sheprd_traces::usage::card::Design,
         json: bool,
     },
     /// The person's prompts, hours, and app counts over a range ending now.
@@ -215,15 +219,32 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 );
             }
         }
-        Command::Usage { range, host, json } => {
+        Command::Usage {
+            range,
+            host,
+            card,
+            design,
+            json,
+        } => {
             let offset = i64::from(chrono::Local::now().offset().local_minus_utc()) * 1000;
             let query = sheprd_traces::usage::summary::Query::ending(range, now, offset, host);
             let summary = store.usage_summary(&query)?;
+            if let Some(path) = &card {
+                let png = sheprd_traces::usage::card::png(&summary, design)?;
+                std::fs::write(path, png)
+                    .with_context(|| format!("could not write {}", path.display()))?;
+            }
             if json {
                 println!("{}", serde_json::to_string(&summary)?);
                 return Ok(());
             }
             usage_text(&summary);
+            if card.is_some() {
+                println!(
+                    "share on X: {}",
+                    sheprd_traces::usage::share::intent(&summary)
+                );
+            }
         }
         Command::Habits {
             range,

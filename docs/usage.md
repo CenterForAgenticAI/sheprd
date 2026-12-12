@@ -82,6 +82,41 @@ the phone's offset from UTC. The daemon reads its computer's index read-only;
 without an index the summary is empty. Times are Unix milliseconds and costs
 are US dollars.
 
+### Sharing the cost
+
+The phones' **Cost** and **Tokens** pages share a cost card of exactly what
+the page shows, one machine or every machine added up. The phone posts the
+summary it shows to a computer, which draws it:
+
+```sh
+POST /api/v2/usage/activity/card
+{"design": "receipt", "summary": { ...the activity summary... }}
+```
+
+The answer is a PNG whose `X-Sheprd-Card-Design` header names the design
+drawn. `design` is `classic` (the default) or `receipt`. Every summary field
+defaults when missing. A body over 1 MiB, a series over 400 points, or an
+unknown design is refused with 400. Lists are cut to 24 entries and names to
+64 characters before drawing:
+
+| Design | Size | What it shows |
+|---|---|---|
+| Classic | 1200 × 675 | The estimated cost large, tiles (tokens processed, sessions, top model, agents, machines, cost a day), a bar per point stacked by agent, and a persona |
+| Receipt | 1080 × 1350 | A token receipt itemizing models (tokens, cost), input, output and cache subtotals, the total, and a barcode of the series |
+
+The persona is read from the numbers (*Token Tycoon*, *Speed Runner*,
+*Polyglot*, *Cache Whisperer*, *The Builder*). Cost cards name models and
+agents, never a project or session. One renderer
+(`sheprd_traces::usage::card`) draws them, sharing the You cards' fonts.
+
+```sh
+sheprd-acp traces usage --range 30d --card cost.png --design receipt
+```
+
+`--card` writes the card and prints the X link, whose text reads like "My
+last 30 days with Sheprd: $1,234 of tokens (182M) across 412 sessions,
+mostly Claude Opus 4.5. https://sheprd.org".
+
 ## Your own use
 
 The Usage section's **You** page shows it, over 7, 30, 90 or 365 days:
@@ -136,8 +171,18 @@ Sheprd, never pull the average down.
   and a toast says to paste the card.
 - **iPhone and Android:** the phone fetches the card from its computer
   (`GET /api/v2/usage/you/card?range=30d&tz=MINUTES&design=receipt`, a PNG;
-  `design` is `classic` by default) and opens the share sheet with the image
-  and text, so X gets both. Android goes straight to X when it is
+  `design` is `classic` by default, and the `X-Sheprd-Card-Design` response
+  header names the design drawn) and opens the share sheet with the image
+  and text, so X gets both. A computer whose Sheprd predates the designs
+  sends no header and draws Classic whatever is asked, so the phones show
+  "Update Sheprd on this computer" for the other designs rather than the
+  wrong card. To share exactly what the You page shows, including every
+  computer added up, the phone posts it instead:
+  `POST /api/v2/usage/you/card` with
+  `{"design": "receipt", "summary": { ...the You summary... }}`. The answer
+  has the same headers. Every summary field defaults; a body over 1 MiB or
+  over 366 days is refused with 400, lists are cut to 24 entries, names to
+  64 characters, and `hours` to 24. Android goes straight to X when it is
   installed. Demo mode shares bundled sample cards.
 - **Command line:** `sheprd-acp traces habits --card FILE --design receipt`
   writes the card and prints the X link.
@@ -156,11 +201,16 @@ files. These count once, and the note says whether the prompt came from the
 desktop, the phone, or a terminal.
 
 `--json` prints the same summary the phones' You pages read from
-`GET /api/v2/usage/you?range=30d&tz=MINUTES`, where `tz` is the phone's
-offset from UTC in minutes. The daemon reads its computer's index
-read-only, and the app's counts from the same state directory. Without
-either the summary is empty. Times are Unix milliseconds, and project
-counts are agent milliseconds.
+`GET /api/v2/usage/you?range=30d&tz=MINUTES&host=HOST_ID`, where `tz` is the
+phone's offset from UTC in minutes and `host`, optional, keeps one machine's
+sessions. The summary's `host` echoes the machine it was filtered to, or is
+null. `hosts` lists every machine with prompts in the span whatever `host`
+chose, most first, as `{"id", "label", "prompts"}`, labelled as the Cost
+page labels machines. Phones use both to add up several computers' histories
+counting each machine once; a computer from before the filter sends neither.
+The daemon reads its computer's index read-only, and the app's counts from
+the same state directory. Without either the summary is empty. Times are
+Unix milliseconds, and project counts are agent milliseconds.
 
 The hours are estimates. Your time is the time since your previous prompt,
 at most 10 minutes per prompt. An agent's time is the sum of pauses between

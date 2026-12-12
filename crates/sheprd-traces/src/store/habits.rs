@@ -12,7 +12,8 @@ use std::collections::HashMap;
 
 impl Store {
     /// The person's prompts and their agents' work over `query`'s span,
-    /// with the span before it for the change.
+    /// with the span before it for the change, and every machine with
+    /// prompts in the span whichever one `query` chose.
     pub fn habits(&self, query: &Query) -> Result<Summary> {
         let tx = super::read_transaction(&self.connection)?;
         let current = span(&tx, query)?;
@@ -22,8 +23,22 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
+        let every = match query.host {
+            Some(_) => Some(prompts(
+                &tx,
+                &Query {
+                    host: None,
+                    ..query.clone()
+                },
+            )?),
+            None => None,
+        };
+        let labels = labels(&tx)?;
         drop(tx);
-        Ok(habits::fold(query, &current, &previous, history_since))
+        let mut summary = habits::fold(query, &current, &previous, history_since);
+        let every = every.as_deref().unwrap_or(&current.prompts);
+        summary.hosts = habits::machines(query, every, &labels);
+        Ok(summary)
     }
 }
 
@@ -37,7 +52,7 @@ fn span(connection: &Connection, query: &Query) -> Result<Span> {
 
 fn prompts(connection: &Connection, query: &Query) -> Result<Vec<PromptRow>> {
     let mut statement = connection.prepare_cached(
-        "SELECT e.at, e.seq, e.session_id, s.agent, s.model, e.text
+        "SELECT e.at, e.seq, e.session_id, s.host_id, s.agent, s.model, e.text
          FROM events e JOIN sessions s USING (session_id)
          WHERE e.at >= ?1 AND e.at <= ?2 AND e.kind = 'user'
            AND (?3 IS NULL OR s.host_id = ?3)",
@@ -47,11 +62,19 @@ fn prompts(connection: &Connection, query: &Query) -> Result<Vec<PromptRow>> {
             at: row.get(0)?,
             seq: row.get(1)?,
             session: row.get(2)?,
-            agent: row.get(3)?,
-            model: row.get(4)?,
-            text: row.get(5)?,
+            host: row.get(3)?,
+            agent: row.get(4)?,
+            model: row.get(5)?,
+            text: row.get(6)?,
         })
     })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Every machine's label by host id.
+fn labels(connection: &Connection) -> Result<HashMap<String, String>> {
+    let mut statement = connection.prepare_cached("SELECT host_id, label FROM hosts")?;
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

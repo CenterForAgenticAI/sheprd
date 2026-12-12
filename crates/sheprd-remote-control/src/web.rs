@@ -46,6 +46,7 @@ mod update;
 mod uploads;
 pub(crate) mod usage;
 mod usage_activity;
+mod usage_card;
 mod usage_you;
 mod vault;
 pub(crate) mod workspace;
@@ -453,9 +454,13 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/update", get(update::status).post(update::request))
         .route("/api/v2/usage", get(usage::get))
         .route("/api/v2/usage/activity", get(usage_activity::get))
+        .route("/api/v2/usage/activity/card", post(usage_card::cost))
         .route("/api/v2/usage/refresh", post(usage::refresh))
         .route("/api/v2/usage/you", get(usage_you::get))
-        .route("/api/v2/usage/you/card", get(usage_you::card))
+        .route(
+            "/api/v2/usage/you/card",
+            get(usage_you::card).post(usage_card::you),
+        )
         .route(
             "/api/v2/vault/deliver",
             post(vault::deliver).layer(DefaultBodyLimit::max(crate::control::vault::MAX_BODY)),
@@ -748,6 +753,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     UsageActivity(#[from] usage_activity::Error),
     #[error(transparent)]
+    UsageCard(#[from] usage_card::Error),
+    #[error(transparent)]
     UsageYou(#[from] usage_you::Error),
     #[error(transparent)]
     Vault(#[from] crate::vault::Error),
@@ -767,6 +774,7 @@ impl IntoResponse for ApiError {
             Self::Share(error) => error.status(),
             Self::Source(error) => error.status(),
             Self::UsageActivity(error) => error.status(),
+            Self::UsageCard(error) => error.status(),
             Self::UsageYou(error) => error.status(),
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
