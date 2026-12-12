@@ -50,6 +50,13 @@ pub(crate) fn meta_data(name: &Name, identity: &[u8]) -> String {
 /// `apt-get` installation runs on a clean post-resize boot after cloud-init's
 /// first-boot online `growpart`/`resize2fs` and GRUB hardening.
 pub(crate) fn provision_user_data(name: &Name) -> String {
+    // On QEMU's unaccelerated virtio-vga, the EGL fallback can leave
+    // stale regions on the scanout even after Sway has finished painting.
+    let renderer = if cfg!(target_os = "linux") {
+        "export WLR_RENDERER=pixman"
+    } else {
+        ""
+    };
     let agent_b64 = base64::engine::general_purpose::STANDARD.encode(LINUX_AGENT_PY);
     let stream_b64 = base64::engine::general_purpose::STANDARD.encode(LINUX_STREAM_PY);
     let wayland_b64 = base64::engine::general_purpose::STANDARD.encode(LINUX_WAYLAND_PY);
@@ -157,6 +164,7 @@ write_files:
             return
           fi
         fi
+        {renderer}
         export WLR_NO_HARDWARE_CURSORS=1
         export XDG_SESSION_TYPE=wayland
         export XDG_CURRENT_DESKTOP=sway
