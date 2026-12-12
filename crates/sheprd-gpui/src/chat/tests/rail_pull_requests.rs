@@ -338,6 +338,15 @@ fn the_branchs_ready_pull_request_offers_merge_now(cx: &mut TestAppContext) {
         cx.debug_bounds(MERGE_NOW).is_some(),
         "it waits for the second"
     );
+
+    // Once in its merge queue, GitHub merges it: no controls.
+    let mut queued = crate::pull_request::green_fixture().unwrap();
+    queued.url = OWN.into();
+    queued.merge_queue = true;
+    queued.is_in_merge_queue = true;
+    seed(queued, cx);
+    assert!(cx.debug_bounds(MERGE_NOW).is_none());
+    assert!(cx.debug_bounds(AUTO_MERGE).is_none());
 }
 
 #[gpui::test]

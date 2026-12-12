@@ -56,6 +56,22 @@ pub(crate) fn why_not_ready(pr: &PullRequest) -> String {
     }
 }
 
+/// What merging `pr` is called: adding it to its base's merge queue when
+/// the base has one.
+pub(super) fn merge_label(pr: &PullRequest) -> String {
+    if pr.merge_queue {
+        fl!("chat-rail-merge-queue")
+    } else {
+        fl!("chat-rail-merge-now")
+    }
+}
+
+/// Whether `pr` gets merge controls: open, and not already in its merge
+/// queue unless merge when ready (`auto`) follows it.
+pub(super) fn has_controls(pr: &PullRequest, auto: bool) -> bool {
+    pr.state == State::Open && (auto || !pr.is_in_merge_queue)
+}
+
 impl SheprdWindow {
     /// The merge controls under pull request `pr`, the branch's own, or
     /// nothing once it is merged, closed, or in its merge queue.
@@ -67,14 +83,10 @@ impl SheprdWindow {
     ) -> Option<Div> {
         let pane = chat.target.pane_id.clone();
         let auto = self.rail_merge.auto(&pr.url);
-        if pr.state != State::Open || (pr.is_in_merge_queue && auto.is_none()) {
+        if !has_controls(pr, auto.is_some()) {
             return None;
         }
-        let label = if pr.merge_queue {
-            fl!("chat-rail-merge-queue")
-        } else {
-            fl!("chat-rail-merge-now")
-        };
+        let label = merge_label(pr);
         let (state, label) = self.rail_merge_button(&pane, MERGE_NOW, &pr.url, &label);
         let merge = |look| {
             let (pane, url) = (pane.clone(), pr.url.clone());
