@@ -13,6 +13,7 @@ use std::path::PathBuf;
 mod closed_projects;
 mod herdr_app;
 mod kept;
+mod mixed;
 pub(crate) mod spaces;
 
 #[cfg(feature = "rex")]
@@ -225,6 +226,9 @@ struct Saved {
     /// What each core's shared document held when last read, by scope.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     synced: std::collections::BTreeMap<String, spaces::Synced>,
+    /// The order rows of both keepers were mixed in, by scope (`mixed.rs`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    mixed: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// A project path retained in Spaces after Herdr 1 closes its last tab.
@@ -327,6 +331,8 @@ pub(crate) struct Store {
     pub(super) dropped: VecDeque<TabId>,
     /// What each core's shared document held when last read (`spaces.rs`).
     pub(super) synced: std::collections::BTreeMap<String, spaces::Synced>,
+    /// The order rows of both keepers were mixed in, by scope (`mixed.rs`).
+    pub(super) mixed: std::collections::BTreeMap<String, Vec<String>>,
     pub(super) closed: super::closed::ClosedTabs,
     writer: Option<state_file::Writer<Saved>>,
     /// Held from before the tabs are read until the app quits, so the
@@ -453,6 +459,7 @@ impl Store {
                             tabs: Vec::new(),
                             workspaces: Vec::new(),
                             synced: Default::default(),
+                            mixed: Default::default(),
                         }),
                         parse,
                     )
@@ -463,8 +470,8 @@ impl Store {
                 tracing::warn!(%error, "Cannot restore browser tabs");
                 None
             });
-        let (tabs, workspaces, synced) = saved.map_or_else(Default::default, |saved| {
-            (saved.tabs, saved.workspaces, saved.synced)
+        let (tabs, workspaces, synced, mixed) = saved.map_or_else(Default::default, |saved| {
+            (saved.tabs, saved.workspaces, saved.synced, saved.mixed)
         });
         let (projects, project_writer, project_owner) =
             closed_projects::load(path.as_deref(), owned.then_some(OWN_WAIT));
@@ -480,6 +487,7 @@ impl Store {
         let mut store = Self::with_tabs(tabs, writer);
         store.workspaces = workspaces;
         store.synced = synced;
+        store.mixed = mixed;
         store.closed_projects = projects;
         store.closed_project_writer = project_writer;
         store._closed_project_owner = project_owner;
@@ -506,6 +514,7 @@ impl Store {
             next,
             dropped: Default::default(),
             synced: Default::default(),
+            mixed: Default::default(),
             closed: Default::default(),
             writer,
             quitting: false,
@@ -567,6 +576,7 @@ impl Store {
                 .cloned()
                 .collect(),
             synced: self.synced.clone(),
+            mixed: self.mixed.clone(),
         }
     }
 

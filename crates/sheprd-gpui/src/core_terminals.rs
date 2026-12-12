@@ -424,6 +424,9 @@ pub(crate) struct CoreTerminals {
     /// The Git checkout of each kept workspace's folder and of the shown
     /// pane's.
     checkouts: checkouts::Checkouts,
+    /// The order the user mixed each host's Herdr 1 and Herdr 2 rows in,
+    /// read from the store with the sessions (`session_model::Order`).
+    orders: Vec<(Scope, crate::session_model::Order)>,
     /// The views the window drew in its last frame: a cached view of a tab
     /// no group shows is not among them.
     drawn: Vec<EntityId>,
