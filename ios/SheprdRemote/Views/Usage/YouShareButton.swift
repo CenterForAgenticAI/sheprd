@@ -3,91 +3,50 @@ import SheprdRemoteCore
 import SwiftUI
 import UIKit
 
-/// Shares the You page as the card the computer draws, with a line of text,
-/// through the system share sheet, so X gets the image attached. The button
-/// shows progress on the tap, the sheet opens once the card is read, and a
-/// failure leaves a short note under it; the page stays usable throughout.
+/// The Usage screen's Share on X button, on every tab: opens the design
+/// picker at once for the picked computer and the You range, which reads
+/// the summary and the cards it still lacks. Disabled with no computer
+/// picked or while it is offline.
 struct YouShareButton: View {
-    let device: String
-    let summary: YouSummary
+    let computer: Computer?
+    let range: YouSummary.Range
 
     @Environment(AppModel.self) private var model
-    @State private var anchor = ShareAnchor()
-    @State private var reading = false
-    @State private var error: String?
-    /// Computers whose Sheprd draws no card yet (they answer 404).
-    @State private var tooOld: Set<String> = []
+    @State private var picking = false
 
     var body: some View {
-        if tooOld.contains(device) {
-            Label("Update Sheprd on this computer to share this page.", systemImage: "arrow.down.circle")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                Button(action: share) {
-                    HStack(spacing: 6) {
-                        if reading {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                        Text(reading ? "Preparing card…" : "Share on X")
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(reading)
-                .background(ShareAnchorView(anchor: anchor))
-                .accessibilityHint("Shares a card of this range")
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+        Button {
+            picking = true
+        } label: {
+            Image(systemName: "square.and.arrow.up")
+        }
+        .disabled(!online)
+        .accessibilityLabel("Share on X")
+        .accessibilityHint("Shares a card of your use of Sheprd")
+        .task(id: online) { followLaunchArgument() }
+        .sheet(isPresented: $picking) {
+            if let computer {
+                YouShareSheet(device: computer.device, range: range)
             }
         }
     }
 
-    private func share() {
-        guard !reading else { return }
-        reading = true
-        error = nil
-        let summary = summary
-        let device = device
-        Task {
-            defer { reading = false }
-            do {
-                let data = try await card(device: device, range: summary.range)
-                guard let image = UIImage(data: data) else {
-                    error = "The card could not be read."
-                    return
-                }
-                anchor.present(items: [ShareCardItem(image: image), YouFormat.shareText(summary)])
-            } catch RemoteError.status(404, _) {
-                tooOld.insert(device)
-            } catch is CancellationError {
-                // The page went away; nothing to share.
-            } catch {
-                self.error = "Could not make the card: \(error.localizedDescription)"
-            }
-        }
+    /// `-usageShare YES` opens the picker once a computer is picked, for
+    /// screenshots.
+    private func followLaunchArgument() {
+        #if DEBUG
+        guard !Self.launchShareFollowed, online, UserDefaults.standard.bool(forKey: "usageShare") else { return }
+        Self.launchShareFollowed = true
+        picking = true
+        #endif
     }
 
-    /// The card PNG: the bundled demo card for a demo computer, else the
-    /// one the computer draws for the range.
-    private func card(device: String, range: YouSummary.Range) async throws -> Data {
-        if DemoFleet.owns(device) {
-            guard let url = Bundle.main.url(forResource: "you-card-demo", withExtension: "png") else {
-                throw CocoaError(.fileNoSuchFile)
-            }
-            return try Data(contentsOf: url)
-        }
-        let offsetMinutes = TimeZone.current.secondsFromGMT() / 60
-        return try await model.fleet.call(device) { client, token in
-            try await client.youCard(range, offsetMinutes: offsetMinutes, bearer: token)
-        }
+    #if DEBUG
+    @MainActor private static var launchShareFollowed = false
+    #endif
+
+    private var online: Bool {
+        computer.map { ProviderUsageCache.isOnline($0, in: model) } ?? false
     }
 }
 
@@ -97,10 +56,15 @@ struct YouShareButton: View {
 final class ShareAnchor {
     fileprivate weak var view: UIView?
 
-    func present(items: [Any]) {
+    /// Presents the share sheet over whatever shows; `completed` runs once
+    /// the person shared, not when they cancel.
+    func present(items: [Any], completed: (@MainActor () -> Void)? = nil) {
         guard let view, var top = view.window?.rootViewController else { return }
         while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, done, _, _ in
+            if done { MainActor.assumeIsolated { completed?() } }
+        }
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = view
             popover.sourceRect = view.bounds
@@ -109,7 +73,7 @@ final class ShareAnchor {
     }
 }
 
-private struct ShareAnchorView: UIViewRepresentable {
+struct ShareAnchorView: UIViewRepresentable {
     let anchor: ShareAnchor
 
     func makeUIView(context: Context) -> UIView {
@@ -126,7 +90,7 @@ private struct ShareAnchorView: UIViewRepresentable {
 
 /// The card as a share item, previewed at the top of the sheet as the card
 /// rather than as the text that goes with it.
-private final class ShareCardItem: NSObject, UIActivityItemSource {
+final class ShareCardItem: NSObject, UIActivityItemSource {
     let image: UIImage
 
     init(image: UIImage) {

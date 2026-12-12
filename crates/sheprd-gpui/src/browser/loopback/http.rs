@@ -203,7 +203,7 @@ pub(super) fn is_json_content_type(request: &Request) -> bool {
 }
 
 /// Injects `<script src="/.herdr/bridge.js"></script>` into local HTML files so
-/// `window.herdr` is ready before `/.herdr/kit.js` and the page's own scripts,
+/// `window.sheprd` is ready before `/.herdr/kit.js` and the page's own scripts,
 /// matching wry's initialization script on macOS and Windows.
 pub(super) fn inject_bridge(html: Vec<u8>) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(&html) else {

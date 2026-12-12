@@ -37,6 +37,9 @@ public struct YouSummary: Decodable, Equatable, Sendable {
     public var hours: [Int64]
     public var medianWords: Int64
     public var streak: YouStreak
+    /// Averages per day since the person's history began; zeros from
+    /// older computers.
+    public var daily: YouDaily
     public var devices: [YouCount]
     public var agents: [YouCount]
     public var models: [YouCount]
@@ -56,6 +59,7 @@ public struct YouSummary: Decodable, Equatable, Sendable {
         hours: [Int64] = Array(repeating: 0, count: 24),
         medianWords: Int64 = 0,
         streak: YouStreak = YouStreak(),
+        daily: YouDaily = YouDaily(),
         devices: [YouCount] = [],
         agents: [YouCount] = [],
         models: [YouCount] = [],
@@ -73,6 +77,7 @@ public struct YouSummary: Decodable, Equatable, Sendable {
         self.hours = Self.padded(hours)
         self.medianWords = medianWords
         self.streak = streak
+        self.daily = daily
         self.devices = devices
         self.agents = agents
         self.models = models
@@ -81,7 +86,7 @@ public struct YouSummary: Decodable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case range, since, until, offset, totals, previous, days, hours, streak
+        case range, since, until, offset, totals, previous, days, hours, streak, daily
         case devices, agents, models, projects, app
         case historySince = "history_since"
         case medianWords = "median_words"
@@ -100,6 +105,7 @@ public struct YouSummary: Decodable, Equatable, Sendable {
         hours = Self.padded(try container.decodeIfPresent([Int64].self, forKey: .hours) ?? [])
         medianWords = try container.decodeIfPresent(Int64.self, forKey: .medianWords) ?? 0
         streak = try container.decodeIfPresent(YouStreak.self, forKey: .streak) ?? YouStreak()
+        daily = try container.decodeIfPresent(YouDaily.self, forKey: .daily) ?? YouDaily()
         devices = try container.decodeIfPresent([YouCount].self, forKey: .devices) ?? []
         agents = try container.decodeIfPresent([YouCount].self, forKey: .agents) ?? []
         models = try container.decodeIfPresent([YouCount].self, forKey: .models) ?? []
@@ -266,6 +272,36 @@ public struct YouStreak: Codable, Equatable, Sendable {
     public init(current: Int64 = 0, longest: Int64 = 0) {
         self.current = current
         self.longest = longest
+    }
+}
+
+/// Averages per day over the days since the person's history began, so
+/// days before they started never pull an average down.
+public struct YouDaily: Decodable, Equatable, Sendable {
+    /// Days counted, today included; zero without any history.
+    public var days: Int64
+    /// The person's estimated time a day.
+    public var activeMs: Int64
+    /// The agents' estimated time a day.
+    public var agentMs: Int64
+
+    public init(days: Int64 = 0, activeMs: Int64 = 0, agentMs: Int64 = 0) {
+        self.days = days
+        self.activeMs = activeMs
+        self.agentMs = agentMs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case days
+        case activeMs = "active_ms"
+        case agentMs = "agent_ms"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        days = try container.decodeIfPresent(Int64.self, forKey: .days) ?? 0
+        activeMs = try container.decodeIfPresent(Int64.self, forKey: .activeMs) ?? 0
+        agentMs = try container.decodeIfPresent(Int64.self, forKey: .agentMs) ?? 0
     }
 }
 

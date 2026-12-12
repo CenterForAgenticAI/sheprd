@@ -212,7 +212,7 @@ impl SheprdWindow {
                 Some(AgentStatus::Working | AgentStatus::Blocked) => Status::Working,
                 _ => Status::Starting,
             };
-            changed |= pane.session.set_observed_status(status);
+            changed |= pane.set_observed_status(status);
         }
         self.prepare_chat_visuals(window, cx);
         let font = self.chat_font();

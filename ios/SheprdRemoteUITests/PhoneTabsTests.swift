@@ -1,8 +1,8 @@
 import UIKit
 import XCTest
 
-/// A phone's tabs: the avatar opens the account sheet, New Workspace sits
-/// in the bar above the tabs and folds into a + as the list scrolls down,
+/// A phone's tabs: the avatar opens the account sheet, Ask and New
+/// Workspace sit in the bar above the tabs and hide as the list scrolls down,
 /// and the Search tab finds chats and GitHub items.
 final class PhoneTabsTests: XCTestCase {
     @MainActor
@@ -13,21 +13,28 @@ final class PhoneTabsTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-gitHubDemo", "YES", "-AppleLanguages", "(en)"]
         app.launch()
 
-        let newWorkspace = app.buttons["newWorkspace"].firstMatch
-        XCTAssertTrue(newWorkspace.waitForExistence(timeout: 10))
-        XCTAssertEqual(newWorkspace.label, "New Workspace")
-        attach(app, "Home, New Workspace across the bar")
+        XCTAssertTrue(app.buttons["newWorkspace"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["newWorkspace"].firstMatch.label, "New Workspace")
+        let ask = app.buttons["ask"].firstMatch
+        XCTAssertTrue(ask.exists)
+        attach(app, "Home, Ask across the bar")
 
-        // Scrolling down folds it into a + beside the minimized tabs: it
-        // leaves its bar above them for their row, still a tap away.
-        let above = newWorkspace.frame
+        // Search is a button of its own beside the tabs, not one of them.
+        let search = app.buttons["Search"].firstMatch
+        let gitHub = app.buttons["GitHub"].firstMatch
+        XCTAssertGreaterThan(search.frame.minX - gitHub.frame.maxX, 8)
+
+        // Scrolling down hides it, with nothing left between the minimized
+        // tab and Search; a tap on that tab brings it back with the tabs.
         app.swipeUp(velocity: .fast)
-        let folded = expectation(for: NSPredicate { _, _ in
-            newWorkspace.exists && newWorkspace.frame.minY >= above.maxY
-        }, evaluatedWith: nil)
-        wait(for: [folded], timeout: 5)
-        XCTAssertTrue(newWorkspace.isHittable)
-        attach(app, "Home scrolled, New Workspace folded")
+        let hidden = expectation(for: NSPredicate { _, _ in !ask.exists || !ask.isHittable }, evaluatedWith: nil)
+        wait(for: [hidden], timeout: 5)
+        XCTAssertFalse(app.buttons["newWorkspace"].firstMatch.exists)
+        attach(app, "Home scrolled, Ask hidden")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.13, dy: 0.94)).tap()
+        let back = expectation(for: NSPredicate { _, _ in ask.exists && ask.isHittable }, evaluatedWith: nil)
+        wait(for: [back], timeout: 5)
+        attach(app, "Home scrolled, Ask back")
         app.swipeDown(velocity: .fast)
 
         // The avatar opens the account sheet.
@@ -44,6 +51,30 @@ final class PhoneTabsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Pull Requests"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Issues"].exists)
         attach(app, "Search: relay")
+    }
+
+    /// What is typed in the quick question stays when it is closed, and a
+    /// question the demo cannot ask says why and keeps its words.
+    @MainActor
+    func testAskKeepsItsWords() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+        let ask = app.buttons["ask"].firstMatch
+        XCTAssertTrue(ask.waitForExistence(timeout: 10))
+        ask.tap()
+        let field = app.descendants(matching: .any)["askField"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        field.typeText("Which flags?")
+        attach(app, "Ask, typed")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(ask.waitForExistence(timeout: 5))
+        ask.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "Which flags?")
     }
 
     @MainActor

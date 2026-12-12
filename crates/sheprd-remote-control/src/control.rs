@@ -534,6 +534,9 @@ pub enum Request {
     /// Owner kill switch: stops every active share and closes guest streams
     /// without touching agents or paired phones.
     ShareStopAll,
+    /// The `sheprd modal secret` cards open in Sheprd, for phones to answer
+    /// (`vault::Offer`). An older daemon closes without answering.
+    SecretRequests(vault::Offer),
     /// A commit or tag to sign on a paired device (`signing`). An older
     /// daemon closes without answering.
     Signing(signing::Ask),
@@ -601,6 +604,10 @@ pub enum Response {
     /// The relays the daemon listens on, its own and those shared with it.
     Relays {
         relays: Vec<String>,
+    },
+    /// Which of the offered secret requests phones answered.
+    SecretRequests {
+        answered: Vec<vault::Answered>,
     },
     AppUpdate {
         /// A phone asked to update since the last report. Taken by reading.

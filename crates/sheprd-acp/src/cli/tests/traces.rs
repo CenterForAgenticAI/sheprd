@@ -93,17 +93,30 @@ fn traces_commands_and_their_options() {
             range: sheprd_traces::habits::Range::Year,
             host: None,
             card: None,
+            design: sheprd_traces::habits::card::Design::Classic,
             json: true,
         }))
     );
     assert_eq!(
-        parse(args(&["traces", "habits", "--card", "/tmp/you.png"])),
+        parse(args(&[
+            "traces",
+            "habits",
+            "--card",
+            "/tmp/you.png",
+            "--design",
+            "receipt"
+        ])),
         Ok(Parsed::Traces(Command::Habits {
             range: sheprd_traces::habits::Range::Month,
             host: None,
             card: Some("/tmp/you.png".into()),
+            design: sheprd_traces::habits::card::Design::Receipt,
             json: false,
         }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "habits", "--design", "poster"])),
+        Err(Error::MissingValue("--design"))
     );
     assert_eq!(
         parse(args(&["traces", "habits", "--range", "24h"])),
