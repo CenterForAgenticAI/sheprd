@@ -82,6 +82,12 @@ the phone's offset from UTC. The daemon reads its computer's index read-only;
 without an index the summary is empty. Times are Unix milliseconds and costs
 are US dollars.
 
+The computer groups replies by session, chart interval, model, and speed
+before sending the summary. The phone never downloads the session history
+for Cost or Tokens. On iPhone and iPad, if the connection changes during
+a read, the screen requests the summary on the new connection and ignores
+late answers from the old one.
+
 ### Sharing the cost
 
 The phones' **Cost** and **Tokens** pages share a cost card of exactly what
