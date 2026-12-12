@@ -12556,6 +12556,7 @@ dependencies = [
  "sheprd-review",
  "sheprd-rex",
  "sheprd-session",
+ "sheprd-t3",
  "sheprd-terminal",
  "sheprd-tmux",
  "sheprd-traces",
