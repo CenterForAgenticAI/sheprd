@@ -121,9 +121,12 @@ impl SheprdWindow {
                 notes,
                 release_notes(),
             ))
+            // Both rows wrap so a large UI font never pushes the credit into OK
+            // or past the box; OK then takes a row of its own, on the right.
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap(px(12.))
@@ -132,6 +135,7 @@ impl SheprdWindow {
                         div()
                             .debug_selector(|| "about-copyright".into())
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(4.))
                             .min_w_0()
@@ -158,6 +162,7 @@ impl SheprdWindow {
                             .id("about-close")
                             .debug_selector(|| "about-close".into())
                             .flex_none()
+                            .ml_auto()
                             .px(px(18.))
                             .py(px(6.))
                             .rounded(px(crate::config::corners::CONTROL))

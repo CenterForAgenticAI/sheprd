@@ -112,6 +112,31 @@ fn about_box_shows_build_identity_and_opens_links(cx: &mut TestAppContext) {
     }
 }
 
+/// At a large UI font the footer wraps rather than running past the box or
+/// under OK.
+#[gpui::test]
+fn large_text_keeps_the_footer_inside_the_box(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    view.update(cx, |view, _| view.config.ui.size = 20.);
+    for width in [800., 360.] {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.open_about(window, cx)));
+        cx.simulate_resize(size(px(width), px(700.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let about = cx.debug_bounds("about").unwrap();
+        let close = cx.debug_bounds("about-close").unwrap();
+        let parts = ["about-copyright", "about-author", "about-twitter"]
+            .map(|selector| cx.debug_bounds(selector).unwrap());
+        for row in parts.iter().chain([&close]) {
+            assert!(row.left() >= about.left() && row.right() <= about.right());
+            assert!(row.top() >= about.top() && row.bottom() <= about.bottom());
+        }
+        for part in parts {
+            assert!(!part.intersects(&close), "{part:?} overlaps OK {close:?}");
+        }
+        cx.simulate_keystrokes("escape");
+    }
+}
+
 /// A release links its own notes; a source build, which has none, all of them.
 #[test]
 fn release_notes_follow_the_build() {
