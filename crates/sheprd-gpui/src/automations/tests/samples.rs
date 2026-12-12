@@ -29,7 +29,12 @@ fn samples_tab_lists_built_in_samples_and_toggles_script_preview(cx: &mut gpui::
     assert!(cx.debug_bounds("automations-samples").is_some());
     assert!(cx.debug_bounds("automations-sample-repo").is_some());
     click(cx, "automations-sample-repo");
-    assert!(cx.debug_bounds("automations-sample-repo-list").is_some());
+    let button = cx.debug_bounds("automations-sample-repo").unwrap();
+    let list = cx.debug_bounds("automations-sample-repo-list").unwrap();
+    assert!(
+        list.top() >= button.bottom(),
+        "{list:?} overlaps {button:?}"
+    );
     click(cx, "automations-sample-repo-option-0");
     assert!(cx.debug_bounds("automations-sample-repo-list").is_none());
     for sample in sheprd_automation::samples::ALL {
