@@ -68,9 +68,9 @@ struct Composer: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if let nextStep {
+            if let nextStep, case let suggestions = nextStep.suggestions(shortcuts: model.shortcuts.offered), !suggestions.isEmpty {
                 NextStepCard(
-                    texts: nextStep.texts,
+                    suggestions: suggestions,
                     send: { sendNext($0) },
                     edit: { editNext($0, of: nextStep) },
                     dismiss: { model.spentNextSteps[key] = nextStep.entry }
@@ -186,7 +186,7 @@ struct Composer: View {
         AttachMenu(
             clipboardHasImage: clipboardHasImage,
             full: pictures.count >= 4,
-            shortcuts: model.shortcuts.visible.filter(\.isUsable),
+            shortcuts: model.shortcuts.offered,
             readOnly: readOnly,
             paste: pastePhotos,
             choose: { choosingPhotos = true },
@@ -459,16 +459,19 @@ struct Composer: View {
         }
     }
 
-    /// Sends one of the agent's suggested next messages as the send button would.
-    private func sendNext(_ text: String) {
-        draft = text
+    /// Sends one of the agent's suggested next messages as the send button
+    /// would; one naming a shortcut counts as a use of it, as picking it
+    /// from the menu does.
+    private func sendNext(_ suggestion: NextStep.Suggestion) {
+        if let shortcut = suggestion.shortcut { model.shortcuts.recordUse(shortcut) }
+        draft = suggestion.text
         sendPrompt()
     }
 
     /// Puts one of `offer`'s suggested next messages in the field to change first.
-    private func editNext(_ text: String, of offer: NextStep.Offer) {
+    private func editNext(_ suggestion: NextStep.Suggestion, of offer: NextStep.Offer) {
         model.spentNextSteps[key] = offer.entry
-        draft = text
+        draft = suggestion.text
         focused = true
     }
 
@@ -497,7 +500,7 @@ struct Composer: View {
                 var ids: [String] = []
                 for picture in sentPictures { ids.append(try await uploaded(picture)) }
                 if !sentPictures.isEmpty { store.uploaded(outgoing) }
-                problem = await model.fleet.send(.prompt(text: text, attachments: ids), to: key)
+                problem = await model.fleet.send(.prompt(text: text, attachments: ids, shortcuts: model.shortcuts.hints), to: key)
             } catch {
                 problem = error.localizedDescription
             }

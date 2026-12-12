@@ -950,7 +950,7 @@ impl SheprdWindow {
                 path: path.to_string_lossy().into_owned(),
             })
             .collect();
-        let origin = Some(pane.target.origin());
+        let origin = Some(pane.target.origin(cx));
         match pane.send(Command::Prompt {
             attachments,
             origin,
