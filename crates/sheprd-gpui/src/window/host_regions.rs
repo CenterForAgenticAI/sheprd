@@ -179,6 +179,23 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let content = self.region_content(region, window, cx);
+        // A region sits outside the main body, whose root handles Tab and
+        // Escape for the chrome regions (`chrome_focus_key`); without its own
+        // listener, Escape would leave focus in a panel or bar it reached.
+        div()
+            .size_full()
+            .capture_key_down(cx.listener(Self::chrome_focus_key))
+            .child(content)
+            .into_any_element()
+    }
+
+    fn region_content(
+        &mut self,
+        region: Region,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match region {
             Region::ActivityBar | Region::ActivityBarWithEditor if self.activity_bar_leads() => {
                 self.region_root()

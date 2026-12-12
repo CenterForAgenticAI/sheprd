@@ -113,3 +113,40 @@ fn removing_the_panel_region_restores_the_body_panel(cx: &mut TestAppContext) {
     draw(&shell, cx);
     assert!(view.read_with(cx, |view, _| view.hosted_panel));
 }
+
+/// Escape returns the keyboard to the terminal from the hosted panel, which
+/// sits outside the main body's own key handling.
+#[gpui::test]
+fn escape_leaves_the_hosted_panel(cx: &mut TestAppContext) {
+    use crate::window::chrome_focus::Region as Chrome;
+    let (shell, cx) = shell(cx);
+    let view = shell.read_with(cx, |shell, _| shell.view.clone());
+    // Focus events reach listeners only in the active window.
+    cx.update(|window, _| window.activate_window());
+    draw(&shell, cx);
+    view.update(cx, |view, _| view.chrome_region = Some(Chrome::ModPanel));
+    draw(&shell, cx);
+    // The region's first stop takes focus on the next frame, which the test
+    // window does not run; move it here, as the classic panel's test does.
+    cx.update(|window, cx| window.focus_next(cx));
+    draw(&shell, cx);
+    let focused = |view: &Entity<SheprdWindow>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.read(cx).focus.is_focused(window))
+    };
+    assert!(!focused(&view, cx), "a panel control holds the keyboard");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.chrome_region),
+        Some(Chrome::ModPanel)
+    );
+
+    let keystroke = crate::keymap::parse_keystroke("escape").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    draw(&shell, cx);
+    assert_eq!(view.read_with(cx, |view, _| view.chrome_region), None);
+    assert!(focused(&view, cx), "Escape gives the terminal the keyboard");
+}
