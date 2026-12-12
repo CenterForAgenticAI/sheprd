@@ -241,22 +241,40 @@ struct ShareSessionView: View {
         let relays = destinations
         if let overview, !relays.isEmpty {
             let selected = choice.relay ?? overview.relay ?? ""
-            if relays.count > 1 || !relays.contains(selected) {
-                Picker("Relay", selection: Binding(get: { selected }, set: selectRelay)) {
-                    if !relays.contains(selected) {
-                        Text("Choose…").tag(selected).disabled(true)
-                    }
-                    ForEach(relays, id: \.self) { relay in
-                        Text(relayName(relay)).tag(relay)
-                            .disabled(overview.relays == nil && relay != overview.relay)
-                    }
+            let available = relays.contains(selected)
+            let value = available ? relayName(selected) : "Choose…"
+            let selectable = relays.count > 1 || !available
+            let label = HStack(spacing: Tokens.Space.xs) {
+                Text("Relay").fixedSize().foregroundStyle(Color.primary)
+                Spacer(minLength: Tokens.Space.l)
+                Text(value).lineLimit(1)
+                if selectable {
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote)
                 }
-                .pickerStyle(.menu)
-                .truncationMode(.middle)
+            }
+            if selectable {
+                Menu {
+                    Picker("Relay", selection: Binding(get: { selected }, set: selectRelay)) {
+                        if !available {
+                            Text("Choose…").tag(selected).disabled(true)
+                        }
+                        ForEach(relays, id: \.self) { relay in
+                            Text(relayName(relay)).tag(relay)
+                                .disabled(overview.relays == nil && relay != overview.relay)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    label
+                        .foregroundStyle(.tint)
+                        .frame(minHeight: Tokens.Size.tapTargetIOS)
+                        .contentShape(.rect)
+                }
+                .listRowInsets(.vertical, 0)
+                .accessibilityIdentifier("share-relay")
                 .disabled(creating || addingRelay)
             } else {
-                LabeledContent("Relay", value: relayName(selected))
-                    .lineLimit(1).truncationMode(.middle)
+                label.foregroundStyle(.secondary)
             }
         }
     }
@@ -599,7 +617,7 @@ struct ShareSessionView: View {
 private extension SessionShare.Overview {
     /// One share three people are reading, for the sample chat.
     static func sample(relay: String?) -> Self {
-        let live = "https://live.example.org"
+        let live = "https://live.example.org/teams/engineering/remote-session-sharing"
         let snapshots = "https://relay.sheprd.org"
         let selected = relay ?? live
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
