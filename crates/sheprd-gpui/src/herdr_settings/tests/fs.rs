@@ -33,13 +33,16 @@ pub(super) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> io::R
     }
 }
 
-/// [`std::fs::create_dir`], the folder its owner's alone.
+/// [`std::fs::create_dir`], the folder its owner's alone. Only Unix tests
+/// make folders.
+#[cfg(unix)]
 pub(super) fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
     std::fs::create_dir(&path)?;
     private(path.as_ref(), 0o700)
 }
 
 /// [`std::fs::create_dir_all`], each folder it made its owner's alone.
+#[cfg(unix)]
 pub(super) fn create_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     let made: Vec<&Path> = path

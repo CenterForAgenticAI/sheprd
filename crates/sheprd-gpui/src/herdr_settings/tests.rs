@@ -23,10 +23,16 @@ mod theme_palettes;
 /// A folder for a test's config, its owner's alone: loading refuses a
 /// config that group or others can write, whatever the umask.
 fn tempdir() -> std::io::Result<tempfile::TempDir> {
-    let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
-    builder.permissions(std::fs::Permissions::from_mode(0o700));
-    builder.tempdir()
+    {
+        tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+    }
+    #[cfg(not(unix))]
+    {
+        tempfile::tempdir()
+    }
 }
 
 fn parsed(text: &str) -> Result<Settings, Error> {
