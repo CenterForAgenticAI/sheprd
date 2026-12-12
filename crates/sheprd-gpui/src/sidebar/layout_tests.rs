@@ -247,13 +247,6 @@ pub(crate) struct PaintedText {
 // inspect the glyph stream used by paint, not just the cached backing string.
 pub(crate) struct ProbeText(pub SharedString);
 
-impl IntoElement for ProbeText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for ProbeText {
     type RequestLayoutState = TextLayout;
     type PrepaintState = ();
