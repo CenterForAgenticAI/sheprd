@@ -121,8 +121,8 @@ impl SheprdWindow {
                         visuals,
                         cx,
                     ),
-                    Part::Html { code } => {
-                        self.render_chat_html(pane_id, entry, index, code, visuals, cx)
+                    Part::Html { code, writing } => {
+                        self.render_chat_html(pane_id, (entry, index), code, *writing, visuals, cx)
                     }
                     Part::Luau { code } => {
                         self.render_chat_luau(pane_id, entry, index, code, visuals, cx)
