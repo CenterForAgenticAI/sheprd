@@ -208,8 +208,8 @@ the same change.
   `AccountButton` each tab's header or bar ends with: its sheet opens half
   height on the quick section and scrolls up into every setting, and settings
   pages open inside it. An iPhone also has a Search tab, apart at the bottom
-  right, in a button of its own (the `.search` role on iOS 26, `.prominent`
-  from iOS 27, which no longer sets `.search` apart), instead of a search field
+  right, in a button of its own (`Tab(role: .search)` with `.searchable` on
+  the tab view, which sets it apart on iOS 26 and 27), instead of a search field
   on each tab; it is not one of the four. A full view opens as a pushed
   screen or a sheet, with the push of [Motion](#motion). The tabs are labeled
   the same on iPhone, iPad, and Android.

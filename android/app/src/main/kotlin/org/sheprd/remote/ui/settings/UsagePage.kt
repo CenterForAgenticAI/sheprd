@@ -41,6 +41,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -62,8 +64,8 @@ enum class UsageView(val label: String, val metric: UsageMetric?) {
 }
 
 /**
- * Cost and token activity per computer or across all of them, plan limits, and your own prompting habits.
- * [share] carries the You range and the shown computer to the top bar's Share on X action.
+ * Cost and token activity across every paired computer or for one machine, plan limits, and your own prompting habits.
+ * [share] carries the You range and the You tab's computer to the top bar's Share on X action.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,7 +124,7 @@ fun UsagePage(fleet: FleetController, share: UsageShareSelection = rememberUsage
                 }
                 view == UsageView.YOU || metric == null ->
                     UsageYouContent(fleet = fleet, range = youRange, onDevice = { share.device = it })
-                else -> UsageActivityContent(fleet = fleet, metric = metric, range = range, onDevice = { share.device = it })
+                else -> UsageActivityContent(fleet = fleet, metric = metric, range = range)
             }
         }
     }
@@ -152,7 +154,7 @@ private fun LimitsView(fleet: FleetController) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, range: UsageRange, onDevice: (String) -> Unit) {
+private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, range: UsageRange) {
     val state by fleet.state.collectAsState()
     val entries by UsageActivityStore.entries.collectAsState()
     val limitEntries by ProviderUsageStore.entries.collectAsState()
@@ -167,19 +169,17 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
 
     val machines = state.machines
     fun isOnline(status: MachineLinkState) = state.demoMode || status == MachineLinkState.ONLINE
-    var chosenDevice by rememberSaveable { mutableStateOf<String?>(null) }
-    var allComputers by rememberSaveable { mutableStateOf(false) }
-    val picked = machines.firstOrNull { it.computer.device == chosenDevice }
-        ?: machines.firstOrNull { isOnline(it.status) }
-        ?: machines.first()
-    var host by rememberSaveable(if (allComputers) ALL_COMPUTERS else picked.computer.device) { mutableStateOf<String?>(null) }
+    // Cost and Tokens always cover every paired computer; only a machine is picked.
+    val picked = machines.firstOrNull { isOnline(it.status) } ?: machines.first()
+    var host by rememberSaveable { mutableStateOf<String?>(null) }
     val devices = machines.map { it.computer.device }
     val onlineDevices = machines.filter { isOnline(it.status) }.map { it.computer.device }
-    // With every computer and no machine picked, the page shows their sum; with
-    // a machine picked, it reads that machine from the computer that counts it
-    // in this range, once the computers' summaries of the range name it.
-    val combining = allComputers && host == null && machines.size > 1
-    val machineAcross = allComputers && host != null && machines.size > 1
+    // With several computers and no machine picked, the page shows their sum;
+    // with a machine picked, it reads that machine from the computer that counts
+    // it in this range, once the computers' summaries of the range name it.
+    val several = machines.size > 1
+    val combining = several && host == null
+    val machineAcross = several && host != null
     val owner = host?.takeIf { machineAcross }
         ?.let { UsageActivityStore.owner(entries, it, range, devices) }
         ?.let { owner -> machines.firstOrNull { it.computer.device == owner } }
@@ -188,7 +188,6 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
     val device = machine.computer.device
     val online = isOnline(machine.status)
     val key = UsageActivityKey(device, range, host)
-    LaunchedEffect(device) { onDevice(device) }
     val entry = if (combining || findingOwner) null else entries[key]
     val combined = if (combining) UsageActivityStore.combined(entries, range, devices) else null
 
@@ -244,14 +243,8 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
                     if ((entry?.loading == true || combinedLoading) && !pulling) {
                         LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 8.dp))
                     }
-                    UsagePickers(
-                        computers = machines.map { Triple(it.computer.device, it.computer.name, isOnline(it.status)) },
-                        device = if (allComputers) null else device,
-                        onDevice = { picked ->
-                            allComputers = picked == null
-                            if (picked != null) chosenDevice = picked
-                        },
-                        machines = if (allComputers) {
+                    MachinePicker(
+                        machines = if (several) {
                             UsageActivityStore.allMachines(entries, range, devices).map { it.id to it.label }
                         } else {
                             (summary ?: lastShown.value)?.machines.orEmpty().map { it.id to it.label }
@@ -261,7 +254,7 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
                     )
                 }
             }
-            val providers = if (allComputers) {
+            val providers = if (several) {
                 emptyList()
             } else {
                 limitEntries[device]?.usage?.takeIf { it.enabled }?.sortedProviders(nowMs).orEmpty()
@@ -386,46 +379,44 @@ private fun LazyListScope.activityItems(
     }
 }
 
-/** The computer picker, with all of them as a choice, and the fleet machine filter. */
+/** The Cost and Tokens machine filter: all machines, summed, or one; hidden while there is only one. */
 @Composable
-internal fun UsagePickers(
-    computers: List<Triple<String, String, Boolean>>,
-    /** The picked computer, null for all of them. */
-    device: String?,
-    onDevice: (String?) -> Unit,
-    machines: List<Pair<String, String>>,
-    host: String?,
-    onHost: (String?) -> Unit,
-    /** Whether "All computers" is a choice; You reads one computer's history. */
-    offersAll: Boolean = true,
-) {
-    if (computers.size <= 1 && machines.size <= 1 && host == null) return
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (computers.size > 1) {
-            PickerChip(
-                label = if (device == null) "All computers" else computers.firstOrNull { it.first == device }?.second ?: "Computer",
-                options = (if (offersAll) listOf(Triple(null, "All computers", true)) else emptyList()) +
-                    computers.map { (id, name, online) -> Triple(id, if (online) name else "$name (offline)", online) },
-                onPick = onDevice,
-            )
-        }
-        if (machines.size > 1 || host != null) {
-            PickerChip(
-                label = machines.firstOrNull { it.first == host }?.second ?: if (host == null) "All machines" else "Machine",
-                options = listOf(Triple(null, "All machines", true)) + machines.map { Triple(it.first, it.second, true) },
-                onPick = onHost,
-            )
-        }
-    }
+internal fun MachinePicker(machines: List<Pair<String, String>>, host: String?, onHost: (String?) -> Unit) {
+    if (machines.size <= 1 && host == null) return
+    PickerChip(
+        label = machines.firstOrNull { it.first == host }?.second ?: if (host == null) "All machines" else "Machine",
+        description = "Machine",
+        options = listOf(Triple(null, "All machines", true)) + machines.map { Triple(it.first, it.second, true) },
+        onPick = onHost,
+    )
+}
+
+/** The You tab's computer picker, one computer at a time; hidden while there is only one. */
+@Composable
+internal fun ComputerPicker(computers: List<Triple<String, String, Boolean>>, device: String, onDevice: (String) -> Unit) {
+    if (computers.size <= 1) return
+    PickerChip(
+        label = computers.firstOrNull { it.first == device }?.second ?: "Computer",
+        description = "Computer",
+        options = computers.map { (id, name, online) -> Triple(id, if (online) name else "$name (offline)", online) },
+        onPick = { picked -> picked?.let(onDevice) },
+    )
 }
 
 @Composable
-private fun PickerChip(label: String, options: List<Triple<String?, String, Boolean>>, onPick: (String?) -> Unit) {
+private fun PickerChip(
+    label: String,
+    /** What the chip picks, read by TalkBack before the current choice. */
+    description: String,
+    options: List<Triple<String?, String, Boolean>>,
+    onPick: (String?) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         FilterChip(
             selected = false,
             onClick = { open = true },
+            modifier = Modifier.semantics { contentDescription = "$description: $label" },
             label = { Text(label, maxLines = 1) },
             trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
         )
@@ -443,6 +434,3 @@ private fun PickerChip(label: String, options: List<Triple<String?, String, Bool
         }
     }
 }
-
-/** The saveable key of the machine filter while every computer is picked; no device id is empty. */
-private const val ALL_COMPUTERS = ""

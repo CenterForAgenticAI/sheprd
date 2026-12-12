@@ -39,6 +39,29 @@ supported by the Windows desktop.
 A few commands work from files alone and
 need no running app; they say so below.
 
+## A second app
+
+One Sheprd app is the primary: it owns the control socket, the saved tabs,
+and the app's state files (drafts, worktree notes, window layout, and the
+like), and runs the updater and the services that act for the whole
+computer. Launching Sheprd again on Linux or Windows brings that app
+forward. `sheprd --new-instance` starts a secondary app beside it instead:
+it shows the same daemons and terminals, and opens with the primary's tabs
+and state as they were, but saves none of its changes, does not update
+itself, and does not answer `sheprd COMMAND`, which keeps going to the
+primary. Its window title ends in "(Secondary)", and it says so as it opens.
+Any launch that finds another app answering on the control socket starts
+as a secondary in the same way.
+
+A secondary reads each daemon's device tags, text shortcuts, and favorite
+agents, but keeps its own edits to them to itself, so they end when it
+quits. Marking an agent read reaches its daemon from either app, as it
+does from a phone: the agent was read either way.
+Denying a usage panel's Keychain access there still takes the grant out
+of the saved copy, so a later launch never reads that item without asking,
+and machines added over Bluetooth connect through their relays from either
+app.
+
 On Windows, `sheprd.exe` is a console program, so a shell waits for it and
 sees its exit code; the installers put its directory on `PATH`. The Start menu
 opens `sheprd-launcher.exe` instead, which starts it without a console
@@ -766,7 +789,7 @@ sheprd fleet update
 | `mod reload NAME` | Read a mod's files again now, starting it over. Exits 5 when no mod of that name runs |
 | `mod open NAME` | Show a mod's activity bar app in the window's body. Exits 5 when no running mod of that name has one, 8 while the activity bar is off |
 | `mod panel [show\|hide\|toggle]` | The panel of mod sections on the window's right: whether it shows and which mods have a section, or show, hide, or toggle it (also the `toggle_mod_panel` command) |
-| `mod logs NAME [--lines N]` | The last lines (default 50, at most 200) the mod wrote with `herdr.log`. Exits 4 when there are none |
+| `mod logs NAME [--lines N]` | The last lines (default 50, at most 200) the mod wrote with `sheprd.log`. Exits 4 when there are none |
 | `mod check DIR` | Load a mod folder, run its `init` and `view` once against an empty state, and report what it draws. Runs here; Sheprd need not run. Exits 1 with the error and its line when the mod is invalid |
 
 Mods are folders of sandboxed Luau in `<config>/sheprd/gpui-mods/` that add

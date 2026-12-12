@@ -36,7 +36,7 @@ fn a_closed_html_fence_becomes_a_page_and_an_open_one_stays_code() {
 
 #[test]
 fn an_agent_luau_fence_becomes_a_component_and_a_plain_one_stays_code() {
-    let fence = "```sheprd-luau\nreturn herdr.mod { view = function() end }\n```";
+    let fence = "```sheprd-luau\nreturn sheprd.mod { view = function() end }\n```";
     let (_, shape) = message(&format!("Try it:\n{fence}\nDone."));
     assert_eq!(shape, ["text:Try it:", "luau", "text:Done."]);
     let (_, shape) = message("```luau\nlocal x = 1\n```");
@@ -279,4 +279,40 @@ fn a_live_page_fits_its_content_and_holds_its_result_for_a_click(cx: &mut TestAp
     assert_eq!(composer(cx), "The page sent a result: \"Then C\"");
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-page-add-result").is_none());
+}
+
+/// A page out of view when its preview was due gets it once it shows
+/// again, though its content, and so its height, never changes.
+#[gpui::test]
+fn a_page_that_laid_out_is_previewed_once_it_shows(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, said("Look:\n```html\n<p>hi</p>\n```"), cx);
+    let pane = chat_pane(&view, cx);
+    let key = PageKey {
+        entry: EntryId(1),
+        part: 1,
+    };
+    let (laid_out, loading) = (TabId::panel(1), TabId::panel(2));
+    view.update(cx, |view, _| {
+        let chat = view.chats.pane_mut(&pane).unwrap();
+        chat.pages.push(ChatPage {
+            sized: true,
+            ..ChatPage::new(key, laid_out)
+        });
+        chat.pages
+            .push(ChatPage::new(PageKey { part: 2, ..key }, loading));
+    });
+    let previewed = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let pages = &view.chats.pane(&pane).unwrap().pages;
+            (pages[0].previewed, pages[1].previewed)
+        })
+    };
+    view.update(cx, |view, cx| view.preview_shown_chat_pages(&[], cx));
+    assert_eq!(previewed(cx), (false, false), "nothing shows");
+    view.update(cx, |view, cx| {
+        view.preview_shown_chat_pages(&[laid_out, loading], cx);
+    });
+    assert_eq!(previewed(cx), (true, false), "only one that laid out");
 }

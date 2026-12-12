@@ -48,6 +48,23 @@ files themselves stay where they were sent and are fetched when you open one,
 so that needs their computer to be connected. A computer needs a `sheprd-acp`
 with the `library` command; an older one is named on the page.
 
+## Previews of pages and links
+
+Pictures get a thumbnail as they are kept. An HTML page has no picture until it
+shows: the first time a chat draws one live (macOS and Linux X11), Sheprd takes
+a picture of its top left corner and keeps it as the page's thumbnail. A link
+gets the picture its site gives for links to it (`og:image`, else
+`twitter:image`) once a chat's **Shared here** lists it. Asking a site tells it
+this computer's address, so only public sites are asked, never this computer
+or its networks, redirects included, with no cookies and bounded answers.
+Settings > Chat > **Link previews** (`chat.link_previews`, on by default) turns
+that off. A preview made on any computer reaches the others, like any
+thumbnail.
+
+In **Shared here**, pictures and pages are cards, a page marked **HTML**. The
+newest link with a preview shows it large above its line, and older ones show
+it small at the right of theirs.
+
 ## Purging old files
 
 **Purge…** shows how much the copies older than 30, 90, or 180 days or a year
