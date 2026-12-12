@@ -38,7 +38,8 @@ pub(crate) fn is_secondary() -> bool {
 }
 
 /// Whether `args` ask for another app beside a running one rather than
-/// bringing that one forward.
+/// bringing that one forward, which only Linux and Windows launches do.
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) fn wants_new(args: &[std::ffi::OsString]) -> bool {
     args.iter().any(|arg| arg == NEW_INSTANCE)
 }
