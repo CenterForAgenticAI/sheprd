@@ -12434,6 +12434,7 @@ dependencies = [
 name = "sheprd-fleet-ffi"
 version = "0.1.0"
 dependencies = [
+ "moonframe-diagram",
  "p256 0.14.0",
  "serde",
  "serde_json",

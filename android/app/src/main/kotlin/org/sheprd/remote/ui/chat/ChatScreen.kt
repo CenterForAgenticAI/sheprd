@@ -63,6 +63,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -76,6 +78,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -122,6 +125,7 @@ import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.JumpToLatestFab
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.design.AnswerCard
+import org.sheprd.remote.ui.design.ComposerAction
 import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -134,6 +138,7 @@ private data class ChatScreenMeta(
     val link: MachineLinkState? = null,
     val computerName: String = "",
     val linkDiagnostic: String? = null,
+    val secrets: List<Home.Secret> = emptyList(),
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -167,6 +172,7 @@ fun ChatScreen(
                 link = computer?.status.takeUnless { st.demoMode },
                 computerName = computer?.computer?.name.orEmpty(),
                 linkDiagnostic = computer?.diagnostic,
+                secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
             )
         }.distinctUntilChanged()
     }
@@ -186,6 +192,11 @@ fun ChatScreen(
     val terminal = meta.terminal
     val workspace = meta.workspace
     val activeMachine = meta.activeMachine
+    // Kept once seen, so an answered card shows its receipt until the chat is left.
+    val askedSecrets = remember(key) { mutableStateListOf<Home.Secret>() }
+    LaunchedEffect(askedSecrets, meta.secrets) {
+        askedSecrets += meta.secrets.filter { new -> askedSecrets.none { it.id == new.id } }
+    }
     val title = meta.title
     val favoriteKey = item?.key ?: terminal?.let { t -> t.agent?.pane?.let { PaneKey(t.computer.device, it) } }
     val isFavorite = item?.favorite ?: terminal?.favorite ?: false
@@ -299,8 +310,10 @@ fun ChatScreen(
 
     val dismissedNext = NextStepDismissals.of(key)
     val composerEmpty = draft.isBlank() && pickedImages.isEmpty()
-    val nextStep = remember(transcript, composerEmpty, dismissedNext) {
-        NextStep.shown(transcript, composerEmpty = composerEmpty, dismissedEntry = dismissedNext)
+    val (dictation, dictate) = rememberDictation(key, { draft }, { draft = it }, { sendError = it })
+    val composerIdle = composerEmpty && !dictation.active
+    val nextStep = remember(transcript, composerIdle, dismissedNext) {
+        NextStep.shown(transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext)
     }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -368,8 +381,8 @@ fun ChatScreen(
         }
     }
 
-    // The latest prompt pins over the chat once scrolled above it; a title that only repeats
-    // its start merges the two into the session ribbon, as on iOS.
+    // The latest prompt pins over the chat once scrolled above it, unless the title only repeats
+    // its start: that title opens a panel with the whole prompt instead, as on iOS.
     val latestPromptIndex = remember(flatItems) { flatItems.indexOfLast { it is ChatListItem.Prompt } }
     val latestPrompt = (flatItems.getOrNull(latestPromptIndex) as? ChatListItem.Prompt)?.text
     val promptAbove by remember(latestPromptIndex) {
@@ -382,8 +395,13 @@ fun ChatScreen(
         val modeName = tr.modes?.let { m -> m.available.firstOrNull { it.id == m.current }?.name }
         listOfNotNull(tr.agent, modelName, modeName).joinToString(" · ")
     }
-    val promptVisible = !hideSessionRibbon && !promptsOnly && promptAbove && latestPrompt != null
-    val promptMerged = promptVisible && !ribbonLine.isNullOrEmpty() && latestPrompt?.let { ChatTitle.repeats(title, it) } == true
+    // Read from the transcript, not the rows still being laid out, so the bar opens settled.
+    val lastPromptText = remember(transcript?.entries) { ChatTitle.latestPrompt(transcript?.entries.orEmpty()) }
+    val titlePrompt = remember(title, lastPromptText) { lastPromptText?.takeIf { ChatTitle.repeats(title, it) } }
+    val promptVisible = !hideSessionRibbon && !promptsOnly && promptAbove && latestPrompt != null && titlePrompt == null
+    var showPromptPanel by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(titlePrompt == null) { if (titlePrompt == null) showPromptPanel = false }
+    var topBarHeight by remember { mutableIntStateOf(0) }
     fun revealLatestPrompt() {
         if (latestPromptIndex >= 0) scope.launch { listState.animateScrollToItem(latestPromptIndex) }
     }
@@ -391,19 +409,36 @@ fun ChatScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
             TopAppBar(
+                modifier = Modifier.onSizeChanged { topBarHeight = it.height },
                 title = {
                     Column {
-                        if (!promptMerged || workspace == null) {
+                        if (titlePrompt != null) {
+                            PromptTitle(title, open = showPromptPanel, onToggle = {
+                                keyboard?.hide()
+                                showPromptPanel = !showPromptPanel
+                            })
+                        } else {
                             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         }
-                        if (workspace != null) {
-                            Text(
-                                workspace.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                modifier = Modifier.clickable { onOpenWorkspace(WorkspaceKey(key.device, workspace.id)) },
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // The ribbon's signs of work, while the panel stands in for it.
+                            if (titlePrompt != null && transcript?.answering == true) WorkingOrbit(size = 11.dp)
+                            if (workspace != null) {
+                                Text(
+                                    workspace.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .clickable { onOpenWorkspace(WorkspaceKey(key.device, workspace.id)) },
+                                )
+                            }
+                            val running = transcript?.runningActivities ?: 0
+                            if (titlePrompt != null && running > 0) {
+                                Text("$running running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
                         }
                     }
                 },
@@ -455,7 +490,7 @@ fun ChatScreen(
             transcript?.let { tr ->
                 val ribbon = ribbonLine.orEmpty()
                 AnimatedVisibility(
-                    visible = !hideSessionRibbon,
+                    visible = !hideSessionRibbon && titlePrompt == null,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut(),
                 ) {
@@ -463,42 +498,24 @@ fun ChatScreen(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth().clickable { if (terminal == null) showSessionSheet = true },
                     ) {
-                        Column {
-                            AnimatedVisibility(
-                                visible = promptMerged,
-                                enter = expandVertically() + fadeIn(),
-                                exit = shrinkVertically() + fadeOut(),
-                            ) {
-                                latestPrompt?.let { prompt ->
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        shape = MaterialTheme.shapes.medium,
-                                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp),
-                                    ) {
-                                        PinnedPromptText(prompt, ::revealLatestPrompt, Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
-                                    }
-                                }
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (tr.answering) WorkingOrbit(size = 11.dp)
+                            Text(ribbon, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (tr.runningActivities > 0) {
+                                Text("${tr.runningActivities} running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                if (tr.answering) WorkingOrbit(size = 11.dp)
-                                Text(ribbon, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (tr.runningActivities > 0) {
-                                    Text("${tr.runningActivities} running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                }
-                                if (favoriteKey != null) {
-                                    IconButton(onClick = { toggleFavorite() }, modifier = Modifier.size(32.dp)) {
-                                        Icon(
-                                            if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
-                                            contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                                            tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
+                            if (favoriteKey != null) {
+                                IconButton(onClick = { toggleFavorite() }, modifier = Modifier.size(32.dp)) {
+                                    Icon(
+                                        if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
+                                        contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                                        tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
                                 }
                             }
                         }
@@ -654,6 +671,11 @@ fun ChatScreen(
                                 }
                             }
 
+                            items(askedSecrets, key = { "secret:${it.id}" }, contentType = { "secret" }) { secret ->
+                                val asked = meta.secrets.any { it.id == secret.id }
+                                CommandSecretCard(fleet, key, secret, activity, settings.requireBiometricLock, asked)
+                            }
+
                             // Queued / steered prompts, each as the person's prompt not yet sent
                             items(transcript.queued, key = { "queued:${it.id}" }, contentType = { "queued" }) { q ->
                                 QueuedPromptRow(
@@ -666,7 +688,7 @@ fun ChatScreen(
                     }
                 }
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = promptVisible && !promptMerged,
+                    visible = promptVisible,
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut() + shrinkVertically(),
                     modifier = Modifier.align(Alignment.TopCenter),
@@ -744,9 +766,11 @@ fun ChatScreen(
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
-                    ChatComposerCard(
+                    ChatComposer(
                         draft = draft,
                         onDraftChange = { next ->
+                            // Typing takes over from the voice, which would overwrite it.
+                            dictation.cancel()
                             draft = if (next.endsWith(" ")) {
                                 val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
                                 if (matchedId != null) {
@@ -761,15 +785,20 @@ fun ChatScreen(
                                 next
                             }
                         },
-                        placeholder = if (transcript?.readOnly == true) "Send to terminal" else "Message ${transcript?.agent ?: "agent"}",
-                        imageCount = pickedImages.size,
+                        placeholder = when {
+                            dictation.active -> "Listening…"
+                            transcript?.readOnly == true -> "Send to terminal"
+                            else -> "Message ${transcript?.agent ?: "agent"}"
+                        },
+                        images = pickedImages,
                         pasting = pasting,
-                        action = composerAction(answering = transcript?.answering == true, empty = composerEmpty),
+                        action = composerAction(answering = transcript?.answering == true, empty = composerEmpty, dictation = dictation.phase),
                         canSend = !sending && !pasting && !composerEmpty,
                         onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onPaste = ::pastePhotos,
                         shortcuts = remember(settings.shortcuts) { settings.shortcuts.usable() },
                         onUseShortcut = { shortcut ->
+                            dictation.cancel()
                             scope.launch {
                                 fleet.repository.updateSettings { s ->
                                     s.copy(shortcuts = s.shortcuts.recordingUse(shortcut.id, System.currentTimeMillis()))
@@ -785,26 +814,56 @@ fun ChatScreen(
                                 composerFocus.requestFocus()
                             }
                         },
-                        onClearImages = {
-                            val cleared = pickedImages
-                            pickedImages = emptyList()
-                            // A send under way may still be reading them; it discards them itself.
-                            if (!sending) ClipboardPictures.discard(context, cleared)
+                        onRemoveImage = { uri ->
+                            pickedImages = pickedImages - uri
+                            // A send under way may still be reading it; it discards it itself.
+                            if (!sending) ClipboardPictures.discard(context, listOf(uri))
                         },
-                        onSend = {
-                            // Clears only what was sent: words and pictures added meanwhile stay.
-                            val sentDraft = draft
-                            val sentImages = pickedImages
-                            submit(sentDraft.trim(), sentImages) {
-                                draft = draft.removePrefix(sentDraft)
-                                pickedImages = pickedImages - sentImages.toSet()
+                        onAction = {
+                            when (composerAction(transcript?.answering == true, composerEmpty, dictation.phase)) {
+                                ComposerAction.DICTATE -> {
+                                    sendError = null
+                                    dictate()
+                                }
+                                ComposerAction.STOP_DICTATING -> dictation.finish()
+                                ComposerAction.FINISH_DICTATING -> Unit
+                                ComposerAction.STOP -> scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) }
+                                ComposerAction.SEND -> {
+                                    // Clears only what was sent: words and pictures added meanwhile stay.
+                                    val sentDraft = draft
+                                    val sentImages = pickedImages
+                                    submit(sentDraft.trim(), sentImages) {
+                                        draft = draft.removePrefix(sentDraft)
+                                        pickedImages = pickedImages - sentImages.toSet()
+                                    }
+                                }
                             }
                         },
-                        onStop = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) } },
                         focusRequester = composerFocus,
                     )
                 }
             }
+        }
+
+        PromptPanelOverlay(
+            open = showPromptPanel && titlePrompt != null,
+            onClose = { showPromptPanel = false },
+            modifier = Modifier.padding(top = with(LocalDensity.current) { topBarHeight.toDp() }),
+        ) {
+            PromptPanel(
+                prompt = titlePrompt.orEmpty(),
+                session = ribbonLine.orEmpty(),
+                favorite = isFavorite,
+                onReveal = {
+                    showPromptPanel = false
+                    revealLatestPrompt()
+                },
+                onSession = {
+                    showPromptPanel = false
+                    showSessionSheet = true
+                }.takeIf { terminal == null },
+                onFavorite = ::toggleFavorite.takeIf { favoriteKey != null },
+            )
         }
 
         ScreenEffectOverlay(effect = activeScreenEffect, onFinished = { activeScreenEffect = null })

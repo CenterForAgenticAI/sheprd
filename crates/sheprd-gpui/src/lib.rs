@@ -31,6 +31,7 @@ mod caffeine;
 mod capacity;
 mod caption;
 mod caret;
+mod changelog;
 mod changes_panel;
 mod chat;
 mod cli;

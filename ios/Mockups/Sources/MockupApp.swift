@@ -171,6 +171,12 @@ struct Mockup: View {
         case ("sign", "B"): SigningTwoCards(state: state)
         case ("sign", "C"): SigningReview(state: state)
         case ("sign", "D"): SigningPage(state: state)
+        case ("composer", "Now"): ComposerNow(state: state)
+        case ("composer", "A"): ComposerCapsule(state: state)
+        case ("composer", "B"): ComposerCard(state: state)
+        case ("composer", "C"): ComposerMessages(state: state)
+        case ("composer", "D"): ComposerMorph(state: state)
+        case ("askbar", _): AskBar(variant: variant, state: state)
         default: Text("No mockup \(screen) \(variant)")
         }
     }
@@ -227,6 +233,7 @@ struct Catalog: View {
         ("csettings", "A", 0), ("csettings", "B", 0), ("csettings", "B", 1), ("csettings", "C", 0), ("csettings", "D", 0),
         ("sign", "A", 0), ("sign", "A", 1), ("sign", "B", 0), ("sign", "B", 1),
         ("sign", "C", 0), ("sign", "C", 1), ("sign", "D", 0), ("sign", "D", 1),
+        ("askbar", "A", 0), ("askbar", "A", 1), ("askbar", "B", 0), ("askbar", "B", 1), ("askbar", "C", 0), ("askbar", "C", 1),
     ]
 
     var body: some View {

@@ -35,6 +35,8 @@ data class Home(
     @SerialName("github_hosts") val githubHosts: List<GitHubAccount>? = null,
     val machines: List<Machine> = emptyList(),
     val displays: List<Display> = emptyList(),
+    /** Secrets that commands run in chats there ask for; older computers leave them out. */
+    val secrets: List<Secret> = emptyList(),
 ) {
     val needsUpdate: Boolean get() = (api ?: 0) < REQUIRED_API
 
@@ -97,6 +99,16 @@ data class Home(
             displayId = id,
         )
     }
+
+    /** A secret `sheprd modal secret` asks for in the chat in [pane], which no transcript shows. */
+    @Serializable
+    data class Secret(
+        val id: String,
+        val pane: String,
+        val key: String,
+        val dest: String,
+        val title: String,
+    )
 
     @Serializable
     data class Tags(

@@ -62,12 +62,13 @@ on:
 
 permissions: {}
 
-# A newer merge cancels the beta still going: only the latest one matters.
+# A merge never cancels the beta still going: it finishes, and only the newest
+# merge waits behind it (GitHub replaces a pending run with a newer one).
 # Dispatched releases keep their own group, serialized with promote.yml, and
 # are never cancelled, by a merge or by each other.
 concurrency:
   group: ${{ github.event_name == 'push' && 'main-beta' || 'manual-release' }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -131,7 +132,7 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
           # Dispatched from release/<sha>, so merges to main cannot cancel this
           # release's CI; the commit must still be one main has reached. A
-          # merge's beta runs on main itself, where a newer merge cancels it.
+          # merge's beta runs on main itself, queued behind the one still going.
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             [[ "$GITHUB_REF" == refs/heads/main && "$CHANNEL" == beta ]]
           else
@@ -913,7 +914,8 @@ jobs:
        (needs.validate.outputs.windows_signed == 'false' && needs.windows-sign.result == 'skipped' &&
         needs.windows-smoke.result == 'skipped'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Downloads take about five minutes; the rest leaves Sigstore's retries room.
+    timeout-minutes: 60
     environment: release
     permissions:
       contents: read

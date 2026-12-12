@@ -93,6 +93,8 @@ extension DemoData {
             hours: hours,
             medianWords: 18,
             streak: youStreak(days),
+            // History began long before the range, so every day counts.
+            daily: YouDaily(days: count, activeMs: activeMs / count, agentMs: agentMs / count),
             devices: split(prompts, [("desktop", 0.52), ("other", 0.22), ("phone_app", 0.14), ("terminal", 0.12)]),
             agents: split(prompts, [("claude", 0.81), ("codex", 0.15), ("pi", 0.04)]),
             models: split(prompts, [("claude-opus-4-5", 0.66), ("claude-sonnet-4-5", 0.15), ("gpt-5.1-codex", 0.15), ("kimi-k2", 0.04)]),

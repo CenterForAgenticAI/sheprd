@@ -84,16 +84,19 @@ struct Composer: View {
             if case let .failed(reason) = dictation.phase {
                 Text(reason).font(.footnote).foregroundStyle(.secondary)
             }
-            HStack(alignment: .bottom, spacing: 10) {
+            // One capsule holds it all: + at its start, then the text, then
+            // dictation and the voice, send, or stop circle at its end.
+            HStack(alignment: .bottom, spacing: 2) {
                 attachMenu
                 ComposerField(placeholder: "Message \(transcript.agent)", text: $draft, focused: $focused, composing: $composing) { images in
                     for image in images.prefix(4 - pictures.count) { add(image) }
                 }
                 .disabled(readOnly)
-                .padding(.horizontal, 16).padding(.vertical, 11)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                .padding(.leading, 2).padding(.vertical, 11)
                 trailingButton
             }
+            .padding(2)
+            .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
         }
         .padding(.horizontal, 16).padding(.bottom, 6)
         .animation(.snappy, value: nextStep)
@@ -199,29 +202,29 @@ struct Composer: View {
             Button {
                 Task { await dictation.stop() }
             } label: {
-                Image(systemName: dictation.phase == .preparing ? "ellipsis" : "stop.circle.fill")
-                    .font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: dictation.phase == .preparing ? "ellipsis" : "stop.fill")
                     .symbolEffect(.pulse, isActive: dictation.phase == .listening)
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.red)
+            .buttonStyle(ComposerCircleStyle(fill: .red, ink: .white))
             .accessibilityLabel("Stop dictating")
         } else if draft.isEmpty && pictures.isEmpty && !stopping {
             Button {
                 beforeDictation = draft
                 Task { await dictation.start() }
             } label: {
-                Image(systemName: "mic.fill").font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: "mic").font(.title3).foregroundStyle(.secondary)
+                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS).contentShape(.rect)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .buttonStyle(.plain)
             .disabled(readOnly)
             .accessibilityLabel("Dictate")
             if destination == .chat {
                 Button {
                     talking = true
                 } label: {
-                    Image(systemName: "waveform").font(.body.bold()).frame(width: 36, height: 36)
+                    Image(systemName: "waveform")
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+                .buttonStyle(ComposerCircleStyle())
                 .disabled(readOnly)
                 .accessibilityLabel("Talk with \(transcript.agent)")
             }
@@ -238,9 +241,9 @@ struct Composer: View {
                     send(.cancel)
                 }
             } label: {
-                Image(systemName: stopping ? "stop.fill" : "arrow.up").font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: stopping ? "stop.fill" : "arrow.up")
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+            .buttonStyle(ComposerCircleStyle())
             .disabled(readOnly)
             .accessibilityLabel(stopping ? "Stop" : "Send")
         }
@@ -324,7 +327,7 @@ struct Composer: View {
         // A terminal takes a picture only with the words it goes with: its
         // path is typed into the prompt then, not as soon as it is chosen.
         if destination == .terminal {
-            pictures.append(Picture(thumbnail: prepared.thumbnail, jpeg: prepared.jpeg, progress: UploadProgress(), task: Task { "" }, upload: .sent("")))
+            pictures.append(.local(thumbnail: prepared.thumbnail, jpeg: prepared.jpeg))
             return
         }
         let progress = UploadProgress()
@@ -363,9 +366,11 @@ struct Composer: View {
     }
 
     /// The picture's upload id, trying a failed upload once more rather
-    /// than sending the prompt without it.
+    /// than sending the prompt without it. A picture added while the pane
+    /// showed its terminal (a new chat does until its agent is up) or put
+    /// back after a refused send has no upload yet, and is uploaded now.
     private func uploaded(_ picture: Picture) async throws -> String {
-        if let id = try? await picture.task.value { return id }
+        if let id = try? await picture.task.value, !id.isEmpty { return id }
         return try await upload(picture.jpeg, progress: picture.progress).value
     }
 
@@ -505,7 +510,9 @@ struct Composer: View {
                 } else if !text.isEmpty {
                     draft = text + "\n\n" + draft
                 }
-                pictures = Array((sentPictures + pictures).prefix(4))
+                // Uploaded again when sent again: the computer may have
+                // forgotten an id it refused, such as after it restarted.
+                pictures = Array((sentPictures.map { $0.local } + pictures).prefix(4))
                 // Kept on disk too, in case the person left the chat meanwhile.
                 saveDraft()
             }
@@ -579,6 +586,15 @@ private struct Picture: Identifiable {
     let progress: UploadProgress
     let task: Task<String, Error>
     var upload = Upload.sending
+
+    /// A picture not uploaded to the chat: a terminal's, whose file goes
+    /// with the words, or one a chat uploads when it is sent.
+    @MainActor static func local(thumbnail: UIImage, jpeg: Data) -> Picture {
+        Picture(thumbnail: thumbnail, jpeg: jpeg, progress: UploadProgress(), task: Task { "" }, upload: .sent(""))
+    }
+
+    /// This picture, to upload again when it is next sent.
+    @MainActor var local: Picture { .local(thumbnail: thumbnail, jpeg: jpeg) }
 }
 
 /// A thin bar for how far an upload or a send has come.
@@ -643,7 +659,7 @@ private struct AttachMenu: View {
         StableMenu(
             systemImage: "plus",
             accessibilityLabel: "Add a picture or shortcut",
-            look: .glassCircle(diameter: 36),
+            look: .inline(side: 44),
             isDisabled: readOnly,
             entries: entries
         )
