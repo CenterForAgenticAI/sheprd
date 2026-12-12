@@ -188,7 +188,7 @@ struct ChatScreen: View {
         }
         .sheet(isPresented: $showingSession) {
             if let store {
-                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName) {
+                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit) {
                     showingSession = false
                     dismiss()
                 }
@@ -477,6 +477,7 @@ private struct ChatDocument: View {
                     store: store,
                     transcript: composerTranscript,
                     destination: terminal == nil ? .chat : .terminal,
+                    credit: observer.credit,
                     problem: $problem
                 )
                 .frame(maxWidth: Self.readableWidth + 40)
