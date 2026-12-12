@@ -26,7 +26,11 @@ to see what agents used and what it would cost. The section has four pages:
 - The shares by model, machine, and project, and the heaviest sessions.
   On the desktop, clicking a session opens its trace.
 
-Pick **All machines** or one machine to filter everything. A project is the
+Pick **All machines** or one machine to filter everything. On the phones
+this is the only picker on Cost and Tokens: **All machines** adds up every
+paired computer, each machine counted once, and one machine is read from the
+computer that counts it, since computers sync each other's traces. The You
+page reads one computer's history, so it keeps a computer picker instead. A project is the
 repository of a `worktrees/<repo>/…` directory, else the last component of
 the session's working directory.
 

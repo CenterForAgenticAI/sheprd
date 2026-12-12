@@ -36,12 +36,12 @@ import org.sheprd.remote.ui.design.CardDesignOption
 import org.sheprd.remote.ui.design.CardDesignPickerSheet
 import org.sheprd.remote.ui.design.CardPreview
 
-/** What the Usage screen's Share on X action reads: the You range and the computer the visible tab shows. */
+/** What the Usage screen's Share on X action reads: the You range and the You tab's computer. */
 @Stable
 class UsageShareSelection(youRange: YouRange = YouRange.DEFAULT, device: String? = null) {
     var youRange by mutableStateOf(youRange)
 
-    /** The computer the last shown tab picked, or null before one was shown. */
+    /** The computer the You tab shows, or null before it was shown; the first online one is shared then. */
     var device by mutableStateOf(device)
 
     companion object {
