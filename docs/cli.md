@@ -39,6 +39,20 @@ supported by the Windows desktop.
 A few commands work from files alone and
 need no running app; they say so below.
 
+## A second app
+
+One Sheprd app is the primary: it owns the control socket, the saved tabs,
+and the app's state files (drafts, worktree notes, window layout, and the
+like), and runs the updater and the services that act for the whole
+computer. Launching Sheprd again on Linux or Windows brings that app
+forward. `sheprd --new-instance` starts a secondary app beside it instead:
+it shows the same daemons and terminals, and opens with the primary's tabs
+and state as they were, but saves none of its changes, does not update
+itself, and does not answer `sheprd COMMAND`, which keeps going to the
+primary. Its window title ends in "(Secondary)", and it says so as it opens.
+Any launch that finds another app answering on the control socket starts
+as a secondary in the same way.
+
 On Windows, `sheprd.exe` is a console program, so a shell waits for it and
 sees its exit code; the installers put its directory on `PATH`. The Start menu
 opens `sheprd-launcher.exe` instead, which starts it without a console

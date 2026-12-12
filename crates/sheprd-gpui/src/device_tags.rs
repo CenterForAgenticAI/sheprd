@@ -445,8 +445,12 @@ fn read(file: &Path) -> Tags {
         .unwrap_or_default()
 }
 
-/// Replaces `file` whole, so a crash leaves one copy or the other. Blocking.
+/// Replaces `file` whole, so a crash leaves one copy or the other. A
+/// secondary app leaves it to the primary (see [`crate::instance`]). Blocking.
 fn write(file: &Path, tags: &Tags) -> Result<(), Error> {
+    if crate::instance::is_secondary() {
+        return Ok(());
+    }
     let failed = |source| Error::Save {
         path: file.to_owned(),
         source,

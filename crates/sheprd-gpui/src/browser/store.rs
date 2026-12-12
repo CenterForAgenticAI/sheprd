@@ -421,12 +421,29 @@ impl Store {
 
     /// Called before starting GPUI, like the window state. A missing or
     /// damaged file starts with no tabs.
+    /// A secondary app reads them without taking ownership and never saves
+    /// them: the primary owns them (see [`crate::instance`]).
     pub(crate) fn load() -> std::io::Result<Self> {
+        if crate::instance::is_secondary() {
+            return Ok(Self::read_only_at(Self::path()));
+        }
         Self::load_at(Self::path(), OWN_WAIT)
     }
 
     fn load_at(path: Option<PathBuf>, wait: std::time::Duration) -> std::io::Result<Self> {
         let owner = path.as_deref().map(|path| own(path, wait)).transpose()?;
+        Ok(Self::read_at(path, owner))
+    }
+
+    /// The tabs at `path` as they are now, kept in memory only: no lock is
+    /// taken and nothing is written back.
+    fn read_only_at(path: Option<PathBuf>) -> Self {
+        Self::read_at(path, None)
+    }
+
+    /// The tabs at `path`, saved back only while `owner` holds them.
+    fn read_at(path: Option<PathBuf>, owner: Option<std::fs::File>) -> Self {
+        let owned = owner.is_some();
         let saved = path
             .as_deref()
             .map(|path| {
@@ -450,16 +467,16 @@ impl Store {
             (saved.tabs, saved.workspaces, saved.synced)
         });
         let (projects, project_writer, project_owner) =
-            closed_projects::load(path.as_deref(), OWN_WAIT);
-        let writer = path.and_then(
-            |path| match state_file::Writer::start("browser-tabs", path) {
+            closed_projects::load(path.as_deref(), owned.then_some(OWN_WAIT));
+        let writer = path.filter(|_| owned).and_then(|path| {
+            match state_file::Writer::start("browser-tabs", path) {
                 Ok(writer) => Some(writer),
                 Err(error) => {
                     tracing::warn!(%error, "Cannot start browser-tab worker");
                     None
                 }
-            },
-        );
+            }
+        });
         let mut store = Self::with_tabs(tabs, writer);
         store.workspaces = workspaces;
         store.synced = synced;
@@ -467,7 +484,7 @@ impl Store {
         store.closed_project_writer = project_writer;
         store._closed_project_owner = project_owner;
         store._owner = owner;
-        Ok(store)
+        store
     }
 
     fn with_tabs(mut tabs: Vec<Tab>, writer: Option<state_file::Writer<Saved>>) -> Self {

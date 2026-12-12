@@ -170,9 +170,11 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         crate::code_server::Hosts::install(cx);
         crate::px0::Launcher::install(cx);
         // Nor do they, or the demo, install or ask the remote control
-        // service, or reach other machines.
+        // service, or reach other machines. A secondary app leaves what acts
+        // for the whole machine to the primary (`instance.rs`).
         let demo = crate::demo::active();
-        if !demo {
+        let primary = !crate::instance::is_secondary();
+        if !demo && primary {
             crate::remote::Supervisor::install(cx);
             // Machines added over Bluetooth are reached through their relays.
             crate::remote::nearby::desktop::install(cx);
@@ -185,6 +187,8 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         crate::agent_read::AgentRead::install(cx);
         if !demo {
             crate::changelog::Changelog::install(cx);
+        }
+        if !demo && primary {
             crate::relay_sharing::RelaySharing::install(cx);
             crate::fleet::Fleet::install(cx);
         }
@@ -197,7 +201,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         crate::library::service::Service::install(cx);
         crate::text_shortcuts::Store::install(cx);
         #[cfg(feature = "cloud")]
-        if !demo {
+        if !demo && primary {
             crate::cloud::install_idle_checks(cx);
         }
         // Nor do they follow the user's saved SSH host choices.
@@ -221,6 +225,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     crate::config::follow_system_accent(cx);
     crate::caffeine::install(cx);
     let start_keep_awake = personal
+        && !crate::instance::is_secondary()
         && cx
             .global::<InitialAppearance>()
             .config
@@ -407,7 +412,7 @@ pub(crate) fn run() -> std::process::ExitCode {
         Err(error) => {
             eprintln!(
                 // i18n: data
-                "{error}\nUsage: sheprd [--classic] [--socket CLIENT_SOCKET | --session NAME [--dev]]\n       sheprd browser open URL [--workspace ID] [--no-focus]\n       sheprd COMMAND ... (see sheprd --help)"
+                "{error}\nUsage: sheprd [--classic] [--new-instance] [--socket CLIENT_SOCKET | --session NAME [--dev]]\n       sheprd browser open URL [--workspace ID] [--no-focus]\n       sheprd COMMAND ... (see sheprd --help)"
             );
             return std::process::ExitCode::from(2);
         }
@@ -436,8 +441,10 @@ pub(crate) fn run() -> std::process::ExitCode {
     // another beside it that could not take the control socket or saved-tab
     // lock. A link it could not hand over starts the app with that link
     // instead.
+    // `--new-instance` asks for a secondary app beside it instead.
     #[cfg(any(windows, target_os = "linux"))]
     if pending_link.is_none()
+        && !crate::instance::wants_new(&args)
         && let Some(exit) = focus_running(&mode, &target, crate::control::send_focus)
     {
         return exit;
@@ -454,7 +461,7 @@ pub(crate) fn run() -> std::process::ExitCode {
     if mode == LaunchMode::Help {
         println!(
             // i18n: data
-            "sheprd [--classic] [--socket CLIENT_SOCKET | --session NAME [--dev]]\nConnects to Local and saved SSH hosts; never installs remote software.\nStarts the local Herdr daemon if needed; never stops it.\nExplicit --socket and --dev targets are attach-only; --socket isolates the GUI to one existing daemon."
+            "sheprd [--classic] [--new-instance] [--socket CLIENT_SOCKET | --session NAME [--dev]]\nConnects to Local and saved SSH hosts; never installs remote software.\nStarts the local Herdr daemon if needed; never stops it.\nExplicit --socket and --dev targets are attach-only; --socket isolates the GUI to one existing daemon."
         );
         println!(
             // i18n: data
@@ -463,6 +470,10 @@ pub(crate) fn run() -> std::process::ExitCode {
         println!(
             // i18n: data
             "  --classic           Open the classic window rather than the Moonframe one"
+        );
+        println!(
+            // i18n: data
+            "  --new-instance      Open another app beside the running one; it saves no app state"
         );
         println!(
             // i18n: data
@@ -573,7 +584,10 @@ pub(crate) fn run() -> std::process::ExitCode {
             .detach();
             // Native test modes, CLI invocations, and the demo never start
             // an updater worker.
-            let updater = if mode == LaunchMode::Normal && !crate::demo::active() {
+            let updater = if mode == LaunchMode::Normal
+                && !crate::demo::active()
+                && !crate::instance::is_secondary()
+            {
                 let updates = cx.global::<InitialAppearance>().config.updates;
                 let mut updater = updater::Updater::start(updates.channel);
                 updater.set_auto_update(updates.auto_update);
@@ -594,8 +608,9 @@ pub(crate) fn run() -> std::process::ExitCode {
                 Ok(_window) => {
                     if mode == LaunchMode::Normal {
                         let sound = shared_sound(cx);
-                        let _ = _window.update(cx, |view, _, _| {
+                        let _ = _window.update(cx, |view, _, cx| {
                             view.use_sound(sound);
+                            view.note_secondary(cx);
                         });
                         for _ in 1..window_count {
                             open_additional_window(target.clone(), cx);
