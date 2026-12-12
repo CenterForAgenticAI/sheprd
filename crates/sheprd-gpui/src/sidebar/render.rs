@@ -38,6 +38,7 @@ mod menu_overlay;
 mod merged;
 mod nested_agents;
 mod nesting;
+mod older_row;
 mod project_header;
 mod sections;
 
@@ -324,6 +325,17 @@ impl SheprdWindow {
                 collapsed_repos,
                 &self.config.sidebar_style.workspace_groups,
             );
+            let super::older::Folded {
+                entries,
+                folds: older,
+            } = self.fold_older_rows(
+                &endpoint_id,
+                workspaces,
+                entries,
+                activity.as_ref(),
+                collapsed_repos,
+                cx,
+            );
             // A drag reorders both keepers' rows as one list. Retained rows
             // follow all live rows and have no reorder target.
             let live = |row: &sheprd_session::Workspace| {
@@ -373,13 +385,20 @@ impl SheprdWindow {
                     .map_or(plan.dragged(), |target| target.slot);
                 crate::reorder::preview(&heights, plan.dragged(), slot)
             });
-            let places = nesting::places(&entries.iter().map(|e| e.1).collect::<Vec<_>>());
+            let (places, older_trees) = older_row::places(&entries, &older);
+            let mut older = older.into_iter().zip(older_trees).peekable();
             // Gap separates one repository from the next, not a parent from
             // the linked worktrees under it. Reset per host.
             let mut previous_indented = None;
+            let listed = entries.len();
             for (position, (index, depth, group)) in entries.into_iter().enumerate() {
                 if multi && endpoint.collapsed {
                     break;
+                }
+                while let Some((fold, place)) = older.next_if(|(fold, _)| fold.before == position) {
+                    let row = self.older_row(&endpoint_id, &fold, place, rows, &row_cx, cx);
+                    spaces = spaces.child(row);
+                    space_rows += 1;
                 }
                 let workspace = &workspaces[index];
                 let (extract_main, skip_collapsed) = self.maybe_append_three_pane_project_header(
@@ -909,6 +928,11 @@ impl SheprdWindow {
                 } else {
                     spaces.child(element)
                 };
+            }
+            for (fold, place) in older.filter(|(fold, _)| fold.before == listed) {
+                let row = self.older_row(&endpoint_id, &fold, place, rows, &row_cx, cx);
+                spaces = spaces.child(row);
+                space_rows += 1;
             }
         }
         if sliding {
