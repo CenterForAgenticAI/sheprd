@@ -4,7 +4,6 @@
 
 use super::super::Machine;
 use sheprd_client::protocol::ClientShellWorkspace;
-use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RepoTarget {
@@ -17,12 +16,12 @@ pub(super) struct RepoTarget {
 }
 
 impl RepoTarget {
-    /// The repository's folder name.
+    /// The repository's folder name, by either separator: the path is the
+    /// host's, which may not use this computer's.
     pub(super) fn name(&self) -> &str {
-        Path::new(&self.repo)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| !name.is_empty())
+        self.repo
+            .rsplit(['/', '\\'])
+            .find(|name| !name.is_empty())
             .unwrap_or(&self.repo)
     }
 
@@ -49,7 +48,7 @@ pub(super) fn workspace_checkout(workspace: &ClientShellWorkspace) -> Option<(&s
                 .strip_suffix("/.git")
                 .or_else(|| tree.key.strip_suffix("\\.git"))
         })
-        .filter(|root| Path::new(root).is_absolute())
+        .filter(|root| absolute(root))
         .unwrap_or(cwd);
     Some((cwd, root))
 }
@@ -114,6 +113,19 @@ impl Targets {
         });
         self.list
     }
+}
+
+/// Whether `path` is absolute on any host: a Unix path, a Windows drive
+/// path, or a UNC share. A remote host's paths follow its own rules, so this
+/// computer's `Path::is_absolute` cannot judge them.
+fn absolute(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with('/')
+        || path.starts_with("\\\\")
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\'))
 }
 
 fn trim(path: &str) -> &str {
