@@ -82,7 +82,7 @@ internal fun CreditFactorText(factor: String, modifier: Modifier = Modifier) {
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Text(
-        factor.removePrefix("~").trim(),
+        factor.trim(),
         modifier.clearAndSetSemantics { contentDescription = CreditFactor.spoken(factor) },
         color = ink,
         maxLines = 1,
