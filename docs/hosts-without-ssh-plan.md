@@ -274,7 +274,7 @@ pub trait Link: Send + Sync {
     /// How the host is reached, for the sidebar and for logs.
     fn transport(&self) -> Transport;
     /// Opens a byte stream to one of the host's services. Blocking.
-    fn open(&self, service: Service) -> Result<Box<dyn Duplex>>;
+    fn open(&self, service: Service) -> Result<Opened>;
     /// Runs one typed operation on the host: its request's JSON in, its
     /// answer's JSON out, within `limits`. Blocking.
     fn call_raw(&self, name: &str, request: &[u8], limits: CallLimits) -> Result<Vec<u8>>;
@@ -283,10 +283,15 @@ pub trait Link: Send + Sync {
     fn scripts(&self) -> Option<&dyn Scripts> { None }
 }
 
-/// A byte stream in both directions: std's own traits, so every existing
-/// blocking client takes one unchanged.
-pub trait Duplex: Read + Write + Send {}
-impl<T: Read + Write + Send> Duplex for T {}
+/// An open stream to a host's service: a concrete `sheprd_client::Stream`
+/// (a Unix socket, or a named pipe on Windows), whose timeouts the clients
+/// set as they do today, and what keeps the other end alive for as long as
+/// the stream lives: the `ssh` or `wsl.exe` child of a bridge, or the pump
+/// task of the socket-pair adapter. Dropping it ends both.
+pub struct Opened {
+    stream: Stream,
+    keeper: Keeper,
+}
 
 /// One typed operation, defined once and shared by the client and the
 /// host's daemon.
@@ -306,6 +311,18 @@ impl<L: Link + ?Sized> LinkExt for L {}
 - `Service` is a closed enum: `Herdr2`, `Herdr1 { session }`, `Chats`. A
   caller can never name a path or a port.
 - `Link` is object-safe, so the app holds `Arc<dyn Link>`.
+- `Opened` keeps the concrete `Stream` the clients need rather than a
+  boxed `Read + Write`. `Core::over_stream` sets read and write timeouts
+  on a `Stream`, and `Core::bridged` ties a `Bridge` child's life to the
+  connection. Two changes follow:
+  - Today's `Bridge` becomes one `Keeper` (its child) beside its stream.
+  - The core, chat, and Herdr 1 clients each gain one constructor taking an
+    `Opened`, which replaces `bridged`: it holds the keeper for the
+    connection's life and uses the stream as `over_stream` does.
+
+  The API transport's socket-pair adapter gives the same `Opened`: one end
+  of the pair as the stream, and its pump task as the keeper. So no client
+  knows which transport it runs over.
 - `LinkExt` gives typed calls on top. `Operation` lives in `sheprd-client`,
   which the daemon already depends on, so request and answer types are
   defined once, with no mirror types.
@@ -339,9 +356,22 @@ remotely" then holds for SSH too.
 
 - **Discovery.** A `capabilities` operation lists the names this host
   knows.
-- **Older hosts.** An operation an older host does not know answers
-  `UnknownOperation`. The feature then falls back to its old script when
-  `scripts()` offers one, and otherwise says the host needs an update.
+- **Older hosts.** A host can be unable to run an operation in three ways,
+  and `ShellLink` names each one:
+  - its `sheprd-remote-control` knows `call` but not this name, and replies
+    `UnknownOperation`;
+  - its `sheprd-remote-control` predates `call`: it refuses the command
+    line with status 2 and prints no reply, which is `TooOld`;
+  - it has none: the call script exits 127, or the program is not found,
+    which is `NoRemoteControl`.
+
+  `call` itself always exits 0 once the operation ran, with the answer or
+  the refusal in its reply. Only these three cases are
+  `Error::unsupported()`, and only then does a feature fall back to its
+  old script, when `scripts()` offers one; otherwise it says the host needs
+  an update. Every other failure, such as a timeout, a lost connection, or
+  an operation that failed on the host, may come after a write began. It
+  is reported and never retried another way.
 
 ### Moving features over
 
