@@ -325,9 +325,14 @@ Turn on **Automatically rename spaces** in Settings > Chat, or run
 the background once an attached agent chat completes a round trip with enough
 context. It is off by default.
 
-- Naming runs a standalone background Claude process (`sheprd_client::one_shot::ask_stdin`)
-  over a bounded excerpt of the space's chat transcripts. Nothing is sent to
-  the ACP agent or its conversation.
+- Naming runs a standalone background process (`sheprd_client::one_shot::ask_agent`)
+  over a bounded excerpt of the space's chat transcripts: Codex for a Codex
+  chat (no shell, no user configuration or MCP servers, falling back to Claude
+  when it cannot answer), Claude otherwise. Nothing is sent to the ACP agent or
+  its conversation.
+- A new worktree's space is named from its first prompt as it is sent. That
+  name stands in until the agent answers, so the space is still renamed then;
+  a name the person gives it, in any window, is never replaced.
 - If the first round trip does not yet have enough context (for example, a brief
   greeting or setup message), the background agent replies `NONE` and Sheprd
   waits for the next completed round trip to try again, up to 3 attempts total.
@@ -764,6 +769,14 @@ prepared and laid out once per font the first time it shows; a **Diagram** |
 source is selectable text while **Source** shows it. With **Chat diagrams**
 (`[features] chat_diagrams`) off, no fence is parsed and each stays a code
 block; turning it back on prepares every open chat's messages again.
+
+The iPhone and iPad app and the Android app draw the same diagrams with the
+same crate, through `sheprd-fleet-ffi`'s `diagram` call, in the light or dark
+palette: a closed fence the desktop would draw shows as a picture with the
+same caps and the same **Diagram** | **Source** switch and **Copy**, at most
+480 points tall, and opens full screen to zoom when tapped. The phone measures
+labels with an average width rather than the font, so a label may sit a little
+looser or tighter in its box than on the desktop.
 
 An agent's `html` block runs as a live page in its message, so a mockup or
 demo can be hovered, clicked, and typed in where the agent wrote it. **HTML
@@ -1376,6 +1389,27 @@ permissions, so it may ask before it runs a command. An older `sheprd-acp`
 on this computer or an SSH host cannot be a finder, and the desktop says so;
 an older computer asked by a phone starts an ordinary chat from the prompt
 alone.
+
+### Quick questions
+
+On an iPhone, **Ask anything** in the bar above the tabs takes a question
+with no project. It starts the same temporary chat as a finder, with
+`"ask": true` in its file, and the agent is told to answer directly
+(`context::find::ask`). Picking a project in the composer starts an ordinary
+chat in a new worktree of it instead. `GET /api/v2/new` says `"asks": true`
+when the computer knows these; an older one gets an ordinary chat in the home
+folder, which does not close by itself.
+
+The person may also ask it to find or open something, such as "find the
+workspace about billing". The agent has the finder's list and its rules. When
+one clearly fits, its whole answer is that one Markdown link, and the phone
+opens it (`AskQuestion.answer(in:)`, `AppModel.followAnswer`): only for a chat
+it asked itself, while that chat is on screen, once for each answer, and only
+a screen it lists. An answer that comes while the app is in the background,
+locked, or covered by a sheet waits until the chat is seen. Names the agent
+read may steer its answer, so this follows **Let agents open screens** for the
+chat's computer. With that off, with any word beside the link, or with more
+than one, they stay links to tap, as they do on every other client.
 
 ## Existing CLI sessions
 

@@ -271,10 +271,11 @@ Usage:
   sheprd-acp traces usage [--range 24h|7d|30d|90d] [--host ID] [--json]
                         Tokens and estimated API cost by agent, model, machine,
                         and project, with the previous range for comparison.
-  sheprd-acp traces habits [--range 7d|30d|90d|365d] [--host ID] [--card FILE] [--json]
+  sheprd-acp traces habits [--range 7d|30d|90d|365d] [--host ID] [--card FILE]
+                         [--design classic|receipt|story|grid] [--json]
                         Your prompts, estimated hours, streaks, and the app's
                         own counts, from every session the index holds; --card
-                        writes the share card as a PNG.
+                        writes the share card as a PNG in --design's look.
   sheprd-acp traces peers [--json]
                         Last acknowledged replication progress for each host route.
   sheprd-acp traces exchange

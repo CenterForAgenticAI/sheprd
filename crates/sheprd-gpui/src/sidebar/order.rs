@@ -61,17 +61,6 @@ impl SheprdWindow {
         sessions
     }
 
-    pub(super) fn live_workspace_count(
-        &self,
-        rows: &[sheprd_session::Workspace],
-        cx: &App,
-    ) -> usize {
-        let endpoint = &self.endpoints[self.selected_endpoint].id;
-        rows.iter()
-            .position(|row| self.is_closed_project_row(endpoint, &row.id, cx))
-            .unwrap_or(rows.len())
-    }
-
     pub(crate) fn sidebar_fold_key(&self, id: &str, cx: &App) -> Option<String> {
         let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
         let session = sessions.merged();

@@ -541,6 +541,18 @@ latest, and the Homebrew job is skipped. Betas take the next calendar version
 like any release. Release notes fold every unpromoted beta into the release after
 it, listing the changes since the newest non-beta tag.
 
+Because of that folding, consecutive betas' notes repeat each other. App Updates,
+which opens from the version in the status bar, lists the newest releases of the
+user's channel and shows each one's own changes: its notes' entries that no older
+listed release has, without those scoped to the phone apps, the website, CI, docs,
+or release tooling (`crates/sheprd-updater/src/release/changelog.rs`). A beta with
+none of its own says nothing changed in the desktop app. Releases published after
+the version that ran when the dialog was last opened carry a dot. The list is read
+from the public releases API when the dialog opens, and again after ten minutes or
+when an offered release is missing from it. A window under 600 by 420 points, or a
+list that cannot be read, gets the single-column dialog with the offered release's
+grouped notes.
+
 `just release-promote VERSION` dispatches `promote.yml`. After checking that
 `vVERSION` is a published prerelease whose tag is still on `main` and that it is
 newer than the latest stable release, its protected `release` job clears the

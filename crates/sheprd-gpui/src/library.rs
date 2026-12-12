@@ -115,6 +115,8 @@ pub(crate) struct State {
     pub(crate) rail: rail::Rail,
     /// The item a file is being fetched for, here or from a chat's rail.
     pub(crate) fetching: Option<(Uuid, Act)>,
+    /// The picture read for a chat's viewer, one at a time.
+    pub(crate) picture: Option<crate::chat::view::viewer::Reading>,
     /// The library as the page last read it.
     seen: Option<(i64, u64)>,
 }

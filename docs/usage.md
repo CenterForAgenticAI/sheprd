@@ -103,27 +103,44 @@ sheprd-acp traces habits --range 30d --host HOST_ID --json
 
 ### Sharing on X
 
-**Share on X** on the You page shares a card: a 1200 × 675 image of the
-span with leverage, your hours and your agents', six totals, a bar per day,
-and a persona read from the numbers (*The Conductor*, *Night Owl*, *Early
-Bird*, *Couch Commander*, *On a Streak*, *The Builder*). The card and its
+**Share on X** sits in the Usage header on every page, on the desktop and
+in the phones' Usage bar, and always shares the You span picked (the You
+page's range). It opens a picker of card designs, each previewed as the card
+it shares; the one picked last is marked next time:
+
+| Design | Size | What it shows |
+|---|---|---|
+| Classic | 1200 × 675 | Leverage, six tiles, a bar per day, and a persona |
+| Receipt | 1080 × 1350 | A till receipt itemizing the span, totalling its leverage, with a barcode of its days |
+| Story | 1080 × 1920 | A portrait card for phone stories: the persona and leverage, large; snow when the span ends in December |
+| Grid | 1200 × 675 | A square per day, like a contribution graph, over the main totals |
+
+The persona is read from the numbers (*The Conductor*, *Night Owl*, *Early
+Bird*, *Couch Commander*, *On a Streak*, *The Builder*). Cards and their
 text hold only totals, never a project, model, or prompt. One renderer
-(`sheprd_traces::habits::card`) draws it everywhere, so desktop and phones
-share the same card.
+(`sheprd_traces::habits::card`) draws them everywhere, so desktop and phones
+share the same cards.
+
+Every card includes **a day with Sheprd**: your estimated hours per day,
+averaged over the days since your history began (`daily` in the summary).
+Days before your first prompt the index holds, such as before you installed
+Sheprd, never pull the average down.
 
 - **Desktop:** X's post link can't carry an image, so the card is copied
-  to the clipboard and saved to Downloads as `Sheprd-You-30d-DATE.png`. X
-  then opens with the text filled in, and a toast says to paste the card.
+  to the clipboard and saved to Downloads as
+  `Sheprd-You-30d-receipt-DATE.png`. X then opens with the text filled in,
+  and a toast says to paste the card.
 - **iPhone and Android:** the phone fetches the card from its computer
-  (`GET /api/v2/usage/you/card?range=30d&tz=MINUTES`, a PNG) and opens the
-  share sheet with the image and text, so X gets both. Android goes
-  straight to X when it is installed. Demo mode shares a bundled sample
-  card.
-- **Command line:** `sheprd-acp traces habits --card FILE` writes the card
-  and prints the X link.
+  (`GET /api/v2/usage/you/card?range=30d&tz=MINUTES&design=receipt`, a PNG;
+  `design` is `classic` by default) and opens the share sheet with the image
+  and text, so X gets both. Android goes straight to X when it is
+  installed. Demo mode shares bundled sample cards.
+- **Command line:** `sheprd-acp traces habits --card FILE --design receipt`
+  writes the card and prints the X link.
 
 The text reads like "My last 30 days with Sheprd: 2,876 prompts, 2.4×
-leverage (387 agent hours to my 164), a 30-day streak. https://sheprd.org".
+leverage (387 agent hours to my 164), 5.5 h a day, a 30-day streak.
+https://sheprd.org".
 
 On the command line, `--range` is `7d`, `30d` (the default), `90d`, or
 `365d`. Days start at local midnight. The command counts only prompts a person typed. It skips

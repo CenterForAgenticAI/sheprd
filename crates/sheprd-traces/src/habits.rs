@@ -170,6 +170,42 @@ pub struct Day {
     pub agent_ms: i64,
 }
 
+/// Averages per day over the days since the person's history began: the
+/// first local day the index holds a prompt for, or the span's first day
+/// when history is older. Days before someone started, such as before they
+/// installed Sheprd, never pull an average down.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Daily {
+    /// Days counted, today included; zero without any history.
+    pub days: i64,
+    /// The person's estimated time a day.
+    pub active_ms: i64,
+    /// The agents' estimated time a day.
+    pub agent_ms: i64,
+}
+
+impl Daily {
+    fn of(summary: &Summary) -> Self {
+        let Some(first) = summary.history_since else {
+            return Self::default();
+        };
+        let start = summary
+            .days
+            .iter()
+            .position(|day| day.at + DAY > first)
+            .unwrap_or(summary.days.len());
+        let days = i64::try_from(summary.days.len() - start).unwrap_or(0);
+        if days == 0 {
+            return Self::default();
+        }
+        Self {
+            days,
+            active_ms: summary.totals.active_ms / days,
+            agent_ms: summary.totals.agent_ms / days,
+        }
+    }
+}
+
 /// A label and how much of the span it took.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Share {
@@ -208,6 +244,9 @@ pub struct Summary {
     pub hours: Vec<i64>,
     pub median_words: i64,
     pub streak: Streak,
+    /// Averages per day since history began; older summaries carry none.
+    #[serde(default)]
+    pub daily: Daily,
     /// Prompts by the device Sheprd's note named; `other` without one.
     pub devices: Vec<Share>,
     /// Prompts by agent and by the session's model.
@@ -319,6 +358,7 @@ pub(crate) fn fold(
     words.sort_unstable();
     summary.median_words = words.get(words.len() / 2).copied().unwrap_or(0);
     summary.streak = streak(&summary.days);
+    summary.daily = Daily::of(&summary);
     summary.devices = ranked(detail.devices);
     summary.agents = ranked(detail.agents);
     summary.models = ranked(detail.models);
