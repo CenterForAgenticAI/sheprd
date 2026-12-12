@@ -211,6 +211,20 @@ fn signs_in_on_its_own_once_and_shows_the_notice_only_after() {
 }
 
 #[test]
+fn a_revoked_token_asks_to_reconnect_instead_of_signing_in_again() {
+    // Never signed in to this server: Sheprd signs in on its own.
+    let mut fresh = T3::default();
+    fresh.found_unpaired(false);
+    assert!(fresh.signs_in_on_its_own());
+    // Paired at start, then the user revoked the token in T3: the
+    // revocation holds, and the Reconnect notice shows.
+    let mut revoked = T3::default();
+    revoked.found_unpaired(true);
+    assert!(!revoked.signs_in_on_its_own());
+    assert!(revoked.notice_wanted(false));
+}
+
+#[test]
 fn runtime_fallback_only_runs_a_version_t3_installed() {
     let home = tempfile::tempdir().unwrap();
     let version = home.path().join("runtime/versions/0.1.9");

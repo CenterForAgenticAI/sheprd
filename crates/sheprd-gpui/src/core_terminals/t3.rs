@@ -64,8 +64,9 @@ pub(crate) struct T3 {
     listing: Option<Listing>,
     /// A server answers that Sheprd holds no token for.
     unpaired: bool,
-    /// Sheprd signed in on its own once this run: it does not again, so a
-    /// token the user revoked stays revoked until they reconnect.
+    /// Sheprd signed in on its own this run, or the server refused the
+    /// token it held: it does not sign in on its own again, so a token the
+    /// user revoked stays revoked until they reconnect.
     auto_tried: bool,
     /// Why the last sign-in failed, for the notice.
     failure: Option<Failure>,
@@ -93,6 +94,15 @@ impl T3 {
     /// computer is the user's own, so once per run Sheprd signs in itself.
     fn signs_in_on_its_own(&self) -> bool {
         self.unpaired && !self.auto_tried && self.pairing.is_none()
+    }
+
+    /// Takes a read that found the server without a token Sheprd may use.
+    /// One it `revoked` asks the user to reconnect rather than being
+    /// signed in again on its own.
+    fn found_unpaired(&mut self, revoked: bool) {
+        self.listing = None;
+        self.unpaired = true;
+        self.auto_tried |= revoked;
     }
 
     /// Whether the notice shows: the server still has no token for Sheprd
@@ -318,10 +328,12 @@ impl SheprdWindow {
                 state.listing = None;
                 state.unpaired = false;
             }
-            Found::Unpaired { environment } => {
-                tracing::debug!(environment, "T3 Code answers, not signed in");
-                state.listing = None;
-                state.unpaired = true;
+            Found::Unpaired {
+                environment,
+                revoked,
+            } => {
+                tracing::debug!(environment, revoked, "T3 Code answers, not signed in");
+                state.found_unpaired(revoked);
             }
             Found::Listed(listing) => {
                 state.listing = Some(listing);

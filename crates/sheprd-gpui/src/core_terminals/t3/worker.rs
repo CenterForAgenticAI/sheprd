@@ -21,8 +21,9 @@ pub(super) const THREAD_LABEL: &str = "sheprd.t3.thread";
 pub(super) enum Found {
     /// No T3 Code server answers here.
     NoServer,
-    /// A server answers, and Sheprd holds no token it accepts.
-    Unpaired { environment: String },
+    /// A server answers, and Sheprd holds no token it accepts: none for
+    /// it, or one it `revoked` (refused).
+    Unpaired { environment: String, revoked: bool },
     /// The server's thread list, and the chat terminal started for each
     /// thread, by thread id.
     Listed(Listing),
@@ -67,14 +68,22 @@ fn read(core: Option<&CoreBackend>, token_file: &Path) -> Found {
         return Found::NoServer;
     };
     let Ok(token) = token::load(token_file, &environment) else {
-        return Found::Unpaired { environment };
+        return Found::Unpaired {
+            environment,
+            revoked: false,
+        };
     };
     let shell = match sheprd_t3::shell::read(&server, &token) {
         Ok(shell) => shell,
         // A token the server no longer accepts: revoked, or expired.
         Err(sheprd_t3::Error::Status {
             status: 401 | 403, ..
-        }) => return Found::Unpaired { environment },
+        }) => {
+            return Found::Unpaired {
+                environment,
+                revoked: true,
+            };
+        }
         Err(error) => return Found::Failed(error.to_string()),
     };
     let opened = core
