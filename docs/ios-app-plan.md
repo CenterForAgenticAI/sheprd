@@ -560,6 +560,21 @@ the daemon asks Git in the workspace's listed folder itself
   "truncated": false}`. `path` must be one the list gave; anything else
   answers 404, so a phone cannot read other files. At most 3,000 lines,
   512 KiB, and 500 characters a line; `truncated` says lines were cut.
+- `POST /api/v2/workspaces/{workspace}/changes/commit` with `{"message"}`
+  stages everything (`git add -A`) and commits it in the workspace's
+  checkout, and `POST /api/v2/workspaces/{workspace}/changes/push` pushes
+  the workspace's branch to `origin`. Both answer `{"message"}`, such as
+  `Committed 1a2b3c4 Fix the title`. The daemon runs them itself with
+  `sheprd-vcs`, the code the desktop runs, so hooks run and a push uses
+  this computer's Git credentials. They work only in a workspace the
+  daemon lists that is on a branch, and run one at a time per checkout:
+  - a second change in the same checkout answers 429;
+  - an empty message, or one over 4,096 bytes, answers 400;
+  - nothing to commit, a failing hook, or a rejected push answers 409 with
+    Git's words.
+
+  The demo runs no Git. These are step 1 of
+  `docs/hosts-without-ssh-plan.md`.
 - `GET /api/v2/workspaces/{workspace}/checks` answers `{"number"?, "checks":
   [{"name", "state", "job"?, "url"?}]}` from the desktop's pull request
   cache, so it is as fresh as the desktop's last lookup. Only Sheprd signs

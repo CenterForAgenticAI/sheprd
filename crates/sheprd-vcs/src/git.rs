@@ -767,6 +767,22 @@ pub fn parse_numstat(text: &str) -> Status {
     status
 }
 
+/// Runs `action` against `input`'s checkout now, on the caller's thread,
+/// with the same checks and deadline the worker uses: for a caller that is
+/// itself off the UI thread, such as the host's remote control daemon
+/// answering a phone. Blocking.
+pub fn perform_now(input: &Input, action: Action, token: Option<Tokens>) -> crate::Result<Outcome> {
+    if let Action::Commit(message) = &action
+        && (message.trim().is_empty() || message.len() > MESSAGE_LIMIT)
+    {
+        return Err(Error::CommitMessage.into());
+    }
+    if matches!(action, Action::CreatePullRequest) && token.is_none() {
+        return Err(sheprd_github::Error::Authentication.into());
+    }
+    perform(input, action, token, &|| false)
+}
+
 fn perform(
     input: &Input,
     action: Action,

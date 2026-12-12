@@ -1,0 +1,232 @@
+//! Commit and Push from a phone: the host's own Git, in a workspace this
+//! daemon lists, on a real repository.
+
+#![allow(clippy::disallowed_methods)]
+
+use super::*;
+use crate::hub::Workspace;
+use crate::native::changes::write::{Done, MAX_MESSAGE};
+use std::{path::Path, process::Command};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// A checkout on `topic` with one commit, whose `origin` is a bare
+/// repository beside it.
+fn repository(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let origin = root.join("origin.git");
+    let checkout = root.join("app");
+    std::fs::create_dir_all(&origin).unwrap();
+    std::fs::create_dir_all(&checkout).unwrap();
+    git(&origin, &["init", "-q", "--bare"]);
+    git(&checkout, &["init", "-q", "-b", "topic"]);
+    git(&checkout, &["config", "user.name", "Test"]);
+    git(&checkout, &["config", "user.email", "test@example.invalid"]);
+    git(&checkout, &["config", "commit.gpgsign", "false"]);
+    git(
+        &checkout,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    std::fs::write(checkout.join("a.txt"), "one\n").unwrap();
+    git(&checkout, &["add", "-A"]);
+    git(&checkout, &["commit", "-q", "-m", "first"]);
+    (checkout, origin)
+}
+
+fn listing(dir: &Path, cwd: &Path, branch: Option<&str>) -> Shared {
+    state_with(
+        dir,
+        Hub::offline(Layout {
+            connected: true,
+            boot: "b".into(),
+            working: 0,
+            workspaces: vec![Workspace {
+                id: "w1".into(),
+                label: "App".into(),
+                cwd: cwd.to_str().unwrap().into(),
+                branch: branch.map(Into::into),
+                worktree: None,
+                session: None,
+                chats: Vec::new(),
+                terminals: Vec::new(),
+            }],
+        }),
+    )
+}
+
+fn write(token: Option<&str>, path: &str, body: serde_json::Value) -> HttpRequest<Body> {
+    let mut request = HttpRequest::post(path)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ORIGIN, ORIGIN);
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    request.body(Body::from(body.to_string())).unwrap()
+}
+
+const COMMIT: &str = "/api/v2/workspaces/w1/changes/commit";
+const PUSH: &str = "/api/v2/workspaces/w1/changes/push";
+
+#[tokio::test]
+async fn writes_need_a_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (checkout, _) = repository(dir.path());
+    let state = listing(dir.path(), &checkout, Some("topic"));
+    for (path, body) in [(COMMIT, json!({ "message": "x" })), (PUSH, json!({}))] {
+        let (status, ..) = send(&state, write(None, path, body)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_phone_commits_everything_in_its_workspace_then_pushes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (checkout, origin) = repository(dir.path());
+    let state = listing(dir.path(), &checkout, Some("topic"));
+    let (_, token) = signed_in(&state, 3);
+    std::fs::write(checkout.join("a.txt"), "two\n").unwrap();
+    std::fs::write(checkout.join("new.txt"), "new\n").unwrap();
+
+    let (status, _, body) = send(
+        &state,
+        write(Some(&token), COMMIT, json!({ "message": "From the phone" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let done: Done = serde_json::from_str(&body).unwrap();
+    assert!(done.message.contains("From the phone"), "{}", done.message);
+    assert_eq!(
+        git(&checkout, &["log", "-1", "--pretty=%s"]),
+        "From the phone"
+    );
+    assert_eq!(git(&checkout, &["status", "--porcelain"]), "");
+
+    let (status, _, body) = send(&state, write(Some(&token), PUSH, json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        git(&origin, &["log", "-1", "--pretty=%s", "topic"]),
+        "From the phone"
+    );
+}
+
+#[tokio::test]
+async fn a_clean_checkout_has_nothing_to_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (checkout, _) = repository(dir.path());
+    let state = listing(dir.path(), &checkout, Some("topic"));
+    let (_, token) = signed_in(&state, 3);
+    let (status, _, body) = send(
+        &state,
+        write(Some(&token), COMMIT, json!({ "message": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("Nothing to commit"), "{body}");
+}
+
+#[tokio::test]
+async fn a_commit_message_must_say_something_and_stay_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let (checkout, _) = repository(dir.path());
+    let state = listing(dir.path(), &checkout, Some("topic"));
+    let (_, token) = signed_in(&state, 3);
+    std::fs::write(checkout.join("a.txt"), "two\n").unwrap();
+    for message in ["   ".to_owned(), "x".repeat(MAX_MESSAGE + 1)] {
+        let (status, ..) = send(
+            &state,
+            write(Some(&token), COMMIT, json!({ "message": message })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, ..) = send(
+        &state,
+        write(
+            Some(&token),
+            COMMIT,
+            json!({ "message": "x", "amend": true }),
+        ),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "unknown fields are refused"
+    );
+    assert_eq!(git(&checkout, &["log", "-1", "--pretty=%s"]), "first");
+}
+
+#[tokio::test]
+async fn only_a_listed_workspace_on_a_branch_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let (checkout, _) = repository(dir.path());
+    let state = listing(dir.path(), &checkout, None);
+    let (_, token) = signed_in(&state, 3);
+    std::fs::write(checkout.join("a.txt"), "two\n").unwrap();
+    let (status, ..) = send(
+        &state,
+        write(
+            Some(&token),
+            "/api/v2/workspaces/nope/changes/commit",
+            json!({ "message": "x" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, body) = send(
+        &state,
+        write(Some(&token), COMMIT, json!({ "message": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body.contains("not on a branch"), "{body}");
+    assert_eq!(git(&checkout, &["log", "-1", "--pretty=%s"]), "first");
+}
+
+#[tokio::test]
+async fn a_folder_outside_git_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = dir.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let state = listing(dir.path(), &plain, Some("topic"));
+    let (_, token) = signed_in(&state, 3);
+    let (status, ..) = send(
+        &state,
+        write(Some(&token), COMMIT, json!({ "message": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn the_demo_runs_no_git() {
+    let dir = tempfile::tempdir().unwrap();
+    let (checkout, _) = repository(dir.path());
+    let state = listing(dir.path(), &checkout, Some("topic"));
+    let state = Arc::new(State {
+        demo: true,
+        ..Arc::try_unwrap(state).ok().unwrap()
+    });
+    let (_, token) = signed_in(&state, 3);
+    std::fs::write(checkout.join("a.txt"), "two\n").unwrap();
+    let (status, ..) = send(
+        &state,
+        write(Some(&token), COMMIT, json!({ "message": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(git(&checkout, &["log", "-1", "--pretty=%s"]), "first");
+}

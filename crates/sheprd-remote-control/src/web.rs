@@ -125,6 +125,8 @@ pub(crate) struct State {
     /// The fleet, when its key could be read or made.
     pub(crate) fleet: Option<Arc<crate::fleet::Fleet>>,
     pub(crate) github: crate::native::changes::github::Reader,
+    /// The checkouts a phone's Git change is running in.
+    pub(crate) git_writes: crate::native::changes::write::Running,
     pub(crate) hub: Arc<Hub>,
     /// Lending this computer's GitHub sign-ins to phones, and which
     /// repository each workspace is on.
@@ -472,8 +474,18 @@ pub(crate) fn router(state: Shared) -> Router {
             get(crate::native::changes::files),
         )
         .route(
+            "/api/v2/workspaces/{workspace}/changes/commit",
+            post(crate::native::changes::write::commit).layer(DefaultBodyLimit::max(
+                crate::native::changes::write::MAX_BODY,
+            )),
+        )
+        .route(
             "/api/v2/workspaces/{workspace}/changes/diff",
             get(crate::native::changes::diff),
+        )
+        .route(
+            "/api/v2/workspaces/{workspace}/changes/push",
+            post(crate::native::changes::write::push),
         )
         .route(
             "/api/v2/workspaces/{workspace}/chats",
@@ -716,6 +728,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     GitHub(#[from] crate::native::github::Error),
     #[error(transparent)]
+    GitWrite(#[from] crate::native::changes::write::Error),
+    #[error(transparent)]
     Hub(#[from] crate::hub::Error),
     #[error("{0}")]
     Invalid(&'static str),
@@ -762,6 +776,7 @@ impl IntoResponse for ApiError {
             Self::Agents(error) => error.status(),
             Self::Changes(error) => error.status(),
             Self::GitHub(error) => error.status(),
+            Self::GitWrite(error) => error.status(),
             Self::Library(error) => error.status(),
             Self::Project(error) => error.status(),
             Self::Share(error) => error.status(),

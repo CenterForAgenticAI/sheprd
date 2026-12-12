@@ -18,6 +18,7 @@ mod apps;
 mod attention;
 mod browser_pages;
 mod changes;
+mod changes_write;
 mod convert;
 mod demo;
 mod displays;
@@ -160,6 +161,7 @@ pub(crate) fn state_lending(
         // Never this computer's own keychain.
         vault: crate::vault::Vault::new(dir, sheprd_credentials::Store::File),
         agents: Default::default(),
+        git_writes: Default::default(),
     })
 }
 
