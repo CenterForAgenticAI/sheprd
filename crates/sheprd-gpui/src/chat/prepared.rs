@@ -742,6 +742,7 @@ fn message(
     let (mut diagrams, mut pages, mut widgets, mut bubbles) = (0, 0, 0, 0);
     let mut screen = None;
     let mut drawn = buttons::Drawn::default();
+    let browser_title = browser::title_parser(text);
     while let Some(line) = lines.next() {
         let trimmed = line.trim_start();
         let indentation = &line[..line.len() - trimmed.len()];
@@ -754,7 +755,7 @@ fn message(
             if next_line(line).is_some() {
                 continue;
             }
-            if let Some(title) = browser::completed_title(trimmed) {
+            if let Some(title) = browser_title(trimmed) {
                 flush(&mut markdown, &mut parts, visuals);
                 parts.push(Part::BrowserComplete(title));
                 continue;

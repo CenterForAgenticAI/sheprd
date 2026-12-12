@@ -22,6 +22,34 @@ use sheprd_client::ConnectTarget;
 
 const BROWSER_COMPLETE: &str = r#"::browser-complete{title="Checked Studio app access"}"#;
 
+#[test]
+fn browser_completion_in_multiline_inline_code_stays_code() {
+    use crate::chat::{
+        prepared::{Body, Part},
+        rich::{Block, Inline},
+    };
+
+    for ticks in ["`", "``"] {
+        let text = format!("{ticks}\n{BROWSER_COMPLETE}\n{ticks}\n{BROWSER_COMPLETE}");
+        let (prepared, shape) = message(&text);
+        assert_eq!(
+            shape,
+            [
+                format!("text:{BROWSER_COMPLETE}"),
+                "browser-complete:Checked Studio app access".to_owned(),
+            ]
+        );
+        let body = prepared.body(EntryId(1)).unwrap();
+        let Body::Message(parts) = &*body else {
+            panic!("expected a message")
+        };
+        assert!(matches!(&parts[0], Part::Rich(blocks)
+            if matches!(&blocks[0], Block::Paragraph { content, .. }
+                if matches!(&content[0], Inline::Text(source, style)
+                    if style.code && source == BROWSER_COMPLETE))));
+    }
+}
+
 #[gpui::test]
 fn browser_completion_renders_a_finished_activity_with_its_title(cx: &mut TestAppContext) {
     use crate::chat::selection::{Cell, Region};
