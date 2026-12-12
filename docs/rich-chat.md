@@ -793,7 +793,7 @@ card. Linux under Wayland cannot show pages inside the window, so there
 the app quits.
 
 A page that loads by itself has no network: a content security policy keeps
-it to inline code, `data:` and `blob:` URLs, and the `/.herdr/` kit, and it
+it to inline code, `data:` and `blob:` URLs, and the `/.sheprd/` kit, and it
 cannot navigate away from its own page, so it reaches no host nobody chose.
 **Show page** and **Render webpage** load a page with network, as a local
 browser tab gets. A live page starts 420 points tall, then fits its content between 96 and 900
