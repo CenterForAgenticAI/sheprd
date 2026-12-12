@@ -160,11 +160,12 @@ image                = { default-features = false, features = ["gif", "jpeg", "p
 # The sandboxed Luau interpreter behind automation scripts, built from source.
 mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # The `moonframe` feature of `sheprd-gpui` lays out the window in Luau, and
-# `moonframe-diagram` renders Mermaid and DOT fences in chat answers; both
-# are pinned to the same Moonframe revision (includes `split-tree` & Cmd-drag
+# `moonframe-diagram` renders Mermaid and DOT fences in chat answers (its
+# GPUI `view` on the desktop, its SVG export on phones through
+# `sheprd-fleet-ffi`); both are pinned to the same Moonframe revision (includes `split-tree` & Cmd-drag
 # pane rearrangement from PR #362).
 moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e98b843982ebd146553b69c31e7b4ab72e12eb69" }
-moonframe-diagram    = { default-features = false, features = ["view"], git = "https://github.com/moonframehq/moonframe", rev = "e98b843982ebd146553b69c31e7b4ab72e12eb69" }
+moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e98b843982ebd146553b69c31e7b4ab72e12eb69" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own

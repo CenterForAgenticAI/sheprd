@@ -9,19 +9,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -35,9 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -58,7 +46,7 @@ private const val REFRESH_MS = 60_000L
 /** The You page: how you work with your agents on one computer. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun UsageYouContent(fleet: FleetController, range: YouRange) {
+internal fun UsageYouContent(fleet: FleetController, range: YouRange, onDevice: (String) -> Unit) {
     val state by fleet.state.collectAsState()
     val entries by UsageYouStore.entries.collectAsState()
     val scope = rememberCoroutineScope()
@@ -72,6 +60,7 @@ internal fun UsageYouContent(fleet: FleetController, range: YouRange) {
     val device = machine.computer.device
     val online = isOnline(machine.status)
     val key = UsageYouKey(device, range)
+    LaunchedEffect(device) { onDevice(device) }
     val entry = entries[key]
 
     // Keep the last summary for this computer on screen while another range loads.
@@ -94,63 +83,18 @@ internal fun UsageYouContent(fleet: FleetController, range: YouRange) {
         }
     }
 
-    val context = LocalContext.current
-    var sharing by remember { mutableStateOf(false) }
-    var shareMessage by remember { mutableStateOf<String?>(null) }
-    // Set once this computer answers 404 for the card: it can show the page but not draw the card.
-    var cardMissing by rememberSaveable(device) { mutableStateOf(false) }
-    LaunchedEffect(shareMessage) {
-        if (shareMessage != null) {
-            delay(5_000)
-            shareMessage = null
-        }
-    }
-    val canShare = fresh != null && !fresh.isEmpty && online && !sharing && !cardMissing && entry?.tooOld != true
-
     var pulling by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) {
-                    UsagePickers(
-                        computers = machines.map { Triple(it.computer.device, it.computer.name, isOnline(it.status)) },
-                        device = device,
-                        onDevice = { chosenDevice = it },
-                        machines = emptyList(),
-                        host = null,
-                        onHost = {},
-                        offersAll = false,
-                    )
-                }
-                if (entry?.tooOld != true) {
-                    ShareOnXButton(
-                        sharing = sharing,
-                        enabled = canShare,
-                        onClick = {
-                            val shown = fresh
-                            if (sharing || shown == null) return@ShareOnXButton
-                            sharing = true
-                            shareMessage = null
-                            scope.launch {
-                                when (val failure = shareYouCard(context, fleet, device, range, shown)) {
-                                    null -> Unit
-                                    YouShareFailure.TooOld -> cardMissing = true
-                                    is YouShareFailure.Failed -> shareMessage = "Couldn't share: ${failure.message}"
-                                }
-                                sharing = false
-                            }
-                        },
-                    )
-                }
-            }
-            val note = shareMessage ?: if (cardMissing) "Update Sheprd on this computer to share this card." else null
-            if (note != null) {
-                Text(
-                    note,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (shareMessage != null) WarningOrange else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            UsagePickers(
+                computers = machines.map { Triple(it.computer.device, it.computer.name, isOnline(it.status)) },
+                device = device,
+                onDevice = { chosenDevice = it },
+                machines = emptyList(),
+                host = null,
+                onHost = {},
+                offersAll = false,
+            )
             // The minute-by-minute reads stay quiet; show progress only while nothing for this range is on screen yet.
             if (entry?.loading == true && fresh == null && !pulling) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
@@ -245,19 +189,5 @@ private fun LazyListScope.youItems(
             }
             padded("footnote") { YouFootnote(summary) }
         }
-    }
-}
-
-/** "Share on X": shows a spinner the moment it is tapped while the card is fetched. */
-@Composable
-private fun ShareOnXButton(sharing: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, enabled = enabled || sharing) {
-        if (sharing) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-        } else {
-            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-        }
-        Spacer(Modifier.width(8.dp))
-        Text(if (sharing) "Preparing…" else "Share on X")
     }
 }

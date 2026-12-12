@@ -65,6 +65,7 @@ mod link;
 mod list;
 mod loading;
 mod luau;
+mod machine_viewer;
 mod menus;
 mod next_steps;
 mod notices;

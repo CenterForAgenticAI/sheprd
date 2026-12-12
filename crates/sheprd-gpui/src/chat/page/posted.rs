@@ -1,5 +1,5 @@
 //! What a page live in a chat message posts: how tall its content is, which
-//! the message fits, and results it sends with `herdr.send`. A result waits
+//! the message fits, and results it sends with `sheprd.send`. A result waits
 //! on the page's bar, a newer one in place of an older, until the person
 //! adds it to the message box (`super::super::results`): a page's script
 //! may send without anyone clicking, and must not take the keyboard or fill

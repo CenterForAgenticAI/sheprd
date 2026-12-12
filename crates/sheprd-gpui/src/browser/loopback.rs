@@ -2,7 +2,7 @@
 //! cannot embed native web views (Linux Phase 1, and Wayland fallback).
 //!
 //! Each opened local file gets an unguessable 256-bit in-memory token at
-//! `/p/<token>/<entry>` that expires when the app quits. `herdr.send` posts to
+//! `/p/<token>/<entry>` that expires when the app quits. `sheprd.send` posts to
 //! `/p/<token>/.herdr/send` and queues a [`PendingResult`] that the user must
 //! explicitly confirm in Sheprd before anything reaches an agent.
 
@@ -29,7 +29,7 @@ pub(crate) struct ServedPage {
     pub(crate) window: Option<u64>,
 }
 
-/// A validated `herdr.send` payload sent from the HTTP worker to the UI thread.
+/// A validated `sheprd.send` payload sent from the HTTP worker to the UI thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct IncomingResult {
     pub(super) token: String,
@@ -38,7 +38,7 @@ pub(super) struct IncomingResult {
     pub(super) data: String,
 }
 
-/// A `herdr.send` result awaiting explicit confirmation in a Sheprd window.
+/// A `sheprd.send` result awaiting explicit confirmation in a Sheprd window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PendingResult {
     pub(crate) id: u64,
@@ -48,7 +48,7 @@ pub(crate) struct PendingResult {
     pub(crate) data: String,
 }
 
-/// App-wide loopback HTTP server and queue of unconfirmed `herdr.send` results.
+/// App-wide loopback HTTP server and queue of unconfirmed `sheprd.send` results.
 #[derive(Default)]
 pub(crate) struct Loopback {
     server: Option<Server>,
