@@ -53,6 +53,9 @@ const CACHE_LIMIT: usize = 128;
 const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 /// Signing a commit or authenticating a push can wait on a hardware key.
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long a desktop write waits for a phone's change to the same
+/// checkout to finish before it reports the checkout busy.
+const CLAIM_WAIT: Duration = Duration::from_secs(30);
 const API_TIMEOUT: Duration = Duration::from_secs(30);
 const MESSAGE_LIMIT: usize = 4096;
 const TITLE_LIMIT: usize = 256;
@@ -653,8 +656,16 @@ fn execute(input: &Input, job: Job, cancelled: &impl Fn() -> bool) -> Completion
         // Writes are never cancelled: killing `git commit` or `git push`
         // halfway through can leave an index lock or a half-written ref behind,
         // so only their own deadline ends them.
-        Job::Run(action, token) => Completion::Action(perform(input, action, token, &|| false)),
+        Job::Run(action, token) => Completion::Action(perform_claimed(input, action, token)),
     }
+}
+
+/// The desktop's own write, after any change the host's remote control is
+/// making in the same checkout for a phone (`claim`), never during it.
+fn perform_claimed(input: &Input, action: Action, token: Option<Tokens>) -> crate::Result<Outcome> {
+    let checkout = local_checkout(input, Instant::now() + STATUS_TIMEOUT, &|| false)?;
+    let _claim = claim::wait(&checkout, Instant::now() + CLAIM_WAIT)?;
+    perform(input, action, token, &|| false)
 }
 
 fn status(

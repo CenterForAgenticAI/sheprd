@@ -47,6 +47,8 @@ pub fn create(
 
 /// Put the checkout back to checkpoint `id`, after capturing the current
 /// state, as the app's checkpoints dialog does, so a restore can be undone.
+/// The caller holds the checkout's claim (`git::claim::claim`) throughout:
+/// the script does not take it again.
 pub fn restore(
     checkout: &Checkout,
     id: &str,
@@ -61,6 +63,7 @@ pub fn restore(
         "Before restoring a checkpoint",
         &stamp(),
         KEEP,
+        script::Claim::Held,
     );
     run(checkout, &body, LIMITS).map(drop)
 }

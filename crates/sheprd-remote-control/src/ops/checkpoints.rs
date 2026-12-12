@@ -90,7 +90,8 @@ pub(crate) fn refusal(error: sheprd_vcs::Error) -> Refusal {
         sheprd_vcs::Error::Checkpoint(
             Error::Branch | Error::Busy | Error::Checkout | Error::Unborn,
         ) => RefusalKind::Conflict,
-        sheprd_vcs::Error::Git(sheprd_vcs::git::Error::Busy) => RefusalKind::Busy,
+        sheprd_vcs::Error::Checkpoint(Error::Claimed)
+        | sheprd_vcs::Error::Git(sheprd_vcs::git::Error::Busy) => RefusalKind::Busy,
         sheprd_vcs::Error::Git(
             sheprd_vcs::git::Error::NotCheckout | sheprd_vcs::git::Error::OtherBranch { .. },
         ) => RefusalKind::Conflict,

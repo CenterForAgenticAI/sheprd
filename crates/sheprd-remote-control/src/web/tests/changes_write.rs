@@ -319,11 +319,24 @@ async fn a_change_running_anywhere_in_the_checkout_makes_the_next_wait() {
     let state = listing(dir.path(), &checkout.join("sub"), Some("topic"));
     let (_, token) = signed_in(&state, 3);
     std::fs::write(checkout.join("a.txt"), "two\n").unwrap();
+    let (status, _, body) = send(
+        &state,
+        write(Some(&token), CHECKPOINTS, json!({ "label": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = serde_json::from_str::<sheprd_client::link::ops::CheckpointTaken>(&body)
+        .unwrap()
+        .id
+        .expect("something changed");
+    let restore = format!("{CHECKPOINTS}/{id}/restore");
+    std::fs::write(checkout.join("a.txt"), "three, longer\n").unwrap();
     let held = sheprd_vcs::git::claim::resolve(checkout.to_str().unwrap(), "topic").unwrap();
     let held = sheprd_vcs::git::claim::claim(&held).unwrap();
     for (path, body) in [
         (COMMIT, json!({ "message": "x" })),
         (CHECKPOINTS, json!({ "label": "x" })),
+        (restore.as_str(), json!({})),
     ] {
         let (status, ..) = send(&state, write(Some(&token), path, body)).await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
@@ -384,4 +397,25 @@ async fn a_workspace_that_left_its_listed_branch_is_not_written() {
         "theirs\n",
         "the other worktree is untouched"
     );
+}
+
+#[tokio::test]
+async fn a_branch_gets_its_first_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().join("fresh");
+    std::fs::create_dir_all(&checkout).unwrap();
+    git(&checkout, &["init", "-q", "-b", "topic"]);
+    git(&checkout, &["config", "user.name", "Test"]);
+    git(&checkout, &["config", "user.email", "test@example.invalid"]);
+    git(&checkout, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(checkout.join("a.txt"), "one\n").unwrap();
+    let state = listing(dir.path(), &checkout, Some("topic"));
+    let (_, token) = signed_in(&state, 3);
+    let (status, _, body) = send(
+        &state,
+        write(Some(&token), COMMIT, json!({ "message": "first" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(git(&checkout, &["log", "--format=%s"]).trim(), "first");
 }

@@ -206,4 +206,15 @@ fn a_restore_puts_files_back_and_can_itself_be_undone() {
         restore(&checkout, "../heads/main", isolated),
         Err(crate::Error::Checkpoint(Error::Missing))
     ));
+
+    // The caller holds the checkout's claim, as the host's remote control
+    // does: the script must not refuse it for holding its own lock.
+    fs::write(main.join("edit.txt"), "changed again\n").unwrap();
+    let held = crate::git::claim::resolve(main.to_str().unwrap(), "main").unwrap();
+    let _held = crate::git::claim::claim(&held).unwrap();
+    restore(&checkout, &saved, isolated).unwrap();
+    assert_eq!(
+        fs::read_to_string(main.join("edit.txt")).unwrap(),
+        "second version\n"
+    );
 }

@@ -113,3 +113,43 @@ fn a_branch_finds_the_worktree_that_has_it() {
         Err(crate::Error::Git(Error::OtherBranch { .. }))
     ));
 }
+
+#[test]
+fn a_branch_before_its_first_commit_resolves() {
+    let temp = tempfile::tempdir().unwrap();
+    git_in(temp.path(), &["init", "-q", "-b", "fresh"]);
+    let resolved = resolve(temp.path().to_str().unwrap(), "fresh").unwrap();
+    assert_eq!(resolved.branch, "fresh");
+    assert!(matches!(
+        resolve(temp.path().to_str().unwrap(), "other"),
+        Err(crate::Error::Git(Error::OtherBranch { .. }))
+    ));
+}
+
+#[test]
+fn a_detached_checkout_is_on_no_listed_branch() {
+    let (_temp, main) = repository();
+    git_in(&main, &["checkout", "-q", "--detach"]);
+    assert!(matches!(
+        resolve(main.to_str().unwrap(), "topic"),
+        Err(crate::Error::Git(Error::OtherBranch { .. }))
+    ));
+}
+
+#[test]
+fn a_desktop_write_waits_for_the_change_running_then_goes() {
+    let (_temp, main) = repository();
+    let top = resolve(main.to_str().unwrap(), "topic").unwrap();
+    let held = claim(&top).unwrap();
+    let folder = main.join("sub").to_str().unwrap().to_owned();
+    assert!(matches!(
+        wait(&folder, Instant::now() + Duration::from_millis(200)),
+        Err(crate::Error::Git(Error::Busy))
+    ));
+    let waiting =
+        std::thread::spawn(move || wait(&folder, Instant::now() + Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(150));
+    drop(held);
+    let _claim = waiting.join().unwrap().unwrap();
+    assert!(matches!(claim(&top), Err(crate::Error::Git(Error::Busy))));
+}
