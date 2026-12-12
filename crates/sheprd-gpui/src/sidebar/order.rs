@@ -185,8 +185,15 @@ impl SheprdWindow {
                     collapsed,
                     &self.config.sidebar_style.workspace_groups,
                 );
-                // Stepping skips worktrees folded behind an "N older" row,
-                // as the list does not paint them.
+                // Stepping skips worktrees folded behind an "N older" row
+                // only while the list that folds them is the one drawn: the
+                // rail and the merged-hosts list show every row.
+                if !self.folds_older_rows() {
+                    return entries
+                        .into_iter()
+                        .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
+                        .collect::<Vec<_>>();
+                }
                 let activity = self.device_activity(
                     index,
                     endpoint,
@@ -209,6 +216,16 @@ impl SheprdWindow {
                 .collect::<Vec<_>>()
             })
             .collect()
+    }
+
+    /// Whether the drawn Spaces list folds dormant worktrees behind an
+    /// "N older" row: the expanded per-host list does; the compact rail, the
+    /// merged-hosts list, and the Devices layout do not.
+    pub(super) fn folds_older_rows(&self) -> bool {
+        let merged = self.endpoints.len() > 1 && self.merge_hosts_active();
+        self.sidebar_mode() != super::rail::SidebarMode::Rail
+            && self.config.layout.mode.lists_workspaces()
+            && !merged
     }
 
     /// The agents the panel paints, by host index, in its order: every

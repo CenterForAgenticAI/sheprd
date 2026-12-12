@@ -394,8 +394,8 @@ impl SheprdWindow {
                 if multi && endpoint.collapsed {
                     break;
                 }
-                while let Some((fold, tree)) = older.next_if(|(fold, _)| fold.before == position) {
-                    let row = self.older_row(&endpoint_id, &fold, tree, rows, &row_cx, cx);
+                while let Some((fold, place)) = older.next_if(|(fold, _)| fold.before == position) {
+                    let row = self.older_row(&endpoint_id, &fold, place, rows, &row_cx, cx);
                     spaces = spaces.child(row);
                     space_rows += 1;
                 }
@@ -928,8 +928,8 @@ impl SheprdWindow {
                     spaces.child(element)
                 };
             }
-            for (fold, tree) in older.filter(|(fold, _)| fold.before == listed) {
-                let row = self.older_row(&endpoint_id, &fold, tree, rows, &row_cx, cx);
+            for (fold, place) in older.filter(|(fold, _)| fold.before == listed) {
+                let row = self.older_row(&endpoint_id, &fold, place, rows, &row_cx, cx);
                 spaces = spaces.child(row);
                 space_rows += 1;
             }

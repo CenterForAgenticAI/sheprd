@@ -2,6 +2,7 @@
 //! worktrees have been left alone for a week (see `sidebar::older`).
 
 use super::nesting::Place;
+use crate::accessibility::expandable;
 use crate::{
     SheprdWindow,
     direction::Logical,
@@ -51,16 +52,17 @@ impl SheprdWindow {
 
     /// The fold row itself: a child of its repository on the tree, its
     /// arrow where a worktree's status dot sits.
-    pub(in crate::sidebar) fn older_row(
+    pub(super) fn older_row(
         &self,
         endpoint_id: &str,
         fold: &OlderFold,
-        tree: RowTree,
+        place: Place,
         rows: &dyn RowLayout,
         row_cx: &RowContext<'_>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (theme, font, look) = (&self.theme, row_cx.font, row_cx.look);
+        let parent_cx = row_cx;
         // A hub child's worktrees step in one more, as their rows do.
         let row_cx = RowContext {
             nest: row_cx.nest + f32::from(fold.depth.saturating_sub(1)) * rows.child_step(row_cx),
@@ -71,11 +73,25 @@ impl SheprdWindow {
         let label: SharedString = fl!("sidebar-older-worktrees", count = fold.count).into();
         let toggle_endpoint = endpoint_id.to_owned();
         let key = fold.key.clone();
+        let (expand_endpoint, expand_key) = (toggle_endpoint.clone(), key.clone());
+        let guide_key = format!("older-{endpoint_id}-{}", fold.key);
+        // A hub's trunk passes a nested fold row on to the hub's next child,
+        // as it passes that repository's worktree rows.
+        let pass = place
+            .passing
+            .then(|| rows.trunk_below(&format!("pass-{guide_key}"), RowTree::Child, parent_cx))
+            .flatten();
         let (muted, foreground, hover) = (theme.muted, theme.foreground, theme.active);
-        div()
+        let row = div()
             .id(SharedString::from(id.clone()))
-            .debug_selector(move || id.clone())
-            .relative()
+            .debug_selector(move || id.clone());
+        let row = expandable(
+            self.sidebar_button(row, label.clone()),
+            fold.shown,
+            cx.entity().downgrade(),
+            move |this, _, cx| this.toggle_repository(&expand_endpoint, &expand_key, cx),
+        );
+        row.relative()
             .flex_none()
             .w_full()
             .ps(px(gutter.0 + gutter.1))
@@ -92,9 +108,10 @@ impl SheprdWindow {
                 cx.stop_propagation();
                 this.toggle_repository(&toggle_endpoint, &key, cx);
             }))
+            .children(pass)
             .children(guide(
-                &format!("older-{}", fold.key),
-                tree,
+                &guide_key,
+                place.tree,
                 gutter,
                 Elbow::Middle,
                 &row_cx,
@@ -106,7 +123,7 @@ impl SheprdWindow {
 
 /// Each entry's place on the tree, and each fold row's guide, with the fold
 /// rows counted as children so the trunk runs on through them.
-pub(super) fn places(entries: &[Entry], folds: &[OlderFold]) -> (Vec<Place>, Vec<RowTree>) {
+pub(super) fn places(entries: &[Entry], folds: &[OlderFold]) -> (Vec<Place>, Vec<Place>) {
     let mut depths = Vec::with_capacity(entries.len() + folds.len());
     let mut is_fold = Vec::with_capacity(depths.capacity());
     let mut pending = folds.iter().peekable();
@@ -125,7 +142,7 @@ pub(super) fn places(entries: &[Entry], folds: &[OlderFold]) -> (Vec<Place>, Vec
     let (mut rows, mut trees) = (Vec::new(), Vec::new());
     for (place, fold) in super::nesting::places(&depths).into_iter().zip(is_fold) {
         if fold {
-            trees.push(place.tree);
+            trees.push(place);
         } else {
             rows.push(place);
         }
@@ -149,10 +166,33 @@ mod tests {
         };
         let (rows, trees) = places(&entries, &[fold(2)]);
         assert_eq!(rows[1].tree, RowTree::Child);
-        assert_eq!(trees, [RowTree::Child]);
+        assert_eq!(
+            trees.iter().map(|p| p.tree).collect::<Vec<_>>(),
+            [RowTree::Child]
+        );
         assert_eq!(rows[3].tree, RowTree::LastChild);
         let (rows, trees) = places(&entries[..2], &[fold(2)]);
         assert_eq!(rows[1].tree, RowTree::Child);
-        assert_eq!(trees, [RowTree::LastChild]);
+        assert_eq!(
+            trees.iter().map(|p| p.tree).collect::<Vec<_>>(),
+            [RowTree::LastChild]
+        );
+    }
+
+    #[test]
+    fn a_hubs_trunk_passes_a_nested_fold_row_on_to_its_next_child() {
+        // hub / repo / worktree / fold / next repo.
+        let entries = [(0, 0, None), (1, 1, None), (2, 2, None), (3, 1, None)];
+        let fold = OlderFold {
+            before: 3,
+            key: "older-shown:repo".into(),
+            count: 2,
+            depth: 2,
+            shown: false,
+        };
+        let (rows, folds) = places(&entries, &[fold]);
+        assert!(rows[2].passing);
+        assert_eq!(folds[0].tree, RowTree::LastChild);
+        assert!(folds[0].passing);
     }
 }
