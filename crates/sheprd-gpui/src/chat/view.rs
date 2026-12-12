@@ -45,6 +45,7 @@ pub(crate) mod selection;
 mod sent;
 mod settings;
 mod shortcuts;
+pub(super) mod sign_in;
 mod spoken;
 mod summary;
 mod text;
@@ -507,6 +508,10 @@ impl SheprdWindow {
                             )
                             .children(
                                 self.render_chat_running_table(chat, rail_shows)
+                                    .map(|content| self.chat_column(content)),
+                            )
+                            .children(
+                                self.render_chat_sign_in(chat, cx)
                                     .map(|content| self.chat_column(content)),
                             )
                             .children(

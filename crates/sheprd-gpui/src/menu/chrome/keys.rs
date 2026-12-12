@@ -470,7 +470,7 @@ impl SheprdWindow {
                 self.act_on_version_mismatch(window, cx);
             }
             "enter" if self.menu.page == Some(Page::Install) => {
-                cx.open_url(crate::about::WEBSITE);
+                cx.open_url(crate::constants::HERDR_WEBSITE);
             }
             "enter"
                 if self.menu.page == Some(Page::Keybinds)

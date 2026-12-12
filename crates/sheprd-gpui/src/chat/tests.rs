@@ -102,6 +102,7 @@ mod session;
 mod shared_drafts;
 mod shortcut_marks;
 mod shortcuts;
+mod sign_in;
 mod space_title;
 mod start;
 mod start_background;
