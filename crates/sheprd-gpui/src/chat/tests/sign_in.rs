@@ -3,7 +3,8 @@
 //! to the sign-in, never to the agent.
 
 use super::*;
-use gpui::{EntityInputHandler, Modifiers, TestAppContext};
+use crate::SheprdWindow;
+use gpui::{Entity, EntityInputHandler, Modifiers, TestAppContext, VisualTestContext};
 use sheprd_chat_protocol::{AuthMethodKind, AuthOption, AuthPrompt, AuthState, Command};
 use sheprd_client::ConnectTarget;
 
@@ -166,5 +167,81 @@ fn a_key_left_when_the_sign_in_stops_asking_is_cleared(cx: &mut TestAppContext) 
             pane.error.is_some(),
             "the person is told why the box emptied"
         );
+    });
+}
+
+fn auth_of(message: ServerMessage) -> Option<AuthPrompt> {
+    let ServerMessage::Snapshot { transcript, .. } = message else {
+        unreachable!();
+    };
+    transcript.auth
+}
+
+fn composer_text(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, cx| {
+        let pane = view.chats.panes().next().unwrap();
+        pane.composer.as_ref().unwrap().read(cx).text().to_owned()
+    })
+}
+
+fn type_in(view: &Entity<SheprdWindow>, text: &str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let input = view.chats.panes().next().unwrap().composer.clone().unwrap();
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, text, window, cx);
+            });
+        });
+    });
+}
+
+#[gpui::test]
+fn an_unsent_message_waits_aside_while_the_sign_in_asks(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let required = || {
+        needs(AuthState::Required {
+            message: "Codex needs you to sign in".into(),
+        })
+    };
+    let mut stream = overlay::attach_with(&view, &program, required(), cx);
+    wait_until(|| {
+        cx.run_until_parked();
+        overlay::poll(&view, &program, cx);
+        cx.debug_bounds("chat-sign-in").is_some()
+    });
+    type_in(&view, "half a message", cx);
+    // The person picks the API key: the box empties for the key.
+    let asking = auth_of(needs(AuthState::InProgress {
+        method_id: "api_key".into(),
+        url: None,
+        user_code: None,
+        instructions: "Paste your API key".into(),
+        expects_code: true,
+        code_label: Some("API key".into()),
+    }));
+    send(
+        &mut stream,
+        &change(Change::Auth { auth: asking }, cursor(1, 1)),
+    );
+    wait_until(|| {
+        cx.run_until_parked();
+        overlay::poll(&view, &program, cx);
+        composer_text(&view, cx).is_empty()
+    });
+    // They cancel before pasting: the message comes back, untouched.
+    let cancelled = auth_of(required());
+    send(
+        &mut stream,
+        &change(Change::Auth { auth: cancelled }, cursor(1, 2)),
+    );
+    wait_until(|| {
+        cx.run_until_parked();
+        overlay::poll(&view, &program, cx);
+        composer_text(&view, cx) == "half a message"
+    });
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.panes().next().unwrap();
+        assert!(pane.error.is_none(), "nothing was cleared");
     });
 }

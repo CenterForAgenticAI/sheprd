@@ -203,7 +203,7 @@ impl SheprdWindow {
             route.as_ref(),
         );
         self.settle_chat_modes(cx);
-        self.open_chat_sign_in_pages(cx);
+        self.follow_chat_sign_ins(cx);
         changed |= self.chats.auto_accept(self.config.chat.auto_accept);
         changed |= self.list_chat_origin_pulls();
         // Observed panes, whether a discovered agent or a `[chat.mirrors]`

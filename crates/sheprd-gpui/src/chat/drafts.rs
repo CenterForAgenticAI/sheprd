@@ -371,9 +371,10 @@ impl SheprdWindow {
         let Some(place) = self.chat_draft_place(&pane.target) else {
             return;
         };
-        // A code or key the sign-in asked for is never kept on disk.
+        // A code or key the sign-in asked for is never kept on disk; the
+        // message set aside for it is.
         let text = if super::view::sign_in::wants_code(pane) {
-            String::new()
+            pane.sign_in.held().to_owned()
         } else {
             composer.read(cx).text().to_owned()
         };

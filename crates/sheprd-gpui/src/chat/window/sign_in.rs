@@ -57,9 +57,19 @@ pub(crate) struct Here {
     /// Whether the sign-in asked for a code or key at the last poll: what
     /// the composer holds meanwhile is sign-in input, never a prompt.
     asking: bool,
+    /// The unsent message the composer held when the sign-in began asking,
+    /// set aside so the box takes only the code or key, and put back once
+    /// the sign-in stops asking.
+    held: Option<String>,
 }
 
 impl Here {
+    /// The message set aside while the sign-in asks, which the drafts kept
+    /// on this computer hold meanwhile.
+    pub(in crate::chat) fn held(&self) -> &str {
+        self.held.as_deref().unwrap_or_default()
+    }
+
     #[cfg(test)]
     pub(in crate::chat) fn started(&self) -> Option<&Started> {
         self.started.as_ref()
@@ -177,24 +187,32 @@ impl SheprdWindow {
         self.chat_send(pane_id, Command::CancelAuth, cx);
     }
 
-    /// Opens the page of each sign-in started here once its login gives
-    /// one, copying the code to enter there as soon as it is known, and
-    /// empties each composer holding a code or key the sign-in no longer
-    /// asks for, so the next Enter cannot send it to the agent.
-    pub(in crate::chat) fn open_chat_sign_in_pages(&mut self, cx: &mut Context<Self>) {
+    /// Follows each chat's sign-in: opens the page of one started here once
+    /// its login gives one, copying the code to enter there as soon as it
+    /// is known. While the sign-in asks for a code or key, the composer's
+    /// unsent message waits aside; once it stops asking, a code or key left
+    /// in the box is cleared, so the next Enter cannot send it to the agent,
+    /// and the message comes back.
+    pub(in crate::chat) fn follow_chat_sign_ins(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let mut steps = Vec::new();
-        let mut stale = Vec::new();
+        let mut texts = Vec::new();
         for pane in self.chats.panes_mut() {
             let asking = wants_code(pane);
-            if std::mem::replace(&mut pane.sign_in.asking, asking) && !asking {
-                let held = pane
-                    .composer
-                    .as_ref()
-                    .filter(|composer| !composer.read(cx).text().is_empty());
-                if let Some(composer) = held {
-                    stale.push(composer.clone());
-                    pane.error = Some(fl!("chat-sign-in-cleared"));
+            let was_asking = std::mem::replace(&mut pane.sign_in.asking, asking);
+            if let Some(composer) = pane.composer.clone()
+                && was_asking != asking
+            {
+                let typed = composer.read(cx).text().to_owned();
+                if asking {
+                    pane.sign_in.held = Some(typed).filter(|typed| !typed.is_empty());
+                    texts.push((composer, String::new()));
+                } else {
+                    if !typed.is_empty() {
+                        pane.error = Some(fl!("chat-sign-in-cleared"));
+                    }
+                    let held = pane.sign_in.held.take().unwrap_or_default();
+                    texts.push((composer, held));
                 }
             }
             let ChatPane {
@@ -209,8 +227,8 @@ impl SheprdWindow {
             }
             steps.push(step);
         }
-        for composer in stale {
-            composer.update(cx, |input, cx| input.clear(cx));
+        for (composer, text) in texts {
+            composer.update(cx, |input, cx| input.set_text_at(&text, text.len(), cx));
         }
         for step in steps {
             if let Some(code) = step.copy {
