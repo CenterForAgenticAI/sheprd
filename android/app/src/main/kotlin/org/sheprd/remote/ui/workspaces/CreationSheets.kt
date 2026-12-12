@@ -57,12 +57,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -214,6 +216,13 @@ fun NewWorkspaceSheet(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    // Pasted pictures are the app's own copies: once the sheet goes, sent or
+    // cancelled, they are read or abandoned, so they go too.
+    val leftPictures by rememberUpdatedState(pictures)
+    DisposableEffect(Unit) {
+        onDispose { ClipboardPictures.discard(context, leftPictures) }
+    }
+
     LaunchedEffect(Unit) {
         delay(LAST_COMPUTER_WAIT_MS)
         waits = false
@@ -266,12 +275,21 @@ fun NewWorkspaceSheet(
                 else -> proposedBranch
             }
             val device = selectedDevice
-            val ids = if (pictures.isEmpty()) {
+            // The composer is locked while busy, so these are the pictures sent.
+            val sent = pictures
+            val ids = if (sent.isEmpty()) {
                 emptyList()
             } else {
                 uploading = true
-                val jpegs = pictures.mapNotNull { prepareSharedImage(context, it)?.jpegBytes }
-                val uploaded = fleet.uploadImages(device, jpegs)
+                val jpegs = sent.map { prepareSharedImage(context, it)?.jpegBytes }
+                if (jpegs.any { it == null }) {
+                    // Never a workspace with fewer pictures than were chosen.
+                    uploading = false
+                    error = "A picture could not be read. Remove it, or choose it again."
+                    busy = false
+                    return@launch
+                }
+                val uploaded = fleet.uploadImages(device, jpegs.filterNotNull())
                 uploading = false
                 uploaded.getOrElse {
                     error = it.message ?: "Could not upload the pictures"
@@ -308,8 +326,6 @@ fun NewWorkspaceSheet(
             // each step and the workspace opens when it is made.
             val background = fleet.startCreation(device, request, origin, onMade = remember)
             if (background.getOrNull() == true) {
-                // Pasted pictures are the app's own copies, not needed once sent.
-                ClipboardPictures.discard(context, pictures)
                 onDismiss()
                 return@launch
             }
@@ -321,7 +337,6 @@ fun NewWorkspaceSheet(
             // An older computer: wait for it here, as before.
             fleet.createWorkspace(device, request).onSuccess { pane ->
                 remember()
-                ClipboardPictures.discard(context, pictures)
                 onCreated(pane)
                 onDismiss()
             }.onFailure {
@@ -618,6 +633,7 @@ fun NewWorkspaceSheet(
                             pictures = pictures,
                             onPicturesChange = { pictures = it },
                             ready = !busy && selectedDevice.isNotEmpty() && folder.isNotBlank(),
+                            enabled = !busy,
                             onCreate = ::submit,
                         )
                     }

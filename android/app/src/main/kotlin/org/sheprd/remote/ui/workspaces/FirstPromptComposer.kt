@@ -41,6 +41,8 @@ internal fun FirstPromptComposer(
     pictures: List<Uri>,
     onPicturesChange: (List<Uri>) -> Unit,
     ready: Boolean,
+    /** False while the workspace is being made: what is sent no longer changes. */
+    enabled: Boolean,
     onCreate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -51,10 +53,12 @@ internal fun FirstPromptComposer(
     var problem by remember { mutableStateOf<String?>(null) }
     val current by rememberUpdatedState(pictures)
     val currentPrompt by rememberUpdatedState(prompt)
+    // Read when a picker or a paste answers, which may be after Create.
+    val editable by rememberUpdatedState(enabled)
     val (dictation, dictate) = rememberDictation("new-workspace", { currentPrompt }, onPromptChange, { problem = it })
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_CHAT_PICTURES),
-    ) { uris -> if (uris.isNotEmpty()) onPicturesChange(withPictures(current, uris)) }
+    ) { uris -> if (uris.isNotEmpty() && editable) onPicturesChange(withPictures(current, uris)) }
     val empty = prompt.isBlank() && pictures.isEmpty()
 
     Column(modifier = modifier) {
@@ -69,23 +73,25 @@ internal fun FirstPromptComposer(
         ChatComposer(
             draft = prompt,
             onDraftChange = {
-                dictation.cancel()
-                onPromptChange(it)
+                if (editable) {
+                    dictation.cancel()
+                    onPromptChange(it)
+                }
             },
             placeholder = if (dictation.active) "Listening…" else "First prompt…",
             images = pictures,
             pasting = pasting,
             action = composerAction(answering = false, empty = empty, dictation = dictation.phase),
             canSend = ready && !pasting,
-            onAttach = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onAttach = { if (editable) picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onPaste = {
-                if (!pasting) {
+                if (!pasting && editable) {
                     pasting = true
                     problem = null
                     scope.launch {
                         try {
                             val pasted = ClipboardPictures.paste(context, MAX_CHAT_PICTURES - current.size)
-                            val kept = withPictures(current, pasted)
+                            val kept = if (editable) withPictures(current, pasted) else current
                             onPicturesChange(kept)
                             ClipboardPictures.discard(context, pasted - kept.toSet())
                         } catch (e: IOException) {
@@ -99,12 +105,14 @@ internal fun FirstPromptComposer(
             shortcuts = emptyList(),
             onUseShortcut = {},
             onRemoveImage = { uri ->
-                onPicturesChange(current - uri)
-                ClipboardPictures.discard(context, listOf(uri))
+                if (editable) {
+                    onPicturesChange(current - uri)
+                    ClipboardPictures.discard(context, listOf(uri))
+                }
             },
             onAction = {
                 when (composerAction(answering = false, empty = empty, dictation = dictation.phase)) {
-                    ComposerAction.DICTATE -> {
+                    ComposerAction.DICTATE -> if (editable) {
                         problem = null
                         dictate()
                     }

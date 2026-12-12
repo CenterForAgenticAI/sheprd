@@ -408,7 +408,7 @@ struct NewWorkspaceSheet: View {
                 let request = withPictures
                 // The computer accepts it at once and the toast follows it;
                 // one too old for that is waited for here.
-                if try await model.startCreation(request, device: device, tabTitle: chatTitle, choices: choices) {
+                if try await model.startCreation(request, device: device, tabTitle: chatTitle, choices: choices, pictures: jpegs) {
                     dismiss()
                     return
                 }
@@ -424,7 +424,7 @@ struct NewWorkspaceSheet: View {
                     return
                 }
                 model.recentAgent = request.agent
-                model.opened(created, prompt: request.prompt, start: request.start, device: device, title: chatTitle)
+                model.opened(created, prompt: request.prompt, pictures: jpegs, start: request.start, device: device, title: chatTitle)
             } catch {
                 problem = error.localizedDescription
             }
