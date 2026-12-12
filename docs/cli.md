@@ -612,7 +612,7 @@ sheprd machine key test-1 cmd+s
 | `remote restart` | Restart the daemon from the binary beside the app, as after a rebuild or update; phones reconnect on their own. Exits 6 while the service is already changing |
 | `remote revoke DEVICE` | Ask in the window to revoke a paired device, named by its ID from `remote devices` or its name (a name two devices share is refused); the user confirms there |
 | `remote shares` | Active read-only shared sessions and uploaded static snapshots on this computer (share ID, pane, mode or history scope, tool flag, link-preview card, live grants/viewers when live, and relay; never link secrets). Exits 4 when there are none |
-| `remote share [--pane ID]` | Open the **Share this session** dialog in Sheprd for `ID` (default: the caller's or open chat pane), where the owner chooses live sharing or an encrypted static snapshot, previews guest-visible content, picks the link-preview card (none, activity, or transcript), sets the expiry up to the relay's maximum, and confirms creating, stopping, or deleting a read-only link |
+| `remote share [--pane ID]` | Open the **Share this session** dialog in Sheprd for `ID` (default: the caller's or open chat pane), where the owner chooses live sharing or an encrypted static snapshot, previews guest-visible content, picks the link-preview card (transcript by default, or activity), sets the expiry up to the relay's maximum, and confirms creating, stopping, or deleting a read-only link |
 
 Remote control is turned on in Settings > Remote control, or with
 `config set remote.enabled true`; the app then installs the `sheprd-remote-control`
@@ -1104,6 +1104,7 @@ browsers, and notification clicks invoke this directly.
 | `sheprd://device?id=ID` | Show the device `host list` names `ID` |
 | `sheprd://notification?tag=TAG` | Open the pane of a notification this app posted |
 | `sheprd://relay?endpoint=ENDPOINT&token=TOKEN` | Open Settings > Remote control offering the private relay `ENDPOINT` and its listen token, as sheprd.org/relay links a relay it deployed; nothing is saved until the user clicks Add |
+| `sheprd://share?link=SHARE_URL` | Open **Continue a shared session** for the shared session or snapshot at `SHARE_URL` (percent-encoded, with its `#` secret), as a guest page's **Continue in Sheprd** button links it: Sheprd reads the conversation through `sheprd-remote-control share-open`, and the guest picks a folder and an agent; the new chat gets the conversation as a file named in a draft, and nothing is sent until the guest sends it |
 
 A link is untrusted input, checked by the command and again by the app: only
 those shapes, each parameter once, bounded lengths, no control characters, and

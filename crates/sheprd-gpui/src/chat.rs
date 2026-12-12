@@ -43,6 +43,7 @@ pub(crate) mod notes;
 mod outline;
 pub(crate) mod page;
 pub(crate) mod pasted;
+pub(crate) mod pending_draft;
 mod pick;
 pub(crate) mod prepared;
 #[cfg(feature = "integration-test")]

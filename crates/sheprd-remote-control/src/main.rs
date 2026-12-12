@@ -12,7 +12,7 @@ use sheprd_remote_control::{
     control::{self, DeviceId},
     desktop, fleet,
     server::{self, FleetAction, Invocation},
-    shared_relays, signing,
+    shared_relays, sharing, signing,
 };
 use std::{io::Read, path::PathBuf, process::ExitCode, time::Duration};
 
@@ -69,6 +69,7 @@ fn main() -> ExitCode {
                 }
             });
         }
+        Ok(Invocation::ShareOpen) => return share_open(),
         Ok(Invocation::Presence {
             state_dir,
             device,
@@ -317,6 +318,23 @@ fn print_json(value: &impl serde::Serialize) -> sheprd_remote_control::Result<()
         serde_json::to_string(value).map_err(std::io::Error::from)?
     );
     Ok(())
+}
+
+/// `share-open`: the link comes on stdin, as its fragment is the secret.
+/// Failures print one line without the link or its causes, which could
+/// quote it, and exit with the code the error names.
+fn share_open() -> ExitCode {
+    let opened = sharing::open::read_link(std::io::stdin().lock())
+        .and_then(|link| sharing::open::run(&link));
+    let error = match opened {
+        Ok(opened) => match print_json(&opened) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => return fail(&error),
+        },
+        Err(error) => error,
+    };
+    eprintln!("herdr-remote: share-open: {error}");
+    ExitCode::from(error.exit_code())
 }
 
 /// Prints `error` with its causes and fails.

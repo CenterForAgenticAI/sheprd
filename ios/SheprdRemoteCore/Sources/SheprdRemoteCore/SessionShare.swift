@@ -101,7 +101,7 @@ public enum SessionShare {
         public var cardToken: String?
 
         public init(mode: Mode = .live, history: History = .fromNow, includeTools: Bool = false,
-                    card: Card = .none, lifetimeSecs: Int = 60 * 60, cardToken: String? = nil) {
+                    card: Card = .transcript, lifetimeSecs: Int = 60 * 60, cardToken: String? = nil) {
             self.mode = mode
             self.history = history
             self.includeTools = includeTools

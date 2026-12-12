@@ -815,6 +815,7 @@ impl SheprdWindow {
         self.poll_remote_browser(window, cx);
         self.poll_remote_work(window, cx);
         self.poll_chats(window, cx);
+        self.apply_pending_drafts(std::time::Instant::now(), window, cx);
         self.poll_auto_rename_spaces(cx);
         // The welcome tour comes before the other one-time offers, which
         // wait while it shows.
