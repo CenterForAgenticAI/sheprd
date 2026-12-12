@@ -1202,6 +1202,13 @@ the apps mirror it:
   spaces or parentheses and is at most 2,048 bytes. Any other line shows as
   written.
 - A reply draws at most 8 buttons; later button lines show as links.
+- A link that stops working at a known time ends with its expiry in UTC,
+  right after the `)`:
+  `::button[Install with OTA](https://example.com/ota/abc){expires=2026-12-11T18:42:00Z}`.
+  From then on the button draws muted with a dashed outline and opens
+  nothing, on every client, without the reply changing. Any other suffix
+  makes the line show as written. `sheprd phone share` prints such a line
+  for an app's install link, which the relay closes an hour later.
 - A destination the client would not open from prose shows as a link, not a
   button: the web app opens only `http(s)` and `mailto:`.
 
