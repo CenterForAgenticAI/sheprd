@@ -24,7 +24,7 @@ pub struct Price {
 
 /// Cost by token type, US dollars.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Cost {
     pub input: f64,
     pub cache_write: f64,
