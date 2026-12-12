@@ -25,6 +25,7 @@ use std::{
     rc::Rc,
 };
 
+mod browser;
 pub(crate) mod buttons;
 mod files;
 mod picture;
@@ -205,6 +206,8 @@ pub(crate) enum Part {
     /// The pane effect an agent's message asks for, as a `::confetti` line
     /// does; it draws as the link that plays it again.
     Screen(super::effects::Screen),
+    /// The title of a browser activity the agent has finished.
+    BrowserComplete(String),
     /// A row of action buttons, from consecutive `::button[label](url)`
     /// lines; the first is the primary one.
     Buttons(Rc<[buttons::Button]>),
@@ -285,6 +288,7 @@ impl Body {
                     | Part::Widget(_)
                     | Part::Picture { .. }
                     | Part::Screen(_)
+                    | Part::BrowserComplete(_)
                     | Part::Buttons(_)
                     | Part::Interaction(_)
                     | Part::Cue(_) => (None, &[]),
@@ -748,6 +752,11 @@ fn message(
         if author == Author::Agent {
             // A suggested next message is for a phone's button, never shown.
             if next_line(line).is_some() {
+                continue;
+            }
+            if let Some(title) = browser::completed_title(trimmed) {
+                flush(&mut markdown, &mut parts, visuals);
+                parts.push(Part::BrowserComplete(title));
                 continue;
             }
             match drawn.line(line) {
