@@ -296,19 +296,16 @@ impl SheprdWindow {
     }
 }
 
-/// The sample's script on `host`: a personal script of that file name, or a
-/// copy added to a repository before samples became personal.
+/// The sample's script on `host`: a personal script of that file name,
+/// written by hand or synced. A copy added to one repository before samples
+/// became personal runs only there, and sync does not copy it, so it does
+/// not count: Add still offers the copy that runs on every chosen one.
 fn installed_sample_script<'a>(host: &'a HostState, filename: &str) -> Option<&'a ScriptStatus> {
-    let scripts = &host.status()?.scripts;
-    let named = |script: &&ScriptStatus| {
-        std::path::Path::new(&script.path)
-            .file_name()
-            .and_then(|name| name.to_str())
-            == Some(filename)
-    };
-    scripts
-        .iter()
-        .filter(named)
-        .find(|script| script.repo.is_none())
-        .or_else(|| scripts.iter().find(named))
+    host.status()?.scripts.iter().find(|script| {
+        script.repo.is_none()
+            && std::path::Path::new(&script.path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                == Some(filename)
+    })
 }

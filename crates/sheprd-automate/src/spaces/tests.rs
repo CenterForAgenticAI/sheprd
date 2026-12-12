@@ -190,3 +190,37 @@ fn a_crafted_git_file_does_not_pull_in_another_repository() {
     assert!(!in_repos(&space, &roots(&[other])));
     assert!(in_repos(&space, &roots(&[real])));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_repository_with_a_separate_git_dir_keeps_its_spaces() {
+    let fixture = crate::testing::Fixture::new();
+    let checkout = fixture.root().join("app");
+    let git_dir = fixture.root().join("app-git");
+    std::fs::create_dir_all(&checkout).unwrap();
+    crate::testing::git(
+        &checkout,
+        &[
+            "init",
+            "-q",
+            "--separate-git-dir",
+            &git_dir.to_string_lossy(),
+        ],
+    );
+    let space = SpaceValues {
+        path: checkout.to_string_lossy().into_owned(),
+        repo: repo_root_of(&checkout)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+        ..SpaceValues::default()
+    };
+    let chosen = Chosen::of(std::slice::from_ref(&checkout));
+    assert!(chosen.holds(&space));
+    // Another checkout is still not chosen.
+    let elsewhere = SpaceValues {
+        path: fixture.root().join("other").to_string_lossy().into_owned(),
+        ..space
+    };
+    assert!(!chosen.holds(&elsewhere));
+}

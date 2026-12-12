@@ -40,8 +40,8 @@ pub fn passes(
 ) -> Result<Spaces, Error> {
     let mut spaces = all(drive, repo, wanted)?;
     if repo.is_none() && wanted.is_none() {
-        let roots = roots(registered);
-        spaces.passes.retain(|space| in_repos(space, &roots));
+        let chosen = Chosen::of(registered);
+        spaces.passes.retain(|space| chosen.holds(space));
     }
     truncate_over_limit(&mut spaces);
     Ok(spaces)
@@ -57,17 +57,53 @@ pub fn open_spaces(
 ) -> Result<Vec<SpaceValues>, Error> {
     let mut spaces = all(drive, repo, None)?.passes;
     if repo.is_none() {
-        let roots = roots(registered);
-        spaces.retain(|space| in_repos(space, &roots));
+        let chosen = Chosen::of(registered);
+        spaces.retain(|space| chosen.holds(space));
     }
     Ok(spaces)
 }
 
-/// The main repository root of each registered path: a repository can be
-/// registered through one of its linked worktrees, while a space names the
-/// root its Git common directory belongs to.
+/// The registered repositories, as a space is matched against them.
+struct Chosen {
+    /// Each registered folder, resolved.
+    checkouts: Vec<PathBuf>,
+    /// The main repository root of each: a repository can be registered
+    /// through one of its linked worktrees, while a space names the root
+    /// its Git common directory belongs to.
+    roots: Vec<PathBuf>,
+}
+
+impl Chosen {
+    fn of(registered: &[PathBuf]) -> Self {
+        let checkouts: Vec<PathBuf> = registered
+            .iter()
+            .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+            .collect();
+        let roots = registered.iter().map(|path| worktree_root(path)).collect();
+        Self { checkouts, roots }
+    }
+
+    /// Whether `space` belongs to a registered repository: its repository
+    /// root is one of theirs, or its own checkout is a registered folder or
+    /// inside one. The second holds where a space's root is not the folder
+    /// registered, as with `git init --separate-git-dir`, whose root is the
+    /// separate Git directory.
+    fn holds(&self, space: &SpaceValues) -> bool {
+        in_repos(space, &self.roots) || {
+            let path = Path::new(&space.path);
+            !space.path.is_empty() && {
+                let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                self.checkouts
+                    .iter()
+                    .any(|checkout| canonical.starts_with(checkout))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 fn roots(registered: &[PathBuf]) -> Vec<PathBuf> {
-    registered.iter().map(|path| worktree_root(path)).collect()
+    Chosen::of(registered).roots
 }
 
 /// The main repository of `path` when `path` is a genuine linked worktree,

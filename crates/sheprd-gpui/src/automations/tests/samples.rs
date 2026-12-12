@@ -71,13 +71,23 @@ fn already_installed_sample_shows_added_chip(cx: &mut gpui::TestAppContext) {
     cx.simulate_resize(size(px(1100.), px(800.)));
     let view: Entity<SheprdWindow> = cx.update(|_, cx| fixture.read(cx).0.clone());
 
+    let personal = |name: &str, state| ScriptStatus {
+        path: format!("/home/me/.config/herdr-automate/automations/{name}.luau"),
+        repo: None,
+        ..script(name, state)
+    };
     let mut installed = status();
     installed
         .scripts
-        .push(script("pr-greptile-five", ScriptState::AwaitingApproval));
+        .push(personal("pr-greptile-five", ScriptState::AwaitingApproval));
     installed
         .scripts
-        .push(script("pr-fix-ci", ScriptState::Active));
+        .push(personal("pr-fix-ci", ScriptState::Active));
+    // An older copy inside one repository runs only there, so Add still
+    // offers the personal copy that runs on every chosen repository.
+    installed
+        .scripts
+        .push(script("triage-issues", ScriptState::Active));
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.automations.install_for_test(
