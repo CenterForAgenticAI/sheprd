@@ -34,6 +34,7 @@ impl Localize for checkpoint::Error {
             Self::Output => fl!("error-vcs-checkpoint-output"),
             Self::Script(_) => fl!("error-vcs-checkpoint-script"),
             Self::Thread(_) => fl!("error-vcs-checkpoint-thread"),
+            Self::Unclaimable => fl!("error-vcs-checkpoint-unclaimable"),
             Self::Unborn => fl!("error-vcs-checkpoint-unborn"),
             Self::Worker => fl!("error-vcs-checkpoint-worker"),
             // keep-sorted end

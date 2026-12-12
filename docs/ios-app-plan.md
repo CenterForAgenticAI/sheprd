@@ -573,7 +573,8 @@ the daemon asks Git in the workspace's listed folder itself
     holds across every folder of the checkout and across processes, such as
     `sheprd-remote-control call`. The desktop's own commits and pushes wait
     up to 30 seconds for it, and every checkpoint restore, the desktop's or
-    the phone's, takes it in its script;
+    the phone's, holds it: the phone's in the daemon, the desktop dialog's in
+    its script (Perl or `flock`; a host with neither refuses the restore);
   - a workspace whose folder is no longer on its listed branch answers 409,
     so a stale listing never writes another worktree;
   - an empty message, or one over 4,096 bytes, answers 400;

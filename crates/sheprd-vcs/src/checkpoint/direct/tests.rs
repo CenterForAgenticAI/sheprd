@@ -207,24 +207,14 @@ fn a_restore_puts_files_back_and_can_itself_be_undone() {
         Err(crate::Error::Checkpoint(Error::Missing))
     ));
 
-    // A commit or push running in the checkout holds its claim: the restore
-    // waits for it rather than moving files under it.
-    fs::write(
-        main.join("edit.txt"),
-        "mid-commit
-",
-    )
-    .unwrap();
+    // The caller holds the checkout's claim, as the host's remote control
+    // does: the script must not refuse it for holding its own lock.
+    fs::write(main.join("edit.txt"), "changed again\n").unwrap();
     let held = crate::git::claim::resolve(main.to_str().unwrap(), "main").unwrap();
-    let held = crate::git::claim::claim(&held).unwrap();
-    assert!(matches!(
-        restore(&checkout, &saved, isolated),
-        Err(crate::Error::Checkpoint(Error::Claimed))
-    ));
+    let _held = crate::git::claim::claim(&held).unwrap();
+    restore(&checkout, &saved, isolated).unwrap();
     assert_eq!(
         fs::read_to_string(main.join("edit.txt")).unwrap(),
-        "mid-commit\n"
+        "second version\n"
     );
-    drop(held);
-    restore(&checkout, &saved, isolated).unwrap();
 }

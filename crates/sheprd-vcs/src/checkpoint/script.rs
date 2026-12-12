@@ -30,6 +30,7 @@ const EXIT_MISSING: i32 = 67;
 const EXIT_BRANCH: i32 = 68;
 const EXIT_BUSY: i32 = 69;
 const EXIT_CLAIMED: i32 = 70;
+const EXIT_UNCLAIMABLE: i32 = 71;
 
 /// Strict mode, a `PATH` that finds Git in a non-interactive SSH shell, Git
 /// without filesystem monitor hooks, and the checkout located by branch from
@@ -60,18 +61,34 @@ cd -- "$checkout"
     )
 }
 
+/// Who holds the checkout's write claim (`git::claim`) while a restore runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Claim {
+    /// The caller took it in Rust before running the script, as the host's
+    /// remote control does, so the script must not take it a second time.
+    Held,
+    /// The script takes it, on whichever host runs it: the desktop's
+    /// checkpoints dialog, locally or over SSH.
+    InScript,
+}
+
 /// Takes the checkout's write claim, the file lock `git::claim` takes, so a
 /// restore never runs during a commit or push, the desktop's or one the
 /// host's remote control makes for a phone, nor one during it. Perl's
-/// `flock` locks the open file descriptor 9 shares with this shell, so the
-/// claim lasts until the script ends. Where Perl is missing it runs
-/// unclaimed, as it did before claims existed.
+/// `flock`, or util-linux's where Perl is missing, locks the open file
+/// descriptor 9 shares with this shell, so the claim lasts until the script
+/// ends. Without either it refuses rather than run unclaimed.
 fn claim() -> String {
     format!(
         r#"exec 9>>"$(g rev-parse --absolute-git-dir)"/{lock}
-claimed=0
-perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 75' 2>/dev/null || claimed=$?
+claimed=127
+if command -v perl >/dev/null 2>&1; then
+    perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 75' 2>/dev/null && claimed=0 || claimed=$?
+elif command -v flock >/dev/null 2>&1; then
+    flock -n -E 75 9 && claimed=0 || claimed=$?
+fi
 [ "$claimed" != 75 ] || exit {EXIT_CLAIMED}
+[ "$claimed" = 0 ] || exit {EXIT_UNCLAIMABLE}
 "#,
         lock = shell_quote(crate::git::claim::LOCK),
     )
@@ -150,6 +167,7 @@ pub(super) fn restore(
     label: &str,
     stamp: &str,
     keep: usize,
+    claim: Claim,
 ) -> String {
     format!(
         r#"{prelude}target=$(g rev-parse -q --verify "$namespace"{id}'^{{commit}}') || exit {EXIT_MISSING}
@@ -165,7 +183,10 @@ GIT_INDEX_FILE="$tmp" git -c core.fsmonitor=false read-tree -m -u "$tree" "$targ
 g reset -q "$target^"
 "#,
         prelude = prelude(checkout),
-        claim = claim(),
+        claim = match claim {
+            Claim::Held => String::new(),
+            Claim::InScript => self::claim(),
+        },
         id = shell_quote(id),
         label = shell_quote(&clean_label(label)),
         stamp = shell_quote(stamp),
@@ -278,6 +299,7 @@ pub(super) fn classify(error: sheprd_client::Error) -> Error {
             Some(EXIT_BRANCH) => return Error::Branch,
             Some(EXIT_BUSY) => return Error::Busy,
             Some(EXIT_CLAIMED) => return Error::Claimed,
+            Some(EXIT_UNCLAIMABLE) => return Error::Unclaimable,
             _ => {}
         }
     }

@@ -12,6 +12,7 @@ error-vcs-checkpoint-missing = 이 체크포인트가 더 이상 없습니다.
 error-vcs-checkpoint-output = 체크포인트 출력을 이해하지 못했습니다.
 error-vcs-checkpoint-script = 체크포인트 Git 명령이 실패했습니다
 error-vcs-checkpoint-thread = 체크포인트 작업자를 시작하지 못했습니다
+error-vcs-checkpoint-unclaimable = 이 호스트에는 Perl도 flock도 없어 복원 중 다른 Git 변경을 막을 수 없습니다.
 error-vcs-checkpoint-unborn = 이 체크아웃에는 아직 커밋이 없어서 체크포인트도 없습니다.
 error-vcs-checkpoint-worker = 체크포인트 작업자가 멈췄습니다.
 

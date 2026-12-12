@@ -22,6 +22,10 @@ pub enum Error {
     Script(#[source] sheprd_client::Error),
     #[error("Could not start the checkpoint worker")]
     Thread(#[source] io::Error),
+    #[error(
+        "This host has neither Perl nor flock, so a restore cannot keep other Git changes out."
+    )]
+    Unclaimable,
     #[error("This checkout has no commit yet, so it has no checkpoints.")]
     Unborn,
     #[error("The checkpoint worker stopped.")]
