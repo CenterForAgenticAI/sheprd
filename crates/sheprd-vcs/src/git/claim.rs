@@ -37,7 +37,15 @@ pub struct Resolved {
 /// Held while a Git change runs; dropping it lets the next one in.
 #[derive(Debug)]
 pub struct Claim {
-    _file: File,
+    file: File,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        // Closing alone can leave the lock held by a concurrently forked
+        // child until it execs, making the next write appear busy.
+        let _ = self.file.unlock();
+    }
 }
 
 /// Resolves the checkout `folder` is in and checks that it has `branch`
@@ -166,7 +174,7 @@ fn try_claim(git_dir: &Path) -> crate::Result<Option<Claim>> {
             source,
         })?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(Claim { _file: file })),
+        Ok(()) => Ok(Some(Claim { file })),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(source)) => Err(Error::Process {
             operation: "claim the checkout",

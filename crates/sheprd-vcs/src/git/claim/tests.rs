@@ -59,6 +59,9 @@ fn one_change_at_a_time_from_any_folder_of_the_checkout() {
     let top = resolve(main.to_str().unwrap(), "topic").unwrap();
     let sub = resolve(main.join("sub").to_str().unwrap(), "topic").unwrap();
     let held = claim(&top).unwrap();
+    // Model a child between fork and exec that still has the descriptor.
+    #[cfg(unix)]
+    let _inherited = held.file.try_clone().unwrap();
     assert!(matches!(claim(&sub), Err(crate::Error::Git(Error::Busy))));
     drop(held);
     claim(&sub).unwrap();
