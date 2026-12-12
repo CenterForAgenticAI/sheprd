@@ -1,7 +1,7 @@
 //! One chat's findings from every enabled review service, merged: sorted by
 //! severity, and a finding two services both report (same file, line, and
-//! kind) shown once, tagged with both. They come in three lists: open on the
-//! chat's own pull requests, open elsewhere in the repository, and resolved.
+//! kind) shown once, tagged with both. Only the chat's own pull requests'
+//! findings show, open first and resolved apart.
 
 use super::{InsightsKey, store::ReviewStore};
 use crate::i18n::fl;
@@ -51,19 +51,14 @@ pub(crate) struct ChatReviews<'a> {
     pub(crate) services: Vec<ServiceView<'a>>,
     /// Open on the chat's own pull requests.
     pub(crate) findings: Vec<MergedFinding<'a>>,
-    /// Open elsewhere in the repository: other pull requests, or none.
-    pub(crate) elsewhere: Vec<MergedFinding<'a>>,
     /// Resolved on the chat's own pull requests.
     pub(crate) resolved: Vec<MergedFinding<'a>>,
 }
 
 impl ChatReviews<'_> {
-    /// Every finding: open here, open elsewhere, then resolved.
+    /// Every finding: open, then resolved.
     pub(crate) fn all(&self) -> impl Iterator<Item = &MergedFinding<'_>> {
-        self.findings
-            .iter()
-            .chain(&self.elsewhere)
-            .chain(&self.resolved)
+        self.findings.iter().chain(&self.resolved)
     }
 
     /// Whether any service returned something to show.
@@ -185,14 +180,11 @@ impl ReviewStore {
                 needs_sign_in: state.needs_sign_in,
             })
             .collect();
-        let (findings, elsewhere) = merge(&services, open)
-            .into_iter()
-            .partition(|m| belongs_to(m.finding, key));
-        let resolved = merge(&services, resolved);
+        let findings = mine(merge(&services, open), key);
+        let resolved = mine(merge(&services, resolved), key);
         ChatReviews {
             services,
             findings,
-            elsewhere,
             resolved,
         }
     }
@@ -210,6 +202,16 @@ fn open(insights: &ChatInsights) -> Vec<&Finding> {
 /// `insights`' resolved findings.
 fn resolved(insights: &ChatInsights) -> Vec<&Finding> {
     insights.resolved_findings.iter().collect()
+}
+
+/// The findings of `merged` on `key`'s pull requests: another pull
+/// request's are not this chat's to fix, even from a service that reports
+/// the whole repository.
+fn mine<'a>(merged: Vec<MergedFinding<'a>>, key: &InsightsKey) -> Vec<MergedFinding<'a>> {
+    merged
+        .into_iter()
+        .filter(|m| belongs_to(m.finding, key))
+        .collect()
 }
 
 /// Whether `finding` is on one of `key`'s pull requests.

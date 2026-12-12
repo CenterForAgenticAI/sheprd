@@ -455,6 +455,19 @@ impl Client {
         let mut seen_ids: HashSet<String> = HashSet::new();
         let mut incomplete = false;
         let capabilities = self.capabilities()?;
+        // Repository-wide reads keep only findings on these pull requests:
+        // another pull request's findings are not this chat's to fix.
+        let on_targets = |finding: &Finding| {
+            finding.pr_number.is_some_and(|number| {
+                pull_requests.iter().any(|pr| {
+                    pr.pr_number == number
+                        && finding
+                            .repository
+                            .as_deref()
+                            .is_none_or(|repo| repo.eq_ignore_ascii_case(&pr.repository))
+                })
+            })
+        };
         let pull_requests = if capabilities.findings {
             pull_requests
         } else {
@@ -534,7 +547,7 @@ impl Client {
         match analytics {
             Ok(analytics) => {
                 for finding in analytics.findings {
-                    if finding.status != FindingStatus::Open {
+                    if finding.status != FindingStatus::Open || !on_targets(&finding) {
                         continue;
                     }
                     if seen_ids.insert(finding.id.clone()) {
@@ -569,7 +582,7 @@ impl Client {
             match self.list_security_findings(&repo_list) {
                 Ok(sec) => {
                     for mut finding in sec.findings {
-                        if finding.status != FindingStatus::Open {
+                        if finding.status != FindingStatus::Open || !on_targets(&finding) {
                             continue;
                         }
                         finding.kind = FindingKind::Security;

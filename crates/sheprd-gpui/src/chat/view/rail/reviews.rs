@@ -4,8 +4,8 @@
 //! shield mark for security items, a source tag per row when several
 //! services report, monospace `file:line`, right-aligned rule/CWE, and a
 //! compact footer with confidence scores, PR number, Review, and Refresh.
-//! Findings open on the chat's own pull requests lead; those open elsewhere
-//! in the repository and those already resolved fold under them.
+//! Only the chat's own pull requests' findings show: open ones lead, and
+//! those already resolved fold under them.
 // i18n: migrated
 
 use super::{
@@ -31,8 +31,6 @@ use std::time::Instant;
 enum Group {
     /// Open on the chat's own pull requests.
     Open,
-    /// Open elsewhere in the repository.
-    Elsewhere,
     /// Resolved: dimmed, and a click opens its conversation.
     Resolved,
 }
@@ -41,7 +39,6 @@ impl Group {
     const fn id(self) -> &'static str {
         match self {
             Self::Open => "chat-rail-review-issue",
-            Self::Elsewhere => "chat-rail-review-elsewhere",
             Self::Resolved => "chat-rail-review-resolved",
         }
     }
@@ -116,19 +113,6 @@ impl SheprdWindow {
             })
             .collect::<Vec<_>>();
         let now = motion::now();
-        let elsewhere = self.render_review_fold(
-            chat,
-            Fold {
-                group: Group::Elsewhere,
-                label: fl!("reviews-rail-elsewhere", count = reviews.elsewhere.len()),
-                open: chat.rail_folds.elsewhere_is_open(),
-                shown: chat.rail_folds.elsewhere_shown(now),
-                toggle: RailFolds::toggle_elsewhere,
-            },
-            &reviews.elsewhere,
-            (several, small, meta_size),
-            cx,
-        );
         let resolved = self.render_review_fold(
             chat,
             Fold {
@@ -142,8 +126,7 @@ impl SheprdWindow {
             (several, small, meta_size),
             cx,
         );
-        let folds =
-            usize::from(!reviews.elsewhere.is_empty()) + usize::from(!reviews.resolved.is_empty());
+        let folds = usize::from(!reviews.resolved.is_empty());
 
         let footer_text = reviews.footer_label(primary_pr);
         let refresh_pane = pane_id.clone();
@@ -237,7 +220,6 @@ impl SheprdWindow {
                     .text_color(rgb(theme.muted))
                     .child(fl!("reviews-rail-more", count = findings.len() - ROWS))
             }))
-            .children(elsewhere)
             .children(resolved)
             .child(footer);
 
@@ -259,8 +241,8 @@ impl SheprdWindow {
         ))
     }
 
-    /// A fold row naming `items`, with their rows under it while open, or
-    /// nothing when there are none.
+    /// The fold row naming the resolved `items`, with their rows under it
+    /// while open, or nothing when there are none.
     fn render_review_fold(
         &self,
         chat: &ChatPane,
@@ -484,7 +466,7 @@ struct Row {
     meta_size: Pixels,
 }
 
-/// One folded list under the open findings.
+/// The folded list under the open findings.
 struct Fold {
     group: Group,
     label: String,

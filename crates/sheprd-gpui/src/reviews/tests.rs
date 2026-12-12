@@ -317,9 +317,8 @@ fn reports_merge_only_within_one_pull_request_and_keep_every_name() {
         );
     }
     let chat = store.chat(&key());
-    // PR #18's report stays apart from PR #17's, outside this chat's.
+    // PR #18's report is not this chat's, so only PR #17's shows.
     assert_eq!(chat.findings.len(), 1);
-    assert_eq!(chat.elsewhere.len(), 1);
     let shared = chat
         .findings
         .iter()
@@ -385,7 +384,7 @@ fn missing_scope_asks_for_a_new_sign_in_until_one_works() {
 }
 
 #[test]
-fn findings_split_into_this_pull_request_elsewhere_and_resolved() {
+fn only_the_chats_pull_requests_findings_show_with_resolved_apart() {
     let mut other_pr = finding("other", Severity::P0, FindingKind::Review, Some(9));
     other_pr.pr_number = Some(18);
     let mut repo_wide = finding("repo", Severity::P1, FindingKind::Security, Some(4));
@@ -408,9 +407,9 @@ fn findings_split_into_this_pull_request_elsewhere_and_resolved() {
         list.iter().map(|m| m.finding.id.clone()).collect()
     };
     assert_eq!(ids(&chat.findings), ["mine"]);
-    assert_eq!(ids(&chat.elsewhere), ["other", "repo"]);
     assert_eq!(ids(&chat.resolved), ["done"]);
     // The count speaks for this pull request only.
     assert_eq!(plain(chat.summary_label()), "1 open");
-    assert_eq!(chat.all().count(), 4);
+    // Another pull request's and repository-wide findings are left out.
+    assert_eq!(chat.all().count(), 2);
 }

@@ -66,12 +66,13 @@ focused workspace: its `name`, `path`, and IDs to match against `agents` and
 places = ["chat_rail"]
 ```
 
-By default, native ACP chats draw their right-hand rail with the bundled Luau
-script (`crates/sheprd-gpui/mods/chat-rail/main.luau`). Copy that folder into
-`<config>/sheprd/gpui-mods/<your-name>/` (changing `name` to match the folder),
-edit `main.luau`, and pick it in **Settings > Chat > Chat right pane** or set
-`rail = "<your-name>"` under `[chat]` in `config-gpui.toml` (`"luau"` selects
-the bundled layout and `"classic"` restores the built-in Rust rail). Each open
+Native ACP chats draw their right-hand rail in Rust, whether `rail` under
+`[chat]` is `"luau"` (the default) or `"classic"`. The bundled Luau script
+(`crates/sheprd-gpui/mods/chat-rail/main.luau`) is the starting point for your
+own: copy that folder into `<config>/sheprd/gpui-mods/<your-name>/` (changing
+`name` to match the folder), edit `main.luau`, and pick it in
+**Settings > Chat > Chat right pane** or set `rail = "<your-name>"` under
+`[chat]` in `config-gpui.toml`. Edits to it reload live. Each open
 chat pane gets its own Luau state and receives that pane's live `app.chat` data.
 
 ### An activity bar app

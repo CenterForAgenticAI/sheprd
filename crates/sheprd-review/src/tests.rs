@@ -272,6 +272,7 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
                             "severity": "P0",
                             "security": true,
                             "status": "open",
+                            "prNumber": 17,
                             "filePath": "src/db/query.rs",
                             "lineStart": 108,
                             "cwe": "CWE-89",
@@ -341,7 +342,8 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
     let insights = client.fetch_chat_insights("acme/app", &[pr], true).unwrap();
     assert_eq!(insights.reviews.len(), 1);
     assert_eq!(insights.reviews[0].confidence_score, Some(4));
-    assert_eq!(insights.review_findings.len(), 2);
+    // rev-2 is on no pull request of this chat's, so it is left out.
+    assert_eq!(insights.review_findings.len(), 1);
     assert_eq!(insights.review_findings[0].severity, Severity::P1);
     assert_eq!(
         insights.review_findings[0].location().as_deref(),
