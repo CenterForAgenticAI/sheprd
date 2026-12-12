@@ -175,3 +175,142 @@ fn a_picture_opens_over_the_chat_and_the_arrows_browse_the_others(cx: &mut TestA
     assert!(cx.debug_bounds("chat-viewer").is_none());
     assert!(cx.opened_url().unwrap().starts_with("file://"));
 }
+
+#[gpui::test]
+fn html_pages_are_cards_with_how_they_showed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library").join("library.sqlite3");
+    let id = ThreadId::random();
+    let mut library = Library::open(&path).unwrap();
+    let sample = crate::library::sample::items(&[])
+        .into_iter()
+        .find(|new| new.kind == sheprd_library::Kind::Mockup)
+        .unwrap();
+    let page = |html: &str| {
+        let mut new = sample.clone();
+        new.source.session = id.to_string();
+        new.content = Content::Bytes(html.as_bytes().to_vec());
+        new
+    };
+    let shown = library
+        .record(&Host::default(), page("<h1>Merge now</h1>"))
+        .unwrap();
+    let unshown = library
+        .record(&Host::default(), page("<h1>Not drawn yet</h1>"))
+        .unwrap();
+    assert_eq!(
+        library.show_page(b"<h1>Merge now</h1>", &png(80)).unwrap(),
+        1
+    );
+    cx.update(|cx| cx.set_global(Service::new(path)));
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![agent(1, "Here they are.")];
+    transcript.thread = Some(Thread::new(id, sheprd_chat_protocol::Agent::Claude));
+    let snapshot = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    view.update(cx, |view, cx| view.poll_library(cx));
+    cx.run_until_parked();
+    poll(&view, &program, cx);
+
+    view.read_with(cx, |view, _| {
+        let chat = view.chats.panes().next().unwrap();
+        let thumbs = &view.chat_library(chat).unwrap().thumbs;
+        assert!(thumbs.contains_key(&shown) && !thumbs.contains_key(&unshown));
+    });
+    for page in [shown, unshown] {
+        let card = cx
+            .debug_bounds(Box::leak(
+                format!("chat-rail-shared-{page}").into_boxed_str(),
+            ))
+            .unwrap();
+        assert_eq!(f32::from(card.size.height), 64., "a card, not a line");
+    }
+
+    // A page opens as a page, not in the picture viewer.
+    let card = cx
+        .debug_bounds(Box::leak(
+            format!("chat-rail-shared-{unshown}").into_boxed_str(),
+        ))
+        .unwrap();
+    cx.simulate_click(card.center(), Modifiers::default());
+    cx.run_until_parked();
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-viewer").is_none());
+    assert!(cx.opened_url().unwrap().ends_with(".html"));
+}
+
+#[gpui::test]
+fn the_newest_link_with_a_card_shows_it_large_and_older_ones_small(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library").join("library.sqlite3");
+    let id = ThreadId::random();
+    let mut library = Library::open(&path).unwrap();
+    let sample = crate::library::sample::items(&[])
+        .into_iter()
+        .find(|new| new.kind == sheprd_library::Kind::Link)
+        .unwrap();
+    let mut ids = Vec::new();
+    for (index, url) in [
+        "https://new.example/",
+        "https://old.example/",
+        "https://bare.example/",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut new = sample.clone();
+        new.url = Some(url.into());
+        new.at -= i64::try_from(index).unwrap() * 1_000;
+        new.source.session = id.to_string();
+        ids.push(library.record(&Host::default(), new).unwrap());
+    }
+    for url in ["https://new.example/", "https://old.example/"] {
+        assert_eq!(library.show_link(url, &png(120)).unwrap(), 1);
+    }
+    cx.update(|cx| cx.set_global(Service::new(path)));
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, _| view.config.chat.link_previews = false);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![agent(1, "Here they are.")];
+    transcript.thread = Some(Thread::new(id, sheprd_chat_protocol::Agent::Claude));
+    let snapshot = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    view.update(cx, |view, cx| view.poll_library(cx));
+    cx.run_until_parked();
+    poll(&view, &program, cx);
+
+    let bounds =
+        |selector: &'static str, cx: &mut gpui::VisualTestContext| cx.debug_bounds(selector);
+    let card = bounds("chat-rail-shared-link-card", cx).unwrap();
+    assert_eq!(f32::from(card.size.height), 96.);
+    let newest = cx
+        .debug_bounds(Box::leak(
+            format!("chat-rail-shared-{}", ids[0]).into_boxed_str(),
+        ))
+        .unwrap();
+    assert!(newest.contains(&card.center()), "the newest link's card");
+    let thumb = bounds("chat-rail-shared-link-thumb", cx).unwrap();
+    let older = cx
+        .debug_bounds(Box::leak(
+            format!("chat-rail-shared-{}", ids[1]).into_boxed_str(),
+        ))
+        .unwrap();
+    assert!(
+        older.contains(&thumb.center()),
+        "an older link's small card"
+    );
+    assert_eq!(f32::from(thumb.size.width), 56.);
+}
