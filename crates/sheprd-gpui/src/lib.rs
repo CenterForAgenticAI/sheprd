@@ -234,6 +234,9 @@ mod test_executable;
 #[allow(unsafe_code)]
 #[path = "../../test-support/process.rs"]
 mod test_process;
+#[cfg(all(test, unix))]
+#[path = "../../test-support/system_path.rs"]
+mod test_system_path;
 
 pub use error::{Error, Result};
 

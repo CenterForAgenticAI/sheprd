@@ -19,6 +19,21 @@ mod sidebar_rows;
 mod symlinks;
 mod theme_palettes;
 
+/// A folder for a test's config. Loading refuses a config that group or
+/// others can write, so its files must be written as CI writes them, with
+/// a umask of 022, not a developer shell's 002, which would make every
+/// file and folder these tests write group-writable. Set once: CI's own.
+fn tempdir() -> std::io::Result<tempfile::TempDir> {
+    #[cfg(unix)]
+    {
+        static UMASK: std::sync::Once = std::sync::Once::new();
+        UMASK.call_once(|| {
+            rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
+        });
+    }
+    tempfile::tempdir()
+}
+
 fn parsed(text: &str) -> Result<Settings, Error> {
     #[cfg(unix)]
     let snapshot = persistence::Snapshot {
