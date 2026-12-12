@@ -729,7 +729,7 @@ fn theme_switch_updates_served_theme_css_and_example_page_loads() {
     let kit_pos = html
         .find(r#"<script src="/.herdr/kit.js"></script>"#)
         .unwrap();
-    // The bridge must load before kit.js so `HerdrKit.inHerdr` is true.
+    // The bridge must load before kit.js so `SheprdKit.inSheprd` is true.
     assert!(bridge_pos < kit_pos);
 
     let dark_css = get(port, "/.herdr/theme.css", "");
