@@ -250,6 +250,117 @@ The implementations reuse the code the scripts call where it can run on the
 host itself: `sheprd-vcs` for Git, the port scanner, the settings readers.
 The host's daemon then runs the same Rust the desktop ran remotely.
 
+## One connection seam
+
+Today each feature chooses its own way to the host:
+- `run_script` with a `ScriptHost`;
+- a command on the shared SSH master;
+- `teleport::Host`;
+- one of the stdio bridges.
+
+About 150 call sites know that the host is reached over SSH (see the
+inventory). Hosts already have more transports than SSH: this machine, WSL,
+cloud providers' commands, and the demo. This plan adds one more, and the
+next (a direct QUIC link, say) should not mean another 150 edits. So every
+remote connection goes through one place, defined by traits in
+`sheprd-client`, and a transport is one implementation of them.
+
+### The traits
+
+```rust
+/// One host as this client reaches it. Sheprd keeps one per saved host;
+/// every feature goes through it and never names a transport.
+pub trait Link: Send + Sync {
+    /// How the host is reached, for the sidebar and for logs.
+    fn transport(&self) -> Transport;
+    /// Opens a byte stream to one of the host's services. Blocking.
+    fn open(&self, service: Service) -> Result<Box<dyn Duplex>>;
+    /// Runs one typed operation on the host: its request's JSON in, its
+    /// answer's JSON out, within `limits`. Blocking.
+    fn call_raw(&self, name: &str, request: &[u8], limits: CallLimits) -> Result<Vec<u8>>;
+    /// The shell scripts of features not yet moved to operations: `None` on
+    /// a transport that runs no shell, such as the API.
+    fn scripts(&self) -> Option<&dyn Scripts> { None }
+}
+
+/// A byte stream in both directions: std's own traits, so every existing
+/// blocking client takes one unchanged.
+pub trait Duplex: Read + Write + Send {}
+impl<T: Read + Write + Send> Duplex for T {}
+
+/// One typed operation, defined once and shared by the client and the
+/// host's daemon.
+pub trait Operation: Serialize + DeserializeOwned {
+    const NAME: &'static str;
+    const LIMITS: CallLimits;
+    type Answer: Serialize + DeserializeOwned;
+}
+
+/// `link.call(&op)`, typed, for any `Link`.
+pub trait LinkExt: Link {
+    fn call<O: Operation>(&self, op: &O) -> Result<O::Answer>;
+}
+impl<L: Link + ?Sized> LinkExt for L {}
+```
+
+- `Service` is a closed enum: `Herdr2`, `Herdr1 { session }`, `Chats`. A
+  caller can never name a path or a port.
+- `Link` is object-safe, so the app holds `Arc<dyn Link>`.
+- `LinkExt` gives typed calls on top. `Operation` lives in `sheprd-client`,
+  which the daemon already depends on, so request and answer types are
+  defined once, with no mirror types.
+
+### Transports
+
+| Implementation | `call_raw` | `open` | `scripts` |
+| --- | --- | --- | --- |
+| `ShellLink` (SSH, WSL, this machine, cloud commands) | runs `sheprd-remote-control call NAME` on the host, request on stdin, answer on stdout | today's bridges (`core_bridge`, `ssh::connect`, `sheprd-acp multiplex`) | today's `run_script` |
+| `ApiLink` (the relay, no SSH) | `POST /api/v2/call/{name}` on the signed tunnel | the WebSocket streams, through the socket-pair adapter | `None` |
+| `DemoLink`, and a fake for tests | answered in process | in-process cores | `None` |
+
+The ladder in [Choosing the way in](#choosing-the-way-in) is the one place
+that builds a host's `Link`. `Hosts::link(&host) -> Arc<dyn Link>` returns
+the current one and replaces it when the way in changes. Features never
+construct a transport.
+
+### One implementation on the host
+
+The daemon keeps one registry of operations: each `NAME` maps to its
+handler. Three callers use it:
+- `sheprd-remote-control call NAME`, which `ShellLink` runs;
+- `POST /api/v2/call/{name}`, which `ApiLink` sends, on the signed tunnel
+  only;
+- the phone's REST routes, such as checkpoints, which call the same
+  handlers.
+
+So an operation is written once, as Rust on the host, and every transport
+runs the same code. "The host's daemon runs the same Rust the desktop ran
+remotely" then holds for SSH too.
+
+- **Discovery.** A `capabilities` operation lists the names this host
+  knows.
+- **Older hosts.** An operation an older host does not know answers
+  `UnknownOperation`. The feature then falls back to its old script when
+  `scripts()` offers one, and otherwise says the host needs an update.
+
+### Moving features over
+
+1. **The seam.** Add the traits and `ShellLink`. `ShellLink`'s `scripts()`
+   wraps today's `run_script`, so nothing changes yet. Then route the
+   inventory's callers through `Hosts::link` one feature group at a time:
+   `teleport::Host`, `remote_route`, the bridges, and direct `run_script`
+   calls. That is mechanical, and each group is its own PR.
+2. **Operations.** A group moves from `link.scripts()` to typed
+   operations: the operation and its handler are added on the host, the
+   feature calls `link.call`, and the group's script is deleted once every
+   supported host version has the operation.
+3. **The API transport.** `ApiLink` arrives with phase 2. Each group
+   already on operations works through it with no change of its own. The
+   rest show that they need SSH until they move.
+
+Checkpoints are the first group: phase 1's step 1 already runs them on
+the host (`sheprd_vcs::checkpoint::direct`).
+
 ## Phase 1: SSH features in the API, for phones too
 
 Each step ships alone, with a phone screen where it is useful.
@@ -434,11 +545,10 @@ would never show it. The connector records that SSH is off on that host and
 ends the session. The desktop then uses the API at once instead of
 waiting out SSH's timeout. It still retries SSH in the background as above.
 
-The features that call `ScriptHost::Ssh` go through one host-operations seam
-in `sheprd-client`: SSH scripts, or the typed operations of phase 1. A
-feature with no operation shows that it needs SSH on this host, never a
-generic failure. The sidebar names how the host is reached (`via relay
-(sfo3), no SSH`).
+Every feature reaches the host through its `Link` (see
+[One connection seam](#one-connection-seam)). A feature with no operation
+yet shows that it needs SSH on this host, never a generic failure. The
+sidebar names how the host is reached (`via relay (sfo3), no SSH`).
 
 ## Tests
 
