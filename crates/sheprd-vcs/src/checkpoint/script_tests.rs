@@ -334,6 +334,22 @@ mod live {
     }
 
     #[test]
+    fn a_restore_refuses_to_run_without_a_lock_helper() {
+        let dir = tempfile::tempdir().unwrap();
+        // Exercise the claim in isolation so the shell needs no other tools.
+        let body = format!(
+            "set -eu\nPATH={}\ng() {{ printf '%s' \"$PATH\"; }}\n{}",
+            sheprd_client::shell_quote(dir.path().to_str().unwrap()),
+            script::claim()
+        );
+        assert!(matches!(
+            sh(&body),
+            Err(crate::Error::Checkpoint(Error::Unclaimable))
+        ));
+        assert!(dir.path().join(crate::git::claim::LOCK).is_file());
+    }
+
+    #[test]
     fn refusals_are_typed() {
         let repo = repo();
         let id = repo.capture("before", "0000000000000001").unwrap();

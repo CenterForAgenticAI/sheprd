@@ -80,7 +80,9 @@ pub(super) enum Claim {
 /// ends. Without either it refuses rather than run unclaimed.
 fn claim() -> String {
     format!(
-        r#"exec 9>>"$(g rev-parse --absolute-git-dir)"/{lock}
+        r#"git_dir=$(g rev-parse --absolute-git-dir) || exit {EXIT_NO_CHECKOUT}
+[ -n "$git_dir" ] || exit {EXIT_NO_CHECKOUT}
+exec 9>>"$git_dir"/{lock}
 claimed=127
 if command -v perl >/dev/null 2>&1; then
     perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 75' 2>/dev/null && claimed=0 || claimed=$?

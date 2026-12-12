@@ -240,6 +240,26 @@ fn authed_get(token: &str, path: &str) -> HttpRequest<Body> {
         .unwrap()
 }
 
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[tokio::test]
+async fn checkpoints_report_when_local_scripts_are_unsupported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (checkout, _) = repository(dir.path());
+    let state = listing(dir.path(), &checkout, Some("topic"));
+    let (_, token) = signed_in(&state, 3);
+    let restore = format!("{CHECKPOINTS}/0000000000000001/restore");
+    for request in [
+        authed_get(&token, CHECKPOINTS),
+        write(Some(&token), CHECKPOINTS, json!({})),
+        write(Some(&token), &restore, json!({})),
+    ] {
+        let (status, _, body) = send(&state, request).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body.contains("local checkpoints require"), "{body}");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn a_phone_takes_lists_and_restores_checkpoints_as_the_desktop_does() {
     use sheprd_client::link::ops::{CheckpointListing as Listing, CheckpointTaken as Taken};
@@ -252,6 +272,9 @@ async fn a_phone_takes_lists_and_restores_checkpoints_as_the_desktop_does() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let listing: Listing = serde_json::from_str(&body).unwrap();
     assert!(listing.checkpoints.is_empty());
+    let missing = format!("{CHECKPOINTS}/0000000000000001/restore");
+    let (status, ..) = send(&state, write(Some(&token), &missing, json!({}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     std::fs::write(checkout.join("a.txt"), "saved version\n").unwrap();
     let (status, _, body) = send(
@@ -292,11 +315,9 @@ async fn checkpoint_ids_and_labels_are_checked() {
     let (checkout, _) = repository(dir.path());
     let state = listing(dir.path(), &checkout, Some("topic"));
     let (_, token) = signed_in(&state, 3);
-    for id in ["..%2Fheads%2Ftopic", "0000000000000001"] {
-        let restore = format!("{CHECKPOINTS}/{id}/restore");
-        let (status, ..) = send(&state, write(Some(&token), &restore, json!({}))).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
-    }
+    let restore = format!("{CHECKPOINTS}/..%2Fheads%2Ftopic/restore");
+    let (status, ..) = send(&state, write(Some(&token), &restore, json!({}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     for label in ["two\nlines".to_owned(), "x".repeat(201)] {
         let (status, ..) = send(
             &state,
@@ -319,18 +340,8 @@ async fn a_change_running_anywhere_in_the_checkout_makes_the_next_wait() {
     let state = listing(dir.path(), &checkout.join("sub"), Some("topic"));
     let (_, token) = signed_in(&state, 3);
     std::fs::write(checkout.join("a.txt"), "two\n").unwrap();
-    let (status, _, body) = send(
-        &state,
-        write(Some(&token), CHECKPOINTS, json!({ "label": "x" })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let id = serde_json::from_str::<sheprd_client::link::ops::CheckpointTaken>(&body)
-        .unwrap()
-        .id
-        .expect("something changed");
-    let restore = format!("{CHECKPOINTS}/{id}/restore");
-    std::fs::write(checkout.join("a.txt"), "three, longer\n").unwrap();
+    // A valid id must reach the claim before even looking up the checkpoint.
+    let restore = format!("{CHECKPOINTS}/0000000000000001/restore");
     let held = sheprd_vcs::git::claim::resolve(checkout.to_str().unwrap(), "topic").unwrap();
     let held = sheprd_vcs::git::claim::claim(&held).unwrap();
     for (path, body) in [
@@ -357,15 +368,21 @@ async fn a_workspace_that_left_its_listed_branch_is_not_written() {
     let state = listing(dir.path(), &checkout, Some("topic"));
     let (_, token) = signed_in(&state, 3);
     std::fs::write(checkout.join("a.txt"), "saved\n").unwrap();
-    let (_, _, body) = send(
-        &state,
-        write(Some(&token), CHECKPOINTS, json!({ "label": "saved" })),
-    )
-    .await;
-    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let id = if cfg!(any(target_os = "linux", target_os = "macos")) {
+        let (status, _, body) = send(
+            &state,
+            write(Some(&token), CHECKPOINTS, json!({ "label": "saved" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        serde_json::from_str::<sheprd_client::link::ops::CheckpointTaken>(&body)
+            .unwrap()
+            .id
+            .unwrap()
+    } else {
+        // The branch check still runs before trying to run a local script.
+        "0000000000000001".to_owned()
+    };
     // The folder moves to another branch; the listing has not caught up,
     // and `topic` is now checked out in a linked worktree elsewhere.
     git(&checkout, &["stash", "-q", "-u"]);
