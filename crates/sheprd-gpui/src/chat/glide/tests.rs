@@ -150,10 +150,23 @@ fn scrolling_at_the_end_never_reads_as_leaving_it() {
     glide.user_scrolled();
     assert!(glide.stopped());
     assert!(glide.following());
-    assert!(!settle(&glide.following, &glide.scrolled, 0.));
-    assert!(glide.following() && !glide.stopped());
-    // Leaving the end changes following, and says so.
+    assert!(reads_end(&glide.following, &glide.scrolled, 0.));
+    settle(&glide.following, &glide.scrolled, 0.);
+    assert!(glide.following.get() && !glide.stopped());
+    // Leaving the end reads as leaving it once laid out.
     glide.user_scrolled();
-    assert!(settle(&glide.following, &glide.scrolled, 200.));
-    assert!(!glide.following());
+    settle(&glide.following, &glide.scrolled, 200.);
+    assert!(!reads_end(&glide.following, &glide.scrolled, 200.));
+}
+
+#[test]
+fn scrolling_away_while_a_selection_holds_the_list_reads_as_leaving_the_end() {
+    let glide = glide();
+    // A selection holds the list, so the scroll stays unsettled and the
+    // list still follows; what render picks must still see it leave.
+    glide.user_scrolled();
+    assert!(glide.following.get());
+    assert!(!reads_end(&glide.following, &glide.scrolled, 200.));
+    // Held at the end, it still reads as following.
+    assert!(reads_end(&glide.following, &glide.scrolled, 0.));
 }
