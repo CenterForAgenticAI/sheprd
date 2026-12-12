@@ -106,3 +106,37 @@ fn each_window_and_further_limit_becomes_a_row() {
     assert_eq!(rows[2].window, "Opus");
     assert_eq!(rows[2].length_s, Some(60));
 }
+
+#[test]
+fn limits_sharing_a_message_become_separate_rows() {
+    let minimax = registry::find("minimax").unwrap();
+    let named = |service: &str| {
+        Window::new(
+            Kind::Named(
+                sheprd_usage::Text::message("usage-minimax-daily")
+                    .arg("service", sheprd_usage::Text::service(service)),
+            ),
+            10.,
+            None,
+            None,
+        )
+    };
+    let report = Report::new(
+        minimax,
+        Account::default(),
+        vec![named("video"), named("speech")],
+    );
+    let rows = rows(&[Fresh {
+        host: Host::Local,
+        report,
+        at: SystemTime::UNIX_EPOCH,
+    }]);
+    let windows: Vec<&str> = rows.iter().map(|row| row.window.as_str()).collect();
+    assert_eq!(windows.len(), 2);
+    assert_ne!(windows[0], windows[1], "{windows:?}");
+    assert!(
+        windows
+            .iter()
+            .all(|window| window.starts_with("usage-minimax-daily(service="))
+    );
+}

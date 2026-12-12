@@ -108,3 +108,47 @@ fn the_earliest_boundary_read_wins_and_hiding_usage_drops_it() {
     );
     assert!(usage.snapshot.is_none());
 }
+
+#[test]
+fn a_boundary_read_runs_again_once_the_rate_limit_wait_is_over() {
+    let now = Instant::now();
+    let claude = provider("claude");
+    let mut usage = Usage::default();
+    begin(&mut usage, &Host::Demo, now);
+    usage.apply(
+        Message::Reading(Host::Demo, claude, Err(Error::RateLimited)),
+        now,
+    );
+    usage.apply(Message::Done(Host::Demo, Ok(())), now);
+    usage.host = None;
+
+    let waited = now + super::super::RATE_LIMITED;
+    usage.snapshot(Host::Demo, waited);
+    assert!(
+        poll(&mut usage, waited),
+        "read while still in the background"
+    );
+    assert!(usage.busy_host(&Host::Demo));
+}
+
+#[test]
+fn limits_sharing_a_message_keep_apart_by_their_arguments() {
+    use crate::Text;
+    let video = Text::message("usage-minimax-daily").arg("service", Text::service("video"));
+    let speech = Text::message("usage-minimax-daily").arg("service", Text::service("speech"));
+    assert_eq!(video.key(), "usage-minimax-daily(service=video)");
+    assert_ne!(video.key(), speech.key());
+    assert_eq!(
+        Text::message("usage-abacus-credits").key(),
+        "usage-abacus-credits"
+    );
+    assert_eq!(Text::service("Opus").key(), "Opus");
+    let counted = Text::message("usage-x")
+        .arg("b", 2.)
+        .arg("a", Text::service("one"));
+    assert_eq!(
+        counted.key(),
+        "usage-x(a=one,b=2)",
+        "arguments in a stable order"
+    );
+}

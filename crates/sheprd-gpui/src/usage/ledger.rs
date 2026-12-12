@@ -111,7 +111,7 @@ fn window_id(kind: &super::model::Kind) -> String {
         Kind::Daily => "daily".into(),
         Kind::Weekly => "weekly".into(),
         Kind::Monthly => "monthly".into(),
-        Kind::Named(name) => name.to_string(),
+        Kind::Named(name) => name.key(),
     }
 }
 

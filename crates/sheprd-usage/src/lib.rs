@@ -339,12 +339,14 @@ impl Usage {
         }
         self.snapshot = None;
         let entry = self.entries.entry(host.clone()).or_default();
-        // A read since the request, or a rate limit, answers it already.
-        if entry.rate_limited
-            || entry
-                .requested
-                .is_some_and(|requested| now.duration_since(requested) < SNAPSHOT_SPACING)
-        {
+        // A read since the request answers it already, and a service that
+        // limited the last read is left alone until its wait is over.
+        let since = entry
+            .requested
+            .map(|requested| now.duration_since(requested));
+        if since.is_some_and(|since| {
+            since < SNAPSHOT_SPACING || (entry.rate_limited && since < RATE_LIMITED)
+        }) {
             return false;
         }
         entry.due = Some(now);

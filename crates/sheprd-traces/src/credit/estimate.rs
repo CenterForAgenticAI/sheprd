@@ -509,16 +509,18 @@ pub fn default_scale(effort: &str) -> f64 {
 fn replies_per_turn(turns: &[TurnSetting], replies: &[Reply], mine: &[usize]) -> f64 {
     let chats: std::collections::HashSet<&str> =
         turns.iter().map(|turn| turn.session.as_str()).collect();
-    let in_chats = mine
-        .iter()
-        .filter(|&&index| chats.contains(replies[index].session.as_str()))
-        .count();
+    let mut answered = std::collections::HashSet::new();
+    let mut in_chats = 0;
+    for &index in mine {
+        let session = replies[index].session.as_str();
+        if chats.contains(session) {
+            in_chats += 1;
+            answered.insert(session);
+        }
+    }
     let prompts = turns
         .iter()
-        .filter(|turn| {
-            mine.iter()
-                .any(|&index| replies[index].session == turn.session)
-        })
+        .filter(|turn| answered.contains(turn.session.as_str()))
         .count();
     if prompts == 0 || in_chats == 0 {
         REPLIES_PER_TURN
@@ -597,21 +599,30 @@ fn choices(turns: &[TurnSetting], replies: &[Reply]) -> BTreeMap<String, String>
     for reply in replies {
         by_session.entry(&reply.session).or_default().push(reply);
     }
+    let mut prompts: HashMap<&str, Vec<&TurnSetting>> = HashMap::new();
+    for turn in turns {
+        prompts.entry(&turn.session).or_default().push(turn);
+    }
     let mut counts: HashMap<(&str, &'static str), usize> = HashMap::new();
-    for (index, turn) in turns.iter().enumerate() {
-        let Some(choice) = turn.model.as_deref() else {
+    for (session, prompts) in &prompts {
+        let Some(answers) = by_session.get(session) else {
             continue;
         };
-        let until = turns[index + 1..]
-            .iter()
-            .find(|next| next.session == turn.session)
-            .map_or(i64::MAX, |next| next.at);
-        for reply in by_session.get(turn.session.as_str()).into_iter().flatten() {
-            if reply.at > turn.at
-                && reply.at <= until
-                && let Some(family) = price::family(&reply.model)
-            {
-                *counts.entry((choice, family)).or_default() += 1;
+        for (index, turn) in prompts.iter().enumerate() {
+            let Some(choice) = turn.model.as_deref() else {
+                continue;
+            };
+            let until = prompts.get(index + 1).map_or(i64::MAX, |next| next.at);
+            // Replies are oldest first: only those after this prompt and
+            // up to the next are read.
+            let from = answers.partition_point(|reply| reply.at <= turn.at);
+            for reply in &answers[from..] {
+                if reply.at > until {
+                    break;
+                }
+                if let Some(family) = price::family(&reply.model) {
+                    *counts.entry((choice, family)).or_default() += 1;
+                }
             }
         }
     }
