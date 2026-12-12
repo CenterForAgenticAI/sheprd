@@ -230,3 +230,81 @@ async fn the_demo_runs_no_git() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(git(&checkout, &["log", "-1", "--pretty=%s"]), "first");
 }
+
+const CHECKPOINTS: &str = "/api/v2/workspaces/w1/checkpoints";
+
+fn authed_get(token: &str, path: &str) -> HttpRequest<Body> {
+    HttpRequest::get(path)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_phone_takes_lists_and_restores_checkpoints_as_the_desktop_does() {
+    use crate::native::changes::checkpoints::{Listing, Taken};
+    let dir = tempfile::tempdir().unwrap();
+    let (checkout, _) = repository(dir.path());
+    let state = listing(dir.path(), &checkout, Some("topic"));
+    let (_, token) = signed_in(&state, 3);
+
+    let (status, _, body) = send(&state, authed_get(&token, CHECKPOINTS)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let listing: Listing = serde_json::from_str(&body).unwrap();
+    assert!(listing.checkpoints.is_empty());
+
+    std::fs::write(checkout.join("a.txt"), "saved version\n").unwrap();
+    let (status, _, body) = send(
+        &state,
+        write(
+            Some(&token),
+            CHECKPOINTS,
+            json!({ "label": "Before the trip" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let taken: Taken = serde_json::from_str(&body).unwrap();
+    let id = taken.id.expect("something changed");
+
+    std::fs::write(checkout.join("a.txt"), "lost on the way, longer\n").unwrap();
+    let restore = format!("{CHECKPOINTS}/{id}/restore");
+    let (status, _, body) = send(&state, write(Some(&token), &restore, json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("a.txt")).unwrap(),
+        "saved version\n"
+    );
+
+    let (_, _, body) = send(&state, authed_get(&token, CHECKPOINTS)).await;
+    let listing: Listing = serde_json::from_str(&body).unwrap();
+    let labels: Vec<_> = listing
+        .checkpoints
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Before restoring a checkpoint", "Before the trip"]);
+}
+
+#[tokio::test]
+async fn checkpoint_ids_and_labels_are_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (checkout, _) = repository(dir.path());
+    let state = listing(dir.path(), &checkout, Some("topic"));
+    let (_, token) = signed_in(&state, 3);
+    for id in ["..%2Fheads%2Ftopic", "0000000000000001"] {
+        let restore = format!("{CHECKPOINTS}/{id}/restore");
+        let (status, ..) = send(&state, write(Some(&token), &restore, json!({}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
+    }
+    for label in ["two\nlines".to_owned(), "x".repeat(201)] {
+        let (status, ..) = send(
+            &state,
+            write(Some(&token), CHECKPOINTS, json!({ "label": label })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, ..) = send(&state, get(CHECKPOINTS)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

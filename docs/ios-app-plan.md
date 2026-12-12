@@ -575,6 +575,21 @@ the daemon asks Git in the workspace's listed folder itself
 
   The demo runs no Git. These are step 1 of
   `docs/hosts-without-ssh-plan.md`.
+- `GET /api/v2/workspaces/{workspace}/checkpoints` answers `{"checkpoints":
+  [{"id", "created", "label", "branch"?, "files", "additions",
+  "deletions"}]}`, newest first. `POST` to the same path with
+  `{"label"?}` takes one and answers `{"id"}`, or `{"id": null}` when
+  nothing changed since the last. `POST
+  .../checkpoints/{id}/restore` puts the checkout back to `id`. It first
+  takes a checkpoint of the current state, so a restore can be undone.
+
+  They use the same scripts and refs as the desktop's checkpoints dialog
+  (`sheprd_vcs::checkpoint::direct`), and share Commit's one-change-per-
+  checkout rule. Errors:
+  - an unknown `id` answers 404;
+  - a checkpoint from another branch, or a merge or rebase in progress,
+    answers 409;
+  - a label of more than 200 bytes or more than one line answers 400.
 - `GET /api/v2/workspaces/{workspace}/checks` answers `{"number"?, "checks":
   [{"name", "state", "job"?, "url"?}]}` from the desktop's pull request
   cache, so it is as fresh as the desktop's last lookup. Only Sheprd signs

@@ -4,6 +4,7 @@
 //! workspace (`control::changes`); otherwise this daemon asks Git itself
 //! ([`local`]), so a Herdr 2 workspace, or one on a host, still answers.
 
+pub(crate) mod checkpoints;
 mod error;
 pub(crate) mod github;
 pub(crate) mod local;

@@ -492,6 +492,15 @@ pub(crate) fn router(state: Shared) -> Router {
             post(crate::native::start_chat),
         )
         .route(
+            "/api/v2/workspaces/{workspace}/checkpoints",
+            get(crate::native::changes::checkpoints::list)
+                .post(crate::native::changes::checkpoints::take),
+        )
+        .route(
+            "/api/v2/workspaces/{workspace}/checkpoints/{id}/restore",
+            post(crate::native::changes::checkpoints::restore),
+        )
+        .route(
             "/api/v2/workspaces/{workspace}/checks",
             get(crate::native::changes::checks),
         )

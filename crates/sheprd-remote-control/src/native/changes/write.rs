@@ -13,7 +13,10 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sheprd_github::pull_request::Input;
-use sheprd_vcs::git::{Action, Error as GitError, perform_now};
+use sheprd_vcs::{
+    checkpoint::Error as CheckpointError,
+    git::{Action, Error as GitError, perform_now},
+};
 use std::{collections::HashSet, sync::Mutex};
 
 /// The longest commit message a phone may send, as `sheprd-vcs` allows.
@@ -45,6 +48,15 @@ impl Error {
             Self::Busy => StatusCode::TOO_MANY_REQUESTS,
             Self::Demo | Self::NoBranch | Self::NoRepository => StatusCode::CONFLICT,
             Self::Vcs(sheprd_vcs::Error::Git(GitError::CommitMessage)) => StatusCode::BAD_REQUEST,
+            Self::Vcs(sheprd_vcs::Error::Checkpoint(CheckpointError::Missing)) => {
+                StatusCode::NOT_FOUND
+            }
+            Self::Vcs(sheprd_vcs::Error::Checkpoint(
+                CheckpointError::Branch
+                | CheckpointError::Busy
+                | CheckpointError::Checkout
+                | CheckpointError::Unborn,
+            )) => StatusCode::CONFLICT,
             Self::Vcs(sheprd_vcs::Error::Git(GitError::Busy)) => StatusCode::TOO_MANY_REQUESTS,
             // A hook, a rejected push, or a checkout Git refuses: the
             // person's to sort out, with Git's own words.
@@ -63,7 +75,7 @@ impl Error {
 pub(crate) struct Running(Mutex<HashSet<String>>);
 
 impl Running {
-    fn claim(&self, checkout: &str) -> Option<Claimed<'_>> {
+    pub(super) fn claim(&self, checkout: &str) -> Option<Claimed<'_>> {
         let mut running = self
             .0
             .lock()
@@ -75,7 +87,7 @@ impl Running {
 }
 
 /// A claimed checkout, released when the change ends however it ends.
-struct Claimed<'a>(&'a Running, String);
+pub(super) struct Claimed<'a>(&'a Running, String);
 
 impl Drop for Claimed<'_> {
     fn drop(&mut self) {
@@ -124,20 +136,7 @@ pub(crate) async fn push(
 /// Runs `action` in `workspace`'s checkout: only a workspace this daemon
 /// lists, on the branch it lists, one change per checkout at a time.
 async fn run(state: &Shared, workspace: &str, action: Action) -> Result<Json<Done>, ApiError> {
-    if state.demo {
-        return Err(Error::Demo.into());
-    }
-    let (cwd, branch) = {
-        let layout = state.hub.layout();
-        let listed = layout.workspace(workspace).ok_or(ApiError::NotFound)?;
-        (listed.cwd.clone(), listed.branch.clone())
-    };
-    if cwd.is_empty() || !std::path::Path::new(&cwd).is_absolute() {
-        return Err(Error::NoRepository.into());
-    }
-    let branch = branch
-        .filter(|branch| !branch.is_empty())
-        .ok_or(Error::NoBranch)?;
+    let (cwd, branch) = listed(state, workspace)?;
     let state = state.clone();
     let done = tokio::task::spawn_blocking(move || {
         let _claimed = state.git_writes.claim(&cwd).ok_or(Error::Busy)?;
@@ -155,6 +154,26 @@ async fn run(state: &Shared, workspace: &str, action: Action) -> Result<Json<Don
     Ok(Json(Done {
         message: done.message,
     }))
+}
+
+/// The folder and branch of `workspace`, when this daemon lists it, it is
+/// on a branch, and Git may run here at all.
+pub(super) fn listed(state: &Shared, workspace: &str) -> Result<(String, String), ApiError> {
+    if state.demo {
+        return Err(Error::Demo.into());
+    }
+    let (cwd, branch) = {
+        let layout = state.hub.layout();
+        let listed = layout.workspace(workspace).ok_or(ApiError::NotFound)?;
+        (listed.cwd.clone(), listed.branch.clone())
+    };
+    if cwd.is_empty() || !std::path::Path::new(&cwd).is_absolute() {
+        return Err(Error::NoRepository.into());
+    }
+    let branch = branch
+        .filter(|branch| !branch.is_empty())
+        .ok_or(Error::NoBranch)?;
+    Ok((cwd, branch))
 }
 
 #[cfg(test)]
