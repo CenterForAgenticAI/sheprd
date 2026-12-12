@@ -882,6 +882,13 @@ class FleetController(
         }
     }
 
+    /** Uploads pictures for a first prompt before its workspace exists; their ids go in its request. */
+    suspend fun uploadImages(device: String, images: List<ByteArray>): Result<List<String>> =
+        if (DemoData.owns(device)) Result.failure(IllegalStateException("Demo mode")) else runCatching {
+            val (client, bearer) = sessionFor(device)
+            images.map { client.uploadImage(it, bearer) }
+        }.onFailure { if (it is CancellationException) throw it }
+
     suspend fun startWorktreeFromShare(
         device: String,
         req: NewWorkspaceRequest,
