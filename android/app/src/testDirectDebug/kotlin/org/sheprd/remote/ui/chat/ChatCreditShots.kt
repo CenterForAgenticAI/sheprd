@@ -112,7 +112,7 @@ class ChatCreditShots {
     @Test
     fun `the settings show a factor beside every other choice`() {
         val sent = ArrayList<ChatCommand>()
-        draw(AppAppearance.DARK) { SessionSettingsContent(transcript, false, false, {}, { sent += it }, credit = credit) }
+        draw(AppAppearance.DARK) { SessionSettingsContent(transcript, null, null, false, false, {}, { sent += it }, credit = credit) }
         // Thinking: Low and Max have factors, High is current.
         compose.onNodeWithContentDescription("about 0.6 times the credit").assertExists()
         compose.onNodeWithContentDescription("about 1.7 times the credit").assertExists()
@@ -134,7 +134,7 @@ class ChatCreditShots {
                     Modifier.background(MaterialTheme.colorScheme.background).fillMaxWidth().padding(Tokens.Space.l),
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
                 ) {
-                    if (settings) SessionSettingsContent(transcript, false, false, {}, {}, credit = credit) else Foot()
+                    if (settings) SessionSettingsContent(transcript, null, null, false, false, {}, {}, credit = credit) else Foot()
                 }
             }
         }

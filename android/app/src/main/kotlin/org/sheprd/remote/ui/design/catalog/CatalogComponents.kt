@@ -73,6 +73,7 @@ import org.sheprd.remote.ui.chat.ChatCreditSuggestion
 import org.sheprd.remote.ui.chat.CreditFactorPill
 import org.sheprd.remote.ui.chat.NextStepPill
 import org.sheprd.remote.ui.chat.NextStepSuggestions
+import org.sheprd.model.NextSuggestion
 import org.sheprd.remote.ui.chat.PromptPanel
 import org.sheprd.remote.ui.chat.PromptTitle
 import org.sheprd.remote.ui.design.AccountButton
@@ -373,7 +374,7 @@ internal fun ControlsPage() {
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
         NextStepSuggestions(
-            listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"),
+            listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too").map(NextSuggestion::plain),
             onSend = {},
             onEdit = {},
             onDismiss = {},
