@@ -50,7 +50,7 @@ sheprd browser skill
     Print the agent skill that explains these commands.
 sheprd browser example
     Print an example explainer page built on the kit Sheprd serves to local
-    pages at /.herdr/kit.css and /.herdr/kit.js.
+    pages at /.sheprd/kit.css and /.sheprd/kit.js.
 Exit status: 0 done, 1 refused, 2 invalid arguments, 3 Sheprd not running,
 4 no notes (feedback), 5 no such tab or workspace, 6 busy, 7 timed out,
 8 unsupported on this platform.";

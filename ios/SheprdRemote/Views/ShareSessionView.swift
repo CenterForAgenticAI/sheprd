@@ -63,11 +63,18 @@ struct ShareSessionView: View {
 
     private var displayedLifetimes: [Int] { choice.lifetimes(in: overview) }
 
+    /// Whether the settled preview came back without a card to publish, as
+    /// from a computer that can't draw one: the link then goes without it.
+    private var noCardOffered: Bool {
+        guard !previewing, let preview else { return false }
+        return (preview.card?.token ?? "").isEmpty
+    }
+
     private var canCreate: Bool {
         let modeReady = choice.mode == .live
             || (!displayedLifetimes.isEmpty && !(preview?.entries.isEmpty ?? true))
         return relayReady && !creating && !previewing && modeReady
-            && (choice.card == .none || cardApproval?.usableToken() != nil)
+            && (choice.card == .none || cardApproval?.usableToken() != nil || noCardOffered)
     }
 
     private var displayedProblem: String? {
@@ -326,7 +333,6 @@ struct ShareSessionView: View {
     private func cardSection() -> some View {
         Section {
             Picker("Link preview", selection: $choice.card) {
-                Text("No image").tag(SessionShare.Card.none)
                 Text("Activity").tag(SessionShare.Card.activity)
                 Text("Transcript").tag(SessionShare.Card.transcript)
             }
@@ -500,7 +506,12 @@ struct ShareSessionView: View {
         guard relayReady, !creating else { return }
         let requestedCard = choice.card
         let cardToken: String?
-        if requestedCard != .none {
+        var asked = choice
+        if requestedCard != .none, noCardOffered {
+            // The computer drew no card, so the link goes without one.
+            asked.card = .none
+            cardToken = nil
+        } else if requestedCard != .none {
             guard let token = cardApproval?.usableToken() else {
                 // Token aged past its lifetime before the tap; fetch a fresh preview first.
                 refreshPreview()
@@ -514,7 +525,6 @@ struct ShareSessionView: View {
         creating = true
         copied = false
         problem = nil
-        var asked = choice
         asked.cardToken = cardToken
         Task {
             do {

@@ -16,6 +16,10 @@ import Testing
         #expect(json?["card_token"] as? String == "t")
     }
 
+    @Test func aNewChoiceAsksForTheTranscriptCard() {
+        #expect(SessionShare.Choice().card == .transcript)
+    }
+
     @Test func anOverviewReadsWithAndWithoutNewerFields() throws {
         let body = """
         {"relay": null, "static_share_max_secs": 3600, "active": [
