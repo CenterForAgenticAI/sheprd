@@ -491,139 +491,139 @@ fun NewWorkspaceSheet(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable(enabled = !busy) { step = NewWorkspaceStep.PROJECT },
-                                shape = MaterialTheme.shapes.large,
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    shape = MaterialTheme.shapes.large,
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                 ) {
-                                    when {
-                                        folder.isNotBlank() -> {
-                                            val display = remember(folder) { FolderPaths.describe(folder) }
-                                            RepositoryAvatar(label = display.worktreeRepo ?: display.name, size = 36.dp)
-                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        when {
+                                            folder.isNotBlank() -> {
+                                                val display = remember(folder) { FolderPaths.describe(folder) }
+                                                RepositoryAvatar(label = display.worktreeRepo ?: display.name, size = 36.dp)
+                                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Text(
+                                                            display.name,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false),
+                                                        )
+                                                        if (display.isWorktree) {
+                                                            WorktreeTagPill()
+                                                        }
+                                                    }
                                                     Text(
-                                                        display.name,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.SemiBold,
+                                                        display.shortPath,
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f, fill = false),
                                                     )
-                                                    if (display.isWorktree) {
-                                                        WorktreeTagPill()
-                                                    }
                                                 }
+                                            }
+
+                                            loadingOptions -> {
+                                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                                 Text(
-                                                    display.shortPath,
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                    "Loading folders…",
+                                                    style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+
+                                            else -> {
+                                                Icon(
+                                                    Icons.Default.FolderOpen,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(24.dp),
+                                                )
+                                                Text(
+                                                    "Choose a project or folder",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.weight(1f),
                                                 )
                                             }
                                         }
-
-                                        loadingOptions -> {
-                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                            Text(
-                                                "Loading folders…",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-
-                                        else -> {
-                                            Icon(
-                                                Icons.Default.FolderOpen,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(24.dp),
-                                            )
-                                            Text(
-                                                "Choose a project or folder",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                    }
-                                    Icon(
-                                        Icons.Default.ChevronRight,
-                                        contentDescription = "Choose folder",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                WorkspaceStartMode.entries.forEachIndexed { idx, mode ->
-                                    SegmentedButton(
-                                        selected = startMode == mode,
-                                        onClick = { startMode = mode },
-                                        shape = SegmentedButtonDefaults.itemShape(idx, WorkspaceStartMode.entries.size),
-                                        icon = {},
-                                    ) {
-                                        Text(mode.label, maxLines = 1)
+                                        Icon(
+                                            Icons.Default.ChevronRight,
+                                            contentDescription = "Choose folder",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                 }
-                            }
 
-                            OutlinedTextField(
-                                value = branchOrTitle,
-                                onValueChange = { branchOrTitle = it },
-                                label = {
-                                    Text(
-                                        if (startMode == WorkspaceStartMode.WORKTREE) "Branch name (optional)"
-                                        else "Workspace title (optional)",
-                                    )
-                                },
-                                placeholder = {
-                                    Text(
-                                        if (startMode == WorkspaceStartMode.WORKTREE) proposedBranch
-                                        else "Auto-named from folder",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                singleLine = true,
-                                textStyle = if (startMode == WorkspaceStartMode.WORKTREE) {
-                                    MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
-                                } else {
-                                    MaterialTheme.typography.bodyMedium
-                                },
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    WorkspaceStartMode.entries.forEachIndexed { idx, mode ->
+                                        SegmentedButton(
+                                            selected = startMode == mode,
+                                            onClick = { startMode = mode },
+                                            shape = SegmentedButtonDefaults.itemShape(idx, WorkspaceStartMode.entries.size),
+                                            icon = {},
+                                        ) {
+                                            Text(mode.label, maxLines = 1)
+                                        }
+                                    }
+                                }
 
-                        // Agent section — branded icon tiles matching iOS AgentGrid
-                        options?.agents?.takeIf { it.isNotEmpty() }?.let { agents ->
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SectionCaption("Agent")
-                                AgentChoiceGrid(
-                                    agents = agents,
-                                    selectedId = selectedAgent,
-                                    onSelect = { selectedAgent = it },
+                                OutlinedTextField(
+                                    value = branchOrTitle,
+                                    onValueChange = { branchOrTitle = it },
+                                    label = {
+                                        Text(
+                                            if (startMode == WorkspaceStartMode.WORKTREE) "Branch name (optional)"
+                                            else "Workspace title (optional)",
+                                        )
+                                    },
+                                    placeholder = {
+                                        Text(
+                                            if (startMode == WorkspaceStartMode.WORKTREE) proposedBranch
+                                            else "Auto-named from folder",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    singleLine = true,
+                                    textStyle = if (startMode == WorkspaceStartMode.WORKTREE) {
+                                        MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+                                    } else {
+                                        MaterialTheme.typography.bodyMedium
+                                    },
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                        }
 
-                        if (error != null) {
-                            Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        }
+                            // Agent section — branded icon tiles matching iOS AgentGrid
+                            options?.agents?.takeIf { it.isNotEmpty() }?.let { agents ->
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SectionCaption("Agent")
+                                    AgentChoiceGrid(
+                                        agents = agents,
+                                        selectedId = selectedAgent,
+                                        onSelect = { selectedAgent = it },
+                                    )
+                                }
+                            }
 
-                        Spacer(Modifier.height(12.dp))
-                    }
+                            if (error != null) {
+                                Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
+
+                            Spacer(Modifier.height(12.dp))
+                        }
 
                         // Pinned at the bottom, as the chat's composer is below the chat.
                         FirstPromptComposer(
