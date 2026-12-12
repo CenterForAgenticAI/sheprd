@@ -567,10 +567,13 @@ class RemoteClient(
     suspend fun usageYou(bearer: String, range: String, tzMinutes: Int): org.sheprd.model.YouSummary =
         send("GET", "/api/v2/usage/you?range=${q(range)}&tz=$tzMinutes", bearer = bearer, timeoutSec = 30)
 
-    /** The shareable You card for [range] as PNG bytes (`GET /api/v2/usage/you/card`); older computers answer 404. */
-    suspend fun usageYouCard(bearer: String, range: String, tzMinutes: Int): ByteArray = withContext(Dispatchers.IO) {
+    /**
+     * The shareable You card for [range] in [design] as PNG bytes (`GET /api/v2/usage/you/card`);
+     * older computers ignore [design] and draw the classic card, and the oldest answer 404.
+     */
+    suspend fun usageYouCard(bearer: String, range: String, tzMinutes: Int, design: String): ByteArray = withContext(Dispatchers.IO) {
         val req = Request.Builder()
-            .url("$origin/api/v2/usage/you/card?range=${q(range)}&tz=$tzMinutes")
+            .url("$origin/api/v2/usage/you/card?range=${q(range)}&tz=$tzMinutes&design=${q(design)}")
             .get()
             .header("Authorization", "Bearer $bearer")
             .build()

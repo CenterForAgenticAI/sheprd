@@ -102,7 +102,7 @@ object UsageActivityStore : UsageLoadStore<UsageActivityKey, UsageSummary>("Coul
 
     /** Every machine of [devices] in [range], each once, for the machine picker. */
     fun allMachines(entries: Map<UsageActivityKey, UsageActivityEntry>, range: UsageRange, devices: List<String>): List<UsageMachine> =
-        wholeSummaries(entries, range, devices).flatMap { it.second.machines }.distinctBy { it.id }
+        UsageCombine.machines(wholeSummaries(entries, range, devices))
 
     /** Whether every online computer's whole summary of [range] has been tried, successfully or not. */
     fun combinedSettled(entries: Map<UsageActivityKey, UsageActivityEntry>, range: UsageRange, online: List<String>): Boolean =
