@@ -45,6 +45,43 @@ fn guidance_answers_once_settings_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_clear_made_while_settings_opens_is_not_undone(cx: &mut TestAppContext) {
+    let main = cx.add_window(crate::sidebar::layout_tests::fixture_window);
+    let answers = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let source = main.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
+        let highlight = UiOp::Guide {
+            text: Some("This controls indentation".into()),
+            highlight: Some("sidebar-indent".into()),
+        };
+        let clear = UiOp::Guide {
+            text: None,
+            highlight: None,
+        };
+        for (op, name) in [(highlight, "highlight"), (clear, "clear")] {
+            let answers = answers.clone();
+            guidance::apply(
+                source.clone(),
+                op,
+                move |response| answers.borrow_mut().push((name, response)),
+                cx,
+            );
+        }
+    });
+    cx.run_until_parked();
+    let names: Vec<_> = answers.borrow().iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, ["highlight", "clear"]);
+    let guide = main
+        .read_with(cx, |view, _| view.agent_guidance.clone())
+        .unwrap();
+    cx.update(|cx| {
+        // Cleared last: no highlight, and the banner hidden.
+        assert!(guide.read(cx).target.is_none());
+        assert_eq!(guide.read(cx).shown(), 0.);
+    });
+}
+
+#[gpui::test]
 fn guidance_navigates_updates_and_clears_without_changing_settings(cx: &mut TestAppContext) {
     let main = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let source = cx.update(|cx| {

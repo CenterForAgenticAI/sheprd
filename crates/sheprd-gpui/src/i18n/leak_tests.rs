@@ -3,10 +3,15 @@
 //! whole translated message, so text the app writes without one, or a label
 //! clipped short, fails.
 //!
-//! A recording text system sees the lines GPUI shapes. GPUI reuses most while
-//! they are unchanged but shapes some again when the layout around them
-//! changes, so each step counts only lines no earlier step shaped. A surface
-//! is checked by what it adds over the frames before it. Each window keeps its
+//! A recording text system sees the lines GPUI shapes. A surface is checked
+//! by what it adds over the frames before it: a test draws the window first
+//! and passes over that text with [`Recorder::baseline`], then opens the
+//! surface and checks what [`Recorder::take`] returns. GPUI reuses a line
+//! while it is unchanged but shapes some again when the layout around them
+//! changes, so a line already in the baseline, or already checked, is not
+//! returned again; that is the text the line cache of GPUI's snapshots never
+//! shaped again either. The verdict is per string, so a checked string needs
+//! no second look. Each window keeps its
 //! own test in its module's `tests/en_xa.rs`, opening its surfaces through
 //! [`under_en_xa`] and checking each with [`assert_translated`].
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -28,8 +33,10 @@ use std::{
 pub(crate) struct Recorder {
     inner: NoopTextSystem,
     lines: Mutex<Vec<String>>,
-    /// Every line earlier calls to [`Self::take`] covered.
-    seen: Mutex<HashSet<String>>,
+    /// The lines drawn before each surface opened, passed over unchecked.
+    background: Mutex<HashSet<String>>,
+    /// The lines [`Self::take`] has returned for checking.
+    checked: Mutex<HashSet<String>>,
 }
 
 impl Recorder {
@@ -37,16 +44,29 @@ impl Recorder {
         Self {
             inner: NoopTextSystem,
             lines: Mutex::default(),
-            seen: Mutex::default(),
+            background: Mutex::default(),
+            checked: Mutex::default(),
         }
     }
 
-    /// The lines first shaped since the last call, and any message shaped
-    /// again, which shows the surface drew one.
-    pub(crate) fn take(&self) -> Vec<String> {
-        let mut seen = self.seen.lock().unwrap();
+    /// Passes over the lines shaped since the last call: what the window
+    /// draws before the surface a test checks next.
+    pub(crate) fn baseline(&self) {
         let lines = std::mem::take(&mut *self.lines.lock().unwrap());
-        let new: Vec<bool> = lines.iter().map(|line| seen.insert(line.clone())).collect();
+        self.background.lock().unwrap().extend(lines);
+    }
+
+    /// The lines shaped since the last call that neither the baseline nor an
+    /// earlier check had, and any message shaped again, which shows the
+    /// surface drew one.
+    pub(crate) fn take(&self) -> Vec<String> {
+        let background = self.background.lock().unwrap();
+        let mut checked = self.checked.lock().unwrap();
+        let lines = std::mem::take(&mut *self.lines.lock().unwrap());
+        let new: Vec<bool> = lines
+            .iter()
+            .map(|line| !background.contains(line) && checked.insert(line.clone()))
+            .collect();
         // A line cut short anew, whose whole line was shaped before, keeps
         // that line beside it so `uncut` knows the cut.
         let stems: Vec<&str> = (lines.iter().zip(&new))

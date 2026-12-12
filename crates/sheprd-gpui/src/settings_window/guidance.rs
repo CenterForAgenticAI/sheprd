@@ -13,7 +13,20 @@ use gpui::{prelude::*, *};
 
 /// Does `op` and hands `respond` the answer, once Settings is open when `op`
 /// shows it there.
+///
+/// Requests take effect in the order they came: each waits for any window
+/// still opening, as one that highlights waits for Settings, so a later
+/// request, such as a clear, is never undone by an earlier one finishing.
 pub(crate) fn apply(
+    source: WeakEntity<SheprdWindow>,
+    op: UiOp,
+    respond: impl FnOnce(Response) + 'static,
+    cx: &mut App,
+) {
+    crate::opening::settled(move |cx| apply_settled(source, op, respond, cx), cx);
+}
+
+fn apply_settled(
     source: WeakEntity<SheprdWindow>,
     op: UiOp,
     respond: impl FnOnce(Response) + 'static,
