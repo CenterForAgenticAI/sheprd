@@ -176,8 +176,11 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         let primary = !crate::instance::is_secondary();
         if !demo && primary {
             crate::remote::Supervisor::install(cx);
-            // Machines added over Bluetooth are reached through their relays.
-            crate::remote::nearby::desktop::install(cx);
+        }
+        // Machines added over Bluetooth are reached through their relays, from
+        // either app; only the primary keeps the relay broker warm.
+        if !demo {
+            crate::remote::nearby::desktop::install(cx, primary);
         }
         crate::device_tags::DeviceTags::install(cx);
         // Sheprd's announcements; the demo shows a fixed one offline.

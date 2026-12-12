@@ -65,8 +65,24 @@ impl KeychainGrants {
         Self::change(cx, |granted| granted.insert(provider));
     }
 
+    /// Takes the grant back. A secondary app, which saves no state, still
+    /// takes it out of the saved copy (see [`crate::instance`]), so a later
+    /// launch never reads that Keychain item without asking.
     pub(crate) fn revoke(provider: Provider, cx: &mut App) {
         Self::change(cx, |granted| granted.remove(&provider));
+        if crate::instance::is_secondary()
+            && let Some(path) = cx
+                .try_global::<Self>()
+                .and_then(|grants| grants.path.clone())
+        {
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(error) = revoke_saved(&path, provider.id()) {
+                        tracing::warn!(%error, "Cannot save a revoked usage Keychain grant");
+                    }
+                })
+                .detach();
+        }
     }
 
     /// Applies `edit` and saves off the UI thread when it changed anything.
@@ -96,6 +112,19 @@ impl KeychainGrants {
             })
             .detach();
     }
+}
+
+/// Takes the provider `id` out of the grants saved at `path` as they are now,
+/// keeping every other grant there. Blocking.
+pub(super) fn revoke_saved(path: &std::path::Path, id: &str) -> crate::Result<()> {
+    let Some(bytes) = state_file::read(path, MAX_FILE_BYTES)? else {
+        return Ok(());
+    };
+    let mut saved: Saved = serde_json::from_slice(&bytes)?;
+    if saved.providers.remove(id) {
+        state_file::replace(path, &saved)?;
+    }
+    Ok(())
 }
 
 /// Known providers only: an id this build does not have grants nothing.

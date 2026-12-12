@@ -57,6 +57,10 @@ A secondary reads each daemon's device tags, text shortcuts, and favorite
 agents, but keeps its own edits to them to itself, so they end when it
 quits. Marking an agent read reaches its daemon from either app, as it
 does from a phone: the agent was read either way.
+Denying a usage panel's Keychain access there still takes the grant out
+of the saved copy, so a later launch never reads that item without asking,
+and machines added over Bluetooth connect through their relays from either
+app.
 
 On Windows, `sheprd.exe` is a console program, so a shell waits for it and
 sees its exit code; the installers put its directory on `PATH`. The Start menu
