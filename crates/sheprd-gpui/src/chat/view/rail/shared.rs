@@ -70,9 +70,15 @@ impl SheprdWindow {
                             .cursor_pointer()
                             .when(fetching(item), |picture| picture.opacity(0.5))
                             .child(match thumb {
+                                // A page's corner whole, its title
+                                // included, whatever the card's shape.
                                 Some(image) => img(image.clone())
                                     .size_full()
-                                    .object_fit(ObjectFit::Cover)
+                                    .object_fit(if page {
+                                        ObjectFit::Contain
+                                    } else {
+                                        ObjectFit::Cover
+                                    })
                                     .into_any_element(),
                                 // A page no chat has drawn yet.
                                 None if page => {

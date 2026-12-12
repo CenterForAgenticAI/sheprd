@@ -168,14 +168,19 @@ fn a_page_shown_once_gets_a_preview_that_travels() {
 }
 
 #[test]
-fn a_page_preview_is_its_top() {
-    let mut tall = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::new_rgba8(400, 2000)
-        .write_to(&mut tall, image::ImageFormat::Png)
-        .unwrap();
-    let jpeg = crate::thumb::of_page(tall.get_ref()).unwrap();
-    let preview = image::load_from_memory(&jpeg).unwrap();
-    assert_eq!((preview.width(), preview.height()), (400, 300));
+fn a_page_preview_is_its_top_left_corner() {
+    let preview = |width, height| {
+        let mut page = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(width, height)
+            .write_to(&mut page, image::ImageFormat::Png)
+            .unwrap();
+        let jpeg = crate::thumb::of_page(page.get_ref()).unwrap();
+        let preview = image::load_from_memory(&jpeg).unwrap();
+        (preview.width(), preview.height())
+    };
+    assert_eq!(preview(400, 2000), (400, 300), "a tall page's top");
+    assert_eq!(preview(480, 120), (160, 120), "a wide page's start");
+    assert_eq!(preview(400, 300), (400, 300));
 }
 
 #[test]

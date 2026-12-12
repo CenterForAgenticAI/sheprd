@@ -18,16 +18,19 @@ pub(crate) fn of(bytes: &[u8]) -> Option<Vec<u8>> {
     encode(decode(bytes)?)
 }
 
-/// A preview of a page from a picture of it as it showed: its top, no
-/// taller than [`PAGE_SHAPE`] of its width, as a card shows a page's start.
+/// A preview of a page from a picture of it as it showed: its top left
+/// corner, [`PAGE_SHAPE`] as tall as it is wide where the page reaches, as
+/// a card shows where a page starts, its title, rather than a strip of it.
 pub(crate) fn of_page(bytes: &[u8]) -> Option<Vec<u8>> {
     let picture = decode(bytes)?;
-    let tallest = picture.width().saturating_mul(PAGE_SHAPE.0) / PAGE_SHAPE.1;
-    let height = picture.height().min(tallest.max(1));
-    encode(picture.crop_imm(0, 0, picture.width(), height))
+    let (width, height) = (picture.width(), picture.height());
+    let tallest = width.saturating_mul(PAGE_SHAPE.0) / PAGE_SHAPE.1;
+    let widest = height.saturating_mul(PAGE_SHAPE.1) / PAGE_SHAPE.0;
+    let (width, height) = (width.min(widest.max(1)), height.min(tallest.max(1)));
+    encode(picture.crop_imm(0, 0, width, height))
 }
 
-/// A page's preview is at most three fourths as tall as it is wide.
+/// A page's preview is three fourths as tall as it is wide.
 const PAGE_SHAPE: (u32, u32) = (3, 4);
 
 fn decode(bytes: &[u8]) -> Option<DynamicImage> {
