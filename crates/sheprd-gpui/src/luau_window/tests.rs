@@ -260,6 +260,7 @@ mod fleet_table;
 mod focus;
 mod keys;
 mod layouts;
+mod new_worktree;
 mod pages;
 mod stock_chrome;
 mod three_pane;

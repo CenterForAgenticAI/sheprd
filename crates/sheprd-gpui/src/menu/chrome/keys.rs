@@ -124,6 +124,11 @@ impl SheprdWindow {
         {
             return;
         }
+        // The prompt edits itself; Enter creates and Shift-Enter breaks the
+        // line there, so only Escape is left for the dialog.
+        if self.worktree_prompt_focused(window, cx) && self.worktree_prompt_key(event, window, cx) {
+            return;
+        }
         // The name field edits itself; only Escape and Enter are left
         // for the dialog, and neither may reach the branch draft.
         let naming = self.worktree_name_focused(window, cx);
@@ -137,7 +142,13 @@ impl SheprdWindow {
         {
             return;
         }
-        if let Some(input) = self.menu.input.as_mut().filter(|_| !listing && !naming) {
+        let prompting = self.worktree_prompt_focused(window, cx);
+        if let Some(input) = self
+            .menu
+            .input
+            .as_mut()
+            .filter(|_| !listing && !naming && !prompting)
+        {
             if input.key(&event.keystroke, cx) {
                 cx.stop_propagation();
                 window.prevent_default();

@@ -292,6 +292,9 @@ pub(crate) struct SheprdWindow {
     /// Another app's window holds this view, and draws the sidebar, status bar
     /// and overlays as regions of its own; see `host_regions`.
     pub(crate) hosted: bool,
+    /// Whether the host's layout draws the new worktree dialog's form
+    /// itself; see `menu::worktree_hosted`.
+    pub(crate) luau_new_worktree: bool,
     /// A split-header host draws the standalone title bar above all its columns.
     /// None keeps the standalone bar in the main view for older layouts.
     pub(crate) hosted_full_header: Option<bool>,

@@ -258,6 +258,7 @@ impl SheprdWindow {
             held_keys: Default::default(),
             host_drops: sidebar::HostDrops::default(),
             hosted: false,
+            luau_new_worktree: false,
             hosted_full_header: None,
             hosted_menu_bar: false,
             hosted_menu_bar_seen: Default::default(),

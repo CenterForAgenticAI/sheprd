@@ -151,6 +151,7 @@ impl SheprdWindow {
         let landing = Landing {
             label: None,
             chosen: None,
+            prompt: None,
             backend: Some(backend.unwrap_or_else(|| self.kept_worktree_backend())),
             group: target.worktree.as_ref().map(|tree| tree.key.clone()),
             repo: target.worktree.as_ref().map(|tree| tree.label.clone()),

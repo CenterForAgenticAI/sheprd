@@ -318,6 +318,12 @@ impl SheprdWindow {
             return;
         }
         let name = self.worktree_name(cx);
+        // What the agent is asked first, read once, as the dialog may close
+        // before the checkout exists.
+        let prompt = new_form.then(|| self.worktree_prompt(cx)).flatten();
+        if let Some(picker) = &mut self.menu.landing {
+            picker.prompt = prompt;
+        }
         if let Some(target) = self.dispatch_choice(action) {
             match self.submit_dispatch(action, &target, name) {
                 Ok(()) => {

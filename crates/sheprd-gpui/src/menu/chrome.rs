@@ -354,6 +354,10 @@ impl SheprdWindow {
                         .unwrap_or(px(
                             if page == Page::Dialog(WorkspaceAction::DeleteWorktree) {
                                 480.
+                            } else if page == Page::Dialog(WorkspaceAction::NewWorktree) {
+                                // The branch form's two columns: what the
+                                // checkout is for, and where it is made.
+                                720.
                             } else if settled {
                                 // A listing needs room for a title and its branch.
                                 560.
