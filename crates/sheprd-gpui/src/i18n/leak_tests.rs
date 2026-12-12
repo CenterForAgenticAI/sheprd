@@ -45,9 +45,21 @@ impl Recorder {
     /// again, which shows the surface drew one.
     pub(crate) fn take(&self) -> Vec<String> {
         let mut seen = self.seen.lock().unwrap();
-        std::mem::take(&mut *self.lines.lock().unwrap())
-            .into_iter()
-            .filter(|line| seen.insert(line.clone()) || sheprd_i18n::pseudo::is_marked(line.trim()))
+        let lines = std::mem::take(&mut *self.lines.lock().unwrap());
+        let new: Vec<bool> = lines.iter().map(|line| seen.insert(line.clone())).collect();
+        // A line cut short anew, whose whole line was shaped before, keeps
+        // that line beside it so `uncut` knows the cut.
+        let stems: Vec<&str> = (lines.iter().zip(&new))
+            .filter(|(_, new)| **new)
+            .filter_map(|(line, _)| line.strip_suffix('…'))
+            .collect();
+        (lines.iter().zip(&new))
+            .filter(|(line, new)| {
+                **new
+                    || sheprd_i18n::pseudo::is_marked(line.trim())
+                    || stems.iter().any(|stem| line.starts_with(stem))
+            })
+            .map(|(line, _)| line.clone())
             .collect()
     }
 }

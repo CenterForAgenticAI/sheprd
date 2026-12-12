@@ -133,7 +133,14 @@
           # that climb out of the crate. Vendored one crate per folder, those
           # paths land in the vendor folder's parent, so put the files there.
           preBuild = ''
-            moonframeRoot="$(dirname "''${cargoDepsCopy:-$NIX_BUILD_TOP/cargo-vendor-dir}")"
+            # gpui_platform_apple's build script reads GPUI's sources from a
+            # sibling `gpui` folder, else asks `cargo metadata`, which cannot
+            # run offline here. Vendored folders carry their version.
+            vendorDir="''${cargoDepsCopy:-$NIX_BUILD_TOP/cargo-vendor-dir}"
+            for gpui in "$vendorDir"/gpui-[0-9]*; do
+              [ -e "$vendorDir/gpui" ] || ln -s "$(basename "$gpui")" "$vendorDir/gpui"
+            done
+            moonframeRoot="$(dirname "$vendorDir")"
             for entry in .claude app assets examples patterns rust-toolchain.toml types wit; do
               if [ -e "${moonframeSrc}/$entry" ]; then
                 cp -R --no-preserve=mode "${moonframeSrc}/$entry" "$moonframeRoot/$entry"
