@@ -149,6 +149,11 @@ pub struct InstallLink {
     pub install: String,
     pub title: String,
     pub version: String,
+    /// When the relay closes the link, in seconds since the Unix epoch:
+    /// [`INSTALL_LINK_SECS`] after the daemon opened it. Older daemons
+    /// leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<u64>,
 }
 
 /// A pairing in progress, named by the daemon.

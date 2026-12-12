@@ -334,9 +334,12 @@ fn share(path: &std::path::Path) -> crate::Result<Output> {
     let request = control::Request::InstallLink { file };
     match control::request(&control::address(&state), &request) {
         Ok(control::Response::InstallLink(link)) => {
-            // The relay closes the link an hour from now; the button line
-            // an agent copies into its reply mutes itself then.
-            let expires = crate::palette::unix_now() + control::INSTALL_LINK_SECS;
+            // The button line an agent copies into its reply mutes itself
+            // when the relay closes the link: the daemon's deadline, or an
+            // hour from now from a daemon too old to name it.
+            let expires = link
+                .expires
+                .unwrap_or_else(|| crate::palette::unix_now() + control::INSTALL_LINK_SECS);
             let button = format!(
                 "::button[Install with OTA]({}){}",
                 link.page,
