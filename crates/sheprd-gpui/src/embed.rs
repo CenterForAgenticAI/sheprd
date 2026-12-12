@@ -183,8 +183,12 @@ impl Host {
         let window_handle = window.window_handle();
         // The first host installs the app, and its view checks for updates
         // as the app's first window does.
+        // A secondary app leaves updating to the primary (`instance.rs`).
         let updater = startup.map(|startup| {
             install(startup, cx);
+            if crate::instance::is_secondary() {
+                return crate::updater::Updater::default();
+            }
             let updates = cx.global::<InitialAppearance>().config.updates;
             let mut updater = crate::updater::Updater::start(updates.channel);
             updater.set_auto_update(updates.auto_update);
@@ -203,6 +207,7 @@ impl Host {
             view.use_sound(sound);
             if let Some(updater) = updater {
                 view.updater = updater;
+                view.note_secondary(cx);
             }
             view
         });

@@ -102,6 +102,7 @@ mod i18n;
 mod icon_font_notice;
 mod icons;
 mod input;
+mod instance;
 mod integrations;
 #[cfg(windows)]
 mod jump_list;

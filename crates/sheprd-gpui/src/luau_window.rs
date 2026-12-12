@@ -372,6 +372,8 @@ struct Shared {
 pub(crate) fn wanted(args: &[std::ffi::OsString], chosen: impl FnOnce() -> bool) -> bool {
     match args {
         [] => chosen(),
+        // A second app beside the running one opens the same window.
+        [only] if only == crate::instance::NEW_INSTANCE => chosen(),
         [first, ..] => first == "--check",
     }
 }

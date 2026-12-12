@@ -150,6 +150,12 @@ fn a_plain_launch_opens_the_luau_window_and_commands_stay_the_apps() {
     assert!(super::wanted(&args(&[]), kept));
     assert!(super::wanted(&args(&["--check"]), kept));
     assert!(!super::wanted(&args(&["--classic"]), kept));
+    assert!(super::wanted(&args(&["--new-instance"]), kept));
+    assert!(!super::wanted(&args(&["--new-instance"]), || false));
+    assert!(!super::wanted(
+        &args(&["--classic", "--new-instance"]),
+        kept
+    ));
     assert!(!super::wanted(&args(&["browser", "open", "x.html"]), kept));
     assert!(!super::wanted(&args(&["--socket", "/tmp/c.sock"]), kept));
     assert!(!super::wanted(&args(&["--session", "work"]), kept));
