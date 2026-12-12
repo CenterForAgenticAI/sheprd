@@ -327,7 +327,7 @@ struct Composer: View {
         // A terminal takes a picture only with the words it goes with: its
         // path is typed into the prompt then, not as soon as it is chosen.
         if destination == .terminal {
-            pictures.append(Picture(thumbnail: prepared.thumbnail, jpeg: prepared.jpeg, progress: UploadProgress(), task: Task { "" }, upload: .sent("")))
+            pictures.append(.local(thumbnail: prepared.thumbnail, jpeg: prepared.jpeg))
             return
         }
         let progress = UploadProgress()
@@ -366,9 +366,11 @@ struct Composer: View {
     }
 
     /// The picture's upload id, trying a failed upload once more rather
-    /// than sending the prompt without it.
+    /// than sending the prompt without it. A picture added while the pane
+    /// showed its terminal (a new chat does until its agent is up) or put
+    /// back after a refused send has no upload yet, and is uploaded now.
     private func uploaded(_ picture: Picture) async throws -> String {
-        if let id = try? await picture.task.value { return id }
+        if let id = try? await picture.task.value, !id.isEmpty { return id }
         return try await upload(picture.jpeg, progress: picture.progress).value
     }
 
@@ -508,7 +510,9 @@ struct Composer: View {
                 } else if !text.isEmpty {
                     draft = text + "\n\n" + draft
                 }
-                pictures = Array((sentPictures + pictures).prefix(4))
+                // Uploaded again when sent again: the computer may have
+                // forgotten an id it refused, such as after it restarted.
+                pictures = Array((sentPictures.map { $0.local } + pictures).prefix(4))
                 // Kept on disk too, in case the person left the chat meanwhile.
                 saveDraft()
             }
@@ -582,6 +586,15 @@ private struct Picture: Identifiable {
     let progress: UploadProgress
     let task: Task<String, Error>
     var upload = Upload.sending
+
+    /// A picture not uploaded to the chat: a terminal's, whose file goes
+    /// with the words, or one a chat uploads when it is sent.
+    @MainActor static func local(thumbnail: UIImage, jpeg: Data) -> Picture {
+        Picture(thumbnail: thumbnail, jpeg: jpeg, progress: UploadProgress(), task: Task { "" }, upload: .sent(""))
+    }
+
+    /// This picture, to upload again when it is next sent.
+    @MainActor var local: Picture { .local(thumbnail: thumbnail, jpeg: jpeg) }
 }
 
 /// A thin bar for how far an upload or a send has come.

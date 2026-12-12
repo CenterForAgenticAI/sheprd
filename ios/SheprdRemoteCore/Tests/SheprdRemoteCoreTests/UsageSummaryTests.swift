@@ -131,8 +131,15 @@ struct UsageSummaryTests {
         #expect(DemoData.usageSummary(of: "other", range: .month, now: now) == nil)
         for range in UsageSummary.Range.allCases {
             let first = try #require(DemoData.usageSummary(of: DemoData.studio.device, range: range, now: now, offsetMinutes: 60))
-            let again = DemoData.usageSummary(of: DemoData.studio.device, range: range, now: now, offsetMinutes: 60)
-            #expect(first == again)
+            // Many times, with other dictionaries kept between them: one's
+            // order follows its address, which a bare loop would reuse.
+            var kept: [[String: (tokens: Int64, cost: Double)]] = []
+            for turn in 0..<50 {
+                kept.append(["claude": (Int64(turn), 0), "codex": (0, 0), "pi": (0, 0)])
+                let again = DemoData.usageSummary(of: DemoData.studio.device, range: range, now: now, offsetMinutes: 60)
+                try #require(first == again)
+            }
+            #expect(kept.count == 50)
             #expect(first.range == range)
             #expect(first.bucket == (range == .day ? .hour : .day))
             #expect(first.series.count == ["24h": 24, "7d": 7, "30d": 30, "90d": 90][range.rawValue])

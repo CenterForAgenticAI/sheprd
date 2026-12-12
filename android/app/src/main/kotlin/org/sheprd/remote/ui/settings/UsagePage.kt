@@ -61,14 +61,17 @@ enum class UsageView(val label: String, val metric: UsageMetric?) {
     YOU("You", null),
 }
 
-/** Cost and token activity per computer or across all of them, plan limits, and your own prompting habits. */
+/**
+ * Cost and token activity per computer or across all of them, plan limits, and your own prompting habits.
+ * [share] carries the You range and the shown computer to the top bar's Share on X action.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun UsagePage(fleet: FleetController) {
+fun UsagePage(fleet: FleetController, share: UsageShareSelection = rememberUsageShareSelection()) {
     val state by fleet.state.collectAsState()
     var view by rememberSaveable { mutableStateOf(UsageView.COST) }
     var range by rememberSaveable { mutableStateOf(UsageRange.DEFAULT) }
-    var youRange by rememberSaveable { mutableStateOf(YouRange.DEFAULT) }
+    val youRange = share.youRange
 
     Column(Modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -89,7 +92,7 @@ fun UsagePage(fleet: FleetController) {
                 YouRange.entries.forEach { option ->
                     FilterChip(
                         selected = youRange == option,
-                        onClick = { youRange = option },
+                        onClick = { share.youRange = option },
                         label = { Text(option.label) },
                     )
                 }
@@ -117,8 +120,9 @@ fun UsagePage(fleet: FleetController) {
                         },
                     )
                 }
-                view == UsageView.YOU || metric == null -> UsageYouContent(fleet = fleet, range = youRange)
-                else -> UsageActivityContent(fleet = fleet, metric = metric, range = range)
+                view == UsageView.YOU || metric == null ->
+                    UsageYouContent(fleet = fleet, range = youRange, onDevice = { share.device = it })
+                else -> UsageActivityContent(fleet = fleet, metric = metric, range = range, onDevice = { share.device = it })
             }
         }
     }
@@ -148,7 +152,7 @@ private fun LimitsView(fleet: FleetController) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, range: UsageRange) {
+private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, range: UsageRange, onDevice: (String) -> Unit) {
     val state by fleet.state.collectAsState()
     val entries by UsageActivityStore.entries.collectAsState()
     val limitEntries by ProviderUsageStore.entries.collectAsState()
@@ -184,6 +188,7 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
     val device = machine.computer.device
     val online = isOnline(machine.status)
     val key = UsageActivityKey(device, range, host)
+    LaunchedEffect(device) { onDevice(device) }
     val entry = if (combining || findingOwner) null else entries[key]
     val combined = if (combining) UsageActivityStore.combined(entries, range, devices) else null
 
