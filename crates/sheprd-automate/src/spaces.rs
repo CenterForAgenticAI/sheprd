@@ -65,8 +65,9 @@ pub fn open_spaces(
 
 /// The registered repositories, as a space is matched against them.
 struct Chosen {
-    /// Each registered folder, resolved.
-    checkouts: Vec<PathBuf>,
+    /// Each registered folder, resolved, with the repository root Git finds
+    /// for it.
+    checkouts: Vec<(PathBuf, Option<PathBuf>)>,
     /// The main repository root of each: a repository can be registered
     /// through one of its linked worktrees, while a space names the root
     /// its Git common directory belongs to.
@@ -75,29 +76,37 @@ struct Chosen {
 
 impl Chosen {
     fn of(registered: &[PathBuf]) -> Self {
-        let checkouts: Vec<PathBuf> = registered
+        let checkouts = registered
             .iter()
-            .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+            .map(|path| {
+                let checkout = resolved(path);
+                let root = repo_root_of(&checkout).map(|root| resolved(&root));
+                (checkout, root)
+            })
             .collect();
         let roots = registered.iter().map(|path| worktree_root(path)).collect();
         Self { checkouts, roots }
     }
 
     /// Whether `space` belongs to a registered repository: its repository
-    /// root is one of theirs, or its own checkout is a registered folder or
-    /// inside one. The second holds where a space's root is not the folder
-    /// registered, as with `git init --separate-git-dir`, whose root is the
-    /// separate Git directory.
+    /// root is one of theirs, or its checkout is a registered folder or
+    /// inside one and its root is the one Git finds for that folder. The
+    /// second holds where a space's root is not the folder registered, as
+    /// with `git init --separate-git-dir`, whose root is the separate Git
+    /// directory; an independent repository nested in a registered folder
+    /// has its own root, so it stays unchosen.
     fn holds(&self, space: &SpaceValues) -> bool {
-        in_repos(space, &self.roots) || {
-            let path = Path::new(&space.path);
-            !space.path.is_empty() && {
-                let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-                self.checkouts
-                    .iter()
-                    .any(|checkout| canonical.starts_with(checkout))
-            }
+        if in_repos(space, &self.roots) {
+            return true;
         }
+        if space.path.is_empty() || space.repo.is_empty() {
+            return false;
+        }
+        let path = canonical(&space.path);
+        let repo = canonical(&space.repo);
+        self.checkouts
+            .iter()
+            .any(|(checkout, root)| path.starts_with(checkout) && root.as_ref() == Some(&repo))
     }
 }
 
@@ -112,6 +121,10 @@ fn roots(registered: &[PathBuf]) -> Vec<PathBuf> {
 /// points back here, as `git worktree add` writes them: a crafted `.git`
 /// file in a registered folder cannot make another, unchosen repository's
 /// spaces count as chosen.
+fn resolved(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 fn worktree_root(path: &Path) -> PathBuf {
     let checkout = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     linked_main(&checkout).unwrap_or(checkout)

@@ -224,3 +224,21 @@ fn a_repository_with_a_separate_git_dir_keeps_its_spaces() {
     };
     assert!(!chosen.holds(&elsewhere));
 }
+
+#[test]
+fn a_repository_nested_in_a_chosen_one_stays_unchosen() {
+    let fixture = crate::testing::Fixture::new();
+    let app = fixture.root().join("app");
+    let nested = app.join("vendor").join("lib");
+    std::fs::create_dir_all(&nested).unwrap();
+    crate::testing::git(&app, &["init", "-q"]);
+    crate::testing::git(&nested, &["init", "-q"]);
+    let space_of = |path: &Path| SpaceValues {
+        path: path.to_string_lossy().into_owned(),
+        repo: repo_root_of(path).unwrap().to_string_lossy().into_owned(),
+        ..SpaceValues::default()
+    };
+    let chosen = Chosen::of(std::slice::from_ref(&app));
+    assert!(chosen.holds(&space_of(&app)));
+    assert!(!chosen.holds(&space_of(&nested)));
+}
