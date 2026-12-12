@@ -235,14 +235,18 @@ pub struct Streak {
     pub longest: u32,
 }
 
-/// A machine with prompts in the span, by host id, labelled as the Cost
-/// summary labels it.
+/// A machine with prompts in the span or the one before it, by host id,
+/// labelled as the Cost summary labels it. Both counts let the phones pick
+/// one computer to count it for both spans, so a machine used only in the
+/// span before still adds to the change.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Machine {
     pub id: String,
     pub label: String,
     pub prompts: i64,
+    /// Its prompts in the span just before.
+    pub previous_prompts: i64,
 }
 
 /// What the You page shows. Plain data, serialized as is for the command
@@ -551,21 +555,30 @@ fn messages<'a>(query: &Query, rows: &'a [PromptRow]) -> Vec<(&'a PromptRow, Pro
 pub(crate) fn machines(
     query: &Query,
     rows: &[PromptRow],
+    previous: &[PromptRow],
     labels: &HashMap<String, String>,
 ) -> Vec<Machine> {
-    let mut counts: HashMap<&str, i64> = HashMap::new();
+    let mut counts: HashMap<&str, (i64, i64)> = HashMap::new();
     for (row, _, _) in messages(query, rows) {
-        *counts.entry(row.host.as_str()).or_default() += 1;
+        counts.entry(row.host.as_str()).or_default().0 += 1;
+    }
+    for (row, _, _) in messages(&query.previous(), previous) {
+        counts.entry(row.host.as_str()).or_default().1 += 1;
     }
     let mut machines: Vec<Machine> = counts
         .into_iter()
-        .map(|(id, prompts)| Machine {
+        .map(|(id, (prompts, previous_prompts))| Machine {
             id: id.to_owned(),
             label: labels.get(id).cloned().unwrap_or_else(|| id.to_owned()),
             prompts,
+            previous_prompts,
         })
         .collect();
-    machines.sort_by(|a, b| b.prompts.cmp(&a.prompts).then_with(|| a.id.cmp(&b.id)));
+    machines.sort_by(|a, b| {
+        (b.prompts, b.previous_prompts)
+            .cmp(&(a.prompts, a.previous_prompts))
+            .then_with(|| a.id.cmp(&b.id))
+    });
     machines
 }
 

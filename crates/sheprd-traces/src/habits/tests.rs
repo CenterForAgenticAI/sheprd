@@ -218,6 +218,7 @@ fn a_summary_names_its_machine_and_lists_every_machine() {
         id: id.clone(),
         label: "box".into(),
         prompts: 2,
+        previous_prompts: 0,
     }];
     assert_eq!(all.hosts, listed);
     let mine = store
@@ -238,6 +239,25 @@ fn a_summary_names_its_machine_and_lists_every_machine() {
     assert_eq!(other.host.as_deref(), Some("elsewhere"));
     assert_eq!(other.totals.prompts, 0);
     assert_eq!(other.hosts, listed);
+    // A week on, the machine has prompts only in the span before, and is
+    // still listed, so the phones count its previous prompts once.
+    let later = store
+        .habits(&Query::ending(
+            Range::Week,
+            NOW + 7 * DAY,
+            0,
+            Some("elsewhere".into()),
+        ))
+        .unwrap();
+    assert_eq!(
+        later.hosts,
+        vec![super::Machine {
+            id: id.clone(),
+            label: "box".into(),
+            prompts: 0,
+            previous_prompts: 2,
+        }]
+    );
 }
 
 #[test]

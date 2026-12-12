@@ -44,14 +44,17 @@ public enum YouCombine {
     private static let day: Int64 = 86_400_000
 
     /// Each machine's host id and the device that counts it: the one
-    /// listing the most prompts for it, the earlier one on a tie. A
+    /// listing the most prompts for it, then the most in the span before,
+    /// the earlier one on a tie. One owner counts a machine for both spans,
+    /// so one used only in the span before still adds to the change. A
     /// computer without the machine list owns nothing here.
     public static func owners(_ summaries: [(device: String, summary: YouSummary)]) -> [String: String] {
-        var best: [String: (device: String, prompts: Int64)] = [:]
+        var best: [String: (device: String, prompts: Int64, previous: Int64)] = [:]
         for (device, summary) in summaries {
             for host in summary.hosts ?? [] {
-                if let current = best[host.id], current.prompts >= host.prompts { continue }
-                best[host.id] = (device, host.prompts)
+                if let current = best[host.id],
+                   (current.prompts, current.previous) >= (host.prompts, host.previousPrompts) { continue }
+                best[host.id] = (device, host.prompts, host.previousPrompts)
             }
         }
         return best.mapValues(\.device)
@@ -67,14 +70,19 @@ public enum YouCombine {
     ) -> Part {
         guard let hosts = summary.hosts else {
             // An older computer: whole only when nobody else has prompts.
-            if summary.totals.prompts == 0 { return .none }
-            let alone = all.allSatisfy { $0.device == device || $0.summary.totals.prompts == 0 }
+            if !hasPrompts(summary) { return .none }
+            let alone = all.allSatisfy { $0.device == device || !hasPrompts($0.summary) }
             return alone ? .whole : .uncounted
         }
         let ids = hosts.map(\.id)
         let owned = ids.filter { owners[$0] == device }
         if owned.count == ids.count { return .whole }
         return owned.isEmpty ? .none : .hosts(owned)
+    }
+
+    /// Whether `summary` has prompts in its span or the one before.
+    private static func hasPrompts(_ summary: YouSummary) -> Bool {
+        summary.totals.prompts > 0 || summary.previous.prompts > 0
     }
 
     /// What to add up from each computer's whole summary: those covering
@@ -150,7 +158,7 @@ public enum YouCombine {
         let historySince = summaries.compactMap(\.historySince).min()
         let run = streak(days)
         let hostLists = summaries.compactMap(\.hosts)
-        return YouSummary(
+        var merged = YouSummary(
             range: latest.range,
             since: latest.since,
             until: latest.until,
@@ -173,6 +181,8 @@ public enum YouCombine {
             app: mergedApp(apps),
             hosts: hostLists.isEmpty ? nil : mergedHosts(hostLists)
         )
+        merged.medianIsEstimate = summaries.filter { $0.totals.prompts > 0 }.count > 1
+        return merged
     }
 
     /// Whether two summaries cover the same days: same range, first day,
@@ -199,7 +209,8 @@ public enum YouCombine {
         var reached: Int64 = 0
         for entry in weighted {
             reached += entry.prompts
-            if reached * 2 >= total { return entry.median }
+            // The upper middle, as the computer takes `words[len / 2]`.
+            if reached > total / 2 { return entry.median }
         }
         return 0
     }
@@ -243,10 +254,18 @@ public enum YouCombine {
 
     /// Every machine once, most prompts first.
     static func mergedHosts(_ all: [[YouHost]]) -> [YouHost] {
+        // Every computer, and every machine's own read, lists the same
+        // machine with its full counts, so the largest is its count.
         var byID: [String: YouHost] = [:]
         for hosts in all {
-            for host in hosts where (byID[host.id]?.prompts ?? -1) < host.prompts {
-                byID[host.id] = host
+            for host in hosts {
+                guard var known = byID[host.id] else {
+                    byID[host.id] = host
+                    continue
+                }
+                known.prompts = max(known.prompts, host.prompts)
+                known.previousPrompts = max(known.previousPrompts, host.previousPrompts)
+                byID[host.id] = known
             }
         }
         return byID.values.sorted { a, b in

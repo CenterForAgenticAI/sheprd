@@ -54,6 +54,10 @@ public struct YouSummary: Codable, Equatable, Sendable {
     /// Every machine with prompts in the span, most first; nil from a
     /// computer that predates the list.
     public var hosts: [YouHost]?
+    /// Whether `medianWords` is estimated from several computers' medians,
+    /// as a sum of computers cannot know the median of all their prompts.
+    /// The phone's own; never sent or read.
+    public var medianIsEstimate = false
 
     public init(
         range: Range,
@@ -338,20 +342,28 @@ public struct YouHost: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var label: String
     public var prompts: Int64
+    /// Its prompts in the span just before, so a machine used only then
+    /// is still counted once for the change.
+    public var previousPrompts: Int64
 
-    public init(id: String, label: String, prompts: Int64) {
+    public init(id: String, label: String, prompts: Int64, previousPrompts: Int64 = 0) {
         self.id = id
         self.label = label
         self.prompts = prompts
+        self.previousPrompts = previousPrompts
     }
 
-    enum CodingKeys: String, CodingKey { case id, label, prompts }
+    enum CodingKeys: String, CodingKey {
+        case id, label, prompts
+        case previousPrompts = "previous_prompts"
+    }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
         label = try container.decodeIfPresent(String.self, forKey: .label) ?? id
         prompts = try container.decodeIfPresent(Int64.self, forKey: .prompts) ?? 0
+        previousPrompts = try container.decodeIfPresent(Int64.self, forKey: .previousPrompts) ?? 0
     }
 }
 

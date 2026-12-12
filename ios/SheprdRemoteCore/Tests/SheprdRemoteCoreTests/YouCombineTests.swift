@@ -20,6 +20,7 @@ struct YouCombineTests {
         host: String? = nil,
         until: Int64 = until,
         historySince: Int64? = 0,
+        previousPrompts: Int64 = 5,
         app: YouApp = YouApp()
     ) -> YouSummary {
         let total = prompts ?? hosts?.reduce(0) { $0 + $1.1 } ?? 0
@@ -31,7 +32,7 @@ struct YouCombineTests {
             historySince: historySince,
             totals: YouTotals(prompts: total, words: total * 10, activeMs: total * 60_000, agentMs: total * 120_000,
                               sessions: 1, activeDays: Int64(perDay.filter { $0 > 0 }.count)),
-            previous: YouTotals(prompts: 5, activeDays: 6),
+            previous: YouTotals(prompts: previousPrompts, activeDays: previousPrompts > 0 ? 6 : 0),
             days: perDay.enumerated().map { YouDay(at: Int64($0.offset) * day, prompts: $0.element) },
             hours: [total] + Array(repeating: 0, count: 23),
             medianWords: median,
@@ -59,6 +60,27 @@ struct YouCombineTests {
         #expect(YouCombine.owners([("B", b), ("A", a)]) == ["x": "B"])
     }
 
+    @Test func aMedianOfSeveralComputersIsMarkedAnEstimate() {
+        let a = Self.summary(hosts: [("a", 3)], median: 100)
+        let b = Self.summary(hosts: [("b", 3)], median: 3)
+        let both = YouCombine.merge([a, b], apps: [])
+        #expect(both?.medianWords == 100)
+        #expect(both?.medianIsEstimate == true)
+        #expect(YouCombine.merge([a], apps: [])?.medianIsEstimate == false)
+    }
+
+    @Test func aMachineUsedOnlyInThePreviousSpanKeepsAnOwner() {
+        // "old" has no prompts now; A lists more of its earlier prompts, so
+        // A reads it alone and its previous prompts add to the change.
+        var a = Self.summary(hosts: [("a", 100)])
+        a.hosts?.append(YouHost(id: "old", label: "old", prompts: 0, previousPrompts: 40))
+        var b = Self.summary(hosts: [("b", 50)])
+        b.hosts?.append(YouHost(id: "old", label: "old", prompts: 0, previousPrompts: 40))
+        b.hosts?.append(YouHost(id: "a", label: "a", prompts: 0, previousPrompts: 90))
+        #expect(YouCombine.owners([("A", a), ("B", b)]) == ["a": "A", "b": "B", "old": "A"])
+        #expect(YouCombine.plan([("A", a), ("B", b)]).parts.map(\.part) == [.whole, .hosts(["b"])])
+    }
+
     @Test func partsAreWholeHostsOrNone() {
         let a = Self.summary(hosts: [("a", 100), ("b", 10)])
         let b = Self.summary(hosts: [("b", 50), ("c", 5)])
@@ -80,15 +102,21 @@ struct YouCombineTests {
 
     @Test func anOlderComputerCountsWholeOnlyWhenItOwnsEverything() {
         let older = Self.summary(hosts: nil, prompts: 40)
-        let idle = Self.summary(hosts: [])
+        let idle = Self.summary(hosts: [], previousPrompts: 0)
         #expect(YouCombine.plan([("O", older), ("N", idle)]).parts.map(\.part) == [.whole, .whole])
+        // Prompts only in the span before still are another computer's.
+        let earlier = Self.summary(hosts: [])
+        #expect(YouCombine.plan([("O", older), ("N", earlier)]).parts.map(\.part) == [.uncounted, .whole])
 
         let busy = Self.summary(hosts: [("n", 10)])
         #expect(YouCombine.plan([("O", older), ("N", busy)]).parts.map(\.part) == [.uncounted, .whole])
 
-        // Without prompts it adds nothing either way, so it counts.
-        let quiet = Self.summary(hosts: nil, prompts: 0)
+        // Without prompts in either span it adds nothing, so it counts.
+        let quiet = Self.summary(hosts: nil, prompts: 0, previousPrompts: 0)
         #expect(YouCombine.plan([("O", quiet), ("N", busy)]).parts.map(\.part) == [.none, .whole])
+        // With prompts only in the span before, they are its unknown share.
+        let lapsed = Self.summary(hosts: nil, prompts: 0)
+        #expect(YouCombine.plan([("O", lapsed), ("N", busy)]).parts.map(\.part) == [.uncounted, .whole])
     }
 
     // MARK: Combining
@@ -185,7 +213,9 @@ struct YouCombineTests {
     @Test func theMedianIsWeightedByPrompts() {
         #expect(YouCombine.weightedMedian([(10, 90), (50, 10)]) == 10)
         #expect(YouCombine.weightedMedian([(10, 10), (50, 90)]) == 50)
-        #expect(YouCombine.weightedMedian([(30, 5), (10, 5)]) == 10)
+        // An even split takes the upper middle, as the computer and Android do.
+        #expect(YouCombine.weightedMedian([(30, 5), (10, 5)]) == 30)
+        #expect(YouCombine.weightedMedian([(100, 3), (3, 3)]) == 100)
         #expect(YouCombine.weightedMedian([(99, 0), (20, 4)]) == 20)
         #expect(YouCombine.weightedMedian([]) == 0)
     }

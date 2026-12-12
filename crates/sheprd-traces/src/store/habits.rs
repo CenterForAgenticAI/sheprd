@@ -13,7 +13,7 @@ use std::collections::HashMap;
 impl Store {
     /// The person's prompts and their agents' work over `query`'s span,
     /// with the span before it for the change, and every machine with
-    /// prompts in the span whichever one `query` chose.
+    /// prompts in either span whichever one `query` chose.
     pub fn habits(&self, query: &Query) -> Result<Summary> {
         let tx = super::read_transaction(&self.connection)?;
         let current = span(&tx, query)?;
@@ -23,21 +23,25 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
+        // Every machine of both spans, whichever one `query` chose.
         let every = match query.host {
-            Some(_) => Some(prompts(
-                &tx,
-                &Query {
+            Some(_) => {
+                let all = Query {
                     host: None,
                     ..query.clone()
-                },
-            )?),
+                };
+                Some((prompts(&tx, &all)?, prompts(&tx, &all.previous())?))
+            }
             None => None,
         };
         let labels = labels(&tx)?;
         drop(tx);
         let mut summary = habits::fold(query, &current, &previous, history_since);
-        let every = every.as_deref().unwrap_or(&current.prompts);
-        summary.hosts = habits::machines(query, every, &labels);
+        let (now, before) = match &every {
+            Some((now, before)) => (now.as_slice(), before.as_slice()),
+            None => (current.prompts.as_slice(), previous.prompts.as_slice()),
+        };
+        summary.hosts = habits::machines(query, now, before, &labels);
         Ok(summary)
     }
 }

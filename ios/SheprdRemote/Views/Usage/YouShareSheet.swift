@@ -37,9 +37,11 @@ struct YouShareSheet: View {
                     readingNote: "Reading your history…",
                     designKey: Self.designKey,
                     reload: { await read(force: true) },
-                    fetch: { [summary, computers, model] design in
+                    fetch: { [summary, computers, model, source] design in
                         guard let summary else { throw CancellationError() }
-                        return try await UsageCardFetch.you(design, summary: summary, on: computers, model: model)
+                        return try await UsageCardFetch.you(
+                            design, summary: summary, ofOneComputer: source.isOne, on: computers, model: model
+                        )
                     }
                 )
             }

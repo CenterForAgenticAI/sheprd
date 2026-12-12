@@ -12,17 +12,21 @@ struct CardComputer: Hashable {
 /// draws posted cards. Demo computers answer with the bundled samples.
 @MainActor
 enum UsageCardFetch {
-    /// The You card of `summary`. One computer from before posted cards
-    /// draws its own summary of `range` instead, as it did before.
+    /// The You card of `summary`. When `summary` is one computer's own,
+    /// that computer from before posted cards draws its own summary of the
+    /// range instead, as it did before; a sum of computers is never drawn
+    /// that way, as the card would show one computer under the sum's text.
     static func you(
         _ design: YouCardDesign,
         summary: YouSummary,
+        ofOneComputer: Bool,
         on computers: [CardComputer],
         model: AppModel
     ) async throws -> (png: Data, drawn: YouCardDesign) {
         try await draw(design, on: computers, model: model) { client, token in
             try await client.postYouCard(summary, design: design, bearer: token)
         } older: { computer in
+            guard ofOneComputer else { return nil }
             let offsetMinutes = TimeZone.current.secondsFromGMT() / 60
             do {
                 return try await model.fleet.call(computer.device) { client, token in
@@ -47,8 +51,10 @@ enum UsageCardFetch {
     }
 
     /// Posts to each of `computers` in turn until one draws the card; one
-    /// that answers 404 or 405 predates posted cards. With only one, and it
-    /// that old, `older` draws the card if it can.
+    /// that answers 404 or 405 predates posted cards, and one that cannot
+    /// be reached or fails is passed over for the next. With only one, and
+    /// it that old, `older` draws the card if it can. When none draws it,
+    /// the last failure is thrown, else that they all need an update.
     private static func draw<Design: ShareCardDesign>(
         _ design: Design,
         on computers: [CardComputer],
@@ -56,17 +62,26 @@ enum UsageCardFetch {
         post: @escaping @Sendable (RemoteClient, String) async throws -> (png: Data, drawn: Design),
         older: (CardComputer) async throws -> (png: Data, drawn: Design)?
     ) async throws -> (png: Data, drawn: Design) {
+        var failure: Error?
+        var outdated = false
         for computer in computers {
             if DemoFleet.owns(computer.device) { return try bundled(design) }
             do {
                 return try await model.fleet.call(computer.device, post)
             } catch RemoteError.status(let code, _) where code == 404 || code == 405 {
-                continue
+                outdated = true
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw error
+            } catch {
+                failure = error
             }
         }
-        if computers.count == 1, let only = computers.first, let card = try await older(only) {
+        if outdated, computers.count == 1, let only = computers.first, let card = try await older(only) {
             return card
         }
+        if let failure { throw failure }
         let name = computers.first?.name ?? "a computer"
         throw CardUnavailable(reason: "Update Sheprd on \(name) to share this card.")
     }

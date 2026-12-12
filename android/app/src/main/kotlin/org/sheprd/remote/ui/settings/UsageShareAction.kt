@@ -106,6 +106,9 @@ private fun UsageShareSheet(fleet: FleetController, shown: YouScope, range: YouR
     val combined = if (shown.all) UsageYouStore.combined(entries, range, devices) else null
     var design by remember { mutableStateOf(savedDesign(context)) }
     val cards = remember(key, shown.all) { mutableStateMapOf<YouCardDesign, CardState>() }
+    // The summary each ready card was drawn from: its post text is built from the same one, as
+    // the You tab may read newer totals while the sheet is open.
+    val drawnFrom = remember(key, shown.all) { mutableMapOf<YouCardDesign, YouSummary>() }
     var sharing by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
 
@@ -146,7 +149,10 @@ private fun UsageShareSheet(fleet: FleetController, shown: YouScope, range: YouR
             } else {
                 val targets = device?.let(::listOf) ?: online
                 when (val result = fetchYouCard(context, fleet, targets, single = device != null, range, of, summary)) {
-                    is YouCardResult.Image -> previewOf(result.bytes)?.let { CardState.Ready(result.bytes, it) }
+                    is YouCardResult.Image -> previewOf(result.bytes)?.let {
+                        drawnFrom[of] = summary
+                        CardState.Ready(result.bytes, it)
+                    }
                         ?: CardState.Failed(YouShareFailure.Failed("The card could not be read"))
                     is YouCardResult.Failure -> CardState.Failed(result.failure)
                 }
@@ -205,16 +211,22 @@ private fun UsageShareSheet(fleet: FleetController, shown: YouScope, range: YouR
                         read()
                         fetches.remove(chosen)
                     }
-                    val summary = current()
-                    if (summary == null) {
+                    if (current() == null) {
                         failure = "Couldn't share: your usage could not be read."
                         return@launch
                     }
                     when (val card = cardAsync(chosen).await()) {
-                        is CardState.Ready -> when (val why = shareYouCard(context, card.bytes, range, chosen, summary)) {
-                            null -> onDismiss()
-                            YouShareFailure.TooOld, YouShareFailure.ClassicOnly -> Unit
-                            is YouShareFailure.Failed -> failure = "Couldn't share: ${why.message}"
+                        is CardState.Ready -> {
+                            val drawn = drawnFrom[chosen]
+                            if (drawn == null) {
+                                failure = "Couldn't share: the card's totals were lost. Try again."
+                                return@launch
+                            }
+                            when (val why = shareYouCard(context, card.bytes, range, chosen, drawn)) {
+                                null -> onDismiss()
+                                YouShareFailure.TooOld, YouShareFailure.ClassicOnly -> Unit
+                                is YouShareFailure.Failed -> failure = "Couldn't share: ${why.message}"
+                            }
                         }
                         is CardState.Failed -> when (val why = card.failure) {
                             is YouShareFailure.Failed -> failure = "Couldn't share: ${why.message}"

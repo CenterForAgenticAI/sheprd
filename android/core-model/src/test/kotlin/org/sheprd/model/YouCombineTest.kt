@@ -49,6 +49,27 @@ class YouCombineTest {
     }
 
     @Test
+    fun aMedianOfSeveralComputersIsMarkedAnEstimate() {
+        val both = YouCombine.merge(listOf(you(listOf("a" to 7L), median = 100L), you(listOf("b" to 7L), median = 3L)), emptyList())
+        assertEquals(true, both?.medianIsEstimate)
+        assertEquals(false, YouCombine.merge(listOf(you(listOf("a" to 7L))), emptyList())?.medianIsEstimate)
+    }
+
+    @Test
+    fun aMachineUsedOnlyInThePreviousSpanKeepsAnOwner() {
+        // "old" has no prompts now; A lists as many earlier prompts as B, so A
+        // reads it whole and its previous prompts add to the change once.
+        val a = you(listOf("a" to 100L)).let { it.copy(hosts = it.hosts.orEmpty() + YouHost("old", "OLD", 0L, 40L)) }
+        val b = you(listOf("b" to 50L)).let {
+            it.copy(hosts = it.hosts.orEmpty() + YouHost("old", "OLD", 0L, 40L) + YouHost("a", "A", 0L, 90L))
+        }
+        val owners = YouCombine.owners(listOf("A" to a, "B" to b))
+        assertEquals(mapOf("a" to "A", "b" to "B", "old" to "A"), owners)
+        assertEquals(YouCombine.Part.Whole, YouCombine.part("A", a, owners, alone = false))
+        assertEquals(YouCombine.Part.Hosts(listOf("b")), YouCombine.part("B", b, owners, alone = false))
+    }
+
+    @Test
     fun theEarlierComputerOwnsOnATie() {
         val a = you(listOf("a" to 10L))
         val b = you(listOf("a" to 10L))

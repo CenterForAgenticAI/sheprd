@@ -43,16 +43,22 @@ object YouCombine {
 
     /**
      * Each machine's host id and the computer that counts it: the one listing
-     * the most prompts for it, the earlier one on a tie. Computers without a
+     * the most prompts for it, then the most in the span before, the earlier
+     * one on a tie. One owner counts a machine for both spans, so one used
+     * only in the span before still adds to the change. Computers without a
      * machine list own nothing here.
      */
     fun owners(summaries: List<Pair<String, YouSummary>>): Map<String, String> {
-        val best = HashMap<String, Pair<String, Long>>()
+        val best = HashMap<String, Triple<String, Long, Long>>()
         for ((device, summary) in summaries) {
             for (host in summary.hosts.orEmpty()) {
                 val current = best[host.id]
-                if (current != null && current.second >= host.prompts) continue
-                best[host.id] = device to host.prompts
+                if (current != null &&
+                    (current.second > host.prompts || (current.second == host.prompts && current.third >= host.previousPrompts))
+                ) {
+                    continue
+                }
+                best[host.id] = Triple(device, host.prompts, host.previousPrompts)
             }
         }
         return best.mapValues { it.value.first }
@@ -147,6 +153,7 @@ object YouCombine {
             app = app,
             host = null,
             hosts = summaries.mapNotNull { it.hosts }.takeIf { it.isNotEmpty() }?.let(::mergedHosts),
+            medianIsEstimate = summaries.count { it.totals.prompts > 0L } > 1,
         )
     }
 
@@ -236,7 +243,13 @@ object YouCombine {
         val merged = LinkedHashMap<String, YouHost>()
         for (host in all.flatten()) {
             val existing = merged[host.id]
-            merged[host.id] = existing?.copy(prompts = existing.prompts + host.prompts, label = existing.label.ifEmpty { host.label }) ?: host
+            // Every computer, and every machine's own read, lists the same machine with its full
+            // counts, so the largest is its count, not the sum.
+            merged[host.id] = existing?.copy(
+                prompts = maxOf(existing.prompts, host.prompts),
+                previousPrompts = maxOf(existing.previousPrompts, host.previousPrompts),
+                label = existing.label.ifEmpty { host.label },
+            ) ?: host
         }
         return merged.values.sortedWith(compareByDescending<YouHost> { it.prompts }.thenBy { it.id })
     }

@@ -2,6 +2,7 @@ package org.sheprd.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -44,6 +45,11 @@ data class YouSummary(
      * older than the list, which can't say which machines its summary holds.
      */
     val hosts: List<YouHost>? = null,
+    /**
+     * Whether [medianWords] is estimated from several computers' medians, as a sum of computers
+     * can't know the median of all their prompts. The phone's own; never sent or read.
+     */
+    @Transient val medianIsEstimate: Boolean = false,
 ) {
     /** The fixed offset every time in this summary is local to; never the phone's current zone. */
     val zone: ZoneOffset
@@ -200,9 +206,17 @@ enum class YouCardDesign(val wire: String, val label: String, val blurb: String,
 @Serializable
 data class YouStreak(val current: Long = 0L, val longest: Long = 0L)
 
-/** One machine's prompts in a You summary, labelled as the Cost summary labels machines. */
+/**
+ * One machine's prompts in a You summary and in the span before ([previousPrompts], so a machine
+ * used only then is still counted once for the change), labelled as the Cost summary labels machines.
+ */
 @Serializable
-data class YouHost(val id: String = "", val label: String = "", val prompts: Long = 0L)
+data class YouHost(
+    val id: String = "",
+    val label: String = "",
+    val prompts: Long = 0L,
+    @SerialName("previous_prompts") val previousPrompts: Long = 0L,
+)
 
 /** One row of the devices, agents, models, or projects lists. */
 @Serializable
