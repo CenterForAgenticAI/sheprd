@@ -122,3 +122,29 @@ fn a_turn_that_ends_with_the_fence_open_leaves_its_code(cx: &mut TestAppContext)
     });
     assert!(cx.debug_bounds("chat-html-1").is_none(), "no page card");
 }
+
+#[gpui::test]
+fn an_observed_chat_drops_its_writing_card_when_its_daemon_stops(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.read_only = true;
+    transcript.status = Status::Working;
+    transcript.entries = vec![agent(1, OPEN)];
+    let snapshot = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    // The daemon reports no running agent, so the observed status leaves
+    // Working without any transcript message arriving.
+    view.update(cx, |view, _| {
+        let pane = view.chats.panes_mut().next().unwrap();
+        assert!(pane.set_observed_status(Status::Idle));
+    });
+    poll(&view, &program, cx);
+    assert!(
+        cx.debug_bounds("chat-html-writing-1").is_none(),
+        "the writing card follows the observed status"
+    );
+}
