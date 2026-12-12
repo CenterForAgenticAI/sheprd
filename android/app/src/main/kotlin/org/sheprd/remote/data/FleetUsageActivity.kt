@@ -4,6 +4,7 @@ import org.sheprd.model.DemoUsageSummary
 import org.sheprd.model.DemoYouSummary
 import org.sheprd.model.UsageRange
 import org.sheprd.model.UsageSummary
+import org.sheprd.model.YouCardDesign
 import org.sheprd.model.YouRange
 import org.sheprd.model.YouSummary
 
@@ -30,8 +31,9 @@ suspend fun FleetController.loadUsageYou(device: String, range: YouRange, tzMinu
     client.usageYou(bearer, range.wire, tzMinutes)
 }
 
-/** Fetches the computer-drawn You card for [range] as PNG bytes; demo mode has no computer to ask. */
-suspend fun FleetController.loadUsageYouCard(device: String, range: YouRange, tzMinutes: Int): Result<ByteArray> = runCatching {
-    val (client, bearer) = sessionFor(device)
-    client.usageYouCard(bearer, range.wire, tzMinutes)
-}
+/** Fetches the computer-drawn You card for [range] in [design] as PNG bytes; demo mode has no computer to ask. */
+suspend fun FleetController.loadUsageYouCard(device: String, range: YouRange, tzMinutes: Int, design: YouCardDesign): Result<ByteArray> =
+    runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.usageYouCard(bearer, range.wire, tzMinutes, design.wire)
+    }

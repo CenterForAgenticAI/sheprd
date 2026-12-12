@@ -399,6 +399,7 @@ impl SheprdWindow {
             traces: Default::default(),
             tunnels: Default::default(),
             update_preview: None,
+            update_reader: Default::default(),
             updater: updater::Updater::default(),
             usage: Default::default(),
             usage_activity: Default::default(),

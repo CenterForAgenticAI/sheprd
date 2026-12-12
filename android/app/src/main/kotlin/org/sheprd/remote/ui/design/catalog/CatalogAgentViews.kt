@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import org.sheprd.model.ComponentFence
+import org.sheprd.model.DiagramFence
 import org.sheprd.model.Entry
 import org.sheprd.model.EntryKind
 import org.sheprd.model.MarkdownBlock
@@ -18,6 +19,7 @@ import org.sheprd.model.PaneKey
 import org.sheprd.model.Transcript
 import org.sheprd.model.TranscriptStatus
 import org.sheprd.remote.ui.chat.CodeBlock
+import org.sheprd.remote.ui.chat.DiagramFenceCard
 import org.sheprd.remote.ui.chat.component.ComponentFenceCard
 import org.sheprd.remote.ui.chat.component.ComponentKey
 import org.sheprd.remote.ui.chat.component.ComponentStore
@@ -46,6 +48,10 @@ internal fun AgentViewsPage() {
     CatalogSection("Eight columns, scrolling sideways") { Sample(store, "wide", AgentViewSamples.WIDE) }
     CatalogSection("Elements without a card") { Sample(store, "plain", AgentViewSamples.LOOSE) }
     CatalogSection("Stopped") { Sample(store, "stopped", AgentViewSamples.BROKEN) }
+    CatalogSection("Diagram · flowchart") { Diagram(DiagramSamples.FLOWCHART) }
+    CatalogSection("Diagram · sequence") { Diagram(DiagramSamples.SEQUENCE) }
+    CatalogSection("Diagram · while it streams") { Diagram(DiagramSamples.FLOWCHART, closed = false) }
+    CatalogSection("Diagram · a kind not drawn") { Diagram(DiagramSamples.PIE) }
     val assets = LocalContext.current.assets
     val fixtures = remember(assets) {
         assets.list(FIXTURES).orEmpty().sorted().map { name -> name to assets.open("$FIXTURES/$name").bufferedReader().use { it.readText() } }
@@ -62,6 +68,41 @@ private fun Sample(store: ComponentStore, name: String, source: String) {
             CodeBlock(MarkdownBlock.Code(ComponentFence.LANGUAGE, source))
         }
     }
+}
+
+/** A mermaid fence as a chat routes it: drawn when [DiagramFence.draws] and the library draws it, else code. */
+@Composable
+private fun Diagram(source: String, closed: Boolean = true) {
+    val block = MarkdownBlock.Code("mermaid", source, closed)
+    if (DiagramFence.draws(block)) {
+        DiagramFenceCard(block) { CodeBlock(block) }
+    } else {
+        CodeBlock(block)
+    }
+}
+
+/** Diagrams as an agent writes them; iOS's `DiagramSamples` holds the same, so the pictures compare. */
+internal object DiagramSamples {
+    const val FLOWCHART = """flowchart TD
+  P[iPhone app] -->|prompt| R(Relay)
+  R --> D{Desktop}
+  D -->|diagram call| F[sheprd-fleet-ffi]
+  F -->|SVG| P
+  D --> T[Terminal]"""
+
+    const val SEQUENCE = """sequenceDiagram
+  participant Phone
+  participant Computer
+  participant Agent
+  Phone->>Computer: Prompt with a screenshot
+  Computer->>Agent: Prompt and picture path
+  Agent-->>Computer: Answer with a diagram
+  Computer-->>Phone: Transcript"""
+
+    const val PIE = """pie title Time in CI
+  "Tests" : 62
+  "Build" : 30
+  "Lint" : 8"""
 }
 
 /** Components as an agent writes them; the looks, [LOOSE], and [BROKEN] are iOS's `ComponentSamples`, so the pictures compare. */

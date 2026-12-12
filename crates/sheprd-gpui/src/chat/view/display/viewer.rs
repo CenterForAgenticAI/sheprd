@@ -8,41 +8,26 @@ use crate::{
         chats::ChatPane,
         view::{
             Hues,
-            machine::ripple::{RIPPLE_DURATION, paint_click_ripple},
+            live_screen::{ACTION_PILL_DURATION, CAPTION_HEIGHT, LiveScreen},
         },
     },
-    config::corners,
     display::{actions, discovery, live, stream},
     i18n::fl,
-    machine::{
-        live::{ActionKind, StreamMode},
-        picture,
-        stream::StreamStatus,
-    },
+    machine::{live::StreamMode, picture, stream::StreamStatus},
     notifications::safe_text,
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::screen::{DisplayDescriptor, DisplayKind};
 use std::time::{Duration, Instant};
 
-/// Screen heights, compact and expanded. The width follows the screen.
-const COMPACT_HEIGHT: f32 = 320.;
-const TALL_HEIGHT: f32 = 600.;
-const CAPTION_HEIGHT: f32 = 28.;
-const MIN_WIDTH: f32 = 120.;
-const ACTION_PILL_DURATION: Duration = Duration::from_secs(3);
-
-/// Width over height of the screen: the frame's, else what discovery said,
-/// else a typical phone or desktop.
-fn aspect(frame_size: (u32, u32), active: &DisplayDescriptor) -> f32 {
-    let measured = match frame_size {
-        (w, h) if w > 0 && h > 0 => Some((w, h)),
-        _ => active
-            .width
-            .zip(active.height)
-            .filter(|&(w, h)| w > 0 && h > 0),
-    };
-    match (measured, active.kind) {
+/// Width over height of the screen before its first frame: what discovery
+/// said, else a typical phone or desktop.
+fn aspect(active: &DisplayDescriptor) -> f32 {
+    let known = active
+        .width
+        .zip(active.height)
+        .filter(|&(w, h)| w > 0 && h > 0);
+    match (known, active.kind) {
         (Some((w, h)), _) => w as f32 / h as f32,
         (None, DisplayKind::AndroidDevice) => 9. / 19.5,
         (None, DisplayKind::HostDisplay) => 16. / 10.,
@@ -182,22 +167,7 @@ impl SheprdWindow {
             }
         };
 
-        let small_btn = |id: SharedString| {
-            div()
-                .id(id)
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .px(px(6.))
-                .h(px(22.))
-                .rounded(px(corners::CONTROL))
-                .text_size(self.chat_small_text())
-                .text_color(rgb(theme.subtext()))
-                .cursor_pointer()
-                .hover(|b| b.bg(rgb(theme.active)))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        };
+        let small_btn = |id: SharedString| self.live_screen_button(id);
 
         let switcher: Vec<AnyElement> = if available.len() > 1 {
             available
@@ -331,113 +301,18 @@ impl SheprdWindow {
                 this.close_chat_display_panel(&close_pane, cx);
             }));
 
-        let screen_height = if tall { TALL_HEIGHT } else { COMPACT_HEIGHT };
-        let screen_width = (screen_height * aspect(frame_size, &active)).max(MIN_WIDTH);
-        let body = match frame {
-            // Sized outright: an image laid out at the full width takes its
-            // own aspect for its height and overflows the screen's box.
-            Some(frame) => img(frame)
-                .w_full()
-                .h(px(screen_height))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            None => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .px(px(12.))
-                .text_center()
-                .text_size(self.chat_small_text())
-                .text_color(rgb(theme.muted))
-                .child(problem.clone().unwrap_or_else(|| {
-                    fl!("chat-vm-connecting", name = safe_text(&active.label, 40))
-                }))
-                .into_any_element(),
-        };
-
-        let active_pill = recent_action
-            .as_ref()
-            .filter(|a| a.at.elapsed() < ACTION_PILL_DURATION)
-            .map(|a| a.label.clone());
-        let active_ripple = recent_action.as_ref().and_then(|a| {
-            let elapsed = a.at.elapsed();
-            if elapsed < RIPPLE_DURATION
-                && let ActionKind::Click { x, y, count } = a.kind
-                && frame_size.0 > 0
-                && frame_size.1 > 0
-            {
-                Some((x, y, count, elapsed))
-            } else {
-                None
-            }
+        let screen = self.render_live_screen(LiveScreen {
+            selector: "chat-display-screen",
+            frame,
+            frame_size,
+            aspect: aspect(&active),
+            tall,
+            placeholder: problem
+                .unwrap_or_else(|| fl!("chat-vm-connecting", name = safe_text(&active.label, 40)))
+                .into(),
+            notice: None,
+            action: recent_action.as_ref(),
         });
-        let accent_color = crate::menu::accent(theme);
-
-        let screen = div()
-            .debug_selector(|| "chat-display-screen".into())
-            .w(px(screen_width))
-            .max_w_full()
-            .h(px(screen_height))
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .overflow_hidden()
-            .rounded(px(corners::CONTROL))
-            .border_1()
-            .border_color(rgb(theme.active))
-            .bg(rgb(theme.surface))
-            .child(body)
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, (), window, _| {
-                        if let Some((x, y, count, elapsed)) = active_ripple {
-                            paint_click_ripple(
-                                bounds,
-                                frame_size,
-                                x,
-                                y,
-                                count,
-                                elapsed,
-                                accent_color.into(),
-                                window,
-                            );
-                        }
-                    },
-                )
-                .absolute()
-                .inset_0()
-                .size_full(),
-            )
-            .when_some(active_pill, |screen, label| {
-                screen.child(
-                    div()
-                        .absolute()
-                        .bottom(px(8.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .px(px(10.))
-                                .py(px(4.))
-                                .rounded(px(999.))
-                                .bg(rgb(theme.surface))
-                                .border_1()
-                                .border_color(rgb(theme.active))
-                                .text_size(self.chat_small_text())
-                                .text_color(rgb(theme.foreground))
-                                .child(div().size(px(6.)).rounded_full().bg(accent_color))
-                                .child(safe_text(&label, 48)),
-                        ),
-                )
-            });
 
         let caption = div()
             .h(px(CAPTION_HEIGHT))
