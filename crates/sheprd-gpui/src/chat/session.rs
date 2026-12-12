@@ -18,6 +18,9 @@ use std::{
 /// again on every reconnect and never come back. Only connections the
 /// program greeted count, so an outage alone never drops a prompt.
 const SENDS: u8 = 2;
+/// The bit of a list key that says its agent message is still being
+/// written; revisions count changes, so they never reach it.
+pub(crate) const STREAMING: u64 = 1 << 63;
 /// Recent command acknowledgements kept for callers waiting on a specific
 /// `CommandId` (such as `sheprd chat switch`).
 const MAX_ACKS: usize = 64;
@@ -360,7 +363,9 @@ impl Session {
     }
 
     /// Each entry with the revision it last changed at. A sub-agent's call
-    /// lists its steps, so it changes with the latest of them too.
+    /// lists its steps, so it changes with the latest of them too. The agent
+    /// message a running turn still writes carries [`STREAMING`], so it is
+    /// prepared and measured again once the turn ends.
     pub(crate) fn keys(&self) -> Vec<(EntryId, u64)> {
         let revision = |id: &EntryId| self.revisions.get(id).copied().unwrap_or(0);
         let mut steps: HashMap<&str, u64> = HashMap::new();
@@ -372,7 +377,8 @@ impl Session {
                 *latest = (*latest).max(revision(&entry.id));
             }
         }
-        self.transcript
+        let mut keys: Vec<(EntryId, u64)> = self
+            .transcript
             .entries
             .iter()
             .map(|entry| {
@@ -385,7 +391,16 @@ impl Session {
                 };
                 (entry.id, own.max(steps))
             })
-            .collect()
+            .collect();
+        let writing = self.transcript.status == sheprd_chat_protocol::Status::Working;
+        if writing
+            && let Some(last) = self.transcript.entries.last()
+            && matches!(last.kind, sheprd_chat_protocol::EntryKind::Agent { .. })
+            && let Some((_, revision)) = keys.last_mut()
+        {
+            *revision |= STREAMING;
+        }
+        keys
     }
 
     /// The commands to send again on a new connection, in order. The
