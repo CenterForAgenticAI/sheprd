@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -54,6 +56,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +85,8 @@ private const val MAX_SEGMENTS = 4
 @Composable
 internal fun SessionSettingsSheet(
     transcript: Transcript,
+    hostName: String?,
+    backend: String?,
     canFavorite: Boolean,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
@@ -91,7 +96,7 @@ internal fun SessionSettingsSheet(
     onPickAgent: (String) -> Unit = { onCommand(ChatCommand.SetAgent(it)) },
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        SessionSettingsContent(transcript, canFavorite, isFavorite, onToggleFavorite, onCommand, nextAgent, onPickAgent)
+        SessionSettingsContent(transcript, hostName, backend, canFavorite, isFavorite, onToggleFavorite, onCommand, nextAgent, onPickAgent)
     }
 }
 
@@ -99,6 +104,8 @@ internal fun SessionSettingsSheet(
 @Composable
 internal fun SessionSettingsContent(
     transcript: Transcript,
+    hostName: String?,
+    backend: String?,
     canFavorite: Boolean,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
@@ -134,7 +141,7 @@ internal fun SessionSettingsContent(
             }
         }
 
-        ContextCard(transcript)
+        ContextCard(transcript, hostName, transcript.runsOn(backend))
 
         val harnesses = transcript.harnesses?.takeIf { it.available.size > 1 }
         if (layout.rows.isNotEmpty() || harnesses != null) {
@@ -218,7 +225,7 @@ private fun RowDivider() {
 
 /** The context in use, as a ring, with the model and the tokens behind it. */
 @Composable
-private fun ContextCard(transcript: Transcript) {
+private fun ContextCard(transcript: Transcript, hostName: String?, runsOn: String?) {
     val usage = transcript.usage
     val percent = usage?.percent ?: 0
     val model = transcript.options.firstOrNull { it.category == OptionCategory.MODEL }?.let(::currentChoiceName)
@@ -249,8 +256,27 @@ private fun ContextCard(transcript: Transcript) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // Which computer the chat runs on, and on what there, as on iOS.
+                hostName?.let { DetailLine(Icons.Outlined.Computer, it, "Computer: $it") }
+                runsOn?.let { DetailLine(Icons.Outlined.Terminal, it, "Runs on: $it") }
             }
         }
+    }
+}
+
+/** One small grey fact under the context card's usage, with its icon. */
+@Composable
+private fun DetailLine(icon: ImageVector, text: String, description: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { contentDescription = description },
+        )
     }
 }
 
