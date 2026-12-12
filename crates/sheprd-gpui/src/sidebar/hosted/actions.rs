@@ -126,6 +126,8 @@ pub enum NewWorktreeEdit {
     Prompt(String),
     /// Chooses the host with this endpoint id.
     Host(String),
+    /// Chooses a new machine from the listed sandbox provider at this index.
+    Sandbox(usize),
     /// Shows or hides the hosts not listed on their own.
     MoreHosts,
     /// Opens or closes the base's list.

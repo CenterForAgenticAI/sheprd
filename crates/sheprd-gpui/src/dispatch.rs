@@ -24,7 +24,7 @@ pub(crate) use {
     hosts::{scriptable, scriptable_for},
     job::{Dispatched, Job, Then},
     picker::{Picker, Slot},
-    render::{cpu, cpu_level, tag},
+    render::{cpu, cpu_level, sandbox_names, tag},
     setup::Setup,
 };
 

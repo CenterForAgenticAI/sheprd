@@ -607,6 +607,7 @@ impl SheprdWindow {
                 label: landing.label,
                 checkout: path.into(),
                 background,
+                endpoint: landing.endpoint,
                 target: landing.target,
             };
             self.land_kept_prompted(chosen, prompt, kept, window, cx);

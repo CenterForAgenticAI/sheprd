@@ -138,6 +138,13 @@ fn each_dialog_message_becomes_its_edit() {
         edit(NewWorktreeEdit::Base(2))
     );
     assert_eq!(
+        of(vec![
+            ("new_worktree", "sandbox".into()),
+            ("index", Data::Integer(0))
+        ]),
+        edit(NewWorktreeEdit::Sandbox(0))
+    );
+    assert_eq!(
         of(vec![("new_worktree", "submit".into())]),
         edit(NewWorktreeEdit::Submit)
     );

@@ -568,6 +568,12 @@ impl SheprdWindow {
         let line = match self.chat_line(agent) {
             Ok(line) => line,
             Err(error) => {
+                // No chat reads a brief it was started with.
+                if let Some(brief) = self.chats.brief.clone() {
+                    cx.background_executor()
+                        .spawn(async move { brief.discard() })
+                        .detach();
+                }
                 let error = crate::Error::from(crate::chat::Error::from(error));
                 tracing::warn!(%error, agent = agent.name(), "Cannot start the new worktree's chat");
                 return self.land_failed(agent.display_name(), &error, cx);

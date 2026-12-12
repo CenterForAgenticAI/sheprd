@@ -67,7 +67,10 @@ local function host_row(host: any, theme: any)
 	return ui.row {
 		class = "nw-host", align = "center", gap = "small", height = 26, shrink = false,
 		cursor = if host.online then "pointer" else nil,
-		msg = if host.online then send("host", { id = host.id }) else nil,
+		-- A new machine a cloud provider makes has an index, not an id.
+		msg = if not host.online then nil
+			elseif host.sandbox ~= nil then send("sandbox", { index = host.sandbox })
+			else send("host", { id = host.id }),
 		to = if host.online then SHEPRD else nil,
 		style = {
 			padding = { x = 6 }, radius = 6,

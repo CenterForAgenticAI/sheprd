@@ -1,11 +1,12 @@
 use super::*;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::{fs, path::Path};
+use std::path::Path;
 
 // Every test in `edits` is Unix-only.
 #[cfg(unix)]
 mod edits;
+mod fs;
 mod input_settings;
 mod pane_history;
 #[cfg(unix)]
@@ -19,19 +20,13 @@ mod sidebar_rows;
 mod symlinks;
 mod theme_palettes;
 
-/// A folder for a test's config. Loading refuses a config that group or
-/// others can write, so its files must be written as CI writes them, with
-/// a umask of 022, not a developer shell's 002, which would make every
-/// file and folder these tests write group-writable. Set once: CI's own.
+/// A folder for a test's config, its owner's alone: loading refuses a
+/// config that group or others can write, whatever the umask.
 fn tempdir() -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
-    {
-        static UMASK: std::sync::Once = std::sync::Once::new();
-        UMASK.call_once(|| {
-            rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
-        });
-    }
-    tempfile::tempdir()
+    builder.permissions(std::fs::Permissions::from_mode(0o700));
+    builder.tempdir()
 }
 
 fn parsed(text: &str) -> Result<Settings, Error> {

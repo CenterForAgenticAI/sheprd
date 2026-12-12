@@ -7,7 +7,7 @@
 use super::{Page, WorkspaceAction, worktree_backend::Backend, worktree_source::Tab};
 use crate::{
     SheprdWindow,
-    dispatch::{Candidate, Destination, Slot, cpu, cpu_level, tag},
+    dispatch::{Candidate, Destination, Slot, cpu, cpu_level, sandbox_names, tag},
     i18n::fl,
     icons::hosted::app_name,
     sidebar::hosted::NewWorktreeEdit,
@@ -159,10 +159,25 @@ impl SheprdWindow {
                 "online": candidate.online,
             })
         };
+        // A new machine each listed provider makes, after the hosts.
+        let sandboxes = picker
+            .sandboxes()
+            .iter()
+            .enumerate()
+            .map(|(index, &sandbox)| {
+                let (provider, noun) = sandbox_names(sandbox);
+                json!({
+                    "sandbox": index,
+                    "label": fl!("dispatch-new-sandbox", noun = noun),
+                    "tag": provider,
+                    "picked": picker.destination() == Destination::Sandbox(sandbox),
+                    "online": true,
+                })
+            });
         let open = picker.open() == Some(Slot::Dialog);
         let more = picker.rest().count();
         json!({
-            "rows": picker.best().map(row).collect::<Vec<_>>(),
+            "rows": picker.best().map(row).chain(sandboxes).collect::<Vec<_>>(),
             "more": (more > 0).then(|| fl!("dispatch-more-hosts", count = more)),
             "open": open,
             "rest": if open {
@@ -245,6 +260,14 @@ impl SheprdWindow {
                 }
             }
             NewWorktreeEdit::Host(id) => self.pick_host(Slot::Dialog, &id, cx),
+            NewWorktreeEdit::Sandbox(index) => {
+                if let Some(picker) = &mut self.menu.dispatch
+                    && let Some(&sandbox) = picker.sandboxes().get(index)
+                    && picker.choose_sandbox(sandbox)
+                {
+                    self.menu.error = None;
+                }
+            }
             NewWorktreeEdit::MoreHosts => {
                 if let Some(picker) = &mut self.menu.dispatch {
                     picker.toggle(Slot::Dialog);

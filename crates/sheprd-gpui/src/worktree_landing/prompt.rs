@@ -5,6 +5,7 @@
 //! terminal agent takes its prompt as text instead, once it is ready.
 
 use super::Landing;
+use crate::i18n::Localize as _;
 use crate::{
     SheprdWindow,
     chat::brief::{Brief, stage},
@@ -42,6 +43,9 @@ pub(crate) struct Kept {
     pub(crate) label: Option<String>,
     pub(crate) checkout: PathBuf,
     pub(crate) background: Option<crate::browser::Scope>,
+    /// The device the checkout was made on, and its route then: the chat
+    /// starts there, whatever device is selected once its brief is written.
+    pub(crate) endpoint: String,
     pub(crate) target: ConnectTarget,
 }
 
@@ -68,31 +72,32 @@ impl SheprdWindow {
         prompt: String,
         cx: &mut Context<Self>,
     ) {
-        let target = self.endpoints[self.selected_endpoint]
-            .connection
-            .target
-            .clone();
-        let written = write_brief(prompt, target, cx);
+        let device = &self.endpoints[self.selected_endpoint];
+        let (endpoint, target) = (device.id.clone(), device.connection.target.clone());
+        let written = write_brief(prompt, target.clone(), cx);
         let pane = pane.to_owned();
         cx.spawn(async move |this, cx| {
-            let brief = match written.await {
-                Ok(brief) => brief,
-                Err(error) => {
-                    let _ = this.update(cx, |this, cx| {
-                        // The chat still starts; only its prompt is lost.
-                        this.prompt_lost(&error, cx);
-                        this.land_chat(host, &pane, agent, cx);
-                    });
-                    return;
-                }
-            };
-            let kept = brief.clone();
+            let brief = written.await;
+            let kept = brief.as_ref().ok().cloned();
             let landed = this.update(cx, |this, cx| {
-                this.chats.brief = Some(brief);
+                // The pane is on the device the checkout was made on, which
+                // another may have replaced while the brief was written.
+                if !this.select_worktree_host(&endpoint, &target, cx) {
+                    this.local_error = Some(crate::Error::StaleWorkspace.localize());
+                    return false;
+                }
+                match brief {
+                    Ok(brief) => this.chats.brief = Some(brief),
+                    // The chat still starts; only its prompt is lost.
+                    Err(error) => this.prompt_lost(&error, cx),
+                }
                 this.land_chat(host, &pane, agent, cx);
                 this.chats.brief = None;
+                true
             });
-            if landed.is_err() {
+            if !matches!(landed, Ok(true))
+                && let Some(kept) = kept
+            {
                 cx.background_spawn(async move { kept.discard() }).detach();
             }
         })
@@ -138,6 +143,18 @@ impl SheprdWindow {
         cx.spawn_in(window, async move |this, cx| {
             let brief = written.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                // A checkout landing in front lands on the device it was made
+                // on, which another may have replaced while the brief was
+                // written; one in the background names its own.
+                if kept.background.is_none()
+                    && !this.select_worktree_host(&kept.endpoint, &kept.target, cx)
+                {
+                    this.local_error = Some(crate::Error::StaleWorkspace.localize());
+                    if let Ok(brief) = brief {
+                        cx.background_spawn(async move { brief.discard() }).detach();
+                    }
+                    return;
+                }
                 let brief = match brief {
                     Ok(brief) => Some(brief),
                     Err(error) => {

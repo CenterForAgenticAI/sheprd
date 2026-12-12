@@ -63,7 +63,9 @@ def system_path(root):
     tools.mkdir()
     for folder in (os.path.dirname(sys.executable), "/usr/bin", "/bin"):
         for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
-            if name.startswith(("sheprd", "herdr")) or name == "hc" or (tools / name).exists():
+            # lexists: a dangling link reached twice (/bin is often /usr/bin)
+            # must not be linked again.
+            if name.startswith(("sheprd", "herdr")) or name == "hc" or os.path.lexists(tools / name):
                 continue
             os.symlink(os.path.join(folder, name), tools / name)
     return str(tools)

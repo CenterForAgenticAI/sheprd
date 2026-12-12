@@ -613,7 +613,7 @@ impl SheprdWindow {
 }
 
 /// The provider's name and what it calls a machine, for a sandbox tile.
-fn sandbox_names(sandbox: super::Sandbox) -> (&'static str, &'static str) {
+pub(crate) fn sandbox_names(sandbox: super::Sandbox) -> (&'static str, &'static str) {
     #[cfg(feature = "cloud")]
     return (crate::cloud::name(sandbox), crate::cloud::noun(sandbox));
     #[cfg(not(feature = "cloud"))]
