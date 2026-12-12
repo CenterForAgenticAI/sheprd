@@ -119,7 +119,12 @@ fn a_remote_control_older_than_call_is_unsupported_not_failed() {
 #[test]
 fn a_call_that_failed_on_the_host_is_never_unsupported() {
     let dir = tempfile::tempdir().unwrap();
-    for body in ["exit 1", "printf partial; exit 2", "exit 3"] {
+    for body in [
+        "exit 1",
+        "printf partial; exit 2",
+        "exit 3",
+        "printf partial; exit 127",
+    ] {
         let program = fake(dir.path(), body);
         let error = ShellLink::local()
             .with_program(program)

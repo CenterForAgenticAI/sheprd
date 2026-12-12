@@ -124,7 +124,11 @@ impl Link for ShellLink {
         };
         match ran {
             Ok(_) => Ok(reply),
-            Err(crate::Error::ScriptExit { status, .. }) if status.code() == Some(MISSING) => {
+            // Even a partial reply means a write may have started. Only
+            // interpret a shell exit as a missing program before any reply.
+            Err(crate::Error::ScriptExit { status, .. })
+                if status.code() == Some(MISSING) && reply.is_empty() =>
+            {
                 Err(Error::NoRemoteControl)
             }
             Err(crate::Error::ScriptSpawn(error))
