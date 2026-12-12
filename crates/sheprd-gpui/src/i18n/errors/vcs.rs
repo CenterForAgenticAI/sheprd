@@ -28,6 +28,7 @@ impl Localize for checkpoint::Error {
             // keep-sorted start
             Self::Branch => fl!("error-vcs-checkpoint-branch"),
             Self::Busy => fl!("error-vcs-checkpoint-busy"),
+            Self::Claimed => fl!("error-vcs-checkpoint-claimed"),
             Self::Checkout => fl!("error-vcs-checkpoint-checkout"),
             Self::Missing => fl!("error-vcs-checkpoint-missing"),
             Self::Output => fl!("error-vcs-checkpoint-output"),

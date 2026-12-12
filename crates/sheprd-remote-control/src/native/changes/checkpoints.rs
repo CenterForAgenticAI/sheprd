@@ -115,11 +115,9 @@ pub(crate) async fn restore(
         return Err(ApiError::NotFound);
     }
     let checkout = resolved(&state, &workspace).await?;
-    blocking(move || {
-        let _claim = claim::claim(&checkout)?;
-        direct::restore(&checkpoints_of(&checkout)?, &id, direct::here)
-    })
-    .await?;
+    // The restore script takes the checkout's claim itself, as it does for
+    // the desktop's checkpoints dialog (`checkpoint::script`).
+    blocking(move || direct::restore(&checkpoints_of(&checkout)?, &id, direct::here)).await?;
     Ok(Json(Restored {}))
 }
 

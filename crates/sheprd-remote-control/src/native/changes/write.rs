@@ -57,7 +57,10 @@ impl Error {
                 | CheckpointError::Checkout
                 | CheckpointError::Unborn,
             )) => StatusCode::CONFLICT,
-            Self::Vcs(sheprd_vcs::Error::Git(GitError::Busy)) => StatusCode::TOO_MANY_REQUESTS,
+            Self::Vcs(
+                sheprd_vcs::Error::Git(GitError::Busy)
+                | sheprd_vcs::Error::Checkpoint(CheckpointError::Claimed),
+            ) => StatusCode::TOO_MANY_REQUESTS,
             // Listed on a branch it has left, or no longer in Git at all.
             Self::Vcs(sheprd_vcs::Error::Git(
                 GitError::NotCheckout | GitError::OtherBranch { .. },

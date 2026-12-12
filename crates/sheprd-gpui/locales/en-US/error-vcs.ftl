@@ -8,6 +8,7 @@ error-vcs-demo-host = The demo's hosts run no Git.
 
 error-vcs-checkpoint-branch = That checkpoint was taken on another branch. Check that branch out to restore it.
 error-vcs-checkpoint-busy = A merge, rebase, cherry-pick, or revert is in progress. Finish or abort it first.
+error-vcs-checkpoint-claimed = Another Git change is running in this checkout. Try again when it finishes.
 error-vcs-checkpoint-checkout = No checkout of this branch was found on its host.
 error-vcs-checkpoint-missing = That checkpoint no longer exists.
 error-vcs-checkpoint-output = Checkpoint output was not understood.

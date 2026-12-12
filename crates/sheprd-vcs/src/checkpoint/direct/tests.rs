@@ -206,4 +206,25 @@ fn a_restore_puts_files_back_and_can_itself_be_undone() {
         restore(&checkout, "../heads/main", isolated),
         Err(crate::Error::Checkpoint(Error::Missing))
     ));
+
+    // A commit or push running in the checkout holds its claim: the restore
+    // waits for it rather than moving files under it.
+    fs::write(
+        main.join("edit.txt"),
+        "mid-commit
+",
+    )
+    .unwrap();
+    let held = crate::git::claim::resolve(main.to_str().unwrap(), "main").unwrap();
+    let held = crate::git::claim::claim(&held).unwrap();
+    assert!(matches!(
+        restore(&checkout, &saved, isolated),
+        Err(crate::Error::Checkpoint(Error::Claimed))
+    ));
+    assert_eq!(
+        fs::read_to_string(main.join("edit.txt")).unwrap(),
+        "mid-commit\n"
+    );
+    drop(held);
+    restore(&checkout, &saved, isolated).unwrap();
 }

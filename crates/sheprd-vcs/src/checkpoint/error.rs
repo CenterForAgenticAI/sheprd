@@ -10,6 +10,8 @@ pub enum Error {
     Branch,
     #[error("A merge, rebase, cherry-pick, or revert is in progress. Finish or abort it first.")]
     Busy,
+    #[error("Another Git change is running in this checkout. Try again when it finishes.")]
+    Claimed,
     #[error("No checkout of this branch was found on its host.")]
     Checkout,
     #[error("That checkpoint no longer exists.")]
