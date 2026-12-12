@@ -73,6 +73,9 @@ pub(crate) struct RailFolds {
     busy: Option<bool>,
     /// Whether a section lists what ended; it starts folded away.
     ended: [Toggle; SECTIONS],
+    /// Whether Review issues lists findings outside the chat's pull
+    /// requests; it starts folded away.
+    elsewhere: Toggle,
     /// Each section the user opened or closed.
     sections: [Option<Toggle>; SECTIONS],
 }
@@ -134,9 +137,23 @@ impl RailFolds {
         fold.set(open, now, false);
     }
 
+    pub(crate) fn elsewhere_is_open(&self) -> bool {
+        self.elsewhere.is_open()
+    }
+
+    pub(crate) fn elsewhere_shown(&self, now: Instant) -> f32 {
+        self.elsewhere.shown(now)
+    }
+
+    pub(crate) fn toggle_elsewhere(&mut self, now: Instant) {
+        let open = !self.elsewhere.is_open();
+        self.elsewhere.set(open, now, false);
+    }
+
     /// Whether anything is still opening or closing.
     pub(crate) fn moving(&self, now: Instant) -> bool {
-        self.ended.iter().any(|fold| fold.moving(now))
+        self.elsewhere.moving(now)
+            || self.ended.iter().any(|fold| fold.moving(now))
             || self.auto.iter().any(|fold| fold.moving(now))
             || self.sections.iter().flatten().any(|fold| fold.moving(now))
     }

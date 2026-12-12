@@ -218,6 +218,10 @@ pub struct ChatInsights {
     pub review_findings: Vec<Finding>,
     /// Open Greptile Security findings (sorted by severity).
     pub security_findings: Vec<Finding>,
+    /// Addressed findings of the chat's own pull requests (resolved
+    /// conversations), shown folded under the open ones.
+    #[serde(default)]
+    pub resolved_findings: Vec<Finding>,
     pub fetched_at: Option<DateTime<Utc>>,
     /// Some finding reads failed, so the lists may be missing open findings
     /// and an empty list must not read as a clean review.
@@ -362,18 +366,64 @@ fn is_forbidden_char(ch: char) -> bool {
 }
 
 /// First non-empty line of a markdown comment body, cleaned for compact titles.
+/// Greptile opens each comment with an HTML severity badge
+/// (`<a href=""><img alt="P1" …></a> **Title**`): markup is dropped so the
+/// title reads as text.
 pub(crate) fn title_from_body(body: &str) -> String {
     for line in body.lines() {
-        let stripped = line
-            .trim()
-            .trim_start_matches('#')
-            .trim_start_matches(['*', '-', '>', '`'])
-            .trim();
-        if !stripped.is_empty() {
-            return clean_line(stripped, MAX_TITLE);
+        let title = plain_title(line);
+        if !title.is_empty() {
+            return title;
         }
     }
-    clean_line(body, MAX_TITLE)
+    plain_title(body)
+}
+
+/// HTML elements review services put in titles, stripped as markup. Other
+/// angle brackets (`Vec<String>`, `a < b`) stay text.
+const TITLE_TAGS: &[&str] = &[
+    "a", "b", "br", "code", "del", "div", "em", "i", "img", "kbd", "p", "picture", "s", "small",
+    "source", "span", "strong", "sub", "sup", "u",
+];
+
+/// A single-line title with HTML badges, emphasis markers, and leading
+/// markdown list or heading marks removed.
+fn plain_title(raw: &str) -> String {
+    let mut text = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(open) = rest.find('<') {
+        text.push_str(&rest[..open]);
+        let tail = &rest[open..];
+        match tail.find('>').filter(|_| is_title_tag(tail)) {
+            Some(close) => {
+                text.push(' ');
+                rest = &tail[close + 1..];
+            }
+            None => {
+                text.push('<');
+                rest = &tail[1..];
+            }
+        }
+    }
+    text.push_str(rest);
+    let text = text.replace("**", "").replace("__", "");
+    let stripped = text
+        .trim()
+        .trim_start_matches('#')
+        .trim_start_matches(['*', '-', '>'])
+        .trim();
+    clean_line(stripped, MAX_TITLE)
+}
+
+/// Whether `tail`, starting at `<`, opens or closes one of [`TITLE_TAGS`].
+fn is_title_tag(tail: &str) -> bool {
+    let name = tail[1..].strip_prefix('/').unwrap_or(&tail[1..]);
+    let end = name
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(name.len());
+    let (tag, after) = name.split_at(end);
+    TITLE_TAGS.iter().any(|t| t.eq_ignore_ascii_case(tag))
+        && after.starts_with([' ', '>', '/', '\t', '\n'])
 }
 
 /// Parses `get_me` JSON payload into [`AccountInfo`].
@@ -639,7 +689,7 @@ fn parse_single_finding(
     .unwrap_or("");
     let title_raw = str_field(item, &["title", "summary", "headline"]);
     let title = match title_raw {
-        Some(t) if !t.trim().is_empty() => clean_line(t, MAX_TITLE),
+        Some(t) if !plain_title(t).is_empty() => plain_title(t),
         _ if !body_raw.trim().is_empty() => title_from_body(body_raw),
         _ => return None,
     };

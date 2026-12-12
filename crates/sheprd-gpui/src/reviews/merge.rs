@@ -1,6 +1,7 @@
 //! One chat's findings from every enabled review service, merged: sorted by
 //! severity, and a finding two services both report (same file, line, and
-//! kind) shown once, tagged with both.
+//! kind) shown once, tagged with both. They come in three lists: open on the
+//! chat's own pull requests, open elsewhere in the repository, and resolved.
 
 use super::{InsightsKey, store::ReviewStore};
 use crate::i18n::fl;
@@ -48,10 +49,23 @@ fn qualified_id(service: &str, finding: &str) -> String {
 /// A chat's review across services.
 pub(crate) struct ChatReviews<'a> {
     pub(crate) services: Vec<ServiceView<'a>>,
+    /// Open on the chat's own pull requests.
     pub(crate) findings: Vec<MergedFinding<'a>>,
+    /// Open elsewhere in the repository: other pull requests, or none.
+    pub(crate) elsewhere: Vec<MergedFinding<'a>>,
+    /// Resolved on the chat's own pull requests.
+    pub(crate) resolved: Vec<MergedFinding<'a>>,
 }
 
 impl ChatReviews<'_> {
+    /// Every finding: open here, open elsewhere, then resolved.
+    pub(crate) fn all(&self) -> impl Iterator<Item = &MergedFinding<'_>> {
+        self.findings
+            .iter()
+            .chain(&self.elsewhere)
+            .chain(&self.resolved)
+    }
+
     /// Whether any service returned something to show.
     pub(crate) fn has_content(&self) -> bool {
         self.services
@@ -171,24 +185,60 @@ impl ReviewStore {
                 needs_sign_in: state.needs_sign_in,
             })
             .collect();
-        let findings = merge(&services);
-        ChatReviews { services, findings }
+        let (findings, elsewhere) = merge(&services, open)
+            .into_iter()
+            .partition(|m| belongs_to(m.finding, key));
+        let resolved = merge(&services, resolved);
+        ChatReviews {
+            services,
+            findings,
+            elsewhere,
+            resolved,
+        }
     }
 }
 
-/// Findings of `services`, deduplicated by location and kind, sorted P0
-/// first with security findings leading each tier.
-fn merge<'a>(services: &[ServiceView<'a>]) -> Vec<MergedFinding<'a>> {
+/// `insights`' open findings, security first.
+fn open(insights: &ChatInsights) -> Vec<&Finding> {
+    insights
+        .security_findings
+        .iter()
+        .chain(&insights.review_findings)
+        .collect()
+}
+
+/// `insights`' resolved findings.
+fn resolved(insights: &ChatInsights) -> Vec<&Finding> {
+    insights.resolved_findings.iter().collect()
+}
+
+/// Whether `finding` is on one of `key`'s pull requests.
+fn belongs_to(finding: &Finding, key: &InsightsKey) -> bool {
+    let Some(number) = finding.pr_number else {
+        return false;
+    };
+    key.pulls.iter().any(|(repo, pull)| {
+        *pull == number
+            && finding
+                .repository
+                .as_deref()
+                .is_none_or(|r| r.eq_ignore_ascii_case(repo))
+    })
+}
+
+/// The findings `pick` takes from each of `services`, deduplicated by
+/// location and kind, sorted P0 first with security findings leading each
+/// tier.
+fn merge<'a>(
+    services: &[ServiceView<'a>],
+    pick: fn(&'a ChatInsights) -> Vec<&'a Finding>,
+) -> Vec<MergedFinding<'a>> {
     let mut merged: Vec<MergedFinding<'a>> = Vec::new();
     for service in services {
         let Some(insights) = service.insights else {
             continue;
         };
-        for finding in insights
-            .security_findings
-            .iter()
-            .chain(insights.review_findings.iter())
-        {
+        for finding in pick(insights) {
             // The same place in the same pull request, of the same kind.
             let same = merged.iter_mut().find(|m| {
                 !m.services.contains(&service.id)

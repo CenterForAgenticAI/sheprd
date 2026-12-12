@@ -451,6 +451,7 @@ impl Client {
         let mut reviews = Vec::new();
         let mut review_findings = Vec::new();
         let mut security_findings = Vec::new();
+        let mut resolved_findings = Vec::new();
         let mut seen_ids: HashSet<String> = HashSet::new();
         let mut incomplete = false;
         let capabilities = self.capabilities()?;
@@ -461,10 +462,12 @@ impl Client {
         };
 
         for pr in pull_requests {
-            match self.get_merge_request(pr, true) {
+            // Every comment, so resolved ones can show folded under the open.
+            match self.get_merge_request(pr, false) {
                 Ok((review, mut findings)) => {
-                    if findings.is_empty() && review.unaddressed_count > 0 {
-                        match self.list_merge_request_comments(pr, Some(false), 50) {
+                    if findings.is_empty() && review.unaddressed_count + review.addressed_count > 0
+                    {
+                        match self.list_merge_request_comments(pr, None, 50) {
                             Ok(comments) => findings = comments,
                             Err(error) => {
                                 incomplete = true;
@@ -480,15 +483,14 @@ impl Client {
                     }
                     reviews.push(review);
                     for finding in findings {
-                        if finding.status != FindingStatus::Open {
-                            continue;
-                        }
                         // The Security switch covers a PR's own findings too.
                         if finding.is_security() && !include_security {
                             continue;
                         }
                         if seen_ids.insert(finding.id.clone()) {
-                            if finding.is_security() {
+                            if finding.status != FindingStatus::Open {
+                                resolved_findings.push(finding);
+                            } else if finding.is_security() {
                                 security_findings.push(finding);
                             } else {
                                 review_findings.push(finding);
@@ -594,11 +596,13 @@ impl Client {
 
         sort_findings(&mut review_findings);
         sort_findings(&mut security_findings);
+        sort_findings(&mut resolved_findings);
         Ok(ChatInsights {
             repository: repository.to_owned(),
             reviews,
             review_findings,
             security_findings,
+            resolved_findings,
             fetched_at: Some(Utc::now()),
             incomplete,
         })
