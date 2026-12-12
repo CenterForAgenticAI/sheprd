@@ -55,6 +55,8 @@ mod dormant_rows;
 #[cfg(test)]
 mod drafted_agents;
 #[cfg(test)]
+mod elastic_indent;
+#[cfg(test)]
 mod favorite_agents;
 #[cfg(test)]
 mod fixture_window;
