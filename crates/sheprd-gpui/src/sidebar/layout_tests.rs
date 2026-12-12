@@ -458,7 +458,7 @@ impl PaintedText {
         scale: f32,
     ) -> Result<()> {
         let near = |actual, expected| within_device_pixel(actual, expected, scale);
-        let look = super::layout::for_mode(mode);
+        let look = super::layout::for_mode(mode).fit(super::SIDEBAR_WIDTH);
         let layout = look.density;
         // Menu labels share text keys, and retained paint probes can still
         // describe the previous layout. Compute the sidebar column directly.
