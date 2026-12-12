@@ -116,6 +116,7 @@ import org.sheprd.model.ToolContent
 import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.model.displayName
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.chat.component.ChatComponents
@@ -137,6 +138,8 @@ private data class ChatScreenMeta(
     val title: String = "",
     val link: MachineLinkState? = null,
     val computerName: String = "",
+    /** The computer's name as the session sheet shows it, told apart from same-named ones. */
+    val hostName: String? = null,
     val linkDiagnostic: String? = null,
     val secrets: List<Home.Secret> = emptyList(),
 )
@@ -171,6 +174,7 @@ fun ChatScreen(
                 // never hide that the computer went offline or unpaired.
                 link = computer?.status.takeUnless { st.demoMode },
                 computerName = computer?.computer?.name.orEmpty(),
+                hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
                 linkDiagnostic = computer?.diagnostic,
                 secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
             )
@@ -872,6 +876,8 @@ fun ChatScreen(
     if (showSessionSheet && transcript != null) {
         SessionSettingsSheet(
             transcript = transcript,
+            hostName = meta.hostName,
+            backend = meta.item?.chat?.backendName,
             canFavorite = favoriteKey != null,
             isFavorite = isFavorite,
             onToggleFavorite = { toggleFavorite() },
