@@ -3,7 +3,9 @@
 //! with its request on standard input and the reply on standard output.
 
 use super::{CallLimits, Error, Link, Via, valid_name};
-use crate::{RemoteHost, ScriptHost, ScriptLimits, SshLane, run_script, shell_quote};
+use crate::{
+    RemoteHost, ScriptHost, ScriptLimits, SshLane, run_script, run_script_command, shell_quote,
+};
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 
 /// The `/bin/sh` lines that set `program` to the machine's
@@ -31,6 +33,10 @@ done
 /// The exit status the call script uses when the host has no
 /// `sheprd-remote-control`: `sh`'s own "command not found".
 const MISSING: i32 = 127;
+/// The exit status of a `sheprd-remote-control` that refuses its command
+/// line: one older than the `call` verb. A build with `call` always exits 0
+/// once the call ran, with the answer or the refusal in its reply.
+const TOO_OLD: i32 = 2;
 
 /// A host reached through a shell.
 #[derive(Clone, Debug)]
@@ -89,29 +95,65 @@ impl Link for ShellLink {
         if !valid_name(name) {
             return Err(Error::Name);
         }
-        let host = match &self.host {
-            None => ScriptHost::Local,
-            Some(RemoteHost::Ssh(target)) => ScriptHost::Ssh(target, SshLane::Quick),
-            Some(RemoteHost::Wsl(distro)) => ScriptHost::Wsl(distro),
-        };
         let mut reply = Vec::new();
         let limits = ScriptLimits {
             output: limits.output,
             idle: limits.idle,
         };
-        match run_script(
-            host,
-            &self.script(name),
-            request,
-            &mut reply,
-            limits,
-            &AtomicBool::new(false),
-        ) {
+        let cancelled = AtomicBool::new(false);
+        let ran = match (&self.host, local_command(self.program.as_deref(), name)) {
+            // This machine runs the program itself: Windows has no `/bin/sh`.
+            (None, Some(command)) => {
+                run_script_command(command, request, &mut reply, limits, &cancelled)
+            }
+            (host, _) => {
+                let host = match host {
+                    None => ScriptHost::Local,
+                    Some(RemoteHost::Ssh(target)) => ScriptHost::Ssh(target, SshLane::Quick),
+                    Some(RemoteHost::Wsl(distro)) => ScriptHost::Wsl(distro),
+                };
+                run_script(
+                    host,
+                    &self.script(name),
+                    request,
+                    &mut reply,
+                    limits,
+                    &cancelled,
+                )
+            }
+        };
+        match ran {
             Ok(_) => Ok(reply),
             Err(crate::Error::ScriptExit { status, .. }) if status.code() == Some(MISSING) => {
                 Err(Error::NoRemoteControl)
             }
+            Err(crate::Error::ScriptSpawn(error))
+                if error.kind() == std::io::ErrorKind::NotFound =>
+            {
+                Err(Error::NoRemoteControl)
+            }
+            Err(crate::Error::ScriptExit { status, .. })
+                if status.code() == Some(TOO_OLD) && reply.is_empty() =>
+            {
+                Err(Error::TooOld)
+            }
             Err(error) => Err(error.into()),
         }
     }
+}
+
+/// The command that runs this machine's `sheprd-remote-control call NAME`
+/// without a shell, where one is needed: on Windows, which has no
+/// `/bin/sh`, from `program` or `PATH`. Elsewhere the shell finds the
+/// program in the places Sheprd installs it, so this is `None`.
+fn local_command(program: Option<&std::path::Path>, name: &str) -> Option<std::process::Command> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let mut command = crate::new_command(program.map_or_else(
+        || std::ffi::OsStr::new("sheprd-remote-control"),
+        |path| path.as_os_str(),
+    ));
+    command.args(["call", name]);
+    Some(command)
 }

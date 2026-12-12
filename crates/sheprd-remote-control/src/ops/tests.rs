@@ -132,3 +132,34 @@ fn checkpoints_run_through_the_registry_as_a_desktop_calls_them() {
     let refusal = refused::<CheckpointRestored>(&call(CheckpointRestore::NAME, &request(&missing)));
     assert_eq!(refusal.kind, RefusalKind::BadRequest);
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_write_held_by_another_process_makes_a_checkpoint_wait() {
+    let temp = tempfile::tempdir().unwrap();
+    let main = temp.path().join("main");
+    std::fs::create_dir(&main).unwrap();
+    git(&main, &["init", "-q", "-b", "main"]);
+    std::fs::write(main.join("a.txt"), "one\n").unwrap();
+    git(&main, &["add", "-A"]);
+    git(&main, &["commit", "-q", "-m", "base"]);
+    std::fs::write(main.join("a.txt"), "two\n").unwrap();
+    // The daemon's Commit holds the checkout, as another process would.
+    let held = sheprd_vcs::git::claim::resolve(main.to_str().unwrap(), "main").unwrap();
+    let held = sheprd_vcs::git::claim::claim(&held).unwrap();
+    let take = CheckpointTake {
+        checkout: Checkout {
+            repo_key: git(
+                &main,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            ),
+            branch: "main".into(),
+        },
+        label: "x".into(),
+    };
+    let refusal = refused::<CheckpointTaken>(&call(CheckpointTake::NAME, &request(&take)));
+    assert_eq!(refusal.kind, RefusalKind::Busy);
+    drop(held);
+    let taken: CheckpointTaken = answer(&call(CheckpointTake::NAME, &request(&take)));
+    assert!(taken.id.is_some());
+}

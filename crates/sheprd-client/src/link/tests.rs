@@ -53,7 +53,7 @@ fn a_refusal_keeps_its_kind_and_words() {
         .with_program(program)
         .call(&Capabilities {})
         .unwrap_err();
-    assert!(error.unknown_operation(), "{error:?}");
+    assert!(error.unsupported(), "{error:?}");
     assert_eq!(error.to_string(), "this host does not know capabilities");
 }
 
@@ -101,4 +101,32 @@ fn only_plain_names_reach_the_host() {
 fn a_link_is_a_trait_object() {
     let link: std::sync::Arc<dyn Link> = std::sync::Arc::new(ShellLink::local());
     assert_eq!(link.via(), Via::Local);
+}
+
+#[test]
+fn a_remote_control_older_than_call_is_unsupported_not_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    // An older build refuses its command line with usage and status 2.
+    let program = fake(dir.path(), "echo 'usage' >&2; exit 2");
+    let error = ShellLink::local()
+        .with_program(program)
+        .call(&Capabilities {})
+        .unwrap_err();
+    assert!(matches!(error, Error::TooOld), "{error:?}");
+    assert!(error.unsupported());
+}
+
+#[test]
+fn a_call_that_failed_on_the_host_is_never_unsupported() {
+    let dir = tempfile::tempdir().unwrap();
+    for body in ["exit 1", "printf partial; exit 2", "exit 3"] {
+        let program = fake(dir.path(), body);
+        let error = ShellLink::local()
+            .with_program(program)
+            .call(&Capabilities {})
+            .unwrap_err();
+        assert!(!error.unsupported(), "{body}: {error:?}");
+    }
+    let missing = ShellLink::local().with_program(dir.path().join("missing"));
+    assert!(missing.call(&Capabilities {}).unwrap_err().unsupported());
 }

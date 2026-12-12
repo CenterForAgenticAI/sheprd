@@ -16,21 +16,28 @@ pub enum Error {
     NoRemoteControl,
     #[error("{0}")]
     Refused(Refusal),
+    #[error("Sheprd's remote control on this host is too old for this; update Sheprd there")]
+    TooOld,
     #[error(transparent)]
     Transport(#[from] crate::Error),
     // keep-sorted end
 }
 
 impl Error {
-    /// Whether the host is too old for this operation, so a feature may
-    /// fall back to what it did before.
-    pub fn unknown_operation(&self) -> bool {
+    /// Whether the host never ran the operation because it cannot: it
+    /// does not know it, its `sheprd-remote-control` predates `call`, or it
+    /// has none. Only then may a feature fall back to its old script: any
+    /// other failure may have happened after a write began, so it is never
+    /// retried another way.
+    pub fn unsupported(&self) -> bool {
         matches!(
             self,
-            Self::Refused(Refusal {
-                kind: RefusalKind::UnknownOperation,
-                ..
-            })
+            Self::NoRemoteControl
+                | Self::TooOld
+                | Self::Refused(Refusal {
+                    kind: RefusalKind::UnknownOperation,
+                    ..
+                })
         )
     }
 }
