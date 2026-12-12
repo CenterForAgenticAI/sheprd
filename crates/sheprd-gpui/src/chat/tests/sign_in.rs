@@ -1,0 +1,118 @@
+//! Signing a chat's agent in from the chat: the card offers the agent's
+//! ways to sign in, a click starts one, and a code the login asks for goes
+//! to the sign-in, never to the agent.
+
+use super::*;
+use gpui::{EntityInputHandler, Modifiers, TestAppContext};
+use sheprd_chat_protocol::{AuthMethodKind, AuthOption, AuthPrompt, AuthState, Command};
+use sheprd_client::ConnectTarget;
+
+fn needs(state: AuthState) -> ServerMessage {
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = snapshot(cursor(1, 0), Vec::new())
+    else {
+        unreachable!();
+    };
+    transcript.auth = Some(AuthPrompt {
+        agent: "codex".into(),
+        agent_name: "Codex".into(),
+        methods: vec![
+            AuthOption {
+                id: "api_key".into(),
+                name: "Use OpenAI API Key".into(),
+                description: None,
+                kind: AuthMethodKind::ApiKey,
+            },
+            AuthOption {
+                id: "device_auth".into(),
+                name: "Sign in with ChatGPT (Device Code)".into(),
+                description: Some("Shows a short code.".into()),
+                kind: AuthMethodKind::DeviceCode,
+            },
+        ],
+        state,
+    });
+    ServerMessage::Snapshot { cursor, transcript }
+}
+
+#[gpui::test]
+fn a_click_on_the_card_starts_signing_in(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let required = needs(AuthState::Required {
+        message: "Codex needs you to sign in".into(),
+    });
+    let mut stream = overlay::attach_with(&view, &program, required, cx);
+    wait_until(|| {
+        cx.run_until_parked();
+        overlay::poll(&view, &program, cx);
+        cx.debug_bounds("chat-sign-in").is_some()
+    });
+    let method = cx.debug_bounds("chat-sign-in-method-1").unwrap();
+    cx.simulate_click(method.center(), Modifiers::default());
+    let Some(ClientMessage::Command { command, .. }) = read(&mut stream) else {
+        panic!("a command");
+    };
+    assert_eq!(
+        command,
+        Command::StartAuth {
+            method_id: "device_auth".into(),
+        }
+    );
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.panes().next().unwrap();
+        assert_eq!(pane.sign_in_here.as_deref(), Some("device_auth"));
+    });
+}
+
+#[gpui::test]
+fn a_code_the_sign_in_asks_for_goes_to_it_not_the_agent(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let asking = needs(AuthState::InProgress {
+        method_id: "api_key".into(),
+        url: None,
+        user_code: None,
+        instructions: "Paste your API key".into(),
+        expects_code: true,
+        code_label: Some("API key".into()),
+    });
+    let mut stream = overlay::attach_with(&view, &program, asking, cx);
+    wait_until(|| {
+        cx.run_until_parked();
+        overlay::poll(&view, &program, cx);
+        cx.debug_bounds("chat-sign-in").is_some()
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let pane = view.chats.panes().next().unwrap();
+            let pane_id = pane.target.pane_id.clone();
+            let input = pane.composer.clone().unwrap();
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, " sk-test \n", window, cx);
+            });
+            view.send_chat_composer(&pane_id, cx);
+        });
+    });
+    let Some(ClientMessage::Command { command, .. }) = read(&mut stream) else {
+        panic!("a command");
+    };
+    assert_eq!(
+        command,
+        Command::SubmitAuthCode {
+            value: "sk-test".into(),
+        }
+    );
+    view.update(cx, |view, cx| {
+        let pane = view.chats.panes_mut().next().unwrap();
+        assert_eq!(pane.composer.as_ref().unwrap().read(cx).text(), "");
+        let transcript = pane.session.transcript().clone();
+        assert_eq!(
+            pane.history.older(&transcript),
+            None,
+            "the key stays out of history"
+        );
+    });
+}

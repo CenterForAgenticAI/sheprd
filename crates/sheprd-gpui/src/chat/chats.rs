@@ -73,6 +73,8 @@ pub(crate) enum Menu {
 pub(crate) struct ChatPane {
     /// Whether each prompt shows what was sent to the agent ahead of it.
     pub(crate) as_sent: bool,
+    /// The sign-in method started from this window, until its page opens.
+    pub(crate) sign_in_here: Option<String>,
     /// Files the next prompt carries, in the order they were added.
     pub(crate) attachments: Vec<std::path::PathBuf>,
     /// One-time disk cache lookup state before the initial dial.
@@ -292,6 +294,7 @@ impl ChatPane {
         prepared.set_long_message(crate::config::chat::ChatConfig::default().long_message());
         Self {
             as_sent: false,
+            sign_in_here: None,
             attachments: Vec::new(),
             cache_lookup: cache_sync::CacheLookup::None,
             cache_dirty_since: None,

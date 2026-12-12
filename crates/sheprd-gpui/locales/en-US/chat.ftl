@@ -399,3 +399,13 @@ chat-message-more-lines = { $count ->
     [one] { $count } more line in the file
    *[other] { $count } more lines in the file
 }
+
+## The sign-in card over the composer when a chat's agent needs signing in.
+chat-sign-in-title = Sign in to { $agent }
+chat-sign-in-progress = Signing in to { $agent }…
+chat-sign-in-failed = Signing in to { $agent } failed
+chat-sign-in-open = Open sign-in page
+chat-sign-in-cancel = Cancel
+chat-sign-in-copy = Copy code
+chat-sign-in-code = Code
+chat-sign-in-paste = Paste the { $label } in the message box and press Enter.
