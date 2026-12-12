@@ -38,8 +38,9 @@ final class ChatScreenObserver {
     private(set) var activeQuestion: Permission?
     private(set) var auth: AuthPrompt?
     private(set) var workspacePill: WorkspacePill?
-    /// The page of the pull request of the branch the workspace has out.
-    private(set) var branchPullRequest: String?
+    /// The pull request of the branch the workspace has out, with the
+    /// state the computer's badge gives it.
+    private(set) var branchPullRequest: Home.PullRequest?
     private(set) var computer: Computer?
     private(set) var terminal: TerminalItem?
     private(set) var favoriteTarget: FavoriteTarget?
@@ -98,7 +99,7 @@ final class ChatScreenObserver {
 
     private struct Snapshot {
         var workspacePill: WorkspacePill?
-        var branchPullRequest: String?
+        var branchPullRequest: Home.PullRequest?
         var computer: Computer?
         var terminal: TerminalItem?
         var favoriteTarget: FavoriteTarget?
@@ -155,7 +156,7 @@ final class ChatScreenObserver {
             }
             return Snapshot(
                 workspacePill: (item?.workspace ?? term?.workspace).map { WorkspacePill(id: $0.id, label: $0.label) },
-                branchPullRequest: (item?.workspace ?? term?.workspace)?.pullRequest?.url,
+                branchPullRequest: (item?.workspace ?? term?.workspace)?.pullRequest,
                 computer: item?.computer ?? term?.computer,
                 terminal: term,
                 favoriteTarget: favoriteTarget,
