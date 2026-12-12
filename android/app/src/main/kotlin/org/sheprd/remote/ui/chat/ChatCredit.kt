@@ -69,6 +69,28 @@ internal fun ChatCreditSuggestion(suggestion: CreditSuggestion, onUse: () -> Uni
 }
 
 /**
+ * A factor as tinted text beside a choice's name, for places where a pill
+ * would crowd, such as a segmented row: the ready ink when cheaper, the
+ * waiting ink when dearer. Spoken as words, so the color is never the only
+ * cue.
+ */
+@Composable
+internal fun CreditFactorText(factor: String, modifier: Modifier = Modifier) {
+    val ink = when (CreditFactor.tone(factor)) {
+        CreditFactor.Tone.CHEAPER -> Tokens.ToneInk.ready.current
+        CreditFactor.Tone.DEARER -> Tokens.ToneInk.waiting.current
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text(
+        factor.removePrefix("~").trim(),
+        modifier.clearAndSetSemantics { contentDescription = CreditFactor.spoken(factor) },
+        color = ink,
+        maxLines = 1,
+        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+    )
+}
+
+/**
  * A choice's credit against the current one, such as `~0.4×`: the ready tone
  * with a down arrow when cheaper, the waiting tone with an up arrow when dearer.
  */

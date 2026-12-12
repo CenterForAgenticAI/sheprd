@@ -443,9 +443,17 @@ private fun ChoicePicker(
                     icon = {},
                     label = {
                         val factor = factors?.get(id)?.takeIf { id != current }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                            if (factor != null) CreditFactorPill(factor, Modifier.padding(top = 2.dp))
+                        // One line: the factor as tinted text after the name;
+                        // a pill would make the segment taller and crowd it.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                name,
+                                modifier = Modifier.weight(1f, fill = false),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            if (factor != null) CreditFactorText(factor, Modifier.padding(start = 5.dp))
                         }
                     },
                 )
