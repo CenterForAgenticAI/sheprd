@@ -770,6 +770,14 @@ source is selectable text while **Source** shows it. With **Chat diagrams**
 (`[features] chat_diagrams`) off, no fence is parsed and each stays a code
 block; turning it back on prepares every open chat's messages again.
 
+The iPhone and iPad app and the Android app draw the same diagrams with the
+same crate, through `sheprd-fleet-ffi`'s `diagram` call, in the light or dark
+palette: a closed fence the desktop would draw shows as a picture with the
+same caps and the same **Diagram** | **Source** switch and **Copy**, at most
+480 points tall, and opens full screen to zoom when tapped. The phone measures
+labels with an average width rather than the font, so a label may sit a little
+looser or tighter in its box than on the desktop.
+
 An agent's `html` block runs as a live page in its message, so a mockup or
 demo can be hovered, clicked, and typed in where the agent wrote it. **HTML
 blocks** (`chat.render_html`) picks how it starts: `always` (the default) loads
