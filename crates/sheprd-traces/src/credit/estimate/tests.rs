@@ -309,3 +309,37 @@ fn an_unpriced_version_is_not_priced_as_its_neighbour() {
         "the id decides first"
     );
 }
+
+#[test]
+fn a_chat_that_switched_providers_counts_each_providers_own_prompts() {
+    let start = 10 * HOUR_MS;
+    // One Claude prompt and one GPT prompt in the same chat, eight replies
+    // each.
+    let mut replies: Vec<Reply> = (0..8)
+        .map(|n| reply(start + 1 + n, "a", OPUS, 100))
+        .collect();
+    replies.extend((0..8).map(|n| reply(start + HOUR_MS + 1 + n, "a", "gpt-5", 100)));
+    let turns = [
+        prompt(start, "a", "opus"),
+        prompt(start + HOUR_MS, "a", "gpt-5"),
+    ];
+    let estimate = estimate(&[], &turns, &replies, start + 2 * HOUR_MS);
+    assert_eq!(estimate.provider("claude").unwrap().replies_per_turn, 8.);
+    assert_eq!(estimate.provider("codex").unwrap().replies_per_turn, 8.);
+}
+
+#[test]
+fn a_chat_across_plans_shows_dollars_not_an_added_share() {
+    let (reads, mut replies, now) = history();
+    let session_start = replies
+        .iter()
+        .filter(|reply| reply.session == "chat")
+        .count();
+    replies.push(reply(now - 1, "chat", "gpt-5", 1_000));
+    let estimate = estimate(&reads, &[], &replies, now);
+    let chat = estimate.session("chat").unwrap();
+    assert_eq!(chat.percent, None, "two plans' shares cannot be added");
+    assert_eq!(chat.provider, "codex", "the provider used last");
+    assert_eq!(chat.replies, session_start + 1);
+    assert!(chat.dollars > 0.);
+}

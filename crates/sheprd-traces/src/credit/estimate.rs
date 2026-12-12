@@ -133,7 +133,8 @@ pub struct SessionSpend {
     pub session: String,
     pub provider: String,
     pub dollars: f64,
-    /// Percent of the window, when the provider is fitted.
+    /// Percent of the window, when the provider is fitted and the chat
+    /// used only its plan.
     pub percent: Option<f64>,
     pub replies: usize,
 }
@@ -294,7 +295,7 @@ fn fit(
         models,
         efforts: effort_fits,
         reply,
-        replies_per_turn: replies_per_turn(turns, replies, &mine),
+        replies_per_turn: replies_per_turn(name, turns, replies, &mine),
         last_hour: last_hour(&window, now),
         last_hour_dollars: mine
             .iter()
@@ -506,30 +507,42 @@ pub fn default_scale(effort: &str) -> f64 {
     }
 }
 
-/// Replies per prompt, from chat sessions only, counting a session's
-/// replies from its first recorded prompt on: replies from before the
-/// ledger started had no recorded prompt.
-fn replies_per_turn(turns: &[TurnSetting], replies: &[Reply], mine: &[usize]) -> f64 {
+/// `name`'s replies per prompt, from chat sessions only, counting a
+/// session's replies from its first recorded prompt on: replies from before
+/// the ledger started had no recorded prompt. A prompt counts for the
+/// provider of its first reply, so a chat that switched providers mid-way
+/// (Pi can) divides each provider's replies by its own prompts.
+fn replies_per_turn(name: &str, turns: &[TurnSetting], replies: &[Reply], mine: &[usize]) -> f64 {
     let mut first: HashMap<&str, i64> = HashMap::new();
     for turn in turns {
         let at = first.entry(turn.session.as_str()).or_insert(turn.at);
         *at = (*at).min(turn.at);
     }
-    let mut answered = std::collections::HashSet::new();
-    let mut in_chats = 0;
-    for &index in mine {
-        let reply = &replies[index];
-        if first
-            .get(reply.session.as_str())
-            .is_some_and(|first| reply.at > *first)
-        {
-            in_chats += 1;
-            answered.insert(reply.session.as_str());
-        }
+    let in_chats = mine
+        .iter()
+        .map(|&index| &replies[index])
+        .filter(|reply| {
+            first
+                .get(reply.session.as_str())
+                .is_some_and(|first| reply.at > *first)
+        })
+        .count();
+    let mut by_session: HashMap<&str, Vec<&Reply>> = HashMap::new();
+    for reply in replies {
+        by_session.entry(&reply.session).or_default().push(reply);
     }
     let prompts = turns
         .iter()
-        .filter(|turn| answered.contains(turn.session.as_str()))
+        .filter(|turn| {
+            by_session
+                .get(turn.session.as_str())
+                .is_some_and(|answers| {
+                    let from = answers.partition_point(|reply| reply.at <= turn.at);
+                    answers
+                        .get(from)
+                        .is_some_and(|reply| provider(&reply.model) == Some(name))
+                })
+        })
         .count();
     if prompts == 0 || in_chats == 0 {
         REPLIES_PER_TURN
@@ -586,11 +599,18 @@ fn sessions(replies: &[Reply], fits: &[ProviderFit], now: i64) -> Vec<SessionSpe
                 },
             )
         });
-        entry.0 = entry.0.max(reply.at);
+        // Shares of different plans' windows cannot be added: a chat that
+        // switched providers (Pi can) shows only its dollars, under the
+        // provider it used last.
+        let mixed = entry.1.provider != name;
+        if reply.at >= entry.0 {
+            entry.0 = reply.at;
+            entry.1.provider = name.to_owned();
+        }
         entry.1.dollars += dollars;
         entry.1.replies += 1;
         entry.1.percent = match (entry.1.percent, weight) {
-            (Some(percent), Some(weight)) => Some(percent + weight * dollars),
+            (Some(percent), Some(weight)) if !mixed => Some(percent + weight * dollars),
             _ => None,
         };
     }
