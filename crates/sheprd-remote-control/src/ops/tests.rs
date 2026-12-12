@@ -1,10 +1,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use super::*;
-use sheprd_client::link::ops::{
-    Checkout, CheckpointList, CheckpointListing, CheckpointRestore, CheckpointRestored,
-    CheckpointTake, CheckpointTaken,
-};
+use sheprd_client::link::ops::{Checkout, CheckpointTake, CheckpointTaken};
 use std::{path::Path, process::Command};
 
 fn refused<T: DeserializeOwned + std::fmt::Debug>(reply: &[u8]) -> Refusal {
@@ -79,9 +76,29 @@ fn request<O: Operation>(op: &O) -> Vec<u8> {
     serde_json::to_vec(op).unwrap()
 }
 
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn a_local_checkpoint_explains_why_it_cannot_run() {
+    let temp = tempfile::tempdir().unwrap();
+    git(temp.path(), &["init", "-q", "-b", "main"]);
+    let take = CheckpointTake {
+        checkout: Checkout {
+            repo_key: git(temp.path(), &["rev-parse", "--absolute-git-dir"]),
+            branch: "main".into(),
+        },
+        label: "saved".into(),
+    };
+    let refusal = refused::<CheckpointTaken>(&call(CheckpointTake::NAME, &request(&take)));
+    assert_eq!(refusal.kind, RefusalKind::Conflict);
+    assert!(refusal.message.contains("Linux or macOS"), "{refusal}");
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn checkpoints_run_through_the_registry_as_a_desktop_calls_them() {
+    use sheprd_client::link::ops::{
+        CheckpointList, CheckpointListing, CheckpointRestore, CheckpointRestored,
+    };
     let temp = tempfile::tempdir().unwrap();
     let main = temp.path().join("main");
     std::fs::create_dir(&main).unwrap();

@@ -35,13 +35,13 @@ pub fn call(name: &str, request: &[u8]) -> Vec<u8> {
             })
         }),
         CheckpointList::NAME => run(request, |op: CheckpointList| {
-            checkpoints::list(&op.checkout)
+            checkpoints::list(&op.checkout.repo_key, &op.checkout.branch)
         }),
         CheckpointTake::NAME => run(request, |op: CheckpointTake| {
-            checkpoints::take(&op.checkout, &op.label)
+            checkpoints::take(|| checkpoints::find(&op.checkout), &op.label)
         }),
         CheckpointRestore::NAME => run(request, |op: CheckpointRestore| {
-            checkpoints::restore(&op.checkout, &op.id)
+            checkpoints::restore(|| checkpoints::find(&op.checkout), &op.id)
         }),
         _ => {
             // Never echo a name that is not one: it reached us from a client.

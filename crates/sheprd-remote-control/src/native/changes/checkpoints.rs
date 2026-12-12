@@ -16,7 +16,7 @@ use axum::{
 use serde::Deserialize;
 use sheprd_client::link::{
     Refusal,
-    ops::{Checkout, CheckpointListing, CheckpointRestored, CheckpointTaken},
+    ops::{CheckpointListing, CheckpointRestored, CheckpointTaken},
 };
 
 #[derive(Deserialize)]
@@ -31,8 +31,9 @@ pub(crate) async fn list(
     _device: Device,
     Path(workspace): Path<String>,
 ) -> Result<Json<CheckpointListing>, ApiError> {
-    let checkout = checkout(&state, &workspace).await?;
-    let listing = blocking(move || checkpoints::list(&checkout)).await?;
+    let checkout = resolved(&state, &workspace).await?;
+    let listing =
+        blocking(move || checkpoints::list(&checkout.common_dir, &checkout.branch)).await?;
     Ok(Json(listing))
 }
 
@@ -47,8 +48,8 @@ pub(crate) async fn take(
         "" if !label.contains(char::is_control) => "From the phone".to_owned(),
         _ => label,
     };
-    let checkout = checkout(&state, &workspace).await?;
-    let taken = blocking(move || checkpoints::take(&checkout, &label)).await?;
+    let checkout = resolved(&state, &workspace).await?;
+    let taken = blocking(move || checkpoints::take(|| Ok(checkout), &label)).await?;
     Ok(Json(taken))
 }
 
@@ -60,19 +61,9 @@ pub(crate) async fn restore(
     if !sheprd_vcs::checkpoint::valid_id(&id) {
         return Err(ApiError::NotFound);
     }
-    let checkout = checkout(&state, &workspace).await?;
-    let restored = blocking(move || checkpoints::restore(&checkout, &id)).await?;
+    let checkout = resolved(&state, &workspace).await?;
+    let restored = blocking(move || checkpoints::restore(|| Ok(checkout), &id)).await?;
     Ok(Json(restored))
-}
-
-/// The checkout `workspace` shows, named as checkpoints name it, once its
-/// folder is checked to be in Git and still on the listed branch.
-async fn checkout(state: &Shared, workspace: &str) -> Result<Checkout, ApiError> {
-    let resolved = resolved(state, workspace).await?;
-    Ok(Checkout {
-        repo_key: resolved.common_dir,
-        branch: resolved.branch,
-    })
 }
 
 async fn blocking<T: Send + 'static>(
