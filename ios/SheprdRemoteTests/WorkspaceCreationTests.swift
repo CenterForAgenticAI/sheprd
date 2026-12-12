@@ -1,4 +1,5 @@
 import SheprdRemoteCore
+import SwiftUI
 import XCTest
 @testable import SheprdRemote
 
@@ -44,6 +45,32 @@ final class WorkspaceCreationTests: XCTestCase {
         XCTAssertNil(model.pendingWorkspace)
         model.act(on: item.id)
         XCTAssertEqual(model.pendingWorkspace, WorkspaceKey(device: "mac", workspace: "w"))
+    }
+
+    func testSelectedChatDoesNotHideBackgroundCompletion() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let state = WindowState()
+        state.typing = 1 // A chat or terminal is open beside the sidebar.
+        let model = AppModel()
+        let item = creation(shell: true)
+        model.creations = [item]
+        model.finishCreation(item.id, try result())
+
+        // The host reserves room above the content instead of covering the composer.
+        let visible = expectation(description: "Background completion is on screen")
+        let host = UIHostingController(rootView: Color.clear
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }) { top in
+                if top >= window.safeAreaInsets.top + Tokens.Size.tapTargetIOS { visible.fulfill() }
+            }
+            .connectionToast(pairing: .constant(false))
+            .environment(state)
+            .environment(model))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        await fulfillment(of: [visible], timeout: 3)
+        XCTAssertNil(model.pendingRoute)
     }
 
     func testAutomaticCreationStillOpensOnlyIfPersonStayed() throws {
