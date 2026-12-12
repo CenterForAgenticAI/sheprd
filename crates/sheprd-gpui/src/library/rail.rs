@@ -1,11 +1,22 @@
 //! What one chat sent, for its side rail: the latest pictures, files, and
 //! links, with a way to the Library narrowed to that chat.
-use super::{Error, model, model::Loaded, service::Service};
-use crate::{SheprdWindow, chat::chats::ChatPane};
+use super::{
+    Error, model,
+    model::Loaded,
+    service::{self, Service},
+};
+use crate::{
+    SheprdWindow,
+    chat::{chats::ChatPane, visual::Drawn},
+};
 use gpui::*;
 use sheprd_control_protocol::ActivityPanel;
-use sheprd_library::{Filter, Item, Kind};
-use std::collections::HashMap;
+use sheprd_library::{Filter, Item, Kind, MAX_LIMIT};
+use std::{
+    collections::HashMap,
+    sync::{Arc, atomic::AtomicBool},
+};
+use uuid::Uuid;
 
 /// Items read for a chat: enough for the rail's rows of each shape.
 const READ: usize = 24;
@@ -19,6 +30,18 @@ pub(crate) struct Rail {
     by_thread: HashMap<String, Loaded>,
     load: Option<Task<()>>,
     seen: Option<(Vec<String>, i64)>,
+}
+
+impl Rail {
+    /// Whether a chat's rail draws the thumbnail of `id`.
+    pub(crate) fn draws(&self, id: Uuid) -> bool {
+        self.by_thread.values().any(|loaded| {
+            split(&loaded.listing.items)
+                .0
+                .iter()
+                .any(|item| item.id == id)
+        })
+    }
 }
 
 /// The chat's thread, which its items name.
@@ -89,6 +112,48 @@ impl SheprdWindow {
                 cx.notify();
             });
         }));
+    }
+
+    /// Reads the latest pictures `thread` sent, more than the rail holds.
+    pub(crate) fn read_chat_pictures(
+        &self,
+        thread: String,
+        cx: &App,
+    ) -> Option<Task<Result<Loaded, Error>>> {
+        let path = cx.try_global::<Service>()?.path().to_owned();
+        let known = self
+            .library
+            .rail
+            .by_thread
+            .get(&thread)
+            .map(|loaded| loaded.thumbs.clone())
+            .unwrap_or_default();
+        let filter = Filter {
+            kind: Some(Kind::Media),
+            session: Some(thread),
+            ..Filter::default()
+        };
+        Some(
+            cx.background_executor()
+                .spawn(async move { model::read(&path, &filter, MAX_LIMIT, &known) }),
+        )
+    }
+
+    /// Reads the picture `item` at its full size, from its own machine when
+    /// it is not here.
+    pub(crate) fn read_library_picture(
+        &self,
+        item: &Item,
+        cancelled: Arc<AtomicBool>,
+        cx: &App,
+    ) -> Option<Task<Result<Drawn, Error>>> {
+        let service = cx.try_global::<Service>()?;
+        let (path, remotes) = (service.path().to_owned(), service.remotes());
+        let item = item.clone();
+        Some(
+            cx.background_executor()
+                .spawn(async move { service::picture(&path, &remotes, &item, &cancelled) }),
+        )
     }
 
     /// The Library, showing only what `thread` sent.

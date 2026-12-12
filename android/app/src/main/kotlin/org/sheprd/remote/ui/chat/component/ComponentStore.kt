@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -34,10 +35,11 @@ internal class ComponentSlot(val source: String, internal val run: Long, showsCo
     val busy: Boolean get() = waiting > 0
 
     /**
-     * Counts its answers, so a control retakes what was drawn even when the
-     * component was busy and done again within one frame.
+     * Answers drawn so far. A message sent and answered within one frame
+     * leaves [busy] as it was, so controls watch this to take what was drawn.
      */
-    internal var answered by mutableIntStateOf(0)
+    var answers by mutableLongStateOf(0L)
+        internal set
 
     /** The controls a person changes, by `id`; kept here so scrolling away loses nothing. */
     private val fields = HashMap<String, Field<*>>()
@@ -74,7 +76,7 @@ internal class ComponentStore(private val onSent: (ComponentKey, String) -> Unit
                 slot.shown = shown
                 if (answers) {
                     slot.waiting -= 1
-                    slot.answered += 1
+                    slot.answers += 1
                 } else if (shown !is Shown.Drawn) slot.waiting = 0
             }
         },

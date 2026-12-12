@@ -19,6 +19,7 @@ use std::{
     time::Duration,
 };
 
+mod callback;
 mod config;
 // The private credential file exists only on POSIX; Windows refuses it.
 #[cfg(unix)]

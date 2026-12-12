@@ -33,8 +33,14 @@ struct PendingCreation: Identifiable, Equatable {
     var waiting = false
     var outcome: Outcome?
     /// The person closed its toast while it was being made: it is followed
-    /// to the end only to remember its choices.
+    /// to the end only to remember its choices, or to give back a question.
     var closed = false
+    /// Asked from the quick question composer, which gets its words back if
+    /// it cannot be made.
+    var question = false
+
+    /// It looks for what a search missed, rather than a quick question.
+    var searches: Bool { request.find.map { $0.ask != true } ?? false }
 }
 
 extension AppModel {
@@ -78,7 +84,8 @@ extension AppModel {
     /// `choices` are remembered once it is made. `moves` is `navigations`
     /// when the person asked, if that was a while before this call.
     func startCreation(
-        _ request: NewWorkspaceRequest, device: String, tabTitle: String, choices: RecentWorkspace.Made? = nil, moves: Int? = nil
+        _ request: NewWorkspaceRequest, device: String, tabTitle: String, choices: RecentWorkspace.Made? = nil, moves: Int? = nil,
+        question: Bool = false
     ) async throws -> Bool {
         let accepted: CreationAccepted
         do {
@@ -97,11 +104,15 @@ extension AppModel {
             .first { !$0.isEmpty } ?? "workspace"
         let item = PendingCreation(
             device: device, remote: accepted.id, request: request, tabTitle: tabTitle,
-            name: named, started: .now, navigations: moves ?? navigations, choices: choices, step: accepted.step
+            name: named, started: .now, navigations: moves ?? navigations, choices: choices, step: accepted.step,
+            question: question
         )
         creations.append(item)
         Task {
             await follow(item.id)
+            if question, case .failed = creations.first(where: { $0.id == item.id })?.outcome {
+                quick.restore(request.prompt)
+            }
             // Closed, its outcome has nowhere to show.
             if creations.contains(where: { $0.id == item.id && $0.closed }) { dismissCreation(item.id) }
         }
@@ -119,7 +130,11 @@ extension AppModel {
             dismissCreation(id)
             Task {
                 do {
-                    if try await !startCreation(item.request, device: item.device, tabTitle: item.tabTitle, choices: item.choices) {
+                    if try await startCreation(
+                        item.request, device: item.device, tabTitle: item.tabTitle, choices: item.choices, question: item.question
+                    ) {
+                        if item.question { quick.took(item.request.prompt) }
+                    } else {
                         notice = "This computer's Sheprd is too old to create workspaces in the background. Update it, or create the workspace again."
                     }
                 } catch {
@@ -134,7 +149,7 @@ extension AppModel {
     /// Closes its toast. The computer still makes one that is under way.
     func closeCreation(_ id: PendingCreation.ID) {
         guard let item = creations.first(where: { $0.id == id }) else { return }
-        if item.outcome == nil, item.choices != nil {
+        if item.outcome == nil, item.choices != nil || item.question {
             update(id) { $0.closed = true }
         } else {
             dismissCreation(id)
@@ -197,6 +212,7 @@ extension AppModel {
     private func finish(_ id: PendingCreation.ID, _ created: Created) {
         guard let item = creations.first(where: { $0.id == id }) else { return }
         if let choices = item.choices { remember(choices, asked: item.started) }
+        noteAsked(created, of: item.request, device: item.device)
         guard !item.closed else { return dismissCreation(id) }
         if navigations == item.navigations {
             dismissCreation(id)

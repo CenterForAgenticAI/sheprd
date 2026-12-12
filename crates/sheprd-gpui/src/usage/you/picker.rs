@@ -5,7 +5,7 @@
 use super::app_now;
 use crate::{SheprdWindow, config::corners, devices_overview::Look, i18n::fl, motion::pop_in};
 use gpui::{prelude::*, *};
-use sheprd_traces::habits::card::Design;
+use sheprd_traces::habits::{Summary, card::Design};
 use std::sync::Arc;
 
 /// How wide the picker draws a landscape preview; portrait ones keep this
@@ -15,6 +15,10 @@ const PREVIEW_HEIGHT: f32 = 117.;
 
 /// The picker, while open.
 pub(crate) struct Picker {
+    /// The summary the previews were drawn from. Sharing uses it too, so
+    /// the shared card and text match the preview even when a background
+    /// refresh replaces the page's summary while the picker is open.
+    summary: Arc<Summary>,
     /// Each design's preview once drawn, in [`Design::ALL`]'s order.
     previews: Vec<Option<Arc<Image>>>,
     _drawing: Task<()>,
@@ -61,7 +65,8 @@ impl SheprdWindow {
         };
         let mut summary = (*shown).clone();
         summary.app = app_now(&shown, &self.usage_you.seen);
-        let drawn = summary;
+        let summary = Arc::new(summary);
+        let drawn = summary.clone();
         let work = cx.background_executor().spawn(async move {
             Design::ALL.map(|design| {
                 sheprd_traces::habits::card::png(&drawn, design)
@@ -79,6 +84,7 @@ impl SheprdWindow {
             });
         });
         self.usage_you.picker = Some(Picker {
+            summary,
             previews: vec![None; Design::ALL.len()],
             _drawing: drawing,
         });
@@ -93,6 +99,7 @@ impl SheprdWindow {
             return;
         };
         self.usage_you.picker = Some(Picker {
+            summary: summary.clone(),
             previews: Design::ALL
                 .map(|design| {
                     sheprd_traces::habits::card::png(&summary, design)
@@ -222,8 +229,11 @@ impl SheprdWindow {
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme.active)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.close_usage_share_picker(cx);
-                    this.share_usage_you(design, cx);
+                    let Some(picker) = this.usage_you.picker.take() else {
+                        return;
+                    };
+                    cx.notify();
+                    this.share_usage_you(design, picker.summary, cx);
                 }))
                 .child(
                     div()
@@ -285,5 +295,38 @@ impl SheprdWindow {
                     .max_w(px(2. * (PREVIEW_WIDTH + 16.) + 8.))
                     .children(tiles),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::sidebar::layout_tests::fixture_window;
+    use gpui::TestAppContext;
+    use sheprd_traces::habits::Summary;
+    use std::sync::Arc;
+
+    #[gpui::test]
+    fn picker_keeps_the_summary_it_previewed_after_a_refresh(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(fixture_window);
+        let previewed = Summary {
+            since: 1,
+            ..Summary::default()
+        };
+        let refreshed = Summary {
+            since: 2,
+            ..Summary::default()
+        };
+        view.update(cx, |view, cx| {
+            view.usage_you.summary = Some(Arc::new(previewed.clone()));
+            view.open_usage_share_picker(cx);
+            // A background read lands while the picker is open.
+            view.usage_you.summary = Some(Arc::new(refreshed));
+            let shared = view
+                .usage_you
+                .picker
+                .as_ref()
+                .map(|picker| picker.summary.since);
+            assert_eq!(shared, Some(previewed.since));
+        });
     }
 }

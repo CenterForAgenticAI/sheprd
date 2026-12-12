@@ -354,7 +354,7 @@ struct RootView: View {
                     .connectionToast(pairing: $window.pairing)
             }
             if showsTabs {
-                Tab(value: RootTab.search, role: .search) {
+                Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .apart) {
                     NavigationStack(path: $searchPath) { SearchTab(path: $searchPath).makesRoomForConnectionToast().withRoutes() }
                         .pushesRoutes(onto: $searchPath, tracking: $searchRoutes)
                         .slidesTabBar(hidden: !searchPath.isEmpty)
@@ -362,22 +362,34 @@ struct RootView: View {
                 }
             }
         }
-        // New Workspace in the bar above the tabs, under the thumb; not
+        // Ask and New Workspace in the bar above the tabs, under the thumb; not
         // while searching, nor before there is anything to make it on, nor
         // on a screen pushed over a tab, whose hidden tab bar would leave
         // it floating under a chat's composer. A chat or terminal opened
         // off the tab's path (`navigationDestination(item:)`) counts too.
-        .tabViewBottomAccessory(isEnabled: showsTabs && tab != .search && tabAtRoot && window.typing == 0) {
-            NewWorkspaceAccessory()
+        .tabViewBottomAccessory(isEnabled: showsTabs && tab != .search && tabAtRoot && window.typing == 0 && !window.asking) {
+            AskAccessory(
+                agent: model.recentAgent, enabled: model.hasComputers,
+                ask: { withAnimation(.snappy(duration: Tokens.Motion.quick)) { window.asking = true } },
+                create: { model.creating = .workspace(device: nil) }
+            )
         }
-        // Scrolling down shrinks the tabs and folds New Workspace into a
-        // + beside them; scrolling up or back to the top brings both back.
+        // Scrolling down shrinks the tabs and hides the bar; the top of the
+        // list, or a tap on the shrunken tab, brings both back.
         .tabBarMinimizeBehavior(.onScrollDown)
         // The tabs' own search and New Workspace give way to these, and
         // each tab's bar ends with the avatar.
         .environment(\.newWorkspaceInBar, false)
         .environment(\.searchInTab, false)
         .environment(\.accountInBar, true)
+        // The bar lifts into the composer over the keyboard, the tab dimmed
+        // behind it; a screen opened meanwhile has its own.
+        .overlay {
+            if window.asking, tabAtRoot {
+                AskComposer { withAnimation(.snappy(duration: Tokens.Motion.quick)) { window.asking = false } }
+                    .transition(.opacity)
+            }
+        }
     }
 }
 
@@ -472,6 +484,11 @@ extension RootView {
                 model.talk(saying: next)
             }
         }
+        // `-ask TEXT` opens the quick question composer with TEXT typed.
+        if let question = defaults.string(forKey: "ask") {
+            model.quick.draft = question
+            window.asking = true
+        }
         if defaults.bool(forKey: "newWorkspace") {
             try? await Task.sleep(for: .seconds(2))
             model.creating = .workspace(device: nil)
@@ -556,5 +573,13 @@ extension Route {
         case let .browser(key, title): ServedBrowserScreen(key: key, title: title)
         case let .library(query): LibraryScreen(query: query)
         }
+    }
+}
+
+private extension TabRole {
+    /// Search in a button of its own beside the tabs. iOS 26 sets its search
+    /// tab apart by itself; from iOS 27 only a prominent tab is.
+    static var apart: TabRole {
+        if #available(iOS 27.0, *) { .prominent } else { .search }
     }
 }
