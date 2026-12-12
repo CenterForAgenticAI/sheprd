@@ -239,7 +239,7 @@ Rust and 8,000+ tests" — always next to what those crates *do*.
 | Browser tabs | Native web views beside the terminals (WebKit on macOS, WebView2 on Windows). http and https only, downloads refused, zoom 50-300%. | GR:2940-3001 | macOS and Windows. **Linux: no embedded pages**, opens the system browser (GR:3000-3001). Plan: `docs/linux-browser-plan.md` (planned) |
 | Agents open pages | `herdr-gpui browser open URL\|file.html`. Local files open in a split beside the agent. SSH-host agents use a shim. | GR:3219-3285, CLI:98-104 | macOS/Windows (Linux: web URLs only, through the system browser) |
 | Page annotations and picks | Pick elements, select text, or draw regions, then write notes and "Send to agent". Screenshots on macOS. Edit, resend, or withdraw notes. | GR:3003-3079, R:66-68 | macOS/Windows. Screenshots macOS only |
-| Local pages, explainer kit, page results | A private `herdr-preview:` scheme. Kit CSS/JS with theme colours. `herdr.send()` for mockup "Pick" results. | GR:3205-3217, 3287-3298, 3066-3079 | macOS/Windows |
+| Local pages, explainer kit, page results | A private `herdr-preview:` scheme. Kit CSS/JS with theme colours. `sheprd.send()` for mockup "Pick" results. | GR:3205-3217, 3287-3298, 3066-3079 | macOS/Windows |
 | `browser text` and `browser screenshot` | The page's text, and a PNG for agents. | CLI:103-104 | Screenshots macOS only |
 | VS Code tab | Runs `code serve-web` itself or uses your own address. One VS Code tab per space. | GR:3421-3539 | macOS/Windows (no Linux). Local folders only |
 | px0 tab | The px0 review workbench in a tab. | GR:3541-3581, CLI:111-118 | macOS/Windows, local workspaces only |

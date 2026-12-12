@@ -783,7 +783,7 @@ cannot navigate away from its own page, so it reaches no host nobody chose.
 **Show page** and **Render webpage** load a page with network, as a local
 browser tab gets. A live page starts 420 points tall, then fits its content between 96 and 900
 points and scrolls past that. A script Sheprd adds reports the height. When
-the page calls `herdr.send(summary, data)`, for example to report the variant
+the page calls `sheprd.send(summary, data)`, for example to report the variant
 the person picked, **Add result to message** appears on the page's bar, a
 newer result replacing an older one. Clicking it puts the result in the chat's
 message box below anything already typed, for the person to review and send.
