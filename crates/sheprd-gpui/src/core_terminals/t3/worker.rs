@@ -9,7 +9,6 @@ use sheprd_t3::{discover, http::Server, shell::Shell, token};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    process::Command,
     sync::mpsc::{Receiver, sync_channel},
 };
 
@@ -158,7 +157,7 @@ fn pair(token_file: &Path) -> Result<(), PairError> {
         .map_err(|error| failed(error.to_string()))?;
     let mut output = None;
     for program in t3_programs(&descriptor.server_version) {
-        let mut command = Command::new(&program);
+        let mut command = sheprd_client::new_command(&program);
         command.args([
             "auth", "pairing", "create", "--label", "Sheprd", "--ttl", "5m", "--json",
         ]);
