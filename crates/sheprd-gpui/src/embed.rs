@@ -10,7 +10,7 @@
 //! (see [`log_layer`]).
 
 pub use crate::{
-    sidebar::hosted::{Action, Drag, HostedState, Menu, Palette, Stamp},
+    sidebar::hosted::{Action, Drag, HostedState, Menu, NewWorktreeEdit, Palette, Stamp},
     window::host_regions::{Region, Sizes},
 };
 
@@ -308,6 +308,15 @@ impl Host {
     /// Equal stamps say [`Self::state`] has nothing new from the window.
     pub fn stamp(&self, cx: &App) -> Stamp {
         self.window.read(cx).hosted_stamp()
+    }
+
+    /// Has the layout draw the new worktree dialog's form itself, from
+    /// `HostedState::new_worktree`, rather than the window drawing it.
+    pub fn draw_new_worktree(&self, layout: bool, cx: &mut App) {
+        self.window.update(cx, |view, cx| {
+            view.luau_new_worktree = layout;
+            cx.notify();
+        });
     }
 
     /// Does what a layout of mods asked.

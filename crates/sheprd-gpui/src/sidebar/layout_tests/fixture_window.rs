@@ -33,6 +33,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         announcement_scroll: Default::default(),
         ci_steps: Default::default(),
         hosted: false,
+        luau_new_worktree: false,
         hosted_full_header: None,
         hosted_menu_bar: false,
         hosted_menu_bar_seen: Default::default(),
