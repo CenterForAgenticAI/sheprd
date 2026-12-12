@@ -17,6 +17,9 @@ struct PendingCreation: Identifiable, Equatable {
     /// The computer's id for it.
     let remote: String
     let request: NewWorkspaceRequest
+    /// The first prompt's pictures (JPEG), kept for its chat's composer
+    /// should the prompt not go.
+    var pictures: [Data] = []
     /// The tab the chat or terminal opens as.
     let tabTitle: String
     /// What the toast calls it: the workspace's name, else its branch or
@@ -85,7 +88,7 @@ extension AppModel {
     /// when the person asked, if that was a while before this call.
     func startCreation(
         _ request: NewWorkspaceRequest, device: String, tabTitle: String, choices: RecentWorkspace.Made? = nil, moves: Int? = nil,
-        question: Bool = false
+        question: Bool = false, pictures: [Data] = []
     ) async throws -> Bool {
         let accepted: CreationAccepted
         do {
@@ -103,7 +106,7 @@ extension AppModel {
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty } ?? "workspace"
         let item = PendingCreation(
-            device: device, remote: accepted.id, request: request, tabTitle: tabTitle,
+            device: device, remote: accepted.id, request: request, pictures: pictures, tabTitle: tabTitle,
             name: named, started: .now, navigations: moves ?? navigations, choices: choices, step: accepted.step,
             question: question
         )
@@ -130,8 +133,11 @@ extension AppModel {
             dismissCreation(id)
             Task {
                 do {
+                    // The pictures go again too, for its chat's composer should
+                    // the prompt not go this time.
                     if try await startCreation(
-                        item.request, device: item.device, tabTitle: item.tabTitle, choices: item.choices, question: item.question
+                        item.request, device: item.device, tabTitle: item.tabTitle, choices: item.choices,
+                        question: item.question, pictures: item.pictures
                     ) {
                         if item.question { quick.took(item.request.prompt) }
                     } else {
@@ -223,7 +229,7 @@ extension AppModel {
         // and the person still hears what did not go.
         if item.request.opens != .shell {
             recentAgent = item.request.agent
-            settle(created, prompt: item.request.prompt, start: item.request.start, device: item.device)
+            settle(created, prompt: item.request.prompt, pictures: item.pictures, start: item.request.start, device: item.device)
         }
         update(id) { $0.outcome = .ready(created) }
         Task {
@@ -248,7 +254,7 @@ extension AppModel {
             return
         }
         recentAgent = item.request.agent
-        opened(created, prompt: item.request.prompt, start: item.request.start, device: item.device, title: item.tabTitle)
+        opened(created, prompt: item.request.prompt, pictures: item.pictures, start: item.request.start, device: item.device, title: item.tabTitle)
     }
 }
 
