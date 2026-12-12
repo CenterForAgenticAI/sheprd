@@ -113,7 +113,13 @@ impl SheprdWindow {
                         .gap(px(6.))
                         .text_size(self.chat_tool_text())
                         .text_color(rgb(self.theme.muted))
-                        .child(svg().flex_none().path("icons/globe.svg").size(px(14.)))
+                        .child(
+                            svg()
+                                .flex_none()
+                                .path("icons/globe.svg")
+                                .size(px(14.))
+                                .text_color(rgb(self.theme.subtext())),
+                        )
                         .child(self.render_chat_text(
                             pane_id,
                             entry,
