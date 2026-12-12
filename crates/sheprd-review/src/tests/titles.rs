@@ -25,3 +25,20 @@ fn angle_brackets_that_are_not_markup_stay() {
         "Bold <unknown> tag"
     );
 }
+
+#[test]
+fn code_names_and_globs_keep_their_marks() {
+    assert_eq!(
+        title_from_body("**Call `__init__` once**"),
+        "Call `__init__` once"
+    );
+    assert_eq!(
+        title_from_body("Skip src/**/*.rs in **every** run"),
+        "Skip src/**/*.rs in every run"
+    );
+    assert_eq!(
+        title_from_body("**Fix `a**b`**: keep `**` literal"),
+        "Fix `a**b`: keep `**` literal"
+    );
+    assert_eq!(title_from_body("__dunder__ stays"), "__dunder__ stays");
+}

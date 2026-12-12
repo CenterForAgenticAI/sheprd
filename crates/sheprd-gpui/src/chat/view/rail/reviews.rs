@@ -126,7 +126,15 @@ impl SheprdWindow {
             (several, small, meta_size),
             cx,
         );
-        let folds = usize::from(!reviews.resolved.is_empty());
+        // The open rows, the resolved fold's own row, and its rows while open,
+        // so folding the section never clips them.
+        let resolved_rows = if chat.rail_folds.ended_is_open(RailSection::Reviews) {
+            chat_section_rows(reviews.resolved.len())
+        } else {
+            0.
+        };
+        let folds = usize::from(!reviews.resolved.is_empty()) as f32 + resolved_rows;
+        let full = (chat_section_rows(findings.len().max(1)) + folds) * (LINE + 14.) + 32.;
 
         let footer_text = reviews.footer_label(primary_pr);
         let refresh_pane = pane_id.clone();
@@ -230,8 +238,7 @@ impl SheprdWindow {
             Heading {
                 badge_color,
                 below_header: None,
-                full: (chat_section_rows(findings.len().max(1)) + folds as f32) * (LINE + 14.)
-                    + 32.,
+                full,
                 step: None,
                 summary,
                 title: fl!("reviews-rail-issues"),

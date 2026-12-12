@@ -386,9 +386,33 @@ const TITLE_TAGS: &[&str] = &[
     "source", "span", "strong", "sub", "sup", "u",
 ];
 
-/// A single-line title with HTML badges, emphasis markers, and leading
-/// markdown list or heading marks removed.
+/// A single-line title with HTML badges, bold markers, and leading markdown
+/// list or heading marks removed. Code spans stay as written, so `__init__`
+/// or `src/**/*.rs` keep their meaning.
 fn plain_title(raw: &str) -> String {
+    let mut tagless = String::with_capacity(raw.len());
+    for (index, part) in raw.split('`').enumerate() {
+        if index > 0 {
+            tagless.push('`');
+        }
+        if index % 2 == 1 {
+            tagless.push_str(part);
+        } else {
+            tagless.push_str(&strip_tags(part));
+        }
+    }
+    let text = strip_bold(&tagless);
+    let trimmed = text.trim().trim_start_matches('#').trim_start();
+    let stripped = trimmed
+        .strip_prefix("* ")
+        .or_else(|| trimmed.strip_prefix("- "))
+        .or_else(|| trimmed.strip_prefix("> "))
+        .unwrap_or(trimmed);
+    clean_line(stripped, MAX_TITLE)
+}
+
+/// `raw` without the [`TITLE_TAGS`] elements; other angle brackets stay.
+fn strip_tags(raw: &str) -> String {
     let mut text = String::with_capacity(raw.len());
     let mut rest = raw;
     while let Some(open) = rest.find('<') {
@@ -406,13 +430,37 @@ fn plain_title(raw: &str) -> String {
         }
     }
     text.push_str(rest);
-    let text = text.replace("**", "").replace("__", "");
-    let stripped = text
-        .trim()
-        .trim_start_matches('#')
-        .trim_start_matches(['*', '-', '>'])
-        .trim();
-    clean_line(stripped, MAX_TITLE)
+    text
+}
+
+/// `raw` without the `**` that open or close bold text: one opening a word
+/// after a space or the start, or closing one before a space, punctuation, or
+/// the end. A glob's `/**/` is neither, and code spans stay as written.
+fn strip_bold(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut text = String::with_capacity(raw.len());
+    let mut in_code = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '`' {
+            in_code = !in_code;
+        } else if !in_code && c == '*' && chars.get(i + 1) == Some(&'*') {
+            let before = i.checked_sub(1).map(|b| chars[b]);
+            let after = chars.get(i + 2).copied();
+            let opens = before.is_none_or(|c| c.is_whitespace() || c == '(')
+                && after.is_some_and(|c| !c.is_whitespace());
+            let closes = before.is_some_and(|c| !c.is_whitespace())
+                && after.is_none_or(|c| c.is_whitespace() || ".,:;!?)".contains(c));
+            if opens || closes {
+                i += 2;
+                continue;
+            }
+        }
+        text.push(c);
+        i += 1;
+    }
+    text
 }
 
 /// Whether `tail`, starting at `<`, opens or closes one of [`TITLE_TAGS`].

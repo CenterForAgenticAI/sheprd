@@ -478,10 +478,11 @@ impl Client {
             // Every comment, so resolved ones can show folded under the open.
             match self.get_merge_request(pr, false) {
                 Ok((review, mut findings)) => {
-                    if findings.is_empty() && review.unaddressed_count + review.addressed_count > 0
-                    {
-                        match self.list_merge_request_comments(pr, None, 50) {
-                            Ok(comments) => findings = comments,
+                    // Open and resolved are listed apart, so resolved history
+                    // never takes the slots of comments still to fix.
+                    if findings.is_empty() && review.unaddressed_count > 0 {
+                        match self.list_merge_request_comments(pr, Some(false), 50) {
+                            Ok(comments) => findings.extend(comments),
                             Err(error) => {
                                 incomplete = true;
                                 tracing::debug!(
@@ -492,6 +493,29 @@ impl Client {
                                     "Greptile unaddressed comments lookup failed"
                                 );
                             }
+                        }
+                    }
+                    if !findings
+                        .iter()
+                        .any(|f| f.status == FindingStatus::Addressed)
+                        && review.addressed_count > 0
+                    {
+                        // Resolved ones only fold under the open: a failed read
+                        // leaves the open list whole.
+                        match self.list_merge_request_comments(pr, Some(true), 50) {
+                            // Asked for resolved ones: they are, whatever the
+                            // reply leaves out.
+                            Ok(comments) => findings.extend(comments.into_iter().map(|mut f| {
+                                f.status = FindingStatus::Addressed;
+                                f
+                            })),
+                            Err(error) => tracing::debug!(
+                                category = "greptile",
+                                repo = %pr.repository,
+                                pr = pr.pr_number,
+                                %error,
+                                "Greptile addressed comments lookup failed"
+                            ),
                         }
                     }
                     reviews.push(review);
