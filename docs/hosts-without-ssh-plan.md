@@ -24,21 +24,105 @@ as soon as SSH answers again.
 
 Read `AGENTS.md` first; its rules apply throughout.
 
-## Policy first
+## Security model
 
 A management policy that turns SSH off every day is a security control.
-Terminals over the API give the same access to the computer that SSH did, so
-this mode must not be a quiet way around such a policy:
+Terminals over the API give the same access to the computer that SSH did.
+This mode must therefore be at least as hard to get into as SSH, and it
+must never be a quiet way around such a policy. Every later section follows
+these rules.
 
-- It is off until the person at the host turns it on (Settings > Remote
-  control > **Let paired computers in without SSH**), and the setting says
-  plainly that it gives terminal access like SSH does.
-- The host's status bar shows when another computer is connected this way,
-  and Settings lists which ones, each with Revoke.
+### Two secrets, as SSH needs
+
+Today a stolen `keys.bin` reaches the host's sshd and no further: SSH still
+wants the desktop's SSH key. The API way in keeps that second factor.
+
+- **Tunnel key.** The tunnel handshake proves the desktop's tunnel key and
+  pins the host's key, as today.
+- **Device key, stored where it cannot be copied.** The desktop's P-256
+  device key lives in the platform's key store and cannot be exported:
+  - the Secure Enclave or Keychain on macOS;
+  - the TPM, through CNG, on Windows;
+  - the TPM or the Secret Service on Linux, with a `0600` file only where
+    neither exists. Settings says when a host uses that file fallback.
+
+  It never sits beside `keys.bin`.
+- **Channel binding.** To open an API session, the desktop signs the
+  tunnel's handshake hash with its device key, together with the host's
+  identity and a fresh nonce from the daemon. A signature only works on the
+  tunnel it was made on, so it cannot be replayed.
+- **No bearer tokens for desktops.** A desktop's API session is that
+  signed tunnel and nothing else. The daemon issues no token that could be
+  replayed against the network listener. The API also listens on the
+  network (`bind = "all"`), and phone tokens are not tied to their
+  transport.
+
+### Only through the tunnel
+
+The streams, write operations, and every other route this plan adds for
+desktops are served only on relay sessions:
+- the session began with purpose byte `5`;
+- its proven tunnel key belongs to the device whose signature opened it;
+- that device is still allowed in without SSH.
+
+The network listener refuses all of them, whatever credentials a request
+carries. Each request is checked against the session's own device, never a
+device named in the request.
+
+### Only the person at the host allows it
+
+- It is off for every device until the person at the host allows that
+  device, in Settings > Remote control > **Let this computer in without
+  SSH**. Allowing it is per device, with an optional expiry, and the
+  setting says plainly that it gives terminal access like SSH does.
+- Allowing it takes a click in the host's own UI. It cannot be granted:
+  - over the API;
+  - by settings sync;
+  - by the fleet log, whose SSH grants (`state.allowed` in
+    `fleet/grants.rs`) other members can write;
+  - from the command line, without a confirmation shown at the host.
+
+  Otherwise someone could enable it from a remote SSH shell just before a
+  policy turns SSH off.
+- A fleet member that sends `5` needs this same local approval. Its fleet
+  SSH grant does not count.
+- The docs tell users to check their organization's policy before
+  allowing a device.
+
+### Visible, logged, and revocable
+
+- The host's status bar shows when another computer is connected this
+  way, and Settings lists which ones, each with Revoke.
+- The host keeps an audit log, as sshd's authentication log does, and
+  Settings shows it beside Revoke. It records each API session's start and
+  end, the device, each stream opened, and each write operation. It records
+  no terminal contents.
+- Revoking a device, its approval expiring, or the person turning it off
+  ends every API session and stream of that device at once. This uses the
+  revocation watch the SSH splice already uses (`relay/serve.rs`, `ssh`).
+- Removing a fleet member ends its API sessions as it ends its SSH
+  sessions.
+
+### Downgrade
+
+A malicious relay can drop SSH sessions to push a desktop onto the API.
+That gains it nothing, for three reasons:
+- the API is end-to-end authenticated as strongly as SSH;
+- it exists only for devices the host allowed;
+- the desktop trusts an "SSH is off" notice only after the tunnel
+  handshake, and the notice never stops it retrying SSH.
+
+The relay itself can never send that notice or open an API session.
+
+### Limits
+
 - The API never runs arbitrary shell scripts for a client (see
   [Typed operations, not a shell](#typed-operations-not-a-shell)).
-- The docs tell users to check their organization's policy before turning
-  it on.
+- Stream targets are fixed by the daemon, never named by the client.
+- The first-byte read, the signature check, and the TLS handshake each
+  have a deadline.
+- Sessions and streams per device, buffers per stream, and failed openings
+  per device are capped.
 
 ## What exists
 
@@ -88,7 +172,18 @@ operation:
 - runs its blocking work off the async runtime, with deadlines and output
   caps matching the script it replaces (`ScriptLimits`);
 - sits behind the device's sign-in, the `Origin` check, and the rate limits
-  phones already have;
+  phones already have. For a desktop, it sits behind its signed tunnel
+  instead (see [Security model](#security-model));
+- resolves every path under the workspace's root without following
+  symlinks out of it (`openat` with `O_NOFOLLOW`, or the Windows equivalent).
+  It refuses `..`, absolute paths, and device files, and an upload never
+  overwrites a file unless the client asked to replace that file;
+- proxies only to a port the scanner listed on loopback, with the `Host`
+  header rewritten and no redirects followed off it;
+- runs Git as the person at the host would: hooks run and push uses the
+  host's credentials, as they did over SSH. A phone's Commit and Push say so
+  in their confirmation;
+- is recorded in the host's audit log when it writes anything;
 - is listed in a new `GET /api/v2/capabilities`, so a client of another
   version learns what this host can do and hides the rest.
 
@@ -126,16 +221,27 @@ host reached without SSH.
 
 ### Getting in
 
-- **Keep the device key.** `desktop-pair` keeps the P-256 key it sends with
-  the claim (beside `keys.bin`) instead of discarding it. The host already
-  stores that key's public half (`claim::body`), so nothing changes there.
+- **Keep the device key.** `desktop-pair` creates the P-256 key it sends
+  with the claim in the platform's key store (see
+  [Two secrets](#two-secrets-as-ssh-needs)), instead of discarding a random
+  one. The host already stores that key's public half (`claim::body`).
   A desktop paired before this holds no private half for the key the host
   stored. It keeps using SSH as it does today and is never asked to pair
-  again. On a later SSH connection it quietly registers a fresh key through
-  a new route that it calls over that SSH session. The SSH session proves
-  which device is calling. From then on its fallback is ready for the day
-  SSH goes off. A desktop that never connects over SSH after this ships has
-  no fallback until it is paired again. Settings says so for that host.
+  again:
+  1. In the background, it creates a device key in its key store.
+  2. It signs the key with its SSH key. The host already holds that SSH
+     key's public half from the claim (`"ssh": { "public_key" }`).
+  3. It sends the key with the signature on a key-registration session over
+     the tunnel. That session begins with purpose byte `6`, and the tunnel's
+     handshake hash is in the signed bytes. The host accepts `6` from any
+     desktop paired here, allowed in without SSH or not. Registering a key
+     grants nothing by itself.
+
+  The host checks the signature against the device's stored SSH key and
+  replaces the device key. No shell on the host is involved, so another
+  process there cannot register a key on that device's behalf. This works
+  whether sshd is on or off. A desktop whose SSH key changed since pairing
+  has to pair again, and Settings says so for that host.
 - **Choose the API in the tunnel.** Today the daemon reads nothing from a
   Bluetooth-paired desktop's session. It dials `127.0.0.1:22` at once
   (`relay/serve.rs`, `desktop`), so with sshd off the dial fails before any
@@ -144,6 +250,7 @@ host reached without SSH.
   anything:
   - `5` (API), a new purpose byte, asks for TLS and the API instead of
     `127.0.0.1:22`.
+  - `6` (register a device key), see above.
   - Any other byte is SSH: the daemon dials sshd and replays the byte, as
     `fleet_session` does today.
 
@@ -152,9 +259,16 @@ host reached without SSH.
   fleet path already relies on it. The read has a deadline, so a session
   that sends nothing ends rather than holding a task. A fleet member sends
   `5` with the fleet proof, as it does for SSH.
-- The daemon admits it only for a device the host allowed in without SSH,
-  then serves the API to it as it does a phone (`relay/serve.rs` already
-  does this for phones), signed in with the desktop's device key.
+- After `5`, the daemon sends a fresh nonce. The desktop answers with its
+  device-key signature over the nonce, the tunnel's handshake hash, and the
+  host's identity. The daemon checks the signature against that device's
+  key, and checks that the device is allowed in without SSH. Only then does
+  it start TLS and serve the API on that tunnel, bound to that device. It
+  issues no bearer token.
+
+  Any failure ends the session with no detail. The daemon records the
+  failure in the audit log and counts it toward the device's limit on
+  failed openings.
 - **Check the host's certificate.** Pairing already gives `desktop-pair` the
   SHA-256 of the host's certificate authority, and the claim trusts only
   that authority (`claim::tls_config`). Today the desktop uses that
@@ -162,7 +276,8 @@ host reached without SSH.
   device key, and its API sessions trust only that authority, through the
   same verifier, inside the tunnel. They never trust the system roots or the
   first certificate they see. A desktop paired before this gets the
-  fingerprint when it replaces its key.
+  fingerprint in the answer to its key registration. That answer comes over
+  the tunnel, whose handshake already pinned the host's key.
 
 ### Streams
 
@@ -235,28 +350,43 @@ generic failure. The sidebar names how the host is reached (`via relay
   - a plain Bluetooth-paired desktop still reaches SSH with no purpose byte,
     and one that sends `5` reaches the API with sshd stopped;
   - a session that sends nothing ends at the first-byte deadline;
-  - an API session whose host shows another authority's certificate fails.
+  - an API session whose host shows another authority's certificate fails;
+  - a signature made on one tunnel is refused on another, and a valid
+    desktop session's routes are refused on the network listener;
+  - stealing `keys.bin` alone does not open an API session;
+  - a key registration signed by another SSH key is refused, and one from
+    a desktop not paired here gets nothing;
+  - allowing a device over the API, by settings sync, or through the fleet
+    log has no effect; only the host's own UI allows it;
+  - an approval's expiry and turning the setting off end open streams at
+    once, and the audit log records each session, stream, and write.
 - The stream adapters: the pump task closes the socket pair when the
   WebSocket ends, and the reverse, and keeps a stalled peer within the write
   timeout.
 - The relay connector reads the "SSH is off" notice and records it, and
   `ssh` never sees it.
 - Each phase 1 operation: bounds, refused targets (a path outside the
-  workspace, an unlisted port), and that its result matches the script it
+  workspace, a symlink out of it, `..`, an unlisted port, a redirect off a
+  proxied port), and that its result matches the script it
   replaces on the same checkout.
 - The desktop's ladder: SSH off on the fixture host falls back to the API,
   and SSH coming back is preferred again on the next connection. A desktop
   that reaches SSH never opens an API session.
 - Upgrading: a desktop paired before this keeps working over SSH unchanged,
-  registers its key over SSH on its next connection, and then falls back to
-  the API once SSH is turned off.
+  registers a key signed with its SSH key on its next connection, and then
+  falls back to the API once SSH is turned off and the host allows it.
 
 ## Open questions
 
 - Port forwarding beyond HTTP (a database port) needs a TCP stream. Is that
   in scope, given that it is the most SSH-like part?
-- Should "Let paired computers in without SSH" be one switch, or chosen per
-  device at approval time?
+- Which key stores count as strong enough on Linux, and should the `0600`
+  file fallback be allowed at all, or need an extra confirmation at the
+  host?
+- Phones can already type into terminals (`/api/term/{pane}/keys`) with
+  bearer tokens that are not tied to their transport. The phone API should
+  get the same channel binding and audit log; that is separate from this
+  plan.
 - Teleport moves Git bundles and starts processes on the host. Does it get
   operations, or stay SSH-only?
 - Windows hosts have no SSH by default. Is this the way desktops reach them
