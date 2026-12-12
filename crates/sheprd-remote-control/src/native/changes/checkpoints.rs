@@ -1,9 +1,10 @@
 //! `/api/v2/workspaces/{workspace}/checkpoints`: a workspace's agent
 //! checkpoints, listed, taken, and restored by the host's checkpoint
 //! operations (`crate::ops::checkpoints`), the same ones a desktop's `Link`
-//! calls, so a phone and a desktop always agree.
+//! calls, so a phone and a desktop always agree and share one claim on the
+//! checkout.
 
-use super::write::{Error, listed};
+use super::write::{Error, resolved};
 use crate::{
     ops::checkpoints,
     web::{ApiError, Device, Shared},
@@ -14,13 +15,9 @@ use axum::{
 };
 use serde::Deserialize;
 use sheprd_client::link::{
-    Refusal, RefusalKind,
+    Refusal,
     ops::{Checkout, CheckpointListing, CheckpointRestored, CheckpointTaken},
 };
-use std::time::{Duration, Instant};
-
-/// Finding the repository is one quick Git call.
-const LOOKUP: Duration = Duration::from_secs(15);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,7 +31,7 @@ pub(crate) async fn list(
     _device: Device,
     Path(workspace): Path<String>,
 ) -> Result<Json<CheckpointListing>, ApiError> {
-    let (_, checkout) = checkout(&state, &workspace).await?;
+    let checkout = checkout(&state, &workspace).await?;
     let listing = blocking(move || checkpoints::list(&checkout)).await?;
     Ok(Json(listing))
 }
@@ -50,8 +47,8 @@ pub(crate) async fn take(
         "" if !label.contains(char::is_control) => "From the phone".to_owned(),
         _ => label,
     };
-    let (cwd, checkout) = checkout(&state, &workspace).await?;
-    let taken = claimed(&state, cwd, move || checkpoints::take(&checkout, &label)).await?;
+    let checkout = checkout(&state, &workspace).await?;
+    let taken = blocking(move || checkpoints::take(&checkout, &label)).await?;
     Ok(Json(taken))
 }
 
@@ -63,54 +60,19 @@ pub(crate) async fn restore(
     if !sheprd_vcs::checkpoint::valid_id(&id) {
         return Err(ApiError::NotFound);
     }
-    let (cwd, checkout) = checkout(&state, &workspace).await?;
-    let restored = claimed(&state, cwd, move || checkpoints::restore(&checkout, &id)).await?;
+    let checkout = checkout(&state, &workspace).await?;
+    let restored = blocking(move || checkpoints::restore(&checkout, &id)).await?;
     Ok(Json(restored))
 }
 
-/// `workspace`'s folder, and the checkout it shows, named by its
-/// repository's common Git folder and its branch, as the desktop names it.
-async fn checkout(state: &Shared, workspace: &str) -> Result<(String, Checkout), ApiError> {
-    let (cwd, branch) = listed(state, workspace)?;
-    let folder = cwd.clone();
-    let key = tokio::task::spawn_blocking(move || {
-        sheprd_vcs::git::git(
-            &cwd,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            "find the repository",
-            Instant::now() + LOOKUP,
-            &|| false,
-        )
+/// The checkout `workspace` shows, named as checkpoints name it, once its
+/// folder is checked to be in Git and still on the listed branch.
+async fn checkout(state: &Shared, workspace: &str) -> Result<Checkout, ApiError> {
+    let resolved = resolved(state, workspace).await?;
+    Ok(Checkout {
+        repo_key: resolved.common_dir,
+        branch: resolved.branch,
     })
-    .await
-    .map_err(|_| Error::Worker)?
-    // Not a checkout at all, rather than Git failing in one.
-    .map_err(|_| Error::NoRepository)?;
-    let checkout = Checkout {
-        repo_key: key.trim().to_owned(),
-        branch,
-    };
-    Ok((folder, checkout))
-}
-
-/// Runs `work` while no other Git change runs in the workspace's folder
-/// `cwd`, which Commit and Push claim too.
-async fn claimed<T: Send + 'static>(
-    state: &Shared,
-    cwd: String,
-    work: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
-) -> Result<T, ApiError> {
-    let state = state.clone();
-    blocking(move || {
-        let Some(_claimed) = state.git_writes.claim(&cwd) else {
-            return Err(Refusal::new(
-                RefusalKind::Busy,
-                "another Git change is running in this workspace",
-            ));
-        };
-        work()
-    })
-    .await
 }
 
 async fn blocking<T: Send + 'static>(

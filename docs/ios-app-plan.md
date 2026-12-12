@@ -568,7 +568,12 @@ the daemon asks Git in the workspace's listed folder itself
   `sheprd-vcs`, the code the desktop runs, so hooks run and a push uses
   this computer's Git credentials. They work only in a workspace the
   daemon lists that is on a branch, and run one at a time per checkout:
-  - a second change in the same checkout answers 429;
+  - a second change in the same checkout answers 429. The claim is a lock
+    file in the checkout's Git folder (`sheprd_vcs::git::claim`), so it
+    holds across every folder of the checkout and across processes, such as
+    `sheprd-remote-control call`;
+  - a workspace whose folder is no longer on its listed branch answers 409,
+    so a stale listing never writes another worktree;
   - an empty message, or one over 4,096 bytes, answers 400;
   - nothing to commit, a failing hook, or a rejected push answers 409 with
     Git's words.

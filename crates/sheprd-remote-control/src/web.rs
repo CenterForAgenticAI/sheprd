@@ -125,8 +125,6 @@ pub(crate) struct State {
     /// The fleet, when its key could be read or made.
     pub(crate) fleet: Option<Arc<crate::fleet::Fleet>>,
     pub(crate) github: crate::native::changes::github::Reader,
-    /// The checkouts a phone's Git change is running in.
-    pub(crate) git_writes: crate::native::changes::write::Running,
     pub(crate) hub: Arc<Hub>,
     /// Lending this computer's GitHub sign-ins to phones, and which
     /// repository each workspace is on.

@@ -11,6 +11,7 @@
 mod ahead;
 pub mod auto_pull;
 mod cache;
+pub mod claim;
 mod create_pr;
 mod error;
 mod identity;

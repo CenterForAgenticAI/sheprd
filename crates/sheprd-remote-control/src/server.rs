@@ -307,7 +307,6 @@ pub async fn run(options: Options) -> Result<()> {
             sheprd_credentials::Store::for_policy(false),
         ),
         agents: Default::default(),
-        git_writes: Default::default(),
     });
     remember_origins(&state);
     // The port first: a second daemon on this state fails here before it

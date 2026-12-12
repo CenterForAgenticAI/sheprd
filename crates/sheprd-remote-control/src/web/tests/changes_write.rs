@@ -308,3 +308,80 @@ async fn checkpoint_ids_and_labels_are_checked() {
     let (status, ..) = send(&state, get(CHECKPOINTS)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn a_change_running_anywhere_in_the_checkout_makes_the_next_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let (checkout, _) = repository(dir.path());
+    std::fs::create_dir_all(checkout.join("sub")).unwrap();
+    // Listed at a folder inside the checkout, while another process holds
+    // the checkout from its top level.
+    let state = listing(dir.path(), &checkout.join("sub"), Some("topic"));
+    let (_, token) = signed_in(&state, 3);
+    std::fs::write(checkout.join("a.txt"), "two\n").unwrap();
+    let held = sheprd_vcs::git::claim::resolve(checkout.to_str().unwrap(), "topic").unwrap();
+    let held = sheprd_vcs::git::claim::claim(&held).unwrap();
+    for (path, body) in [
+        (COMMIT, json!({ "message": "x" })),
+        (CHECKPOINTS, json!({ "label": "x" })),
+    ] {
+        let (status, ..) = send(&state, write(Some(&token), path, body)).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
+    }
+    drop(held);
+    let (status, _, body) = send(
+        &state,
+        write(Some(&token), COMMIT, json!({ "message": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_workspace_that_left_its_listed_branch_is_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let (checkout, _) = repository(dir.path());
+    let state = listing(dir.path(), &checkout, Some("topic"));
+    let (_, token) = signed_in(&state, 3);
+    std::fs::write(checkout.join("a.txt"), "saved\n").unwrap();
+    let (_, _, body) = send(
+        &state,
+        write(Some(&token), CHECKPOINTS, json!({ "label": "saved" })),
+    )
+    .await;
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // The folder moves to another branch; the listing has not caught up,
+    // and `topic` is now checked out in a linked worktree elsewhere.
+    git(&checkout, &["stash", "-q", "-u"]);
+    git(&checkout, &["switch", "-q", "-c", "other"]);
+    let elsewhere = dir.path().join("elsewhere");
+    git(
+        &checkout,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            elsewhere.to_str().unwrap(),
+            "topic",
+        ],
+    );
+    std::fs::write(elsewhere.join("a.txt"), "theirs\n").unwrap();
+    let restore = format!("{CHECKPOINTS}/{id}/restore");
+    for (path, body) in [
+        (restore.as_str(), json!({})),
+        (COMMIT, json!({ "message": "x" })),
+        (PUSH, json!({})),
+    ] {
+        let (status, _, body) = send(&state, write(Some(&token), path, body)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{path}: {body}");
+        assert!(body.contains("no longer on topic"), "{body}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(elsewhere.join("a.txt")).unwrap(),
+        "theirs\n",
+        "the other worktree is untouched"
+    );
+}

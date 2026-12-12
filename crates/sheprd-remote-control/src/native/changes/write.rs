@@ -13,8 +13,11 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sheprd_github::pull_request::Input;
-use sheprd_vcs::git::{Action, Error as GitError, perform_now};
-use std::{collections::HashSet, sync::Mutex};
+use sheprd_vcs::git::{
+    Action, Error as GitError,
+    claim::{self, Resolved},
+    perform_now,
+};
 
 /// The longest commit message a phone may send, as `sheprd-vcs` allows.
 pub(crate) const MAX_MESSAGE: usize = 4096;
@@ -24,8 +27,6 @@ pub(crate) const MAX_BODY: usize = 6 * MAX_MESSAGE + 64;
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     // keep-sorted start
-    #[error("another Git change is running in this workspace")]
-    Busy,
     #[error("the demo runs no Git")]
     Demo,
     #[error("this workspace is not on a branch")]
@@ -42,10 +43,13 @@ pub(crate) enum Error {
 impl Error {
     pub(crate) fn status(&self) -> StatusCode {
         match self {
-            Self::Busy => StatusCode::TOO_MANY_REQUESTS,
             Self::Demo | Self::NoBranch | Self::NoRepository => StatusCode::CONFLICT,
             Self::Vcs(sheprd_vcs::Error::Git(GitError::CommitMessage)) => StatusCode::BAD_REQUEST,
             Self::Vcs(sheprd_vcs::Error::Git(GitError::Busy)) => StatusCode::TOO_MANY_REQUESTS,
+            // Listed on a branch it has left, or no longer in Git at all.
+            Self::Vcs(sheprd_vcs::Error::Git(
+                GitError::NotCheckout | GitError::OtherBranch { .. },
+            )) => StatusCode::CONFLICT,
             // A hook, a rejected push, or a checkout Git refuses: the
             // person's to sort out, with Git's own words.
             Self::Vcs(
@@ -54,36 +58,6 @@ impl Error {
             ) => StatusCode::CONFLICT,
             Self::Vcs(_) | Self::Worker => StatusCode::INTERNAL_SERVER_ERROR,
         }
-    }
-}
-
-/// The checkouts a Git change is running in, so two phones, or a phone
-/// tapping twice, never run two at once in one checkout.
-#[derive(Default)]
-pub(crate) struct Running(Mutex<HashSet<String>>);
-
-impl Running {
-    pub(super) fn claim(&self, checkout: &str) -> Option<Claimed<'_>> {
-        let mut running = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        running
-            .insert(checkout.to_owned())
-            .then(|| Claimed(self, checkout.to_owned()))
-    }
-}
-
-/// A claimed checkout, released when the change ends however it ends.
-pub(super) struct Claimed<'a>(&'a Running, String);
-
-impl Drop for Claimed<'_> {
-    fn drop(&mut self) {
-        let mut running = (self.0)
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        running.remove(&self.1);
     }
 }
 
@@ -122,23 +96,21 @@ pub(crate) async fn push(
 }
 
 /// Runs `action` in `workspace`'s checkout: only a workspace this daemon
-/// lists, on the branch it lists, one change per checkout at a time.
+/// lists, still on the branch it lists, one change per checkout at a time
+/// (`sheprd_vcs::git::claim`).
 async fn run(state: &Shared, workspace: &str, action: Action) -> Result<Json<Done>, ApiError> {
     let (cwd, branch) = listed(state, workspace)?;
-    let state = state.clone();
-    let done = tokio::task::spawn_blocking(move || {
-        let _claimed = state.git_writes.claim(&cwd).ok_or(Error::Busy)?;
-        // The workspace's folder may be any folder in its checkout:
-        // `sheprd-vcs` works from the checkout's top level and checks it.
+    let done = blocking(move || {
+        let checkout = claim::resolve(&cwd, &branch)?;
+        let _claim = claim::claim(&checkout)?;
         let input = Input {
-            checkout: Some(cwd),
+            checkout: Some(checkout.toplevel),
             repo_key: None,
             branch,
         };
-        perform_now(&input, action, None).map_err(Error::Vcs)
+        perform_now(&input, action, None)
     })
-    .await
-    .map_err(|_| Error::Worker)??;
+    .await?;
     Ok(Json(Done {
         message: done.message,
     }))
@@ -164,6 +136,19 @@ pub(super) fn listed(state: &Shared, workspace: &str) -> Result<(String, String)
     Ok((cwd, branch))
 }
 
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests;
+/// Resolves `workspace`'s checkout, as [`listed`] and `claim::resolve`
+/// check it: the folder is in Git and still on the listed branch.
+pub(super) async fn resolved(state: &Shared, workspace: &str) -> Result<Resolved, ApiError> {
+    let (cwd, branch) = listed(state, workspace)?;
+    blocking(move || claim::resolve(&cwd, &branch)).await
+}
+
+/// Runs blocking Git work off the async runtime.
+pub(super) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> sheprd_vcs::Result<T> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| Error::Worker)?
+        .map_err(|error| Error::Vcs(error).into())
+}
