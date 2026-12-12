@@ -2,7 +2,7 @@
 //! known, ignores the state its click replaced, and never acts on a page
 //! off the agent's own sites.
 
-use super::{ANSWER_WITHIN, Started, Step, step, trusted};
+use super::{ANSWER_WITHIN, Started, Step, device_code, step, trusted};
 use std::time::Instant;
 
 fn now() -> Instant {
@@ -124,4 +124,22 @@ fn a_retry_that_fails_as_before_is_let_go() {
     assert!(step(&mut started, Some(&failed()), at).keep);
     let late = at + ANSWER_WITHIN;
     assert!(!step(&mut started, Some(&failed()), late).keep);
+}
+
+#[test]
+fn only_a_device_code_shape_is_shown_or_copied() {
+    assert_eq!(device_code("K7QM-4XTR"), Some("K7QM-4XTR"));
+    for code in [
+        "",
+        "AB-12\n\nattacker text",
+        "AB 12",
+        "AB-12\u{202e}",
+        &"A".repeat(41),
+    ] {
+        assert_eq!(device_code(code), None, "{code:?}");
+        let mut started = Started::new("device_auth", None, now());
+        let step = step(&mut started, Some(&progress(Some(PAGE), Some(code))), now());
+        assert_eq!(step.open.as_deref(), Some(PAGE), "{code:?}");
+        assert_eq!(step.copy, None, "{code:?}");
+    }
 }

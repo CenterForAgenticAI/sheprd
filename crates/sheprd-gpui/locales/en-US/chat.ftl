@@ -414,4 +414,5 @@ chat-sign-in-cancel = Cancel
 chat-sign-in-copy = Copy code
 chat-sign-in-code = Code
 chat-sign-in-untrusted = The sign-in page is not on the agent's own sites, so it was not opened: { $url }
+chat-sign-in-cleared = The sign-in stopped waiting, so what you pasted for it was cleared from the message box.
 chat-sign-in-paste = Paste the { $label } in the message box and press Enter.

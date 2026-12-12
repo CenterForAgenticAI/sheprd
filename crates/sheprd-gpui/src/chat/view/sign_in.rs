@@ -52,7 +52,10 @@ impl SheprdWindow {
                 ..
             } => {
                 let mut body = vec![self.sign_in_note(instructions, theme.muted)];
-                if let Some(code) = user_code {
+                let code = user_code
+                    .as_deref()
+                    .and_then(super::super::window::sign_in::device_code);
+                if let Some(code) = code {
                     body.push(self.sign_in_code(code, cx));
                 }
                 if *expects_code {

@@ -63,7 +63,7 @@ fn a_click_on_the_card_starts_signing_in(cx: &mut TestAppContext) {
     );
     view.read_with(cx, |view, _| {
         let pane = view.chats.panes().next().unwrap();
-        let started = pane.sign_in_here.as_ref().unwrap();
+        let started = pane.sign_in.started().unwrap();
         assert_eq!(started.method(), "device_auth");
     });
 }
@@ -114,6 +114,57 @@ fn a_code_the_sign_in_asks_for_goes_to_it_not_the_agent(cx: &mut TestAppContext)
             pane.history.older(&transcript),
             None,
             "the key stays out of history"
+        );
+    });
+}
+
+#[gpui::test]
+fn a_key_left_when_the_sign_in_stops_asking_is_cleared(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let asking = needs(AuthState::InProgress {
+        method_id: "api_key".into(),
+        url: None,
+        user_code: None,
+        instructions: "Paste your API key".into(),
+        expects_code: true,
+        code_label: Some("API key".into()),
+    });
+    let mut stream = overlay::attach_with(&view, &program, asking, cx);
+    wait_until(|| {
+        cx.run_until_parked();
+        overlay::poll(&view, &program, cx);
+        cx.debug_bounds("chat-sign-in").is_some()
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let input = view.chats.panes().next().unwrap().composer.clone().unwrap();
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "sk-test", window, cx);
+            });
+        });
+    });
+    // The sign-in times out on the chat's computer.
+    let ServerMessage::Snapshot { transcript, .. } = needs(AuthState::Failed {
+        message: "timed out".into(),
+    }) else {
+        unreachable!();
+    };
+    let auth = transcript.auth;
+    send(&mut stream, &change(Change::Auth { auth }, cursor(1, 1)));
+    wait_until(|| {
+        cx.run_until_parked();
+        overlay::poll(&view, &program, cx);
+        view.read_with(cx, |view, cx| {
+            let pane = view.chats.panes().next().unwrap();
+            pane.composer.as_ref().unwrap().read(cx).text().is_empty()
+        })
+    });
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.panes().next().unwrap();
+        assert!(
+            pane.error.is_some(),
+            "the person is told why the box emptied"
         );
     });
 }

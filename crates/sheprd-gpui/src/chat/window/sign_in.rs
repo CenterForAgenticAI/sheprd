@@ -7,7 +7,7 @@
 //! by itself, and the code is copied only alongside such a page.
 
 use super::super::{chats::ChatPane, view::sign_in::wants_code};
-use crate::{SheprdWindow, multiline_input::MultilineInput};
+use crate::{SheprdWindow, i18n::fl, multiline_input::MultilineInput};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Agent, AuthPrompt, AuthState, Command};
 use std::time::{Duration, Instant};
@@ -47,6 +47,34 @@ impl Started {
     pub(in crate::chat) fn method(&self) -> &str {
         &self.method
     }
+}
+
+/// A chat pane's sign-in, as this window follows it.
+#[derive(Debug, Default)]
+pub(crate) struct Here {
+    /// A sign-in started from this window, until it is let go.
+    started: Option<Started>,
+    /// Whether the sign-in asked for a code or key at the last poll: what
+    /// the composer holds meanwhile is sign-in input, never a prompt.
+    asking: bool,
+}
+
+impl Here {
+    #[cfg(test)]
+    pub(in crate::chat) fn started(&self) -> Option<&Started> {
+        self.started.as_ref()
+    }
+}
+
+/// `code` if it has the shape of a one-time device code (letters, digits,
+/// and dashes), the only code shown, copied, or offered to copy: the chat's
+/// program names it and may run on another computer.
+pub(in crate::chat) fn device_code(code: &str) -> Option<&str> {
+    let shaped = (1..=40).contains(&code.len())
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    shaped.then_some(code)
 }
 
 /// What to do now for a sign-in started here.
@@ -108,11 +136,11 @@ pub(in crate::chat) fn step(
         started.opened = true;
         step.open = Some(url.clone());
     }
-    if let Some(code) = user_code
+    if let Some(code) = user_code.as_deref().and_then(device_code)
         && !started.copied
     {
         started.copied = true;
-        step.copy = Some(code.clone());
+        step.copy = Some(code.to_owned());
     }
     step
 }
@@ -131,7 +159,7 @@ impl SheprdWindow {
                 pane.session.transcript().auth.as_ref(),
                 Instant::now(),
             );
-            pane.sign_in_here = Some(started);
+            pane.sign_in.started = Some(started);
         }
         self.chat_send(
             pane_id,
@@ -144,30 +172,45 @@ impl SheprdWindow {
 
     pub(in crate::chat) fn chat_cancel_sign_in(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         if let Some(pane) = self.chats.pane_mut(pane_id) {
-            pane.sign_in_here = None;
+            pane.sign_in.started = None;
         }
         self.chat_send(pane_id, Command::CancelAuth, cx);
     }
 
     /// Opens the page of each sign-in started here once its login gives
-    /// one, copying the code to enter there as soon as it is known.
+    /// one, copying the code to enter there as soon as it is known, and
+    /// empties each composer holding a code or key the sign-in no longer
+    /// asks for, so the next Enter cannot send it to the agent.
     pub(in crate::chat) fn open_chat_sign_in_pages(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let mut steps = Vec::new();
+        let mut stale = Vec::new();
         for pane in self.chats.panes_mut() {
+            let asking = wants_code(pane);
+            if std::mem::replace(&mut pane.sign_in.asking, asking) && !asking {
+                let held = pane
+                    .composer
+                    .as_ref()
+                    .filter(|composer| !composer.read(cx).text().is_empty());
+                if let Some(composer) = held {
+                    stale.push(composer.clone());
+                    pane.error = Some(fl!("chat-sign-in-cleared"));
+                }
+            }
             let ChatPane {
-                sign_in_here,
-                session,
-                ..
+                sign_in, session, ..
             } = pane;
-            let Some(started) = sign_in_here.as_mut() else {
+            let Some(started) = sign_in.started.as_mut() else {
                 continue;
             };
             let step = step(started, session.transcript().auth.as_ref(), now);
             if !step.keep {
-                *sign_in_here = None;
+                sign_in.started = None;
             }
             steps.push(step);
+        }
+        for composer in stale {
+            composer.update(cx, |input, cx| input.clear(cx));
         }
         for step in steps {
             if let Some(code) = step.copy {
