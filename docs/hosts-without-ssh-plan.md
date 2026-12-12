@@ -32,37 +32,52 @@ This mode must therefore be at least as hard to get into as SSH, and it
 must never be a quiet way around such a policy. Every later section follows
 these rules.
 
-### Two secrets, as SSH needs
+### The same keys as SSH
 
-Today a stolen `keys.bin` reaches the host's sshd and no further: SSH still
-wants the desktop's SSH key. The API way in keeps that second factor.
+A desktop already reaches the host with two keys: its tunnel key, which the
+relay session proves, and the SSH key it logs in with. Sheprd creates that
+SSH key at pairing (`desktop/keys.rs`, `ssh_public_key`), and the host has
+stored its public half since the claim (`"ssh": { "public_key" }`). The API
+way in asks for the same two keys and no new one, so it is exactly as hard
+to get into as SSH is today.
 
 - **Tunnel key.** The tunnel handshake proves the desktop's tunnel key and
   pins the host's key, as today.
-- **Device key, stored where it cannot be copied.** The desktop's P-256
-  device key lives in the platform's key store and cannot be exported:
-  - the Secure Enclave or Keychain on macOS;
-  - the TPM, through CNG, on Windows;
-  - the TPM or the Secret Service on Linux, with a `0600` file only where
-    neither exists. Settings says when a host uses that file fallback.
+- **SSH key, as a signature.** To open an API session, the desktop signs:
+  - the tunnel's handshake hash;
+  - the host's identity;
+  - a fresh nonce from the daemon.
 
-  It never sits beside `keys.bin`.
-- **Channel binding.** To open an API session, the desktop signs the
-  tunnel's handshake hash with its device key, together with the host's
-  identity and a fresh nonce from the daemon. A signature only works on the
-  tunnel it was made on, so it cannot be replayed.
-- **No bearer tokens for desktops.** A desktop's API session is that
-  signed tunnel and nothing else. The daemon issues no token that could be
+  The host checks the signature against the SSH public key it stored for
+  that device. For a fleet member, it checks against the SSH key in the
+  member's bundle (`fleet/grants.rs`), the key its SSH access already
+  trusts.
+- **Separate from SSH logins.** The signed bytes start with a fixed
+  namespace (`api@sheprd`), framed as SSHSIG (`ssh-keygen -Y sign`) is. An
+  API signature can never be taken as an SSH authentication or as a
+  signature for anything else, and the reverse.
+- **Channel binding.** Because the handshake hash is signed, a signature
+  only works on the tunnel it was made on and cannot be replayed.
+- **No bearer tokens for desktops.** A desktop's API session is that signed
+  tunnel and nothing else. The daemon issues no token that could be
   replayed against the network listener. The API also listens on the
   network (`bind = "all"`), and phone tokens are not tied to their
   transport.
+
+Today both keys sit, unencrypted and private to the user, in Sheprd's state
+folder. Whoever can read that folder gets in over SSH today, and so would
+get in over the API. Keeping the SSH key in hardware (the Secure Enclave or
+a TPM, signing through an agent) would protect both ways in at once. That
+is separate work, listed under [Later](#later). Because the signature
+follows SSHSIG's framing, an agent can make it once the key lives there.
 
 ### Only through the tunnel
 
 The streams, write operations, and every other route this plan adds for
 desktops are served only on relay sessions:
 - the session began with purpose byte `5`;
-- its proven tunnel key belongs to the device whose signature opened it;
+- its proven tunnel key belongs to the device whose SSH-key signature
+  opened it;
 - that device is still allowed in without SSH.
 
 The network listener refuses all of them, whatever credentials a request
@@ -119,8 +134,7 @@ The relay itself can never send that notice or open an API session.
 - The API never runs arbitrary shell scripts for a client (see
   [Typed operations, not a shell](#typed-operations-not-a-shell)).
 - Stream targets are fixed by the daemon, never named by the client.
-- The first-byte read, the signature check, and the TLS handshake each
-  have a deadline.
+- The first-byte read and the signature check each have a deadline.
 - Sessions and streams per device, buffers per stream, and failed openings
   per device are capped.
 
@@ -221,36 +235,25 @@ host reached without SSH.
 
 ### Getting in
 
-- **Keep the device key.** `desktop-pair` creates the P-256 key it sends
-  with the claim in the platform's key store (see
-  [Two secrets](#two-secrets-as-ssh-needs)), instead of discarding a random
-  one. The host already stores that key's public half (`claim::body`).
-  A desktop paired before this holds no private half for the key the host
-  stored. It keeps using SSH as it does today and is never asked to pair
-  again:
-  1. In the background, it creates a device key in its key store.
-  2. It signs the key with its SSH key. The host already holds that SSH
-     key's public half from the claim (`"ssh": { "public_key" }`).
-  3. It sends the key with the signature on a key-registration session over
-     the tunnel. That session begins with purpose byte `6`, and the tunnel's
-     handshake hash is in the signed bytes. The host accepts `6` from any
-     desktop paired here, allowed in without SSH or not. Registering a key
-     grants nothing by itself.
+- **No new key.** The desktop signs with the SSH key it already has (see
+  [The same keys as SSH](#the-same-keys-as-ssh)). Desktops paired before
+  this need no registration step and no new pairing. The API way in works
+  for them as soon as both sides run this version and the host allows
+  them. The P-256 key the claim sends stays unused, as today.
 
-  The host checks the signature against the device's stored SSH key and
-  replaces the device key. No shell on the host is involved, so another
-  process there cannot register a key on that device's behalf. This works
-  whether sshd is on or off. A desktop whose SSH key changed since pairing
-  has to pair again, and Settings says so for that host.
+  The desktop signs in process, with `ed25519-dalek`, which the workspace
+  already uses. It reads the OpenSSH key file Sheprd wrote. If parsing that
+  file needs a crate, it is a small, maintained one, added only for this.
+  A desktop whose SSH key changed since pairing is refused, and Settings
+  tells it to pair again.
 - **Choose the API in the tunnel.** Today the daemon reads nothing from a
   Bluetooth-paired desktop's session. It dials `127.0.0.1:22` at once
   (`relay/serve.rs`, `desktop`), so with sshd off the dial fails before any
   byte from the desktop is read. Only `fleet_session` reads a first byte.
   The plain desktop path changes to read the first byte too, before it dials
   anything:
-  - `5` (API), a new purpose byte, asks for TLS and the API instead of
+  - `5` (API), a new purpose byte, asks for the API instead of
     `127.0.0.1:22`.
-  - `6` (register a device key), see above.
   - Any other byte is SSH: the daemon dials sshd and replays the byte, as
     `fleet_session` does today.
 
@@ -260,30 +263,33 @@ host reached without SSH.
   that sends nothing ends rather than holding a task. A fleet member sends
   `5` with the fleet proof, as it does for SSH.
 - After `5`, the daemon sends a fresh nonce. The desktop answers with its
-  device-key signature over the nonce, the tunnel's handshake hash, and the
+  SSH-key signature over the nonce, the tunnel's handshake hash, and the
   host's identity. The daemon checks the signature against that device's
-  key, and checks that the device is allowed in without SSH. Only then does
-  it start TLS and serve the API on that tunnel, bound to that device. It
+  stored SSH key, and checks that the device is allowed in without SSH.
+  Only then does it serve the API on that tunnel, bound to that device. It
   issues no bearer token.
 
   Any failure ends the session with no detail. The daemon records the
   failure in the audit log and counts it toward the device's limit on
   failed openings.
-- **Check the host's certificate.** Pairing already gives `desktop-pair` the
-  SHA-256 of the host's certificate authority, and the claim trusts only
-  that authority (`claim::tls_config`). Today the desktop uses that
-  fingerprint once and drops it. It now keeps the fingerprint with the
-  device key, and its API sessions trust only that authority, through the
-  same verifier, inside the tunnel. They never trust the system roots or the
-  first certificate they see. A desktop paired before this gets the
-  fingerprint in the answer to its key registration. That answer comes over
-  the tunnel, whose handshake already pinned the host's key.
+- **No TLS inside the tunnel.** Phones run TLS inside the tunnel because
+  the API is an HTTPS service and they also reach it over the network. A
+  desktop's API session is only ever relayed. The tunnel already gives it:
+  - both computers' keys, pinned;
+  - post-quantum hybrid encryption (`sheprd-tunnel`);
+  - rekeying.
+
+  HTTP and WebSockets therefore run straight over the tunnel, served by the
+  same router with `hyper`. That leaves no certificate authority for the
+  desktop to pin and nothing to downgrade. A session the daemon serves this
+  way is marked as a signed desktop tunnel, and only routes that accept that
+  mark answer on it.
 
 ### Streams
 
 A desktop needs streams, not screens, so three bounded byte streams join the
-API, each a WebSocket on the tunnel's TLS connection. Each is the protocol
-the desktop already speaks over SSH stdio:
+API, each a WebSocket on the desktop's tunnel. Each is the protocol the
+desktop already speaks over SSH stdio:
 
 | Stream | Daemon side | Desktop side |
 | --- | --- | --- |
@@ -311,6 +317,20 @@ The daemon checks each stream's target as the bridges do (the core's own
 socket, a chat endpoint Herdr lists, the client socket), never a path a
 client names. Flow control stays the protocol's own; the daemon caps buffers
 per stream and streams per device.
+
+Two ideas come from Rex (`crates/sheprd-rex`), whose server splits a control
+channel from its data channels:
+
+- **One-time tickets.** A stream is opened only with a ticket from the
+  session's control requests. A ticket is single-use, expires within
+  seconds, and is valid only on the tunnel that asked for it. A stream
+  can therefore never be opened from outside a signed session, even on the
+  same tunnel.
+- **Resume.** A stream that drops (a relay change, a laptop waking up) gets
+  a resume token and the byte offset it reached. The daemon keeps a bounded
+  tail of each stream for a short time, so the desktop picks up where it
+  stopped instead of reattaching from scratch. The resume token, too, is
+  only valid on a new signed tunnel of the same device.
 
 ### Choosing the way in
 
@@ -350,12 +370,16 @@ generic failure. The sidebar names how the host is reached (`via relay
   - a plain Bluetooth-paired desktop still reaches SSH with no purpose byte,
     and one that sends `5` reaches the API with sshd stopped;
   - a session that sends nothing ends at the first-byte deadline;
-  - an API session whose host shows another authority's certificate fails;
   - a signature made on one tunnel is refused on another, and a valid
     desktop session's routes are refused on the network listener;
-  - stealing `keys.bin` alone does not open an API session;
-  - a key registration signed by another SSH key is refused, and one from
-    a desktop not paired here gets nothing;
+  - a signature by another SSH key, or by the right key under another
+    namespace, is refused. An API signature is refused as an SSH login, and
+    an SSH login signature is refused by the API;
+  - a fleet member's signature is checked against its bundle's SSH key;
+  - `keys.bin` without the SSH key opens no API session;
+  - a stream ticket is refused a second time, after it expires, and on
+    another tunnel. A resumed stream continues at its byte offset, and a
+    resume token is refused for another device;
   - allowing a device over the API, by settings sync, or through the fleet
     log has no effect; only the host's own UI allows it;
   - an approval's expiry and turning the setting off end open streams at
@@ -373,16 +397,13 @@ generic failure. The sidebar names how the host is reached (`via relay
   and SSH coming back is preferred again on the next connection. A desktop
   that reaches SSH never opens an API session.
 - Upgrading: a desktop paired before this keeps working over SSH unchanged,
-  registers a key signed with its SSH key on its next connection, and then
-  falls back to the API once SSH is turned off and the host allows it.
+  and falls back to the API once SSH is turned off and the host allows it,
+  with no new pairing or registration.
 
 ## Open questions
 
 - Port forwarding beyond HTTP (a database port) needs a TCP stream. Is that
   in scope, given that it is the most SSH-like part?
-- Which key stores count as strong enough on Linux, and should the `0600`
-  file fallback be allowed at all, or need an extra confirmation at the
-  host?
 - Phones can already type into terminals (`/api/term/{pane}/keys`) with
   bearer tokens that are not tied to their transport. The phone API should
   get the same channel binding and audit log; that is separate from this
@@ -391,3 +412,11 @@ generic failure. The sidebar names how the host is reached (`via relay
   operations, or stay SSH-only?
 - Windows hosts have no SSH by default. Is this the way desktops reach them
   at all?
+
+## Later
+
+- **The SSH key in hardware.** Create the desktop's SSH key in the Secure
+  Enclave or a TPM and sign through an agent, so copying Sheprd's state
+  folder no longer gets anyone in over SSH or the API. This is separate
+  work. It helps SSH as much as this plan, and the SSHSIG framing above is
+  what lets an agent sign API sessions too.
