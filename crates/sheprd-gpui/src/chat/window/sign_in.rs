@@ -1,47 +1,103 @@
 //! The window's side of signing a chat's agent in (`view::sign_in`):
 //! starting and cancelling the login, sending the code it asks for, and
 //! opening its page, with the one-time code copied, once the login gives it.
+//!
+//! The page and the code come from the chat's program, which may run on
+//! another computer, so only a page on the agent's own sign-in sites opens
+//! by itself, and the code is copied only alongside such a page.
 
 use super::super::{chats::ChatPane, view::sign_in::wants_code};
 use crate::{SheprdWindow, multiline_input::MultilineInput};
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::{AuthState, Command};
+use sheprd_chat_protocol::{Agent, AuthPrompt, AuthState, Command};
 
-/// What to do for a sign-in started here once the transcript moves on.
-#[derive(Debug, PartialEq, Eq)]
-pub(in crate::chat) enum Next {
-    /// Still starting; the page is not known yet.
-    Wait,
-    /// Open `url`, copying `code` first when the page asks for one.
-    Open { url: String, code: Option<String> },
-    /// The sign-in finished, failed, or went another way: stop watching.
-    Forget,
+/// A sign-in started from this window, watched until its page has opened
+/// and its code has been copied, or it went another way.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::chat) struct Started {
+    method: String,
+    /// What the card showed when the click started it: until the program
+    /// answers the start, the transcript still says this, which is no news.
+    before: Option<AuthState>,
+    opened: bool,
+    copied: bool,
 }
 
-/// What a sign-in started here with `method` does next, given `pane`'s
-/// transcript.
-pub(in crate::chat) fn next(pane: &ChatPane, method: &str) -> Next {
-    let Some(auth) = pane.session.transcript().auth.as_ref() else {
-        return Next::Forget;
-    };
-    match &auth.state {
-        AuthState::InProgress {
-            method_id,
-            url,
-            user_code,
-            ..
-        } if method_id == method => match url {
-            Some(url) => Next::Open {
-                url: url.clone(),
-                code: user_code.clone(),
-            },
-            None => Next::Wait,
-        },
-        // The program answers a start with progress; until then the card
-        // still shows the methods.
-        AuthState::Required { .. } => Next::Wait,
-        AuthState::InProgress { .. } | AuthState::Failed { .. } => Next::Forget,
+impl Started {
+    pub(in crate::chat) fn new(method: &str, before: Option<&AuthPrompt>) -> Self {
+        Self {
+            method: method.to_owned(),
+            before: before.map(|auth| auth.state.clone()),
+            opened: false,
+            copied: false,
+        }
     }
+
+    pub(in crate::chat) fn method(&self) -> &str {
+        &self.method
+    }
+}
+
+/// What to do now for a sign-in started here.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(in crate::chat) struct Step {
+    /// A page to open.
+    pub(in crate::chat) open: Option<String>,
+    /// A code to copy, before the page opens.
+    pub(in crate::chat) copy: Option<String>,
+    /// Whether to keep watching.
+    pub(in crate::chat) keep: bool,
+}
+
+/// Whether `url` is a sign-in page of the agent named `agent`.
+pub(in crate::chat) fn trusted(agent: &str, url: &str) -> bool {
+    agent
+        .parse::<Agent>()
+        .is_ok_and(|agent| sheprd_client::agent_manage::auth::is_allowed_auth_url(agent, url))
+}
+
+/// Moves `started` on with the transcript's `auth`.
+pub(in crate::chat) fn step(started: &mut Started, auth: Option<&AuthPrompt>) -> Step {
+    let Some(auth) = auth else {
+        return Step::default();
+    };
+    if started.before.as_ref() == Some(&auth.state) {
+        return Step {
+            keep: true,
+            ..Step::default()
+        };
+    }
+    let AuthState::InProgress {
+        method_id,
+        url,
+        user_code,
+        ..
+    } = &auth.state
+    else {
+        return Step::default();
+    };
+    if *method_id != started.method {
+        return Step::default();
+    }
+    let mut step = Step {
+        keep: true,
+        ..Step::default()
+    };
+    // Nothing happens on this computer until the page is the agent's own.
+    let Some(url) = url.as_ref().filter(|url| trusted(&auth.agent, url)) else {
+        return step;
+    };
+    if !started.opened {
+        started.opened = true;
+        step.open = Some(url.clone());
+    }
+    if let Some(code) = user_code
+        && !started.copied
+    {
+        started.copied = true;
+        step.copy = Some(code.clone());
+    }
+    step
 }
 
 impl SheprdWindow {
@@ -53,7 +109,8 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(pane) = self.chats.pane_mut(pane_id) {
-            pane.sign_in_here = Some(method.to_owned());
+            let started = Started::new(method, pane.session.transcript().auth.as_ref());
+            pane.sign_in_here = Some(started);
         }
         self.chat_send(
             pane_id,
@@ -72,27 +129,31 @@ impl SheprdWindow {
     }
 
     /// Opens the page of each sign-in started here once its login gives
-    /// one, copying the code to enter there.
+    /// one, copying the code to enter there as soon as it is known.
     pub(in crate::chat) fn open_chat_sign_in_pages(&mut self, cx: &mut Context<Self>) {
-        let mut open = Vec::new();
+        let mut steps = Vec::new();
         for pane in self.chats.panes_mut() {
-            let Some(method) = pane.sign_in_here.as_deref() else {
+            let ChatPane {
+                sign_in_here,
+                session,
+                ..
+            } = pane;
+            let Some(started) = sign_in_here.as_mut() else {
                 continue;
             };
-            match next(pane, method) {
-                Next::Wait => {}
-                Next::Forget => pane.sign_in_here = None,
-                Next::Open { url, code } => {
-                    pane.sign_in_here = None;
-                    open.push((url, code));
-                }
+            let step = step(started, session.transcript().auth.as_ref());
+            if !step.keep {
+                *sign_in_here = None;
             }
+            steps.push(step);
         }
-        for (url, code) in open {
-            if let Some(code) = code {
+        for step in steps {
+            if let Some(code) = step.copy {
                 cx.write_to_clipboard(ClipboardItem::new_string(code));
             }
-            cx.open_url(&url);
+            if let Some(url) = step.open {
+                cx.open_url(&url);
+            }
         }
     }
 
@@ -122,3 +183,6 @@ impl SheprdWindow {
         true
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -19,7 +19,7 @@ mod attach;
 mod attachments;
 mod menu_keys;
 mod origin_pulls;
-mod sign_in;
+pub(super) mod sign_in;
 pub(super) mod space_title;
 mod submit;
 pub(super) mod visuals;

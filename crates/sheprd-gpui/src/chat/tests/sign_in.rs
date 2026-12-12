@@ -63,7 +63,8 @@ fn a_click_on_the_card_starts_signing_in(cx: &mut TestAppContext) {
     );
     view.read_with(cx, |view, _| {
         let pane = view.chats.panes().next().unwrap();
-        assert_eq!(pane.sign_in_here.as_deref(), Some("device_auth"));
+        let started = pane.sign_in_here.as_ref().unwrap();
+        assert_eq!(started.method(), "device_auth");
     });
 }
 

@@ -65,7 +65,18 @@ impl SheprdWindow {
                     ));
                 }
                 let mut actions: Vec<AnyElement> = Vec::new();
-                if let Some(url) = url.clone() {
+                // A page off the agent's own sign-in sites, which a program on
+                // another computer could name, is shown but never opened.
+                let trusted = url
+                    .clone()
+                    .filter(|url| super::super::window::sign_in::trusted(&auth.agent, url));
+                if let Some(url) = url.as_ref().filter(|_| trusted.is_none()) {
+                    body.push(self.sign_in_note(
+                        &fl!("chat-sign-in-untrusted", url = safe_text(url, 200)),
+                        hues.red,
+                    ));
+                }
+                if let Some(url) = trusted {
                     let label = fl!("chat-sign-in-open");
                     actions.push(
                         self.sign_in_button("chat-sign-in-open", label, true)
