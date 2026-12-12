@@ -140,7 +140,9 @@ fn samples_install_as_personal_scripts_and_wait_for_chosen_repositories(
 fn ticking_a_repository_registers_it_and_unticking_removes_it(cx: &mut gpui::TestAppContext) {
     let (view, cx) = section::window(cx);
     let mut known = status();
-    known.repos = vec!["/repo".to_owned()];
+    // Registered twice, as earlier installs could leave it: unticking the
+    // row removes both, or it would tick itself again.
+    known.repos = vec!["/repo".to_owned(), "/repo/".to_owned()];
     known.scripts.push(ScriptStatus {
         repo: Some("/other".to_owned()),
         ..script("lint", ScriptState::Active)
@@ -169,7 +171,7 @@ fn ticking_a_repository_registers_it_and_unticking_removes_it(cx: &mut gpui::Tes
                 (
                     "repo",
                     Action::RepoRemove {
-                        path: "/repo".to_owned()
+                        paths: vec!["/repo".to_owned(), "/repo/".to_owned()]
                     }
                 ),
             ]
@@ -183,6 +185,13 @@ fn ticking_a_repository_registers_it_and_unticking_removes_it(cx: &mut gpui::Tes
         ["repo", "add", "/other"]
     );
     assert_eq!(
+        Action::RepoRemove {
+            paths: vec!["/a".to_owned(), "/b".to_owned()]
+        }
+        .args(),
+        ["repo", "remove", "/a", "/b"]
+    );
+    assert_eq!(
         Action::InstallSample {
             id: "pr-gate".to_owned(),
             repo: None
@@ -190,4 +199,53 @@ fn ticking_a_repository_registers_it_and_unticking_removes_it(cx: &mut gpui::Tes
         .args(),
         ["install-sample", "pr-gate"]
     );
+}
+
+#[gpui::test]
+fn a_sample_goes_to_every_host_with_chosen_repositories(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = section::window(cx);
+    let mut here = status();
+    here.scripts.clear();
+    let mut personal = script("pr-gate", ScriptState::Active);
+    personal.path = "/home/me/.config/herdr-automate/automations/pr-gate.luau".to_owned();
+    personal.repo = None;
+    here.scripts.push(personal);
+    let mut pi = status();
+    pi.scripts.clear();
+    pi.repos = vec!["/srv/app".to_owned()];
+    let mut idle = status();
+    idle.scripts.clear();
+    idle.repos.clear();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.automations.install_for_test(
+                wanted(Machine::Local, "This computer"),
+                Read::Ready(Arc::new(here)),
+            );
+            view.automations.install_for_test(
+                wanted(Machine::Ssh("pi".into()), "pi"),
+                Read::Ready(Arc::new(pi)),
+            );
+            view.automations.install_for_test(
+                wanted(Machine::Ssh("idle".into()), "idle"),
+                Read::Ready(Arc::new(idle)),
+            );
+            view.show_activity_panel(ActivityPanel::Automations, window, cx);
+            view.automations.mode = super::super::Mode::Samples;
+        });
+    });
+    section::draw(cx);
+
+    view.read_with(cx, |view, _| {
+        let hosts: Vec<&Machine> = view
+            .sample_hosts()
+            .into_iter()
+            .map(|host| &host.machine)
+            .collect();
+        // The host with no chosen repository gets no copy.
+        assert_eq!(hosts, [&Machine::Local, &Machine::Ssh("pi".into())]);
+    });
+    // Installed here but not on pi, so the PR gate still offers Add.
+    assert!(cx.debug_bounds("automations-sample-add-0").is_some());
+    assert!(cx.debug_bounds("automations-sample-added-0").is_none());
 }

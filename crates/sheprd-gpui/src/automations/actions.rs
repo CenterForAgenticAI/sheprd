@@ -31,13 +31,18 @@ pub(crate) enum Action {
         path: String,
     },
     PauseAll,
+    /// Cap the tokens all scripts on the host use per day.
+    SetTokensPerDay {
+        tokens: u64,
+    },
     /// Let automations run on the repository at `path`.
     RepoAdd {
         path: String,
     },
-    /// Stop automations from running on the repository at `path`.
+    /// Stop automations from running on a repository: every path it is
+    /// registered through, its own and its worktrees'.
     RepoRemove {
-        path: String,
+        paths: Vec<String>,
     },
     Resume {
         path: String,
@@ -71,11 +76,17 @@ impl Action {
                     owned.extend(["--repo", repo.as_str()].map(str::to_owned));
                 }
             }
+            Self::SetTokensPerDay { tokens } => owned.extend([
+                "caps".to_owned(),
+                "tokens-per-day".to_owned(),
+                tokens.to_string(),
+            ]),
             Self::RepoAdd { path } => {
                 owned.extend(["repo", "add", path.as_str()].map(str::to_owned))
             }
-            Self::RepoRemove { path } => {
-                owned.extend(["repo", "remove", path.as_str()].map(str::to_owned))
+            Self::RepoRemove { paths } => {
+                owned.extend(["repo", "remove"].map(str::to_owned));
+                owned.extend(paths.iter().cloned());
             }
             Self::Pause { path } => owned.extend(["pause", path.as_str()].map(str::to_owned)),
             Self::PauseAll => owned.extend(["pause", "--all"].map(str::to_owned)),
@@ -155,7 +166,10 @@ impl Action {
 
     /// Whether what changed shows by itself, so success needs no message.
     fn quiet(&self) -> bool {
-        matches!(self, Self::RepoAdd { .. } | Self::RepoRemove { .. })
+        matches!(
+            self,
+            Self::RepoAdd { .. } | Self::RepoRemove { .. } | Self::SetTokensPerDay { .. }
+        )
     }
 
     /// What the button says while the host works on it.
@@ -164,7 +178,9 @@ impl Action {
             Self::Approve { .. } => fl!("automations-doing-approve"),
             Self::InstallSample { .. } => fl!("automations-doing-install-sample"),
             Self::Pause { .. } | Self::PauseAll => fl!("automations-doing-pause"),
-            Self::RepoAdd { .. } | Self::RepoRemove { .. } => fl!("automations-updating"),
+            Self::RepoAdd { .. } | Self::RepoRemove { .. } | Self::SetTokensPerDay { .. } => {
+                fl!("automations-updating")
+            }
             Self::Resume { .. } | Self::ResumeAll => fl!("automations-doing-resume"),
             Self::RunNow { .. } => fl!("automations-doing-run"),
             Self::Start => fl!("automations-doing-start"),
@@ -232,7 +248,11 @@ impl SheprdWindow {
                 self.show_flash(Flash::success(format!("{label}: {}", done.message)), cx);
             }
             Ok(_) => {}
-            Err(error) => self.automation_failed(label, &error, cx),
+            Err(error) => {
+                // A cap the host refused goes back to the one it reports.
+                self.automations.cap_pending.remove(machine);
+                self.automation_failed(label, &error, cx);
+            }
         }
         self.poll_automations(cx);
         cx.notify();

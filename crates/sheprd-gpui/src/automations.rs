@@ -15,6 +15,7 @@
 // i18n: migrated
 
 mod actions;
+pub(super) mod cap;
 mod chat_runs;
 mod clean;
 mod dialog;
@@ -260,6 +261,11 @@ pub(crate) struct Automations {
     pub(crate) filter: Option<Machine>,
     /// Whether the header's list of repositories automations run on is open.
     pub(crate) repos_open: bool,
+    /// Daily token caps moved on the header's slider that the host has not
+    /// reported back yet.
+    pub(crate) cap_pending: HashMap<Machine, u64>,
+    /// Writes the moved cap once the slider rests.
+    cap_commit: Option<Task<()>>,
     /// Set when a press on the button closed the open list, so the click
     /// that follows does not open it again.
     repos_closing: bool,
@@ -411,6 +417,12 @@ impl Automations {
         result: Result<Status, Error>,
         at: SystemTime,
     ) -> Vec<notify::Notice> {
+        // A moved cap shows until the host reports it back.
+        if let Ok(status) = &result
+            && self.cap_pending.get(machine) == Some(&status.caps.max_tokens_per_day)
+        {
+            self.cap_pending.remove(machine);
+        }
         let Some(host) = self.host_mut(machine) else {
             return Vec::new();
         };

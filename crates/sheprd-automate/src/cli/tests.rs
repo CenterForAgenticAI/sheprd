@@ -488,6 +488,32 @@ fn install_sample_without_repo_makes_a_personal_script() {
 }
 
 #[test]
+fn repo_remove_takes_every_path_given() {
+    assert_eq!(
+        parse(args(&["repo", "remove", "/code/app", "/wt/app/pr-1"])).unwrap(),
+        Command::Repo {
+            action: RepoAction::Remove(vec!["/code/app".into(), "/wt/app/pr-1".into()]),
+            json: false,
+        }
+    );
+    assert!(parse(args(&["repo", "remove"])).is_err());
+}
+
+#[test]
+fn parses_the_token_cap() {
+    assert_eq!(
+        parse(args(&["caps", "tokens-per-day", "20000000", "--json"])).unwrap(),
+        Command::SetTokensPerDay {
+            tokens: 20_000_000,
+            json: true,
+        }
+    );
+    assert!(parse(args(&["caps", "tokens-per-day", "lots"])).is_err());
+    assert!(parse(args(&["caps", "agents", "3"])).is_err());
+    assert!(parse(args(&["caps"])).is_err());
+}
+
+#[test]
 fn parses_repeatable_run_now_input_flags_and_refuses_mixed_kinds() {
     let parsed = parse(args(&[
         "run-now",

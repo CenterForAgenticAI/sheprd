@@ -51,6 +51,11 @@ pub enum Command {
     InstallService {
         json: bool,
     },
+    /// Sets the host's daily token cap in its `config.toml`.
+    SetTokensPerDay {
+        tokens: u64,
+        json: bool,
+    },
     Log {
         target: LogTarget,
         json: bool,
@@ -148,7 +153,9 @@ pub enum PersonalAction {
 pub enum RepoAction {
     Add(PathBuf),
     List,
-    Remove(PathBuf),
+    /// One or more paths, such as a repository and the worktrees it was
+    /// also registered through.
+    Remove(Vec<PathBuf>),
 }
 
 /// How far back `usage` looks.
@@ -345,6 +352,18 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
             file: parsed.one("script")?.into(),
             json,
         },
+        "caps" => {
+            match parsed.positional.first().and_then(|word| word.to_str()) {
+                Some("tokens-per-day") => {}
+                Some(other) => return Err(Error::Unexpected(other.to_owned())),
+                None => return Err(Error::Missing("tokens-per-day")),
+            }
+            let tokens = parsed.second("tokens")?;
+            Command::SetTokensPerDay {
+                tokens: os_number("tokens-per-day", &tokens)?,
+                json,
+            }
+        }
         "install-sample" => {
             if parsed.repos.len() > 1 {
                 return Err(Error::Unexpected("--repo".to_owned()));
@@ -430,7 +449,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
                 .map(|action| action.to_string_lossy().into_owned());
             let action = match action.as_deref() {
                 Some("add") => RepoAction::Add(parsed.second("path")?.into()),
-                Some("remove") => RepoAction::Remove(parsed.second("path")?.into()),
+                Some("remove") => {
+                    let paths: Vec<PathBuf> =
+                        parsed.positional.drain(1..).map(PathBuf::from).collect();
+                    if paths.is_empty() {
+                        return Err(Error::Missing("path"));
+                    }
+                    RepoAction::Remove(paths)
+                }
                 Some("list") | None => {
                     parsed.extra(1)?;
                     RepoAction::List

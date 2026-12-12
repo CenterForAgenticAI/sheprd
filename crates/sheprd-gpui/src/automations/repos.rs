@@ -21,19 +21,23 @@ const LIST_MAX_HEIGHT: f32 = 420.;
 /// One row of the checklist: a repository and whether automations run on it.
 pub(super) struct Row {
     target: RepoTarget,
-    /// The registered path that makes it ticked, which unticking removes.
-    registered: Option<String>,
+    /// The registered paths it stands for, which unticking removes: its own
+    /// and any of its worktrees'. Ticked when there is one.
+    registered: Vec<String>,
 }
 
 impl Row {
     /// What clicking it asks the host: to stop running on it when ticked,
     /// else to start.
     pub(super) fn action(&self) -> Action {
-        match &self.registered {
-            Some(path) => Action::RepoRemove { path: path.clone() },
-            None => Action::RepoAdd {
+        if self.registered.is_empty() {
+            Action::RepoAdd {
                 path: self.target.repo.clone(),
-            },
+            }
+        } else {
+            Action::RepoRemove {
+                paths: self.registered.clone(),
+            }
         }
     }
 
@@ -51,7 +55,7 @@ impl SheprdWindow {
         let rows = self.automation_repo_rows();
         let chosen: Vec<&str> = rows
             .iter()
-            .filter(|row| row.registered.is_some())
+            .filter(|row| !row.registered.is_empty())
             .map(|row| row.target.name())
             .collect();
         let summary = match chosen.len() {
@@ -226,7 +230,7 @@ impl SheprdWindow {
         let doing = host.is_some_and(|host| host.doing(&action));
         let waiting = host.is_some_and(|host| host.busy.is_some() && !doing);
         // Shown as it will be at once, while the host writes it down.
-        let checked = row.registered.is_some() != doing;
+        let checked = row.registered.is_empty() == doing;
         let machine = row.target.machine.clone();
         div()
             .id(("automations-repo", index))
@@ -270,9 +274,15 @@ impl SheprdWindow {
                     .automations
                     .host(&target.machine)
                     .and_then(HostState::status)
-                    .and_then(|status| {
-                        status.repos.iter().find(|repo| target.holds(repo)).cloned()
-                    });
+                    .map(|status| {
+                        status
+                            .repos
+                            .iter()
+                            .filter(|repo| target.holds(repo))
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 Row { target, registered }
             })
             .collect()

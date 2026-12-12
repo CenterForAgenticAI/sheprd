@@ -40,7 +40,8 @@ pub fn passes(
 ) -> Result<Spaces, Error> {
     let mut spaces = all(drive, repo, wanted)?;
     if repo.is_none() && wanted.is_none() {
-        spaces.passes.retain(|space| in_repos(space, registered));
+        let roots = roots(registered);
+        spaces.passes.retain(|space| in_repos(space, &roots));
     }
     truncate_over_limit(&mut spaces);
     Ok(spaces)
@@ -56,9 +57,24 @@ pub fn open_spaces(
 ) -> Result<Vec<SpaceValues>, Error> {
     let mut spaces = all(drive, repo, None)?.passes;
     if repo.is_none() {
-        spaces.retain(|space| in_repos(space, registered));
+        let roots = roots(registered);
+        spaces.retain(|space| in_repos(space, &roots));
     }
     Ok(spaces)
+}
+
+/// The main repository root of each registered path: a repository can be
+/// registered through one of its linked worktrees, while a space names the
+/// root its Git common directory belongs to.
+fn roots(registered: &[PathBuf]) -> Vec<PathBuf> {
+    registered
+        .iter()
+        .map(|path| {
+            repo_root_of(path)
+                .map(|root| std::fs::canonicalize(&root).unwrap_or(root))
+                .unwrap_or_else(|| path.clone())
+        })
+        .collect()
 }
 
 /// Whether `space` is a checkout of one of `repos`: personal scripts go

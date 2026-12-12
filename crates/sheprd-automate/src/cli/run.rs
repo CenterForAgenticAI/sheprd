@@ -180,6 +180,7 @@ fn json(command: &Command) -> bool {
         | Command::Disable { json, .. }
         | Command::Enable { json, .. }
         | Command::InstallSample { json, .. }
+        | Command::SetTokensPerDay { json, .. }
         | Command::InstallService { json }
         | Command::Log { json, .. }
         | Command::Pause { json, .. }
@@ -204,6 +205,15 @@ fn json(command: &Command) -> bool {
 fn answer(command: &Command, paths: &Paths) -> Result<Answer> {
     match command {
         Command::Help => Answer::of(super::HELP, &Value::Null),
+        Command::SetTokensPerDay { tokens, .. } => {
+            crate::settings::set_tokens_per_day(&paths.settings(), *tokens)?;
+            Answer::done(
+                format!(
+                    "tokens per day capped at {tokens}; the daemon applies it within 30 seconds"
+                ),
+                None,
+            )
+        }
         Command::Version => Answer::of(
             format!("sheprd-automate {}", daemon::version()),
             &Value::Null,
@@ -282,6 +292,7 @@ fn needs_write_store(command: &Command) -> bool {
         | Command::InstallService { .. }
         | Command::UninstallService { .. }
         | Command::Help
+        | Command::SetTokensPerDay { .. }
         | Command::Version
         | Command::Samples { .. }
         | Command::Steps { .. }
@@ -556,6 +567,7 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
         | Command::Samples { .. }
         | Command::Steps { .. }
         | Command::Check { .. }
+        | Command::SetTokensPerDay { .. }
         | Command::Serve
         | Command::Watch => Answer::of("", &Value::Null),
     }
@@ -656,16 +668,19 @@ fn repo(store: &Store, action: &RepoAction) -> Result<Answer> {
                 None,
             )
         }
-        RepoAction::Remove(path) => {
-            let text = std::fs::canonicalize(path)
-                .map(|repo| repo.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| path.to_string_lossy().into_owned());
-            let message = if store.remove_repo(&text)? {
-                format!("removed {text}")
-            } else {
-                format!("{text} was not added")
-            };
-            Answer::done(message, None)
+        RepoAction::Remove(paths) => {
+            let mut messages = Vec::new();
+            for path in paths {
+                let text = std::fs::canonicalize(path)
+                    .map(|repo| repo.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+                messages.push(if store.remove_repo(&text)? {
+                    format!("removed {text}")
+                } else {
+                    format!("{text} was not added")
+                });
+            }
+            Answer::done(messages.join("; "), None)
         }
     }
 }

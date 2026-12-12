@@ -3,7 +3,7 @@
 //! one-click installation as a personal script, which runs on every
 //! repository chosen in the header once the user reviews and approves it.
 
-use super::{Action, HostState};
+use super::{Action, HostState, Machine};
 use crate::{SheprdWindow, config::corners, i18n::fl};
 use gpui::{prelude::*, *};
 use sheprd_automation::{
@@ -87,7 +87,7 @@ impl SheprdWindow {
     pub(super) fn automations_samples(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let small = self.automation_small();
-        let host = self.sample_host();
+        let hosts = self.sample_hosts();
         let mut body = div()
             .debug_selector(|| "automations-samples".into())
             .p_5()
@@ -114,37 +114,54 @@ impl SheprdWindow {
             );
         }
         for (index, sample) in samples::ALL.iter().enumerate() {
-            body = body.child(self.sample_card(index, sample, host, cx));
+            body = body.child(self.sample_card(index, sample, &hosts, cx));
         }
         body
     }
 
-    /// The host samples are added to: the first one whose
-    /// `herdr-automate` answered, which is this computer when it can.
-    fn sample_host(&self) -> Option<&HostState> {
+    /// The hosts samples are added to: every one that runs automations on
+    /// a chosen repository, so each gets its own copy; with none chosen, this
+    /// computer, or else the first host that answered.
+    pub(super) fn sample_hosts(&self) -> Vec<&HostState> {
         let ready = || {
             self.automations
                 .hosts
                 .iter()
                 .filter(|host| host.status().is_some())
         };
+        let chosen: Vec<&HostState> = ready()
+            .filter(|host| host.status().is_some_and(|status| !status.repos.is_empty()))
+            .collect();
+        if !chosen.is_empty() {
+            return chosen;
+        }
         ready()
             .find(|host| host.machine.is_local())
             .or_else(|| ready().next())
+            .into_iter()
+            .collect()
     }
 
     fn sample_card(
         &self,
         index: usize,
         sample: &'static Sample,
-        host: Option<&HostState>,
+        hosts: &[&HostState],
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
         let small = self.automation_small();
         let copy = localized(sample);
         let expanded = self.automations.sample_expanded == Some(sample.id);
-        let installed = host.and_then(|host| installed_sample_script(host, sample.filename));
+        let installed: Vec<(&HostState, &ScriptStatus)> = hosts
+            .iter()
+            .filter_map(|host| Some((*host, installed_sample_script(host, sample.filename)?)))
+            .collect();
+        let missing: Vec<Machine> = hosts
+            .iter()
+            .filter(|host| installed_sample_script(host, sample.filename).is_none())
+            .map(|host| host.machine.clone())
+            .collect();
         let action = Action::InstallSample {
             id: sample.id.to_owned(),
             repo: None,
@@ -184,40 +201,29 @@ impl SheprdWindow {
                 })),
             );
 
-        if let Some(script) = installed {
-            if script.state == ScriptState::AwaitingApproval
-                && let Some(host) = host
-            {
-                let machine = host.machine.clone();
-                let path = script.path.clone();
-                header = header.child(
-                    self.automation_button(
-                        format!("automations-sample-review-{index}"),
-                        "icons/check.svg",
-                        fl!("automations-review-approve"),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.review_automation(&machine, &path, window, cx);
-                    })),
-                );
-            } else {
-                header = header.child(
-                    self.automation_chip(
-                        fl!("automations-sample-added"),
-                        theme.ink(theme.palette[2]),
-                    )
+        let waiting = installed
+            .iter()
+            .find(|(_, script)| script.state == ScriptState::AwaitingApproval);
+        if !missing.is_empty() {
+            header = header.child(self.sample_add_button(index, &missing, action, cx));
+        } else if let Some((host, script)) = waiting {
+            let machine = host.machine.clone();
+            let path = script.path.clone();
+            header = header.child(
+                self.automation_button(
+                    format!("automations-sample-review-{index}"),
+                    "icons/check.svg",
+                    fl!("automations-review-approve"),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.review_automation(&machine, &path, window, cx);
+                })),
+            );
+        } else if !installed.is_empty() {
+            header = header.child(
+                self.automation_chip(fl!("automations-sample-added"), theme.ink(theme.palette[2]))
                     .debug_selector(move || format!("automations-sample-added-{index}")),
-                );
-            }
-        } else if let Some(host) = host {
-            header = header.child(self.automation_action_button(
-                format!("automations-sample-add-{index}"),
-                "icons/plus.svg",
-                fl!("automations-sample-add"),
-                host,
-                action,
-                cx,
-            ));
+            );
         }
 
         let sample_id = sample.id;
@@ -247,6 +253,39 @@ impl SheprdWindow {
             );
         }
         card
+    }
+
+    /// Adds the sample on every host in `missing`, saying so while any does.
+    fn sample_add_button(
+        &self,
+        index: usize,
+        missing: &[Machine],
+        action: Action,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let hosts: Vec<&HostState> = missing
+            .iter()
+            .filter_map(|machine| self.automations.host(machine))
+            .collect();
+        let doing = hosts.iter().any(|host| host.doing(&action));
+        let busy = hosts.iter().any(|host| host.busy.is_some());
+        let label = if doing {
+            action.doing()
+        } else {
+            fl!("automations-sample-add")
+        };
+        let machines = missing.to_vec();
+        self.automation_button(
+            format!("automations-sample-add-{index}"),
+            "icons/plus.svg",
+            label,
+        )
+        .when(busy && !doing, |button| button.opacity(0.5))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            for machine in &machines {
+                this.automation_action(machine, action.clone(), cx);
+            }
+        }))
     }
 }
 

@@ -25,6 +25,7 @@ Running them on this host:
                              Tokens, CPU and memory
   personal put|remove NAME [--sha256 H]
                              Write (from stdin) or remove a synced personal script
+  caps tokens-per-day N       Cap the tokens all scripts on this host use per day
   repo add|remove|list [PATH]
                              Repositories automations run on: their .herdr/automations
                              are loaded, and personal scripts go through them

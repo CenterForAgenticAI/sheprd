@@ -119,3 +119,28 @@ fn personal_scripts_only_see_spaces_of_registered_repositories() {
     assert!(!in_repos(&space(""), &registered));
     assert!(!in_repos(&space("/code/app"), &[]));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_repository_registered_through_a_worktree_keeps_its_spaces() {
+    let fixture = crate::testing::Fixture::new();
+    let repo = fixture.repo();
+    let worktree = fixture.root().join("linked");
+    crate::testing::git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            &worktree.to_string_lossy(),
+        ],
+    );
+    let roots = roots(std::slice::from_ref(&worktree));
+    let space = SpaceValues {
+        repo: repo.to_string_lossy().into_owned(),
+        ..SpaceValues::default()
+    };
+    assert!(in_repos(&space, &roots), "{roots:?} vs {}", space.repo);
+}
