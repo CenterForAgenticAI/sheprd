@@ -174,3 +174,62 @@ fn finds_running_chats_of_this_server_only() {
         HashMap::from([("mcp:a".to_owned(), TerminalId::new("core:t1").unwrap())])
     );
 }
+
+#[test]
+fn signs_in_on_its_own_once_and_shows_the_notice_only_after() {
+    let mut state = T3 {
+        unpaired: true,
+        ..T3::default()
+    };
+    // Found unpaired: sign in at once, with no notice.
+    assert!(state.signs_in_on_its_own());
+    assert!(!state.notice_wanted(false));
+    state.auto_tried = true;
+    let (_answer, answered) = std::sync::mpsc::sync_channel(1);
+    state.pairing = Some(answered);
+    assert!(!state.signs_in_on_its_own(), "one sign-in at a time");
+    assert!(
+        !state.notice_wanted(false),
+        "its own first try shows nothing"
+    );
+    // It failed: the notice shows, and stays while the user's retry runs.
+    state.pairing = None;
+    state.failure = Some(Failure::NoCommand);
+    assert!(!state.signs_in_on_its_own(), "once per run");
+    assert!(state.notice_wanted(false));
+    let (_answer, answered) = std::sync::mpsc::sync_channel(1);
+    state.pairing = Some(answered);
+    assert!(state.notice_wanted(true));
+    // Put away for the run.
+    state.pairing = None;
+    state.dismissed = true;
+    assert!(!state.notice_wanted(true));
+    // Signed in: nothing to show.
+    let paired = T3::default();
+    assert!(!paired.signs_in_on_its_own());
+    assert!(!paired.notice_wanted(false));
+}
+
+#[test]
+fn runtime_fallback_only_runs_a_version_t3_installed() {
+    let home = tempfile::tempdir().unwrap();
+    let version = home.path().join("runtime/versions/0.1.9");
+    std::fs::create_dir_all(&version).unwrap();
+    std::fs::write(version.join("t3"), b"").unwrap();
+    assert_eq!(
+        worker::runtime_program(home.path(), "0.1.9"),
+        Some(version.join("t3"))
+    );
+    // A version the server names but T3 never installed.
+    assert_eq!(worker::runtime_program(home.path(), "0.2.0"), None);
+    // Anything shaped like a path is refused, whatever exists there.
+    std::fs::create_dir_all(home.path().join("evil")).unwrap();
+    std::fs::write(home.path().join("evil/t3"), b"").unwrap();
+    for version in ["../../evil", "..", ".", "", "0.1.9/../../../evil", "/tmp"] {
+        assert_eq!(
+            worker::runtime_program(home.path(), version),
+            None,
+            "{version}"
+        );
+    }
+}

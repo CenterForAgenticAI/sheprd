@@ -1,8 +1,8 @@
-//! The notice offering to sign in to a T3 Code server found on this
-//! computer. Sheprd runs `t3 auth pairing create` only once the user
-//! presses Connect here.
+//! The notice shown when Sheprd could not sign in to the T3 Code server on
+//! this computer on its own, or T3 later revoked its token: what went
+//! wrong, and a button to try again.
 
-use super::T3;
+use super::{Failure, T3};
 use crate::{
     SheprdWindow,
     i18n::fl,
@@ -16,7 +16,25 @@ impl SheprdWindow {
         if !self.notice_shown(NoticeCard::T3Connect) {
             return None;
         }
-        let pairing = cx.global::<T3>().pairing.is_some();
+        let state = cx.global::<T3>();
+        let pairing = state.pairing.is_some();
+        let (title, detail, action) = match state.failure {
+            Some(Failure::NoCommand) => (
+                fl!("core-terminals-t3-failed"),
+                fl!("core-terminals-t3-failed-no-command"),
+                fl!("core-terminals-t3-retry"),
+            ),
+            Some(Failure::Other) => (
+                fl!("core-terminals-t3-failed"),
+                fl!("core-terminals-t3-failed-detail"),
+                fl!("core-terminals-t3-retry"),
+            ),
+            None => (
+                fl!("core-terminals-t3-signed-out"),
+                fl!("core-terminals-t3-signed-out-detail"),
+                fl!("core-terminals-t3-reconnect"),
+            ),
+        };
         let theme = &self.theme;
         let connect = button(
             theme,
@@ -24,7 +42,7 @@ impl SheprdWindow {
             if pairing {
                 fl!("core-terminals-t3-connecting")
             } else {
-                fl!("core-terminals-t3-connect")
+                action
             },
             Tone::Primary,
             !pairing,
@@ -68,16 +86,8 @@ impl SheprdWindow {
             .shadow_lg()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(fl!("core-terminals-t3-found")),
-            )
-            .child(
-                div()
-                    .text_color(rgb(theme.muted))
-                    .child(fl!("core-terminals-t3-found-detail")),
-            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().text_color(rgb(theme.muted)).child(detail))
             .child(
                 div()
                     .flex()

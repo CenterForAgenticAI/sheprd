@@ -6,9 +6,11 @@
 //!
 //! T3 Code owns its projects and threads: the store holds them only while
 //! the server answers, never saves them, and nothing here changes T3.
-//! Reading needs a token: when a server answers without one, a notice asks
-//! the user before Sheprd runs `t3 auth pairing create` to sign in, as the
-//! plan decides. Every read, sign-in, and start runs on a worker thread.
+//! Reading needs a token: when a server on this computer answers without
+//! one, Sheprd signs in on its own once per run with `t3 auth pairing
+//! create` and says what it imported; only when that fails, or the token is
+//! revoked later, does a notice offer to try again. Every read, sign-in, and
+//! start runs on a worker thread.
 
 mod notice;
 mod worker;
@@ -31,7 +33,15 @@ use std::{
     sync::mpsc::{Receiver, TryRecvError},
     time::{Duration, Instant},
 };
-use worker::{Found, Listing};
+use worker::{Found, Listing, PairError};
+
+/// Why signing in failed, as the notice explains it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// No `t3` command to ask for a pairing code.
+    NoCommand,
+    Other,
+}
 
 /// How often the server is read again.
 const READ_EVERY: Duration = Duration::from_secs(3);
@@ -48,9 +58,16 @@ pub(crate) struct T3 {
     listing: Option<Listing>,
     /// A server answers that Sheprd holds no token for.
     unpaired: bool,
+    /// Sheprd signed in on its own once this run: it does not again, so a
+    /// token the user revoked stays revoked until they reconnect.
+    auto_tried: bool,
+    /// Why the last sign-in failed, for the notice.
+    failure: Option<Failure>,
+    /// Say how much was imported once the next read lists it.
+    announce: bool,
     /// The user put the sign-in notice away for this run.
     dismissed: bool,
-    pairing: Option<Receiver<Result<(), String>>>,
+    pairing: Option<Receiver<Result<(), PairError>>>,
     /// The thread whose chat is starting, and the start.
     opening: Option<(String, Receiver<Result<TerminalId, String>>)>,
     /// A thread the user asked to open while the chat program was still
@@ -63,6 +80,22 @@ pub(crate) struct T3 {
 }
 
 impl Global for T3 {}
+
+impl T3 {
+    /// Whether to sign in now without asking: an unpaired server on this
+    /// computer is the user's own, so once per run Sheprd signs in itself.
+    fn signs_in_on_its_own(&self) -> bool {
+        self.unpaired && !self.auto_tried && self.pairing.is_none()
+    }
+
+    /// Whether the notice shows: the server still has no token for Sheprd
+    /// after it signed in on its own, and the user has not put the notice
+    /// away. A shown notice stays while its retry runs (`shown`); Sheprd's
+    /// own first try shows none.
+    fn notice_wanted(&self, shown: bool) -> bool {
+        self.unpaired && self.auto_tried && !self.dismissed && (self.pairing.is_none() || shown)
+    }
+}
 
 /// `listing` as the store shows it: a workspace per project, in title
 /// order, each with a tab per thread whose chat runs, newest first.
@@ -172,20 +205,33 @@ impl SheprdWindow {
         if let Some(found) = take(&mut cx.global_mut::<T3>().pending, lost) {
             changed |= self.take_t3_read(found, &scope, cx);
         }
-        if let Some(paired) = take(&mut cx.global_mut::<T3>().pairing, lost_worker) {
+        let lost_pairing = || Err(PairError::Failed("the worker ended".to_owned()));
+        if let Some(paired) = take(&mut cx.global_mut::<T3>().pairing, lost_pairing) {
             let state = cx.global_mut::<T3>();
             state.read = None;
             match paired {
                 Ok(()) => {
                     state.unpaired = false;
-                    self.show_flash(Flash::success(fl!("core-terminals-t3-connected")), cx);
+                    state.failure = None;
+                    state.announce = true;
                 }
-                Err(error) => {
+                Err(PairError::NoCommand) => {
+                    tracing::info!("T3 Code answers, but no t3 command to sign in with");
+                    state.failure = Some(Failure::NoCommand);
+                }
+                Err(PairError::Failed(error)) => {
                     tracing::warn!(%error, "Could not sign in to T3 Code");
-                    self.show_flash(Flash::warning(fl!("core-terminals-t3-connect-failed")), cx);
+                    state.failure = Some(Failure::Other);
                 }
             }
             changed = true;
+        }
+        // An unpaired server on this computer is the user's own: sign in
+        // at once, so its threads show without a question. Once per run.
+        let state = cx.global_mut::<T3>();
+        if state.signs_in_on_its_own() {
+            state.auto_tried = true;
+            self.connect_t3(cx);
         }
         let started = match &cx.global::<T3>().opening {
             Some((thread, receiver)) => match receiver.try_recv() {
@@ -232,9 +278,7 @@ impl SheprdWindow {
         }
         self.show_t3_focus(&scope, window, cx);
         let state = cx.global::<T3>();
-        // Whether the sign-in notice shows: a server answers, Sheprd holds
-        // no token for it, and the user has not put the notice away.
-        let notice = state.unpaired && !state.dismissed;
+        let notice = state.notice_wanted(self.core_terminals.t3_notice);
         if notice != self.core_terminals.t3_notice {
             self.core_terminals.t3_notice = notice;
             changed = true;
@@ -247,6 +291,17 @@ impl SheprdWindow {
 
     /// Takes a finished read. Whether the store or the notice changed.
     fn take_t3_read(&mut self, found: Found, scope: &Scope, cx: &mut Context<Self>) -> bool {
+        // Just signed in: say what the first list holds.
+        if let Found::Listed(listing) = &found
+            && std::mem::take(&mut cx.global_mut::<T3>().announce)
+        {
+            let text = fl!(
+                "core-terminals-t3-imported",
+                threads = listing.shell.threads.len(),
+                projects = listing.shell.projects.len()
+            );
+            self.show_flash(Flash::success(text), cx);
+        }
         let state = cx.global_mut::<T3>();
         let was_unpaired = state.unpaired;
         match found {
