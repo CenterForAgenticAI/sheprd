@@ -147,6 +147,7 @@ const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin {
     guest: None,
     spoken: false,
     suggests: true,
+    shortcuts: Vec::new(),
 };
 
 fn epoch(n: u128) -> uuid::Uuid {

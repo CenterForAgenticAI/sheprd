@@ -416,3 +416,8 @@ chat-sign-in-code = Code
 chat-sign-in-untrusted = The sign-in page is not on the agent's own sites, so it was not opened: { $url }
 chat-sign-in-cleared = The sign-in stopped waiting, so what you pasted for it was cleared from the message box.
 chat-sign-in-paste = Paste the { $label } in the message box and press Enter.
+
+# An action button whose link has expired, read by screen readers.
+chat-button-expired = { $label }, expired
+# The tooltip of an action button whose link has expired.
+chat-button-expired-hint = This link has expired
