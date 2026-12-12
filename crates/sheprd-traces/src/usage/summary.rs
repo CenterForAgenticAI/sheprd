@@ -8,6 +8,7 @@ use super::{
     price::{Cost, price},
     project,
 };
+use crate::habits::{MAX_POSTED, clip};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -66,10 +67,11 @@ impl Range {
 }
 
 /// How long one point of the series is.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Bucket {
     Hour,
+    #[default]
     Day,
 }
 
@@ -129,6 +131,7 @@ impl Query {
 
 /// Totals of a span.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Totals {
     pub tokens: Tokens,
     pub processed: i64,
@@ -147,7 +150,8 @@ pub struct Totals {
 }
 
 /// One agent's use within one point of the series.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct AgentPoint {
     pub agent: String,
     pub tokens: i64,
@@ -155,14 +159,16 @@ pub struct AgentPoint {
 }
 
 /// One point of the series, oldest first; empty points are kept.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Point {
     pub start: i64,
     pub agents: Vec<AgentPoint>,
 }
 
 /// One agent's, model's, machine's, or project's part of the span.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Share {
     pub key: String,
     pub label: String,
@@ -176,14 +182,16 @@ pub struct Share {
 }
 
 /// A machine that has usage in the span, for choosing one.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
 pub struct Machine {
     pub id: String,
     pub label: String,
 }
 
 /// One of the span's heaviest sessions.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct TopSession {
     pub id: String,
     pub title: Option<String>,
@@ -196,8 +204,10 @@ pub struct TopSession {
     pub cost: f64,
 }
 
-/// Everything the Usage screens draw for one span.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+/// Everything the Usage screens draw for one span. Every field defaults,
+/// so a phone can post one back for a card.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Summary {
     pub range: Range,
     pub since: i64,
@@ -221,7 +231,64 @@ impl Summary {
     pub fn empty(query: &Query) -> Self {
         fold(query, &[], Totals::default(), Vec::new())
     }
+
+    /// The summary a phone posted back, bounded for drawing: at most
+    /// [`MAX_POINTS`] points, else an error; lists cut to
+    /// [`MAX_POSTED`] and labels to [`MAX_LABEL`](crate::habits::MAX_LABEL)
+    /// characters.
+    pub fn bounded(mut self) -> Result<Self, TooManyPoints> {
+        if self.series.len() > MAX_POINTS {
+            return Err(TooManyPoints);
+        }
+        for point in &mut self.series {
+            point.agents.truncate(MAX_POSTED);
+            for agent in &mut point.agents {
+                clip(&mut agent.agent);
+            }
+        }
+        for shares in [
+            &mut self.agents,
+            &mut self.models,
+            &mut self.hosts,
+            &mut self.projects,
+        ] {
+            shares.truncate(MAX_POSTED);
+            for share in shares {
+                clip(&mut share.key);
+                clip(&mut share.label);
+                if let Some(agent) = &mut share.agent {
+                    clip(agent);
+                }
+            }
+        }
+        self.sessions.truncate(MAX_POSTED);
+        for session in &mut self.sessions {
+            for text in [&mut session.id, &mut session.agent, &mut session.host] {
+                clip(text);
+            }
+            for text in [&mut session.title, &mut session.project]
+                .into_iter()
+                .flatten()
+            {
+                clip(text);
+            }
+        }
+        self.machines.truncate(MAX_POSTED);
+        for machine in &mut self.machines {
+            clip(&mut machine.id);
+            clip(&mut machine.label);
+        }
+        Ok(self)
+    }
 }
+
+/// The most points a summary posted back for a card may hold.
+pub const MAX_POINTS: usize = 400;
+
+/// A summary posted back for a card holds more points than any range has.
+#[derive(Debug, thiserror::Error)]
+#[error("a summary holds at most {MAX_POINTS} points")]
+pub struct TooManyPoints;
 
 /// One session's usage of one model at one speed within a chart bucket.
 #[derive(Clone, Debug)]

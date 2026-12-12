@@ -104,6 +104,7 @@ import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
 import org.sheprd.model.NextStep
+import org.sheprd.model.NextSuggestion
 import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
 import org.sheprd.model.PaneKey
@@ -318,6 +319,10 @@ fun ChatScreen(
     val composerIdle = composerEmpty && !dictation.active
     val nextStep = remember(transcript, composerIdle, dismissedNext) {
         NextStep.shown(transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext)
+    }
+    // A suggested text shortcut shows as its label and sends its text; one this phone lacks is left out.
+    val nextSuggestions = remember(nextStep, settings.shortcuts) {
+        nextStep?.let { NextSuggestion.resolve(it.suggestions, settings.shortcuts) }.orEmpty()
     }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -749,20 +754,28 @@ fun ChatScreen(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     val shownNext = nextStep?.takeUnless { sending }
-                    if (shownNext != null) {
+                    if (shownNext != null && nextSuggestions.isNotEmpty()) {
                         NextStepSuggestions(
-                            suggestions = shownNext.suggestions,
-                            onSend = { text ->
+                            suggestions = nextSuggestions,
+                            onSend = { step ->
                                 if (settings.haptics) {
                                     view.performHapticFeedback(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
                                         else HapticFeedbackConstants.VIRTUAL_KEY,
                                     )
                                 }
-                                submit(text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
+                                // A shortcut counts as used, as when picked in the composer.
+                                step.shortcut?.let { id ->
+                                    scope.launch {
+                                        fleet.repository.updateSettings { s ->
+                                            s.copy(shortcuts = s.shortcuts.recordingUse(id, System.currentTimeMillis()))
+                                        }
+                                    }
+                                }
+                                submit(step.text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
                             },
-                            onEdit = { text ->
-                                draft = text
+                            onEdit = { step ->
+                                draft = step.text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },

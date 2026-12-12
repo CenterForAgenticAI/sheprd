@@ -182,6 +182,9 @@ pub(crate) struct SheprdWindow {
     pub(crate) catalog: endpoint::Catalog,
     pub(crate) cell_width: f32,
     /// The chats holding an unsent draft, on any listed host.
+    /// The soonest a drawn action button's link expires, in Unix seconds:
+    /// the tick redraws then, so the button shows it no longer opens.
+    pub(crate) chat_button_expiry: std::cell::Cell<Option<u64>>,
     pub(crate) chat_drafts: std::sync::Arc<crate::chat::drafts::Marks>,
     /// Section keys the user hid from the chat right sidebar.
     pub(crate) chat_rail_hidden: Vec<String>,
@@ -735,6 +738,12 @@ impl SheprdWindow {
             cx.notify();
         }
         if self.project_activity.take_changed() {
+            cx.notify();
+        }
+        if let Some(expiry) = self.chat_button_expiry.get()
+            && crate::palette::unix_now() >= expiry
+        {
+            self.chat_button_expiry.set(None);
             cx.notify();
         }
         if let Some(chrome) = self.sidebar_preferences.as_mut().and_then(|p| p.loaded()) {

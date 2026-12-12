@@ -7,8 +7,10 @@ import SwiftUI
 /// hours under You. Cost and Tokens have one Machine picker: all machines
 /// adds every computer up, and one machine is read from the computer that
 /// counts it, since computers sync each other's traces. You reads one
-/// computer's history, picked on its own. A summary already read shows at
-/// once, and the last one stays, dimmed, while another is read.
+/// computer's history, or all of them added up, picked on its own. Share
+/// posts a card of what the tab shows: the cost card on Cost and Tokens,
+/// the You card elsewhere. A summary already read shows at once, and the
+/// last one stays, dimmed, while another is read.
 struct UsageScreen: View {
     enum Tab: String, CaseIterable, Identifiable {
         case cost = "Cost"
@@ -32,7 +34,8 @@ struct UsageScreen: View {
     @State private var range: UsageSummary.Range = .month
     /// The You page's range; it reaches a year, which Cost and Tokens don't.
     @State private var youRange: YouSummary.Range = .month
-    /// The computer You reads; nil follows the first online one.
+    /// The computer You reads; nil reads all of them when more than one is
+    /// paired, else follows the first online one.
     @State private var device: String?
     /// The picked machine's host id, across all computers; nil for all.
     @State private var host: String?
@@ -49,7 +52,7 @@ struct UsageScreen: View {
             case .limits:
                 ProvidersLimitsList { controls.padding(.bottom, 4) }
             case .you:
-                UsageYouPage(computer: selectedComputer, range: youRange) { controls }
+                UsageYouPage(source: youSource, range: youRange) { controls }
             case .cost, .tokens:
                 summaryScroll
             }
@@ -57,10 +60,7 @@ struct UsageScreen: View {
         .navigationTitle("Usage")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // On every tab: shares the You card of the picked computer.
-            ToolbarItem(placement: .topBarTrailing) {
-                YouShareButton(computer: selectedComputer, range: youRange)
-            }
+            ToolbarItem(placement: .topBarTrailing) { shareButton }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task { await refresh() }
@@ -269,6 +269,42 @@ struct UsageScreen: View {
         }
     }
 
+    // MARK: Share
+
+    /// Cost and Tokens share the cost card of the summary shown; You and
+    /// Limits share the You card of the You page's source and range.
+    @ViewBuilder
+    private var shareButton: some View {
+        if tab.metric != nil {
+            let summary = combining ? store.combined(range, devices: model.shownComputers.map(\.device)).summary : displayed
+            let computers = cardComputers(combining ? model.shownComputers : selectedComputer.map { [$0] } ?? [])
+            UsageShareButton(enabled: summary != nil && !computers.isEmpty, hint: "Shares a card of what your agents spent") {
+                if let summary {
+                    CostShareSheet(summary: summary, source: costCardSource, computers: computers)
+                }
+            }
+        } else {
+            let computers = cardComputers(model.shownComputers.filter { youSource?.devices.contains($0.device) ?? false })
+            UsageShareButton(enabled: youSource != nil && !computers.isEmpty, hint: "Shares a card of your use of Sheprd") {
+                if let youSource {
+                    YouShareSheet(source: youSource, range: youRange, computers: computers)
+                }
+            }
+        }
+    }
+
+    /// The online ones of `computers`, as cards name them.
+    private func cardComputers(_ computers: [Computer]) -> [CardComputer] {
+        computers.filter { ProviderUsageCache.isOnline($0, in: model) }
+            .map { CardComputer(device: $0.device, name: model.displayName($0)) }
+    }
+
+    /// Who drew the cost summary shown and of what, for the card store.
+    private var costCardSource: String {
+        if combining { return "all/\(range.rawValue)" }
+        return "\(selectedComputer?.device ?? "")/\(range.rawValue)/\(host ?? "all")"
+    }
+
     // MARK: Controls
 
     private var controls: some View {
@@ -294,8 +330,9 @@ struct UsageScreen: View {
         .padding(.top, 8)
     }
 
-    /// You's computer picker, or Cost and Tokens' one Machine picker: all
-    /// machines, or one of every computer's machines, each listed once.
+    /// You's computer picker, all computers first, or Cost and Tokens' one
+    /// Machine picker: all machines, or one of every computer's machines,
+    /// each listed once.
     @ViewBuilder
     private var sourcePickers: some View {
         let computers = model.shownComputers
@@ -304,15 +341,17 @@ struct UsageScreen: View {
                 HStack(spacing: 8) {
                     Menu {
                         Picker("Computer", selection: computerBinding) {
+                            Text("All computers").tag("")
                             ForEach(computers) { computer in
                                 Text(model.displayName(computer)).tag(computer.device)
                             }
                         }
                     } label: {
-                        pickerLabel(
-                            selectedComputer.map(model.displayName) ?? "Computer",
-                            symbol: "desktopcomputer"
-                        )
+                        if case .all = youSource {
+                            pickerLabel("All computers", symbol: "desktopcomputer")
+                        } else {
+                            pickerLabel(selectedComputer.map(model.displayName) ?? "Computer", symbol: "desktopcomputer")
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -356,13 +395,14 @@ struct UsageScreen: View {
         .background(Color(.secondarySystemGroupedBackground), in: Capsule())
     }
 
-    /// The You computer picker's binding: the picked computer, else the
-    /// one followed.
+    /// The You computer picker's binding: empty for all computers, else
+    /// the picked computer, or the one followed.
     private var computerBinding: Binding<String> {
         Binding {
-            selectedComputer?.device ?? ""
+            if case .all = youSource { return "" }
+            return selectedComputer?.device ?? ""
         } set: { picked in
-            device = picked
+            device = picked.isEmpty ? nil : picked
         }
     }
 
@@ -450,13 +490,17 @@ struct UsageScreen: View {
         return shown.summary
     }
 
-    private var youKey: YouSummaryStore.Key? {
-        selectedComputer.map { YouSummaryStore.Key(device: $0.device, range: youRange) }
+    /// Whose history You shows: all computers when more than one is paired
+    /// and none is picked, else the picked or followed one.
+    private var youSource: YouSource? {
+        let computers = model.shownComputers
+        if computers.count > 1, device == nil { return .all(computers.map(\.device)) }
+        return selectedComputer.map { .one($0.device) }
     }
 
     private var busy: Bool {
         if tab == .limits { return limits.refreshing }
-        if tab == .you { return youKey.flatMap { you.entries[$0]?.loading } ?? false }
+        if tab == .you { return youSource.map { you.loading($0, range: youRange) } ?? false }
         if combining || machineAcross, store.combinedLoading(range, devices: model.shownComputers.map(\.device)) {
             return true
         }
@@ -469,7 +513,11 @@ struct UsageScreen: View {
             return
         }
         if tab == .you {
-            if let youKey { await you.load(youKey, model: model) }
+            guard let youSource else { return }
+            let online = model.shownComputers
+                .filter { youSource.devices.contains($0.device) && ProviderUsageCache.isOnline($0, in: model) }
+                .map(\.device)
+            await you.load(youSource, range: youRange, online: online, model: model, force: true)
             return
         }
         async let plans: Void = limits.loadAll(model: model, forceRefresh: false)
