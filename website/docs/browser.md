@@ -62,7 +62,7 @@ When the agent takes the notes, its tab comes forward so you see it pick them up
 
 ### Results from a page
 
-A local page can queue a result for its agent, such as the mockup variant you picked, with `herdr.send(summary, data)`. It appears in the notes panel as **Page result** and goes to the agent only when you press Send. The summary is one line of at most 300 characters; data over 8 KB is refused.
+A local page can queue a result for its agent, such as the mockup variant you picked, with `sheprd.send(summary, data)`. It appears in the notes panel as **Page result** and goes to the agent only when you press Send. The summary is one line of at most 300 characters; data over 8 KB is refused.
 
 ## Local pages
 

@@ -56,6 +56,10 @@ struct UsageScreen: View {
         .navigationTitle("Usage")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // On every tab: shares the You card of the picked computer.
+            ToolbarItem(placement: .topBarTrailing) {
+                YouShareButton(computer: selectedComputer, range: youRange)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task { await refresh() }

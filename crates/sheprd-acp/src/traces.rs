@@ -77,6 +77,8 @@ pub(crate) enum Command {
         host: Option<String>,
         /// Where to write the share card, a PNG.
         card: Option<std::path::PathBuf>,
+        /// How the card looks.
+        design: sheprd_traces::habits::card::Design,
         json: bool,
     },
 }
@@ -241,6 +243,7 @@ pub(crate) fn run(command: Command) -> Result<()> {
             range,
             host,
             card,
+            design,
             json,
         } => {
             let offset = i64::from(chrono::Local::now().offset().local_minus_utc()) * 1000;
@@ -251,7 +254,7 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 summary.app = counts.totals(&query.date(query.since), &query.date(query.until));
             }
             if let Some(path) = card {
-                let png = sheprd_traces::habits::card::png(&summary)?;
+                let png = sheprd_traces::habits::card::png(&summary, design)?;
                 std::fs::write(&path, png)
                     .with_context(|| format!("could not write {}", path.display()))?;
             }

@@ -914,7 +914,8 @@ jobs:
        (needs.validate.outputs.windows_signed == 'false' && needs.windows-sign.result == 'skipped' &&
         needs.windows-smoke.result == 'skipped'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Downloads take about five minutes; the rest leaves Sigstore's retries room.
+    timeout-minutes: 60
     environment: release
     permissions:
       contents: read

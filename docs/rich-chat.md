@@ -325,9 +325,14 @@ Turn on **Automatically rename spaces** in Settings > Chat, or run
 the background once an attached agent chat completes a round trip with enough
 context. It is off by default.
 
-- Naming runs a standalone background Claude process (`sheprd_client::one_shot::ask_stdin`)
-  over a bounded excerpt of the space's chat transcripts. Nothing is sent to
-  the ACP agent or its conversation.
+- Naming runs a standalone background process (`sheprd_client::one_shot::ask_agent`)
+  over a bounded excerpt of the space's chat transcripts: Codex for a Codex
+  chat (no shell, no user configuration or MCP servers, falling back to Claude
+  when it cannot answer), Claude otherwise. Nothing is sent to the ACP agent or
+  its conversation.
+- A new worktree's space is named from its first prompt as it is sent. That
+  name stands in until the agent answers, so the space is still renamed then;
+  a name the person gives it, in any window, is never replaced.
 - If the first round trip does not yet have enough context (for example, a brief
   greeting or setup message), the background agent replies `NONE` and Sheprd
   waits for the next completed round trip to try again, up to 3 attempts total.
@@ -765,6 +770,14 @@ source is selectable text while **Source** shows it. With **Chat diagrams**
 (`[features] chat_diagrams`) off, no fence is parsed and each stays a code
 block; turning it back on prepares every open chat's messages again.
 
+The iPhone and iPad app and the Android app draw the same diagrams with the
+same crate, through `sheprd-fleet-ffi`'s `diagram` call, in the light or dark
+palette: a closed fence the desktop would draw shows as a picture with the
+same caps and the same **Diagram** | **Source** switch and **Copy**, at most
+480 points tall, and opens full screen to zoom when tapped. The phone measures
+labels with an average width rather than the font, so a label may sit a little
+looser or tighter in its box than on the desktop.
+
 An agent's `html` block runs as a live page in its message, so a mockup or
 demo can be hovered, clicked, and typed in where the agent wrote it. **HTML
 blocks** (`chat.render_html`) picks how it starts: `always` (the default) loads
@@ -783,7 +796,7 @@ cannot navigate away from its own page, so it reaches no host nobody chose.
 **Show page** and **Render webpage** load a page with network, as a local
 browser tab gets. A live page starts 420 points tall, then fits its content between 96 and 900
 points and scrolls past that. A script Sheprd adds reports the height. When
-the page calls `herdr.send(summary, data)`, for example to report the variant
+the page calls `sheprd.send(summary, data)`, for example to report the variant
 the person picked, **Add result to message** appears on the page's bar, a
 newer result replacing an older one. Clicking it puts the result in the chat's
 message box below anything already typed, for the person to review and send.
@@ -898,19 +911,19 @@ prompt flow. Rendering or editing a native card cannot run code, submit a
 prompt or answer a permission request. Existing CLI sessions and read-only mirrors cannot submit widget actions.
 
 A closed `sheprd-luau` fence in an agent message runs a Luau component in place:
-a mod's main chunk, `herdr.mod { init, update, view }`, drawn with the
+a mod's main chunk, `sheprd.mod { init, update, view }`, drawn with the
 [mod elements](mods.md#elements) (rows, text, buttons, tables, charts, diagrams,
 fields, and the rest).
 A button's or toggle's `msg` goes to the component's `update`, and
-`herdr.timer` allows at most one pending timer per component (cleared on
+`sheprd.timer` allows at most one pending timer per component (cleared on
 error). Timers may keep a component running for 5 seconds altogether; after
-that they need a click to run again. `herdr.send(summary, data)` returned from `update` after a click puts
+that they need a click to run again. `sheprd.send(summary, data)` returned from `update` after a click puts
 one result per click in the chat's message box for the person to send (with
 data over 8 KB as JSON left out); one returned after a timer is dropped.
 A component runs in the mods' sandbox under tighter budgets than
 user-installed mods (100,000 interrupt checks and 2 MiB of memory per call,
 and at most 400 elements), on one shared thread, and sees no app state;
-`herdr.run` does nothing there. A message holds at most four cards and
+`sheprd.run` does nothing there. A message holds at most four cards and
 components together, and a component's source is at most 32 KB. A component
 that fails shows its error and **Run again**. At most 16 run at once across
 the app: starting another pauses the oldest, which **Run again** starts over.
@@ -946,17 +959,17 @@ diagram as its source. Components run on a thread of their own there, never the
 one that draws the app. Their timers only run while the chat is on screen. At
 most 16 components run at once, in each chat on iOS and across all chats on
 Android. Both load `design/components/kit.luau`, which provides
-`herdr` and `@herdr/ui`; `design/components/fixtures` holds the cases the
+`sheprd` (also `herdr`) and `@sheprd/ui`; `design/components/fixtures` holds the cases the
 desktop, iOS, and Android tests replay, and `UPDATE_FIXTURES=1 cargo test -p
 sheprd-mods phone` writes their answers again. Text from elsewhere, such as a
 pull request's description, never runs: it shows as code.
 
 ```sheprd-luau
-local ui = require("@herdr/ui")
-return herdr.mod {
+local ui = require("@sheprd/ui")
+return sheprd.mod {
   init = function() return { pick = "A" } end,
   update = function(state, msg)
-    if msg == "send" then return state, { herdr.send("Picked " .. state.pick) } end
+    if msg == "send" then return state, { sheprd.send("Picked " .. state.pick) } end
     state.pick = msg
     return state
   end,
@@ -1376,6 +1389,27 @@ permissions, so it may ask before it runs a command. An older `sheprd-acp`
 on this computer or an SSH host cannot be a finder, and the desktop says so;
 an older computer asked by a phone starts an ordinary chat from the prompt
 alone.
+
+### Quick questions
+
+On an iPhone, **Ask anything** in the bar above the tabs takes a question
+with no project. It starts the same temporary chat as a finder, with
+`"ask": true` in its file, and the agent is told to answer directly
+(`context::find::ask`). Picking a project in the composer starts an ordinary
+chat in a new worktree of it instead. `GET /api/v2/new` says `"asks": true`
+when the computer knows these; an older one gets an ordinary chat in the home
+folder, which does not close by itself.
+
+The person may also ask it to find or open something, such as "find the
+workspace about billing". The agent has the finder's list and its rules. When
+one clearly fits, its whole answer is that one Markdown link, and the phone
+opens it (`AskQuestion.answer(in:)`, `AppModel.followAnswer`): only for a chat
+it asked itself, while that chat is on screen, once for each answer, and only
+a screen it lists. An answer that comes while the app is in the background,
+locked, or covered by a sheet waits until the chat is seen. Names the agent
+read may steer its answer, so this follows **Let agents open screens** for the
+chat's computer. With that off, with any word beside the link, or with more
+than one, they stay links to tap, as they do on every other client.
 
 ## Existing CLI sessions
 

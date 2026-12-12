@@ -276,10 +276,11 @@ Usage:
                         reads and each chat prompt's model and thinking level;
                         --factors prints what each model and thinking level
                         costs in plan credit, learned from the last 14 days.
-  sheprd-acp traces habits [--range 7d|30d|90d|365d] [--host ID] [--card FILE] [--json]
+  sheprd-acp traces habits [--range 7d|30d|90d|365d] [--host ID] [--card FILE]
+                         [--design classic|receipt|story|grid] [--json]
                         Your prompts, estimated hours, streaks, and the app's
                         own counts, from every session the index holds; --card
-                        writes the share card as a PNG.
+                        writes the share card as a PNG in --design's look.
   sheprd-acp traces peers [--json]
                         Last acknowledged replication progress for each host route.
   sheprd-acp traces exchange

@@ -9,7 +9,7 @@
 //!
 //! A page starts [`PAGE_HEIGHT`] tall and then fits what it holds, between
 //! [`MIN_HEIGHT`] and [`MAX_HEIGHT`], scrolling past that: a script the app
-//! adds reports its height. What its `herdr.send` gives waits on the page's
+//! adds reports its height. What its `sheprd.send` gives waits on the page's
 //! bar until the person adds it to the chat's message box (`posted`).
 //!
 //! A page in a message lies beneath the window's drawing on macOS, so the
@@ -68,7 +68,7 @@ pub(crate) struct ChatPage {
     pub(crate) id: TabId,
     /// How tall it draws, from what it last reported.
     pub(crate) height: f32,
-    /// The last result it sent with `herdr.send`, as message-box text,
+    /// The last result it sent with `sheprd.send`, as message-box text,
     /// until the person adds it.
     pub(crate) result: Option<String>,
 }

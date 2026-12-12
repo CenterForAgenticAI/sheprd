@@ -111,10 +111,42 @@ private struct CatalogAccount: View {
                 }
             }
             // The tab bar's accessory, as it draws over the tabs.
-            NewWorkspaceAccessory()
+            AskAccessory(agent: "claude", ask: {}, create: {})
                 .frame(height: Tokens.Size.tapTargetIOS)
                 .glassEffect(.regular, in: .capsule)
+            // The choices under the quick question's field.
+            HStack(spacing: Tokens.Space.s) {
+                ChoiceChip(title: "No project") { Image(systemName: "bubble.left").foregroundStyle(.secondary) }
+                ChoiceChip(title: "Claude") { AgentIcon(agent: "claude", size: Tokens.Size.agentIconSmall) }
+            }
         }
+    }
+}
+
+/// The ribbon of a chat named after its latest prompt, closed and open.
+private struct CatalogPromptTitle: View {
+    @State private var open = true
+    @State private var favorite = false
+
+    var body: some View {
+        CatalogSection(title: "Prompt title", note: "For a chat named after its latest prompt. One line that stays put; a tap opens the whole prompt.") {
+            ribbon(open: false, toggle: {})
+            ribbon(open: open) { withAnimation(.timingCurve(Tokens.Easing.standard, duration: Tokens.Motion.quick)) { open.toggle() } }
+        }
+    }
+
+    private func ribbon(open: Bool, toggle: @escaping () -> Void) -> some View {
+        PromptTitleRibbon(
+            title: "Fix the widget refresh and open a pull request once…",
+            subtitle: "Claude · Opus 5.5 · Default",
+            prompt: "Fix the widget refresh and open a pull request once the tests pass. Keep the timeline when the app is in the background.",
+            open: open,
+            favorite: favorite,
+            toggle: toggle,
+            reveal: {},
+            openSession: {},
+            toggleFavorite: { favorite.toggle() }
+        )
     }
 }
 
@@ -123,6 +155,21 @@ struct CatalogSurfaces: View {
     @State private var fitted = false
     @State private var large = false
     @State private var forgetting = false
+    @State private var design: YouCardDesign = .receipt
+    @State private var readingDesign: YouCardDesign = .classic
+
+    /// The demo's bundled card of each design, read once.
+    @MainActor private static let samples: [YouCardDesign: UIImage] = Dictionary(
+        uniqueKeysWithValues: YouCardDesign.allCases.compactMap { design in
+            Bundle.main.url(forResource: design.demoResource, withExtension: "png")
+                .flatMap { UIImage(contentsOfFile: $0.path) }
+                .map { (design, $0) }
+        }
+    )
+
+    private static func sampleCard(_ design: YouCardDesign) -> CardPreviewPhase {
+        samples[design].map { .ready($0) } ?? .failed("No sample card")
+    }
 
     var body: some View {
         CatalogPageScroll {
@@ -148,6 +195,7 @@ struct CatalogSurfaces: View {
                 BannerCard(symbol: "exclamationmark.octagon.fill", tint: .red, title: "Update Sheprd before Friday",
                            message: "", primary: SurfaceAction(label: "Read More") {}, dismiss: {})
             }
+            CatalogPromptTitle()
             CatalogSection(title: "Toasts", note: "Shown at once; anything over a second says its step and how long it has run.") {
                 ToastCapsule(lead: .symbol("wifi.slash", .orange), title: "studio is offline") { Text("Showing chats as of 9:41") }
                 ToastCapsule(lead: .progress, title: "Creating relay-fix") { Text("Git is checking out files · 3 s").monospacedDigit() }
@@ -162,6 +210,20 @@ struct CatalogSurfaces: View {
                            message: "Start an agent on a paired computer and it shows up here.",
                            primary: SurfaceAction(label: "New chat") {}, secondary: SurfaceAction(label: "Explore the demo") {})
                     .frame(minHeight: 280)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(
+                title: "Card design picker",
+                note: "Swipe or pick a design; the last one shared is picked first. Cards are read as their page comes near."
+            ) {
+                CardDesignPicker(selection: $design, phase: Self.sampleCard, load: { _ in }, share: {})
+                    .padding(.vertical, Tokens.Space.l)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(title: "Card design picker, reading", note: "Placeholders keep each design's shape; Share shows its progress.") {
+                CardDesignPicker(selection: $readingDesign, phase: { _ in .loading }, load: { _ in },
+                                 preparing: true, note: "Reading your history…", share: {})
+                    .padding(.vertical, Tokens.Space.l)
                     .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
             }
             CatalogSection(title: "Sheets and alerts", note: "Short choices fit their content; forms open large. A destructive alert's button names what it does.") {

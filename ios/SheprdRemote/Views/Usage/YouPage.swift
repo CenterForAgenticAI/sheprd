@@ -63,9 +63,6 @@ struct UsageYouPage<Controls: View>: View {
         } else if let summary = displayed {
             let stale = entry?.summary == nil
             let failed = entry?.error != nil
-            // Waits for the range's own summary, so the text matches the card.
-            YouShareButton(device: computer.device, summary: summary)
-                .disabled(stale)
             VStack(alignment: .leading, spacing: 14) {
                 YouSections(summary: summary)
             }

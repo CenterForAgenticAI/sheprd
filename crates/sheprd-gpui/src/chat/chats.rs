@@ -715,7 +715,7 @@ pub(crate) struct Chats {
     /// given back when it attaches again.
     parked: HashMap<Target, Vec<std::path::PathBuf>>,
     /// Textures of panes no longer attached, for the window to drop.
-    released: Vec<std::sync::Arc<gpui::RenderImage>>,
+    released: room::Released,
     /// Chats being continued in the panes Herdr restored.
     pub(super) restore: super::restore::Restore,
     pub(super) age_clock: super::text::AgeClock,
@@ -908,7 +908,7 @@ impl Chats {
         used
     }
 
-    pub(crate) fn take_released(&mut self) -> Vec<std::sync::Arc<gpui::RenderImage>> {
+    pub(crate) fn take_released(&mut self) -> room::Released {
         std::mem::take(&mut self.released)
     }
 
