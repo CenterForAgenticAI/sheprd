@@ -259,6 +259,8 @@ pub(crate) struct Automations {
     pub(crate) filter: Option<Machine>,
     /// Selected target `(machine, repo)` in the Samples view.
     pub(crate) sample_repo: Option<(Machine, String)>,
+    /// The Samples view's open repository list.
+    pub(crate) sample_picker: Option<crate::dropdown::Dropdown>,
     /// Which built-in sample has its Luau script preview expanded.
     pub(crate) sample_expanded: Option<&'static str>,
     pub(crate) runs: HashMap<(Machine, i64), Loaded<RunDetail>>,

@@ -3,20 +3,24 @@
 //! one-click installation into a repository (where the user reviews and
 //! approves them before anything runs).
 
+mod targets;
+
 use super::{Action, HostState, Machine};
-use crate::{SheprdWindow, config::corners, i18n::fl};
+use crate::{
+    SheprdWindow,
+    config::corners,
+    dropdown::{self, Dropdown},
+    i18n::fl,
+};
 use gpui::{prelude::*, *};
 use sheprd_automation::{
     report::{ScriptState, ScriptStatus},
     samples::{self, Sample},
 };
+use targets::{RepoTarget, Targets};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct RepoTarget {
-    machine: Machine,
-    host_label: String,
-    repo: String,
-}
+/// The target picker's id and debug selector.
+const PICKER: &str = "automations-sample-repo";
 
 struct LocalizedSample {
     name: String,
@@ -94,18 +98,19 @@ impl SheprdWindow {
     pub(super) fn automations_samples(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let small = self.automation_small();
-        let targets = self.sample_repo_targets();
-        let selected = self
+        let (targets, focused) = self.sample_repo_targets();
+        let selected_index = self
             .automations
             .sample_repo
             .as_ref()
             .and_then(|(machine, repo)| {
                 targets
                     .iter()
-                    .find(|target| target.machine == *machine && target.repo == *repo)
+                    .position(|target| target.machine == *machine && target.repo == *repo)
             })
-            .or_else(|| targets.first())
-            .cloned();
+            .or(focused)
+            .or((!targets.is_empty()).then_some(0));
+        let selected = selected_index.and_then(|index| targets.get(index));
 
         let mut body = div()
             .debug_selector(|| "automations-samples".into())
@@ -119,23 +124,24 @@ impl SheprdWindow {
                     .text_color(rgb(theme.subtext()))
                     .child(fl!("automations-samples-intro")),
             )
-            .child(self.sample_target_picker(&targets, selected.as_ref(), cx));
+            .child(self.sample_target_picker(&targets, selected_index, cx));
 
         for (index, sample) in samples::ALL.iter().enumerate() {
-            body = body.child(self.sample_card(index, sample, selected.as_ref(), cx));
+            body = body.child(self.sample_card(index, sample, selected, cx));
         }
         body
     }
 
+    /// One dropdown of the repositories, rather than a chip for each.
     fn sample_target_picker(
         &self,
         targets: &[RepoTarget],
-        selected: Option<&RepoTarget>,
+        selected: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
         let small = self.automation_small();
-        if targets.is_empty() {
+        let Some(selected) = selected.filter(|index| *index < targets.len()) else {
             return div()
                 .debug_selector(|| "automations-samples-no-repo".into())
                 .px_3()
@@ -145,48 +151,68 @@ impl SheprdWindow {
                 .text_size(small)
                 .text_color(rgb(theme.muted))
                 .child(fl!("automations-samples-no-repo"));
-        }
-        let mut chips = div().flex().flex_wrap().items_center().gap_2();
-        for (index, target) in targets.iter().enumerate() {
-            let active = selected == Some(target);
-            let machine = target.machine.clone();
-            let repo = target.repo.clone();
-            let label = repo_chip_label(&target.host_label, &target.repo, targets.len() > 1);
-            chips = chips.child(
+        };
+        let choices = targets::choices(targets);
+        let current = choices[selected].clone();
+        let picks: Vec<(Machine, String)> = targets
+            .iter()
+            .map(|target| (target.machine.clone(), target.repo.clone()))
+            .collect();
+        let view = cx.entity().downgrade();
+        let (opener, picker, closer) = (view.clone(), view.clone(), view);
+        let face = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .child(
                 div()
-                    .id(SharedString::from(format!(
-                        "automations-sample-repo-{index}"
-                    )))
-                    .debug_selector(move || format!("automations-sample-repo-{index}"))
-                    .px(px(10.))
-                    .h(px(24.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(corners::CONTROL))
-                    .border_1()
-                    .border_color(rgb(if active {
-                        theme.primary()
-                    } else {
-                        theme.active
-                    }))
-                    .when(active, |el| {
-                        el.bg(rgb(theme.active)).font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .cursor_pointer()
-                    .text_size(small)
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.automations.sample_repo = Some((machine.clone(), repo.clone()));
-                        cx.notify();
-                    })),
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(current.label),
+            )
+            .children(
+                current
+                    .detail
+                    .map(|detail| div().truncate().text_color(rgb(theme.muted)).child(detail)),
             );
-        }
+        let button = dropdown::dropdown(
+            theme,
+            PICKER,
+            face,
+            true,
+            self.automations.sample_picker.as_ref(),
+            move |window, cx| {
+                let _ = opener.update(cx, |this, cx| {
+                    let list = Dropdown::open(PICKER, choices.clone(), selected, window, cx);
+                    this.automations.sample_picker = Some(list);
+                    cx.notify();
+                });
+            },
+            move |index, _, cx| {
+                let _ = picker.update(cx, |this, cx| {
+                    if let Some(pick) = picks.get(index) {
+                        this.automations.sample_repo = Some(pick.clone());
+                    }
+                    this.automations.sample_picker = None;
+                    cx.notify();
+                });
+            },
+            move |_, cx| {
+                let _ = closer.update(cx, |this, cx| {
+                    this.automations.sample_picker = None;
+                    cx.notify();
+                });
+            },
+        )
+        .text_size(small)
+        .max_w(px(420.));
         div()
             .flex()
-            .flex_col()
-            .gap_2()
+            .items_center()
+            .gap_3()
             .child(self.automation_title(fl!("automations-samples-repo")))
-            .child(chips)
+            .child(button)
     }
 
     fn sample_card(
@@ -307,39 +333,10 @@ impl SheprdWindow {
         card
     }
 
-    fn sample_repo_targets(&self) -> Vec<RepoTarget> {
-        let mut targets = Vec::<RepoTarget>::new();
-        let mut push_unique = |host: &HostState, repo: &str| {
-            let trimmed = repo.trim();
-            if trimmed.is_empty() {
-                return;
-            }
-            if !targets
-                .iter()
-                .any(|known| known.machine == host.machine && known.repo == trimmed)
-            {
-                targets.push(RepoTarget {
-                    machine: host.machine.clone(),
-                    host_label: host.label.clone(),
-                    repo: trimmed.to_owned(),
-                });
-            }
-        };
-
-        for host in &self.automations.hosts {
-            let Some(status) = host.status() else {
-                continue;
-            };
-            for repo in &status.repos {
-                push_unique(host, repo);
-            }
-            for script in &status.scripts {
-                if let Some(repo) = &script.repo {
-                    push_unique(host, repo);
-                }
-            }
-        }
-
+    /// The repositories samples can go to, by name, and the one the focused
+    /// workspace works in.
+    fn sample_repo_targets(&self) -> (Vec<RepoTarget>, Option<usize>) {
+        let mut targets = Targets::default();
         for (index, endpoint) in self.endpoints.iter().enumerate() {
             let Some(machine) = Machine::of(&endpoint.connection.target) else {
                 continue;
@@ -354,13 +351,30 @@ impl SheprdWindow {
             let Some(snapshot) = self.endpoint_snapshot(index) else {
                 continue;
             };
+            let focused_id = snapshot.focused_workspace_id.as_deref();
             for workspace in &snapshot.workspaces {
-                if !workspace.new_workspace_cwd.is_empty() {
-                    push_unique(host, &workspace.new_workspace_cwd);
+                let Some((path, root)) = targets::workspace_checkout(workspace) else {
+                    continue;
+                };
+                let focused = index == self.selected_endpoint
+                    && focused_id.map_or(workspace.focused, |id| id == workspace.workspace_id);
+                targets.checkout(&machine, &host.label, path, root, focused);
+            }
+        }
+        for host in &self.automations.hosts {
+            let Some(status) = host.status() else {
+                continue;
+            };
+            for repo in &status.repos {
+                targets.repo(&host.machine, &host.label, repo);
+            }
+            for script in &status.scripts {
+                if let Some(repo) = &script.repo {
+                    targets.repo(&host.machine, &host.label, repo);
                 }
             }
         }
-        targets
+        targets.finish()
     }
 
     fn installed_sample_script<'a>(
@@ -373,24 +387,14 @@ impl SheprdWindow {
             .host(&target.machine)
             .and_then(HostState::status)?;
         status.scripts.iter().find(|script| {
-            script.repo.as_deref() == Some(target.repo.as_str())
+            script
+                .repo
+                .as_deref()
+                .is_some_and(|repo| target.holds(repo))
                 && std::path::Path::new(&script.path)
                     .file_name()
                     .and_then(|name| name.to_str())
                     == Some(filename)
         })
-    }
-}
-
-fn repo_chip_label(host_label: &str, repo: &str, include_host: bool) -> String {
-    let base = std::path::Path::new(repo)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or(repo);
-    if include_host {
-        format!("{host_label}: {base}")
-    } else {
-        base.to_owned()
     }
 }
