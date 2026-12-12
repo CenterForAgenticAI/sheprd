@@ -264,8 +264,8 @@ pub(crate) struct Automations {
     /// Daily token caps moved on the header's slider that the host has not
     /// reported back yet.
     pub(crate) cap_pending: HashMap<Machine, u64>,
-    /// Writes the moved cap once the slider rests.
-    cap_commit: Option<Task<()>>,
+    /// Writes each host's moved cap once its slider rests.
+    cap_commit: HashMap<Machine, Task<()>>,
     /// Set when a press on the button closed the open list, so the click
     /// that follows does not open it again.
     repos_closing: bool,

@@ -67,14 +67,43 @@ pub fn open_spaces(
 /// registered through one of its linked worktrees, while a space names the
 /// root its Git common directory belongs to.
 fn roots(registered: &[PathBuf]) -> Vec<PathBuf> {
-    registered
-        .iter()
-        .map(|path| {
-            repo_root_of(path)
-                .map(|root| std::fs::canonicalize(&root).unwrap_or(root))
-                .unwrap_or_else(|| path.clone())
-        })
-        .collect()
+    registered.iter().map(|path| worktree_root(path)).collect()
+}
+
+/// The main repository of `path` when `path` is a genuine linked worktree,
+/// else `path` itself. A `.git` file's `gitdir:` pointer is followed only to
+/// a `worktrees/NAME` folder of another repository whose own `gitdir` file
+/// points back here, as `git worktree add` writes them: a crafted `.git`
+/// file in a registered folder cannot make another, unchosen repository's
+/// spaces count as chosen.
+fn worktree_root(path: &Path) -> PathBuf {
+    let checkout = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    linked_main(&checkout).unwrap_or(checkout)
+}
+
+fn linked_main(checkout: &Path) -> Option<PathBuf> {
+    let dot_git = checkout.join(".git");
+    if !dot_git.is_file() {
+        return None;
+    }
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let pointer = Path::new(text.trim().strip_prefix("gitdir:")?.trim());
+    let admin = std::fs::canonicalize(checkout.join(pointer)).ok()?;
+    let worktrees = admin.parent()?;
+    if worktrees.file_name()? != "worktrees" {
+        return None;
+    }
+    let back = std::fs::read_to_string(admin.join("gitdir")).ok()?;
+    let back = std::fs::canonicalize(back.trim()).ok()?;
+    if back != std::fs::canonicalize(&dot_git).ok()? {
+        return None;
+    }
+    let common = worktrees.parent()?;
+    if common.file_name()? == ".git" {
+        common.parent().map(Path::to_path_buf)
+    } else {
+        Some(common.to_path_buf())
+    }
 }
 
 /// Whether `space` is a checkout of one of `repos`: personal scripts go

@@ -238,11 +238,13 @@ impl SheprdWindow {
 
     fn schedule_automation_cap(&mut self, machine: Machine, cx: &mut Context<Self>) {
         let timer = cx.background_executor().timer(SETTLE);
+        let key = machine.clone();
         let task = cx.spawn(async move |this, cx| {
             timer.await;
             let _ = this.update(cx, |this, cx| this.commit_automation_cap(machine, cx));
         });
-        self.automations.cap_commit = Some(task);
+        // Replacing only this host's timer leaves another host's save alone.
+        self.automations.cap_commit.insert(key, task);
     }
 
     fn commit_automation_cap(&mut self, machine: Machine, cx: &mut Context<Self>) {
@@ -253,11 +255,12 @@ impl SheprdWindow {
             // Another command is running there: try again once it settles.
             Some(host) if host.busy.is_some() => self.schedule_automation_cap(machine, cx),
             Some(_) => {
-                self.automations.cap_commit = None;
+                self.automations.cap_commit.remove(&machine);
                 self.automation_action(&machine, Action::SetTokensPerDay { tokens }, cx);
             }
             None => {
                 self.automations.cap_pending.remove(&machine);
+                self.automations.cap_commit.remove(&machine);
             }
         }
     }

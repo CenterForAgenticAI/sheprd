@@ -77,3 +77,24 @@ fn scrolling_the_meter_shows_the_new_cap_until_the_host_reports_it(cx: &mut gpui
         assert!(view.automations.cap_pending.is_empty());
     });
 }
+
+#[gpui::test]
+fn each_hosts_cap_keeps_its_own_save(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = section::window(cx);
+    let pi = Machine::Ssh("pi".into());
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.automations.install_for_test(
+                wanted(Machine::Local, "This computer"),
+                Read::Ready(Arc::new(status())),
+            );
+            view.automations
+                .install_for_test(wanted(pi.clone(), "pi"), Read::Ready(Arc::new(status())));
+            view.preview_automation_cap(&Machine::Local, 20_000_000, cx);
+            view.preview_automation_cap(&pi, 5_000_000, cx);
+            // Moving the second slider leaves the first one's save waiting.
+            assert!(view.automations.cap_commit.contains_key(&Machine::Local));
+            assert!(view.automations.cap_commit.contains_key(&pi));
+        });
+    });
+}

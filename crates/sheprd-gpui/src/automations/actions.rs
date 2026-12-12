@@ -220,10 +220,14 @@ impl SheprdWindow {
         let machine = machine.clone();
         let label = host.label.clone();
         let quiet = action.quiet();
+        let cap = match action {
+            Action::SetTokensPerDay { tokens } => Some(tokens),
+            _ => None,
+        };
         let task = cx.spawn(async move |this, cx| {
             let done = work.await;
             let _ = this.update(cx, |this, cx| {
-                this.automation_acted(&machine, &label, done, quiet, cx);
+                this.automation_acted(&machine, &label, done, quiet, cap, cx);
             });
         });
         host.busy = Some((action, task));
@@ -236,6 +240,7 @@ impl SheprdWindow {
         label: &str,
         done: Result<sheprd_automation::report::Done, Error>,
         quiet: bool,
+        cap: Option<u64>,
         cx: &mut Context<Self>,
     ) {
         if let Some(host) = self.automations.host_mut(machine) {
@@ -249,8 +254,11 @@ impl SheprdWindow {
             }
             Ok(_) => {}
             Err(error) => {
-                // A cap the host refused goes back to the one it reports.
-                self.automations.cap_pending.remove(machine);
+                // A cap the host refused goes back to the one it reports; a
+                // cap moved since, or while another command ran, still saves.
+                if cap.is_some() && self.automations.cap_pending.get(machine) == cap.as_ref() {
+                    self.automations.cap_pending.remove(machine);
+                }
                 self.automation_failed(label, &error, cx);
             }
         }

@@ -248,4 +248,20 @@ fn a_sample_goes_to_every_host_with_chosen_repositories(cx: &mut gpui::TestAppCo
     // Installed here but not on pi, so the PR gate still offers Add.
     assert!(cx.debug_bounds("automations-sample-add-0").is_some());
     assert!(cx.debug_bounds("automations-sample-added-0").is_none());
+
+    // Synced, a sample goes here only: sync copies it to the others.
+    view.update(cx, |view, cx| {
+        view.config.automations.sync_personal = true;
+        cx.notify();
+    });
+    section::draw(cx);
+    view.read_with(cx, |view, _| {
+        let hosts: Vec<&Machine> = view
+            .sample_hosts()
+            .into_iter()
+            .map(|host| &host.machine)
+            .collect();
+        assert_eq!(hosts, [&Machine::Local]);
+    });
+    assert!(cx.debug_bounds("automations-sample-added-0").is_some());
 }

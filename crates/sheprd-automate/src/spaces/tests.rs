@@ -144,3 +144,49 @@ fn a_repository_registered_through_a_worktree_keeps_its_spaces() {
     };
     assert!(in_repos(&space, &roots), "{roots:?} vs {}", space.repo);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_crafted_git_file_does_not_pull_in_another_repository() {
+    let fixture = crate::testing::Fixture::new();
+    let private = fixture.repo();
+    let crafted = fixture.root().join("download");
+    std::fs::create_dir_all(&crafted).unwrap();
+    std::fs::write(
+        crafted.join(".git"),
+        format!("gitdir: {}\n", private.join(".git").display()),
+    )
+    .unwrap();
+    // Pointing at a real worktree's folder does not help either: that one
+    // points back to its own checkout, not here.
+    let real = fixture.root().join("real");
+    crate::testing::git(
+        &private,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "real",
+            &real.to_string_lossy(),
+        ],
+    );
+    let other = fixture.root().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(
+        other.join(".git"),
+        format!(
+            "gitdir: {}\n",
+            private.join(".git/worktrees/real").display()
+        ),
+    )
+    .unwrap();
+
+    let space = SpaceValues {
+        repo: private.to_string_lossy().into_owned(),
+        ..SpaceValues::default()
+    };
+    assert!(!in_repos(&space, &roots(&[crafted])));
+    assert!(!in_repos(&space, &roots(&[other])));
+    assert!(in_repos(&space, &roots(&[real])));
+}

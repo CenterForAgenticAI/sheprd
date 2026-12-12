@@ -121,7 +121,9 @@ impl SheprdWindow {
 
     /// The hosts samples are added to: every one that runs automations on
     /// a chosen repository, so each gets its own copy; with none chosen, this
-    /// computer, or else the first host that answered.
+    /// computer, or else the first host that answered. With personal scripts
+    /// synced, only this computer: sync copies it to the others, and a copy
+    /// added there as well would load, and run, twice.
     pub(super) fn sample_hosts(&self) -> Vec<&HostState> {
         let ready = || {
             self.automations
@@ -129,6 +131,11 @@ impl SheprdWindow {
                 .iter()
                 .filter(|host| host.status().is_some())
         };
+        if self.config.automations.sync_personal
+            && let Some(local) = ready().find(|host| host.machine.is_local())
+        {
+            return vec![local];
+        }
         let chosen: Vec<&HostState> = ready()
             .filter(|host| host.status().is_some_and(|status| !status.repos.is_empty()))
             .collect();
