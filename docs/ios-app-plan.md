@@ -593,7 +593,8 @@ the daemon asks Git in the workspace's listed folder itself
 
   They use the same scripts and refs as the desktop's checkpoints dialog
   (`sheprd_vcs::checkpoint::direct`), and share Commit's one-change-per-
-  checkout rule. Errors:
+  checkout rule. Local checkpoint scripts require a Linux or macOS host.
+  Other hosts answer 409 for checkpoint operations. On supported hosts:
   - an unknown `id` answers 404;
   - a checkpoint from another branch, or a merge or rebase in progress,
     answers 409;

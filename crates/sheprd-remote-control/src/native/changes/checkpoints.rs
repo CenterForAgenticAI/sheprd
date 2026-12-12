@@ -10,9 +10,9 @@ use axum::{
     extract::{Path, State},
 };
 use serde::{Deserialize, Serialize};
-use sheprd_usage::Host;
+use sheprd_client::ConnectTarget;
 use sheprd_vcs::{
-    checkpoint::{Checkout, Checkpoint, direct, valid_id},
+    checkpoint::{Checkout, Checkpoint, Error, direct, host_for, valid_id},
     git::claim,
 };
 
@@ -123,12 +123,11 @@ pub(crate) async fn restore(
     Ok(Json(Restored {}))
 }
 
-/// The checkpoints' name for `checkout`: its repository and the branch it
-/// has checked out, which `claim::resolve` checked is the listed one. The
-/// scripts find the worktree by that branch, and Git keeps a branch in one
-/// worktree, so it is this folder's checkout.
+/// Use the desktop's local script support check before interpreting Git's
+/// common directory as a POSIX path.
 fn checkpoints_of(checkout: &claim::Resolved) -> sheprd_vcs::Result<Checkout> {
-    let branch = checkout.branch.clone();
-    Checkout::new(Host::Local, &checkout.common_dir, Some(&branch))
-        .ok_or_else(|| sheprd_vcs::checkpoint::Error::Checkout.into())
+    let host = host_for(&ConnectTarget::Local, true)
+        .ok_or(Error::Script(sheprd_client::Error::ScriptUnsupported))?;
+    Checkout::new(host, &checkout.common_dir, Some(&checkout.branch))
+        .ok_or_else(|| Error::Checkout.into())
 }

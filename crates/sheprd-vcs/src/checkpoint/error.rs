@@ -10,10 +10,10 @@ pub enum Error {
     Branch,
     #[error("A merge, rebase, cherry-pick, or revert is in progress. Finish or abort it first.")]
     Busy,
-    #[error("Another Git change is running in this checkout. Try again when it finishes.")]
-    Claimed,
     #[error("No checkout of this branch was found on its host.")]
     Checkout,
+    #[error("Another Git change is running in this checkout. Try again when it finishes.")]
+    Claimed,
     #[error("That checkpoint no longer exists.")]
     Missing,
     #[error("Checkpoint output was not understood.")]
@@ -22,12 +22,12 @@ pub enum Error {
     Script(#[source] sheprd_client::Error),
     #[error("Could not start the checkpoint worker")]
     Thread(#[source] io::Error),
+    #[error("This checkout has no commit yet, so it has no checkpoints.")]
+    Unborn,
     #[error(
         "This host has neither Perl nor flock, so a restore cannot keep other Git changes out."
     )]
     Unclaimable,
-    #[error("This checkout has no commit yet, so it has no checkpoints.")]
-    Unborn,
     #[error("The checkpoint worker stopped.")]
     Worker,
     // keep-sorted end

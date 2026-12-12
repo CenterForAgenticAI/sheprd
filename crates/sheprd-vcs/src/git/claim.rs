@@ -3,8 +3,8 @@
 //! answering another computer. The claim is a file lock in the checkout's
 //! own Git folder, so two folders of one checkout, or two processes, share
 //! it, and the system drops it if a process dies holding it. The desktop's
-//! own commits and pushes wait for it ([`wait`]), and a checkpoint restore,
-//! from either, takes it in its script.
+//! own commits and pushes wait for it ([`wait`]). The desktop's restore
+//! script takes the lock itself. Remote control holds it around the script.
 
 use super::{Error, git};
 use std::{
@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Finding the checkout is one quick Git call.
+/// Shared deadline for the checkout and branch lookups.
 const LOOKUP: Duration = Duration::from_secs(15);
 /// How often a waiting claim looks again.
 const RETRY: Duration = Duration::from_millis(100);
