@@ -38,11 +38,13 @@ private struct CreationCapsule: View {
                             .monospacedDigit()
                     }
                 }
-            case .ready:
+            case let .ready(created):
                 ToastCapsule(
                     lead: .symbol("checkmark.circle.fill", Home.AgentStatus.idle.color), title: item.name,
-                    action: SurfaceAction(label: "Open") { model.act(on: item.id) }, tap: tap, close: close
-                ) { Text("Ready") }
+                    action: created.pane == nil && created.workspace == nil ? nil
+                        : SurfaceAction(label: "Open") { model.act(on: item.id) },
+                    tap: tap, close: close
+                ) { Text(item.openAutomatically ? "Ready" : "Workspace created") }
             case let .failed(error):
                 ToastCapsule(
                     lead: .symbol("exclamationmark.triangle.fill", Home.PullRequest.Tone.held.color), title: item.name,
