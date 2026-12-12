@@ -123,7 +123,11 @@ extension AppModel {
             dismissCreation(id)
             Task {
                 do {
-                    if try await !startCreation(item.request, device: item.device, tabTitle: item.tabTitle, choices: item.choices) {
+                    // The pictures go again too, for its chat's composer should
+                    // the prompt not go this time.
+                    if try await !startCreation(
+                        item.request, device: item.device, tabTitle: item.tabTitle, choices: item.choices, pictures: item.pictures
+                    ) {
                         notice = "This computer's Sheprd is too old to create workspaces in the background. Update it, or create the workspace again."
                     }
                 } catch {
