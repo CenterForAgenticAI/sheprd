@@ -118,7 +118,7 @@ fn automations_show_only_messages_and_what_hosts_report() {
     under_en_xa("Automations en-XA leak", |cx, recorder| {
         let (view, cx) = section::window(cx);
         section::draw(cx);
-        recorder.take();
+        recorder.baseline();
         let data = data();
 
         cx.update(|window, cx| {
@@ -156,7 +156,7 @@ fn automations_show_only_messages_and_what_hosts_report() {
             cx.notify();
         });
         section::draw(cx);
-        recorder.take();
+        recorder.baseline();
 
         let path = "/repo/.herdr/automations/nightly.luau".to_owned();
         open(
@@ -203,7 +203,7 @@ fn automations_show_only_messages_and_what_hosts_report() {
         assert_translated("a run's page", &facts(recorder.take()), &steps);
 
         open(&view, cx, None);
-        recorder.take();
+        recorder.baseline();
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.review_automation(

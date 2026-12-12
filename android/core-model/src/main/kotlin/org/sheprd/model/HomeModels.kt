@@ -255,8 +255,19 @@ data class Home(
         val status: AgentStatus = AgentStatus.UNKNOWN,
         val favorite: Boolean? = null,
         val unread: Boolean? = null,
+        /** The terminal backend its pane runs on (`herdr`, `herdr-core`, `tmux`); absent from older computers. */
+        val backend: String? = null,
         val summary: Summary? = null,
-    )
+    ) {
+        /** The backend as the desktop names it, such as `Herdr 2`; one this app does not know shows as sent. */
+        val backendName: String?
+            get() = when (backend) {
+                null -> null
+                "herdr" -> "Herdr 1"
+                "herdr-core" -> "Herdr 2"
+                else -> backend
+            }
+    }
 
     @Serializable
     data class Summary(
