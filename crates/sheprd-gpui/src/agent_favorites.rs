@@ -15,7 +15,7 @@ pub use error::Error;
 
 use crate::device_tags::Daemon;
 use gpui::{App, BorrowAppContext, Global};
-use sheprd_remote_control::control::favorites::{Change, Favorites};
+use sheprd_remote_control::control::favorites::{Change, Favorites, MAX_FAVORITES};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, atomic::AtomicBool},
@@ -174,7 +174,15 @@ impl AgentFavorites {
                 return false;
             };
             let link = this.links.entry(device.to_owned()).or_default();
-            if link.pending.len() == MAX_PENDING {
+            // A read-only copy never sends its changes, so it keeps the last
+            // for each pane, as many as a device keeps favorites.
+            let limit = if this.read_only {
+                link.pending.retain(|own| own.pane != change.pane);
+                MAX_FAVORITES
+            } else {
+                MAX_PENDING
+            };
+            if link.pending.len() == limit {
                 link.pending.pop_front();
             }
             link.pending.push_back(change);

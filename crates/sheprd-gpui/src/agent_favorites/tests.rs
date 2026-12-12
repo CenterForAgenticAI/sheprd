@@ -144,3 +144,23 @@ fn a_read_waits_for_the_interval_whatever_waits_to_go() {
     link.last = Instant::now().checked_sub(interval);
     assert!(link.stale(interval));
 }
+
+#[gpui::test]
+fn a_secondary_keeps_every_pane_it_starred_however_often_it_toggles(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(AgentFavorites {
+            read_only: true,
+            ..AgentFavorites::default()
+        });
+        AgentFavorites::set(cx, "studio", "first".into(), true);
+        for round in 0..=MAX_PENDING {
+            AgentFavorites::set(cx, "studio", "p".into(), round % 2 == 0);
+        }
+        AgentFavorites::answered(cx, "studio", None, Ok(Some(favorites(&[]))));
+        assert!(AgentFavorites::current(cx).contains("studio", "first"));
+        assert_eq!(
+            cx.global::<AgentFavorites>().links["studio"].pending.len(),
+            2
+        );
+    });
+}

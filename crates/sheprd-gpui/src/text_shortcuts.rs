@@ -530,11 +530,13 @@ impl Store {
             else {
                 return false;
             };
-            if this.list.same_content(&stood) {
-                return false;
+            // A newer copy with the same shortcuts still raises the time, so
+            // an older one answered later cannot replace it.
+            let differs = !this.list.same_content(&stood);
+            if differs || stood.updated_ms > this.list.updated_ms {
+                this.list = Arc::new(stood);
             }
-            this.list = Arc::new(stood);
-            true
+            differs
         });
         if changed {
             cx.refresh_windows();
