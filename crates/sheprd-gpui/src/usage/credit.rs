@@ -61,7 +61,7 @@ pub(crate) fn poll(cx: &mut App) {
     });
     let task = cx.spawn(async move |cx| {
         let learned = learn.await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let credit = cx.default_global::<Credit>();
             credit.learning = None;
             match learned {
