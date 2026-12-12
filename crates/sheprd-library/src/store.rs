@@ -1,5 +1,6 @@
 //! The library, open: the schema, recording, and what other computers send.
 mod copies;
+mod pages;
 mod query;
 
 use rusqlite::{

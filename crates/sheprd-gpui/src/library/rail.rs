@@ -174,10 +174,11 @@ impl SheprdWindow {
     }
 }
 
-/// The items drawn as pictures, and those drawn as lines.
+/// The items drawn as cards, pictures and pages, and those drawn as lines.
 pub(crate) fn split(items: &[Item]) -> (Vec<&Item>, Vec<&Item>) {
-    let (pictures, lines): (Vec<&Item>, Vec<&Item>) =
-        items.iter().partition(|item| item.kind == Kind::Media);
+    let (pictures, lines): (Vec<&Item>, Vec<&Item>) = items
+        .iter()
+        .partition(|item| matches!(item.kind, Kind::Media | Kind::Mockup));
     (
         pictures.into_iter().take(PICTURES).collect(),
         lines.into_iter().take(LINES).collect(),

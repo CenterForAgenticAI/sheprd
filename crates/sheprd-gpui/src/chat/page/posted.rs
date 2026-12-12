@@ -41,10 +41,14 @@ impl SheprdWindow {
                 let Some(page) = pane.pages.iter_mut().find(|page| page.id == id) else {
                     return;
                 };
+                let preview = !page.previewed;
                 if page.fit(height) {
                     let entry = page.key.entry;
                     pane.remeasure(entry);
                     cx.notify();
+                }
+                if preview {
+                    self.preview_chat_page(id, cx);
                 }
             }
             ChatPagePost::Sent(result) => {

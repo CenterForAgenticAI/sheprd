@@ -130,3 +130,50 @@ fn a_library_made_again_is_still_the_newer_one() {
     pull(&mut b, "a", &again);
     assert!(b.get(id).unwrap().unwrap().kept);
 }
+
+#[test]
+fn a_page_shown_once_gets_a_preview_that_travels() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = open(from.path());
+    let mut b = open(to.path());
+    let html = b"<h1>Merge now</h1>".to_vec();
+    let page = a
+        .record(
+            &host("a"),
+            new(Kind::Mockup, 10, Content::Bytes(html.clone())),
+        )
+        .unwrap();
+    let mut elsewhere = new(Kind::Mockup, 11, Content::Bytes(b"<p>other</p>".to_vec()));
+    elsewhere.source.session = "another".into();
+    let other = a.record(&host("a"), elsewhere).unwrap();
+    pull(&mut b, "a", &a);
+    assert!(!b.get(page).unwrap().unwrap().has_thumb);
+
+    assert!(a.page_unshown(&html).unwrap());
+    assert!(!a.page_unshown(b"<h1>Unknown</h1>").unwrap());
+    assert_eq!(a.show_page(b"<h1>Unknown</h1>", &png(64)).unwrap(), 0);
+    assert_eq!(a.show_page(&html, b"not a picture").unwrap(), 0);
+    let before = a.sequence().unwrap();
+    assert_eq!(a.show_page(&html, &png(64)).unwrap(), 1);
+    assert!(a.sequence().unwrap() > before, "watchers see the change");
+    assert!(a.get(page).unwrap().unwrap().has_thumb);
+    assert!(a.thumb(page).unwrap().is_some());
+    assert!(!a.get(other).unwrap().unwrap().has_thumb, "only that page");
+    assert_eq!(a.show_page(&html, &png(64)).unwrap(), 0, "kept once");
+    assert!(!a.page_unshown(&html).unwrap());
+
+    pull(&mut b, "a", &a);
+    assert!(b.get(page).unwrap().unwrap().has_thumb);
+    assert!(b.thumb(page).unwrap().is_some());
+}
+
+#[test]
+fn a_page_preview_is_its_top() {
+    let mut tall = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(400, 2000)
+        .write_to(&mut tall, image::ImageFormat::Png)
+        .unwrap();
+    let jpeg = crate::thumb::of_page(tall.get_ref()).unwrap();
+    let preview = image::load_from_memory(&jpeg).unwrap();
+    assert_eq!((preview.width(), preview.height()), (400, 300));
+}

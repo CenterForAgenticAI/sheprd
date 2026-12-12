@@ -1,5 +1,7 @@
 //! The `Shared here` section of the chat right sidebar: the latest
 //! pictures, files, pages, and links sent in this chat (`crate::library`).
+//! Pictures and HTML pages are cards, a page's from how it last showed in a
+//! chat and marked as HTML; files and links are lines.
 
 use super::{Heading, LINE};
 use crate::{
@@ -10,6 +12,7 @@ use crate::{
     library::{self, Act},
 };
 use gpui::{prelude::*, *};
+use sheprd_library::Kind;
 
 /// Pictures in a row, and how tall each is.
 const ACROSS: usize = 3;
@@ -31,7 +34,7 @@ impl SheprdWindow {
         };
         let rows = pictures.chunks(ACROSS);
         let full = rows.len() as f32 * (PICTURE + 4.) + (lines.len() as f32 * 2. + 2.) * LINE;
-        let active = theme.active;
+        let (active, surface, muted) = (theme.active, theme.surface, theme.muted);
         let body = div()
             .debug_selector(|| "chat-rail-shared".into())
             .flex()
@@ -45,6 +48,8 @@ impl SheprdWindow {
                     .children(row.iter().map(|item| {
                         let target = (*item).clone();
                         let pane_id = chat.target.pane_id.clone();
+                        let thumb = loaded.thumbs.get(&item.id);
+                        let page = item.kind == Kind::Mockup;
                         div()
                             .id(SharedString::from(format!("chat-rail-shared-{}", item.id)))
                             .role(Role::Button)
@@ -53,18 +58,39 @@ impl SheprdWindow {
                             .flex_1()
                             .min_w_0()
                             .h(px(PICTURE))
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .overflow_hidden()
                             .rounded(px(corners::SMALL))
                             .border_1()
                             .border_color(rgb(active))
+                            .bg(rgb(surface))
                             .cursor_pointer()
                             .when(fetching(item), |picture| picture.opacity(0.5))
-                            .children(loaded.thumbs.get(&item.id).map(|image| {
-                                img(image.clone()).size_full().object_fit(ObjectFit::Cover)
-                            }))
+                            .child(match thumb {
+                                Some(image) => img(image.clone())
+                                    .size_full()
+                                    .object_fit(ObjectFit::Cover)
+                                    .into_any_element(),
+                                // A page no chat has drawn yet.
+                                None if page => {
+                                    look.icon(library::kind_icon(item.kind), 20., muted)
+                                }
+                                None => div().into_any_element(),
+                            })
+                            .children(
+                                library::badge(&look, item)
+                                    .map(|badge| badge.left(px(3.)).bottom(px(3.))),
+                            )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.open_chat_shared(&pane_id, &target, window, cx);
+                                if page {
+                                    this.act_on_library_item(&target, Act::Open, window, cx);
+                                } else {
+                                    this.open_chat_shared(&pane_id, &target, window, cx);
+                                }
                             }))
                     }))
                     .children((0..empty).map(|_| div().flex_1()))

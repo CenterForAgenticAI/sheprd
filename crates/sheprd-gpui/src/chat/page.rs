@@ -23,6 +23,7 @@
 
 mod error;
 mod posted;
+mod preview;
 
 pub(crate) use error::Error;
 
@@ -71,6 +72,10 @@ pub(crate) struct ChatPage {
     /// The last result it sent with `herdr.send`, as message-box text,
     /// until the person adds it.
     pub(crate) result: Option<String>,
+    /// The copy it loads, whose bytes name it in the Library.
+    pub(crate) file: Option<PathBuf>,
+    /// Whether a picture of it for its Library preview was asked for.
+    pub(crate) previewed: bool,
 }
 
 impl ChatPage {
@@ -80,6 +85,8 @@ impl ChatPage {
             id,
             height: PAGE_HEIGHT,
             result: None,
+            file: None,
+            previewed: false,
         }
     }
 
@@ -242,7 +249,10 @@ impl SheprdWindow {
             self.close_chat_page(id);
             return;
         };
-        pane.pages.push(ChatPage::new(key, id));
+        pane.pages.push(ChatPage {
+            file: Some(path),
+            ..ChatPage::new(key, id)
+        });
         pane.remeasure(key.entry);
         let oldest = (pane.pages.len() > MAX_LIVE).then(|| pane.pages.remove(0));
         if let Some(oldest) = oldest {

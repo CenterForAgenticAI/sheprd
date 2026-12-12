@@ -175,3 +175,73 @@ fn a_picture_opens_over_the_chat_and_the_arrows_browse_the_others(cx: &mut TestA
     assert!(cx.debug_bounds("chat-viewer").is_none());
     assert!(cx.opened_url().unwrap().starts_with("file://"));
 }
+
+#[gpui::test]
+fn html_pages_are_cards_with_how_they_showed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library").join("library.sqlite3");
+    let id = ThreadId::random();
+    let mut library = Library::open(&path).unwrap();
+    let sample = crate::library::sample::items(&[])
+        .into_iter()
+        .find(|new| new.kind == sheprd_library::Kind::Mockup)
+        .unwrap();
+    let page = |html: &str| {
+        let mut new = sample.clone();
+        new.source.session = id.to_string();
+        new.content = Content::Bytes(html.as_bytes().to_vec());
+        new
+    };
+    let shown = library
+        .record(&Host::default(), page("<h1>Merge now</h1>"))
+        .unwrap();
+    let unshown = library
+        .record(&Host::default(), page("<h1>Not drawn yet</h1>"))
+        .unwrap();
+    assert_eq!(
+        library.show_page(b"<h1>Merge now</h1>", &png(80)).unwrap(),
+        1
+    );
+    cx.update(|cx| cx.set_global(Service::new(path)));
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![agent(1, "Here they are.")];
+    transcript.thread = Some(Thread::new(id, sheprd_chat_protocol::Agent::Claude));
+    let snapshot = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    view.update(cx, |view, cx| view.poll_library(cx));
+    cx.run_until_parked();
+    poll(&view, &program, cx);
+
+    view.read_with(cx, |view, _| {
+        let chat = view.chats.panes().next().unwrap();
+        let thumbs = &view.chat_library(chat).unwrap().thumbs;
+        assert!(thumbs.contains_key(&shown) && !thumbs.contains_key(&unshown));
+    });
+    for page in [shown, unshown] {
+        let card = cx
+            .debug_bounds(Box::leak(
+                format!("chat-rail-shared-{page}").into_boxed_str(),
+            ))
+            .unwrap();
+        assert_eq!(f32::from(card.size.height), 64., "a card, not a line");
+    }
+
+    // A page opens as a page, not in the picture viewer.
+    let card = cx
+        .debug_bounds(Box::leak(
+            format!("chat-rail-shared-{unshown}").into_boxed_str(),
+        ))
+        .unwrap();
+    cx.simulate_click(card.center(), Modifiers::default());
+    cx.run_until_parked();
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-viewer").is_none());
+    assert!(cx.opened_url().unwrap().ends_with(".html"));
+}

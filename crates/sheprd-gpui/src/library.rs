@@ -28,7 +28,7 @@ pub(crate) use error::Error;
 pub(crate) use inspector::line;
 pub(crate) use purge::Purge;
 pub(crate) use rail::{split, thread};
-pub(crate) use view::{label, tile};
+pub(crate) use view::{badge, kind_icon, label, tile};
 
 use crate::{
     SheprdWindow,
