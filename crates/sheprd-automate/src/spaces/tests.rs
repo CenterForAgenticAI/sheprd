@@ -225,6 +225,7 @@ fn a_repository_with_a_separate_git_dir_keeps_its_spaces() {
     assert!(!chosen.holds(&elsewhere));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_repository_nested_in_a_chosen_one_stays_unchosen() {
     let fixture = crate::testing::Fixture::new();
