@@ -167,25 +167,57 @@ The relay itself can never send that notice or open an API session.
 
 ## What desktops still do over SSH
 
-Taken from a scan of `ScriptHost::Ssh`, `ssh::command`, and the SSH bridges;
-step 0 of phase 1 confirms the list before work starts.
+Step 0 audited every SSH caller in the desktop's crates: about 150 call
+sites. Each feature's calls go through `run_script(ScriptHost::Ssh)`, the
+shared SSH master (`ssh::mux`), or one of the stdio bridges. Their targets:
+- **Stream:** one of phase 2's three byte streams.
+- **Operation:** a typed API operation.
+- **Needs SSH:** stays SSH-only, with the reason given.
 
-| Desktop feature | Over SSH today | Phone API today |
+"RC" is a `sheprd-remote-control` subcommand the desktop runs on the host.
+
+| Feature | Over SSH today | Target |
 | --- | --- | --- |
-| Herdr 2 terminals | `core_bridge::ssh`: `herdr-core connect` on stdio | Screen reads and keys only |
-| Herdr 1 terminals | Herdr 1 bridge on stdio | Herdr's API socket (pane reads) |
-| Chats | `sheprd-acp` attach over the shared SSH master | Transcript API |
-| Changes, diff, review, commit, push, checkpoints | `sheprd-vcs` scripts | Changes and diff, read-only |
-| Files: open a host file, upload a pasted or dropped file | `browser::host_file`, `upload::deliver` | Uploads (pictures and terminal drops) |
-| Listening ports, port forwards | `listening_ports` scans, `ssh -N -L` (`port_forward`) | Loopback pages of known browser tabs |
-| Processes | `processes.rs` | None |
-| Settings kept in step: favorites, read state, device tags, text shortcuts, Herdr settings | `*/sync.rs` scripts | Favorites, read, tags, text shortcuts (`/api/v2/shortcuts`) |
-| Agents installed, chat brief and convert | `chat/harnesses.rs`, `chat/brief`, `chat/convert` | `/api/v2/agents`, convert |
-| Installing herdr-core, updating Sheprd | `core_install`, `remote_update` | `/api/v2/update` |
-| Library, traces replication | `library/service.rs`, `traces/replication.rs` | Library |
-| Displays | `display/discovery.rs` | Displays |
-| Automations, worktree scripts, link handlers | scripts | None |
-| Teleport, tmux backend, orchestrator readers | scripts | None |
+| Herdr 2 terminals | `core_bridge::ssh` (`herdr-core connect` on stdio) | Stream: Herdr 2 |
+| Herdr 2 tab badges (branch, worktree) | `core_terminals/checkouts` Git reads | Operation |
+| Herdr 1 terminals | `ssh::connect` bridge | Stream: Herdr 1 |
+| Herdr 1 sessions menu (list, delete) | `sheprd-client/src/sessions.rs` scripts | Operation |
+| Herdr 1 pane commands: move, Overview reply, naming, background line, chat landing, adopting a running agent | `herdr` CLI through `teleport::Host` | Operation |
+| Chats and the chat multiplexer | `sheprd-acp connect`, `observe`, `multiplex` | Stream: chats |
+| Chat agents, install, API keys, brief, convert, uploads | `herdr-acp agents`, `chat/brief/remote.rs`, `chat/convert*`, `chat/upload.rs` | Operation |
+| Checkpoints | `sheprd-vcs` checkpoint scripts | Operation (step 1) |
+| Changes, diff, review, commit, push | None: local checkouts only | Phones only (step 1) |
+| Pull requests and repositories: remote URLs, the host's `gh` sign-in, avatars, PR checkout fetch, GitLab, new-worktree refs | `git config`, `gh auth token/login`, `repo_items` scripts | Operation |
+| Files: host pages, uploads, drops, transfers | `browser/host_file.rs`, `upload_files`, `deliver`, `remove_uploaded_files` | Operation (step 2) |
+| Listening ports (scan) | `sheprd-usage` shell on the host | Operation (step 3) |
+| Port forwards, remote browser pages, VS Code server | `ssh -L`, shared master leases, `code serve-web` | HTTP proxy for listed ports (step 3); TCP forwards need SSH |
+| Processes | None: local only | No change |
+| Settings sync: favorites, read state, tags, text shortcuts, relay offers | RC `favorites`, `read`, `tags`, `shortcuts`, `relays` | Operation; most routes exist |
+| Personal automations | `herdr-automate personal put` | Operation |
+| Herdr settings (pane history) | `herdr_settings/remote.rs` reads and writes `config.toml` | Operation |
+| Phone pairing and fleet: presence, enroll, revoke, relay enroll, push status, PR badges, share, fleet apply/bundle/admit | RC subcommands | Operation |
+| Library, traces exchange | `sheprd-acp library`, `traces exchange` (one-shot and `--stream`) | Operation; the traces stream rides the chats stream |
+| Displays: list, frame, live stream | `sheprd-acp display` | Operation; the live stream rides the chats stream |
+| Plan usage, system load | persistent `/bin/sh -s` probe | Operation |
+| Virtual Mac lending | `sheprd machine lend` | Operation |
+| Automations section, worktree scripts, `.worktreeinclude`, link handlers | `herdr-automate`, scripts | Operation |
+| Worktrees, fan-out, dispatch, kept worktrees, merged cleanup | `sheprd_remote::work` | Operation |
+| Agents on PATH, host setup survey, agent installs, repo clones | `installed_programs`, `host_setup` scripts | Operation |
+| Updating Sheprd on the host | `sheprd update status/install` | Operation; `/api/v2/update` exists |
+| Remote browser shim and skill | `remote_browser/install.rs` | Operation |
+| Teleport, carry, cloud sandbox reads, orchestrator (reads and writes) | about 80 `teleport::Host` calls, Git bundles | Operation, later (open question) |
+| Installing herdr-core, `sheprd-remote-control`, `sheprd-acp`, `herdr-automate`, the relay agent; PATH setup | copy over stdin, download scripts | Needs SSH: bootstrap before the daemon exists |
+| Add Device, probes, `ssh-copy-id`, host keys, route ping, enrolling through a peer | `ssh` itself | Needs SSH: these set up SSH |
+| Restarting the daemon or relay agent | service restart script | Needs SSH: it restarts the API's own server |
+| tmux backend | `tmux -CC` on the Stream lane | Needs SSH: a host without herdr-core |
+| Windows hosts' ports and load | PowerShell session | Needs SSH (open question on Windows) |
+| Cloud gateways: Railway, Daytona, Boat, Azure | their own `ssh` | Needs SSH: the provider's transport |
+| The daemon's fallback share over SSH | `sharing/remote.rs` | Needs SSH: it already has the API path |
+
+Phase 2's host-operations seam covers the Operation rows, one feature
+group at a time. A host reached without SSH shows each group that has no
+operation yet as needing SSH, so terminals and chats, the streams, can ship
+before every group has moved.
 
 ## Typed operations, not a shell
 
@@ -222,12 +254,11 @@ The host's daemon then runs the same Rust the desktop ran remotely.
 
 Each step ships alone, with a phone screen where it is useful.
 
-0. **Inventory.** Confirm the table above by auditing every SSH caller. Give
-   each a target: an operation, a stream (phase 2), or "needs SSH" with the
-   reason. Write it into this file.
-1. **Changes, writes.** Commit, push, discard a file, checkpoints, through
-   `sheprd-vcs` on the host. The phone gets Commit and Push on its changes
-   screen.
+0. **Inventory.** Done: see the table above.
+1. **Changes, writes.** Checkpoints (list, take, restore), through
+   `sheprd-vcs` on the host: the desktop's only Git use over SSH. Commit
+   and push join them for phones; desktops already commit and push
+   locally. The desktop has no "discard a file" action, so none is added.
 2. **Files.** List a folder under a workspace, read a file (bounded, text or
    image), and upload any file into a workspace, beside the existing picture
    uploads. The phone can browse and preview a checkout.
@@ -235,7 +266,7 @@ Each step ships alone, with a phone screen where it is useful.
    desktop runs remotely), and proxy HTTP to any of them, generalizing
    `browser_page` from known tabs to listed ports. The phone opens a dev
    server.
-4. **Processes and settings.** Processes per workspace. Herdr settings join
+4. **Settings.** Herdr settings join
    favorites, read, tags, and text shortcuts, which already have their API
    (`/api/v2/shortcuts`). The desktop's sync moves from its `sync.rs` scripts
    to those routes rather than gaining new ones.
