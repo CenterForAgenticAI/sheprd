@@ -118,7 +118,7 @@ replies per prompt, times the model's weight. A factor divides two such
 estimates within one provider. Providers' credits differ, so factors across
 providers aren't shown.
 
-In a chat, the composer's foot shows, beside the context meter:
+In a chat, a line under the composer shows, in every layout:
 
 - the estimated cost of one prompt at the chosen model and thinking level;
 - what this chat has used;
@@ -126,9 +126,8 @@ In a chat, the composer's foot shows, beside the context meter:
 
 Amounts are a percent of the 5-hour window once the provider is fitted, and
 API dollars before that. The tooltip says which, and whether the model and
-level are measured. A chat narrower than 900 px shows only the per-prompt
-figure, and one narrower than 560 px shows none, so the model and thinking
-buttons keep their room. The model and thinking menus show each other choice's
+level are measured. The line has its own row, so it never crowds the model
+and thinking buttons; a narrow chat truncates it. The model and thinking menus show each other choice's
 factor against the current one: `0.3×`, or `~0.3×` while estimated.
 
 Above the composer, a draft that reads as light work (short, or a

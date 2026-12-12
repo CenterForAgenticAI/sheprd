@@ -206,12 +206,3 @@ fn amounts_read_as_shares_or_prices() {
     assert_eq!(amount(None, 0.004), "<$0.01");
     assert_eq!(amount(None, 0.42), "$0.42");
 }
-
-#[test]
-fn a_narrow_chat_keeps_its_buttons_before_the_credit_line() {
-    use super::Room;
-    use gpui::px;
-    assert_eq!(Room::of(px(1200.)), Room::Full);
-    assert_eq!(Room::of(px(700.)), Room::Prompt);
-    assert_eq!(Room::of(px(480.)), Room::None);
-}

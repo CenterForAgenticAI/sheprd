@@ -90,33 +90,6 @@ pub(in crate::chat) fn amount(percent: Option<f64>, dollars: f64) -> String {
     }
 }
 
-/// How much of the credit line a chat's width leaves room for. The line
-/// sits beside the send button, which never shrinks, so on a narrow chat it
-/// gives way before the model and thinking buttons do; its tooltip always
-/// says everything.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::chat) enum Room {
-    Full,
-    Prompt,
-    None,
-}
-
-impl Room {
-    /// The pane widths, in logical pixels, from which each fits.
-    const FULL: f32 = 900.;
-    const PROMPT: f32 = 560.;
-
-    pub(in crate::chat) fn of(width: Pixels) -> Self {
-        if width >= px(Self::FULL) {
-            Self::Full
-        } else if width >= px(Self::PROMPT) {
-            Self::Prompt
-        } else {
-            Self::None
-        }
-    }
-}
-
 /// The composer's credit line and its hint.
 pub(in crate::chat) struct Line {
     pub parts: Vec<String>,
@@ -198,33 +171,24 @@ pub(in crate::chat) fn suggestion<'a>(
 }
 
 impl SheprdWindow {
-    /// The composer foot's credit line, beside the context meter.
-    pub(super) fn render_chat_credit(
-        &self,
-        chat: &ChatPane,
-        room: Room,
-        cx: &App,
-    ) -> Option<Stateful<Div>> {
-        if room == Room::None {
-            return None;
-        }
+    /// The credit line under the composer card, in every layout: a row of
+    /// its own, so it never crowds the model and thinking buttons. A narrow
+    /// chat truncates it; its tooltip says everything.
+    pub(super) fn render_chat_credit(&self, chat: &ChatPane, cx: &App) -> Option<Stateful<Div>> {
         let estimate = crate::usage::credit::estimate(cx)?;
         let line = line(chat.session.transcript(), &estimate)?;
-        let shown = match room {
-            Room::Full => line.parts.join(" · "),
-            _ => line.parts.first()?.clone(),
-        };
         let text = SharedString::from(line.hint.join("\n"));
         let (foreground, surface) = (self.theme.foreground, self.theme.surface);
         Some(
             div()
                 .id("chat-credit")
                 .debug_selector(|| "chat-credit".into())
+                .px(px(4.))
                 .min_w_0()
-                .flex_shrink_1()
                 .truncate()
+                .text_size(self.chat_small_text())
                 .text_color(rgb(self.theme.subtext()))
-                .child(shown)
+                .child(line.parts.join(" · "))
                 .tooltip(move |_, cx| {
                     cx.new(|_| crate::menu::SettingsHint {
                         text: text.clone(),

@@ -67,14 +67,7 @@ impl SheprdWindow {
         }
     }
 
-    /// `width` is the chat pane's, which decides how much of the credit
-    /// line fits along the foot.
-    pub(super) fn render_chat_composer(
-        &self,
-        chat: &ChatPane,
-        width: Pixels,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn render_chat_composer(&self, chat: &ChatPane, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let hues = Hues::of(theme);
         let transcript = chat.session.transcript();
@@ -333,7 +326,7 @@ impl SheprdWindow {
             attach,
             shortcuts,
             settings,
-            usage: self.render_chat_usage(chat, super::credit::Room::of(width), cx),
+            usage: self.render_chat_usage(chat),
             send,
             place: transcript
                 .session
@@ -378,6 +371,7 @@ impl SheprdWindow {
             .children(self.render_chat_automation_strip(chat, cx))
             .children(self.render_chat_next_steps(chat, cx))
             .child(card)
+            .children(self.render_chat_credit(chat, cx))
             .children(
                 chat.menu
                     .clone()

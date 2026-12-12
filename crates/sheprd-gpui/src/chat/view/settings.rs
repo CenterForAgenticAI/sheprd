@@ -574,39 +574,8 @@ impl SheprdWindow {
         buttons
     }
 
-    /// What prompts cost in plan credit, then how full the context window
-    /// is. The credit line gives way first when the foot is narrow.
-    pub(super) fn render_chat_usage(
-        &self,
-        chat: &ChatPane,
-        room: super::credit::Room,
-        cx: &App,
-    ) -> Option<Div> {
-        let credit = self.render_chat_credit(chat, room, cx);
-        let meter = self.render_chat_meter(chat);
-        if credit.is_none() && meter.is_none() {
-            return None;
-        }
-        let compact = layout_for(self.config.chat.layout).compact_settings();
-        Some(
-            div()
-                .min_w_0()
-                .flex_shrink_1()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .text_size(if compact {
-                    px((self.config.terminal.size - 1.).max(10.))
-                } else {
-                    self.chat_small_text()
-                })
-                .children(credit)
-                .children(meter),
-        )
-    }
-
     /// How full the context window is.
-    fn render_chat_meter(&self, chat: &ChatPane) -> Option<Div> {
+    pub(super) fn render_chat_usage(&self, chat: &ChatPane) -> Option<Div> {
         let theme = &self.theme;
         let hues = Hues::of(theme);
         let usage = chat
