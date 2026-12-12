@@ -176,9 +176,9 @@ fn the_skill_teaches_background_previews_the_kit_and_page_results() {
         "--beside",
         "--focus",
         "/.herdr/kit.css",
-        "HerdrKit.scenario(",
-        "HerdrKit.variants(",
-        "herdr.send(",
+        "SheprdKit.scenario(",
+        "SheprdKit.variants(",
+        "sheprd.send(",
         "sheprd browser example",
         "sheprd space create",
     ] {
