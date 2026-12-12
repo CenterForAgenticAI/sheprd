@@ -137,6 +137,20 @@ design, refactor, a very long draft) suggests the smallest step up. **Use**
 switches the model. Nothing switches on its own. The app learns the estimate
 again every 2 minutes on a background thread.
 
+The phones read the same numbers with `POST /api/v2/chat/{pane}/credit`. The
+body is `{"draft": "…"}`, at most 16 KB; it goes in the body rather than the
+URL because it is the person's unsent words. The answer is `null` until the
+chat's model is known, otherwise
+`sheprd_traces::credit::chat::ChatCredit` as JSON:
+
+- `prompt`, `chat` (`amount` and `dollars`), and `hour`: strings ready to show;
+- `basis`: `measured`, `partly`, or `estimated`;
+- `factors`: each other choice's label, by setting id, then choice id;
+- `suggestion`: the setting and choice to send, the choice's name, and its
+  factor.
+
+The daemon keeps one learned estimate for 2 minutes and shares it across phones.
+
 ## Command line and phone API
 
 ```sh

@@ -9,6 +9,7 @@
 //! they are. Rows older than [`RETENTION_MS`] are dropped when it opens.
 //! Every call blocks on disk I/O; callers keep it off the UI thread.
 
+pub mod chat;
 pub mod estimate;
 
 use crate::{Error, Result};

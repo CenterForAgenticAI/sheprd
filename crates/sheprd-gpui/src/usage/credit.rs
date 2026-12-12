@@ -78,7 +78,7 @@ pub(crate) fn poll(cx: &mut App) {
 }
 
 /// Shows `estimate` from now on, for tests and mockups.
-#[cfg(any(test, feature = "integration-test"))]
+#[cfg(feature = "integration-test")]
 pub(crate) fn set(estimate: Estimate, cx: &mut App) {
     cx.default_global::<Credit>().estimate = Some(Arc::new(estimate));
 }

@@ -1,11 +1,13 @@
 //! Whether a draft reads as light work a cheaper model handles, or deep
 //! work a stronger one does better. Plain rules on the words and the size of
 //! the draft: a suggestion the person takes or leaves, never a switch.
-// i18n: data
+
+use serde::{Deserialize, Serialize};
 
 /// What a draft seems to ask for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::chat) enum Need {
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Need {
     Light,
     Deep,
 }
@@ -30,28 +32,28 @@ const LIGHT: &[&str] = &[
     "bump",
     "lint",
     "list ",
-    "show me", // i18n: data
-    "what is", // i18n: data
+    "show me",
+    "what is",
     "what's",
-    "where is", // i18n: data
+    "where is",
     "translate",
     "summarize",
     "summarise",
-    "fix the import",       // i18n: data
-    "add a comment",        // i18n: data
-    "update the changelog", // i18n: data
-    "run the tests",        // i18n: data
+    "fix the import",
+    "add a comment",
+    "update the changelog",
+    "run the tests",
 ];
 /// Work that rewards a stronger model: reasoning across code.
 const DEEP: &[&str] = &[
     "architect",
     "design",
     "investigate",
-    "root cause", // i18n: data
-    "why does",   // i18n: data
-    "why is",     // i18n: data
+    "root cause",
+    "why does",
+    "why is",
     "refactor",
-    "race condition", // i18n: data
+    "race condition",
     "deadlock",
     "concurren",
     "security",
@@ -64,11 +66,11 @@ const DEEP: &[&str] = &[
     "trade-off",
     "tradeoff",
     "debug",
-    "memory leak", // i18n: data
+    "memory leak",
 ];
 
 /// What `draft` seems to ask for, or `None` when it says too little.
-pub(in crate::chat) fn need(draft: &str) -> Option<Need> {
+pub fn need(draft: &str) -> Option<Need> {
     let text = draft.trim();
     if text.is_empty() || text.starts_with('/') {
         return None;
