@@ -2,7 +2,12 @@
 //! known, ignores the state its click replaced, and never acts on a page
 //! off the agent's own sites.
 
-use super::{Started, Step, step, trusted};
+use super::{ANSWER_WITHIN, Started, Step, step, trusted};
+use std::time::Instant;
+
+fn now() -> Instant {
+    Instant::now()
+}
 use sheprd_chat_protocol::{AuthPrompt, AuthState};
 
 const PAGE: &str = "https://auth.openai.com/codex/device";
@@ -35,8 +40,8 @@ fn failed() -> AuthPrompt {
 
 #[test]
 fn a_retry_waits_past_the_failure_it_replaced() {
-    let mut started = Started::new("device_auth", Some(&failed()));
-    let stale = step(&mut started, Some(&failed()));
+    let mut started = Started::new("device_auth", Some(&failed()), now());
+    let stale = step(&mut started, Some(&failed()), now());
     assert_eq!(
         stale,
         Step {
@@ -44,22 +49,34 @@ fn a_retry_waits_past_the_failure_it_replaced() {
             ..Step::default()
         }
     );
-    let answered = step(&mut started, Some(&progress(Some(PAGE), Some("AB-12"))));
+    let answered = step(
+        &mut started,
+        Some(&progress(Some(PAGE), Some("AB-12"))),
+        now(),
+    );
     assert_eq!(answered.open.as_deref(), Some(PAGE));
     assert_eq!(answered.copy.as_deref(), Some("AB-12"));
 }
 
 #[test]
 fn a_code_after_the_page_is_still_copied_once() {
-    let mut started = Started::new("device_auth", None);
-    let page = step(&mut started, Some(&progress(Some(PAGE), None)));
+    let mut started = Started::new("device_auth", None, now());
+    let page = step(&mut started, Some(&progress(Some(PAGE), None)), now());
     assert_eq!(page.open.as_deref(), Some(PAGE));
     assert_eq!(page.copy, None);
     assert!(page.keep);
-    let code = step(&mut started, Some(&progress(Some(PAGE), Some("AB-12"))));
+    let code = step(
+        &mut started,
+        Some(&progress(Some(PAGE), Some("AB-12"))),
+        now(),
+    );
     assert_eq!(code.open, None, "the page opens once");
     assert_eq!(code.copy.as_deref(), Some("AB-12"));
-    let again = step(&mut started, Some(&progress(Some(PAGE), Some("AB-12"))));
+    let again = step(
+        &mut started,
+        Some(&progress(Some(PAGE), Some("AB-12"))),
+        now(),
+    );
     assert_eq!((again.open, again.copy), (None, None));
 }
 
@@ -72,8 +89,12 @@ fn a_page_off_the_agents_sites_neither_opens_nor_copies() {
         "https://openai.com.evil.example/device",
         "https://user@auth.openai.com/device",
     ] {
-        let mut started = Started::new("device_auth", None);
-        let step = step(&mut started, Some(&progress(Some(url), Some("AB-12"))));
+        let mut started = Started::new("device_auth", None, now());
+        let step = step(
+            &mut started,
+            Some(&progress(Some(url), Some("AB-12"))),
+            now(),
+        );
         assert_eq!((step.open, step.copy), (None, None), "{url}");
         assert!(!trusted("codex", url), "{url}");
     }
@@ -82,10 +103,25 @@ fn a_page_off_the_agents_sites_neither_opens_nor_copies() {
 
 #[test]
 fn a_sign_in_that_moves_on_is_let_go() {
-    let mut started = Started::new("device_auth", None);
-    assert!(!step(&mut started, None).keep);
-    let mut started = Started::new("device_auth", None);
-    assert!(!step(&mut started, Some(&failed())).keep);
-    let mut started = Started::new("api_key", None);
-    assert!(!step(&mut started, Some(&progress(Some(PAGE), None))).keep);
+    let mut started = Started::new("device_auth", None, now());
+    assert!(!step(&mut started, None, now()).keep);
+    let mut started = Started::new("device_auth", None, now());
+    assert!(!step(&mut started, Some(&failed()), now()).keep);
+    let mut started = Started::new("api_key", None, now());
+    assert!(!step(&mut started, Some(&progress(Some(PAGE), None)), now()).keep);
+}
+
+#[test]
+fn a_retry_that_fails_as_before_is_let_go() {
+    // The retry answers with progress, then fails with the same message: the
+    // failure is news now, so a later start elsewhere opens nothing here.
+    let mut started = Started::new("device_auth", Some(&failed()), now());
+    assert!(step(&mut started, Some(&progress(None, None)), now()).keep);
+    assert!(!step(&mut started, Some(&failed()), now()).keep);
+    // A start whose failure never visibly changed the card is let go too.
+    let at = now();
+    let mut started = Started::new("device_auth", Some(&failed()), at);
+    assert!(step(&mut started, Some(&failed()), at).keep);
+    let late = at + ANSWER_WITHIN;
+    assert!(!step(&mut started, Some(&failed()), late).keep);
 }

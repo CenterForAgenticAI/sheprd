@@ -10,29 +10,40 @@ use super::super::{chats::ChatPane, view::sign_in::wants_code};
 use crate::{SheprdWindow, multiline_input::MultilineInput};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Agent, AuthPrompt, AuthState, Command};
+use std::time::{Duration, Instant};
 
 /// A sign-in started from this window, watched until its page has opened
 /// and its code has been copied, or it went another way.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in crate::chat) struct Started {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Started {
     method: String,
     /// What the card showed when the click started it: until the program
     /// answers the start, the transcript still says this, which is no news.
+    /// Cleared once anything else shows, so the same state coming back is
+    /// the answer.
     before: Option<AuthState>,
+    /// When a start the transcript still has not answered is let go, so a
+    /// start that failed just as before is not watched for ever.
+    answer_by: Instant,
     opened: bool,
     copied: bool,
 }
 
+/// How long a start may go unanswered in the transcript.
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+
 impl Started {
-    pub(in crate::chat) fn new(method: &str, before: Option<&AuthPrompt>) -> Self {
+    pub(in crate::chat) fn new(method: &str, before: Option<&AuthPrompt>, now: Instant) -> Self {
         Self {
             method: method.to_owned(),
             before: before.map(|auth| auth.state.clone()),
+            answer_by: now + ANSWER_WITHIN,
             opened: false,
             copied: false,
         }
     }
 
+    #[cfg(test)]
     pub(in crate::chat) fn method(&self) -> &str {
         &self.method
     }
@@ -57,16 +68,22 @@ pub(in crate::chat) fn trusted(agent: &str, url: &str) -> bool {
 }
 
 /// Moves `started` on with the transcript's `auth`.
-pub(in crate::chat) fn step(started: &mut Started, auth: Option<&AuthPrompt>) -> Step {
+pub(in crate::chat) fn step(
+    started: &mut Started,
+    auth: Option<&AuthPrompt>,
+    now: Instant,
+) -> Step {
     let Some(auth) = auth else {
         return Step::default();
     };
     if started.before.as_ref() == Some(&auth.state) {
         return Step {
-            keep: true,
+            keep: now < started.answer_by,
             ..Step::default()
         };
     }
+    // The program answered; the old state showing again is news now.
+    started.before = None;
     let AuthState::InProgress {
         method_id,
         url,
@@ -109,7 +126,11 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(pane) = self.chats.pane_mut(pane_id) {
-            let started = Started::new(method, pane.session.transcript().auth.as_ref());
+            let started = Started::new(
+                method,
+                pane.session.transcript().auth.as_ref(),
+                Instant::now(),
+            );
             pane.sign_in_here = Some(started);
         }
         self.chat_send(
@@ -131,6 +152,7 @@ impl SheprdWindow {
     /// Opens the page of each sign-in started here once its login gives
     /// one, copying the code to enter there as soon as it is known.
     pub(in crate::chat) fn open_chat_sign_in_pages(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
         let mut steps = Vec::new();
         for pane in self.chats.panes_mut() {
             let ChatPane {
@@ -141,7 +163,7 @@ impl SheprdWindow {
             let Some(started) = sign_in_here.as_mut() else {
                 continue;
             };
-            let step = step(started, session.transcript().auth.as_ref());
+            let step = step(started, session.transcript().auth.as_ref(), now);
             if !step.keep {
                 *sign_in_here = None;
             }
