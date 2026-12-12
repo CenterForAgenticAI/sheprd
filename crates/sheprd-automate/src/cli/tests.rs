@@ -423,7 +423,7 @@ fn samples_list_and_install_sample_into_repository() {
 
     let install = Command::InstallSample {
         id: "pr-greptile-five".to_owned(),
-        repo: repo.clone(),
+        repo: Some(repo.clone()),
         json: true,
     };
     let (code, text) = output(&install, paths);
@@ -448,6 +448,42 @@ fn samples_list_and_install_sample_into_repository() {
             && s.state == sheprd_automation::report::ScriptState::AwaitingApproval),
         "{:?}",
         status.scripts
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sample_without_repo_makes_a_personal_script() {
+    let fixture = crate::testing::Fixture::new();
+    let paths = &fixture.paths;
+    let install = Command::InstallSample {
+        id: "nightly-ci".to_owned(),
+        repo: None,
+        json: true,
+    };
+    let (code, text) = output(&install, paths);
+    assert_eq!(code, ExitCode::SUCCESS, "{text}");
+    assert!(paths.personal().join("nightly-ci.luau").is_file());
+
+    // A personal sample registers no repository and waits for approval.
+    let (code, text) = output(&Command::Status { json: true }, paths);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let status: sheprd_automation::report::Status = serde_json::from_str(&text).unwrap();
+    assert!(status.repos.is_empty(), "{:?}", status.repos);
+    assert!(
+        status.scripts.iter().any(|s| s.name == "nightly-ci"
+            && s.repo.is_none()
+            && s.state == sheprd_automation::report::ScriptState::AwaitingApproval),
+        "{:?}",
+        status.scripts
+    );
+    assert_eq!(
+        parse(args(&["install-sample", "pr-gate"])).unwrap(),
+        Command::InstallSample {
+            id: "pr-gate".to_owned(),
+            repo: None,
+            json: false,
+        }
     );
 }
 

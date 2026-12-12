@@ -20,6 +20,16 @@ daemons already running keep running their approved scripts.
 Scripts live in `.herdr/automations/NAME.luau` in a repository, or in
 `~/.config/herdr-automate/automations/` for personal ones.
 
+Automations run only on the repositories registered on the host
+(`sheprd-automate repo add|remove`, or **Runs on** in the header of Sheprd's
+Automations section, which lists every repository open or known on each
+connected host, worktrees folded into their repository). A registered
+repository's own scripts load, and personal scripts go through registered
+repositories only: a `for_each = "repo"`, `"pr"` or `"issue"` trigger goes
+through each of them, and a `"space"` trigger or `on_commit` with no space
+named sees only spaces of them. With none registered, personal scripts have
+nothing to go through.
+
 ```lua
 sheprd.caps { agents_per_run = 2, tokens_per_day = 2_000_000, wall_time = "3h" }
 
@@ -128,7 +138,7 @@ add commands, so they refuse `read_only`. `reuse` hands a read-only step
 only a chat that was started read-only.
 
 The built-in `local-review` sample (`sheprd-automate install-sample
-local-review --repo PATH`) writes each commit's diff with `sh`, reviews it
+local-review`) writes each commit's diff with `sh`, reviews it
 with a read-only chat agent, and has it
 publish a **Review** panel to every chat of the worktree with `rail_upsert`
 and `scope: "worktree"`: findings by severity with a **Fix** button that
@@ -309,7 +319,7 @@ read, or one reporting no current window, fails the check: unknown room is
 never taken for spare room. An answer is reused for five minutes, and a
 stop or the step's `timeout` ends a read in progress.
 
-Built-in sample scripts can be browsed and installed from the **Samples** tab in Sheprd's Automations section, or via `sheprd-automate samples` and `sheprd-automate install-sample ID --repo PATH`. Every installed sample still requires explicit approval before it runs.
+Built-in sample scripts can be browsed and installed from the **Samples** tab in Sheprd's Automations section, or via `sheprd-automate samples` and `sheprd-automate install-sample ID`. A sample installs as a personal script, so one copy runs on every registered repository; `--repo PATH` copies it into `PATH/.herdr/automations` and registers `PATH` instead. Every installed sample still requires explicit approval before it runs.
 
 Branch and worktree names (`pull`, `worktree`, `agent`'s `worktree` and
 `base`) take letters, digits, `. _ / -` and the `{date}` token, with git's

@@ -113,6 +113,7 @@ impl SheprdWindow {
                     .child(toggle(Mode::Samples, cx)),
             )
             .child(div().flex_1())
+            .child(self.automations_repos(cx))
             .children(self.automations_meter())
             .child(
                 self.automation_button(

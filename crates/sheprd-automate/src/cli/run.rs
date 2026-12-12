@@ -518,7 +518,10 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
             };
             Answer::done(message, None)
         }
-        Command::InstallSample { id, repo, .. } => install_sample(&store, id, repo),
+        Command::InstallSample { id, repo, .. } => {
+            let (message, _) = super::sample::install(paths, &store, id, repo.as_deref())?;
+            Answer::done(message, None)
+        }
         Command::InstallService { .. } => {
             let exe = std::env::current_exe().map_err(Error::io("herdr-automate"))?;
             let described = service::describe(&exe, paths)?;
@@ -556,49 +559,6 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
         | Command::Serve
         | Command::Watch => Answer::of("", &Value::Null),
     }
-}
-
-fn install_sample(store: &Store, id: &str, repo: &Path) -> Result<Answer> {
-    let sample =
-        sheprd_automation::samples::find(id).ok_or_else(|| Error::UnknownSample(id.to_owned()))?;
-    let repo = std::fs::canonicalize(repo).map_err(Error::io(repo))?;
-    if !repo.join(".git").exists() {
-        return Err(Error::NotRepository(repo));
-    }
-    let dir = crate::paths::repository_scripts(&repo);
-    std::fs::create_dir_all(&dir).map_err(Error::io(&dir))?;
-    let dest = dir.join(sample.filename);
-    if dest.exists() {
-        return Err(Error::SampleExists(dest));
-    }
-    std::fs::write(&dest, sample.source).map_err(Error::io(&dest))?;
-    let repo_text = repo.to_string_lossy().into_owned();
-    let now = now();
-    store.add_repo(&repo_text, now)?;
-    let source = Source::read(&dest)?;
-    let plan = Plan::build(&source, Limits::default());
-    let fingerprint = plan
-        .as_ref()
-        .ok()
-        .map(|plan| crate::fingerprint::Fingerprint::of(&source, plan, Some(&repo)));
-    let canonical = std::fs::canonicalize(&dest).unwrap_or(dest);
-    let path_text = canonical.to_string_lossy().into_owned();
-    let row = scan::row(
-        &source,
-        plan.as_ref(),
-        fingerprint.as_ref(),
-        path_text.clone(),
-        Some(&repo),
-        now,
-    );
-    store.put_script(&row)?;
-    Answer::done(
-        format!(
-            "installed sample {} at {path_text}; review and approve it before it runs",
-            sample.name
-        ),
-        None,
-    )
 }
 
 /// A script path as the store knows it.

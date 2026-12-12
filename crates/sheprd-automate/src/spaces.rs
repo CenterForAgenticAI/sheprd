@@ -28,24 +28,48 @@ pub(crate) fn repo_root_of(path: &Path) -> Option<PathBuf> {
 }
 
 /// The spaces `wanted` names, in its order, or, with none named, every open
-/// space of `repo` (every open space at all for a personal script), at most
-/// [`MAX_PASSES`] either way. Works on Herdr 1, Herdr 2 (`herdr-core`) and
-/// tmux, whose spaces are the folders their terminals run in.
+/// space of `repo` (for a personal script, of the `registered`
+/// repositories), at most [`MAX_PASSES`] either way. Works on Herdr 1,
+/// Herdr 2 (`herdr-core`) and tmux, whose spaces are the folders their
+/// terminals run in.
 pub fn passes(
     drive: &Drive,
     repo: Option<&Path>,
     wanted: Option<&[ItemRef]>,
+    registered: &[PathBuf],
 ) -> Result<Spaces, Error> {
     let mut spaces = all(drive, repo, wanted)?;
+    if repo.is_none() && wanted.is_none() {
+        spaces.passes.retain(|space| in_repos(space, registered));
+    }
     truncate_over_limit(&mut spaces);
     Ok(spaces)
 }
 
-/// Every open space of `repo` (every open space at all for a personal
-/// script), with no [`MAX_PASSES`] limit: what `on_commit` watches. A run
-/// it starts still goes through one space.
-pub fn open_spaces(drive: &Drive, repo: Option<&Path>) -> Result<Vec<SpaceValues>, Error> {
-    Ok(all(drive, repo, None)?.passes)
+/// Every open space of `repo` (for a personal script, of the `registered`
+/// repositories), with no [`MAX_PASSES`] limit: what `on_commit` watches. A
+/// run it starts still goes through one space.
+pub fn open_spaces(
+    drive: &Drive,
+    repo: Option<&Path>,
+    registered: &[PathBuf],
+) -> Result<Vec<SpaceValues>, Error> {
+    let mut spaces = all(drive, repo, None)?.passes;
+    if repo.is_none() {
+        spaces.retain(|space| in_repos(space, registered));
+    }
+    Ok(spaces)
+}
+
+/// Whether `space` is a checkout of one of `repos`: personal scripts go
+/// through the repositories the person chose, not every open folder.
+fn in_repos(space: &SpaceValues, repos: &[PathBuf]) -> bool {
+    if space.repo.is_empty() {
+        return false;
+    }
+    let root = Path::new(&space.repo);
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    repos.iter().any(|repo| *repo == canonical || repo == root)
 }
 
 fn all(drive: &Drive, repo: Option<&Path>, wanted: Option<&[ItemRef]>) -> Result<Spaces, Error> {

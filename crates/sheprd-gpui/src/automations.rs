@@ -30,6 +30,7 @@ mod logs;
 mod model;
 mod notify;
 mod page;
+mod repos;
 mod samples;
 mod section;
 mod sync;
@@ -257,10 +258,11 @@ pub(crate) struct Automations {
     pub(crate) list_hidden: bool,
     /// The one machine the timeline shows, or all.
     pub(crate) filter: Option<Machine>,
-    /// Selected target `(machine, repo)` in the Samples view.
-    pub(crate) sample_repo: Option<(Machine, String)>,
-    /// The Samples view's open repository list.
-    pub(crate) sample_picker: Option<crate::dropdown::Dropdown>,
+    /// Whether the header's list of repositories automations run on is open.
+    pub(crate) repos_open: bool,
+    /// Set when a press on the button closed the open list, so the click
+    /// that follows does not open it again.
+    repos_closing: bool,
     /// Which built-in sample has its Luau script preview expanded.
     pub(crate) sample_expanded: Option<&'static str>,
     pub(crate) runs: HashMap<(Machine, i64), Loaded<RunDetail>>,

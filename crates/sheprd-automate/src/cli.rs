@@ -11,6 +11,7 @@ use std::{
 mod help;
 pub(crate) mod personal;
 mod run;
+mod sample;
 mod watch;
 
 #[cfg(test)]
@@ -42,7 +43,9 @@ pub enum Command {
     Help,
     InstallSample {
         id: String,
-        repo: PathBuf,
+        /// The repository to copy it into; `None` installs it as a personal
+        /// script, which runs on every registered repository.
+        repo: Option<PathBuf>,
         json: bool,
     },
     InstallService {
@@ -348,7 +351,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
             }
             Command::InstallSample {
                 id: parsed.one("sample")?.to_string_lossy().into_owned(),
-                repo: parsed.repos.pop().ok_or(Error::Missing("--repo"))?.into(),
+                repo: parsed.repos.pop().map(Into::into),
                 json,
             }
         }

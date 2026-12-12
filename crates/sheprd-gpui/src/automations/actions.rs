@@ -20,15 +20,25 @@ pub(crate) enum Action {
         path: String,
         hash: String,
     },
-    /// Copy a built-in sample into `repo/.herdr/automations` and register it.
+    /// Install a built-in sample as a personal script, which runs on every
+    /// repository automations run on, or, with `repo`, copy it into
+    /// `repo/.herdr/automations`.
     InstallSample {
         id: String,
-        repo: String,
+        repo: Option<String>,
     },
     Pause {
         path: String,
     },
     PauseAll,
+    /// Let automations run on the repository at `path`.
+    RepoAdd {
+        path: String,
+    },
+    /// Stop automations from running on the repository at `path`.
+    RepoRemove {
+        path: String,
+    },
     Resume {
         path: String,
     },
@@ -55,9 +65,18 @@ impl Action {
             Self::Approve { path, hash } => {
                 owned.extend(["approve", path.as_str(), "--hash", hash.as_str()].map(str::to_owned))
             }
-            Self::InstallSample { id, repo } => owned.extend(
-                ["install-sample", id.as_str(), "--repo", repo.as_str()].map(str::to_owned),
-            ),
+            Self::InstallSample { id, repo } => {
+                owned.extend(["install-sample", id.as_str()].map(str::to_owned));
+                if let Some(repo) = repo {
+                    owned.extend(["--repo", repo.as_str()].map(str::to_owned));
+                }
+            }
+            Self::RepoAdd { path } => {
+                owned.extend(["repo", "add", path.as_str()].map(str::to_owned))
+            }
+            Self::RepoRemove { path } => {
+                owned.extend(["repo", "remove", path.as_str()].map(str::to_owned))
+            }
             Self::Pause { path } => owned.extend(["pause", path.as_str()].map(str::to_owned)),
             Self::PauseAll => owned.extend(["pause", "--all"].map(str::to_owned)),
             Self::Resume { path } => owned.extend(["resume", path.as_str()].map(str::to_owned)),
@@ -134,12 +153,18 @@ impl Action {
         owned
     }
 
+    /// Whether what changed shows by itself, so success needs no message.
+    fn quiet(&self) -> bool {
+        matches!(self, Self::RepoAdd { .. } | Self::RepoRemove { .. })
+    }
+
     /// What the button says while the host works on it.
     pub(crate) fn doing(&self) -> String {
         match self {
             Self::Approve { .. } => fl!("automations-doing-approve"),
             Self::InstallSample { .. } => fl!("automations-doing-install-sample"),
             Self::Pause { .. } | Self::PauseAll => fl!("automations-doing-pause"),
+            Self::RepoAdd { .. } | Self::RepoRemove { .. } => fl!("automations-updating"),
             Self::Resume { .. } | Self::ResumeAll => fl!("automations-doing-resume"),
             Self::RunNow { .. } => fl!("automations-doing-run"),
             Self::Start => fl!("automations-doing-start"),
@@ -178,10 +203,11 @@ impl SheprdWindow {
         });
         let machine = machine.clone();
         let label = host.label.clone();
+        let quiet = action.quiet();
         let task = cx.spawn(async move |this, cx| {
             let done = work.await;
             let _ = this.update(cx, |this, cx| {
-                this.automation_acted(&machine, &label, done, cx);
+                this.automation_acted(&machine, &label, done, quiet, cx);
             });
         });
         host.busy = Some((action, task));
@@ -193,6 +219,7 @@ impl SheprdWindow {
         machine: &Machine,
         label: &str,
         done: Result<sheprd_automation::report::Done, Error>,
+        quiet: bool,
         cx: &mut Context<Self>,
     ) {
         if let Some(host) = self.automations.host_mut(machine) {
@@ -201,7 +228,7 @@ impl SheprdWindow {
             host.last = None;
         }
         match done {
-            Ok(done) if !done.message.trim().is_empty() => {
+            Ok(done) if !quiet && !done.message.trim().is_empty() => {
                 self.show_flash(Flash::success(format!("{label}: {}", done.message)), cx);
             }
             Ok(_) => {}

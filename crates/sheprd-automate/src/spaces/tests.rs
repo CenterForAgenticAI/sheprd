@@ -106,3 +106,16 @@ fn herdr_core_spaces_resolve_existing_checkouts_and_report_missing() {
     assert!(!spaces.passes[0].repo.is_empty());
     assert_eq!(spaces.missing.len(), 1);
 }
+
+#[test]
+fn personal_scripts_only_see_spaces_of_registered_repositories() {
+    let space = |repo: &str| SpaceValues {
+        repo: repo.to_owned(),
+        ..SpaceValues::default()
+    };
+    let registered = [PathBuf::from("/code/app")];
+    assert!(in_repos(&space("/code/app"), &registered));
+    assert!(!in_repos(&space("/code/scratch"), &registered));
+    assert!(!in_repos(&space(""), &registered));
+    assert!(!in_repos(&space("/code/app"), &[]));
+}
