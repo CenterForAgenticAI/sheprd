@@ -242,7 +242,7 @@ fn authed_get(token: &str, path: &str) -> HttpRequest<Body> {
 
 #[tokio::test]
 async fn a_phone_takes_lists_and_restores_checkpoints_as_the_desktop_does() {
-    use crate::native::changes::checkpoints::{Listing, Taken};
+    use sheprd_client::link::ops::{CheckpointListing as Listing, CheckpointTaken as Taken};
     let dir = tempfile::tempdir().unwrap();
     let (checkout, _) = repository(dir.path());
     let state = listing(dir.path(), &checkout, Some("topic"));

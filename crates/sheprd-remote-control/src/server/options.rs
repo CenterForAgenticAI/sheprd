@@ -140,6 +140,11 @@ pub enum Invocation {
     PushStatus {
         state_dir: Option<PathBuf>,
     },
+    /// Runs one operation for a client's `Link` (`crate::ops`): its request
+    /// as JSON on standard input, its reply as JSON on standard output.
+    Call {
+        name: String,
+    },
     /// Prints the pull request badges the running daemon shows as JSON, or
     /// nothing when none answers (`app::pull_requests`).
     PullRequests {
@@ -281,6 +286,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control relay-info [--state-dir DIR]
        sheprd-remote-control push-status [--state-dir DIR]
        sheprd-remote-control pull-requests [--state-dir DIR]
+       sheprd-remote-control call NAME < REQUEST.json
        sheprd-remote-control share [--state-dir DIR] < REQUEST.json
        sheprd-remote-control presence --device ID --near|--away [--state-dir DIR]
        sheprd-remote-control labels [list|add TAG|rename OLD NEW|remove TAG] [--worktree] [--pane ID | --workspace ID] [--json]
@@ -378,6 +384,10 @@ pull-requests prints the pull request badges the daemon running here
 shows phones, as JSON, so Sheprd on another computer shows this computer's
 workspaces' pull requests as read with this computer's own accounts; it
 prints nothing when no daemon answers.
+call runs one operation for Sheprd on another computer, such as
+checkpoint.list: its request as JSON on standard input, and on standard
+output {\"ok\": ANSWER} or {\"refused\": {\"kind\", \"message\"}}.
+call capabilities lists the operations this build knows.
 presence --near marks a phone near Sheprd on another computer, so the
 daemon here holds its alerts too until presence --away, or until two
 minutes pass without another --near; Sheprd there runs it over SSH.
@@ -411,6 +421,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
     }
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("serve") => {}
+        // `call NAME` and nothing else: the name is checked when it runs.
+        Some("call") => {
+            let name = args.next().and_then(|name| name.into_string().ok());
+            return match (name, args.next()) {
+                (Some(name), None) => Ok(Invocation::Call { name }),
+                _ => Err(ParseError::Value { option: "call" }),
+            };
+        }
         Some(verb @ ("enroll" | "revoke")) => return parse_host(verb == "enroll", args),
         // Takes `enroll`'s options, `--state-dir` alone.
         Some("relay-enroll") => {

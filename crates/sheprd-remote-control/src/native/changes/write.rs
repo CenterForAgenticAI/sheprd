@@ -13,10 +13,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sheprd_github::pull_request::Input;
-use sheprd_vcs::{
-    checkpoint::Error as CheckpointError,
-    git::{Action, Error as GitError, perform_now},
-};
+use sheprd_vcs::git::{Action, Error as GitError, perform_now};
 use std::{collections::HashSet, sync::Mutex};
 
 /// The longest commit message a phone may send, as `sheprd-vcs` allows.
@@ -48,15 +45,6 @@ impl Error {
             Self::Busy => StatusCode::TOO_MANY_REQUESTS,
             Self::Demo | Self::NoBranch | Self::NoRepository => StatusCode::CONFLICT,
             Self::Vcs(sheprd_vcs::Error::Git(GitError::CommitMessage)) => StatusCode::BAD_REQUEST,
-            Self::Vcs(sheprd_vcs::Error::Checkpoint(CheckpointError::Missing)) => {
-                StatusCode::NOT_FOUND
-            }
-            Self::Vcs(sheprd_vcs::Error::Checkpoint(
-                CheckpointError::Branch
-                | CheckpointError::Busy
-                | CheckpointError::Checkout
-                | CheckpointError::Unborn,
-            )) => StatusCode::CONFLICT,
             Self::Vcs(sheprd_vcs::Error::Git(GitError::Busy)) => StatusCode::TOO_MANY_REQUESTS,
             // A hook, a rejected push, or a checkout Git refuses: the
             // person's to sort out, with Git's own words.
