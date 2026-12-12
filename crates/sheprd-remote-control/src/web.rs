@@ -13,6 +13,7 @@ pub(crate) mod agents;
 mod api;
 mod assets;
 pub(crate) mod attention;
+mod chat_credit;
 mod favorites;
 mod fleet;
 mod fragments;
@@ -359,6 +360,10 @@ pub(crate) fn router(state: Shared) -> Router {
             post(agents::auth_cancel),
         )
         .route("/api/v2/chat/{pane}", get(crate::native::get_chat))
+        .route(
+            "/api/v2/chat/{pane}/credit",
+            post(chat_credit::post).layer(DefaultBodyLimit::max(chat_credit::MAX_BODY)),
+        )
         .route(
             "/api/v2/chat/{pane}/summarize",
             post(crate::native::summarize),
@@ -715,6 +720,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Changes(#[from] crate::native::changes::Error),
     #[error(transparent)]
+    ChatCredit(#[from] chat_credit::Error),
+    #[error(transparent)]
     Fleet(#[from] crate::fleet::Error),
     #[error("that is not a folder you can start a workspace in")]
     Folder,
@@ -768,6 +775,7 @@ impl IntoResponse for ApiError {
             Self::Agent(error) => error.status(),
             Self::Agents(error) => error.status(),
             Self::Changes(error) => error.status(),
+            Self::ChatCredit(error) => error.status(),
             Self::GitHub(error) => error.status(),
             Self::Library(error) => error.status(),
             Self::Project(error) => error.status(),

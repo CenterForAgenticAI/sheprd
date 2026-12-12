@@ -72,6 +72,18 @@ struct CatalogControls: View {
                     send: { _ in }, edit: { _ in }, dismiss: {}
                 )
             }
+            CatalogSection(title: "Plan credit", note: "A model suggested for the draft above the composer, which Use sends and nothing switches on its own; one prompt, the chat, and the last hour under it. The pickers show each other choice's factor: cheaper, dearer, about the same.") {
+                let credit = DemoData.chatCredit(draft: "Rename the helper")
+                if let suggestion = credit.suggestion {
+                    CreditSuggestionLine(suggestion: suggestion) {}
+                }
+                CreditLine(credit: credit)
+                HStack(spacing: Tokens.Space.m) {
+                    CreditFactorPill(factor: "~0.4×")
+                    CreditFactorPill(factor: "~1.7×")
+                    CreditFactorPill(factor: "1.0×")
+                }
+            }
             CatalogAccount()
         }
         .searchable(text: $query, prompt: "Workspaces, chats, terminals")

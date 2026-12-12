@@ -144,6 +144,21 @@ class RemoteClient(
     suspend fun getChat(pane: String, bearer: String): ChatSnapshot =
         send("GET", "/api/v2/chat/${seg(pane)}", bearer = bearer)
 
+    /**
+     * [pane]'s plan credit for [draft] (`POST /api/v2/chat/{pane}/credit`), or null while
+     * nothing is known. The draft goes in the body, never the URL; older computers answer 404.
+     */
+    suspend fun chatCredit(bearer: String, pane: String, draft: String): org.sheprd.model.ChatCredit? = send(
+        "POST",
+        "/api/v2/chat/${seg(pane)}/credit",
+        bodyJson = SheprdJson.encodeToString(
+            org.sheprd.model.ChatCreditRequest.serializer(),
+            org.sheprd.model.ChatCreditRequest(org.sheprd.model.ChatCredit.draftForRequest(draft)),
+        ),
+        bearer = bearer,
+        timeoutSec = 20,
+    )
+
     suspend fun getMachineFrame(
         name: String,
         hostId: String?,

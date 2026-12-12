@@ -133,6 +133,36 @@ async fn your_use_and_its_card_need_a_signed_in_device() {
 }
 
 #[tokio::test]
+async fn chat_credit_needs_a_device_a_chat_and_a_bounded_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let body = |draft: &str| {
+        axum::http::Request::post("/api/v2/chat/p1/credit")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({ "draft": draft }).to_string(),
+            ))
+            .unwrap()
+    };
+    let (status, _, _) = send(&state, body("")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (_, token) = signed_in(&state, 1);
+    let (status, _, _) = send(&state, terminal::authorized(body("fix the typo"), &token)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no such chat");
+    // A full draft of characters JSON escapes is still read.
+    let escaped = "\n".repeat(chat_credit::MAX_DRAFT);
+    let (status, _, _) = send(&state, terminal::authorized(body(&escaped), &token)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "read, then no such chat");
+    let long = "x".repeat(chat_credit::MAX_DRAFT + 1);
+    let (status, _, _) = send(&state, terminal::authorized(body(&long), &token)).await;
+    assert_eq!(
+        status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "checked before the chat"
+    );
+}
+
+#[tokio::test]
 async fn posted_summaries_draw_the_card_asked_for_within_bounds() {
     let dir = tempfile::tempdir().unwrap();
     let state = state(dir.path());

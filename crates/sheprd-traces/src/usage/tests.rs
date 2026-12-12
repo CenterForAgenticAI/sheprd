@@ -280,6 +280,39 @@ fn usage_counts_a_session_once_across_days_models_and_speeds_in_each_span() {
 }
 
 #[test]
+fn the_credit_estimate_reads_only_this_computers_replies() {
+    let dir = tempfile::tempdir().unwrap();
+    claude_session(dir.path());
+    let (mut a, mut b) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
+    let roots = [claude_root(dir.path())];
+    index(&mut a, &host("a"), &roots, &Redactor::new(None), NOW).unwrap();
+    for _ in 0..100 {
+        let request = a.sync_request("B").unwrap();
+        let copy = crate::sync::decode(&crate::sync::encode(&request).unwrap()).unwrap();
+        let response = b.sync_respond(copy).unwrap();
+        if !a.sync_complete("B", &request, response, NOW).unwrap() {
+            break;
+        }
+    }
+    let replies = a.local_replies(0, 10).unwrap();
+    assert_eq!(replies.len(), 2);
+    assert!(replies[0].at < replies[1].at, "oldest first");
+    assert!(replies.iter().all(|reply| reply.session == "s1"));
+    assert_eq!(replies[0].speed, Speed::Fast);
+    assert_eq!(replies[1].tokens.cache_read, 2000);
+    assert_eq!(a.local_replies(0, 1).unwrap(), replies[1..], "the newest");
+    assert!(
+        b.local_replies(0, 10).unwrap().is_empty(),
+        "a peer's replies"
+    );
+
+    let ledger = crate::credit::Ledger::in_memory(NOW).unwrap();
+    let estimate = crate::credit::learn(&a, &ledger, NOW).unwrap();
+    assert_eq!(estimate.provider("claude").unwrap().per_dollar, None);
+    assert_eq!(estimate.session("s1").unwrap().replies, 2);
+}
+
+#[test]
 fn days_start_at_the_viewers_midnight_and_the_previous_span_is_compared() {
     // 01:00 UTC is 02:00 for a viewer one hour east: the same local day.
     let now = 1_794_877_200_000; // 2026-11-17T01:00:00Z

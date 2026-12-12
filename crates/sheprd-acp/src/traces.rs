@@ -19,11 +19,13 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+mod credit;
+
 /// The sessions `list` shows unless told otherwise.
 pub(crate) const DEFAULT_LIMIT: usize = 50;
 /// The days `activity` covers unless told otherwise.
 pub(crate) const DEFAULT_DAYS: u32 = 30;
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+pub(crate) const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
@@ -54,6 +56,13 @@ pub(crate) enum Command {
     },
     Activity {
         days: u32,
+        json: bool,
+    },
+    /// The credit ledger's plan reads and prompt settings over recent days.
+    Credit {
+        days: u32,
+        /// What was learned from it rather than its rows.
+        factors: bool,
         json: bool,
     },
     /// Token usage and its estimated cost over a range ending now.
@@ -246,6 +255,11 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 );
             }
         }
+        Command::Credit {
+            days,
+            factors,
+            json,
+        } => credit::run(&store, days, factors, now, json)?,
         Command::Habits {
             range,
             host,
@@ -426,7 +440,7 @@ fn summary(session: &Session) -> String {
     )
 }
 
-fn time(millis: i64) -> String {
+pub(crate) fn time(millis: i64) -> String {
     chrono::DateTime::from_timestamp_millis(millis)
         .map(|time| {
             time.with_timezone(&chrono::Local)

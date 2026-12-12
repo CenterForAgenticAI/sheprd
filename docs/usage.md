@@ -68,6 +68,93 @@ would cost on the API. A model the table doesn't know is **unpriced**. Its
 tokens count everywhere except in cost, and the Unpriced tile shows their
 share. Update the table when providers change prices or ship models.
 
+## Credit ledger
+
+Plans report only how full each limit window is, never a price per token. To
+learn what each model and thinking level costs in plan credit, Sheprd keeps a
+ledger on each computer: `traces/credit.sqlite3` in the state directory, beside
+the index and never replicated. It holds two kinds of rows, kept for 60 days:
+
+- **Plan reads:** every limit window's percentage each time the status bar
+  reads plan usage (provider, account, window, reset time). When a chat's turn
+  ends or its model or thinking level changes, the app also reads this
+  computer's plans, at most once every 5 minutes per host. It reads in the
+  background too, and never while a service is rate limiting it. Demo
+  numbers are never recorded.
+- **Prompt settings:** the model and thinking level each chat prompt was sent
+  with, keyed by the agent's session id (the index's `native_id`). Agents'
+  own session files don't record the thinking level, so this is the only
+  record of it.
+
+```sh
+sheprd-acp traces credit --days 7
+sheprd-acp traces credit --days 1 --json
+sheprd-acp traces credit --factors
+sheprd-acp traces credit --factors --json
+```
+
+`--days` is 1 to 60 (default 30). `--json` prints `{"reads": [...], "turns": [...]}`,
+oldest first, at most 10,000 of each. Times are Unix milliseconds.
+
+## Plan credit estimates
+
+`sheprd_traces::credit::learn` lines the ledger up with this computer's
+per-reply token usage from the last 14 days. Replies from other machines are
+left out, because they may use another account. Between two reads of a
+provider's 5-hour window, the window moved by some percent and the replies cost
+some API dollars. Across those stretches the fit solves
+
+`moved% ≈ Σ weight(model) × dollars(model) + idle × hours`
+
+with every weight non-negative. A weight is the percent of the window one API
+dollar of that model uses. `idle` absorbs use the index can't see, such as
+the web app or another computer. A model counts as measured after $2 of its
+replies over 4 stretches. Until then it uses its provider's average, and the
+provider's average needs 5 stretches with work in them. Stretches across a
+reset or longer than 6 hours are left out.
+
+A thinking level changes how much a model writes, not its price. Its scale is
+the average output per reply at that level over the provider's average,
+measured once 30 replies ran at it. Before that it uses a default (low 0.6×,
+high 1.6×, xhigh 2.4×, max 3.2×). A prompt's estimate is the provider's
+average reply, with output scaled by the level, priced for the model, times
+replies per prompt, times the model's weight. A factor divides two such
+estimates within one provider. Providers' credits differ, so factors across
+providers aren't shown.
+
+In a chat, a line under the composer shows, in every layout:
+
+- the estimated cost of one prompt at the chosen model and thinking level;
+- what this chat has used;
+- what the last hour used, from the plan's own reads.
+
+Amounts are a percent of the 5-hour window once the provider is fitted, and
+API dollars before that. The tooltip says which, and whether the model and
+level are measured. The line has its own row, so it never crowds the model
+and thinking buttons; a narrow chat truncates it. The model and thinking menus show each other choice's
+factor against the current one: `0.3×`, or `~0.3×` while estimated.
+
+Above the composer, a draft that reads as light work (short, or a
+mechanical verb such as rename, commit, typo) suggests the smallest step down
+that saves about half the credit. One that reads as deep work (investigate,
+design, refactor, a very long draft) suggests the smallest step up. **Use**
+switches the model. Nothing switches on its own. The app learns the estimate
+again every 2 minutes on a background thread.
+
+The phones read the same numbers with `POST /api/v2/chat/{pane}/credit`. The
+body is `{"draft": "…"}`, at most 16 KB; it goes in the body rather than the
+URL because it is the person's unsent words. The answer is `null` until the
+chat's model is known, otherwise
+`sheprd_traces::credit::chat::ChatCredit` as JSON:
+
+- `prompt`, `chat` (`amount` and `dollars`), and `hour`: strings ready to show;
+- `basis`: `measured`, `partly`, or `estimated`;
+- `factors`: each other choice's label, by setting id, then choice id;
+- `suggestion`: the setting and choice to send, the choice's name, and its
+  factor.
+
+The daemon keeps one learned estimate for 2 minutes and shares it across phones.
+
 ## Command line and phone API
 
 ```sh

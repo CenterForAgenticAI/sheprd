@@ -197,3 +197,37 @@ fn machines(connection: &Connection, query: &Query) -> Result<Vec<Machine>> {
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
+
+impl Store {
+    /// This computer's model replies at or after `since`, oldest first, at
+    /// most `limit` of the newest, each with its agent session's own id, for
+    /// the credit estimate.
+    pub fn local_replies(
+        &self,
+        since: i64,
+        limit: usize,
+    ) -> Result<Vec<crate::credit::estimate::Reply>> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT at, native_id, model, speed, input, cache_write_5m, cache_write_1h,
+                    cache_read, output, reasoning
+             FROM (SELECT u.at, s.native_id, u.model, u.speed, u.input, u.cache_write_5m,
+                          u.cache_write_1h, u.cache_read, u.output, u.reasoning,
+                          u.session_id, u.seq
+                   FROM usage u JOIN sessions s USING (session_id) JOIN hosts h USING (host_id)
+                   WHERE u.at >= ?1 AND h.kind = 'local'
+                   ORDER BY u.at DESC, u.session_id, u.seq DESC LIMIT ?2)
+             ORDER BY at, session_id, seq",
+        )?;
+        let rows = statement.query_map(params![since, limit as i64], |row| {
+            let speed: String = row.get(3)?;
+            Ok(crate::credit::estimate::Reply {
+                at: row.get(0)?,
+                session: row.get(1)?,
+                model: row.get(2)?,
+                speed: Speed::parse(&speed),
+                tokens: tokens(row, 4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}

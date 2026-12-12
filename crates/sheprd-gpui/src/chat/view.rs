@@ -10,6 +10,7 @@ mod buttons;
 pub(crate) use automations::chat_cwd;
 mod composer;
 mod copy;
+mod credit;
 pub(crate) mod diagram;
 mod disclosure;
 mod display;
