@@ -1,4 +1,5 @@
 import SheprdRemoteCore
+import SheprdRelay
 import SwiftUI
 import UIKit
 
@@ -14,6 +15,9 @@ struct ShareSessionView: View {
     @State private var choice = SessionShare.Choice()
     @State private var overview: SessionShare.Overview?
     @State private var overviewGeneration = 0
+    @State private var overviewProblem: String?
+    @State private var addingRelay = false
+    @State private var addRelayProblem: String?
     @State private var preview: SessionShare.Preview?
     @State private var cardApproval: SessionShare.CardApproval?
     @State private var previewNonce = 0
@@ -39,24 +43,30 @@ struct ShareSessionView: View {
         ]
     }
 
-    private var displayedLifetimes: [Int] {
-        switch choice.mode {
-        case .live:
-            return SessionShare.lifetimes
-        case .static:
-            let maxSecs = overview?.staticShareMaxSecs ?? 3600
-            return SessionShare.staticLifetimes(maxSecs: maxSecs)
-        }
+    private var destinations: [String] {
+        #if DEBUG
+        if key == .sample { return overview?.availableRelays ?? [] }
+        #endif
+        return overview?.destinations(saved: model.savedRelays.relays, removed: model.savedRelays.removed) ?? []
     }
 
-    private var staticSupported: Bool {
-        (overview?.staticShareMaxSecs ?? 0) > 0
+    private var relayReady: Bool {
+        guard !addingRelay, let overview, let relay = overview.relay, destinations.contains(relay) else { return false }
+        return choice.relayReady(in: overview)
     }
+
+    private var savedOnly: RelayEndpoint? {
+        guard let overview, overview.relays != nil, let relay = choice.relay,
+              destinations.contains(relay), !overview.availableRelays.contains(relay) else { return nil }
+        return RelayEndpoint(relay)
+    }
+
+    private var displayedLifetimes: [Int] { choice.lifetimes(in: overview) }
 
     private var canCreate: Bool {
         let modeReady = choice.mode == .live
-            || (staticSupported && !(preview?.entries.isEmpty ?? true))
-        return overview?.relay != nil && !creating && !previewing && modeReady
+            || (!displayedLifetimes.isEmpty && !(preview?.entries.isEmpty ?? true))
+        return relayReady && !creating && !previewing && modeReady
             && (choice.card == .none || cardApproval?.usableToken() != nil)
     }
 
@@ -90,12 +100,35 @@ struct ShareSessionView: View {
                     Text("Snapshot").tag(SessionShare.Mode.static)
                 }
                 .pickerStyle(.segmented)
+                relayRow
+                if let savedOnly, let computer = model.computers.first(where: { $0.device == key.device }) {
+                    if addingRelay {
+                        HStack { ProgressView(); Text("Adding relay to \(model.displayName(computer))…") }
+                    } else {
+                        Button("Add Relay to \(model.displayName(computer))") {
+                            addRelay(savedOnly, to: computer)
+                        }
+                    }
+                }
             } header: {
                 Text("Share type")
             } footer: {
-                if choice.mode == .live {
+                if let overviewProblem {
+                    Text(overviewProblem).foregroundStyle(.red)
+                } else if overview != nil && destinations.isEmpty {
+                    Text("Add an HTTPS relay in Settings → Relays to make a link.")
+                } else if overview != nil, overview?.relays == nil, !relayReady || destinations.count > 1 {
+                    Text("Update Sheprd on this computer to choose from your saved relays.")
+                } else if savedOnly != nil {
+                    if let addRelayProblem { Text(addRelayProblem).foregroundStyle(.red) }
+                    Text("Adding this saved relay lets this computer listen there until you remove the relay in Settings.")
+                } else if overview?.relays != nil, !destinations.contains(choice.relay ?? "") {
+                    Text("Choose a relay for this link.")
+                } else if !relayReady {
+                    Text("Checking relay…")
+                } else if choice.mode == .live {
                     Text("Streams live while this computer stays on.")
-                } else if overview != nil && !staticSupported {
+                } else if displayedLifetimes.isEmpty {
                     Text("This relay does not host static snapshots.")
                         .foregroundStyle(.red)
                 } else {
@@ -118,20 +151,22 @@ struct ShareSessionView: View {
                 Text("File paths, diffs, images, and terminal handles always stay excluded.")
             }
 
-            Section {
-                Picker("Link expires in", selection: $choice.lifetimeSecs) {
-                    ForEach(displayedLifetimes, id: \.self) { seconds in
-                        Text(Self.lifetimeName(seconds)).tag(seconds)
+            if !displayedLifetimes.isEmpty {
+                Section {
+                    Picker("Link expires in", selection: $choice.lifetimeSecs) {
+                        ForEach(displayedLifetimes, id: \.self) { seconds in
+                            Text(Self.lifetimeName(seconds)).tag(seconds)
+                        }
                     }
-                }
-                .pickerStyle(.segmented)
-            } header: {
-                Text("Link expires in")
-            } footer: {
-                if choice.mode == .static, let maxSecs = overview?.staticShareMaxSecs, maxSecs > 0 {
-                    Text("Up to \(Self.lifetimeName(maxSecs)) on this relay. You can delete the snapshot earlier at any time.")
-                } else {
-                    Text("You can stop sharing earlier at any time.")
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Link expires in")
+                } footer: {
+                    if choice.mode == .static, let maxSecs = overview?.staticShareMaxSecs, maxSecs > 0 {
+                        Text("Up to \(Self.lifetimeName(maxSecs)) on this relay. You can delete the snapshot earlier at any time.")
+                    } else {
+                        Text("You can stop sharing earlier at any time.")
+                    }
                 }
             }
 
@@ -156,10 +191,6 @@ struct ShareSessionView: View {
                     .font(.headline)
                 }
                 .disabled(!canCreate)
-            } footer: {
-                if overview != nil, overview?.relay == nil {
-                    Text("No relay is set on this computer. Add one in Sheprd's Settings > Remote control to make a link.")
-                }
             }
 
             if let displayedProblem {
@@ -188,11 +219,40 @@ struct ShareSessionView: View {
                 refreshCardIfExpired()
             }
         }
-        .onChange(of: choice.mode) { _, _ in clampLifetime() }
+        .onChange(of: choice.mode) { _, _ in choice.clampLifetime(in: overview) }
+        .task(id: choice.relay) {
+            guard let relay = choice.relay, relay != overview?.relay else { return }
+            await refreshOverview(reportErrors: true)
+        }
         .task(id: previewKey) { await loadPreview() }
     }
 
     // MARK: Sections
+
+    @ViewBuilder
+    private var relayRow: some View {
+        let relays = destinations
+        if let overview, !relays.isEmpty {
+            let selected = choice.relay ?? overview.relay ?? ""
+            if relays.count > 1 || !relays.contains(selected) {
+                Picker("Relay", selection: Binding(get: { selected }, set: selectRelay)) {
+                    if !relays.contains(selected) {
+                        Text("Choose…").tag(selected).disabled(true)
+                    }
+                    ForEach(relays, id: \.self) { relay in
+                        Text(relayName(relay)).tag(relay)
+                            .disabled(overview.relays == nil && relay != overview.relay)
+                    }
+                }
+                .pickerStyle(.menu)
+                .truncationMode(.middle)
+                .disabled(creating || addingRelay)
+            } else {
+                LabeledContent("Relay", value: relayName(selected))
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+    }
 
     private func createdSection(_ created: SessionShare.Created) -> some View {
         Section {
@@ -240,6 +300,7 @@ struct ShareSessionView: View {
                         } else {
                             Text(share.viewers == 1 ? "1 watching" : "\(share.viewers) watching")
                         }
+                        Text(relayName(share.relay)).font(.caption).foregroundStyle(.secondary)
                         Text(Self.describe(share)).font(.caption).foregroundStyle(.secondary)
                         if share.expires > Date() {
                             Text("Ends \(share.expires, style: .relative)").font(.caption).foregroundStyle(.secondary)
@@ -328,17 +389,53 @@ struct ShareSessionView: View {
 
     // MARK: Actions
 
-    private func refreshOverview(reportErrors: Bool) async {
+    private func selectRelay(_ relay: String) {
+        guard !creating, !addingRelay, overview?.relays != nil, choice.relay != relay else { return }
+        choice.relay = relay
+        addRelayProblem = nil
+        overviewProblem = nil
+        problem = nil
+        overviewGeneration += 1
+    }
+
+    private func addRelay(_ relay: RelayEndpoint, to computer: Computer) {
+        guard !addingRelay, !creating, savedOnly == relay else { return }
+        addingRelay = true
+        addRelayProblem = nil
+        Task {
+            defer { addingRelay = false }
+            do {
+                try await model.privateRelays.addForSharing(relay, on: computer)
+                await refreshOverview(reportErrors: true)
+                if savedOnly == relay {
+                    addRelayProblem = model.privateRelays.failure(for: computer)
+                        ?? "Waiting for this computer to confirm the relay. Pull to refresh."
+                }
+            } catch PrivateRelayTokens.Refusal.full {
+                addRelayProblem = "Remove a relay in Settings before adding another."
+            } catch {
+                addRelayProblem = error.localizedDescription
+            }
+        }
+    }
+
+    private func loadOverview() async throws -> SessionShare.Overview {
         #if DEBUG
-        if key == .sample { overview = .sample; return }
+        if key == .sample { return .sample(relay: choice.relay) }
         #endif
+        return try await model.fleet.shareOverview(key, relay: choice.relay)
+    }
+
+    private func refreshOverview(reportErrors: Bool) async {
         overviewGeneration += 1
         let generation = overviewGeneration
         do {
-            let loaded = try await model.fleet.shareOverview(key)
+            let loaded = try await loadOverview()
             guard generation == overviewGeneration, !Task.isCancelled else { return }
+            overviewProblem = nil
+            choice.updateRelay(from: loaded)
             overview = loaded
-            clampLifetime()
+            choice.clampLifetime(in: overview)
             if !creating, let current = created,
                !loaded.active.contains(where: { $0.share == current.share.share }) {
                 created = nil
@@ -346,7 +443,7 @@ struct ShareSessionView: View {
             if reportErrors { problem = nil }
         } catch {
             guard generation == overviewGeneration, !Task.isCancelled else { return }
-            if reportErrors { problem = error.localizedDescription }
+            if reportErrors || !relayReady { overviewProblem = error.localizedDescription }
         }
     }
 
@@ -400,7 +497,7 @@ struct ShareSessionView: View {
     }
 
     private func create() {
-        guard !creating else { return }
+        guard relayReady, !creating else { return }
         let requestedCard = choice.card
         let cardToken: String?
         if requestedCard != .none {
@@ -453,14 +550,14 @@ struct ShareSessionView: View {
         }
     }
 
-    private func clampLifetime() {
-        let options = displayedLifetimes
-        guard !options.isEmpty else { return }
-        if options.contains(choice.lifetimeSecs) { return }
-        choice.lifetimeSecs = options.last(where: { $0 <= choice.lifetimeSecs }) ?? options.last ?? choice.lifetimeSecs
-    }
-
     // MARK: Names
+
+    private func relayName(_ relay: String) -> String {
+        let address = String(relay.trimmingPrefix("https://"))
+        guard let endpoint = RelayEndpoint(relay),
+              let name = model.savedRelayLabel(for: endpoint)?.name, !name.isEmpty else { return address }
+        return "\(name) · \(address)"
+    }
 
     static func lifetimeName(_ seconds: Int) -> String {
         if seconds >= 86_400 && seconds % 86_400 == 0 {
@@ -491,9 +588,13 @@ struct ShareSessionView: View {
 #if DEBUG
 private extension SessionShare.Overview {
     /// One share three people are reading, for the sample chat.
-    static var sample: Self {
+    static func sample(relay: String?) -> Self {
+        let live = "https://live.example.org"
+        let snapshots = "https://relay.sheprd.org"
+        let selected = relay ?? live
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
-        return Self(relay: "https://relay.sheprd.org", staticShareMaxSecs: 3600, active: [
+        return Self(relay: selected, relays: [live, snapshots],
+                    staticShareMaxSecs: selected == snapshots ? 3600 : nil, active: [
             SessionShare.Summary(share: UUID(), pane: "sample", history: .fromNow, includeTools: false,
                                  createdMs: now - 600_000, expiresMs: now + 3_000_000,
                                  relay: "https://relay.sheprd.org", card: .none, viewers: 3),

@@ -27,6 +27,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   you scroll down. iPad keeps Settings as a sidebar tab and searches in its
   sidebar.
 - In **Settings → Relays**, choose **Browse public relays** and tap **Add** beside a relay your paired computer listens on. **Add by address** accepts a custom relay.
+- **Share This Session:** Choose **Relay** under **Share type** for a live link or snapshot. Saved HTTPS relays appear in Settings order, followed by any others the chat computer offers. If the computer doesn’t know a saved relay, **Add Relay** lets just that computer listen there until you remove it in Settings. Each link uses one relay, which determines snapshot support and expiry choices. Older computers need an update to honor the selection.
 - **New project:** In Workspaces, open the computer’s ⋯ menu and choose **New Project**. Create an empty Git repository or clone one, select a parent folder on that computer, and open the first workspace there.
 - **Chat outside a project:** In Workspaces, open the computer’s ⋯ menu and choose **New Chat**. Pick an agent and an optional first prompt; the chat opens in a workspace of its own in that computer’s home folder, named for its title or the prompt’s first line. A computer must run a Sheprd that offers its home folder.
 - **Chat text:** an agent's replies are Markdown with the desktop's text sizes
