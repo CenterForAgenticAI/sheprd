@@ -466,6 +466,12 @@ internal fun SurfacesPage() {
     CatalogSection("Card design picker · swipe the designs, Grid unavailable") {
         CardDesignPickerSample()
     }
+    CatalogSection("Cost card picker · Classic and Receipt") {
+        CostCardPickerSample()
+    }
+    CatalogSection("Computer picker · All computers, counting note") {
+        AllComputersSample()
+    }
 }
 
 /** A drawn bottom sheet (drag handle, title, content) so screenshots show one without opening it. */

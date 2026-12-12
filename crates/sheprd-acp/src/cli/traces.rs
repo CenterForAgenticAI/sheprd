@@ -15,7 +15,7 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
     let mut range = sheprd_traces::usage::summary::Range::default();
     let mut span = sheprd_traces::habits::Range::default();
     let mut card = None;
-    let mut design = sheprd_traces::habits::card::Design::default();
+    let mut design = None;
     while let Some(arg) = args.next() {
         match (action.as_str(), arg.to_str()) {
             (
@@ -36,16 +36,12 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
                 range = sheprd_traces::usage::summary::Range::parse(&name)
                     .ok_or(Error::MissingValue("--range"))?;
             }
-            ("habits", Some("--card")) => {
+            ("habits" | "usage", Some("--card")) => {
                 card = Some(PathBuf::from(
                     args.next().ok_or(Error::MissingValue("--card"))?,
                 ));
             }
-            ("habits", Some("--design")) => {
-                let name = utf8(args.next(), "--design")?;
-                design = sheprd_traces::habits::card::Design::parse(&name)
-                    .ok_or(Error::MissingValue("--design"))?;
-            }
+            ("habits" | "usage", Some("--design")) => design = Some(utf8(args.next(), "--design")?),
             ("habits", Some("--range")) => {
                 let name = utf8(args.next(), "--range")?;
                 span = sheprd_traces::habits::Range::parse(&name)
@@ -70,17 +66,31 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
             json,
         },
         "activity" => Command::Activity { days, json },
-        "usage" => Command::Usage { range, host, json },
+        "usage" => Command::Usage {
+            range,
+            host,
+            card,
+            design: named(design, sheprd_traces::usage::card::Design::parse)?,
+            json,
+        },
         "habits" => Command::Habits {
             range: span,
             host,
             card,
-            design,
+            design: named(design, sheprd_traces::habits::card::Design::parse)?,
             json,
         },
         _ => return Err(Error::UnknownOption(action.into())),
     };
     Ok(Parsed::Traces(command))
+}
+
+/// The card design `name` names, the default without one.
+fn named<D: Default>(name: Option<String>, parse: impl Fn(&str) -> Option<D>) -> Result<D, Error> {
+    name.map_or_else(
+        || Ok(D::default()),
+        |name| parse(&name).ok_or(Error::MissingValue("--design")),
+    )
 }
 
 fn number<T: std::str::FromStr>(value: Option<OsString>, option: &'static str) -> Result<T, Error> {
