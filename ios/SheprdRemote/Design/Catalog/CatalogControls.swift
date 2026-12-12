@@ -143,6 +143,21 @@ struct CatalogSurfaces: View {
     @State private var fitted = false
     @State private var large = false
     @State private var forgetting = false
+    @State private var design: YouCardDesign = .receipt
+    @State private var readingDesign: YouCardDesign = .classic
+
+    /// The demo's bundled card of each design, read once.
+    @MainActor private static let samples: [YouCardDesign: UIImage] = Dictionary(
+        uniqueKeysWithValues: YouCardDesign.allCases.compactMap { design in
+            Bundle.main.url(forResource: design.demoResource, withExtension: "png")
+                .flatMap { UIImage(contentsOfFile: $0.path) }
+                .map { (design, $0) }
+        }
+    )
+
+    private static func sampleCard(_ design: YouCardDesign) -> CardPreviewPhase {
+        samples[design].map { .ready($0) } ?? .failed("No sample card")
+    }
 
     var body: some View {
         CatalogPageScroll {
@@ -183,6 +198,20 @@ struct CatalogSurfaces: View {
                            message: "Start an agent on a paired computer and it shows up here.",
                            primary: SurfaceAction(label: "New chat") {}, secondary: SurfaceAction(label: "Explore the demo") {})
                     .frame(minHeight: 280)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(
+                title: "Card design picker",
+                note: "Swipe or pick a design; the last one shared is picked first. Cards are read as their page comes near."
+            ) {
+                CardDesignPicker(selection: $design, phase: Self.sampleCard, load: { _ in }, share: {})
+                    .padding(.vertical, Tokens.Space.l)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(title: "Card design picker, reading", note: "Placeholders keep each design's shape; Share shows its progress.") {
+                CardDesignPicker(selection: $readingDesign, phase: { _ in .loading }, load: { _ in },
+                                 preparing: true, note: "Reading your history…", share: {})
+                    .padding(.vertical, Tokens.Space.l)
                     .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
             }
             CatalogSection(title: "Sheets and alerts", note: "Short choices fit their content; forms open large. A destructive alert's button names what it does.") {

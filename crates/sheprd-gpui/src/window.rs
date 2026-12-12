@@ -904,9 +904,9 @@ impl SheprdWindow {
             if self.usage_activity_shown() {
                 self.poll_usage_activity(cx);
             }
-            if self.usage_you_shown() {
-                self.poll_usage_you(cx);
-            }
+            // Every page's Share on X shares the You span, so it is read
+            // whichever page shows.
+            self.poll_usage_you(cx);
         }
         self.poll_devices_overview(cx);
         self.poll_demo_journal(cx);
