@@ -46,7 +46,7 @@ Apple signing/notarization separately requires `MACOS_CERTIFICATE_P12_BASE64`,
 `MACOS_CERTIFICATE_PASSWORD`, and `APPLE_API_PRIVATE_KEY` as protected `release`
 environment secrets, plus `MACOS_SIGNING_IDENTITY`, `APPLE_API_KEY_ID`, and
 `APPLE_API_ISSUER_ID` as environment variables. Sigstore uses GitHub OIDC in a
-separate protected job. Configure the owner approval, main-only environment
+separate protected job. Configure the `main` and `release/*` environment
 policies, protected main/tags, and immutable releases described in
 [release tooling](../scripts/release/README.md) before dispatch. Do not put
 private signing keys in repository-wide secrets.
@@ -528,7 +528,7 @@ size, and hash checks and never changes the legacy manifest.
 6. The protected publication job refuses existing tags/releases, creates a
    `vVERSION` tag at the validated SHA and a draft, uploads all 124 assets, then
    re-downloads and verifies the exact set and hashes before publication. The
-   separately approved Homebrew job uses only the verified published DMG.
+   separate Homebrew job uses only the verified published DMG.
 
 ### Beta Releases And Promotion
 
@@ -559,7 +559,7 @@ newer than the latest stable release, its protected `release` job clears the
 prerelease flag, marks it latest and drops `(beta)` from the title. Immutable
 releases keep their tag and assets locked; only those fields change, so stable
 users receive exactly the bytes, manifest and provenance beta users already ran.
-The approved `homebrew` job then updates the tap with the steps release.yml uses.
+The `homebrew` job then updates the tap with the steps release.yml uses.
 A beta that should not ship is simply never promoted; the next release
 supersedes it.
 
