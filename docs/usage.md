@@ -64,6 +64,36 @@ would cost on the API. A model the table doesn't know is **unpriced**. Its
 tokens count everywhere except in cost, and the Unpriced tile shows their
 share. Update the table when providers change prices or ship models.
 
+## Credit ledger
+
+Plans report only how full each limit window is, never a price per token. To
+learn what each model and thinking level costs in plan credit, Sheprd keeps a
+ledger on each computer: `traces/credit.sqlite3` in the state directory, beside
+the index and never replicated. It holds two kinds of rows, kept for 60 days:
+
+- **Plan reads:** every limit window's percentage each time the status bar
+  reads plan usage (provider, account, window, reset time). When a chat's turn
+  ends or its model or thinking level changes, the app also reads this
+  computer's plans, at most once every 5 minutes per host. It reads in the
+  background too, and never while a service is rate limiting it. Demo
+  numbers are never recorded.
+- **Prompt settings:** the model and thinking level each chat prompt was sent
+  with, keyed by the agent's session id (the index's `native_id`). Agents'
+  own session files don't record the thinking level, so this is the only
+  record of it.
+
+Lining these rows up with the index's per-reply token usage gives the
+percentage of a window each model and thinking level used. Nothing computes
+that yet; the ledger only collects.
+
+```sh
+sheprd-acp traces credit --days 7
+sheprd-acp traces credit --days 1 --json
+```
+
+`--days` is 1 to 60 (default 30). `--json` prints `{"reads": [...], "turns": [...]}`,
+oldest first, at most 10,000 of each. Times are Unix milliseconds.
+
 ## Command line and phone API
 
 ```sh

@@ -18,7 +18,8 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
     while let Some(arg) = args.next() {
         match (action.as_str(), arg.to_str()) {
             (
-                "index" | "watch" | "list" | "activity" | "overlap" | "peers" | "usage" | "habits",
+                "index" | "watch" | "list" | "activity" | "overlap" | "peers" | "usage" | "habits"
+                | "credit",
                 Some("--json"),
             ) => json = true,
             ("exchange", Some("--stream")) => stream = true,
@@ -46,7 +47,9 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
                     .ok_or(Error::MissingValue("--range"))?;
             }
             ("overlap", Some("--at")) => at = Some(number(args.next(), "--at")?),
-            ("activity" | "overlap", Some("--days")) => days = number(args.next(), "--days")?,
+            ("activity" | "overlap" | "credit", Some("--days")) => {
+                days = number(args.next(), "--days")?
+            }
             _ => return Err(Error::UnknownOption(arg)),
         }
     }
@@ -65,6 +68,7 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
         },
         "activity" => Command::Activity { days, json },
         "usage" => Command::Usage { range, host, json },
+        "credit" => Command::Credit { days, json },
         "habits" => Command::Habits {
             range: span,
             host,

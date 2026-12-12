@@ -56,6 +56,11 @@ pub(crate) enum Command {
         days: u32,
         json: bool,
     },
+    /// The credit ledger's plan reads and prompt settings over recent days.
+    Credit {
+        days: u32,
+        json: bool,
+    },
     /// Token usage and its estimated cost over a range ending now.
     Usage {
         range: sheprd_traces::usage::summary::Range,
@@ -223,6 +228,7 @@ pub(crate) fn run(command: Command) -> Result<()> {
             }
             usage_text(&summary);
         }
+        Command::Credit { days, json } => credit(days, now, json)?,
         Command::Habits {
             range,
             host,
@@ -251,6 +257,42 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 sheprd_traces::habits::share::intent(&summary)
             );
         }
+    }
+    Ok(())
+}
+
+/// `credit`: what the ledger kept since `days` ago, newest rows kept when
+/// there are more than the read limit.
+fn credit(days: u32, now: i64, json: bool) -> Result<()> {
+    use sheprd_traces::credit::{Ledger, MAX_ROWS, path};
+    let path = path().context("no state directory for the credit ledger")?;
+    let ledger = Ledger::open(&path, now)?;
+    let since = now.saturating_sub(i64::from(days.clamp(1, 60)) * DAY_MS);
+    let reads = ledger.reads(since, MAX_ROWS)?;
+    let turns = ledger.turns(since, MAX_ROWS)?;
+    if json {
+        println!("{}", serde_json::json!({ "reads": reads, "turns": turns }));
+        return Ok(());
+    }
+    println!("{} plan reads, {} prompts", reads.len(), turns.len());
+    for read in reads.iter().rev().take(10) {
+        println!(
+            "{}  {}  {} {}  {:.1}%",
+            time(read.at),
+            read.host,
+            read.provider,
+            read.window,
+            read.used
+        );
+    }
+    for turn in turns.iter().rev().take(10) {
+        println!(
+            "{}  {}  {}  {}",
+            time(turn.at),
+            turn.agent,
+            turn.model.as_deref().unwrap_or("-"),
+            turn.effort.as_deref().unwrap_or("-")
+        );
     }
     Ok(())
 }
