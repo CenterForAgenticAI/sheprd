@@ -243,3 +243,38 @@ fn factors_read_as_the_app_shows_them() {
     assert_eq!(label(0.0125, true), "0.01×");
     assert_eq!(label(40., false), "~40×");
 }
+
+fn prompt(at: i64, session: &str, model: &str) -> TurnSetting {
+    TurnSetting {
+        at,
+        agent: "Claude".into(),
+        session: session.into(),
+        model: Some(model.into()),
+        effort: None,
+    }
+}
+
+#[test]
+fn replies_before_the_first_recorded_prompt_do_not_count() {
+    let start = 10 * HOUR_MS;
+    // A chat resumed after upgrading: 100 replies the ledger never saw a
+    // prompt for, then one prompt answered by 8.
+    let mut replies: Vec<Reply> = (0..100).map(|n| reply(start + n, "a", OPUS, 100)).collect();
+    replies.extend((0..8).map(|n| reply(start + HOUR_MS + 1 + n, "a", OPUS, 100)));
+    let turns = [prompt(start + HOUR_MS, "a", "opus")];
+    let estimate = estimate(&[], &turns, &replies, start + 2 * HOUR_MS);
+    assert_eq!(estimate.provider("claude").unwrap().replies_per_turn, 8.);
+}
+
+#[test]
+fn a_choice_learns_its_model_from_the_first_reply_not_sub_agents() {
+    let start = 10 * HOUR_MS;
+    let mut replies = vec![reply(start + 1, "a", OPUS, 100)];
+    // The prompt delegated: many more replies from a sub-agent on Haiku.
+    replies.extend((0..20).map(|n| reply(start + 2 + n, "a", HAIKU, 100)));
+    let turns = [prompt(start, "a", "opus")];
+    let estimate = estimate(&[], &turns, &replies, start + HOUR_MS);
+    assert_eq!(estimate.choices.get("opus").map(String::as_str), Some(OPUS));
+    let spend = estimate.session("a").unwrap();
+    assert_eq!(spend.replies, 21, "the sub-agent's spending still counts");
+}

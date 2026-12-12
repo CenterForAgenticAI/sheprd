@@ -149,7 +149,15 @@ async fn chat_credit_needs_a_device_a_chat_and_a_bounded_draft() {
     let (_, token) = signed_in(&state, 1);
     let (status, _, _) = send(&state, terminal::authorized(body("fix the typo"), &token)).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "no such chat");
+    // A full draft of characters JSON escapes is still read.
+    let escaped = "\n".repeat(chat_credit::MAX_DRAFT);
+    let (status, _, _) = send(&state, terminal::authorized(body(&escaped), &token)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "read, then no such chat");
     let long = "x".repeat(chat_credit::MAX_DRAFT + 1);
     let (status, _, _) = send(&state, terminal::authorized(body(&long), &token)).await;
-    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "checked before the chat");
+    assert_eq!(
+        status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "checked before the chat"
+    );
 }

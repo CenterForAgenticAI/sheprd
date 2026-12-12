@@ -506,16 +506,25 @@ pub fn default_scale(effort: &str) -> f64 {
     }
 }
 
+/// Replies per prompt, from chat sessions only, counting a session's
+/// replies from its first recorded prompt on: replies from before the
+/// ledger started had no recorded prompt.
 fn replies_per_turn(turns: &[TurnSetting], replies: &[Reply], mine: &[usize]) -> f64 {
-    let chats: std::collections::HashSet<&str> =
-        turns.iter().map(|turn| turn.session.as_str()).collect();
+    let mut first: HashMap<&str, i64> = HashMap::new();
+    for turn in turns {
+        let at = first.entry(turn.session.as_str()).or_insert(turn.at);
+        *at = (*at).min(turn.at);
+    }
     let mut answered = std::collections::HashSet::new();
     let mut in_chats = 0;
     for &index in mine {
-        let session = replies[index].session.as_str();
-        if chats.contains(session) {
+        let reply = &replies[index];
+        if first
+            .get(reply.session.as_str())
+            .is_some_and(|first| reply.at > *first)
+        {
             in_chats += 1;
-            answered.insert(session);
+            answered.insert(reply.session.as_str());
         }
     }
     let prompts = turns
@@ -613,16 +622,14 @@ fn choices(turns: &[TurnSetting], replies: &[Reply]) -> BTreeMap<String, String>
                 continue;
             };
             let until = prompts.get(index + 1).map_or(i64::MAX, |next| next.at);
-            // Replies are oldest first: only those after this prompt and
-            // up to the next are read.
+            // Only the prompt's first reply teaches which model the choice
+            // runs: later ones may be sub-agents on other models, whose
+            // spending the session keeps.
             let from = answers.partition_point(|reply| reply.at <= turn.at);
-            for reply in &answers[from..] {
-                if reply.at > until {
-                    break;
-                }
-                if let Some(family) = price::family(&reply.model) {
-                    *counts.entry((choice, family)).or_default() += 1;
-                }
+            if let Some(reply) = answers.get(from).filter(|reply| reply.at <= until)
+                && let Some(family) = price::family(&reply.model)
+            {
+                *counts.entry((choice, family)).or_default() += 1;
             }
         }
     }

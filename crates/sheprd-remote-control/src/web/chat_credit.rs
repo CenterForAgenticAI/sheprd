@@ -35,6 +35,10 @@ const FRESH: Duration = Duration::from_secs(2 * 60);
 /// The longest draft read for a suggestion, in bytes; longer is deep work
 /// anyway.
 pub(super) const MAX_DRAFT: usize = 16 * 1024;
+/// The largest body: a [`MAX_DRAFT`] draft with every byte escaped as JSON's
+/// six-byte `\u00XX`, and room for the rest of the object. The decoded
+/// draft is checked against [`MAX_DRAFT`] itself.
+pub(super) const MAX_BODY: usize = MAX_DRAFT * 6 + 1024;
 
 static LEARNED: Mutex<Option<(Instant, Arc<Estimate>)>> = Mutex::new(None);
 

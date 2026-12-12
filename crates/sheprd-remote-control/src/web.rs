@@ -361,7 +361,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/chat/{pane}", get(crate::native::get_chat))
         .route(
             "/api/v2/chat/{pane}/credit",
-            post(chat_credit::post).layer(DefaultBodyLimit::max(chat_credit::MAX_DRAFT + 1024)),
+            post(chat_credit::post).layer(DefaultBodyLimit::max(chat_credit::MAX_BODY)),
         )
         .route(
             "/api/v2/chat/{pane}/summarize",
