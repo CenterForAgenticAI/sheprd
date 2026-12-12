@@ -61,7 +61,7 @@ fn transitions_through_booting_configuring_and_ready() {
 fn linux_guide_keeps_the_image_step_after_shutdown(cx: &mut gpui::TestAppContext) {
     use crate::machine::{guide, metadata::GuestOs};
 
-    let name = Name::try_from("linux-ready".to_owned()).expect("valid name");
+    let name = Name("linux-ready".to_owned());
     cx.update(|cx| {
         guide::begin_for(&name, GuestOs::Linux, guide::Opening::Shown, cx);
         let step = || guide::shown(&name).map(|shown| shown.step);
