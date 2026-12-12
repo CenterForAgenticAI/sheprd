@@ -7,6 +7,11 @@
 //! terminals, but reads the app's state once and saves none of it, so neither
 //! app overwrites the other's drafts, notes, or tabs.
 //!
+//! The stores daemons share (device tags, text shortcuts, favorite agents)
+//! read each daemon in a secondary but offer it nothing, keeping the
+//! secondary's own edits until it quits. Read marks still go to the daemon,
+//! as reading an agent in either app is reading it.
+//!
 //! The role is settled once, before any store is read, by binding the
 //! control socket: whichever app holds it is the primary. Only a live app
 //! answering on it makes this one secondary, so a daemon briefly holding

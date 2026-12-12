@@ -53,6 +53,11 @@ primary. Its window title ends in "(Secondary)", and it says so as it opens.
 Any launch that finds another app answering on the control socket starts
 as a secondary in the same way.
 
+A secondary reads each daemon's device tags, text shortcuts, and favorite
+agents, but keeps its own edits to them to itself, so they end when it
+quits. Marking an agent read reaches its daemon from either app, as it
+does from a phone: the agent was read either way.
+
 On Windows, `sheprd.exe` is a console program, so a shell waits for it and
 sees its exit code; the installers put its directory on `PATH`. The Start menu
 opens `sheprd-launcher.exe` instead, which starts it without a console

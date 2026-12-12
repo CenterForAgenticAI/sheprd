@@ -112,3 +112,35 @@ fn a_failed_exchange_waits_for_the_interval_but_a_new_change_goes_at_once() {
     link.running = true;
     assert!(!link.due(interval), "never twice at once");
 }
+
+#[gpui::test]
+fn a_secondary_keeps_its_stars_and_only_reads(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(AgentFavorites {
+            read_only: true,
+            ..AgentFavorites::default()
+        });
+        AgentFavorites::set(cx, "studio", "p1".into(), true);
+        // A read that does not hold the star still shows it, and it stays
+        // here rather than going to the daemon next.
+        AgentFavorites::answered(cx, "studio", None, Ok(Some(favorites(&["p2"]))));
+        let sets = AgentFavorites::current(cx);
+        assert!(sets.contains("studio", "p1") && sets.contains("studio", "p2"));
+        let link = &cx.global::<AgentFavorites>().links["studio"];
+        assert_eq!(link.pending, [change("p1", true)]);
+    });
+}
+
+#[test]
+fn a_read_waits_for_the_interval_whatever_waits_to_go() {
+    let interval = Duration::from_secs(15);
+    let mut link = Link {
+        last: Some(Instant::now()),
+        ..Link::default()
+    };
+    link.pending.push_back(change("p1", true));
+    assert!(link.due(interval), "a change waiting goes at once");
+    assert!(!link.stale(interval), "but a read waits for the interval");
+    link.last = Instant::now().checked_sub(interval);
+    assert!(link.stale(interval));
+}

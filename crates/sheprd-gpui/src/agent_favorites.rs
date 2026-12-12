@@ -122,11 +122,12 @@ impl Link {
     /// last exchange failed, and otherwise the daemon is read once each
     /// `interval`.
     fn due(&self, interval: Duration) -> bool {
-        if self.running {
-            return false;
-        }
-        let stale = self.last.is_none_or(|last| last.elapsed() >= interval);
-        stale || (!self.failed && !self.pending.is_empty())
+        self.stale(interval) || (!self.running && !self.failed && !self.pending.is_empty())
+    }
+
+    /// Whether the daemon is to be read again: once each `interval`.
+    fn stale(&self, interval: Duration) -> bool {
+        !self.running && self.last.is_none_or(|last| last.elapsed() >= interval)
     }
 }
 
@@ -137,13 +138,19 @@ pub(crate) struct AgentFavorites {
     /// The devices windows can reach now, by endpoint ID.
     daemons: BTreeMap<String, Daemon>,
     links: HashMap<String, Link>,
+    /// A secondary app's (see [`crate::instance`]): it reads each daemon's
+    /// favorites but keeps its own stars here, so they end with it.
+    read_only: bool,
 }
 
 impl Global for AgentFavorites {}
 
 impl AgentFavorites {
     pub(crate) fn install(cx: &mut App) {
-        cx.set_global(Self::default());
+        cx.set_global(Self {
+            read_only: crate::instance::is_secondary(),
+            ..Self::default()
+        });
     }
 
     /// The favorites to draw from; none before [`Self::install`], as in
@@ -211,6 +218,12 @@ impl AgentFavorites {
                     Daemon::Remote(_) => crate::stagger::period(id, REMOTE_INTERVAL),
                 };
                 let link = this.links.get(id);
+                if this.read_only {
+                    // Stars made here stay pending, laid over each read.
+                    return link
+                        .is_none_or(|link| link.stale(interval))
+                        .then(|| (id.clone(), daemon.clone(), None));
+                }
                 if !link.is_none_or(|link| link.due(interval)) {
                     return None;
                 }
@@ -263,7 +276,7 @@ impl AgentFavorites {
                     Some(with_pending(stood, &link.pending))
                 }
             };
-            let more = !link.pending.is_empty();
+            let more = !this.read_only && !link.pending.is_empty();
             let mut sets = (*this.sets).clone();
             let changed = sets.replace(id, shown);
             if changed {
