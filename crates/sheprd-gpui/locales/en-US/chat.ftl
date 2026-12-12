@@ -395,3 +395,7 @@ chat-message-more-lines = { $count ->
     [one] { $count } more line in the file
    *[other] { $count } more lines in the file
 }
+# An action button whose link has expired, read by screen readers.
+chat-button-expired = { $label }, expired
+# The tooltip of an action button whose link has expired.
+chat-button-expired-hint = This link has expired

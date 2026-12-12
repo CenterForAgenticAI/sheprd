@@ -136,6 +136,10 @@ pub fn request(address: &Path, request: &Request) -> Result<Response, Error> {
     }
 }
 
+/// How long a shared app's install link stays open on a relay after it is
+/// asked for, in seconds.
+pub const INSTALL_LINK_SECS: u64 = 60 * 60;
+
 /// A shared mobile app's install link, open on a relay for an hour: the
 /// page with its Install button, and the direct install URL (`itms-services`
 /// for iOS, `app.apk` for Android).

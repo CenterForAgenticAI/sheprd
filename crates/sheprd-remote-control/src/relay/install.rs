@@ -33,7 +33,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// How long a link stays open after the phone asks for it: room to tap
 /// Install, and for iOS to retry.
-pub(crate) const WINDOW: Duration = Duration::from_secs(60 * 60);
+pub(crate) const WINDOW: Duration = Duration::from_secs(crate::control::INSTALL_LINK_SECS);
 /// Links open at once; the oldest closes first.
 const MAX_OPEN: usize = 4;
 /// What the secret's derivation names, ahead of the file.
