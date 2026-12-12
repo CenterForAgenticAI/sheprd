@@ -12263,6 +12263,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",
+ "toml_edit 0.25.21+spec-1.1.0",
 ]
 
 [[package]]
@@ -12939,6 +12940,7 @@ dependencies = [
  "sheprd-relay",
  "sheprd-relay-agent",
  "sheprd-session",
+ "sheprd-share-viewer",
  "sheprd-terminal",
  "sheprd-tmux",
  "sheprd-traces",
@@ -13022,10 +13024,12 @@ dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
  "p256 0.14.0",
+ "serde",
  "serde_json",
  "sheprd-chat-protocol",
  "sheprd-relay",
  "sheprd-tunnel",
+ "thiserror 2.0.21",
  "uuid",
  "wasm-bindgen",
  "web-time",

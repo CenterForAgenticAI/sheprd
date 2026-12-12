@@ -25,9 +25,9 @@ URL, for example:
 - documentation or a design you are referring to
 
 This skill keeps its installed identifier across the rename. The `herdr-ui`
-fence and `/.herdr/` URLs are stable compatibility APIs; use them as shown
-below. Pages use `sheprd.send` and `SheprdKit`; their old names `herdr.send`
-and `HerdrKit` still work.
+fence is a stable compatibility API; use it as shown below. Pages use
+`sheprd.send`, `SheprdKit` and `/.sheprd/` URLs; their old names
+`herdr.send`, `HerdrKit` and `/.herdr/` still work.
 
 Keep the user's current tab, workspace, window, and keyboard focus while you
 work. Use focus commands, visible splits, and commands that open panels or
@@ -203,8 +203,8 @@ pages, so you write only the content:
 <!doctype html>
 <meta charset="utf-8">
 <title>Checkout flow</title>
-<link rel="stylesheet" href="/.herdr/kit.css">
-<script src="/.herdr/kit.js"></script>
+<link rel="stylesheet" href="/.sheprd/kit.css">
+<script src="/.sheprd/kit.js"></script>
 <body class="hk"><main class="hk-page"><div id="flow"></div></main>
 <script>
 SheprdKit.scenario(document.getElementById("flow"), {
@@ -228,7 +228,7 @@ SheprdKit.scenario(document.getElementById("flow"), {
 </script>
 ```
 
-- `/.herdr/kit.css` and `/.herdr/kit.js` are not files in your folder: the
+- `/.sheprd/kit.css` and `/.sheprd/kit.js` are not files in your folder: the
   app serves them, with the user's theme, so the page matches the window.
   Keep the page itself in a dedicated folder as usual.
 - `SheprdKit.scenario(root, spec)` draws the labelled segmented controls, a
@@ -394,12 +394,12 @@ reports `browser_tabs: true` when embedded pages are active):
 
 - **X11 and XWayland** (e.g. an X11 session, or launching with `WAYLAND_DISPLAY=""`):
   web addresses and local files open in embedded WebKitGTK tabs beside
-  terminals, with `--beside`, reload, `herdr-preview://`, `/.herdr/` kit,
+  terminals, with `--beside`, reload, `herdr-preview://`, `/.sheprd/` kit,
   `sheprd.send`, zoom, history, text extraction, and annotations (matching
   Windows; page screenshots remain macOS-only).
 - **Wayland**: background web tabs offer a button to open the system browser,
   and `--focus` opens a web address there immediately. Local files (HTML,
-  Markdown, and `/.herdr/` explainer kit pages) are served over a per-page
+  Markdown, and `/.sheprd/` explainer kit pages) are served over a per-page
   loopback URL and open in the system browser; `sheprd.send` works from those
   pages and asks for confirmation in Sheprd before anything reaches an agent.
 

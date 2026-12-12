@@ -13,6 +13,7 @@ pub(crate) mod agents;
 mod api;
 mod assets;
 pub(crate) mod attention;
+mod chat_credit;
 mod favorites;
 mod fleet;
 mod fragments;
@@ -46,6 +47,7 @@ mod update;
 mod uploads;
 pub(crate) mod usage;
 mod usage_activity;
+mod usage_card;
 mod usage_you;
 mod vault;
 pub(crate) mod workspace;
@@ -359,6 +361,10 @@ pub(crate) fn router(state: Shared) -> Router {
         )
         .route("/api/v2/chat/{pane}", get(crate::native::get_chat))
         .route(
+            "/api/v2/chat/{pane}/credit",
+            post(chat_credit::post).layer(DefaultBodyLimit::max(chat_credit::MAX_BODY)),
+        )
+        .route(
             "/api/v2/chat/{pane}/summarize",
             post(crate::native::summarize),
         )
@@ -453,9 +459,13 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/update", get(update::status).post(update::request))
         .route("/api/v2/usage", get(usage::get))
         .route("/api/v2/usage/activity", get(usage_activity::get))
+        .route("/api/v2/usage/activity/card", post(usage_card::cost))
         .route("/api/v2/usage/refresh", post(usage::refresh))
         .route("/api/v2/usage/you", get(usage_you::get))
-        .route("/api/v2/usage/you/card", get(usage_you::card))
+        .route(
+            "/api/v2/usage/you/card",
+            get(usage_you::card).post(usage_card::you),
+        )
         .route(
             "/api/v2/vault/deliver",
             post(vault::deliver).layer(DefaultBodyLimit::max(crate::control::vault::MAX_BODY)),
@@ -729,6 +739,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Changes(#[from] crate::native::changes::Error),
     #[error(transparent)]
+    ChatCredit(#[from] chat_credit::Error),
+    #[error(transparent)]
     Fleet(#[from] crate::fleet::Error),
     #[error("that is not a folder you can start a workspace in")]
     Folder,
@@ -771,6 +783,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     UsageActivity(#[from] usage_activity::Error),
     #[error(transparent)]
+    UsageCard(#[from] usage_card::Error),
+    #[error(transparent)]
     UsageYou(#[from] usage_you::Error),
     #[error(transparent)]
     Vault(#[from] crate::vault::Error),
@@ -784,6 +798,7 @@ impl IntoResponse for ApiError {
             Self::Agent(error) => error.status(),
             Self::Agents(error) => error.status(),
             Self::Changes(error) => error.status(),
+            Self::ChatCredit(error) => error.status(),
             Self::GitHub(error) => error.status(),
             Self::GitWrite(error) => error.status(),
             Self::Refused(refusal) => refused_status(refusal.kind),
@@ -792,6 +807,7 @@ impl IntoResponse for ApiError {
             Self::Share(error) => error.status(),
             Self::Source(error) => error.status(),
             Self::UsageActivity(error) => error.status(),
+            Self::UsageCard(error) => error.status(),
             Self::UsageYou(error) => error.status(),
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
