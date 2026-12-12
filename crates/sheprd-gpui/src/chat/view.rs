@@ -10,6 +10,7 @@ mod buttons;
 pub(crate) use automations::chat_cwd;
 mod composer;
 mod copy;
+mod credit;
 pub(crate) mod diagram;
 mod disclosure;
 mod display;
@@ -520,8 +521,9 @@ impl SheprdWindow {
                                     .map(|content| self.chat_column(content)),
                             )
                             .when(chat.input() != ChatInput::Terminal, |view| {
-                                view.pb(self.backend_label_height())
-                                    .child(self.chat_column(self.render_chat_composer(chat, cx)))
+                                view.pb(self.backend_label_height()).child(self.chat_column(
+                                    self.render_chat_composer(chat, bounds.size.width, cx),
+                                ))
                             }),
                     )
                     .children(self.render_chat_rail(chat, bounds, cx)),
@@ -858,7 +860,7 @@ impl SheprdWindow {
         // Without a composer to carry the meter, the header does, where
         // there is room for it.
         let usage = (rail_fits && (chat.input() != ChatInput::Composer))
-            .then(|| self.render_chat_usage(chat))
+            .then(|| self.render_chat_usage(chat, credit::Room::Prompt, cx))
             .flatten();
         let rail = self.render_chat_rail_controls(chat, rail_fits, cx);
         let terminal = {

@@ -15,6 +15,7 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
     let mut range = sheprd_traces::usage::summary::Range::default();
     let mut span = sheprd_traces::habits::Range::default();
     let mut card = None;
+    let mut factors = false;
     while let Some(arg) = args.next() {
         match (action.as_str(), arg.to_str()) {
             (
@@ -23,6 +24,7 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
                 Some("--json"),
             ) => json = true,
             ("exchange", Some("--stream")) => stream = true,
+            ("credit", Some("--factors")) => factors = true,
             ("list" | "overlap", Some("--agent")) => {
                 let name = utf8(args.next(), "--agent")?;
                 agent = Some(AgentKind::parse(&name).ok_or(Error::UnknownAgent(name))?);
@@ -68,7 +70,11 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
         },
         "activity" => Command::Activity { days, json },
         "usage" => Command::Usage { range, host, json },
-        "credit" => Command::Credit { days, json },
+        "credit" => Command::Credit {
+            days,
+            factors,
+            json,
+        },
         "habits" => Command::Habits {
             range: span,
             host,

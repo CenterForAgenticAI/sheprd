@@ -87,7 +87,16 @@ fn traces_commands_and_their_options() {
         parse(args(&["traces", "credit", "--days", "7", "--json"])),
         Ok(Parsed::Traces(Command::Credit {
             days: 7,
+            factors: false,
             json: true,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "credit", "--factors"])),
+        Ok(Parsed::Traces(Command::Credit {
+            days: 30,
+            factors: true,
+            json: false,
         }))
     );
     assert_eq!(

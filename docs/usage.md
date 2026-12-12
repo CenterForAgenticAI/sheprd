@@ -82,17 +82,61 @@ the index and never replicated. It holds two kinds of rows, kept for 60 days:
   own session files don't record the thinking level, so this is the only
   record of it.
 
-Lining these rows up with the index's per-reply token usage gives the
-percentage of a window each model and thinking level used. Nothing computes
-that yet; the ledger only collects.
-
 ```sh
 sheprd-acp traces credit --days 7
 sheprd-acp traces credit --days 1 --json
+sheprd-acp traces credit --factors
+sheprd-acp traces credit --factors --json
 ```
 
 `--days` is 1 to 60 (default 30). `--json` prints `{"reads": [...], "turns": [...]}`,
 oldest first, at most 10,000 of each. Times are Unix milliseconds.
+
+## Plan credit estimates
+
+`sheprd_traces::credit::learn` lines the ledger up with this computer's
+per-reply token usage from the last 14 days. Replies from other machines are
+left out, because they may use another account. Between two reads of a
+provider's 5-hour window, the window moved by some percent and the replies cost
+some API dollars. Across those stretches the fit solves
+
+`moved% ≈ Σ weight(model) × dollars(model) + idle × hours`
+
+with every weight non-negative. A weight is the percent of the window one API
+dollar of that model uses. `idle` absorbs use the index can't see, such as
+the web app or another computer. A model counts as measured after $2 of its
+replies over 4 stretches. Until then it uses its provider's average, and the
+provider's average needs 5 stretches with work in them. Stretches across a
+reset or longer than 6 hours are left out.
+
+A thinking level changes how much a model writes, not its price. Its scale is
+the average output per reply at that level over the provider's average,
+measured once 30 replies ran at it. Before that it uses a default (low 0.6×,
+high 1.6×, xhigh 2.4×, max 3.2×). A prompt's estimate is the provider's
+average reply, with output scaled by the level, priced for the model, times
+replies per prompt, times the model's weight. A factor divides two such
+estimates within one provider. Providers' credits differ, so factors across
+providers aren't shown.
+
+In a chat, the composer's foot shows, beside the context meter:
+
+- the estimated cost of one prompt at the chosen model and thinking level;
+- what this chat has used;
+- what the last hour used, from the plan's own reads.
+
+Amounts are a percent of the 5-hour window once the provider is fitted, and
+API dollars before that. The tooltip says which, and whether the model and
+level are measured. A chat narrower than 900 px shows only the per-prompt
+figure, and one narrower than 560 px shows none, so the model and thinking
+buttons keep their room. The model and thinking menus show each other choice's
+factor against the current one: `0.3×`, or `~0.3×` while estimated.
+
+Above the composer, a draft that reads as light work (short, or a
+mechanical verb such as rename, commit, typo) suggests the smallest step down
+that saves about half the credit. One that reads as deep work (investigate,
+design, refactor, a very long draft) suggests the smallest step up. **Use**
+switches the model. Nothing switches on its own. The app learns the estimate
+again every 2 minutes on a background thread.
 
 ## Command line and phone API
 

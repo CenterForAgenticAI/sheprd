@@ -9,6 +9,8 @@
 //! they are. Rows older than [`RETENTION_MS`] are dropped when it opens.
 //! Every call blocks on disk I/O; callers keep it off the UI thread.
 
+pub mod estimate;
+
 use crate::{Error, Result};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -222,6 +224,21 @@ impl Ledger {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+}
+
+/// Days of history the estimate learns from.
+pub const LEARN_DAYS: i64 = 14;
+/// The most replies the estimate reads.
+const MAX_REPLIES: usize = 100_000;
+
+/// Learns what credit each model and thinking level costs from `ledger` and
+/// this computer's replies in `store`, over the last [`LEARN_DAYS`].
+pub fn learn(store: &crate::Store, ledger: &Ledger, now: i64) -> Result<estimate::Estimate> {
+    let since = now.saturating_sub(LEARN_DAYS * 24 * 60 * 60 * 1000);
+    let reads = ledger.reads(since, MAX_ROWS)?;
+    let turns = ledger.turns(since, MAX_ROWS)?;
+    let replies = store.local_replies(since, MAX_REPLIES)?;
+    Ok(estimate::estimate(&reads, &turns, &replies, now))
 }
 
 /// `text` cut to [`MAX_TEXT`] bytes on a character boundary.

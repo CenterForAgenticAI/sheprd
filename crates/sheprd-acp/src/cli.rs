@@ -271,9 +271,11 @@ Usage:
   sheprd-acp traces usage [--range 24h|7d|30d|90d] [--host ID] [--json]
                         Tokens and estimated API cost by agent, model, machine,
                         and project, with the previous range for comparison.
-  sheprd-acp traces credit [--days N] [--json]
+  sheprd-acp traces credit [--days N] [--factors] [--json]
                         What the credit ledger kept: each plan limit window's
-                        reads and each chat prompt's model and thinking level.
+                        reads and each chat prompt's model and thinking level;
+                        --factors prints what each model and thinking level
+                        costs in plan credit, learned from the last 14 days.
   sheprd-acp traces habits [--range 7d|30d|90d|365d] [--host ID] [--card FILE] [--json]
                         Your prompts, estimated hours, streaks, and the app's
                         own counts, from every session the index holds; --card

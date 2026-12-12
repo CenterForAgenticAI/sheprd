@@ -45,6 +45,7 @@ impl SheprdWindow {
         }
         let fresh = self.usage.take_fresh();
         crate::usage::ledger::write(crate::usage::ledger::rows(&fresh), cx);
+        crate::usage::credit::poll(cx);
         changed
     }
 

@@ -19,11 +19,13 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+mod credit;
+
 /// The sessions `list` shows unless told otherwise.
 pub(crate) const DEFAULT_LIMIT: usize = 50;
 /// The days `activity` covers unless told otherwise.
 pub(crate) const DEFAULT_DAYS: u32 = 30;
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+pub(crate) const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
@@ -59,6 +61,8 @@ pub(crate) enum Command {
     /// The credit ledger's plan reads and prompt settings over recent days.
     Credit {
         days: u32,
+        /// What was learned from it rather than its rows.
+        factors: bool,
         json: bool,
     },
     /// Token usage and its estimated cost over a range ending now.
@@ -228,7 +232,11 @@ pub(crate) fn run(command: Command) -> Result<()> {
             }
             usage_text(&summary);
         }
-        Command::Credit { days, json } => credit(days, now, json)?,
+        Command::Credit {
+            days,
+            factors,
+            json,
+        } => credit::run(&store, days, factors, now, json)?,
         Command::Habits {
             range,
             host,
@@ -257,42 +265,6 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 sheprd_traces::habits::share::intent(&summary)
             );
         }
-    }
-    Ok(())
-}
-
-/// `credit`: what the ledger kept since `days` ago, newest rows kept when
-/// there are more than the read limit.
-fn credit(days: u32, now: i64, json: bool) -> Result<()> {
-    use sheprd_traces::credit::{Ledger, MAX_ROWS, path};
-    let path = path().context("no state directory for the credit ledger")?;
-    let ledger = Ledger::open(&path, now)?;
-    let since = now.saturating_sub(i64::from(days.clamp(1, 60)) * DAY_MS);
-    let reads = ledger.reads(since, MAX_ROWS)?;
-    let turns = ledger.turns(since, MAX_ROWS)?;
-    if json {
-        println!("{}", serde_json::json!({ "reads": reads, "turns": turns }));
-        return Ok(());
-    }
-    println!("{} plan reads, {} prompts", reads.len(), turns.len());
-    for read in reads.iter().rev().take(10) {
-        println!(
-            "{}  {}  {} {}  {:.1}%",
-            time(read.at),
-            read.host,
-            read.provider,
-            read.window,
-            read.used
-        );
-    }
-    for turn in turns.iter().rev().take(10) {
-        println!(
-            "{}  {}  {}  {}",
-            time(turn.at),
-            turn.agent,
-            turn.model.as_deref().unwrap_or("-"),
-            turn.effort.as_deref().unwrap_or("-")
-        );
     }
     Ok(())
 }
@@ -444,7 +416,7 @@ fn summary(session: &Session) -> String {
     )
 }
 
-fn time(millis: i64) -> String {
+pub(crate) fn time(millis: i64) -> String {
     chrono::DateTime::from_timestamp_millis(millis)
         .map(|time| {
             time.with_timezone(&chrono::Local)

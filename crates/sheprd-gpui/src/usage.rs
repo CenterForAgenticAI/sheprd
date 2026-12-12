@@ -5,6 +5,7 @@
 
 mod access;
 pub(crate) mod activity;
+pub(crate) mod credit;
 mod details;
 mod hosted;
 mod icons;

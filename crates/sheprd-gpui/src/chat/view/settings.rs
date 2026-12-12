@@ -574,8 +574,39 @@ impl SheprdWindow {
         buttons
     }
 
+    /// What prompts cost in plan credit, then how full the context window
+    /// is. The credit line gives way first when the foot is narrow.
+    pub(super) fn render_chat_usage(
+        &self,
+        chat: &ChatPane,
+        room: super::credit::Room,
+        cx: &App,
+    ) -> Option<Div> {
+        let credit = self.render_chat_credit(chat, room, cx);
+        let meter = self.render_chat_meter(chat);
+        if credit.is_none() && meter.is_none() {
+            return None;
+        }
+        let compact = layout_for(self.config.chat.layout).compact_settings();
+        Some(
+            div()
+                .min_w_0()
+                .flex_shrink_1()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_size(if compact {
+                    px((self.config.terminal.size - 1.).max(10.))
+                } else {
+                    self.chat_small_text()
+                })
+                .children(credit)
+                .children(meter),
+        )
+    }
+
     /// How full the context window is.
-    pub(super) fn render_chat_usage(&self, chat: &ChatPane) -> Option<Div> {
+    fn render_chat_meter(&self, chat: &ChatPane) -> Option<Div> {
         let theme = &self.theme;
         let hues = Hues::of(theme);
         let usage = chat
@@ -748,9 +779,17 @@ impl SheprdWindow {
                             id: choice.id.clone(),
                         },
                     };
+                    let factor = self.render_chat_choice_factor(transcript, option, choice, cx);
                     rows.push(
                         row(index, &choice.id == current)
-                            .child(name)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(name.flex_1())
+                                    .children(factor),
+                            )
                             .children(description)
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 cx.stop_propagation();
