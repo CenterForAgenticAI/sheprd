@@ -219,3 +219,41 @@ fn caps_keep_the_newest_older_entries_and_stay_truncated() {
     assert_eq!(ids(&merged.entries), (17..30).collect::<Vec<_>>());
     assert!(merged.truncated);
 }
+
+#[test]
+fn a_share_at_the_limit_still_opens_with_its_newest_messages() {
+    // The longest relay a link names, and older pages past the budget.
+    let path = "r".repeat(MAX_LINK_BYTES - 64);
+    let link = Link::parse(&format!("https://relay.example/{path}/share/#c2VjcmV0")).unwrap();
+    let big = |id: u64| Entry {
+        id: EntryId(id),
+        kind: EntryKind::Agent {
+            text: "x".repeat(1024),
+        },
+    };
+    let live = Transcript {
+        entries: (4990..5000).map(big).collect(),
+        truncated: true,
+        ..Transcript::default()
+    };
+    let epoch = uuid::Uuid::new_v4();
+    let mut history = History::new(MAX_ENTRIES, TRANSCRIPT_ROOM);
+    history.shown(epoch, &live);
+    history.page(
+        epoch,
+        Page {
+            entries: (0..4990).map(big).collect(),
+            more: false,
+        },
+    );
+    let merged = history.finish(live);
+    assert!(merged.truncated);
+    assert_eq!(merged.entries.last().map(|entry| entry.id.0), Some(4999));
+    let opened = Opened::new(&link, Mode::Live, merged).unwrap();
+    let json = serde_json::to_vec(&opened).unwrap();
+    assert!(
+        json.len() > MAX_TRANSCRIPT_BYTES - MAX_LINK_BYTES - 4096,
+        "{}",
+        json.len()
+    );
+}

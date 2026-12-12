@@ -123,6 +123,15 @@ pub(crate) enum Phase {
     Failed(fetch::Error),
 }
 
+/// The control the keyboard is on: Tab moves between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Control {
+    /// Choose…, which Space presses.
+    Folder,
+    /// The agents, which the arrow keys pick among.
+    Agent,
+}
+
 /// The open sheet. Dropping it drops any read or start in flight.
 pub(crate) struct ContinueShare {
     link: ShareLink,
@@ -134,6 +143,8 @@ pub(crate) struct ContinueShare {
     starting: bool,
     /// Why the last start failed, shown in place.
     error: Option<String>,
+    /// The control the keyboard is on, once Tab was pressed.
+    keyed: Option<Control>,
     seams: Seams,
     task: Option<Task<()>>,
 }
@@ -150,6 +161,10 @@ impl ContinueShare {
 
     pub(crate) fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    pub(crate) fn keyed(&self) -> Option<Control> {
+        self.keyed
     }
 
     /// The agent a start would use, among `agents`.
@@ -196,6 +211,7 @@ impl SheprdWindow {
             agent: None,
             starting: false,
             error: None,
+            keyed: None,
             seams,
             task: None,
         });
@@ -360,6 +376,9 @@ impl SheprdWindow {
             }
         };
         let start = sheet.seams.start;
+        // Starting switches the window to this computer, which closes any
+        // dialog; the sheet comes back if the start fails.
+        let kept = self.menu.continue_share.take();
         match start(self, agent, folder, cx) {
             Ok(endpoint) => {
                 // Fluent's isolation marks would end up in the agent's prompt.
@@ -369,10 +388,11 @@ impl SheprdWindow {
                 self.dismiss_menu(window, cx);
             }
             Err(error) => {
-                if let Some(sheet) = self.menu.continue_share.as_mut() {
+                if let Some(mut sheet) = kept {
                     sheet.starting = false;
                     sheet.error =
                         Some(fl!("continue-share-start-failed", error = error.localize()));
+                    self.restore_continue_share(sheet, window, cx);
                 }
                 // The file is no use without its chat.
                 cx.background_executor()
@@ -380,6 +400,65 @@ impl SheprdWindow {
                     .detach();
             }
         }
+        cx.notify();
+    }
+
+    /// Puts `sheet` back in front, reopening the dialog a host switch closed.
+    fn restore_continue_share(
+        &mut self,
+        sheet: ContinueShare,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.menu.page != Some(Page::ContinueShare) {
+            if self.menu.page.is_some() || !self.open_menu(window, cx) {
+                return;
+            }
+            self.menu.page = Some(Page::ContinueShare);
+            self.menu.opened_without_user_gesture = true;
+        }
+        self.menu.continue_share = Some(sheet);
+    }
+
+    /// Tab, Space, and the arrow keys: the folder and agent choices.
+    fn continue_share_control_key(&mut self, key: &str, shift: bool, cx: &mut Context<Self>) {
+        let agents = self.share_agents().unwrap_or_default();
+        let Some(sheet) = self.menu.continue_share.as_mut() else {
+            return;
+        };
+        if sheet.starting || !matches!(sheet.phase, Phase::Ready(_)) {
+            return;
+        }
+        let step: isize = match key {
+            "tab" => {
+                sheet.keyed = match (sheet.keyed, shift) {
+                    (Some(Control::Folder), false) | (None, true) if !agents.is_empty() => {
+                        Some(Control::Agent)
+                    }
+                    _ => Some(Control::Folder),
+                };
+                cx.notify();
+                return;
+            }
+            "space" if sheet.keyed == Some(Control::Folder) => {
+                self.choose_share_folder(cx);
+                return;
+            }
+            "left" | "up" => -1,
+            "right" | "down" => 1,
+            _ => return,
+        };
+        if sheet.keyed != Some(Control::Agent) {
+            return;
+        }
+        let Some(index) = sheet
+            .agent_in(&agents)
+            .and_then(|agent| agents.iter().position(|a| *a == agent))
+        else {
+            return;
+        };
+        let next = (index as isize + step).rem_euclid(agents.len() as isize) as usize;
+        sheet.agent = agents.get(next).copied();
         cx.notify();
     }
 
@@ -391,10 +470,21 @@ impl SheprdWindow {
     ) {
         cx.stop_propagation();
         window.prevent_default();
-        if event.keystroke.modifiers != Modifiers::default() {
+        let modifiers = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        if key == "tab"
+            && modifiers
+                == (Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                })
+        {
+            return self.continue_share_control_key(key, true, cx);
+        }
+        if modifiers != Modifiers::default() {
             return;
         }
-        match event.keystroke.key.as_str() {
+        match key {
             "escape" => self.dismiss_menu(window, cx),
             // A failed read closes on Enter; a start needs F6 then Enter.
             "enter"
@@ -408,6 +498,9 @@ impl SheprdWindow {
             }
             "enter" if !self.menu.opened_without_user_gesture => {
                 self.start_continue_share(window, cx)
+            }
+            "tab" | "space" | "left" | "right" | "up" | "down" => {
+                self.continue_share_control_key(key, false, cx)
             }
             _ => {}
         }

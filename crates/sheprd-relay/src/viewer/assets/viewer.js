@@ -1499,7 +1499,7 @@
       addEventListener("blur", left, { once: true });
       continueTimer = setTimeout(() => {
         removeEventListener("blur", left);
-        if (document.visibilityState === "visible" && document.hasFocus()) {
+        if (continueLink && document.visibilityState === "visible" && document.hasFocus()) {
           byId("continue-note").hidden = false;
         }
       }, 1500);

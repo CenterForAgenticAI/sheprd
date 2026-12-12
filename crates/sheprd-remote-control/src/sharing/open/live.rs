@@ -3,7 +3,7 @@
 //! current view, then page back through older entries while the host
 //! pages and the caps and deadline allow.
 
-use super::{Error, MAX_ENTRIES, MAX_TRANSCRIPT_BYTES, history::History};
+use super::{Error, MAX_ENTRIES, TRANSCRIPT_ROOM, history::History};
 use sheprd_chat_protocol::{Transcript, sharing::MAX_RESPONSE_BYTES};
 use sheprd_relay::{Endpoint, client_ws};
 use sheprd_share_viewer::guest::{self, Guest, MAX_ADMISSION_BYTES};
@@ -144,7 +144,7 @@ pub(super) async fn read(
     })
     .await
     .map_err(|_| Error::Timeout)??;
-    let mut history = History::new(MAX_ENTRIES, MAX_TRANSCRIPT_BYTES);
+    let mut history = History::new(MAX_ENTRIES, TRANSCRIPT_ROOM);
     // The last view applied whole: a failed update may leave the guest's
     // own copy part changed.
     let mut view = guest.transcript().clone();

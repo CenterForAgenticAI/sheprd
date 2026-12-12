@@ -2,7 +2,7 @@
 //! style: its header, boxes, segments, and buttons.
 // i18n: migrated
 
-use super::{ContinueShare, Phase, Role, Shared, fetch};
+use super::{ContinueShare, Control, Phase, Role, Shared, fetch};
 use crate::fonts::StyledFont;
 use crate::{
     SheprdWindow,
@@ -237,6 +237,9 @@ impl SheprdWindow {
                         Tone::Plain,
                         !sheet.starting(),
                     )
+                    .when(sheet.keyed() == Some(Control::Folder), |btn| {
+                        keyed_ring(btn, theme)
+                    })
                     .when(!sheet.starting(), |btn| {
                         btn.on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
@@ -275,6 +278,7 @@ impl SheprdWindow {
         }
         let chosen = sheet.agent_in(&agents);
         let starting = sheet.starting();
+        let keyed = sheet.keyed() == Some(Control::Agent);
         label.child(
             div()
                 .flex()
@@ -289,6 +293,9 @@ impl SheprdWindow {
                         chosen == Some(agent),
                     )
                     .flex_none()
+                    .when(keyed && chosen == Some(agent), |segment| {
+                        keyed_ring(segment, theme)
+                    })
                     .when(!starting, |segment| {
                         segment.on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -322,6 +329,11 @@ impl SheprdWindow {
                 }))
             })
     }
+}
+
+/// The ring on the control the keyboard is on.
+fn keyed_ring(control: Stateful<Div>, theme: &Theme) -> Stateful<Div> {
+    control.border_2().border_color(rgb(theme.primary()))
 }
 
 /// The share dialog's inset box.

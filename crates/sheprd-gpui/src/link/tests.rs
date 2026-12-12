@@ -3,6 +3,7 @@
 use super::*;
 
 mod branding;
+mod handoff;
 #[cfg(not(windows))]
 mod posix;
 mod relay;

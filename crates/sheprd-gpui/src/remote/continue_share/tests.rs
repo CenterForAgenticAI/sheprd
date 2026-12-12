@@ -282,3 +282,64 @@ fn the_sheet_waits_for_no_other_dialog(cx: &mut TestAppContext) {
     });
     assert!(!again);
 }
+
+/// Switching to this computer closes dialogs, as starting from a window
+/// showing another computer does, then the start fails.
+fn switched_then_refused(
+    view: &mut SheprdWindow,
+    _: Agent,
+    _: &Path,
+    _: &mut Context<SheprdWindow>,
+) -> Result<EndpointId, StartError> {
+    view.menu.reset();
+    Err(StartError::NotConnected)
+}
+
+#[gpui::test]
+fn a_start_that_fails_after_switching_computers_keeps_the_sheet(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, seams(ready, switched_then_refused));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.start_continue_share(window, cx));
+    });
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.page, Some(Page::ContinueShare));
+        assert!(view.menu.opened_without_user_gesture);
+        let sheet = view.menu.continue_share.as_ref().unwrap();
+        assert!(!sheet.starting());
+        assert!(sheet.error().is_some());
+    });
+    assert!(cx.debug_bounds("continue-share-error").is_some());
+}
+
+#[gpui::test]
+fn the_keyboard_reaches_the_folder_and_the_agents(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, seams(ready, started));
+    cx.run_until_parked();
+    let keyed = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let sheet = view.menu.continue_share.as_ref().unwrap();
+            (sheet.keyed(), sheet.agent_in(&view.share_agents().unwrap()))
+        })
+    };
+    assert_eq!(keyed(cx), (None, Some(Agent::Claude)));
+    // Arrows do nothing until Tab reaches the agents.
+    cx.simulate_keystrokes("right");
+    assert_eq!(keyed(cx), (None, Some(Agent::Claude)));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(keyed(cx), (Some(Control::Folder), Some(Agent::Claude)));
+    cx.simulate_keystrokes("tab right");
+    assert_eq!(keyed(cx), (Some(Control::Agent), Some(Agent::Codex)));
+    cx.simulate_keystrokes("left");
+    assert_eq!(keyed(cx), (Some(Control::Agent), Some(Agent::Claude)));
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(keyed(cx).0, Some(Control::Folder));
+    // Start still needs its own confirmation: Enter alone starts nothing.
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.page, Some(Page::ContinueShare));
+        assert!(!view.menu.continue_share.as_ref().unwrap().starting());
+    });
+}

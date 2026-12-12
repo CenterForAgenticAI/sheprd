@@ -95,7 +95,10 @@ once the link is revoked, expires, fails, or the page goes away. Sheprd reads
 the conversation itself with `sheprd-remote-control share-open`, which takes the
 link on standard input and joins as another guest, so the owner's viewer count
 includes it while it reads. If the page is still in front 1.5 seconds after the
-click, it says where to get Sheprd.
+click, it says where to get Sheprd. On Windows and Linux the browser passes the link
+as a process argument, which other accounts can list, so a link that would
+start the app starts a fresh copy without arguments instead, hands it the
+link over the control socket, and exits.
 
 For local acceptance, install Python Playwright and its Chromium browser, then
 run `python scripts/test-share-viewer.py` from the repository root. Set

@@ -14,7 +14,10 @@ pub use link::read as read_link;
 
 use link::Link;
 use serde::Serialize;
-use sheprd_chat_protocol::{Transcript, sharing::snapshot::MAX_STATIC_SNAPSHOT_BYTES};
+use sheprd_chat_protocol::{
+    Transcript,
+    sharing::{admission::MAX_LINK_BYTES, snapshot::MAX_STATIC_SNAPSHOT_BYTES},
+};
 use sheprd_relay::{Endpoint, wire::MAX_INVITATION};
 use sheprd_share_viewer::guest::{self, Guest};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -23,6 +26,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const DEADLINE: Duration = Duration::from_secs(30);
 /// The largest transcript printed, as JSON.
 pub const MAX_TRANSCRIPT_BYTES: usize = 4 * 1024 * 1024;
+/// The most the transcript itself may take, leaving room in
+/// [`MAX_TRANSCRIPT_BYTES`] for the rest of [`Opened`]: the relay's URL,
+/// no longer than a link, and the field names.
+const TRANSCRIPT_ROOM: usize = MAX_TRANSCRIPT_BYTES - MAX_LINK_BYTES - 256;
 /// The most entries printed: the live view and the older pages before it.
 pub const MAX_ENTRIES: usize = 5_000;
 /// What [`Opened`] says its shape is.

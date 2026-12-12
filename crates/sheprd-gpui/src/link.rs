@@ -24,6 +24,8 @@
 //! relay is only added once the user clicks Add.
 
 pub(crate) mod follow;
+#[cfg(any(test, windows, target_os = "linux"))]
+pub(crate) mod handoff;
 mod share;
 #[cfg(test)]
 mod tests;
