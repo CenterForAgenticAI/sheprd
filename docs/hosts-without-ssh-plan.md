@@ -166,7 +166,7 @@ step 0 of phase 1 confirms the list before work starts.
 | Files: open a host file, upload a pasted or dropped file | `browser::host_file`, `upload::deliver` | Uploads (pictures and terminal drops) |
 | Listening ports, port forwards | `listening_ports` scans, `ssh -N -L` (`port_forward`) | Loopback pages of known browser tabs |
 | Processes | `processes.rs` | None |
-| Settings kept in step: favorites, read state, device tags, text shortcuts, Herdr settings | `*/sync.rs` scripts | Favorites, read, tags |
+| Settings kept in step: favorites, read state, device tags, text shortcuts, Herdr settings | `*/sync.rs` scripts | Favorites, read, tags, text shortcuts (`/api/v2/shortcuts`) |
 | Agents installed, chat brief and convert | `chat/harnesses.rs`, `chat/brief`, `chat/convert` | `/api/v2/agents`, convert |
 | Installing herdr-core, updating Sheprd | `core_install`, `remote_update` | `/api/v2/update` |
 | Library, traces replication | `library/service.rs`, `traces/replication.rs` | Library |
@@ -222,8 +222,10 @@ Each step ships alone, with a phone screen where it is useful.
    desktop runs remotely), and proxy HTTP to any of them, generalizing
    `browser_page` from known tabs to listed ports. The phone opens a dev
    server.
-4. **Processes and settings.** Processes per workspace. Text shortcuts and
-   Herdr settings join favorites, read, and tags.
+4. **Processes and settings.** Processes per workspace. Herdr settings join
+   favorites, read, tags, and text shortcuts, which already have their API
+   (`/api/v2/shortcuts`). The desktop's sync moves from its `sync.rs` scripts
+   to those routes rather than gaining new ones.
 5. **Agents and setup.** Install the pinned herdr-core (`core_install`
    locally), and chat brief where it is missing.
 
@@ -262,6 +264,20 @@ host reached without SSH.
   fleet path already relies on it. The read has a deadline, so a session
   that sends nothing ends rather than holding a task. A fleet member sends
   `5` with the fleet proof, as it does for SSH.
+- **Fleet members have no device record.** A computer that reaches this
+  host only through the fleet was never paired here, so it has no entry in
+  `devices.json`, and the fleet proof `supersede`s any earlier pairing of
+  its tunnel key. Its API identity is the fleet member itself:
+  - `fleet_session` accepts `5` after the fleet proof, as it accepts `1`;
+  - the SSH-key signature below is checked against the SSH key in the
+    member's bundle;
+  - the session is bound to the member's id, not a device id.
+
+  Approval, the audit log, the status bar, and Revoke list fleet members
+  beside paired devices, keyed by member id. Revoking one, or removing it
+  from the fleet, ends its API sessions, as `still_allowed` ends its SSH
+  sessions. No `/api/session` sign-in or bearer token is involved for
+  either kind.
 - After `5`, the daemon sends a fresh nonce. The desktop answers with its
   SSH-key signature over the nonce, the tunnel's handshake hash, and the
   host's identity. The daemon checks the signature against that device's
@@ -375,7 +391,10 @@ generic failure. The sidebar names how the host is reached (`via relay
   - a signature by another SSH key, or by the right key under another
     namespace, is refused. An API signature is refused as an SSH login, and
     an SSH login signature is refused by the API;
-  - a fleet member's signature is checked against its bundle's SSH key;
+  - a fleet-only computer (no device record here) with sshd stopped reaches
+    the API after the host approves it. Its signature is checked against its
+    bundle's SSH key. One that is not approved gets nothing, and removing it
+    from the fleet ends its streams at once;
   - `keys.bin` without the SSH key opens no API session;
   - a stream ticket is refused a second time, after it expires, and on
     another tunnel. A resumed stream continues at its byte offset, and a
