@@ -218,3 +218,27 @@ fn a_preview_taken_on_another_computer_reaches_the_owner_and_its_peers() {
     pull(&mut a, "c", &c);
     assert_eq!(a.sequence().unwrap(), settled);
 }
+
+#[test]
+fn a_links_social_card_previews_every_link_to_it_and_travels() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = open(from.path());
+    let mut b = open(to.path());
+    let url = "https://example.com/post";
+    let here = a.record(&host("a"), link(url, "t", 10)).unwrap();
+    let there = a.record(&host("a"), link(url, "u", 11)).unwrap();
+    let other = a
+        .record(&host("a"), link("https://example.org/", "t", 12))
+        .unwrap();
+    pull(&mut b, "a", &a);
+
+    assert_eq!(a.show_link(url, b"not a picture").unwrap(), 0);
+    assert_eq!(a.show_link(url, &png(64)).unwrap(), 2);
+    assert_eq!(a.show_link(url, &png(64)).unwrap(), 0, "kept once");
+    for id in [here, there] {
+        assert!(a.thumb(id).unwrap().is_some());
+    }
+    assert!(!a.get(other).unwrap().unwrap().has_thumb);
+    pull(&mut b, "a", &a);
+    assert!(b.thumb(here).unwrap().is_some());
+}

@@ -1,7 +1,9 @@
 //! The `Shared here` section of the chat right sidebar: the latest
 //! pictures, files, pages, and links sent in this chat (`crate::library`).
 //! Pictures and HTML pages are cards, a page's from how it last showed in a
-//! chat and marked as HTML; files and links are lines.
+//! chat and marked as HTML; files and links are lines. A link with its
+//! site's social card shows it small at the right of its line, and the
+//! newest such link shows it large, above its line.
 
 use super::{Heading, LINE};
 use crate::{
@@ -17,6 +19,9 @@ use sheprd_library::Kind;
 /// Pictures in a row, and how tall each is.
 const ACROSS: usize = 3;
 const PICTURE: f32 = 64.;
+/// How tall the newest link's social card is, and how large the others'.
+const LINK_CARD: f32 = 96.;
+const LINK_THUMB: (f32, f32) = (56., 35.);
 
 impl SheprdWindow {
     pub(super) fn render_chat_rail_shared(
@@ -33,7 +38,20 @@ impl SheprdWindow {
             self.library.fetching.is_some_and(|(id, _)| id == item.id)
         };
         let rows = pictures.chunks(ACROSS);
-        let full = rows.len() as f32 * (PICTURE + 4.) + (lines.len() as f32 * 2. + 2.) * LINE;
+        let link_card = |item: &sheprd_library::Item| {
+            (item.kind == Kind::Link)
+                .then(|| loaded.thumbs.get(&item.id))
+                .flatten()
+        };
+        // The newest link a card was read for.
+        let featured = lines
+            .iter()
+            .find(|item| item.kind == Kind::Link)
+            .filter(|item| link_card(item).is_some())
+            .map(|item| item.id);
+        let full = rows.len() as f32 * (PICTURE + 4.)
+            + (lines.len() as f32 * 2. + 2.) * LINE
+            + featured.map_or(0., |_| LINK_CARD + 4.);
         let (active, surface, muted) = (theme.active, theme.surface, theme.muted);
         let body = div()
             .debug_selector(|| "chat-rail-shared".into())
@@ -103,20 +121,51 @@ impl SheprdWindow {
             }))
             .children(lines.iter().map(|item| {
                 let target = (*item).clone();
-                div()
-                    .id(SharedString::from(format!("chat-rail-shared-{}", item.id)))
-                    .role(Role::Button)
-                    .aria_label(library::label(item))
+                let card = link_card(item);
+                let large = featured == Some(item.id);
+                let picture = |image: &std::sync::Arc<Image>| {
+                    div()
+                        .flex_none()
+                        .overflow_hidden()
+                        .rounded(px(corners::SMALL))
+                        .border_1()
+                        .border_color(rgb(active))
+                        .bg(rgb(surface))
+                        .child(img(image.clone()).size_full().object_fit(ObjectFit::Cover))
+                };
+                let line = div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .min_w_0()
+                    .child(library::tile(&look, item, 26.))
+                    .child(library::line(&look, item))
+                    .children(card.filter(|_| !large).map(|image| {
+                        picture(image)
+                            .debug_selector(|| "chat-rail-shared-link-thumb".into())
+                            .w(px(LINK_THUMB.0))
+                            .h(px(LINK_THUMB.1))
+                    }));
+                div()
+                    .id(SharedString::from(format!("chat-rail-shared-{}", item.id)))
+                    .role(Role::Button)
+                    .debug_selector(|| format!("chat-rail-shared-{}", item.id))
+                    .aria_label(library::label(item))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
                     .p(px(3.))
                     .rounded(px(corners::SMALL))
                     .cursor_pointer()
                     .when(fetching(item), |line| line.opacity(0.5))
                     .hover(move |line| line.bg(rgb(active)))
-                    .child(library::tile(&look, item, 26.))
-                    .child(library::line(&look, item))
+                    .children(card.filter(|_| large).map(|image| {
+                        picture(image)
+                            .debug_selector(|| "chat-rail-shared-link-card".into())
+                            .w_full()
+                            .h(px(LINK_CARD))
+                    }))
+                    .child(line)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.act_on_library_item(&target, Act::Open, window, cx);

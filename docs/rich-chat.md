@@ -749,7 +749,9 @@ A code block's **Wrap** button, beside **Copy code**, wraps that block's long
 lines, and **Unwrap** stops it. Settings > Chat sets how every block starts
 out: **Wrap code** (`chat.wrap_code`), **Number code lines**
 (`chat.code_line_numbers`), and **Alternate code line colors**
-(`chat.code_stripes`). Line numbers and alternating colors tell a wrapped line
+(`chat.code_stripes`). **Link previews** (`chat.link_previews`) lets the rail's
+**Shared here** fetch the picture public sites give for links to them (see
+[the Library](library.md#previews-of-pages-and-links)). Line numbers and alternating colors tell a wrapped line
 from the next one; neither is copied. Unwrapped, the numbers stay put while the
 code scrolls sideways. A diff keeps its added and removed colors rather than
 alternating.

@@ -1,5 +1,6 @@
-//! Previews of pages, taken by an app that showed one: a page has no
-//! picture of its own until something draws it. Any computer may take one,
+//! Previews of pages and links, made by an app that showed one: a page has
+//! no picture of its own until something draws it, nor a link until its
+//! site's social card is read. Any computer may make one,
 //! so a preview fills an item's missing one wherever it arrives, apart from
 //! the item's own fields, which only its own computer changes.
 use rusqlite::{OptionalExtension as _, Transaction, TransactionBehavior, params};
@@ -32,15 +33,37 @@ impl Library {
         let Some(jpeg) = thumb::of_page(picture) else {
             return Ok(0);
         };
+        self.give_previews(UNSHOWN, (Kind::Mockup.name(), sha), &jpeg)
+    }
+
+    /// Keeps `picture`, the social card of the site at `url`, as the preview
+    /// of every link to it that has none; how many it gave one.
+    pub fn show_link(&mut self, url: &str, picture: &[u8]) -> Result<usize> {
+        let Some(jpeg) = thumb::of(picture) else {
+            return Ok(0);
+        };
+        self.give_previews(
+            "SELECT id, own, version FROM items WHERE kind = ?1 AND url = ?2 AND has_thumb = 0",
+            (Kind::Link.name(), url),
+            &jpeg,
+        )
+    }
+
+    /// Gives `jpeg` to the items `unshown` selects with `params`, read under
+    /// the write lock. Each changes, so other computers read it.
+    fn give_previews(
+        &mut self,
+        unshown: &str,
+        params: impl rusqlite::Params,
+        jpeg: &[u8],
+    ) -> Result<usize> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let ids: Vec<(Uuid, bool, i64)> = {
-            let mut statement = transaction.prepare(UNSHOWN)?;
+            let mut statement = transaction.prepare(unshown)?;
             statement
-                .query_map(params![Kind::Mockup.name(), sha], |row| {
-                    Ok((uuid(row, 0)?, row.get(1)?, row.get(2)?))
-                })?
+                .query_map(params, |row| Ok((uuid(row, 0)?, row.get(1)?, row.get(2)?)))?
                 .collect::<rusqlite::Result<_>>()?
         };
         for (id, own, version) in &ids {
@@ -57,7 +80,7 @@ impl Library {
                 "UPDATE items SET has_thumb = 1, seq = ?2, version = ?3 WHERE id = ?1",
                 params![id.to_string(), seq, version],
             )?;
-            keep_thumb(&transaction, *id, Some(&jpeg))?;
+            keep_thumb(&transaction, *id, Some(jpeg))?;
         }
         transaction.commit()?;
         Ok(ids.len())

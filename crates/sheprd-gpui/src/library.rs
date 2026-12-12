@@ -9,6 +9,7 @@
 //! machine only when someone opens, saves, or copies it.
 // i18n: migrated
 
+mod card;
 mod error;
 mod inspector;
 pub(crate) mod model;
