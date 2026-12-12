@@ -63,6 +63,8 @@ chat-vm-pause = Pause
 chat-vm-resume = Resume
 chat-vm-expand = Expand
 chat-vm-compact = Compact
+# $kb is the size of the latest compressed frame in kilobytes.
+chat-vm-frame-size = { $kb } KB
 chat-vm-open-tab = Open Tab
 # $name is the virtual machine's name.
 chat-vm-connecting = Connecting to { $name }…
