@@ -348,6 +348,9 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_ports: crate::local_ports::LocalPorts,
     /// The Ports section's search field.
     pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
+    /// Whether the host's layout draws the new worktree dialog's form
+    /// itself; see `menu::worktree_hosted`.
+    pub(crate) luau_new_worktree: bool,
     /// The Usage section's Machines page, read while the section shows.
     pub(crate) machines: crate::usage::machines::Prepared,
     /// Default-branch CI for local chats working on that branch.
@@ -904,9 +907,9 @@ impl SheprdWindow {
             if self.usage_activity_shown() {
                 self.poll_usage_activity(cx);
             }
-            if self.usage_you_shown() {
-                self.poll_usage_you(cx);
-            }
+            // Every page's Share on X shares the You span, so it is read
+            // whichever page shows.
+            self.poll_usage_you(cx);
         }
         self.poll_devices_overview(cx);
         self.poll_demo_journal(cx);

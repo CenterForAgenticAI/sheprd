@@ -749,7 +749,9 @@ A code block's **Wrap** button, beside **Copy code**, wraps that block's long
 lines, and **Unwrap** stops it. Settings > Chat sets how every block starts
 out: **Wrap code** (`chat.wrap_code`), **Number code lines**
 (`chat.code_line_numbers`), and **Alternate code line colors**
-(`chat.code_stripes`). Line numbers and alternating colors tell a wrapped line
+(`chat.code_stripes`). **Link previews** (`chat.link_previews`) lets the rail's
+**Shared here** fetch the picture public sites give for links to them (see
+[the Library](library.md#previews-of-pages-and-links)). Line numbers and alternating colors tell a wrapped line
 from the next one; neither is copied. Unwrapped, the numbers stay put while the
 code scrolls sideways. A diff keeps its added and removed colors rather than
 alternating.
@@ -770,6 +772,14 @@ source is selectable text while **Source** shows it. With **Chat diagrams**
 (`[features] chat_diagrams`) off, no fence is parsed and each stays a code
 block; turning it back on prepares every open chat's messages again.
 
+The iPhone and iPad app and the Android app draw the same diagrams with the
+same crate, through `sheprd-fleet-ffi`'s `diagram` call, in the light or dark
+palette: a closed fence the desktop would draw shows as a picture with the
+same caps and the same **Diagram** | **Source** switch and **Copy**, at most
+480 points tall, and opens full screen to zoom when tapped. The phone measures
+labels with an average width rather than the font, so a label may sit a little
+looser or tighter in its box than on the desktop.
+
 An agent's `html` block runs as a live page in its message, so a mockup or
 demo can be hovered, clicked, and typed in where the agent wrote it. **HTML
 blocks** (`chat.render_html`) picks how it starts: `always` (the default) loads
@@ -788,7 +798,7 @@ cannot navigate away from its own page, so it reaches no host nobody chose.
 **Show page** and **Render webpage** load a page with network, as a local
 browser tab gets. A live page starts 420 points tall, then fits its content between 96 and 900
 points and scrolls past that. A script Sheprd adds reports the height. When
-the page calls `herdr.send(summary, data)`, for example to report the variant
+the page calls `sheprd.send(summary, data)`, for example to report the variant
 the person picked, **Add result to message** appears on the page's bar, a
 newer result replacing an older one. Clicking it puts the result in the chat's
 message box below anything already typed, for the person to review and send.
@@ -903,19 +913,19 @@ prompt flow. Rendering or editing a native card cannot run code, submit a
 prompt or answer a permission request. Existing CLI sessions and read-only mirrors cannot submit widget actions.
 
 A closed `sheprd-luau` fence in an agent message runs a Luau component in place:
-a mod's main chunk, `herdr.mod { init, update, view }`, drawn with the
+a mod's main chunk, `sheprd.mod { init, update, view }`, drawn with the
 [mod elements](mods.md#elements) (rows, text, buttons, tables, charts, diagrams,
 fields, and the rest).
 A button's or toggle's `msg` goes to the component's `update`, and
-`herdr.timer` allows at most one pending timer per component (cleared on
+`sheprd.timer` allows at most one pending timer per component (cleared on
 error). Timers may keep a component running for 5 seconds altogether; after
-that they need a click to run again. `herdr.send(summary, data)` returned from `update` after a click puts
+that they need a click to run again. `sheprd.send(summary, data)` returned from `update` after a click puts
 one result per click in the chat's message box for the person to send (with
 data over 8 KB as JSON left out); one returned after a timer is dropped.
 A component runs in the mods' sandbox under tighter budgets than
 user-installed mods (100,000 interrupt checks and 2 MiB of memory per call,
 and at most 400 elements), on one shared thread, and sees no app state;
-`herdr.run` does nothing there. A message holds at most four cards and
+`sheprd.run` does nothing there. A message holds at most four cards and
 components together, and a component's source is at most 32 KB. A component
 that fails shows its error and **Run again**. At most 16 run at once across
 the app: starting another pauses the oldest, which **Run again** starts over.
@@ -951,17 +961,17 @@ diagram as its source. Components run on a thread of their own there, never the
 one that draws the app. Their timers only run while the chat is on screen. At
 most 16 components run at once, in each chat on iOS and across all chats on
 Android. Both load `design/components/kit.luau`, which provides
-`herdr` and `@herdr/ui`; `design/components/fixtures` holds the cases the
+`sheprd` (also `herdr`) and `@sheprd/ui`; `design/components/fixtures` holds the cases the
 desktop, iOS, and Android tests replay, and `UPDATE_FIXTURES=1 cargo test -p
 sheprd-mods phone` writes their answers again. Text from elsewhere, such as a
 pull request's description, never runs: it shows as code.
 
 ```sheprd-luau
-local ui = require("@herdr/ui")
-return herdr.mod {
+local ui = require("@sheprd/ui")
+return sheprd.mod {
   init = function() return { pick = "A" } end,
   update = function(state, msg)
-    if msg == "send" then return state, { herdr.send("Picked " .. state.pick) } end
+    if msg == "send" then return state, { sheprd.send("Picked " .. state.pick) } end
     state.pick = msg
     return state
   end,

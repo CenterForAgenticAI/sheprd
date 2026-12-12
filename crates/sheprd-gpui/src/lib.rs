@@ -102,6 +102,7 @@ mod i18n;
 mod icon_font_notice;
 mod icons;
 mod input;
+mod instance;
 mod integrations;
 #[cfg(windows)]
 mod jump_list;
@@ -235,6 +236,9 @@ mod test_executable;
 #[allow(unsafe_code)]
 #[path = "../../test-support/process.rs"]
 mod test_process;
+#[cfg(all(test, unix))]
+#[path = "../../test-support/system_path.rs"]
+mod test_system_path;
 
 pub use error::{Error, Result};
 

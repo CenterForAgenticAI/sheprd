@@ -3,6 +3,8 @@
 pub(crate) enum Error {
     #[error("the picture was no longer wanted")]
     Cancelled,
+    #[error(transparent)]
+    Card(#[from] super::card::Error),
     #[error("the host command failed: {0}")]
     Host(#[from] sheprd_client::Error),
     #[error(transparent)]

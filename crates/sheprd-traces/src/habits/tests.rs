@@ -304,10 +304,44 @@ fn the_post_and_persona_hold_only_totals() {
     assert_eq!(share::persona(&summary), "The Conductor");
     #[cfg(feature = "card")]
     {
-        let svg = super::card::svg(&summary);
-        assert!(!svg.contains("secret-project"));
-        assert!(svg.contains("5.5×"));
-        assert!(svg.contains("THE CONDUCTOR"));
-        assert!(svg.contains("sheprd.org"));
+        use super::card::{Design, svg};
+        let classic = svg(&summary, Design::Classic);
+        assert!(classic.contains("5.5×"));
+        assert!(classic.contains("THE CONDUCTOR"));
+        for design in Design::ALL {
+            let svg = svg(&summary, design);
+            assert!(!svg.contains("secret-project"), "{design:?}");
+            assert!(svg.contains("sheprd.org"), "{design:?}");
+            let (width, height) = design.size();
+            assert!(svg.contains(&format!("width=\"{width}\" height=\"{height}\"")));
+            assert_eq!(Design::parse(design.as_str()), Some(design));
+        }
     }
+}
+
+#[test]
+fn the_daily_average_counts_only_days_since_history_began() {
+    let query = Query::ending(Range::Month, NOW, 0, None);
+    let mut summary = super::Summary::empty(&query);
+    summary.totals.active_ms = 20 * 60 * MINUTE;
+    summary.totals.agent_ms = 50 * 60 * MINUTE;
+    // No history: nothing to average.
+    assert_eq!(super::Daily::of(&summary), super::Daily::default());
+    // History began ten days before the span ended, midway through a day.
+    summary.history_since = Some(summary.days[20].at + 5 * 60 * MINUTE);
+    let daily = super::Daily::of(&summary);
+    assert_eq!(daily.days, 10);
+    assert_eq!(daily.active_ms, 2 * 60 * MINUTE);
+    assert_eq!(daily.agent_ms, 5 * 60 * MINUTE);
+    // Older history counts the whole span.
+    summary.history_since = Some(query.since - 40 * DAY);
+    assert_eq!(super::Daily::of(&summary).days, 30);
+    summary.daily = super::Daily::of(&summary);
+    summary.totals.prompts = 12;
+    assert_eq!(
+        super::share::text(&summary),
+        "My last 30 days with Sheprd: 12 prompts, 2.5× leverage (50 agent hours to my 20), 40 min a day. https://sheprd.org"
+    );
+    assert_eq!(super::share::per_day(90 * MINUTE), "1.5 h");
+    assert_eq!(super::share::per_day(59 * MINUTE), "59 min");
 }

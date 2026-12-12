@@ -286,6 +286,7 @@ impl SheprdWindow {
             local_error: error,
             local_ports: Default::default(),
             local_ports_search,
+            luau_new_worktree: false,
             machines: Default::default(),
             main_ci: Default::default(),
             mark_layer,

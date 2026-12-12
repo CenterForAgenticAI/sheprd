@@ -463,6 +463,9 @@ internal fun SurfacesPage() {
     CatalogSection("Sheet") {
         SheetMock("New workspace") { CreateSheetBody() }
     }
+    CatalogSection("Card design picker · swipe the designs, Grid unavailable") {
+        CardDesignPickerSample()
+    }
 }
 
 /** A drawn bottom sheet (drag handle, title, content) so screenshots show one without opening it. */

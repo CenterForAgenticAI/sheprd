@@ -13,7 +13,7 @@ use gpui::*;
 use sheprd_control_protocol::ActivityPanel;
 use sheprd_library::{Filter, Item, Kind, MAX_LIMIT};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, atomic::AtomicBool},
 };
 use uuid::Uuid;
@@ -30,6 +30,10 @@ pub(crate) struct Rail {
     by_thread: HashMap<String, Loaded>,
     load: Option<Task<()>>,
     seen: Option<(Vec<String>, i64)>,
+    /// Links whose social card was asked for, so each site is asked once.
+    asked: HashSet<String>,
+    /// The cards being fetched, one link after another.
+    cards: Option<Task<()>>,
 }
 
 impl Rail {
@@ -105,11 +109,66 @@ impl SheprdWindow {
             let _ = this.update(cx, |this, cx| {
                 this.library.rail.load = None;
                 match loaded {
-                    Ok(loaded) => this.library.rail.by_thread = loaded,
+                    Ok(loaded) => {
+                        this.library.rail.by_thread = loaded;
+                        this.fetch_link_cards(cx);
+                    }
                     // Tried again when the library changes.
                     Err(error) => tracing::debug!(%error, "a chat's library was not read"),
                 }
                 cx.notify();
+            });
+        }));
+    }
+
+    /// Fetches the social cards of the links the rails show without one,
+    /// when `[chat] link_previews` allows; the library's change then
+    /// redraws them.
+    fn fetch_link_cards(&mut self, cx: &mut Context<Self>) {
+        if !self.config.chat.link_previews || self.library.rail.cards.is_some() {
+            return;
+        }
+        let Some(path) = cx
+            .try_global::<Service>()
+            .map(|service| service.path().to_owned())
+        else {
+            return;
+        };
+        let rail = &mut self.library.rail;
+        let mut urls: Vec<String> = rail
+            .by_thread
+            .values()
+            .flat_map(|loaded| split(&loaded.listing.items).1)
+            .filter(|item| item.kind == Kind::Link && !item.has_thumb)
+            .filter_map(|item| item.url.clone())
+            .filter(|url| !rail.asked.contains(url))
+            .collect();
+        urls.sort();
+        urls.dedup();
+        if urls.is_empty() {
+            return;
+        }
+        rail.asked.extend(urls.iter().cloned());
+        let fetch = cx.background_executor().spawn(async move {
+            for url in urls {
+                let kept = super::card::fetch(&url)
+                    .map_err(Error::from)
+                    .and_then(|picture| {
+                        sheprd_library::Library::open(&path)?
+                            .show_link(&url, &picture)
+                            .map_err(Error::from)
+                    });
+                if let Err(error) = kept {
+                    tracing::debug!(%error, "a link's social card was not kept");
+                }
+            }
+        });
+        rail.cards = Some(cx.spawn(async move |this, cx| {
+            fetch.await;
+            let _ = this.update(cx, |this, cx| {
+                this.library.rail.cards = None;
+                // Links the rails gained meanwhile.
+                this.fetch_link_cards(cx);
             });
         }));
     }
@@ -174,10 +233,11 @@ impl SheprdWindow {
     }
 }
 
-/// The items drawn as pictures, and those drawn as lines.
+/// The items drawn as cards, pictures and pages, and those drawn as lines.
 pub(crate) fn split(items: &[Item]) -> (Vec<&Item>, Vec<&Item>) {
-    let (pictures, lines): (Vec<&Item>, Vec<&Item>) =
-        items.iter().partition(|item| item.kind == Kind::Media);
+    let (pictures, lines): (Vec<&Item>, Vec<&Item>) = items
+        .iter()
+        .partition(|item| matches!(item.kind, Kind::Media | Kind::Mockup));
     (
         pictures.into_iter().take(PICTURES).collect(),
         lines.into_iter().take(LINES).collect(),
