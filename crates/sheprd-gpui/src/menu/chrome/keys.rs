@@ -357,6 +357,9 @@ impl SheprdWindow {
             "enter" if self.menu.page == Some(Page::OverviewReply) => {
                 self.submit_overview_reply(window, cx)
             }
+            "up" | "down" if self.menu.page == Some(Page::AppUpdate) => {
+                self.step_changelog(event.keystroke.key == "down", cx)
+            }
             "up" | "down" if self.menu.page == Some(Page::PrMerge) => {
                 self.cycle_merge_method(event.keystroke.key == "down", cx)
             }

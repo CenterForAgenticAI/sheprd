@@ -3661,7 +3661,7 @@ in view from the keyboard; it has no default key.
 - Tabs you open yourself have no agent to send to; **Copy** is offered
   instead.
 - A local page can also queue a result for its agent with
-  `herdr.send(summary, data)`, for example the mockup variant you picked.
+  `sheprd.send(summary, data)`, for example the mockup variant you picked.
   It appears in the notes panel as **Page result**, with a hint to add a note,
   and goes to the agent only when you press Send, as "The page sent a result"
   followed by the summary and the data as JSON. A newer result replaces an
@@ -3671,7 +3671,7 @@ in view from the keyboard; it has no default key.
   local file: a web page embedded in the local page, or one it is navigating
   to, cannot send.
   The summary is one cleaned line of at most 300 characters; data over 8 KB
-  is refused rather than cut. `herdr.send` returns false for a result the
+  is refused rather than cut. `sheprd.send` returns false for a result the
   app would refuse, so the page can say so; whether the app kept one it was
   handed shows in the window, as the note or a warning.
 
@@ -3900,7 +3900,7 @@ Local pages can load a small kit the app serves at `/.herdr/kit.css` and
 `/.herdr/kit.js`, for interactive explainers and UI mockups: segmented
 controls, a row of steps with their status, the selected step's detail, an
 outcome, placeholders, and mockup variants with **Pick** buttons that call
-`herdr.send`. `/.herdr/theme.css` carries the window's theme colors, so the
+`sheprd.send`. `/.herdr/theme.css` carries the window's theme colors, so the
 page matches the app and follows a theme change on its next load. Dotted
 paths are never read from the page's folder, so these cannot hide a file of
 the page's own. Opened elsewhere, the kit falls back to its own light and

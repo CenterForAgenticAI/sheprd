@@ -95,6 +95,10 @@ chat-reply-in-terminal = Reply in terminal
 # The agent's suggested next messages, as chips above the composer.
 chat-next-label = Next
 chat-next-hint = ⌥-click to edit
+# Offered after another agent took over the chat, which is handed the
+# conversation only with a prompt, or after the person stopped a turn:
+# sent as that prompt.
+chat-next-continue = Continue where you left off
 # Files copying to an SSH host before the prompt is sent. $host is its name.
 chat-copying-files = { $count ->
     [one] Copying a file to { $host }…
