@@ -86,14 +86,10 @@ internal fun UsageYouContent(fleet: FleetController, range: YouRange, onDevice: 
     var pulling by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            UsagePickers(
+            ComputerPicker(
                 computers = machines.map { Triple(it.computer.device, it.computer.name, isOnline(it.status)) },
                 device = device,
                 onDevice = { chosenDevice = it },
-                machines = emptyList(),
-                host = null,
-                onHost = {},
-                offersAll = false,
             )
             // The minute-by-minute reads stay quiet; show progress only while nothing for this range is on screen yet.
             if (entry?.loading == true && fresh == null && !pulling) LinearProgressIndicator(Modifier.fillMaxWidth())

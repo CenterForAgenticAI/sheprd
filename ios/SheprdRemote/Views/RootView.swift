@@ -20,6 +20,8 @@ struct RootView: View {
     /// The routes on `searchPath`, which cannot be read back from it.
     @State private var searchRoutes = PathRoutes()
     @State private var workspacesQuery = ""
+    /// The Search tab's words, typed in the tab bar's field.
+    @State private var searchQuery = ""
     @State private var selection: Route?
     @State private var windowWidth: CGFloat = 0
     @State private var window = WindowState()
@@ -354,14 +356,24 @@ struct RootView: View {
                     .connectionToast(pairing: $window.pairing)
             }
             if showsTabs {
-                Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .apart) {
-                    NavigationStack(path: $searchPath) { SearchTab(path: $searchPath).makesRoomForConnectionToast().withRoutes() }
+                // The search role, with the tab view searchable below, sets it
+                // apart beside the tabs on iOS 26 and 27 alike.
+                Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
+                    NavigationStack(path: $searchPath) { SearchTab(path: $searchPath, query: $searchQuery).makesRoomForConnectionToast().withRoutes() }
                         .pushesRoutes(onto: $searchPath, tracking: $searchRoutes)
                         .slidesTabBar(hidden: !searchPath.isEmpty)
                         .connectionToast(pairing: $window.pairing)
                 }
             }
         }
+        // On the tab view, so the Search tab's field is the tab bar's, at
+        // the bottom; picking the tab turns the bar into the field, focused
+        // with the keyboard up, as Photos does, and its close button folds
+        // it back into the tabs.
+        .searchable(text: $searchQuery, prompt: "Chats, workspaces, pull requests, issues")
+        .tabViewSearchActivation(.searchTabSelection)
+        // The large Search title stays over the field's results.
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
         // Ask and New Workspace in the bar above the tabs, under the thumb; not
         // while searching, nor before there is anything to make it on, nor
         // on a screen pushed over a tab, whose hidden tab bar would leave
@@ -573,13 +585,5 @@ extension Route {
         case let .browser(key, title): ServedBrowserScreen(key: key, title: title)
         case let .library(query): LibraryScreen(query: query)
         }
-    }
-}
-
-private extension TabRole {
-    /// Search in a button of its own beside the tabs. iOS 26 sets its search
-    /// tab apart by itself; from iOS 27 only a prominent tab is.
-    static var apart: TabRole {
-        if #available(iOS 27.0, *) { .prominent } else { .search }
     }
 }

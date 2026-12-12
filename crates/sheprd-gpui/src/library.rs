@@ -9,6 +9,7 @@
 //! machine only when someone opens, saves, or copies it.
 // i18n: migrated
 
+mod card;
 mod error;
 mod inspector;
 pub(crate) mod model;
@@ -28,7 +29,7 @@ pub(crate) use error::Error;
 pub(crate) use inspector::line;
 pub(crate) use purge::Purge;
 pub(crate) use rail::{split, thread};
-pub(crate) use view::{label, tile};
+pub(crate) use view::{badge, kind_icon, label, tile};
 
 use crate::{
     SheprdWindow,

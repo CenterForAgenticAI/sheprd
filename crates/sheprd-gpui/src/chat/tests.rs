@@ -55,6 +55,7 @@ mod glide;
 mod guests;
 mod handoffs;
 mod history_pagination;
+mod html_writing;
 mod ia;
 mod imessage;
 mod jump;

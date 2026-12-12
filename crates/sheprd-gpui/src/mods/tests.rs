@@ -6,6 +6,7 @@ mod chat_rail;
 mod config;
 mod example;
 mod mods;
+mod review_folds;
 mod state;
 mod worker;
 
