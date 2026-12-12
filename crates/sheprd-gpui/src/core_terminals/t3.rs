@@ -15,7 +15,7 @@
 mod notice;
 mod worker;
 
-use super::{Host, panes::Panes};
+use super::{Host, hub::Start, panes::Panes};
 use crate::{
     SheprdWindow,
     browser::{HerdrSpace, HerdrSpaces, HerdrTab, Scope, Store, scope, t3_id},
@@ -23,7 +23,7 @@ use crate::{
     i18n::fl,
     window::Flash,
 };
-use gpui::{App, Context, Global, Window};
+use gpui::{App, Context, EntityId, Global, Window};
 use sheprd_backend::{AgentStatus, Spawn, TerminalId};
 use sheprd_chat_protocol::{EndpointId, TOKEN};
 use sheprd_session::{Agent, Session};
@@ -48,6 +48,12 @@ const READ_EVERY: Duration = Duration::from_secs(3);
 /// How a thread not yet opened names its pane in the session, apart from
 /// every herdr-core terminal id.
 const PANE_PREFIX: &str = "t3-thread:";
+/// How long a clicked thread waits for the chat program and the core
+/// before its start is given up.
+const WANT_FOR: Duration = Duration::from_secs(30);
+
+/// A chat's start, answering with its terminal.
+type Started = Receiver<Result<TerminalId, String>>;
 
 /// The server's last read and the work on its way. The app's, not a
 /// window's: whichever window ticks first moves it along.
@@ -68,14 +74,15 @@ pub(crate) struct T3 {
     /// The user put the sign-in notice away for this run.
     dismissed: bool,
     pairing: Option<Receiver<Result<(), PairError>>>,
-    /// The thread whose chat is starting, and the start.
-    opening: Option<(String, Receiver<Result<TerminalId, String>>)>,
-    /// A thread the user asked to open while the chat program was still
-    /// being looked for.
-    wanted: Option<String>,
-    /// The tab, by its store id, to show once the mirror holds it, and the
-    /// chat in it.
-    focus: Option<(String, TerminalId)>,
+    /// The window that asked, the thread whose chat is starting, and the
+    /// start.
+    opening: Option<(EntityId, String, Started)>,
+    /// A thread a window asked to open while the chat program was still
+    /// being looked for or the core still starting, and since when.
+    wanted: Option<(EntityId, String, Instant)>,
+    /// The window to show it in, the tab by its store id once the mirror
+    /// holds it, and the chat in it.
+    focus: Option<(EntityId, String, TerminalId)>,
     mirrored: Option<HerdrSpaces>,
 }
 
@@ -234,21 +241,26 @@ impl SheprdWindow {
             self.connect_t3(cx);
         }
         let started = match &cx.global::<T3>().opening {
-            Some((thread, receiver)) => match receiver.try_recv() {
-                Ok(answer) => Some((thread.clone(), answer)),
+            Some((asker, thread, receiver)) => match receiver.try_recv() {
+                Ok(answer) => Some((*asker, thread.clone(), answer)),
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some((thread.clone(), lost_worker())),
+                Err(TryRecvError::Disconnected) => Some((*asker, thread.clone(), lost_worker())),
             },
             None => None,
         };
-        if let Some((thread, started)) = started {
+        if let Some((asker, thread, started)) = started {
             let state = cx.global_mut::<T3>();
             state.opening = None;
             match started {
                 Ok(terminal) => {
                     state.read = None;
-                    if let Some(listing) = &state.listing {
-                        state.focus = Some((t3_id(&listing.environment, &thread), terminal));
+                    if let Some(listing) = &mut state.listing {
+                        // Opened from now on, before the next read lists
+                        // it, so another click shows it rather than
+                        // starting a second chat.
+                        listing.opened.insert(thread.clone(), terminal.clone());
+                        let id = t3_id(&listing.environment, &thread);
+                        state.focus = Some((asker, id, terminal));
                     }
                 }
                 Err(error) => {
@@ -272,10 +284,7 @@ impl SheprdWindow {
             // Ready before a thread is clicked: a chat needs the program.
             self.locate_chat_program(cx);
         }
-        if cx.global::<T3>().wanted.is_some() && self.chats.program.found().is_ok() {
-            let wanted = cx.global_mut::<T3>().wanted.take().unwrap_or_default();
-            self.open_t3_thread(&format!("{PANE_PREFIX}{wanted}"), cx);
-        }
+        self.retry_wanted_t3(now, cx);
         self.show_t3_focus(&scope, window, cx);
         let state = cx.global::<T3>();
         let notice = state.notice_wanted(self.core_terminals.t3_notice);
@@ -337,9 +346,36 @@ impl SheprdWindow {
         Store::update(cx, |store| store.mirror_t3(scope, &spaces)) || unpaired_changed
     }
 
-    /// Shows the tab of a thread just opened once the mirror holds it.
+    /// Opens the thread this window asked for once the chat program is
+    /// found and the core answers, or says it could not after [`WANT_FOR`].
+    fn retry_wanted_t3(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let me = cx.entity_id();
+        let Some((_, thread, since)) =
+            (cx.global::<T3>().wanted.clone()).filter(|(asker, _, _)| *asker == me)
+        else {
+            return;
+        };
+        let ready = self.chats.program.found().is_ok()
+            && self.core_terminals.backend_of(&Host::Local).is_some();
+        if ready {
+            cx.global_mut::<T3>().wanted = None;
+            self.open_t3_thread(&format!("{PANE_PREFIX}{thread}"), cx);
+        } else if now.saturating_duration_since(since) >= WANT_FOR
+            || matches!(self.chats.program, Program::Missing)
+        {
+            cx.global_mut::<T3>().wanted = None;
+            tracing::warn!("Gave up opening a T3 Code thread: no chat program or core");
+            self.show_flash(Flash::warning(fl!("core-terminals-t3-open-failed")), cx);
+        }
+    }
+
+    /// Shows the tab of a thread just opened once the mirror holds it, in
+    /// the window that opened it.
     fn show_t3_focus(&mut self, scope: &Scope, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((space, terminal)) = cx.global::<T3>().focus.clone() else {
+        let me = cx.entity_id();
+        let Some((_, space, terminal)) =
+            (cx.global::<T3>().focus.clone()).filter(|(asker, _, _)| *asker == me)
+        else {
             return;
         };
         let tab = cx.try_global::<Store>().and_then(|store| {
@@ -379,18 +415,24 @@ impl SheprdWindow {
         let Some(summary) = listing.shell.threads.get(thread) else {
             return true;
         };
+        let me = cx.entity_id();
         if let Some(terminal) = listing.opened.get(thread) {
-            // Its chat runs already: show its tab.
-            cx.global_mut::<T3>().focus =
-                Some((t3_id(&listing.environment, thread), terminal.clone()));
+            // Its chat runs already: show its tab, back if it was closed.
+            let id = t3_id(&listing.environment, thread);
+            self.reveal_t3_tab(&id, cx);
+            cx.global_mut::<T3>().focus = Some((me, id, terminal.clone()));
             return true;
         }
         let title = crate::truncate::one_line(&summary.title, 64);
         let opening = Flash::hint(fl!("core-terminals-t3-opening", title = title));
-        if matches!(self.chats.program, Program::Unknown | Program::Looking) {
-            // Opened once the lookup finishes (`sync_t3`).
+        let no_core = self.core_terminals.backend_of(&Host::Local).is_none();
+        if no_core || matches!(self.chats.program, Program::Unknown | Program::Looking) {
+            // Opened once both are ready (`retry_wanted_t3`).
             self.locate_chat_program(cx);
-            cx.global_mut::<T3>().wanted = Some(thread.to_owned());
+            if no_core && let Some(hub) = self.core_hub(&Host::Local) {
+                hub.connect(Start::IfMissing);
+            }
+            cx.global_mut::<T3>().wanted = Some((me, thread.to_owned(), Instant::now()));
             self.show_flash(opening, cx);
             return true;
         }
@@ -400,12 +442,31 @@ impl SheprdWindow {
         });
         match started {
             Some(started) => {
-                cx.global_mut::<T3>().opening = Some((thread.to_owned(), started));
+                cx.global_mut::<T3>().opening = Some((me, thread.to_owned(), started));
                 self.show_flash(opening, cx);
             }
             None => self.show_flash(Flash::warning(fl!("core-terminals-t3-open-failed")), cx),
         }
         true
+    }
+
+    /// Shows the thread tab `id` again if the user closed it: closing hides
+    /// it while T3 lists it, and its chat runs on.
+    fn reveal_t3_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(index) = self.core_host() else {
+            return;
+        };
+        let scope = scope(&self.endpoints[index]);
+        let Some(spaces) = cx.global::<T3>().mirrored.clone() else {
+            return;
+        };
+        if cx.has_global::<Store>()
+            && Store::update(cx, |store| {
+                store.reveal_external(&scope, id) && store.mirror_t3(&scope, &spaces)
+            })
+        {
+            self.sync_core_views(cx);
+        }
     }
 
     /// The chat that follows `thread`, in its project's folder.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::is_herdr_app;
+use crate::browser::{Scope, Store, is_herdr_app};
 use sheprd_backend::{RunState, TerminalInfo};
 use sheprd_session::{Keeper, Workspace};
 use sheprd_t3::shell::{Project, Shell};
@@ -232,4 +232,28 @@ fn runtime_fallback_only_runs_a_version_t3_installed() {
             "{version}"
         );
     }
+}
+
+#[test]
+fn a_closed_thread_tab_comes_back_when_its_thread_is_opened_again() {
+    let scope = Scope::endpoint("local:test");
+    let spaces = project(&listing(&[("t1", "core:t9")]));
+    let thread = t3_id(ENV, "t1");
+    let tab_of = |store: &Store| {
+        (store.in_scope(&scope))
+            .find(|tab| tab.space.as_deref() == Some(thread.as_str()))
+            .map(|tab| tab.id)
+    };
+    let mut store = Store::default();
+    assert!(store.mirror_t3(&scope, &spaces));
+    let tab = tab_of(&store).expect("the opened thread has a tab");
+    // Closing hides the tab while T3 lists the thread: the next read keeps
+    // it hidden.
+    store.close(tab);
+    store.mirror_t3(&scope, &spaces);
+    assert_eq!(tab_of(&store), None);
+    // Opening the thread again shows its tab with the chat still in it.
+    assert!(store.reveal_external(&scope, &thread));
+    assert!(store.mirror_t3(&scope, &spaces));
+    assert!(tab_of(&store).is_some());
 }

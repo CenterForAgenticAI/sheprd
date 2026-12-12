@@ -226,6 +226,12 @@ impl Store {
         }
     }
 
+    /// Shows the external tab or space `id` again after the user closed it
+    /// here; the next mirror holds it. Whether it was hidden.
+    pub(crate) fn reveal_external(&mut self, scope: &Scope, id: &str) -> bool {
+        self.herdr_hidden.remove(&(scope.clone(), id.to_owned()))
+    }
+
     /// Where `scope`'s next own workspace goes: before Herdr's spaces,
     /// which follow the workspaces the app keeps.
     pub(super) fn own_workspace_slot(&self, scope: &Scope) -> usize {
