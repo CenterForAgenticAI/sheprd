@@ -5,19 +5,24 @@ import SheprdRemoteCore
 /// A chat's plan credit, read from its computer while the chat is open:
 /// when it opens, when its model, thinking level, or answering changes,
 /// a pause after the draft changes while the chat is idle, and otherwise
-/// every `every`. A failed read keeps what was read; a computer too old to
-/// answer shows nothing. Demo and sample chats show `DemoData`'s numbers.
+/// every `every`. A failed read keeps what was read. A 404, from a computer
+/// too old to answer or a chat briefly gone while its computer restarts,
+/// shows nothing and waits `afterMissing` before timed reads try again; the
+/// chat reopening or changing reads at once. Demo and sample chats show
+/// `DemoData`'s numbers.
 @MainActor
 @Observable
 final class ChatCreditFeed {
     /// The last good read; nil while nothing is known.
     private(set) var credit: ChatCredit?
-    /// A suggestion the person used, hidden until another one comes.
-    private(set) var spent: ChatCredit.Suggestion?
+    /// The suggestion the person just used, hidden while its switch lands.
+    private(set) var spent = CreditDismissal()
 
-    /// The suggestion to show, unless it was used.
+    /// The suggestion to show, unless it was just used.
     var suggestion: ChatCredit.Suggestion? {
-        guard let suggestion = credit?.suggestion, suggestion != spent else { return nil }
+        guard let suggestion = credit?.suggestion,
+              !spent.hides(suggestion, model: trigger?.model, now: .now)
+        else { return nil }
         return suggestion
     }
 
@@ -25,17 +30,20 @@ final class ChatCreditFeed {
     static let draftPause: Duration = .milliseconds(600)
     /// How often an open chat reads its credit again with nothing changed.
     static let every: Duration = .seconds(30)
+    /// How long timed and draft reads wait after a 404.
+    static let afterMissing: Duration = .seconds(5 * 60)
 
     @ObservationIgnored private let key: PaneKey
     @ObservationIgnored private weak var model: AppModel?
-    @ObservationIgnored private var trigger: ChatCreditTrigger?
+    // Read by `suggestion`, so a model change redraws it.
+    private var trigger: ChatCreditTrigger?
     @ObservationIgnored private var draft = ""
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var pause: Task<Void, Never>?
     @ObservationIgnored private var ticking: Task<Void, Never>?
     @ObservationIgnored private var readAt: ContinuousClock.Instant?
-    /// The computer answered 404: its Sheprd has no credit yet.
-    @ObservationIgnored private var tooOld = false
+    /// When the computer last answered 404.
+    @ObservationIgnored private var missingAt: ContinuousClock.Instant?
 
     init(key: PaneKey) {
         self.key = key
@@ -46,6 +54,7 @@ final class ChatCreditFeed {
 
     func start(model: AppModel) {
         self.model = model
+        missingAt = nil
         ticking?.cancel()
         ticking = Task { [weak self] in
             while !Task.isCancelled {
@@ -73,7 +82,7 @@ final class ChatCreditFeed {
         guard next != trigger else { return }
         trigger = next
         pause?.cancel()
-        read()
+        read(force: true)
     }
 
     /// The composer's draft changed: reads again after a pause, while the
@@ -93,11 +102,13 @@ final class ChatCreditFeed {
     /// Use was tapped: the suggestion goes at once, before the chat
     /// shows the new choice.
     func used(_ suggestion: ChatCredit.Suggestion) {
-        spent = suggestion
+        spent.used(suggestion, model: trigger?.model, at: .now)
     }
 
-    private func read() {
-        guard let model, trigger != nil, !tooOld else { return }
+    /// Reads the credit; `force` reads even within `afterMissing` of a 404.
+    private func read(force: Bool = false) {
+        guard let model, trigger != nil else { return }
+        if !force, let missingAt, ContinuousClock.now - missingAt < Self.afterMissing { return }
         // Only an idle chat's draft is read; one answering gets no suggestion.
         let draft = trigger?.working == true ? "" : draft
         readAt = .now
@@ -113,9 +124,10 @@ final class ChatCreditFeed {
                     try await client.chatCredit(pane: key.pane, draft: draft, bearer: token)
                 }
                 guard !Task.isCancelled else { return }
+                self?.missingAt = nil
                 self?.credit = credit
             } catch RemoteError.status(404, _) {
-                self?.tooOld = true
+                self?.missingAt = .now
                 self?.credit = nil
             } catch {
                 // Offline, cancelled, or refused: what was read stands.

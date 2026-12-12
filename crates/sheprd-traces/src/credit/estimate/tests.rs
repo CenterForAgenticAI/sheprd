@@ -278,3 +278,34 @@ fn a_choice_learns_its_model_from_the_first_reply_not_sub_agents() {
     let spend = estimate.session("a").unwrap();
     assert_eq!(spend.replies, 21, "the sub-agent's spending still counts");
 }
+
+#[test]
+fn an_unpriced_version_is_not_priced_as_its_neighbour() {
+    let estimate = Estimate::default();
+    assert_eq!(estimate.family("gpt-6.1-sol", "GPT-6.1 Sol"), None);
+    assert_eq!(
+        estimate.family("gpt", "GPT"),
+        None,
+        "a vendor alone names nothing"
+    );
+    assert_eq!(
+        estimate.family("gpt-6.2-sol", "GPT-6.2 Sol").as_deref(),
+        Some("gpt-6.2-sol")
+    );
+    assert_eq!(
+        estimate.family("opus", "Opus 5.5 (recommended)").as_deref(),
+        Some(OPUS)
+    );
+    assert_eq!(
+        estimate
+            .family("default", "Opus 5.5 (recommended)")
+            .as_deref(),
+        Some(OPUS),
+        "the name decides when the id is generic"
+    );
+    assert_eq!(
+        estimate.family("sonnet", "Sonnet 9"),
+        Some("claude-sonnet-5".into()),
+        "the id decides first"
+    );
+}

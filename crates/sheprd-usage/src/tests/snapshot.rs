@@ -143,12 +143,13 @@ fn limits_sharing_a_message_keep_apart_by_their_arguments() {
         "usage-abacus-credits"
     );
     assert_eq!(Text::service("Opus").key(), "Opus");
-    let counted = Text::message("usage-x")
-        .arg("b", 2.)
-        .arg("a", Text::service("one"));
+    let counted = Text::message("usage-aixy-budget-left")
+        .arg("spent", Text::service("$3"))
+        .arg("limit", 10.)
+        .arg("left", 7.);
     assert_eq!(
         counted.key(),
-        "usage-x(a=one,b=2)",
+        "usage-aixy-budget-left(left=7,limit=10,spent=$3)",
         "arguments in a stable order"
     );
 }

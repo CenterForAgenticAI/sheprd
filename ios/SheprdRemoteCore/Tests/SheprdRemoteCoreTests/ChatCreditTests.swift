@@ -95,4 +95,17 @@ struct ChatCreditTests {
         #expect(trigger.model == "sonnet")
         #expect(trigger.effort == "high")
     }
+
+    @Test func aUsedSuggestionHidesOnlyWhileItsSwitchIsPending() throws {
+        let suggestion = try #require(DemoData.chatCredit(draft: "fix the typo").suggestion)
+        let start = ContinuousClock.now
+        var dismissal = CreditDismissal()
+        #expect(!dismissal.hides(suggestion, model: "opus", now: start))
+        dismissal.used(suggestion, model: "opus", at: start)
+        #expect(dismissal.hides(suggestion, model: "opus", now: start + .seconds(1)))
+        // The switch landed: back on Opus later, the same suggestion shows.
+        #expect(!dismissal.hides(suggestion, model: "sonnet", now: start + .seconds(1)))
+        // A switch that never landed stops hiding it.
+        #expect(!dismissal.hides(suggestion, model: "opus", now: start + CreditDismissal.pending))
+    }
 }

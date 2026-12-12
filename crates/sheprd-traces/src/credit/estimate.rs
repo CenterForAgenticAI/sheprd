@@ -658,6 +658,50 @@ fn weight(fit: &ProviderFit, model: &str) -> Option<f64> {
         .or(fit.per_dollar)
 }
 
+/// Words that name a vendor or a menu's wording rather than a model.
+const GENERIC: &[&str] = &[
+    "claude",
+    "default",
+    "model",
+    "gpt",
+    "gemini",
+    "codex",
+    "openai",
+    "anthropic",
+    "recommended",
+    "latest",
+    "preview",
+    "new",
+];
+
+/// Whether a chat's choice `text`, such as `opus` or `Opus 5.5`, names the
+/// priced `family`: one of its own words, such as `opus`, is the family's,
+/// and so is every version number it gives. A version the family lacks,
+/// as `gpt-6.1-sol` for `gpt-6.2-sol`, is another model, left unmatched
+/// rather than priced as a neighbour.
+fn names(text: &str, family: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let tokens = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|token| !token.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let own = tokens(family);
+    let words = tokens(&lower);
+    let numbers_match = words
+        .iter()
+        .filter(|word| word.chars().all(|c| c.is_ascii_digit()))
+        .all(|number| own.contains(number));
+    let named = words.iter().any(|word| {
+        word.len() >= 3
+            && word.chars().all(|c| c.is_ascii_alphabetic())
+            && !GENERIC.contains(&word.as_str())
+            && own.contains(word)
+    });
+    numbers_match && named
+}
+
 impl Factor {
     /// As the app shows it, such as `0.3×` or `~2.1×` while estimated.
     pub fn label(self) -> String {
@@ -691,28 +735,22 @@ impl Estimate {
         if let Some(family) = price::family(id) {
             return Some(family.to_owned());
         }
-        let wanted = |text: &str| {
-            text.to_ascii_lowercase()
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .filter(|word| word.len() >= 3 && !matches!(*word, "default" | "claude" | "model"))
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        };
-        let words: Vec<String> = wanted(id).into_iter().chain(wanted(name)).collect();
         // Newest first in the price table; a family used here wins.
         let used = |family: &str| {
             self.providers
                 .iter()
                 .any(|fit| fit.models.iter().any(|model| model.family == family))
         };
-        let candidates: Vec<&'static str> = price::families()
-            .filter(|family| words.iter().any(|word| family.contains(word.as_str())))
-            .collect();
-        candidates
-            .iter()
-            .find(|family| used(family))
-            .or_else(|| candidates.first())
-            .map(|family| (*family).to_owned())
+        [id, name].into_iter().find_map(|text| {
+            let candidates: Vec<&'static str> = price::families()
+                .filter(|family| names(text, family))
+                .collect();
+            candidates
+                .iter()
+                .find(|family| used(family))
+                .or_else(|| candidates.first())
+                .map(|family| (*family).to_owned())
+        })
     }
 
     /// One prompt's estimated cost at `family` and thinking level `effort`.

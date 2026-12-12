@@ -215,3 +215,30 @@ public struct ChatCreditTrigger: Hashable, Sendable {
         self.init(model: current(.model), effort: current(.thoughtLevel), working: transcript.answering)
     }
 }
+
+/// A suggestion the person used, hidden only while the switch it asked for
+/// is pending: until the chat's model changes, and at most `pending` if the
+/// switch never lands. The same suggestion offered later, as after
+/// switching back, shows again.
+public struct CreditDismissal: Sendable, Equatable {
+    /// How long a used suggestion stays hidden when the model never changes.
+    public static let pending: Duration = .seconds(10)
+
+    private var suggestion: ChatCredit.Suggestion?
+    private var model: String?
+    private var at: ContinuousClock.Instant?
+
+    public init() {}
+
+    public mutating func used(_ suggestion: ChatCredit.Suggestion, model: String?, at: ContinuousClock.Instant) {
+        self.suggestion = suggestion
+        self.model = model
+        self.at = at
+    }
+
+    /// Whether `suggestion` is the one just used, for a chat on `model`.
+    public func hides(_ suggestion: ChatCredit.Suggestion, model: String?, now: ContinuousClock.Instant) -> Bool {
+        guard let used = self.suggestion, let at, used == suggestion else { return false }
+        return model == self.model && now - at < Self.pending
+    }
+}
