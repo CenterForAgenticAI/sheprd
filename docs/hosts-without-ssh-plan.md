@@ -17,6 +17,11 @@ search, usage, and the live socket (`docs/remote-control-plan.md`,
    phone can use too.
 2. Let a desktop use the API as its fallback when SSH does not answer.
 
+SSH stays the way desktops reach a host, for desktops paired before this
+and for new ones. Nothing changes for a desktop that reaches SSH. The API is
+only the way in when SSH is not available, and the desktop goes back to SSH
+as soon as SSH answers again.
+
 Read `AGENTS.md` first; its rules apply throughout.
 
 ## Policy first
@@ -122,17 +127,42 @@ host reached without SSH.
 ### Getting in
 
 - **Keep the device key.** `desktop-pair` keeps the P-256 key it sends with
-  the claim (beside `keys.bin`) instead of discarding it. A desktop paired
-  before this signs in once more over SSH, or is paired again, to register a
-  key.
-- **Choose the API in the tunnel.** A desktop's relay session starts with the
-  SSH client's bytes today. A new purpose byte, `5` (API), sent first, asks
-  the daemon for TLS and the API instead of `127.0.0.1:22`. That byte cannot
-  start an SSH session, so old desktops keep working. A fleet member sends it
-  with the fleet proof, as it does for SSH.
+  the claim (beside `keys.bin`) instead of discarding it. The host already
+  stores that key's public half (`claim::body`), so nothing changes there.
+  A desktop paired before this holds no private half for the key the host
+  stored. It keeps using SSH as it does today and is never asked to pair
+  again. On a later SSH connection it quietly registers a fresh key through
+  a new route that it calls over that SSH session. The SSH session proves
+  which device is calling. From then on its fallback is ready for the day
+  SSH goes off. A desktop that never connects over SSH after this ships has
+  no fallback until it is paired again. Settings says so for that host.
+- **Choose the API in the tunnel.** Today the daemon reads nothing from a
+  Bluetooth-paired desktop's session. It dials `127.0.0.1:22` at once
+  (`relay/serve.rs`, `desktop`), so with sshd off the dial fails before any
+  byte from the desktop is read. Only `fleet_session` reads a first byte.
+  The plain desktop path changes to read the first byte too, before it dials
+  anything:
+  - `5` (API), a new purpose byte, asks for TLS and the API instead of
+    `127.0.0.1:22`.
+  - Any other byte is SSH: the daemon dials sshd and replays the byte, as
+    `fleet_session` does today.
+
+  An SSH client's first byte is `S` (from `SSH-2.0-`), so old desktops keep
+  working. This relies on the client speaking first. OpenSSH does, and the
+  fleet path already relies on it. The read has a deadline, so a session
+  that sends nothing ends rather than holding a task. A fleet member sends
+  `5` with the fleet proof, as it does for SSH.
 - The daemon admits it only for a device the host allowed in without SSH,
   then serves the API to it as it does a phone (`relay/serve.rs` already
   does this for phones), signed in with the desktop's device key.
+- **Check the host's certificate.** Pairing already gives `desktop-pair` the
+  SHA-256 of the host's certificate authority, and the claim trusts only
+  that authority (`claim::tls_config`). Today the desktop uses that
+  fingerprint once and drops it. It now keeps the fingerprint with the
+  device key, and its API sessions trust only that authority, through the
+  same verifier, inside the tunnel. They never trust the system roots or the
+  first certificate they see. A desktop paired before this gets the
+  fingerprint when it replaces its key.
 
 ### Streams
 
@@ -142,9 +172,25 @@ the desktop already speaks over SSH stdio:
 
 | Stream | Daemon side | Desktop side |
 | --- | --- | --- |
-| Herdr 2 | the core's socket (`--core-socket`), as `herdr-core connect` bridges it | `Core::bridged` takes any stream already |
+| Herdr 2 | the core's socket (`--core-socket`), as `herdr-core connect` bridges it | the core connection, over the WebSocket (see below) |
 | Chats | `sheprd-acp` attach endpoints, multiplexed (`sheprd-chat-protocol`) | the chat link's multiplexer |
 | Herdr 1 | `herdr-client.sock`, as the Herdr 1 bridge does | the client worker's stream |
+
+The desktop's clients do not take an arbitrary stream today. `Core::bridged`
+takes a `sheprd_client::Bridge`, which is an `ssh` or `wsl.exe` child
+(`sheprd-client/src/ssh.rs`). The generic `Core::over` is `pub(crate)`, and
+`Core::over_stream` takes a `sheprd_client::Stream`: a Unix socket, or a
+named pipe on Windows. All of them block, while the WebSocket is async.
+
+Each stream therefore gets one adapter in `sheprd-client`. The adapter opens
+a socket pair and runs a pump task that copies between the WebSocket and one
+end of the pair. It hands the other end to the existing constructor
+(`over_stream` for Herdr 2). The pump task applies the same write timeout as
+a bridge and ends the pair when the WebSocket closes. The chat link and the
+Herdr 1 client worker get the same adapter. Step 0 confirms which
+constructor each one takes. A public constructor over a new stream type
+would be the alternative, but it would widen three crates' APIs for one
+transport.
 
 The daemon checks each stream's target as the bridges do (the core's own
 socket, a chat endpoint Herdr lists, the client socket), never a path a
@@ -159,11 +205,19 @@ Each saved host gets an ordered list of ways in:
 2. SSH through the relays (today's `r-ID.sheprd.invalid`).
 3. The API through the relays, when the host allows it.
 
-A host is tried in that order, and the first that answers is kept until it
-fails. A relayed SSH session the daemon refuses because sshd is off (the
-`SshServer` error added in #2208) can tell the desktop so, for example as a
-one-line notice before it closes. The desktop then goes straight to the API
-next time instead of waiting out SSH's timeout.
+A host is tried in that order. SSH always comes first, and the API is used
+only when neither SSH way answers. A desktop on the API keeps trying SSH in
+the background, on each new connection and every few minutes while it
+stays connected. When SSH answers, new sessions go back to SSH; open
+terminals and chats stay where they are until they reconnect. A relayed SSH
+session the daemon refuses because sshd is off (the
+`SshServer` error added in #2208) can tell the desktop so with a one-line
+notice before it closes. The daemon writes that line before any SSH banner
+could arrive. Sheprd's relay connector reads it, because it sits between the
+tunnel and `ssh`; `ssh` itself ignores lines that come before the banner and
+would never show it. The connector records that SSH is off on that host and
+ends the session. The desktop then uses the API at once instead of
+waiting out SSH's timeout. It still retries SSH in the background as above.
 
 The features that call `ScriptHost::Ssh` go through one host-operations seam
 in `sheprd-client`: SSH scripts, or the typed operations of phase 1. A
@@ -177,12 +231,25 @@ generic failure. The sidebar names how the host is reached (`via relay
   - a desktop allowed in without SSH reaches the API and the three streams
     with no SSH server;
   - one not allowed gets nothing;
-  - a revoked one loses its streams at once.
+  - a revoked one loses its streams at once;
+  - a plain Bluetooth-paired desktop still reaches SSH with no purpose byte,
+    and one that sends `5` reaches the API with sshd stopped;
+  - a session that sends nothing ends at the first-byte deadline;
+  - an API session whose host shows another authority's certificate fails.
+- The stream adapters: the pump task closes the socket pair when the
+  WebSocket ends, and the reverse, and keeps a stalled peer within the write
+  timeout.
+- The relay connector reads the "SSH is off" notice and records it, and
+  `ssh` never sees it.
 - Each phase 1 operation: bounds, refused targets (a path outside the
   workspace, an unlisted port), and that its result matches the script it
   replaces on the same checkout.
 - The desktop's ladder: SSH off on the fixture host falls back to the API,
-  and SSH coming back is preferred again on the next connection.
+  and SSH coming back is preferred again on the next connection. A desktop
+  that reaches SSH never opens an API session.
+- Upgrading: a desktop paired before this keeps working over SSH unchanged,
+  registers its key over SSH on its next connection, and then falls back to
+  the API once SSH is turned off.
 
 ## Open questions
 
