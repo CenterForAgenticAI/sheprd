@@ -112,6 +112,8 @@ object DemoYouSummary {
             hours = hours,
             medianWords = 18,
             streak = YouStreak(current = streak, longest = maxOf(streak, 23L)),
+            // History began 400 days ago; this range's days stand in for the rest.
+            daily = YouDaily(days = 401L, activeMs = activeMs / range.days, agentMs = agentMs / range.days),
             devices = shares(devices, prompts),
             agents = shares(profile.agents, prompts),
             models = shares(profile.models, prompts),
