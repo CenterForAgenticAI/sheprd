@@ -482,12 +482,31 @@ pub(crate) fn router(state: Shared) -> Router {
             get(crate::native::changes::files),
         )
         .route(
+            "/api/v2/workspaces/{workspace}/changes/commit",
+            post(crate::native::changes::write::commit).layer(DefaultBodyLimit::max(
+                crate::native::changes::write::MAX_BODY,
+            )),
+        )
+        .route(
             "/api/v2/workspaces/{workspace}/changes/diff",
             get(crate::native::changes::diff),
         )
         .route(
+            "/api/v2/workspaces/{workspace}/changes/push",
+            post(crate::native::changes::write::push),
+        )
+        .route(
             "/api/v2/workspaces/{workspace}/chats",
             post(crate::native::start_chat),
+        )
+        .route(
+            "/api/v2/workspaces/{workspace}/checkpoints",
+            get(crate::native::changes::checkpoints::list)
+                .post(crate::native::changes::checkpoints::take),
+        )
+        .route(
+            "/api/v2/workspaces/{workspace}/checkpoints/{id}/restore",
+            post(crate::native::changes::checkpoints::restore),
         )
         .route(
             "/api/v2/workspaces/{workspace}/checks",
@@ -728,6 +747,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     GitHub(#[from] crate::native::github::Error),
     #[error(transparent)]
+    GitWrite(#[from] crate::native::changes::write::Error),
+    #[error(transparent)]
     Hub(#[from] crate::hub::Error),
     #[error("{0}")]
     Invalid(&'static str),
@@ -777,6 +798,7 @@ impl IntoResponse for ApiError {
             Self::Changes(error) => error.status(),
             Self::ChatCredit(error) => error.status(),
             Self::GitHub(error) => error.status(),
+            Self::GitWrite(error) => error.status(),
             Self::Library(error) => error.status(),
             Self::Project(error) => error.status(),
             Self::Share(error) => error.status(),
