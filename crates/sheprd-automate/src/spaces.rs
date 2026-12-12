@@ -110,7 +110,7 @@ impl Chosen {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn roots(registered: &[PathBuf]) -> Vec<PathBuf> {
     Chosen::of(registered).roots
 }

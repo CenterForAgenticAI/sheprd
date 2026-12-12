@@ -23,7 +23,7 @@ pub enum Error {
     Edit {
         path: std::path::PathBuf,
         #[source]
-        source: toml_edit::TomlError,
+        source: Box<toml_edit::TomlError>,
     },
     #[error("{}: {source}", path.display())]
     Parse {
@@ -113,7 +113,7 @@ pub fn set_tokens_per_day(path: &Path, tokens: u64) -> Result<(), Error> {
         .parse::<toml_edit::DocumentMut>()
         .map_err(|source| Error::Edit {
             path: path.to_owned(),
-            source,
+            source: Box::new(source),
         })?;
     // TOML integers are signed; a cap past i64::MAX is no cap at all.
     document["max_tokens_per_day"] = toml_edit::value(i64::try_from(tokens).unwrap_or(i64::MAX));
