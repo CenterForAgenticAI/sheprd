@@ -257,6 +257,11 @@ chat-page-html-lines = { $count ->
     [one] HTML page · { $count } line
    *[other] HTML page · { $count } lines
 }
+# An HTML page the agent is still writing in its reply.
+chat-page-html-writing = { $count ->
+    [one] Writing HTML page · { $count } line
+   *[other] Writing HTML page · { $count } lines
+}
 chat-page-opening = Opening the page…
 chat-page-opened = Opened the page in your browser
 # $host is an SSH host's name.
