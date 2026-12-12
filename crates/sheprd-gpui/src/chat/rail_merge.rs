@@ -243,6 +243,7 @@ impl SheprdWindow {
             crate::chat::rail_pulls::parts(url).and_then(|(owner, ..)| self.rail_token(&owner));
         let Some(token) = token else {
             let error = sheprd_github::Error::Authentication.to_string();
+            self.rail_merge.auto_unsent(url, Instant::now());
             self.show_flash(
                 Flash::warning(fl!("chat-rail-merge-failed", error = error)),
                 cx,
@@ -299,10 +300,14 @@ impl SheprdWindow {
                 Flash::hint(fl!("chat-rail-merge-started", url = safe(url))),
                 cx,
             ),
-            Err(error) => self.show_flash(
-                Flash::warning(fl!("chat-rail-merge-failed", error = error.to_string())),
-                cx,
-            ),
+            Err(error) => {
+                // Nothing reached GitHub: merge when ready may try again.
+                self.rail_merge.auto_unsent(url, Instant::now());
+                self.show_flash(
+                    Flash::warning(fl!("chat-rail-merge-failed", error = error.to_string())),
+                    cx,
+                );
+            }
         }
     }
 

@@ -13,6 +13,7 @@ use crate::{
     window::Flash,
 };
 use gpui::Context;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -20,6 +21,9 @@ mod tests;
 
 /// Fixes asked of the agent before merge when ready gives up.
 pub(crate) const MAX_FIXES: u8 = 3;
+/// How long a fix the chat did not take, or a merge that never reached
+/// GitHub, waits before it is tried again.
+pub(crate) const RETRY: Duration = Duration::from_secs(30);
 /// What the rail lists of what merge when ready did.
 const MAX_LOG: usize = 3;
 
@@ -44,7 +48,10 @@ pub(crate) struct Auto {
     /// The head a merge was started for, so a refused one is not retried
     /// until the pull request changes.
     merge_tried: Option<String>,
-    /// Gave up: too many fixes. It waits for the user to turn it off.
+    /// When a fix or merge that did not go through may be tried again.
+    retry_at: Option<Instant>,
+    /// Gave up: too many fixes. It neither fixes nor merges until the user
+    /// turns it off.
     pub(crate) stopped: bool,
     /// What it did, oldest first.
     pub(crate) log: Vec<String>,
@@ -73,6 +80,7 @@ impl Auto {
             fixes: 0,
             asked: None,
             merge_tried: None,
+            retry_at: None,
             stopped: false,
             log: Vec::new(),
         }
@@ -83,6 +91,9 @@ impl Auto {
         if pr.state != State::Open {
             return Next::Done;
         }
+        if self.stopped {
+            return Next::Wait;
+        }
         let head = &pr.head_ref_oid;
         if ready(pr) {
             return match &self.merge_tried {
@@ -90,7 +101,7 @@ impl Auto {
                 _ => Next::Merge(head.clone()),
             };
         }
-        if pr.is_draft || self.stopped {
+        if pr.is_draft {
             return Next::Wait;
         }
         let fix = if pr.merge_state_status == MergeState::Dirty {
@@ -186,6 +197,15 @@ impl RailMerge {
         self.auto.push(auto);
     }
 
+    /// A merge of `url` that stopped before reaching GitHub (its fresh read
+    /// failed or found it changed): it may be tried again after [`RETRY`].
+    pub(super) fn auto_unsent(&mut self, url: &str, now: Instant) {
+        if let Some(auto) = self.auto_mut(url) {
+            auto.merge_tried = None;
+            auto.retry_at = Some(now + RETRY);
+        }
+    }
+
     fn auto_mut(&mut self, url: &str) -> Option<&mut Auto> {
         self.auto.iter_mut().find(|auto| auto.url == url)
     }
@@ -237,6 +257,10 @@ impl SheprdWindow {
     fn step_auto_merge(&mut self, auto: Auto, pr: &PullRequest, cx: &mut Context<Self>) -> bool {
         let url = auto.url.clone();
         let next = auto.next(pr);
+        let now = Instant::now();
+        if next != Next::Done && auto.retry_at.is_some_and(|at| now < at) {
+            return false;
+        }
         if !ready(pr)
             && let Some(kept) = self.rail_merge.auto_mut(&url)
         {
@@ -261,16 +285,24 @@ impl SheprdWindow {
             }
             Next::Fix(fix) => {
                 let prompt = fix_prompt(pr, fix);
-                if let Some(kept) = self.rail_merge.auto_mut(&url) {
-                    kept.asked = Some((pr.head_ref_oid.clone(), fix));
-                    kept.fixes += 1;
-                    kept.note(match fix {
-                        Fix::Checks => fl!("chat-rail-auto-merge-fix-checks"),
-                        Fix::Conflicts => fl!("chat-rail-auto-merge-fix-conflicts"),
-                        Fix::Behind => fl!("chat-rail-auto-merge-fix-behind"),
-                    });
+                let taken = self.send_rail_prompt(&auto.pane, &prompt, cx);
+                let Some(kept) = self.rail_merge.auto_mut(&url) else {
+                    return true;
+                };
+                if !taken {
+                    // The chat refused it, such as with a full queue: ask
+                    // again later rather than count it.
+                    kept.retry_at = Some(now + RETRY);
+                    return true;
                 }
-                self.send_rail_prompt(&auto.pane, &prompt, cx);
+                kept.retry_at = None;
+                kept.asked = Some((pr.head_ref_oid.clone(), fix));
+                kept.fixes += 1;
+                kept.note(match fix {
+                    Fix::Checks => fl!("chat-rail-auto-merge-fix-checks"),
+                    Fix::Conflicts => fl!("chat-rail-auto-merge-fix-conflicts"),
+                    Fix::Behind => fl!("chat-rail-auto-merge-fix-behind"),
+                });
                 true
             }
             Next::Merge(head) => {

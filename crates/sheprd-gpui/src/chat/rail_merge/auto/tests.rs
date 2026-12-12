@@ -77,3 +77,31 @@ fn the_fix_prompt_names_failed_checks_as_data() {
     let prompt = fix_prompt(&failing(), Fix::Conflicts);
     assert!(prompt.contains("conflicts with \"main\""), "{prompt}");
 }
+
+#[test]
+fn a_stopped_one_never_merges() {
+    let mut auto = auto();
+    auto.stopped = true;
+    let pr = green_fixture().unwrap();
+    assert_eq!(auto.next(&pr), Next::Wait, "it said it stopped");
+    let mut merged = pr;
+    merged.state = State::Merged;
+    assert_eq!(auto.next(&merged), Next::Done);
+}
+
+#[test]
+fn a_merge_that_never_reached_github_is_tried_again_later() {
+    use super::{RETRY, RailMerge};
+    use std::time::Instant;
+    let pr = green_fixture().unwrap();
+    let mut merge = RailMerge::default();
+    merge.toggle_auto("w1:p1", &pr.url);
+    merge.auto_mut(&pr.url).unwrap().merge_tried = Some(pr.head_ref_oid.clone());
+    assert_eq!(merge.auto(&pr.url).unwrap().next(&pr), Next::Wait);
+
+    let now = Instant::now();
+    merge.auto_unsent(&pr.url, now);
+    let auto = merge.auto(&pr.url).unwrap();
+    assert_eq!(auto.next(&pr), Next::Merge(pr.head_ref_oid.clone()));
+    assert_eq!(auto.retry_at, Some(now + RETRY), "after a pause");
+}
