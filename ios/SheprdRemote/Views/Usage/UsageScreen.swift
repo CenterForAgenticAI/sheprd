@@ -116,9 +116,7 @@ struct UsageScreen: View {
         // that failed while it was connecting, or one gone stale, is redone.
         .task(id: fetchTrigger) {
             guard let trigger = fetchTrigger, trigger.online else { return }
-            if store.needsRead(trigger.key) {
-                await store.load(trigger.key, model: model)
-            }
+            await store.load(trigger.key, model: model, force: false)
         }
         .task(id: combinedTrigger) {
             guard let trigger = combinedTrigger else { return }
@@ -145,13 +143,13 @@ struct UsageScreen: View {
                 .overlay(alignment: .top) {
                     if stale, entry?.loading == true { ProgressView().padding(.top, 40) }
                 }
-            if let error = entry?.error, !stale {
+            if let error = entry?.error {
                 message("Refresh failed: \(error)", symbol: "exclamationmark.triangle.fill")
             }
-        } else if let error = entry?.error {
-            message(error, symbol: "exclamationmark.triangle.fill")
         } else if !ProviderUsageCache.isOnline(computer, in: model) {
             message("Token usage shows when \(model.displayName(computer)) is back online.", symbol: "wifi.slash")
+        } else if let error = entry?.error {
+            message(error, symbol: "exclamationmark.triangle.fill")
         } else {
             UsageCard {
                 HStack {
@@ -409,6 +407,7 @@ struct UsageScreen: View {
     private struct FetchTrigger: Hashable {
         var key: UsageSummaryStore.Key
         var online: Bool
+        var connection: UUID?
     }
 
     /// What reading across all computers depends on: the range, which
@@ -417,6 +416,7 @@ struct UsageScreen: View {
         var range: UsageSummary.Range
         var devices: [String]
         var online: [String]
+        var connections: [UUID?]
         var parts: Bool
     }
 
@@ -427,12 +427,18 @@ struct UsageScreen: View {
         let computers = model.shownComputers
         let online = computers.filter { ProviderUsageCache.isOnline($0, in: model) }.map(\.device)
         guard !online.isEmpty else { return nil }
-        return CombinedTrigger(range: range, devices: computers.map(\.device), online: online, parts: combining)
+        return CombinedTrigger(
+            range: range, devices: computers.map(\.device), online: online,
+            connections: online.map { model.fleet.connectionID(for: $0) }, parts: combining
+        )
     }
 
     private var fetchTrigger: FetchTrigger? {
         guard let key, let computer = selectedComputer else { return nil }
-        return FetchTrigger(key: key, online: ProviderUsageCache.isOnline(computer, in: model))
+        return FetchTrigger(
+            key: key, online: ProviderUsageCache.isOnline(computer, in: model),
+            connection: model.fleet.connectionID(for: key.device)
+        )
     }
 
     /// The summary to draw: the current one, else the last one of the same

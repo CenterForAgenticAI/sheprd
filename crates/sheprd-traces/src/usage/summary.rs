@@ -9,7 +9,7 @@ use super::{
     project,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
@@ -219,26 +219,15 @@ pub struct Summary {
 impl Summary {
     /// The summary of a span without any usage: every point, all zero.
     pub fn empty(query: &Query) -> Self {
-        fold(query, &[], Totals::default(), 0, &[], Vec::new())
+        fold(query, &[], Totals::default(), Vec::new())
     }
 }
 
-/// One group of usage rows the store read.
+/// One session's usage of one model at one speed within a chart bucket.
 #[derive(Clone, Debug)]
 pub(crate) struct Row {
     pub bucket: i64,
     pub host_id: String,
-    pub host: String,
-    pub agent: String,
-    pub model: String,
-    pub speed: Speed,
-    pub cwd: Option<String>,
-    pub tokens: Tokens,
-}
-
-/// One session's usage of one model at one speed.
-#[derive(Clone, Debug)]
-pub(crate) struct SessionRow {
     pub id: String,
     pub title: Option<String>,
     pub agent: String,
@@ -328,12 +317,14 @@ fn shares(map: HashMap<String, Tally>, limit: usize) -> Vec<Share> {
     shares
 }
 
-/// Totals of `rows`, without the session count the store adds.
+/// A session can span several buckets, models, and speeds.
 pub(crate) fn totals(rows: &[Row]) -> Totals {
     let mut totals = Totals::default();
-    let mut active = std::collections::HashSet::new();
+    let mut active = HashSet::new();
+    let mut sessions = HashSet::new();
     for row in rows {
         let cost = priced(&row.model, row.speed, &row.tokens);
+        sessions.insert(&row.id);
         totals.tokens.add(&row.tokens);
         totals.cost.add(&cost.cost);
         totals.cache_savings += cost.savings;
@@ -349,6 +340,7 @@ pub(crate) fn totals(rows: &[Row]) -> Totals {
         }
     }
     totals.processed = totals.tokens.processed();
+    totals.sessions = sessions.len() as i64;
     totals.active = active.len() as i64;
     totals
 }
@@ -358,8 +350,6 @@ pub(crate) fn fold(
     query: &Query,
     rows: &[Row],
     previous: Totals,
-    sessions: i64,
-    top: &[SessionRow],
     machines: Vec<Machine>,
 ) -> Summary {
     let step = query.range.bucket().millis();
@@ -407,26 +397,24 @@ pub(crate) fn fold(
             .or_default()
             .add(tokens, total, cost.priced);
     }
-    let mut totals = totals(rows);
-    totals.sessions = sessions;
     Summary {
         range: query.range,
         since: query.since,
         until: query.until,
         bucket: query.range.bucket(),
-        totals,
+        totals: totals(rows),
         previous,
         series,
         agents: shares(agents, MAX_SHARES),
         models: shares(models, MAX_SHARES),
         hosts: shares(hosts, MAX_SHARES),
         projects: shares(projects, MAX_SHARES),
-        sessions: top_sessions(top),
+        sessions: top_sessions(rows),
         machines,
     }
 }
 
-fn top_sessions(rows: &[SessionRow]) -> Vec<TopSession> {
+fn top_sessions(rows: &[Row]) -> Vec<TopSession> {
     let mut sessions: HashMap<&str, TopSession> = HashMap::new();
     for row in rows {
         let cost = priced(&row.model, row.speed, &row.tokens).cost.total();
