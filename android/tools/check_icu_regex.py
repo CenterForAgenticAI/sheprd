@@ -100,12 +100,59 @@ def icu_brace_error(pattern: str) -> int | None:
     return None
 
 
+def without_comments(text: str) -> str:
+    """Kotlin source with comments blanked out, keeping offsets and line breaks.
+
+    String literals are kept as they are, so a `//` inside one stays code.
+    Kotlin block comments nest.
+    """
+    out, i, n = list(text), 0, len(text)
+
+    def blank(start: int, end: int) -> None:
+        for k in range(start, end):
+            if out[k] != "\n":
+                out[k] = " "
+
+    while i < n:
+        if text.startswith('"""', i):
+            end = text.find('"""', i + 3)
+            i = n if end < 0 else end + 3
+            while i < n and text[i] == '"':
+                i += 1
+        elif text[i] == '"':
+            i += 1
+            while i < n and text[i] not in '"\n':
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+        elif text[i] == "'":
+            end = text.find("'", i + 2 if text[i + 1 : i + 2] == "\\" else i + 1)
+            i = n if end < 0 else end + 1
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+            blank(i, end)
+            i = end
+        elif text.startswith("/*", i):
+            start, depth, i = i, 1, i + 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("*/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+            blank(start, i)
+        else:
+            i += 1
+    return "".join(out)
+
+
 def findings(root: Path = ANDROID) -> list[str]:
     out = []
     for path in sorted(root.glob("**/src/main/**/*.kt")):
         if "build" in path.relative_to(root).parts:
             continue
-        text = path.read_text(encoding="utf-8")
+        text = without_comments(path.read_text(encoding="utf-8"))
         for call in _CALLS:
             for match in call.finditer(text):
                 pattern = kotlin_string(match.group(1))
@@ -146,6 +193,15 @@ class CheckerTests(unittest.TestCase):
         self.assertIsNone(kotlin_string(r'"\\b$wrong\\b"'))
         self.assertIsNone(kotlin_string('"""${x}"""'))
 
+    def test_comments_are_skipped_but_strings_kept(self):
+        source = 'a // Regex("}")\n/* x /* Regex("}") */ y */ "// }" \'"\' """/*""" b'
+        cleaned = without_comments(source)
+        self.assertEqual(len(cleaned), len(source))
+        self.assertEqual(cleaned.count("\n"), 1)
+        self.assertNotIn("Regex", cleaned)
+        self.assertIn('"// }"', cleaned)
+        self.assertIn('"""/*""" b', cleaned)
+
     def test_calls_are_found_in_sources(self):
         import tempfile
 
@@ -157,6 +213,9 @@ class CheckerTests(unittest.TestCase):
                 'val b = Pattern.compile("y{1}")\n'
                 'val c = "z}".toRegex()\n'
                 'val d = Regex("\\\\s+", RegexOption.IGNORE_CASE)\n'
+                '// val e = Regex("}")\n'
+                '/** Regex("}") is an example. */\n'
+                'val f = Regex("x") // and "}".toRegex()\n'
             )
             found = findings(Path(tmp) / "android")
         self.assertEqual(len(found), 2, found)
