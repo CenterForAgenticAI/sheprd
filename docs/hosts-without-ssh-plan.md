@@ -73,16 +73,29 @@ follows SSHSIG's framing, an agent can make it once the key lives there.
 
 ### Only through the tunnel
 
-The streams, write operations, and every other route this plan adds for
-desktops are served only on relay sessions:
-- the session began with purpose byte `5`;
-- its proven tunnel key belongs to the device whose SSH-key signature
-  opened it;
-- that device is still allowed in without SSH.
+The plan adds two kinds of routes, and they are guarded differently.
 
-The network listener refuses all of them, whatever credentials a request
-carries. Each request is checked against the session's own device, never a
-device named in the request.
+- **Shared operations** (phase 1: Git writes, files, ports, processes,
+  settings, setup) serve phones and desktops alike:
+  - Phones use them with the sign-in they have today: TLS and a bearer
+    token, over the network or the relay. Phones have no SSH key, and this
+    plan does not change how they sign in.
+  - A desktop uses them only on its signed tunnel and never gets a token.
+
+  The phone API's own hardening (binding tokens to their transport) is
+  separate work; see [Open questions](#open-questions).
+- **Desktop-only routes**, which are the three streams and their tickets,
+  answer only on a signed desktop tunnel:
+  - the session began with purpose byte `5`;
+  - its proven tunnel key belongs to the device or fleet member whose
+    SSH-key signature opened it;
+  - that device or member is still allowed in without SSH.
+
+  The network listener and phone sessions refuse them, whatever
+  credentials a request carries.
+
+Every request is checked against its session's own device or member, never
+one named in the request.
 
 ### Only the person at the host allows it
 
@@ -323,7 +336,27 @@ Each stream therefore gets one adapter in `sheprd-client`. The adapter opens
 a socket pair and runs a pump task that copies between the WebSocket and one
 end of the pair. It hands the other end to the existing constructor
 (`over_stream` for Herdr 2). The pump task applies the same write timeout as
-a bridge and ends the pair when the WebSocket closes. The chat link and the
+a bridge.
+
+A dropped WebSocket does not close the pair. If it did, `Core` would read
+EOF, report `Error::Lost`, and end its worker, and a new `Core` starts with
+a fresh `Hello` instead of continuing the old byte stream. So while the
+WebSocket is down:
+- the pump task keeps the pair and the client on it alive, and reconnects
+  with the stream's resume token (see Resume below);
+- writes from the client wait in a bounded buffer, and the write timeout
+  still applies, so a client blocked past it sees the stall as it would
+  over SSH;
+- the daemon likewise keeps its own connection to the core's socket, chat
+  endpoint, or client socket open, and keeps a bounded tail of what it sent.
+
+The pair closes, and the client sees a lost connection, only when:
+- resume fails;
+- the resume window expires;
+- the device's access is revoked;
+- the daemon ends the stream.
+
+The chat link and the
 Herdr 1 client worker get the same adapter. Step 0 confirms which
 constructor each one takes. A public constructor over a new stream type
 would be the alternative, but it would widen three crates' APIs for one
@@ -403,15 +436,24 @@ generic failure. The sidebar names how the host is reached (`via relay
     log has no effect; only the host's own UI allows it;
   - an approval's expiry and turning the setting off end open streams at
     once, and the audit log records each session, stream, and write.
-- The stream adapters: the pump task closes the socket pair when the
-  WebSocket ends, and the reverse, and keeps a stalled peer within the write
-  timeout.
+- The stream adapters, separating a temporary drop from a final close:
+  - a WebSocket dropped and resumed within the window leaves the socket
+    pair and its `Core` running, with no new `Hello`, and no byte lost or
+    repeated in either direction;
+  - a failed or expired resume, or a revoke, closes the pair, and the client
+    sees a lost connection;
+  - closing the pair from the client's side ends the WebSocket;
+  - a stalled peer is kept within the write timeout, and the buffers stay
+    within their bounds during a drop.
 - The relay connector reads the "SSH is off" notice and records it, and
   `ssh` never sees it.
 - Each phase 1 operation: bounds, refused targets (a path outside the
   workspace, a symlink out of it, `..`, an unlisted port, a redirect off a
   proxied port), and that its result matches the script it
   replaces on the same checkout.
+- The route split: each phase 1 operation answers a signed-in phone and a
+  signed desktop tunnel. A stream or ticket route refuses a phone's token,
+  and the network listener refuses those routes whatever the credentials.
 - The desktop's ladder: SSH off on the fixture host falls back to the API,
   and SSH coming back is preferred again on the next connection. A desktop
   that reaches SSH never opens an API session.
