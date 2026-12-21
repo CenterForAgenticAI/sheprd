@@ -9,6 +9,7 @@ use crate::{
     fan_out::journal::{Checkpoint, Journal, Record, Resume},
     teleport::Host,
 };
+use sheprd_chat_protocol::PiProgram;
 use sheprd_session::Keeper;
 use std::{
     sync::{Arc, atomic::AtomicBool, mpsc},
@@ -236,7 +237,11 @@ impl FanOut {
 
     /// Finish interrupted lane `index`, as the user asked: start its agent
     /// if it never started, then send the prompt.
-    pub(in crate::fan_out) fn resume(&mut self, index: usize) -> bool {
+    pub(in crate::fan_out) fn resume(
+        &mut self,
+        index: usize,
+        pi_program: Option<PiProgram>,
+    ) -> bool {
         let Some(from) = self.resumable(index) else {
             return false;
         };
@@ -254,7 +259,11 @@ impl FanOut {
         let prompt = self.prompt.clone();
         let report = reporter(self.journal.clone(), self.id, self.sender.clone());
         let cancelled = self.work.clone();
-        spawn(move || job::resume(from, index, &lane, &checkout, &prompt, &report, &cancelled));
+        spawn(move || {
+            job::resume(
+                from, index, &lane, &checkout, &prompt, pi_program, &report, &cancelled,
+            )
+        });
         self.error = None;
         true
     }

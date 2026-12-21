@@ -66,11 +66,11 @@ fn every_variant_has_a_message() {
         Error::SessionAgentWorking,
         Error::SessionCwdUnavailable,
         Error::SessionNotStarted {
-            agent: "Claude Code",
+            program: "claude",
             host: host(),
         },
         Error::SessionProgramMissing {
-            agent: "Codex",
+            program: "codex",
             host: host(),
         },
         Error::SessionRequired,

@@ -70,6 +70,8 @@ pub enum Error {
     Clock,
     #[error(transparent)]
     Coordinator(#[from] sheprd_bots::Error),
+    #[error(transparent)]
+    Settings(#[from] sheprd_client::settings_files::SettingsError),
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -780,7 +782,7 @@ fn owner_with_bots_root(
         }
     };
     view.providers = creds.statuses();
-    view.agents = acp::installed_agents();
+    view.agents = acp::installed_agents()?;
     Ok(view)
 }
 

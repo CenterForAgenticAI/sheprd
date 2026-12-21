@@ -12,7 +12,7 @@ use crate::hub::{
 };
 use serde_json::{Value, json};
 use sheprd_backend::Backend;
-use sheprd_chat_protocol::{ENDPOINT_ENV, EndpointId, TOKEN};
+use sheprd_chat_protocol::{ENDPOINT_ENV, EndpointId, PI_PROGRAM_ENV, PiProgram, TOKEN};
 use std::{collections::BTreeMap, path::Path};
 
 /// How the id of a phone's new workspace on tmux starts, until Sheprd
@@ -52,7 +52,7 @@ impl Hub {
         let workspace = workspace.to_owned();
         let pane = on_core(move || {
             let place = place(home_for(&workspace), &folder);
-            open(Vec::new(), None, &folder, Some(place))
+            open(Vec::new(), None, &folder, Some(place), None)
         })
         .await?;
         let mut layout = self.layout.clone();
@@ -136,13 +136,20 @@ pub(in crate::hub) fn open_chat(
 }
 
 fn open_landing(landing: &Landing, cwd: &str, place: Place<'_>) -> Result<String> {
-    if let Landing::Agent(agent) = landing {
-        return open(agent.start_argv(None), None, cwd, Some(place));
+    if let Landing::Agent(agent, pi_program) = landing {
+        // Carries the host's pi choice; see `PI_PROGRAM_ENV`.
+        return open(
+            agent.start_argv_for(*pi_program, None),
+            None,
+            cwd,
+            Some(place),
+            agent.selected_pi_program(*pi_program),
+        );
     }
     let endpoint = EndpointId::random().to_string();
     match landing.chat_argv(&endpoint) {
-        Some(argv) => open(argv, Some(endpoint), cwd, Some(place)),
-        None => open(Vec::new(), None, cwd, Some(place)),
+        Some(argv) => open(argv, Some(endpoint), cwd, Some(place), landing.pi_program()),
+        None => open(Vec::new(), None, cwd, Some(place), None),
     }
 }
 
@@ -154,6 +161,7 @@ fn open(
     endpoint: Option<String>,
     cwd: &str,
     place: Option<Place<'_>>,
+    pi_program: Option<PiProgram>,
 ) -> Result<String> {
     let mut labels: BTreeMap<String, String> = core::place_labels(place)
         .into_iter()
@@ -163,6 +171,9 @@ fn open(
     if let Some(endpoint) = endpoint {
         labels.insert(TOKEN.to_owned(), endpoint.clone());
         env.push((ENDPOINT_ENV.to_owned(), endpoint));
+    }
+    if let Some(program) = pi_program {
+        env.push((PI_PROGRAM_ENV.to_owned(), program.name().to_owned()));
     }
     let spawn = sheprd_backend::Spawn {
         argv,

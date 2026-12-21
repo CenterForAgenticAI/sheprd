@@ -13,7 +13,7 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError, TrySendError, bounded};
-use sheprd_chat_protocol::{Agent, ClientKind, CommandId, EndpointId, thread::ThreadId};
+use sheprd_chat_protocol::{Agent, ClientKind, CommandId, EndpointId, PiProgram, thread::ThreadId};
 use sheprd_session::spaces::{Edit, Spaces};
 
 use crate::{
@@ -92,6 +92,9 @@ pub struct CreateChatRequest {
     pub resume_session_id: Option<String>,
     pub continue_from: Option<String>,
     pub find_file: Option<String>,
+    /// The pi-family program a Pi chat starts, carried to the worker so a
+    /// phone's new chat honors this host's `[chat] pi_program`.
+    pub pi_program: Option<PiProgram>,
 }
 
 struct SubscriberSlot {
@@ -520,6 +523,7 @@ impl DaemonClient {
             resume_session_id: req.resume_session_id,
             continue_from: req.continue_from,
             find_file: req.find_file,
+            pi_program: req.pi_program,
         })? {
             ReplyBody::Chat(record) => Ok(*record),
             _ => Err(Error::UnexpectedReply),

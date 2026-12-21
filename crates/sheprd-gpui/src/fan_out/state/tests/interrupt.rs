@@ -194,7 +194,7 @@ fn nothing_is_kept_or_forgotten_while_a_lane_is_being_finished() {
     fan_out.stage = Stage::Compare;
     assert!(!fan_out.forget());
     assert_eq!(fan_out.resumable(0), None);
-    assert!(!fan_out.resume(0));
+    assert!(!fan_out.resume(0, None));
 }
 
 #[test]
@@ -336,6 +336,7 @@ fn a_step_that_cannot_be_saved_stops_its_lane_before_its_script() {
         &lanes[0],
         &checkout(0),
         "go",
+        None,
         &report,
         &AtomicBool::new(false),
     );

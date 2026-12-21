@@ -1,5 +1,5 @@
 error-teleport-session-configuration = { $agent }은(는) 사용자 지정 세션 설정 경로를 씁니다. Teleport에는 대상 경로를 명시한 매핑이 필요합니다.
-error-teleport-session-resume-unconfirmed = { $agent }이(가) { $host }에서 옮겨 온 세션을 확인하지 않았습니다. 원래 쪽은 계속 실행됩니다.
+error-teleport-session-resume-unconfirmed = { $program }이(가) { $host }에서 옮겨 온 세션을 확인하지 않았습니다. 원래 쪽은 계속 실행됩니다.
 error-teleport-session-destination-tabs-open = 이전 대상 탭이 열린 채로 남았습니다: { $error }
 error-teleport-session-arrival =
     { $reason ->

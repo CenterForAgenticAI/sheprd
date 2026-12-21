@@ -756,6 +756,7 @@ impl SheprdWindow {
             .clone();
         let launch_target = target.clone();
         let path = checkout.to_string_lossy().into_owned();
+        let pi_program = self.config.chat.pi_program;
         let started = cx.background_executor().spawn(async move {
             let host = sheprd_remote::work::host_for_kept(&launch_target)?;
             let worktree = sheprd_remote::work::Worktree {
@@ -767,6 +768,7 @@ impl SheprdWindow {
                 name: &agent_name(kind),
                 model: None,
                 prompt: prompt.as_deref(),
+                pi_program: Some(pi_program),
             };
             let started = sheprd_remote::work::start_agent(
                 &host,

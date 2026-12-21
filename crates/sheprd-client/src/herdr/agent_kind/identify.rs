@@ -121,7 +121,7 @@ fn package(script: &str) -> Option<AgentKind> {
 
 /// A program's name without its folder, a login shell's leading dash, or a
 /// Windows or script extension.
-fn base(name: &str) -> &str {
+pub(super) fn base(name: &str) -> &str {
     let name = name.trim();
     let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let name = name.trim_start_matches('-');

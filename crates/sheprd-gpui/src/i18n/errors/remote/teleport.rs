@@ -91,20 +91,20 @@ impl Localize for Error {
                 fl!("error-teleport-session-configuration", agent = *agent)
             }
             Self::SessionCwdUnavailable => fl!("error-remote-teleport-session-cwd-unavailable"),
-            Self::SessionNotStarted { agent, host } => fl!(
+            Self::SessionNotStarted { program, host } => fl!(
                 "error-remote-teleport-session-not-started",
-                agent = *agent,
+                program = *program,
                 host = host.as_str()
             ),
-            Self::SessionProgramMissing { agent, host } => fl!(
+            Self::SessionProgramMissing { program, host } => fl!(
                 "error-remote-teleport-session-program-missing",
-                agent = *agent,
+                program = *program,
                 host = host.as_str()
             ),
             Self::SessionRequired => fl!("error-remote-teleport-session-required"),
-            Self::SessionResumeUnconfirmed { agent, host } => fl!(
+            Self::SessionResumeUnconfirmed { program, host } => fl!(
                 "error-teleport-session-resume-unconfirmed",
-                agent = *agent,
+                program = *program,
                 host = host.as_str()
             ),
             Self::SessionWorkspaceLeftBehind {

@@ -1,8 +1,9 @@
 use super::*;
+use crate::teleport::launch::AgentRun;
 use sheprd_client::{
     ConnectTarget,
     herdr::{
-        AgentKind,
+        AgentKind, Program,
         sessions::{Binding, Identity, reference},
         snapshot::SessionKind,
     },
@@ -189,10 +190,13 @@ esac
             lands_in: Keeper::App,
         };
         let review = review(&source, &destination, &AtomicBool::new(false)).unwrap();
-        assert!(matches!(
+        assert_eq!(
             review.panes().next().unwrap().action,
-            Action::Resume(AgentKind::Codex)
-        ));
+            Action::Resume(AgentRun {
+                agent: AgentKind::Codex,
+                program: Program::Other("codex"),
+            })
+        );
         Self {
             _temp: temp,
             source,

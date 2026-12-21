@@ -165,7 +165,9 @@ pub struct ChatConfig {
     pub max_width: u16,
     /// Explicit transcript sidecars. Never starts or replaces the pane's agent.
     pub mirrors: Vec<TranscriptMirror>,
-    /// Which pi-family program a Pi chat starts; `pi`, Pi-Bolt, or pig.
+    /// Which pi-family program a Pi chat starts; `pi`, Pi-Bolt, or pig. The
+    /// hub and isolated bots read the same key through
+    /// `sheprd_client::settings_files`, so the two readers must agree.
     pub pi_program: PiProgram,
     /// Show the floating always-on-top Dynamic Progress Pill during long agent runs.
     pub progress_pill: bool,

@@ -59,6 +59,13 @@ than choosing the first file. Pi/Omp ID lookup is limited to the session tree
 and matches the whole ID suffix, not a substring. Transfer rejects references
 whose agent, reference kind, or provenance is not accepted for that agent.
 
+A Pi session resumes under the pi-family build the source ran: Pi-Bolt and
+pig resume by their own names, detected from the pane's command line even
+past a wrapper such as `npx`. The destination must have that build installed;
+a session-only move refuses without it. Handoffs and afresh starts run the
+same build when installed, else the stock `pi` or a fallback agent takes
+over.
+
 Other `AgentKind` variants already lack confirmed cross-host storage support
 for H1. Preserving H1's *same-host* resume commands does not establish that
 their history is available on a different host. Each requires a documented

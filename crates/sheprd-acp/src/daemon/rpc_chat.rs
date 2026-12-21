@@ -4,8 +4,8 @@ use std::{result::Result as StdResult, sync::Arc};
 
 use sheprd_chat_protocol::{Command as ChatCommand, OptionValue};
 use sheprd_daemon::protocol::{
-    Agent, ChatRecord, CommandId, EndpointId, EventKind, ReplyBody, RpcError, RpcErrorCode,
-    RunState, ThreadId,
+    Agent, ChatRecord, CommandId, EndpointId, EventKind, PiProgram, ReplyBody, RpcError,
+    RpcErrorCode, RunState, ThreadId,
 };
 
 use super::{
@@ -31,6 +31,7 @@ impl SharedDaemon {
         resume_session_id: Option<String>,
         continue_from: Option<String>,
         find_file: Option<String>,
+        pi_program: Option<PiProgram>,
     ) -> StdResult<ReplyBody, RpcError> {
         if cwd.trim().is_empty() {
             return Err(RpcError::new(
@@ -78,6 +79,7 @@ impl SharedDaemon {
             resume_session_id: resume_session_id.clone(),
             continue_from,
             find_file,
+            pi_program,
             title: title.clone(),
         };
         let attached = if recovered_claim
@@ -191,6 +193,7 @@ impl SharedDaemon {
             workspace_id,
             cwd,
             agent,
+            pi_program,
             adapter: 0,
             session_id: resume_session_id,
             title,
@@ -270,6 +273,7 @@ impl SharedDaemon {
                         resume_session_id: record.session_id.clone(),
                         continue_from: None,
                         find_file: None,
+                        pi_program: record.pi_program,
                         title: record.title.clone(),
                     };
                     let spawned = self

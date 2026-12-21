@@ -77,8 +77,15 @@ pub fn start(
             cancelled,
         )?);
     }
+    // The pi agent's launch runs the build the host's choice picks, every
+    // other kind its stock program, as the chat path's launch does.
+    let binary = agent
+        .kind
+        .selected_pi_program(agent.pi_program)
+        .map(|program| program.name())
+        .unwrap_or_else(|| agent.kind.binary());
     let (program, env) = host
-        .agent_launch(agent.kind.binary(), cancelled)
+        .agent_launch(binary, cancelled)
         .map_err(script(Step::StartAgent))?;
     let argv = command(&program, agent);
     let ran: crate::work::Ran = rpc::call(

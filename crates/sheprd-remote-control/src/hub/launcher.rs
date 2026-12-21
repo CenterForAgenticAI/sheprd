@@ -2,7 +2,7 @@
 //! switch to another installed agent later, as the desktop's chats do.
 
 use super::{Error, Hub, Result, on_core};
-use sheprd_chat_protocol::{Agent, find};
+use sheprd_chat_protocol::{Agent, PiProgram, find};
 use sheprd_client::agent_choice::{self, AgentChoice};
 use std::{
     path::{Path, PathBuf},
@@ -18,6 +18,9 @@ pub(crate) struct Launcher {
     pub(crate) choice: AgentChoice,
     /// The file a finder's chat looks with.
     pub(crate) find: Option<String>,
+    /// The pi-family program a Pi chat starts, from this host's `[chat]
+    /// pi_program`; `None` starts the first installed program.
+    pub(crate) pi_program: Option<PiProgram>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -91,6 +94,7 @@ impl Hub {
     /// The program new chats run, asked once whether it offers the choice.
     pub(super) async fn launcher(&self) -> Result<Launcher> {
         let program = self.program().ok_or(Error::ProgramMissing)?;
+        let pi_program = sheprd_client::settings_files::chat_pi_program()?;
         let asked = &self.asked;
         let path = program.clone();
         let modified = on_core(move || Ok(modified(&path))).await?;
@@ -100,6 +104,7 @@ impl Hub {
                 choice,
                 find: None,
                 continuation: None,
+                pi_program,
             });
         }
         let path = program.clone();
@@ -110,6 +115,7 @@ impl Hub {
             choice,
             find: None,
             continuation: None,
+            pi_program,
         })
     }
 

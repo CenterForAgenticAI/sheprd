@@ -141,16 +141,16 @@ pub enum Error {
     SessionCwdUnavailable,
     /// `pane run` was accepted, but the agent never became the destination
     /// pane's foreground program (e.g. its `cd` failed there).
-    #[error("{agent} did not start on {host}; the pane here keeps running")]
-    SessionNotStarted { agent: &'static str, host: String },
-    #[error("{agent} is not installed on {host}; a session-only move needs the same agent")]
-    SessionProgramMissing { agent: &'static str, host: String },
+    #[error("{program} did not start on {host}; the pane here keeps running")]
+    SessionNotStarted { program: &'static str, host: String },
+    #[error("{program} is not installed on {host}; a session-only move needs the same agent")]
+    SessionProgramMissing { program: &'static str, host: String },
     #[error("Only an agent with a transferable session can move without a Git repository")]
     SessionRequired,
     #[error(
-        "{agent} did not acknowledge the transferred session on {host}; the source keeps running"
+        "{program} did not acknowledge the transferred session on {host}; the source keeps running"
     )]
-    SessionResumeUnconfirmed { agent: &'static str, host: String },
+    SessionResumeUnconfirmed { program: &'static str, host: String },
     #[error("{cause}; the new workspace {workspace_id} could not be closed")]
     SessionWorkspaceLeftBehind {
         workspace_id: String,

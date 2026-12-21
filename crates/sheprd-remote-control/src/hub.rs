@@ -42,7 +42,7 @@ pub(crate) use sessions::{split_id as split_workspace_id, wsl_distribution};
 pub(crate) use sheprd::is_workspace as is_sheprd_workspace;
 
 use serde_json::{Value, json};
-use sheprd_chat_protocol::{Agent, Command, EndpointId, Rejection};
+use sheprd_chat_protocol::{Agent, Command, EndpointId, PI_PROGRAM_ENV, PiProgram, Rejection};
 use sheprd_client::ConnectTarget;
 use std::{
     collections::HashMap,
@@ -90,6 +90,8 @@ pub enum Error {
         "new work here starts in Herdr 2, which has no Herdr 1 sessions; start it from a Herdr 2 workspace"
     )]
     SessionOnHerdr2,
+    #[error(transparent)]
+    Settings(#[from] sheprd_client::settings_files::SettingsError),
     #[error(transparent)]
     SheprdDaemon(#[from] sheprd_daemon::Error),
     #[error("Herdr did not answer in time")]
@@ -434,8 +436,9 @@ impl Hub {
             let cwd = cwd.unwrap_or(&folder).to_owned();
             let workspace = workspace.to_owned();
             let continuation = launcher.continuation.take();
+            let pi_program = launcher.pi_program;
             return tokio::task::spawn_blocking(move || {
-                sheprd::open_chat(agent, &workspace, &cwd, continuation)
+                sheprd::open_chat(agent, &workspace, &cwd, continuation, pi_program)
             })
             .await
             .map_err(|_| Error::NotConnected)?;
@@ -466,7 +469,13 @@ impl Hub {
         let response = self
             .call(
                 ApiMethod::TabCreate,
-                tab_params(workspace, cwd.unwrap_or(&folder), agent, &launcher.program),
+                tab_params(
+                    workspace,
+                    cwd.unwrap_or(&folder),
+                    agent,
+                    &launcher.program,
+                    launcher.pi_program,
+                ),
             )
             .await?;
         let (_, pane) = created_tab(&response).ok_or(Error::Response)?;
@@ -849,13 +858,24 @@ async fn on_core<T: Send + 'static>(
         .map_err(|_| Error::from(core::Error::Disconnected))?
 }
 
-fn tab_params(workspace: &str, cwd: &str, agent: Agent, program: &Path) -> Value {
+fn tab_params(
+    workspace: &str,
+    cwd: &str,
+    agent: Agent,
+    program: &Path,
+    pi_program: Option<PiProgram>,
+) -> Value {
+    let mut env = json!({ PROGRAM_ENV: program.to_string_lossy() });
+    // Every chat carries the host's pi choice; see `PI_PROGRAM_ENV`.
+    if let Some(pi) = pi_program {
+        env[PI_PROGRAM_ENV] = json!(pi.name());
+    }
     json!({
         "workspace_id": workspace,
         "label": agent.display_name(),
         "focus": false,
         "cwd": cwd,
-        "env": { PROGRAM_ENV: program.to_string_lossy() },
+        "env": env,
     })
 }
 
@@ -914,15 +934,39 @@ fn powershell_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', "''"))
 }
 
-/// The line for a pane made without the program in its environment.
+/// The line for a pane made without the program in its environment: the
+/// pi choice travels in the line, as the desktop's worktree root pane does.
 fn direct_command_line(launcher: &Launcher, agent: Agent) -> String {
     let program = launcher.program.to_string_lossy();
-    if cfg!(windows) {
-        let args = launcher.words(agent, powershell_quote);
-        format!("& {} {args}", powershell_quote(&program))
+    let pi = launcher.pi_program.map(|program| program.name());
+    let args = if cfg!(windows) {
+        launcher.words(agent, powershell_quote)
     } else {
-        let args = launcher.words(agent, sheprd_client::shell_quote);
-        format!(" {} {args}", sheprd_client::shell_quote(&program))
+        launcher.words(agent, sheprd_client::shell_quote)
+    };
+    command_line_with_pi(&program, pi, &args)
+}
+
+/// A terminal line that runs `program` with `args` appended (empty for
+/// none), exporting the chat's pi choice as `PI_PROGRAM_ENV=name` first
+/// when `pi` names it. The program is quoted for the shell running the
+/// line, and the name too under PowerShell.
+pub(super) fn command_line_with_pi(program: &str, pi: Option<&str>, args: &str) -> String {
+    let args = if args.is_empty() {
+        String::new()
+    } else {
+        format!(" {args}")
+    };
+    if cfg!(windows) {
+        let head = pi
+            .map(|name| format!("$env:{PI_PROGRAM_ENV}={}; & ", powershell_quote(name)))
+            .unwrap_or_else(|| "& ".to_owned());
+        format!("{head}{}{args}", powershell_quote(program))
+    } else {
+        let head = pi
+            .map(|name| format!(" env {PI_PROGRAM_ENV}={name} "))
+            .unwrap_or_else(|| " ".to_owned());
+        format!("{head}{}{args}", sheprd_client::shell_quote(program))
     }
 }
 

@@ -6,7 +6,7 @@ use crate::teleport::{
     error::{Error, Result, Step},
     git,
     host::Host,
-    launch::{AgentKind, Work, handoff_path},
+    launch::{AgentKind, AgentRun, Program, Work, handoff_path},
     layout::{Node, tree},
     provision::Arrival,
     remote::MatchReason,
@@ -23,10 +23,16 @@ use std::{collections::HashMap, sync::atomic::AtomicBool};
 pub enum Action {
     /// An idle shell.
     Shell,
-    /// Move the agent's session and resume it.
-    Resume(AgentKind),
-    /// Ask the source agent for a note, then start `to` with it.
-    Handoff { note: String, to: AgentKind },
+    /// Move the agent's session and resume it, with the build that runs.
+    Resume(AgentRun),
+    /// Ask the source agent for a note, then start `to` with it. `program`
+    /// is the build that runs: the work's own when the handoff continues it,
+    /// else `to`'s stock program.
+    Handoff {
+        note: String,
+        to: AgentKind,
+        program: Program,
+    },
     /// Start the same program afresh.
     Start(Vec<String>),
     /// Run the same command again.
@@ -137,26 +143,81 @@ pub(in crate::teleport) fn plan_action(
             .into_iter()
             .find(|kind| has(kind.binary()))
     };
+    // Every handoff asks the source for its note first and runs `program`,
+    // the build the handoff continues with.
+    let handoff = |to: AgentKind, program: Program| Action::Handoff {
+        note: note(),
+        to,
+        program,
+    };
     match work {
         Work::Shell => Action::Shell,
-        Work::Session { agent, .. } if has(agent.binary()) => Action::Resume(*agent),
-        Work::Session { agent, .. } => fallback().map_or_else(
-            || Action::Missing(agent.binary().to_owned()),
-            |to| Action::Handoff { note: note(), to },
+        Work::Session { agent, program, .. } if has(program.name()) => Action::Resume(AgentRun {
+            agent: *agent,
+            program: *program,
+        }),
+        Work::Session { program, .. } => fallback().map_or_else(
+            || Action::Missing(program.name().to_owned()),
+            |to| handoff(to, Program::Other(to.binary())),
         ),
-        Work::Agent { name, argv } => match AgentKind::parse(name) {
-            Some(kind) if kind.takes_prompt() && has(kind.binary()) => Action::Handoff {
-                note: note(),
-                to: kind,
-            },
-            _ if work.program().is_some_and(has) => Action::Start(argv.clone()),
-            _ => fallback().map_or_else(
-                || Action::Missing(name.clone()),
-                |to| Action::Handoff { note: note(), to },
-            ),
-        },
+        Work::Agent { name, argv } => {
+            // The gate tests the program the handoff would actually run:
+            // the work's own pi-family build when the destination has it,
+            // else the agent's stock program. Testing only the stock
+            // binary would send a pi-bolt-only destination to `Start`,
+            // which loses the handoff note.
+            let gate = AgentKind::parse(name)
+                .filter(|kind| kind.takes_prompt())
+                .map(|kind| (kind, handoff_program(work, kind, &has)))
+                .filter(|(_, program)| has(program.name()));
+            match gate {
+                Some((to, program)) => handoff(to, program),
+                None if work.program().is_some_and(has) => Action::Start(argv.clone()),
+                None => fallback().map_or_else(
+                    || Action::Missing(name.clone()),
+                    |to| handoff(to, Program::Other(to.binary())),
+                ),
+            }
+        }
         Work::Command(argv) => Action::Run(argv.clone()),
     }
+}
+
+/// The programs the destination must have for these works: the fallback
+/// agents, each work's own program, and — when the pane's agent name is a
+/// known kind — the pi-family build a wrapper command (`npx pi-bolt`) hides
+/// in its argv, so the handoff gate can confirm that build too.
+fn probe_programs(works: &[(String, Work, Option<String>)]) -> Vec<&str> {
+    let mut programs: Vec<&str> = AgentKind::FALLBACKS.iter().map(|k| k.binary()).collect();
+    programs.extend(works.iter().flat_map(|(_, work, _)| {
+        let mut names: Vec<&str> = Vec::new();
+        names.extend(work.program());
+        if let Work::Agent { name, argv } = work
+            && let Some(kind) = AgentKind::parse(name)
+        {
+            names.extend(kind.pi_program(argv).map(|program| program.name()));
+        }
+        names
+    }));
+    programs.sort_unstable();
+    programs.dedup();
+    programs
+}
+
+/// The build a handoff to `to` runs: the work's own build when the handoff
+/// continues the same agent — a transferred session's resolved build, or a
+/// sessionless pane's detected variant — and the destination has it, else
+/// the receiving agent's stock program.
+fn handoff_program(work: &Work, to: AgentKind, has: &impl Fn(&str) -> bool) -> Program {
+    let own = match work {
+        Work::Session { agent, program, .. } if *agent == to => Some(*program),
+        Work::Agent { name, argv } if AgentKind::parse(name) == Some(to) => {
+            to.pi_program(argv).map(Program::Pi)
+        }
+        _ => None,
+    };
+    own.filter(|program| has(program.name()))
+        .unwrap_or(Program::Other(to.binary()))
 }
 
 /// Read the source workspace and the destination, and decide what moves.
@@ -230,10 +291,7 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
         let cwd = terminal.cwd();
         works.push((id, work, cwd));
     }
-    let mut programs: Vec<&str> = AgentKind::FALLBACKS.iter().map(|k| k.binary()).collect();
-    programs.extend(works.iter().filter_map(|(_, work, _)| work.program()));
-    programs.sort_unstable();
-    programs.dedup();
+    let programs = probe_programs(&works);
     let installed = destination
         .place
         .host
@@ -448,6 +506,7 @@ fn plan_tree(
     } else {
         target.into
     };
+    let has = |program: &str| installed.iter().any(|p| p == program);
     let mut panes = Vec::new();
     for id in slots {
         let Some((_, work, cwd)) = works.iter().find(|(pane, ..)| *pane == id) else {
@@ -462,17 +521,21 @@ fn plan_tree(
             // A resume that could never be confirmed there would only fail
             // the move once the agent started: hand off to an agent that
             // takes a prompt instead, or refuse when none is installed.
-            Action::Resume(agent) if !confirms_resume(into, agent) => {
-                let to = agent.takes_prompt().then_some(agent).or_else(|| {
+            Action::Resume(run) if !confirms_resume(into, run.agent) => {
+                let to = run.agent.takes_prompt().then_some(run.agent).or_else(|| {
                     AgentKind::FALLBACKS
                         .into_iter()
-                        .find(|kind| installed.iter().any(|p| p == kind.binary()))
+                        .find(|kind| has(kind.binary()))
                 });
                 let to = to.ok_or_else(|| Error::TmuxHandoffUnavailable {
-                    agent: agent.name(),
+                    agent: run.agent.name(),
                     host: target.host.to_owned(),
                 })?;
-                Action::Handoff { note: note(), to }
+                Action::Handoff {
+                    note: note(),
+                    to,
+                    program: handoff_program(work, to, &has),
+                }
             }
             action => action,
         };

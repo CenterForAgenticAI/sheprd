@@ -92,7 +92,7 @@ fn a_spread_launch_describes_every_other_host() {
     fan_out.toggle_spread();
     fan_out.assign(2, "local");
     assert!(
-        !fan_out.launch("go", 1, |_| None),
+        !fan_out.launch("go", 1, |_| None, None),
         "a host that cannot be described stops the launch"
     );
     assert!(fan_out.composing());
@@ -104,7 +104,7 @@ fn a_spread_launch_describes_every_other_host() {
     );
     // Work is cancelled at once, so the launch thread does nothing real.
     fan_out.work.store(true, Ordering::Release);
-    assert!(fan_out.launch("go", 1, destination));
+    assert!(fan_out.launch("go", 1, destination, None));
     assert!(matches!(fan_out.stage, Stage::Launching));
     assert_eq!(fan_out.lanes.len(), 3);
 }
@@ -134,7 +134,7 @@ fn a_disappearing_explicit_host_never_silently_moves_its_lane_local() {
     assert!(fan_out.assign(1, "ssh:small"));
     fan_out.update_hosts(vec![candidate("local", 8, 0., true)], Instant::now());
     assert_eq!(fan_out.lane_hosts()[1], "ssh:small");
-    assert!(!fan_out.launch("go", 42, |_| None));
+    assert!(!fan_out.launch("go", 42, |_| None, None));
     assert!(fan_out.composing());
     assert!(
         fan_out

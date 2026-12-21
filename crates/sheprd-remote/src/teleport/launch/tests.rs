@@ -65,6 +65,7 @@ fn classification_prefers_sessions_then_agents_then_commands() {
             agent: AgentKind::Claude,
             session: session("claude", SessionKind::Id, "abc"),
             flags: strings(&["--dangerously-skip-permissions", "--model", "opus"]),
+            program: Program::Other("claude"),
         }
     );
     // A session reported by anything but Herdr's integration is not trusted.
@@ -114,6 +115,7 @@ fn only_carried_agents_resume_on_another_host() {
             agent: AgentKind::Copilot,
             session: session("copilot", SessionKind::Id, "c-1"),
             flags: strings(&["--yolo"]),
+            program: Program::Other("copilot"),
         }
     );
     assert!(matches!(
@@ -241,4 +243,38 @@ fn pi_session_dirs_match_pi() {
         pi_session_dir("/Users/penso/.herdr/worktrees/moltis/moltis-ui"),
         "--Users-penso-.herdr-worktrees-moltis-moltis-ui--"
     );
+}
+
+#[test]
+fn pi_bolt_keeps_its_program_name() {
+    let work = Work::classify(
+        &pane(
+            Some("pi"),
+            Some(session("pi", SessionKind::Path, "/h/s.jsonl")),
+        ),
+        &running(&["/usr/local/bin/pi-bolt", "--model", "m"]),
+    );
+    let Work::Session { program, .. } = &work else {
+        panic!("{work:?}")
+    };
+    assert_eq!(program.name(), "pi-bolt");
+    assert_eq!(work.program(), Some("pi-bolt"));
+    // A wrapper holds the build as its next argument.
+    let wrapped = Work::classify(
+        &pane(
+            Some("pi"),
+            Some(session("pi", SessionKind::Path, "/h/s.jsonl")),
+        ),
+        &running(&["npx", "pi-bolt"]),
+    );
+    assert_eq!(wrapped.program(), Some("pi-bolt"));
+    // Plain pi and other agents keep their stock program.
+    let plain = Work::classify(
+        &pane(
+            Some("pi"),
+            Some(session("pi", SessionKind::Path, "/h/s.jsonl")),
+        ),
+        &running(&["pi"]),
+    );
+    assert_eq!(plain.program(), Some("pi"));
 }

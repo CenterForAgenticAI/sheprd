@@ -43,7 +43,7 @@ teleport-too-many-tabs = Too many tabs are open to add { $count ->
 # What a pane runs on the destination. $program is a program's name,
 # $agent the agent that continues, $command the command line.
 teleport-pane-shell = Shell
-teleport-pane-resume = { $agent }: resume session
+teleport-pane-resume = { $program }: resume session
 teleport-pane-handoff-again = { $program }: handoff note, then start again
 teleport-pane-handoff-to = { $program }: handoff note, continued by { $agent }
 teleport-pane-start = Start { $command }
@@ -76,9 +76,9 @@ teleport-close = Close
 teleport-hide = Hide
 teleport-cancel = Cancel
 # What did not carry over in a move that otherwise finished, shown after
-# it as $first. $agent and $program are program names, $pane a pane's ID,
+# it as $first. $program is a program name, $pane a pane's ID,
 # $host the destination, and $error why.
-teleport-warning-started-afresh = { $agent } started afresh: { $error }
+teleport-warning-started-afresh = { $program } started afresh: { $error }
 teleport-warning-envrc = The repository tracks .envrc, so GH_TOKEN was not added; git pull and push still work
 teleport-warning-github = GitHub access was not set up: { $error }
 teleport-warning-no-note-from = No handoff note from { $pane }: { $error }

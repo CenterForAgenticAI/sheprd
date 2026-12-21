@@ -46,6 +46,7 @@ pub fn host_for_kept(
 use crate::teleport::{AgentKind, Envelope, Host, WorktreeCreated};
 use error::script;
 use serde::Deserialize;
+use sheprd_chat_protocol::PiProgram;
 use sheprd_client::{herdr::worktree, shell_quote};
 use sheprd_core_client::{
     agent::{READY_TIMEOUT, readiness},
@@ -118,6 +119,10 @@ pub struct Agent<'a> {
     pub model: Option<&'a str>,
     /// Sent once it says it is ready.
     pub prompt: Option<&'a str>,
+    /// The host's `[chat] pi_program` choice the launch runs a pi agent
+    /// with; every other kind ignores it, as [`AgentKind::start_argv_for`]
+    /// applies it.
+    pub pi_program: Option<PiProgram>,
 }
 
 /// Whether `model` is a name an agent's `--model` could take: no spaces,
@@ -271,6 +276,10 @@ pub fn start_agent(
     let model = agent.model.filter(|model| valid_model(model));
     let started = match &worktree.opened {
         Opened::Herdr1 { pane_id, .. } => {
+            // `herdr agent start` runs the kind's stock program: Herdr 1
+            // offers no caller-side override — `--` passes arguments to the
+            // agent's own command, not a replacement program — so `agent
+            // .pi_program` cannot be applied here, unlike the Herdr 2 arm.
             let mut args = vec![
                 "agent",
                 "start",
@@ -294,7 +303,9 @@ pub fn start_agent(
         }
         Opened::Herdr2 => {
             let terminal = start_shell(host, &worktree.path, cancelled)?;
-            let mut argv = agent.kind.start_argv(None);
+            // The pi agent's launch runs the build the host's choice
+            // picks, every other kind its stock program.
+            let mut argv = agent.kind.start_argv_for(agent.pi_program, None);
             // `--model NAME` goes to every kind, as Herdr 1's `agent start
             // -- --model` passes it; an agent whose command has no such
             // option says so in its shell, which stays open.

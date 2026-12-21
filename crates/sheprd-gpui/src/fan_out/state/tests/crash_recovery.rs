@@ -80,7 +80,7 @@ fn a_missing_terminal_after_starting_never_offers_a_second_agent() {
             };
             assert_eq!(restored.resumable(0), expected);
             if expected.is_none() {
-                assert!(!restored.resume(0));
+                assert!(!restored.resume(0, None));
                 assert!(!restored.work.load(Ordering::Acquire));
             }
         }
@@ -104,6 +104,7 @@ fn the_resume_worker_refuses_an_unknown_terminal_too() {
         &lane,
         &checkout,
         "fix",
+        None,
         &|report| {
             reports.lock().unwrap().push(report);
             Ok(())

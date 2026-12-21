@@ -7,7 +7,7 @@
 use super::{
     error::{Result, Step, decode},
     host::Host,
-    launch::{AgentKind, Work},
+    launch::{AgentKind, Work, basename},
     layout::Node,
     snapshot::SplitDirection,
 };
@@ -126,10 +126,6 @@ impl Terminal {
 /// allowed), is a shell a terminal opens with.
 pub(crate) fn is_shell(program: &str) -> bool {
     SHELLS.contains(&basename(program).trim_start_matches('-'))
-}
-
-fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// Each of `terminals` as its host's core reports it. One the core no

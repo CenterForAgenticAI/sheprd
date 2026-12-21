@@ -21,6 +21,7 @@ use crate::{
     i18n::{Localize, fl},
     teleport::{AgentKind, FreshOrigin, Host, HostRepositories, Place},
 };
+use sheprd_chat_protocol::PiProgram;
 use sheprd_client::protocol::{AgentStatus, ClientShellSnapshot};
 use sheprd_remote::work;
 use std::{
@@ -488,6 +489,7 @@ impl FanOut {
         prompt: &str,
         seed: u64,
         destination: impl Fn(&str) -> Option<HostRepositories>,
+        pi_program: Option<PiProgram>,
     ) -> bool {
         if self.not_ready(prompt).is_some() {
             return false;
@@ -533,6 +535,7 @@ impl FanOut {
             base: self.origin.base.clone(),
             prompt: self.prompt.clone(),
             lanes,
+            pi_program,
             hosts,
         };
         let (sender, cancelled) = (self.sender.clone(), self.work.clone());

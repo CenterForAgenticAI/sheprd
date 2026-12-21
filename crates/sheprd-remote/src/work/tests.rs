@@ -207,6 +207,7 @@ esac"#,
         name: "claude-1",
         model: None,
         prompt: Some("fix it"),
+        pi_program: None,
     };
     let started = start_agent(&fixture.host(), &worktree, &agent, &never()).unwrap();
     assert_eq!(
@@ -223,6 +224,39 @@ esac"#,
             "wait --json --timeout 5 t9",
             "send --json -- t9 fix it",
         ]
+    );
+}
+
+#[test]
+fn a_herdr_2_pi_agent_runs_the_hosts_chosen_build() {
+    let fixture = Fixture::new();
+    fixture.program(
+        "herdr-core",
+        r#"case "$1" in
+run) echo '{"address":"t9"}' ;;
+wait) echo '{"ended":true,"exit_code":null,"reason":"status","status":"idle","turn":0}' ;;
+send) echo '{}' ;;
+esac"#,
+    );
+    let worktree = Worktree {
+        path: "/work".into(),
+        opened: Opened::Herdr2,
+    };
+    let agent = Agent {
+        kind: AgentKind::Pi,
+        name: "pi-1",
+        model: None,
+        prompt: None,
+        pi_program: Some(PiProgram::PiBolt),
+    };
+    start_agent(&fixture.host(), &worktree, &agent, &never()).unwrap();
+    // The pi agent's send runs the build the choice picks.
+    assert!(
+        fixture
+            .calls()
+            .contains(&"send --json -- t9 'pi-bolt'".to_owned()),
+        "{:?}",
+        fixture.calls()
     );
 }
 
@@ -245,6 +279,7 @@ esac"#,
         name: "codex-1",
         model: None,
         prompt: Some("go"),
+        pi_program: None,
     };
     let error = start_agent(&fixture.host(), &worktree, &agent, &never()).unwrap_err();
     // The agent runs, so its terminal is named for the caller to show.
@@ -290,6 +325,7 @@ esac"#,
         name: "claude-2",
         model: None,
         prompt: Some("-hello"),
+        pi_program: None,
     };
     let (worktree, started) = start(&fixture.host(), &repository, &new, &agent, &never()).unwrap();
     assert_eq!(
@@ -367,6 +403,7 @@ esac"#,
         name: "claude-3",
         model: None,
         prompt: None,
+        pi_program: None,
     };
     let error = start_agent(&fixture.host(), &worktree, &agent, &never()).unwrap_err();
     assert!(

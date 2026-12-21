@@ -106,3 +106,103 @@ fn unmigrated_herdr_settings_apply_until_sheprd_settings_exist() {
     .unwrap();
     assert_eq!(chosen(&sheprd_path), TerminalBackend::Core);
 }
+
+#[test]
+fn pi_program_reads_the_chat_setting_overrides_then_settings() {
+    use sheprd_chat_protocol::PiProgram;
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("config-gpui.toml");
+    let overrides = dir.path().join("config-gpui.local.toml");
+    assert_eq!(
+        sheprd_client::settings_files::chat_pi_program_at(&settings).unwrap(),
+        None,
+        "nothing says so"
+    );
+
+    std::fs::write(&settings, "[chat]\npi_program = \"pi-bolt\"\n").unwrap();
+    assert_eq!(
+        sheprd_client::settings_files::chat_pi_program_at(&settings).unwrap(),
+        Some(PiProgram::PiBolt)
+    );
+
+    std::fs::write(&overrides, "[chat]\npi_program = \"pig\"\n").unwrap();
+    assert_eq!(
+        sheprd_client::settings_files::chat_pi_program_at(&settings).unwrap(),
+        Some(PiProgram::Pig),
+        "overrides win"
+    );
+
+    std::fs::write(&settings, "[chat]\npi_program = \"nope\"\n").unwrap();
+    std::fs::remove_file(&overrides).unwrap();
+    assert_eq!(
+        sheprd_client::settings_files::chat_pi_program_at(&settings).unwrap(),
+        None,
+        "an unknown program starts the default"
+    );
+}
+
+#[test]
+fn pi_program_reports_settings_that_cannot_be_read_or_parsed() {
+    use sheprd_client::settings_files::{SettingsError, chat_pi_program_at};
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("config-gpui.toml");
+
+    std::fs::write(&settings, "[chat\npi_program = \"pig\"").unwrap();
+    let error = chat_pi_program_at(&settings).unwrap_err();
+    assert!(matches!(error, SettingsError::Parse { .. }));
+    assert!(std::error::Error::source(&error).is_some());
+
+    // A directory where the settings file belongs fails to read as text.
+    std::fs::remove_file(&settings).unwrap();
+    std::fs::create_dir(&settings).unwrap();
+    let error = chat_pi_program_at(&settings).unwrap_err();
+    assert!(matches!(error, SettingsError::Read { .. }));
+    assert!(std::error::Error::source(&error).is_some());
+    // "Unset" stays distinguishable: a missing file is `Ok(None)`.
+    assert_eq!(
+        chat_pi_program_at(&dir.path().join("unset.toml")).unwrap(),
+        None
+    );
+}
+
+/// The hub (launcher, new-workspace landing) and the isolated bots resolve
+/// the pi program through `sheprd_client::settings_files::chat_pi_program`,
+/// so one file, overrides-wins, and the legacy directory behave the same
+/// for both.
+#[test]
+fn hub_and_bots_resolve_the_same_pi_program_from_one_file() {
+    use sheprd_chat_protocol::PiProgram;
+    use sheprd_client::settings_files::chat_pi_program_at;
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("sheprd").join("config-gpui.toml");
+    let legacy = dir.path().join("herdr").join("config-gpui.toml");
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+
+    // Neither exists: unset for both readers.
+    assert_eq!(chat_pi_program_at(&settings).unwrap(), None);
+
+    // A legacy personal config stands in until Sheprd's own files exist.
+    std::fs::write(&legacy, "[chat]\npi_program = \"pi-bolt\"\n").unwrap();
+    assert_eq!(
+        chat_pi_program_at(&settings).unwrap(),
+        Some(PiProgram::PiBolt),
+        "legacy file"
+    );
+
+    // The overrides beside Sheprd's file win over the legacy one.
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(
+        sheprd_client::settings_files::overrides_path(&settings),
+        "[chat]\npi_program = \"pig\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        chat_pi_program_at(&settings).unwrap(),
+        Some(PiProgram::Pig),
+        "overrides win"
+    );
+
+    // The bots and the hub both enter through `chat_pi_program`, which is
+    // this same resolver over the machine's settings directory; there is no
+    // second reader to diverge from it.
+}

@@ -1,5 +1,5 @@
 error-teleport-session-configuration = { $agent } uses a custom session configuration path; Teleport needs an explicit destination mapping.
-error-teleport-session-resume-unconfirmed = { $agent } did not acknowledge the transferred session on { $host }; the source keeps running.
+error-teleport-session-resume-unconfirmed = { $program } did not acknowledge the transferred session on { $host }; the source keeps running.
 error-teleport-session-destination-tabs-open = An old destination tab stayed open: { $error }
 error-teleport-session-arrival =
     { $reason ->

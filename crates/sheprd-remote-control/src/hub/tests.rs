@@ -91,6 +91,7 @@ fn chat_lines_run_the_program_without_trusting_its_path_as_shell() {
         choice,
         find: None,
         continuation: None,
+        pi_program: None,
     };
     let fixed = launcher("/bin/herdr-acp", AgentChoice::Fixed);
     assert_eq!(
@@ -105,6 +106,14 @@ fn chat_lines_run_the_program_without_trusting_its_path_as_shell() {
     assert_eq!(
         direct_command_line(&open, Agent::Codex),
         " '/opt/it'\\''s/herdr-acp' --choose codex"
+    );
+    let with_pi = Launcher {
+        pi_program: Some(PiProgram::PiBolt),
+        ..open
+    };
+    assert_eq!(
+        direct_command_line(&with_pi, Agent::Pi),
+        " env SHEPRD_PI_PROGRAM=pi-bolt '/opt/it'\\''s/herdr-acp' --choose pi"
     );
 }
 
@@ -126,6 +135,7 @@ fn a_finders_file_may_have_any_path_in_a_chat_line() {
         choice: AgentChoice::Open,
         find: Some(file.into()),
         continuation: None,
+        pi_program: None,
     };
     for line in [
         command_line(&launcher, Agent::Claude),
@@ -150,10 +160,50 @@ fn a_finders_file_may_have_any_path_in_a_chat_line() {
 
 #[test]
 fn tab_params_carry_the_program_in_the_environment() {
-    let params = tab_params("w1", "/code", Agent::Claude, Path::new("/bin/herdr-acp"));
+    let params = tab_params(
+        "w1",
+        "/code",
+        Agent::Claude,
+        Path::new("/bin/herdr-acp"),
+        None,
+    );
     assert_eq!(params["env"][PROGRAM_ENV], "/bin/herdr-acp");
+    assert!(params["env"].get(PI_PROGRAM_ENV).is_none());
     assert_eq!(params["focus"], false);
     assert_eq!(params["cwd"], "/code");
+
+    let pi = tab_params(
+        "w1",
+        "/code",
+        Agent::Pi,
+        Path::new("/bin/herdr-acp"),
+        Some(PiProgram::PiBolt),
+    );
+    assert_eq!(pi["env"][PI_PROGRAM_ENV], "pi-bolt");
+}
+
+#[test]
+fn a_chat_tab_carries_the_pi_choice_for_every_agent() {
+    // A chat can switch agents mid-conversation, and the worker reads
+    // SHEPRD_PI_PROGRAM when it starts the agent a switch names, so the
+    // choice rides along even on a tab that does not start as Pi.
+    let params = tab_params(
+        "w1",
+        "/code",
+        Agent::Claude,
+        Path::new("/bin/herdr-acp"),
+        Some(PiProgram::PiBolt),
+    );
+    assert_eq!(params["env"][PI_PROGRAM_ENV], "pi-bolt");
+    // With no host choice there is nothing to carry.
+    let unset = tab_params(
+        "w1",
+        "/code",
+        Agent::Claude,
+        Path::new("/bin/herdr-acp"),
+        None,
+    );
+    assert!(unset["env"].get(PI_PROGRAM_ENV).is_none());
 }
 
 #[tokio::test]

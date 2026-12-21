@@ -259,7 +259,12 @@ impl SheprdWindow {
                         .find(|found| found.place.endpoint_id == endpoint)
                         .cloned()
                 };
-                if fan_out.launch(&prompt, crate::worktree::branch_seed(), destination) {
+                if fan_out.launch(
+                    &prompt,
+                    crate::worktree::branch_seed(),
+                    destination,
+                    Some(self.config.chat.pi_program),
+                ) {
                     // The prompt is sent; the comparison takes the keyboard.
                     self.menu.input = None;
                 }
@@ -650,13 +655,16 @@ impl SheprdWindow {
                                     cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         let found = this.fan_out_lanes_found([index]);
+                                        // Resume reads the selection in force
+                                        // now, not the lane's creation-time one.
+                                        let pi_program = Some(this.config.chat.pi_program);
                                         let Some(fan_out) = &mut this.fan_out else {
                                             return;
                                         };
                                         if !found {
                                             fan_out.error = Some(fl!("fan-out-lane-not-found"));
                                             cx.notify();
-                                        } else if fan_out.resume(index) {
+                                        } else if fan_out.resume(index, pi_program) {
                                             cx.notify();
                                         }
                                     }),

@@ -11,6 +11,7 @@ use super::{
     plan::{DiffStat, Lane, parse_stats, stats_script},
 };
 use crate::teleport::{self, AgentKind, FreshOrigin, Host, HostRepositories, Prepared};
+use sheprd_chat_protocol::PiProgram;
 use sheprd_remote::work;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -26,6 +27,9 @@ pub(crate) struct Request {
     pub(crate) base: String,
     pub(crate) prompt: String,
     pub(crate) lanes: Vec<Lane>,
+    /// The host's `[chat] pi_program` choice, which each lane's Pi agent's
+    /// launch runs under its own name.
+    pub(crate) pi_program: Option<PiProgram>,
     /// Where each lane runs, in lane order: `None` on the origin, else the
     /// other host, which is set up once before its first lane.
     pub(crate) hosts: Vec<Option<HostRepositories>>,
@@ -270,7 +274,15 @@ pub(crate) fn launch(
     std::thread::scope(|scope| {
         for (index, lane, checkout) in &created {
             let run = move || {
-                let started = start(*index, lane, checkout, &request.prompt, report, cancelled);
+                let started = start(
+                    *index,
+                    lane,
+                    checkout,
+                    &request.prompt,
+                    request.pi_program,
+                    report,
+                    cancelled,
+                );
                 let progress = match started {
                     Ok(()) => Progress::Running,
                     Err(error) => Progress::Failed(error),
@@ -354,6 +366,7 @@ fn start(
     lane: &Lane,
     checkout: &Checkout,
     prompt: &str,
+    pi_program: Option<PiProgram>,
     report: &impl Fn(Report) -> Result<()>,
     cancelled: &AtomicBool,
 ) -> Result<()> {
@@ -374,6 +387,7 @@ fn start(
         name: &lane.agent,
         model: None,
         prompt: None,
+        pi_program,
     };
     let owner = work::owned_agent::Owner {
         key: "sheprd.fanout.lane",
@@ -421,12 +435,14 @@ fn send_prompt(
 
 /// Finish lane `index` of an interrupted fan-out, which the user asked for:
 /// start its agent first when `from` says so, then send the prompt.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn resume(
     from: Resume,
     index: usize,
     lane: &Lane,
     checkout: &Checkout,
     prompt: &str,
+    pi_program: Option<PiProgram>,
     report: &impl Fn(Report) -> Result<()>,
     cancelled: &AtomicBool,
 ) {
@@ -444,6 +460,7 @@ pub(crate) fn resume(
                     name: &lane.agent,
                     model: None,
                     prompt: None,
+                    pi_program,
                 },
                 checkout.terminal.as_deref(),
                 cancelled,
@@ -477,13 +494,13 @@ pub(crate) fn resume(
                 Progress::Created(Box::new(checkout.clone())),
             ))
         })
-        .and_then(|()| start(index, lane, checkout, prompt, report, cancelled)),
+        .and_then(|()| start(index, lane, checkout, prompt, pi_program, report, cancelled)),
         (Resume::Prompt, Some(started)) => {
             send_prompt(index, checkout, &started, prompt, report, cancelled)
         }
         // Missing persistence is not evidence that the agent never ran.
         (Resume::Prompt, None) => Err(Error::AgentUncertain),
-        (Resume::Start, _) => start(index, lane, checkout, prompt, report, cancelled),
+        (Resume::Start, _) => start(index, lane, checkout, prompt, pi_program, report, cancelled),
     };
     let progress = match result {
         Ok(()) => Progress::Running,
@@ -582,6 +599,7 @@ pub(crate) fn remove(
                         name: owner,
                         model: None,
                         prompt: None,
+                        pi_program: None,
                     },
                     terminal,
                     cancelled,

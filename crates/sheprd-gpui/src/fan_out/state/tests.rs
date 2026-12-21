@@ -112,7 +112,7 @@ fn launch_needs_the_agent_list_a_prompt_and_a_pick() {
     assert_eq!(fan_out.not_ready("go"), None);
     fan_out.stage = Stage::Compose(Some(Err("no".into())));
     assert!(
-        !fan_out.launch("go", 1, |_| None),
+        !fan_out.launch("go", 1, |_| None, None),
         "a failed lookup cannot launch"
     );
     assert!(fan_out.composing());

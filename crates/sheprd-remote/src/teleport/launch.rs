@@ -1,7 +1,7 @@
 //! What each pane runs, and how to run it again on the destination.
 
 use super::snapshot::{AgentSession, Pane, ProcessInfo};
-pub use sheprd_client::herdr::AgentKind;
+pub use sheprd_client::herdr::{AgentKind, Program};
 
 /// What a source pane is doing, and so what its destination pane will do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +13,10 @@ pub enum Work {
         agent: AgentKind,
         session: AgentSession,
         flags: Vec<String>,
+        /// The program that ran it: a pi-family program under its own name
+        /// (Pi-Bolt), else [`AgentKind::binary`]. The resume, the
+        /// installed-program check and the start wait all run this build.
+        program: Program,
     },
     /// A detected agent without a session Teleport can move. `argv` starts
     /// the same agent afresh; a handoff note carries its context.
@@ -35,6 +39,7 @@ impl Work {
                 agent,
                 session: session.clone(),
                 flags: agent.kept_flags(&argv),
+                program: agent.run_program(&argv),
             };
         }
         if let Some(name) = pane.agent.as_ref().filter(|name| !name.is_empty()) {
@@ -59,13 +64,39 @@ impl Work {
     pub fn program(&self) -> Option<&str> {
         match self {
             Self::Shell => None,
-            Self::Session { agent, .. } => Some(agent.binary()),
+            Self::Session { program, .. } => Some(program.name()),
             Self::Agent { argv, .. } | Self::Command(argv) => argv.first().map(|p| basename(p)),
+        }
+    }
+
+    /// The program the pane runs, resolved past a wrapper: a session's
+    /// build, or the agent behind a sessionless pane. Shells, commands and
+    /// agents Herdr does not name have none. A handoff continues the work
+    /// when this is the program it runs.
+    pub fn run_program(&self) -> Option<Program> {
+        match self {
+            Self::Session { program, .. } => Some(*program),
+            Self::Agent { name, argv } => {
+                AgentKind::parse(name).map(|agent| agent.run_program(argv))
+            }
+            Self::Shell | Self::Command(_) => None,
         }
     }
 }
 
-fn basename(path: &str) -> &str {
+/// An agent and the program that runs it: a pi-family build under its own
+/// name, else the agent's stock program. Resumes and handoffs travel with
+/// this pair, so the destination never recovers the build from the source
+/// pane's work again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentRun {
+    pub agent: AgentKind,
+    pub program: Program,
+}
+
+/// The name of `path` without its folder, shared by the installed-program
+/// checks and the start wait.
+pub(super) fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
@@ -121,19 +152,21 @@ pub fn remap_argv(argv: &[String], from: &str, to: &str) -> Vec<String> {
         .collect()
 }
 
-/// Resume a transferred reference with checkout-relative flag paths moved.
+/// Resume a transferred reference with checkout-relative flag paths moved,
+/// running `run`'s program — the build the source ran, a pi-family build
+/// under its own name — instead of the agent's stock program.
 pub(super) fn resume_command(
-    agent: AgentKind,
+    run: AgentRun,
     reference: &str,
     flags: &[String],
     from: &str,
     to: &str,
 ) -> Vec<String> {
-    resume_command_with(agent, reference, flags, |path| remap(path, from, to))
+    resume_command_with(run, reference, flags, |path| remap(path, from, to))
 }
 
 pub(super) fn resume_command_with(
-    agent: AgentKind,
+    run: AgentRun,
     reference: &str,
     flags: &[String],
     mapped: impl Fn(&str) -> Option<String>,
@@ -153,7 +186,11 @@ pub(super) fn resume_command_with(
             mapped(flag).unwrap_or_else(|| flag.clone())
         })
         .collect::<Vec<_>>();
-    agent.resume_argv(reference, &flags)
+    let mut argv = run.agent.resume_argv(reference, &flags);
+    if let Some(first) = argv.first_mut() {
+        *first = run.program.name().to_owned();
+    }
+    argv
 }
 
 /// One POSIX shell command line for `argv`.

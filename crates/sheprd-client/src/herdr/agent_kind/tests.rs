@@ -215,3 +215,122 @@ fn every_kind_is_listed_once_and_parses_back() {
         assert!(!AgentKind::ALL[..index].contains(kind), "{kind:?}");
     }
 }
+
+#[test]
+fn pi_family_builds_are_detected_past_wrappers() {
+    assert_eq!(
+        AgentKind::Pi.pi_program(&strings(&["pi-bolt", "--model", "m"])),
+        Some(PiProgram::PiBolt)
+    );
+    assert_eq!(
+        AgentKind::Pi.pi_program(&strings(&["/usr/local/bin/pi-bolt.js"])),
+        Some(PiProgram::PiBolt)
+    );
+    // A wrapper (`npx`, an interpreter) holds the real program as its next
+    // argument; a flag there is not one.
+    assert_eq!(
+        AgentKind::Pi.pi_program(&strings(&["npx", "pi-bolt"])),
+        Some(PiProgram::PiBolt)
+    );
+    assert_eq!(
+        AgentKind::Pi.pi_program(&strings(&["node", "/x/pig.js"])),
+        Some(PiProgram::Pig)
+    );
+    assert_eq!(
+        AgentKind::Pi.pi_program(&strings(&["sh", "-c", "pi-bolt"])),
+        None
+    );
+    // pi itself never scans past its own name for a prompt merely named
+    // like a build; it runs as pi.
+    assert_eq!(
+        AgentKind::Pi.pi_program(&strings(&["pi", "--session", "/h/s.jsonl"])),
+        Some(PiProgram::Pi)
+    );
+    assert_eq!(
+        AgentKind::Pi.pi_program(&strings(&["pi", "pig"])),
+        Some(PiProgram::Pi)
+    );
+    // Other agents have no pi program.
+    assert_eq!(AgentKind::Claude.pi_program(&strings(&["pi-bolt"])), None);
+}
+
+#[test]
+fn run_program_resolves_the_build_or_the_stock_program() {
+    assert_eq!(
+        AgentKind::Pi.run_program(&strings(&["pi-bolt"])),
+        Program::Pi(PiProgram::PiBolt)
+    );
+    assert_eq!(
+        AgentKind::Pi.run_program(&strings(&["pig"])),
+        Program::Pi(PiProgram::Pig)
+    );
+    assert_eq!(
+        AgentKind::Pi.run_program(&strings(&["pi"])),
+        Program::Pi(PiProgram::Pi)
+    );
+    assert_eq!(
+        AgentKind::Claude.run_program(&strings(&["claude"])),
+        Program::Other("claude")
+    );
+}
+
+#[test]
+fn start_argv_runs_a_chosen_build() {
+    assert_eq!(
+        AgentKind::Pi.start_argv_with("pi-bolt", Some("go")),
+        strings(&["pi-bolt", "go"])
+    );
+    assert_eq!(
+        AgentKind::Pi.start_argv_with("pi-bolt", None),
+        strings(&["pi-bolt"])
+    );
+    // The stock program stays the default.
+    assert_eq!(AgentKind::Pi.start_argv(None), strings(&["pi"]));
+}
+
+#[test]
+fn a_selection_picks_the_pi_build_and_no_other_agent() {
+    // Only the pi agent's launch carries the choice.
+    assert_eq!(
+        AgentKind::Pi.selected_pi_program(Some(PiProgram::PiBolt)),
+        Some(PiProgram::PiBolt)
+    );
+    assert_eq!(
+        AgentKind::Claude.selected_pi_program(Some(PiProgram::PiBolt)),
+        None
+    );
+    // The pi agent runs the selected build.
+    assert_eq!(
+        AgentKind::Pi.start_program(Some(PiProgram::PiBolt)),
+        "pi-bolt"
+    );
+    assert_eq!(AgentKind::Pi.start_program(Some(PiProgram::Pig)), "pig");
+    // Unset or stock: the stock program, as before.
+    assert_eq!(AgentKind::Pi.start_program(None), "pi");
+    assert_eq!(AgentKind::Pi.start_program(Some(PiProgram::Pi)), "pi");
+    // Every other agent keeps its stock program whatever the choice.
+    for kind in AgentKind::ALL {
+        if kind == AgentKind::Pi {
+            continue;
+        }
+        assert_eq!(kind.start_program(Some(PiProgram::PiBolt)), kind.binary());
+        assert_eq!(kind.start_program(None), kind.binary());
+    }
+}
+
+#[test]
+fn start_argv_for_carries_the_selection_into_the_command() {
+    assert_eq!(
+        AgentKind::Pi.start_argv_for(Some(PiProgram::PiBolt), None),
+        strings(&["pi-bolt"])
+    );
+    assert_eq!(
+        AgentKind::Pi.start_argv_for(Some(PiProgram::PiBolt), Some("go")),
+        strings(&["pi-bolt", "go"])
+    );
+    assert_eq!(
+        AgentKind::Claude.start_argv_for(Some(PiProgram::PiBolt), Some("go")),
+        strings(&["claude", "go"])
+    );
+    assert_eq!(AgentKind::Pi.start_argv_for(None, None), strings(&["pi"]));
+}

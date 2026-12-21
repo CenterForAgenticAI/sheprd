@@ -45,18 +45,30 @@ pub(crate) fn destination(candidate: &Candidate) -> String {
 /// What a pane will run on the destination, as the review lists it.
 pub(crate) fn pane(work: &Work, action: &Action) -> String {
     // i18n: data
-    let program = work.program().unwrap_or("shell");
     match action {
         Action::Shell => fl!("teleport-pane-shell"),
-        Action::Resume(agent) => fl!("teleport-pane-resume", agent = agent.binary()),
-        Action::Handoff { to, .. } if to.binary() == program => {
-            fl!("teleport-pane-handoff-again", program = program)
+        // The resume and the handoff name the build that runs, which is the
+        // work's own pi-family build or the agent's stock program.
+        Action::Resume(_) => {
+            let program = work.program().unwrap_or("shell");
+            fl!("teleport-pane-resume", program = program)
         }
-        Action::Handoff { to, .. } => fl!(
-            "teleport-pane-handoff-to",
-            program = program,
-            agent = to.binary()
-        ),
+        // The handoff continues the work's own program when the destination
+        // runs it. A wrapper such as `npx` is not that program: the pane's
+        // resolved build is what continues, so compare resolved programs.
+        Action::Handoff { to, program, .. }
+            if work.run_program().is_some_and(|ran| ran == *program) =>
+        {
+            fl!("teleport-pane-handoff-again", program = program.name())
+        }
+        Action::Handoff { to, .. } => {
+            let program = work.program().unwrap_or("shell");
+            fl!(
+                "teleport-pane-handoff-to",
+                program = program,
+                agent = to.binary()
+            )
+        }
         Action::Start(argv) => fl!("teleport-pane-start", command = command_line(argv)),
         Action::Run(argv) => fl!("teleport-pane-run", command = command_line(argv)),
         Action::Missing(program) => fl!("teleport-pane-missing", program = program.as_str()),
@@ -90,9 +102,9 @@ pub(crate) fn step(step: Option<Step>) -> String {
 /// What did not carry over in a move that otherwise finished.
 pub(crate) fn warning(warning: &Warning) -> String {
     match warning {
-        Warning::AgentStartedAfresh { agent, source } => fl!(
+        Warning::AgentStartedAfresh { program, source } => fl!(
             "teleport-warning-started-afresh",
-            agent = agent.binary(),
+            program = program.name(),
             error = source.localize()
         ),
         Warning::EnvrcTracked => fl!("teleport-warning-envrc"),
@@ -122,5 +134,53 @@ pub(crate) fn warning(warning: &Warning) -> String {
         Warning::SourcePaneOpen { source } => {
             fl!("teleport-warning-pane-open", error = source.localize())
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::teleport::launch::{AgentKind, Program, Work};
+    use sheprd_chat_protocol::PiProgram;
+
+    fn agent(name: &str, argv: &[&str]) -> Work {
+        Work::Agent {
+            name: name.into(),
+            argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_wrapped_pi_build_hands_off_as_itself() {
+        // The pane runs Pi-Bolt behind `npx`; the handoff runs that same
+        // build, so the row says start again. Comparing the wrapper's name
+        // would mislabel it as a handoff to another agent.
+        let work = agent("pi", &["npx", "pi-bolt"]);
+        let action = Action::Handoff {
+            note: "note".into(),
+            to: AgentKind::Pi,
+            program: Program::Pi(PiProgram::PiBolt),
+        };
+        assert_eq!(
+            pane(&work, &action),
+            "\u{2068}pi-bolt\u{2069}: handoff note, then start again"
+        );
+    }
+
+    #[test]
+    fn a_handoff_to_another_program_names_the_source() {
+        // The destination lacks the build, so the stock program takes over:
+        // the row names the source program and the agent that continues.
+        let work = agent("pi", &["npx", "pi-bolt"]);
+        let action = Action::Handoff {
+            note: "note".into(),
+            to: AgentKind::Codex,
+            program: Program::Other("codex"),
+        };
+        assert_eq!(
+            pane(&work, &action),
+            "\u{2068}npx\u{2069}: handoff note, continued by \u{2068}codex\u{2069}"
+        );
     }
 }

@@ -7,6 +7,7 @@ fn launcher(choice: AgentChoice) -> Launcher {
         choice,
         find: None,
         continuation: None,
+        pi_program: None,
     }
 }
 

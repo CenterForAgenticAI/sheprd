@@ -123,6 +123,7 @@ pub(crate) fn run_new(
                 resume_session_id: None,
                 continue_from: None,
                 find_file: None,
+                pi_program: sheprd_client::settings_files::chat_pi_program()?,
             })?;
             let ReplyBody::Chat(record) = reply else {
                 bail!("unexpected reply to CreateChat: {reply:?}");

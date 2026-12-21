@@ -8,7 +8,7 @@
 use super::{
     error::{Error, Result, Step},
     host::{Host, TRANSFER_IDLE, TRANSFER_OUTPUT},
-    launch::{AgentKind, claude_project_dir, pi_session_dir, rewrite_paths},
+    launch::{AgentKind, AgentRun, claude_project_dir, pi_session_dir, rewrite_paths},
     snapshot::{AgentSession, SessionKind},
 };
 use sheprd_client::{ScriptLimits, shell_quote};

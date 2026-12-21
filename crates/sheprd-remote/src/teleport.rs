@@ -39,7 +39,7 @@ pub use {
     git::resolve_commit,
     host::{Host, installed_programs_script},
     job::{HostRepositories, Keeping, Landed, Place, Retired, Source, open_repositories},
-    launch::AgentKind,
+    launch::{AgentKind, AgentRun},
     marks::{Mark, Marks},
     snapshot::{
         Envelope, HostSnapshot, PaneInfoResult, ProcessInfo, ProcessInfoResult, SnapshotResult,

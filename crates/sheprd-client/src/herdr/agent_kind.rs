@@ -4,6 +4,8 @@
 
 mod identify;
 
+use sheprd_chat_protocol::{PI_PROGRAM_ENV, PiProgram};
+
 use super::snapshot::{AgentSession, SessionKind};
 
 /// Agents Herdr's integrations report resumable sessions for. Resume commands
@@ -135,6 +137,34 @@ impl AgentKind {
         match self {
             Self::Cursor => "cursor-agent",
             _ => self.name(),
+        }
+    }
+
+    /// The pi-family program `argv` runs: the one it names directly, or the
+    /// one a wrapper (`npx`, an interpreter) holds as its next argument.
+    /// Pi itself runs as [`PiProgram::Pi`]; other agents have no pi program.
+    pub fn pi_program(self, argv: &[String]) -> Option<PiProgram> {
+        if self != Self::Pi {
+            return None;
+        }
+        if let Some(program) = PiProgram::from_name(identify::base(argv.first()?)) {
+            return Some(program);
+        }
+        // The first argument names a wrapper (`npx`, an interpreter) rather
+        // than a pi program; the real one may be its next argument, unless a
+        // flag sits there.
+        let second = argv.get(1).filter(|arg| !arg.starts_with('-'))?;
+        PiProgram::from_name(identify::base(second))
+    }
+
+    /// The program that runs this agent from `argv`: its pi-family program
+    /// under its own name when [`AgentKind::pi_program`] finds one, else the
+    /// agent's stock program. Resumes, handoffs and installed-program checks
+    /// all run this.
+    pub fn run_program(self, argv: &[String]) -> Program {
+        match self {
+            Self::Pi => Program::Pi(self.pi_program(argv).unwrap_or_default()),
+            _ => Program::Other(self.binary()),
         }
     }
 
@@ -397,6 +427,27 @@ impl AgentKind {
     }
 }
 
+/// The program that runs an agent's pane: a pi-family program, which a
+/// resume or handoff runs under its own name, or another program, named as
+/// it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Program {
+    /// A pi-family program: pi itself, Pi-Bolt or pig.
+    Pi(PiProgram),
+    /// Another program, such as another agent's stock one.
+    Other(&'static str),
+}
+
+impl Program {
+    /// The program's name, which is also the command that starts it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pi(program) => program.name(),
+            Self::Other(name) => name,
+        }
+    }
+}
+
 fn valid_path(path: &str) -> bool {
     let drive = path.as_bytes().get(..3).is_some_and(|prefix| {
         prefix[0].is_ascii_alphabetic() && prefix[1] == b':' && matches!(prefix[2], b'/' | b'\\')
@@ -418,7 +469,13 @@ impl AgentKind {
     /// The command that starts this agent afresh, optionally with a first
     /// prompt when it [takes one](AgentKind::takes_prompt).
     pub fn start_argv(self, prompt: Option<&str>) -> Vec<String> {
-        let mut argv = vec![self.binary().to_owned()];
+        self.start_argv_with(self.binary(), prompt)
+    }
+
+    /// Like [`AgentKind::start_argv`], but runs `program` — a pi-family build
+    /// under its own name — instead of the agent's stock program.
+    pub fn start_argv_with(self, program: &str, prompt: Option<&str>) -> Vec<String> {
+        let mut argv = vec![program.to_owned()];
         if let Some(prompt) = prompt.filter(|_| self.takes_prompt()) {
             match self {
                 Self::Opencode => argv.push("--prompt".to_owned()),
@@ -429,6 +486,51 @@ impl AgentKind {
             argv.push(prompt.to_owned());
         }
         argv
+    }
+
+    /// The host's `[chat] pi_program` choice when it applies to this agent:
+    /// the pi agent's selection, `None` for every other agent, whose launch
+    /// carries no pi program. This is the chat path's choice, applied to an
+    /// agent that runs its own program.
+    pub fn selected_pi_program(self, pi_program: Option<PiProgram>) -> Option<PiProgram> {
+        match (self, pi_program) {
+            (Self::Pi, pi_program) => pi_program,
+            _ => None,
+        }
+    }
+
+    /// The environment a spawn carries the host's pi choice in: the pi
+    /// agent's [`PI_PROGRAM_ENV`] set to the selected program's name, and
+    /// empty for every other agent. Every chat and landing spawns this way,
+    /// so an agent switched to Pi mid-conversation starts the selected
+    /// build, and a switch away leaves the choice inert.
+    pub fn spawn_env(self, pi_program: Option<PiProgram>) -> Vec<(String, String)> {
+        self.selected_pi_program(pi_program)
+            .map(|program| vec![(PI_PROGRAM_ENV.to_owned(), program.name().to_owned())])
+            .unwrap_or_default()
+    }
+
+    /// The program that starts this agent: the pi-family build
+    /// [`AgentKind::selected_pi_program`] picks, else its stock
+    /// [`AgentKind::binary`].
+    pub fn start_program(self, pi_program: Option<PiProgram>) -> &'static str {
+        self.selected_pi_program(pi_program)
+            .map_or(self.binary(), |program| program.name())
+    }
+
+    /// [`AgentKind::start_argv`], running the program
+    /// [`AgentKind::start_program`] picks: the host's `[chat] pi_program`
+    /// choice for the pi agent, every other agent its stock program.
+    ///
+    /// The choice runs as named: checking that the program is installed, and
+    /// falling through to the next pi candidate when it is not, is the chat
+    /// worker's job, so a landing trusts the host's configured choice.
+    pub fn start_argv_for(
+        self,
+        pi_program: Option<PiProgram>,
+        prompt: Option<&str>,
+    ) -> Vec<String> {
+        self.start_argv_with(self.start_program(pi_program), prompt)
     }
 
     /// Agents a handoff may fall back to, most capable first.

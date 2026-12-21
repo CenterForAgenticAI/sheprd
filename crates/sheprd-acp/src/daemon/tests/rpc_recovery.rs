@@ -34,6 +34,7 @@ fn crash_retry_of_create_chat_before_receipt_reuses_durable_claim_without_duplic
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
             title: Some("Durable".to_owned()),
         })
         .unwrap();
@@ -52,6 +53,7 @@ fn crash_retry_of_create_chat_before_receipt_reuses_durable_claim_without_duplic
                 workspace_id: None,
                 cwd: "/tmp".to_owned(),
                 agent: Agent::Claude,
+                pi_program: None,
                 adapter: 0,
                 session_id: Some("sess-orig".to_owned()),
                 title: Some("Durable".to_owned()),
@@ -102,6 +104,7 @@ fn crash_retry_of_create_chat_before_receipt_reuses_durable_claim_without_duplic
                 resume_session_id: None,
                 continue_from: None,
                 find_file: None,
+                pi_program: None,
             },
         )
         .unwrap()
@@ -146,6 +149,7 @@ fn crash_retry_after_spawn_before_settings_and_prompt_delivers_task_and_keeps_pi
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
             title: Some("Mid-launch".to_owned()),
         })
         .unwrap();
@@ -197,6 +201,7 @@ fn crash_retry_after_spawn_before_settings_and_prompt_delivers_task_and_keeps_pi
                 resume_session_id: None,
                 continue_from: None,
                 find_file: None,
+                pi_program: None,
             },
         )
         .unwrap()
@@ -263,6 +268,7 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
             title: None,
         })
         .unwrap();
@@ -322,6 +328,7 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
                 resume_session_id: None,
                 continue_from: None,
                 find_file: None,
+                pi_program: None,
             },
         )
         .unwrap()
@@ -355,6 +362,7 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
         })
         .unwrap()
         .result
@@ -376,6 +384,7 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
         })
         .unwrap()
         .result
@@ -399,6 +408,7 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
         })
         .unwrap()
         .result

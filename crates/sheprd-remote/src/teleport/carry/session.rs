@@ -4,8 +4,12 @@
 use super::*;
 use crate::teleport::{
     Host,
+    launch::basename,
     snapshot::{ProcessInfoResult, WorkspaceCreated},
 };
+// Only the window-test fixtures name the program type.
+#[cfg(any(test, feature = "test-support"))]
+use crate::teleport::launch::Program;
 use std::{
     sync::atomic::Ordering,
     time::{Duration, Instant},
@@ -38,10 +42,16 @@ impl SessionReview {
     /// The pane's work and the resume the destination runs for it, for the
     /// review to list; `None` for a pane with no agent session.
     pub fn resume(&self) -> Option<(&Work, Action)> {
-        let Work::Session { agent, .. } = &self.source.work else {
+        let Work::Session { agent, program, .. } = &self.source.work else {
             return None;
         };
-        Some((&self.source.work, Action::Resume(*agent)))
+        Some((
+            &self.source.work,
+            Action::Resume(AgentRun {
+                agent: *agent,
+                program: *program,
+            }),
+        ))
     }
 }
 
@@ -65,6 +75,7 @@ pub fn session_review(destination: Place, cwd: &str, agent: AgentKind) -> Review
                 agent,
                 session,
                 flags: Vec::new(),
+                program: Program::Other(agent.binary()),
             },
         },
     }))
@@ -193,16 +204,17 @@ pub(super) fn review(
         format!("{home}/{}", source.relative)
     };
     require_directory(&destination.host, &cwd, cancelled)?;
-    let Work::Session { agent, .. } = &source.work else {
+    let Work::Session { program, .. } = &source.work else {
         return Err(Error::SessionRequired);
     };
+    let program = *program;
     if destination
         .host
-        .installed(Step::Review, &[agent.binary()], cancelled)?
+        .installed(Step::Review, &[program.name()], cancelled)?
         .is_empty()
     {
         return Err(Error::SessionProgramMissing {
-            agent: agent.binary(),
+            program: program.name(),
             host: destination.label.clone(),
         });
     }
@@ -230,9 +242,14 @@ pub(super) fn run(
         agent,
         session,
         flags,
+        program,
     } = &review.source.work
     else {
         return Err(Error::SessionRequired);
+    };
+    let run = AgentRun {
+        agent: *agent,
+        program: *program,
     };
     // Open the workspace first, so the failures most likely to happen there
     // come before anything is written into the destination's agent storage.
@@ -259,7 +276,7 @@ pub(super) fn run(
             .ok_or(Error::PaneGone)?;
         report(Step::Sessions);
         let argv = resume_session(
-            *agent,
+            run,
             session,
             flags,
             &Route {
@@ -286,10 +303,10 @@ pub(super) fn run(
         )?;
         // `pane run` only queues the line; the source pane must not close
         // until the agent really runs there.
-        wait_for_agent(
+        wait_for_program(
             to,
             &pane.pane_id,
-            *agent,
+            run.program.name(),
             &review.destination.label,
             cancelled,
         )?;
@@ -323,13 +340,14 @@ pub(super) fn run(
     })
 }
 
-/// Wait until `agent` is the foreground program of `pane` on `host`. Agents
-/// often run through an interpreter (`node .../claude`, `sh .../claude`), so
-/// the program name may be the first or second argument.
-fn wait_for_agent(
+/// Wait until `program` is the foreground program of `pane` on `host`.
+/// Agents often run through an interpreter (`node .../claude`,
+/// `sh .../claude`), so the program name may be the first or second
+/// argument.
+fn wait_for_program(
     host: &Host,
     pane: &str,
-    agent: AgentKind,
+    program: &'static str,
     label: &str,
     cancelled: &AtomicBool,
 ) -> Result<()> {
@@ -340,12 +358,10 @@ fn wait_for_agent(
             &["pane", "process-info", "--pane", pane],
             cancelled,
         )?;
-        let started = info.process_info.foreground_job().is_some_and(|job| {
-            job.argv
-                .iter()
-                .take(2)
-                .any(|arg| arg.rsplit('/').next() == Some(agent.binary()))
-        });
+        let started = info
+            .process_info
+            .foreground_job()
+            .is_some_and(|job| job.argv.iter().take(2).any(|arg| basename(arg) == program));
         if started {
             return Ok(());
         }
@@ -354,7 +370,7 @@ fn wait_for_agent(
         }
         if Instant::now() >= deadline {
             return Err(Error::SessionNotStarted {
-                agent: agent.binary(),
+                program,
                 host: label.to_owned(),
             });
         }
@@ -386,6 +402,7 @@ impl SessionReview {
                         value: "session-603".into(),
                     },
                     flags: Vec::new(),
+                    program: Program::Other("claude"),
                 },
             },
         }
