@@ -80,7 +80,7 @@ fn a_missing_terminal_after_starting_never_offers_a_second_agent() {
             };
             assert_eq!(restored.resumable(0), expected);
             if expected.is_none() {
-                assert!(!restored.resume(0, None));
+                assert!(!restored.resume(0));
                 assert!(!restored.work.load(Ordering::Acquire));
             }
         }

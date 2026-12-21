@@ -9,7 +9,6 @@ use crate::{
     fan_out::journal::{Checkpoint, Journal, Record, Resume},
     teleport::Host,
 };
-use sheprd_chat_protocol::PiProgram;
 use sheprd_session::Keeper;
 use std::{
     sync::{Arc, atomic::AtomicBool, mpsc},
@@ -181,6 +180,7 @@ impl FanOut {
             prompt: record.prompt.unwrap_or_default(),
             lanes,
             base: record.commit,
+            pi_program: record.pi_program,
             error: lost_prompt.then(|| crate::i18n::fl!("fan-out-prompt-lost")),
             sender,
             events,
@@ -237,11 +237,7 @@ impl FanOut {
 
     /// Finish interrupted lane `index`, as the user asked: start its agent
     /// if it never started, then send the prompt.
-    pub(in crate::fan_out) fn resume(
-        &mut self,
-        index: usize,
-        pi_program: Option<PiProgram>,
-    ) -> bool {
+    pub(in crate::fan_out) fn resume(&mut self, index: usize) -> bool {
         let Some(from) = self.resumable(index) else {
             return false;
         };
@@ -257,6 +253,9 @@ impl FanOut {
         };
         let lane = view.lane.clone();
         let prompt = self.prompt.clone();
+        // The build the lane was saved as, not the current setting, so a
+        // config change cannot make recovery miss the lane's own terminal.
+        let pi_program = self.pi_program;
         let report = reporter(self.journal.clone(), self.id, self.sender.clone());
         let cancelled = self.work.clone();
         spawn(move || {

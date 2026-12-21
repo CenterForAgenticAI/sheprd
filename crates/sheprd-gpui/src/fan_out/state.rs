@@ -192,6 +192,10 @@ pub(crate) struct FanOut {
     pub(super) lanes: Vec<LaneView>,
     /// The commit every lane branched from, once the first one resolved it.
     base: Option<String>,
+    /// The pi build each lane's Pi agent launches under. Chosen at launch,
+    /// saved to the journal, and used by resume and removal so they recognize
+    /// the build the lane was actually saved as, not the current setting.
+    pi_program: Option<PiProgram>,
     pub(super) error: Option<String>,
     sender: mpsc::Sender<Event>,
     events: mpsc::Receiver<Event>,
@@ -280,6 +284,7 @@ impl FanOut {
             prompt: String::new(),
             lanes: Vec::new(),
             base: None,
+            pi_program: None,
             error: None,
             sender,
             events,
@@ -521,14 +526,14 @@ impl FanOut {
             })
             .collect();
         self.id = seed;
-        let begun = self
-            .journal
-            .begin(Record::new(seed, &self.origin, &self.prompt, &lanes))
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "fan-out not journaled");
-                self.error = Some(error.localize());
-                None
-            });
+        self.pi_program = pi_program;
+        let mut record = Record::new(seed, &self.origin, &self.prompt, &lanes);
+        record.pi_program = pi_program;
+        let begun = self.journal.begin(record).unwrap_or_else(|error| {
+            tracing::warn!(%error, "fan-out not journaled");
+            self.error = Some(error.localize());
+            None
+        });
         let request = Request {
             origin: self.origin.fresh(),
             repository: self.origin.repository(),
@@ -623,6 +628,7 @@ impl FanOut {
         let (sender, cancelled) = (self.sender.clone(), self.work.clone());
         let (journal, id) = (self.journal.clone(), self.id);
         let repo_key = self.origin.repo_key.clone();
+        let pi_program = self.pi_program;
         spawn(move || {
             let removed: Vec<_> = doomed
                 .into_iter()
@@ -638,6 +644,7 @@ impl FanOut {
                             agent
                                 .as_ref()
                                 .map(|(kind, terminal)| (*kind, terminal.as_deref())),
+                            pi_program,
                             &cancelled,
                         ),
                     )

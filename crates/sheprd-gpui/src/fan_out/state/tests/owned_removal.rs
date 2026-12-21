@@ -109,6 +109,7 @@ fn remove(host: &Host, tree: &work::Worktree) -> Result<()> {
         "lane",
         Some(OWNER),
         Some((AgentKind::Claude, Some("t9"))),
+        None,
         &AtomicBool::new(false),
     )
 }
@@ -140,6 +141,40 @@ fn a_running_lane_agent_is_ended_before_its_checkout_goes() {
     );
     let host = host(&home, &agent);
     remove(&host, &tree).unwrap();
+    let calls = calls(&home);
+    assert!(
+        calls.iter().any(|call| call == "kill --json -- t9"),
+        "{calls:?}"
+    );
+    assert!(!Path::new(&tree.path).exists());
+}
+
+/// A Pi lane is removed under the build it was saved as. Its receipt names
+/// `pi-bolt`, and removal resolves the expected program the way launch did,
+/// so the lane matches and its checkout goes. Expecting the stock `pi` here
+/// -- as an earlier check did -- rejected the saved receipt and stranded the
+/// worktree whenever the setting picked a non-stock build.
+#[test]
+fn a_pi_lane_is_removed_under_the_build_saved_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = lane(dir.path());
+    let home = dir.path().join("home");
+    let agent = format!(
+        r#"{{"terminals":[{{"address":"t9","state":"live","cwd":"{}","argv":["pi-bolt"],"labels":{{"sheprd.fanout.lane":"lane-a","sheprd.agent.program":"pi-bolt"}},"foreground":{{"name":"pi-bolt","argv":["pi-bolt"],"pid":9}}}}]}}"#,
+        tree.path
+    );
+    let host = host(&home, &agent);
+    let removed = job::remove(
+        &host,
+        &tree,
+        "/tmp/repo/.git",
+        "lane",
+        Some(OWNER),
+        Some((AgentKind::Pi, Some("t9"))),
+        Some(PiProgram::PiBolt),
+        &AtomicBool::new(false),
+    );
+    assert!(removed.is_ok(), "{removed:?}");
     let calls = calls(&home);
     assert!(
         calls.iter().any(|call| call == "kill --json -- t9"),

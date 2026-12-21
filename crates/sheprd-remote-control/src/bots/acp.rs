@@ -37,6 +37,11 @@ const TIMEOUT: Duration = Duration::from_secs(55);
 const MAX_LINE_BYTES: usize = 256 * 1024;
 const MAX_REPLY_BYTES: usize = 16 * 1024;
 const FETCHER: &str = "npx";
+/// The variable the external `pi-acp` adapter reads for the pi command it
+/// runs, stock `pi` by default: a Pi bot carries its resolved build here.
+const PI_ACP_PI_COMMAND: &str = "PI_ACP_PI_COMMAND";
+/// A built-in agent turn's launch spec: program, arguments, child env.
+type Launch = (OsString, Vec<OsString>, Vec<(String, String)>);
 
 /// Returns every built-in Sheprd agent and whether a local binary (never `npx`)
 /// is installed on this computer. [`Error::Settings`] when the host's pi
@@ -117,15 +122,17 @@ fn pi_bolt_acp(
         .map(|found| (found.into_os_string(), vec![OsString::from("--acp")]))
 }
 
-/// The program and arguments a built-in agent turn starts: `pi-bolt --acp`
-/// where a Pi bot resolves to Pi-Bolt, otherwise the agent's first ACP
-/// candidate on `path`. [`Error::Model`] when neither can start.
+/// The program, arguments, and child environment a built-in agent turn
+/// starts: `pi-bolt --acp` where a Pi bot resolves to Pi-Bolt, otherwise the
+/// agent's first ACP candidate on `path`. [`Error::Model`] when neither can
+/// start. A Pi bot on the external adapter carries its resolved build in
+/// `PI_ACP_PI_COMMAND`, which the adapter runs instead of `pi`.
 pub(super) fn launch_command(
     agent: Agent,
     selection: Option<PiProgram>,
     path: &OsStr,
-) -> Result<(OsString, Vec<OsString>)> {
-    pi_bolt_acp(agent, selection, path)
+) -> Result<Launch> {
+    let (program, args) = pi_bolt_acp(agent, selection, path)
         .or_else(|| {
             agent
                 .candidates()
@@ -140,7 +147,16 @@ pub(super) fn launch_command(
                     })
                 })
         })
-        .ok_or(Error::Model)
+        .ok_or(Error::Model)?;
+    let env = if agent == Agent::Pi {
+        resolved_pi_program(selection, path)
+            .filter(|program| *program != PiProgram::PiBolt)
+            .map(|program| vec![(PI_ACP_PI_COMMAND.to_owned(), program.name().to_owned())])
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Ok((program, args, env))
 }
 
 pub(super) fn answer(
@@ -223,17 +239,19 @@ pub(super) fn answer(
     }
 
     let pi_program = sheprd_client::settings_files::chat_pi_program()?;
-    let (program, args) = launch_command(agent, pi_program, &path)?;
+    let (program, args, pi_env) = launch_command(agent, pi_program, &path)?;
     let auth = prepare_agent_auth(agent, &turn_sandbox, creds, runtime.is_guest, false)?;
     let network = auth.network_policy();
     let prompt = format_conversation(system, turns, question);
+    let mut env = auth.env;
+    env.extend(pi_env);
     let cmd = sandbox::build_command(
         &program,
         &args,
         &turn_sandbox,
         &[],
         &path,
-        &auth.env,
+        &env,
         false,
         false,
         network,

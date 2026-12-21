@@ -137,7 +137,9 @@ pub fn inspect(
 ) -> Result<Started> {
     owner.validate()?;
     let list = rpc::inventory(host, Some(owner), cancelled)?;
-    let argv = command(agent.kind.binary(), agent);
+    // The same build `start` ran and labelled: a Pi lane's selected program,
+    // not the stock binary, so recovery and removal recognize the saved lane.
+    let argv = command(agent.kind.start_program(agent.pi_program), agent);
     select(
         list, &tree.path, owner, &argv, expected, purpose, agent.kind,
     )

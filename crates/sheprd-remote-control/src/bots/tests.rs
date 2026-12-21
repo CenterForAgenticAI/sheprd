@@ -899,10 +899,12 @@ mod pi_program_tests {
         let path = fake_path(dir.path(), &["pi-bolt"]);
         // Unset selection resolves like Pi chats: the first installed
         // pi-family program, so the bot starts instead of failing Model.
-        let (program, args) = acp::launch_command(Agent::Pi, None, &path).unwrap();
+        let (program, args, env) = acp::launch_command(Agent::Pi, None, &path).unwrap();
         assert_eq!(program, dir.path().join("pi-bolt").into_os_string());
         assert_eq!(args, vec![OsString::from("--acp")]);
-        let (program, args) =
+        // pi-bolt serves ACP itself: no adapter child, no pi-command env.
+        assert!(env.is_empty());
+        let (program, args, _) =
             acp::launch_command(Agent::Pi, Some(PiProgram::PiBolt), &path).unwrap();
         assert_eq!(program, dir.path().join("pi-bolt").into_os_string());
         assert_eq!(args, vec![OsString::from("--acp")]);
@@ -920,7 +922,8 @@ mod pi_program_tests {
             Some(PiProgram::Pi),
             Some(&path)
         ));
-        let (program, args) = acp::launch_command(Agent::Pi, Some(PiProgram::Pi), &path).unwrap();
+        let (program, args, _) =
+            acp::launch_command(Agent::Pi, Some(PiProgram::Pi), &path).unwrap();
         assert_eq!(program, dir.path().join("pi-bolt").into_os_string());
         assert_eq!(args, vec![OsString::from("--acp")]);
     }
@@ -930,13 +933,36 @@ mod pi_program_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = fake_path(dir.path(), &["pig", "pi-acp", "pi-bolt"]);
         // pig is a separate program, never pi-bolt: the external adapter wins.
-        let (program, args) = acp::launch_command(Agent::Pi, Some(PiProgram::Pig), &path).unwrap();
+        let (program, args, env) =
+            acp::launch_command(Agent::Pi, Some(PiProgram::Pig), &path).unwrap();
         assert_eq!(program, dir.path().join("pi-acp").into_os_string());
         assert!(args.is_empty());
+        // The adapter child is told to run pig: pi-acp starts the build
+        // PI_ACP_PI_COMMAND names, stock pi by default.
+        assert_eq!(
+            env,
+            vec![("PI_ACP_PI_COMMAND".to_owned(), "pig".to_owned())]
+        );
         // With pig installed but no adapter, a Pi-Bolt selection is not
         // satisfied by pig.
         let dir2 = tempfile::tempdir().unwrap();
         let path2 = fake_path(dir2.path(), &["pig"]);
         assert!(acp::launch_command(Agent::Pi, Some(PiProgram::Pig), &path2).is_err());
+    }
+
+    #[test]
+    fn a_host_with_only_pig_and_the_adapter_launches_pig() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = fake_path(dir.path(), &["pig", "pi-acp"]);
+        // The Pi bot counts as installed and starts, and with no explicit
+        // selection the resolver still picks pig, so the adapter child
+        // carries the pig choice instead of falling back to stock pi.
+        assert!(acp::is_installed(Agent::Pi, None, Some(&path)));
+        let (program, _, env) = acp::launch_command(Agent::Pi, None, &path).unwrap();
+        assert_eq!(program, dir.path().join("pi-acp").into_os_string());
+        assert_eq!(
+            env,
+            vec![("PI_ACP_PI_COMMAND".to_owned(), "pig".to_owned())]
+        );
     }
 }

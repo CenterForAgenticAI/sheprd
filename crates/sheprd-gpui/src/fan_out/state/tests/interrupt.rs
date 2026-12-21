@@ -194,7 +194,7 @@ fn nothing_is_kept_or_forgotten_while_a_lane_is_being_finished() {
     fan_out.stage = Stage::Compare;
     assert!(!fan_out.forget());
     assert_eq!(fan_out.resumable(0), None);
-    assert!(!fan_out.resume(0, None));
+    assert!(!fan_out.resume(0));
 }
 
 #[test]

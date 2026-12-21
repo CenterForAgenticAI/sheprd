@@ -655,16 +655,13 @@ impl SheprdWindow {
                                     cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         let found = this.fan_out_lanes_found([index]);
-                                        // Resume reads the selection in force
-                                        // now, not the lane's creation-time one.
-                                        let pi_program = Some(this.config.chat.pi_program);
                                         let Some(fan_out) = &mut this.fan_out else {
                                             return;
                                         };
                                         if !found {
                                             fan_out.error = Some(fl!("fan-out-lane-not-found"));
                                             cx.notify();
-                                        } else if fan_out.resume(index, pi_program) {
+                                        } else if fan_out.resume(index) {
                                             cx.notify();
                                         }
                                     }),

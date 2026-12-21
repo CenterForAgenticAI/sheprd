@@ -93,7 +93,9 @@ pub struct CreateChatRequest {
     pub continue_from: Option<String>,
     pub find_file: Option<String>,
     /// The pi-family program a Pi chat starts, carried to the worker so a
-    /// phone's new chat honors this host's `[chat] pi_program`.
+    /// phone's new chat honors this host's `[chat] pi_program`. A Pi chat
+    /// that carries `None` starts the host's own choice, resolved on the
+    /// machine that runs the worker.
     pub pi_program: Option<PiProgram>,
 }
 

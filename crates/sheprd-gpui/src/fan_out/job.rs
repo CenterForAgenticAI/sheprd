@@ -573,6 +573,7 @@ pub(crate) fn stats(
 /// Remove a lane's worktree, and Herdr 1's workspace with it, discarding
 /// uncommitted changes. The branch stays, so committed work stays
 /// reachable; the app closes a Herdr 2 lane's kept workspace itself.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn remove(
     host: &Host,
     worktree: &work::Worktree,
@@ -580,6 +581,7 @@ pub(crate) fn remove(
     branch: &str,
     owner: Option<&str>,
     agent: Option<(AgentKind, Option<&str>)>,
+    pi_program: Option<PiProgram>,
     cancelled: &AtomicBool,
 ) -> Result<()> {
     if matches!(worktree.opened, work::Opened::Herdr2) {
@@ -599,7 +601,7 @@ pub(crate) fn remove(
                         name: owner,
                         model: None,
                         prompt: None,
-                        pi_program: None,
+                        pi_program,
                     },
                     terminal,
                     cancelled,

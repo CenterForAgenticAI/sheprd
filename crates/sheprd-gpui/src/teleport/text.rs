@@ -56,7 +56,7 @@ pub(crate) fn pane(work: &Work, action: &Action) -> String {
         // The handoff continues the work's own program when the destination
         // runs it. A wrapper such as `npx` is not that program: the pane's
         // resolved build is what continues, so compare resolved programs.
-        Action::Handoff { to, program, .. }
+        Action::Handoff { program, .. }
             if work.run_program().is_some_and(|ran| ran == *program) =>
         {
             fl!("teleport-pane-handoff-again", program = program.name())

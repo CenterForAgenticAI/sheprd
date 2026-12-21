@@ -373,7 +373,11 @@ fn create_chat_for_attach(
         resume_session_id: None,
         continue_from: None,
         find_file: None,
-        pi_program: sheprd_client::settings_files::chat_pi_program()?,
+        // The daemon machine runs the worker, so it resolves a missing
+        // choice against the host's own `[chat] pi_program`; reading this
+        // machine's settings here would pick the wrong build over `ssh`
+        // and let a broken local file block remote chats.
+        pi_program: None,
     })?;
     let ReplyBody::Chat(record) = reply else {
         bail!("unexpected reply to CreateChat: {reply:?}");
