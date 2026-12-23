@@ -42,7 +42,7 @@ fn settings_are_atomic_and_enforce_unique_names() {
     for url in [
         "http://ha.local:8123/api/mcp",
         "http://homeassistant:8123/api/mcp",
-        "http://192.168.1.49:8123/api/mcp",
+        "http://192.168.1.20:8123/api/mcp",
         "http://[fd00::1]:8123/mcp",
         "http://localhost:3000/mcp",
     ] {

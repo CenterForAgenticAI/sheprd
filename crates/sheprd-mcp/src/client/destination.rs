@@ -147,16 +147,16 @@ mod tests {
         let named = Destination::new(Some("http://ha.local:8123/api/mcp")).unwrap();
         let token = "http://ha.local:8123/auth/token";
         assert_eq!(named.endpoint(token).unwrap(), token);
-        assert!(named.allows(&url(token), ip("192.168.1.49")));
+        assert!(named.allows(&url(token), ip("192.168.1.20")));
         assert!(!named.allows(&url(token), ip("1.1.1.1")));
         for other in ["http://ha.local/token", "http://nas.local:8123/token"] {
             assert!(named.endpoint(other).is_err());
-            assert!(!named.allows(&url(other), ip("192.168.1.49")));
+            assert!(!named.allows(&url(other), ip("192.168.1.20")));
         }
-        let literal = Destination::new(Some("http://192.168.1.49:8123/mcp")).unwrap();
-        let token = "http://192.168.1.49:8123/token";
+        let literal = Destination::new(Some("http://192.168.1.20:8123/mcp")).unwrap();
+        let token = "http://192.168.1.20:8123/token";
         assert!(literal.endpoint(token).is_ok());
-        assert!(literal.allows(&url(token), ip("192.168.1.49")));
+        assert!(literal.allows(&url(token), ip("192.168.1.20")));
         let public = Destination::new(Some("https://example.org/mcp")).unwrap();
         assert!(public.endpoint(token).is_err());
         assert!(public.endpoint("https://auth.example.org/token").is_ok());

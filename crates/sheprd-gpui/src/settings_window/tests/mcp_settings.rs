@@ -60,12 +60,9 @@ fn names_come_from_the_target() {
     for (url, name) in [
         ("https://mcp.linear.app/mcp", "linear"),
         ("https://api.example.com/v1/mcp", "example"),
+        ("http://homeassistant.local:8123/api/mcp/x", "homeassistant"),
         (
-            "http://homeassistant-paris.local:8123/api/mcp/x",
-            "homeassistant-paris",
-        ),
-        (
-            "http://192.168.1.49:8123/api/mcp/homeassistant",
+            "http://192.168.1.20:8123/api/mcp/homeassistant",
             "homeassistant",
         ),
         ("http://nas:80/mcp", "nas"),
