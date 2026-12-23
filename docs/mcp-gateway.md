@@ -15,8 +15,11 @@ configuration managed here.
    For a **Remote URL**, enter the Streamable HTTP endpoint. Remote servers
    require HTTPS. Plain HTTP works on loopback and the local network: a
    private IP address, a one-word host name, or a name ending in `.local`,
-   `.lan`, `.internal` or `.home.arpa`. It is not encrypted, so use it only
-   on a network you trust.
+   `.lan`, `.internal` or `.home.arpa`. It is not encrypted, so others on
+   the network can read your sign-in. It also cannot prove which device
+   answers: on another network, a device using the same name or address
+   would receive the token. Use HTTPS on a laptop that joins networks you
+   do not trust.
 2. For a **Local command**, enter the whole command line, with quotes around
    arguments that contain spaces. Backslashes are plain characters. No shell
    runs it, so variables and `~` are not expanded. Turn on **Run in the chat

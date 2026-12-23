@@ -486,6 +486,7 @@ settings-mcp-decline = 요청 거절
 settings-mcp-accept = 검토한 요청 적용
 settings-mcp-url = 서버 URL
 settings-mcp-url-note = HTTPS를 사용합니다. 로컬 네트워크의 서버는 HTTP도 됩니다.
+settings-mcp-http-warning = 암호화되지 않습니다. 네트워크의 다른 사람이 로그인 정보를 포함한 전송 내용을 읽을 수 있고, 다른 네트워크에서는 다른 기기가 이 주소로 응답할 수 있습니다. 가능하면 HTTPS를 사용하세요.
 settings-mcp-command = 명령
 settings-mcp-command-note = 인수를 포함한 전체 명령입니다. 공백이 있는 인수는 따옴표로 묶으세요. 사용자 계정의 권한으로 실행됩니다.
 settings-mcp-all-note = 이름을 쉼표로 구분하세요. 비워 두면 모두 허용합니다.

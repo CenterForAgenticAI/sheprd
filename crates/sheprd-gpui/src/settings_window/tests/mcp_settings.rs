@@ -105,6 +105,10 @@ fn form_shows_only_what_the_choice_needs(cx: &mut TestAppContext) {
         assert_eq!(server.name, "ha");
         assert_eq!(server.auth, Auth::Oauth);
     });
+    // Plain HTTP to another device is allowed, with a warning.
+    assert!(cx.debug_bounds("mcp-http-warning").is_some());
+    type_in(&view, URL, "http://localhost:3000/mcp", cx);
+    assert!(cx.debug_bounds("mcp-http-warning").is_none());
     type_in(&view, URL, "http://example.org/mcp", cx);
     view.read_with(cx, |view, cx| assert!(view.gateway_server(cx).is_err()));
 

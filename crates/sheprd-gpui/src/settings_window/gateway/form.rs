@@ -8,7 +8,7 @@ use crate::{
 use gpui::{prelude::*, *};
 use secrecy::SecretString;
 use sheprd_mcp::{
-    client::validate_server_url,
+    client::{validate_api_url, validate_server_url},
     gateway::{Auth, Error, Preset, Record, Server, valid_name},
 };
 use std::{
@@ -80,6 +80,13 @@ impl Page {
         self.settings.active().any(|r| {
             r.server.name == name && self.editing.as_ref().is_none_or(|edited| edited.id != r.id)
         })
+    }
+
+    /// Whether the URL is plain HTTP to another device, which anyone on the
+    /// network can read or impersonate.
+    pub(super) fn sends_clear_text(&self, cx: &App) -> bool {
+        let url = self.text(URL, cx);
+        validate_api_url(&url).is_err() && validate_server_url(&url).is_ok()
     }
 
     /// Whether saving `server` would point the record at another target or

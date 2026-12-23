@@ -321,6 +321,16 @@ impl SettingsWindow {
                 fl!("settings-mcp-url"),
                 Some(fl!("settings-mcp-url-note")),
             ))
+            .when(state.sends_clear_text(cx), |body| {
+                body.child(
+                    div()
+                        .debug_selector(|| "mcp-http-warning".into())
+                        .text_size(px(11.))
+                        .line_height(px(15.))
+                        .text_color(rgb(theme.ink(0xe3b341)))
+                        .child(fl!("settings-mcp-http-warning")),
+                )
+            })
         } else {
             body.children(self.gateway_field(
                 COMMAND,

@@ -525,6 +525,7 @@ settings-mcp-decline = Decline request
 settings-mcp-accept = Apply reviewed request
 settings-mcp-url = Server URL
 settings-mcp-url-note = HTTPS, or HTTP for a server on your local network.
+settings-mcp-http-warning = Not encrypted: others on the network can read what is sent, including your sign-in, and on another network a different device could answer to this address. Use HTTPS if you can.
 settings-mcp-command = Command
 settings-mcp-command-note = The whole command with its arguments. Put quotes around an argument that contains spaces. It runs with your account’s permissions.
 settings-mcp-all-note = Separate names with commas. Leave empty to allow all.
