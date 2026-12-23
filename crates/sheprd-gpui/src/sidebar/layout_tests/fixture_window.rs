@@ -186,6 +186,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         toasts_hidden: false,
         tour: crate::tour::Tour::new(cx.focus_handle()),
         traces: Default::default(),
+        pod_board: Default::default(),
         pending_releases: Vec::new(),
         selected_generation: 0,
         live: {

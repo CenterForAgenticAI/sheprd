@@ -66,6 +66,7 @@ impl Counts {
             ActivityPanel::Workspaces
             | ActivityPanel::Usage
             | ActivityPanel::Traces
+            | ActivityPanel::Pods
             | ActivityPanel::Memory
             | ActivityPanel::Bots
             | ActivityPanel::Library => None,

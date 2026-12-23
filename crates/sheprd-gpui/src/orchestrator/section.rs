@@ -204,6 +204,7 @@ pub(crate) fn list_of(section: ActivityPanel) -> Option<List> {
         | ActivityPanel::Workspaces
         | ActivityPanel::Usage
         | ActivityPanel::Traces
+        | ActivityPanel::Pods
         | ActivityPanel::Memory
         | ActivityPanel::Bots
         | ActivityPanel::Library => None,

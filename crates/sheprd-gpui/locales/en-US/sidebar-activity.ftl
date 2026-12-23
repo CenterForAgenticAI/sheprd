@@ -14,6 +14,7 @@ sidebar-activity-bots = Bots
 sidebar-activity-ports = Ports
 sidebar-activity-usage = Usage
 sidebar-activity-traces = Traces
+sidebar-activity-pods = Pods
 sidebar-activity-memory = Memory
 sidebar-activity-library = Library
 sidebar-activity-settings = Settings

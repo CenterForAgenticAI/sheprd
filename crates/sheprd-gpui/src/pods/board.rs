@@ -1,13 +1,17 @@
-//! Live pod view. Merge the rosters already received over attached chat
+//! The Pods section of the activity bar, listed while Labs → Virtual pods
+//! is on. It merges the rosters already received over attached chat
 //! connections. Only an actual reporting chat supplies a navigation target.
-use super::*;
+// i18n: migrated
+use crate::i18n::fl;
 use crate::{
-    config::corners, fonts::StyledFont, notifications::safe_text, orchestrator::Look,
+    SheprdWindow, config::corners, fonts::StyledFont, notifications::safe_text, orchestrator::Look,
     sidebar::AgentTarget,
 };
+use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
     EndpointId, RailCheckItem, RailComponent, RailPanel, RailTone, rail::POD_PANEL,
 };
+use sheprd_control_protocol::ActivityPanel;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
@@ -15,9 +19,10 @@ use std::{
 
 const MAX_GROUPS: usize = 100;
 
+/// The section's state, kept for the window's life so a filter or a
+/// folded group survives leaving the section.
 #[derive(Default)]
-pub(super) struct Board {
-    pub(super) visible: bool,
+pub(crate) struct Board {
     filter: FilterBy,
     folded: BTreeSet<String>,
     groups: BTreeMap<String, Roster>,
@@ -108,29 +113,31 @@ fn collect(groups: &mut BTreeMap<String, Roster>, panel: &RailPanel, destination
 }
 
 impl SheprdWindow {
+    /// Shows the Pods section with every group, as the Agents header's
+    /// Pods link asks.
     pub(crate) fn open_pods(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.config.features.virtual_pods || !self.activity_bar_leads() {
             return;
         }
-        self.ensure_traces_page(cx);
-        if let Some(page) = self.traces.page.as_mut() {
-            page.pods.visible = true;
-            page.pods.next = None;
-            page.pods.filter = FilterBy::All;
-            page.pods.scroll.set_offset(Point::default());
-        }
-        self.show_activity_panel(ActivityPanel::Traces, window, cx);
+        let board = &mut self.pod_board;
+        board.next = None;
+        board.filter = FilterBy::All;
+        board.scroll.set_offset(Point::default());
+        self.show_activity_panel(ActivityPanel::Pods, window, cx);
         self.refresh_pods(cx);
     }
 
-    pub(super) fn refresh_pods(&mut self, cx: &mut Context<Self>) {
+    /// Runs every window tick: rebuilds the groups at most once a second
+    /// while the section shows.
+    pub(crate) fn poll_pods(&mut self, cx: &mut Context<Self>) {
+        if self.activity_section() == Some(ActivityPanel::Pods) {
+            self.refresh_pods(cx);
+        }
+    }
+
+    fn refresh_pods(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
-        if !self
-            .traces
-            .page
-            .as_ref()
-            .is_some_and(|p| p.pods.visible && p.pods.next.is_none_or(|next| next <= now))
-        {
+        if self.pod_board.next.is_some_and(|next| next > now) {
             return;
         }
         let mut groups = BTreeMap::new();
@@ -166,14 +173,12 @@ impl SheprdWindow {
             };
             collect(&mut groups, panel, &dest);
         }
-        if let Some(page) = &mut self.traces.page {
-            let board = &mut page.pods;
-            board.next = Some(now + Duration::from_secs(1));
-            if board.groups != groups {
-                board.folded.retain(|key| groups.contains_key(key));
-                board.groups = groups;
-                cx.notify();
-            }
+        let board = &mut self.pod_board;
+        board.next = Some(now + Duration::from_secs(1));
+        if board.groups != groups {
+            board.folded.retain(|key| groups.contains_key(key));
+            board.groups = groups;
+            cx.notify();
         }
     }
 
@@ -193,12 +198,14 @@ impl SheprdWindow {
         self.open_listed_agent(&dest.host, &dest.target, window, cx);
     }
 
-    pub(super) fn pods_view(
-        &self,
-        look: &Look,
-        board: &Board,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// The section, across the window's body.
+    pub(crate) fn render_pods_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = &Look {
+            theme: self.theme.clone(),
+            ui: self.config.ui.clone(),
+            mono: self.config.terminal.clone(),
+        };
+        let board = &self.pod_board;
         let theme = &look.theme;
         let filters = [
             (FilterBy::All, fl!("traces-pods-all")),
@@ -218,11 +225,9 @@ impl SheprdWindow {
                         .child(label)
                         .child(count.to_string())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(page) = &mut this.traces.page {
-                                page.pods.filter = filter;
-                                page.pods.scroll.set_offset(Point::default());
-                                cx.notify();
-                            }
+                            this.pod_board.filter = filter;
+                            this.pod_board.scroll.set_offset(Point::default());
+                            cx.notify();
                         }))
                 }));
         let mut shown: Vec<_> = board
@@ -238,29 +243,9 @@ impl SheprdWindow {
             )
         });
         let header = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div().flex().items_center().gap_3().child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(look.ui.size + 7.))
-                        .child(fl!("traces-pods-title")),
-                ),
-            )
-            .child(
-                look.compact_button("pods-sessions", fl!("traces-pods-sessions"))
-                    .debug_selector(|| "pods-sessions".into())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(page) = &mut this.traces.page {
-                            page.pods.visible = false;
-                            cx.notify();
-                        }
-                    })),
-            );
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(look.ui.size + 7.))
+            .child(fl!("traces-pods-title"));
         let empty = if board.groups.is_empty() {
             fl!("traces-pods-empty")
         } else {
@@ -368,12 +353,10 @@ impl SheprdWindow {
                 .text_color(rgb(theme.subtext())),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(page) = &mut this.traces.page {
-                    if !page.pods.folded.remove(&key) {
-                        page.pods.folded.insert(key.clone());
-                    }
-                    cx.notify();
+                if !this.pod_board.folded.remove(&key) {
+                    this.pod_board.folded.insert(key.clone());
                 }
+                cx.notify();
             }));
         div()
             .min_w_0()
@@ -480,8 +463,7 @@ impl SheprdWindow {
 
 #[cfg(any(test, feature = "integration-test"))]
 impl Board {
-    pub(super) fn fixture(&mut self) {
-        self.visible = true;
+    pub(crate) fn fixture(&mut self) {
         self.next = Some(Instant::now() + Duration::from_secs(60));
         self.groups.clear();
         #[rustfmt::skip]

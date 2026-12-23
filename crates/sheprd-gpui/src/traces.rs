@@ -15,7 +15,6 @@ mod detail;
 mod host_filter;
 pub(crate) mod model;
 mod overlap;
-mod pods;
 pub(crate) mod replication;
 pub(crate) mod service;
 mod view;
@@ -50,7 +49,6 @@ pub(crate) enum Detail {
 
 /// The section's own state, made the first time it shows.
 pub(crate) struct Page {
-    pods: pods::Board,
     overlap: overlap::Panel,
     activity: Option<Result<Vec<sheprd_traces::Activity>, std::sync::Arc<sheprd_traces::Error>>>,
     activity_task: Option<Task<()>>,
@@ -165,7 +163,6 @@ impl SheprdWindow {
             cx.notify();
         });
         self.traces.page = Some(Page {
-            pods: Default::default(),
             overlap: Default::default(),
             activity: None,
             activity_task: None,
@@ -186,16 +183,8 @@ impl SheprdWindow {
     /// Runs every window tick: takes a new snapshot from the watcher, and
     /// keeps the page while the section shows.
     pub(crate) fn poll_traces(&mut self, cx: &mut Context<Self>) {
-        if !self.config.features.virtual_pods
-            && let Some(page) = self.traces.page.as_mut()
-            && page.pods.visible
-        {
-            page.pods = Default::default();
-            cx.notify();
-        }
         if self.activity_section() == Some(ActivityPanel::Traces) {
             self.ensure_traces_page(cx);
-            self.refresh_pods(cx);
             self.poll_overlap(cx);
             if self.traces.page.as_ref().is_some_and(|page| {
                 (page.activity.is_none() || page.activity_dirty) && page.activity_task.is_none()
