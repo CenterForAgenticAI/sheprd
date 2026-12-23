@@ -236,7 +236,6 @@ impl SheprdWindow {
         self.ensure_traces_page(cx);
         let id = session.id.clone();
         if let Some(page) = &mut self.traces.page {
-            page.pods.visible = false;
             page.overlap.reset();
             page.selected = Some(id.clone());
             page.selected_session = Some(session);
