@@ -164,7 +164,7 @@ private struct MCPSetup: View {
                 if form.redacted { Text("Only the target, name and arguments were kept. Re-enter authentication on the computer.") }
                 Section(form.command ? "Local command" : "Streamable HTTP") {
                     TextField("Server name", text: $form.name)
-                    TextField(form.command ? "Executable" : "HTTPS URL", text: $form.target)
+                    TextField(form.command ? "Executable" : "URL", text: $form.target)
                     if form.command {
                         TextField("Arguments as a JSON array", text: $form.args, axis: .vertical)
                         TextField("Secret variable names, comma separated", text: $form.secretNames)

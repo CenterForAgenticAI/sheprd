@@ -1,7 +1,9 @@
 //! MCP gateway preferences. All store, process and network work runs off the UI thread.
+pub(super) mod form;
 mod render;
+mod render_form;
 
-use super::{SettingsWindow, providers::provider_input};
+use super::SettingsWindow;
 use crate::{
     cli::control::McpClient, control::protocol::app::McpAction, i18n::fl, search_input::SearchInput,
 };
@@ -13,6 +15,15 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+/// Where the running task's progress or failure shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Place {
+    #[default]
+    Page,
+    Form,
+    Row(uuid::Uuid),
+}
 
 #[derive(Default)]
 pub(super) struct Page {
@@ -27,6 +38,10 @@ pub(super) struct Page {
     pub(super) auth: Auth,
     pub(super) workspace: bool,
     pub(super) editing: Option<Record>,
+    pub(super) form: form::Form,
+    /// The installed server whose details show.
+    pub(super) expanded: Option<uuid::Uuid>,
+    pub(super) place: Place,
     pub(super) confirm: Option<Record>,
     pub(super) review: Option<(String, McpAction)>,
     pub(super) imports: Vec<Server>,
@@ -51,9 +66,16 @@ pub(super) enum Task {
     Import,
     Sync,
     Put(Option<Record>, Box<Record>),
+    /// The form: the record, then its secret. `connect` signs in or tests
+    /// the connection afterwards.
+    Save {
+        old: Option<Record>,
+        next: Box<Record>,
+        secret: Option<SecretString>,
+        connect: bool,
+    },
     Probe(Record),
     Forget(Record),
-    Secret(Record, SecretString),
     Login(Record),
     Copy(McpClient),
 }
@@ -68,6 +90,14 @@ struct Loaded {
     store_error: Option<String>,
     count: Option<(String, usize)>,
     copy: Option<String>,
+    saved: Option<Saved>,
+}
+
+/// A record the form wrote. Its secret can still have failed.
+struct Saved {
+    record: Record,
+    error: Option<String>,
+    connect: bool,
 }
 
 fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
@@ -75,6 +105,7 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
     let mut imports = None;
     let mut count = None;
     let mut copy = None;
+    let mut saved = None;
     match task {
         Task::Load => {}
         Task::Accept(_) => return Err(Error::Invalid),
@@ -92,7 +123,25 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
         })?,
         Task::Put(old, next) => c.edit(|s| s.put(old.as_ref(), *next))?,
         Task::Forget(r) => c.forget(&r)?,
-        Task::Secret(r, value) => c.save_secret(&r, value)?,
+        Task::Save {
+            old,
+            next,
+            secret,
+            connect,
+        } => {
+            let id = next.id;
+            c.edit(|s| s.put(old.as_ref(), *next))?;
+            let record = c.read()?.active().find(|r| r.id == id).cloned();
+            let record = record.ok_or(Error::Changed)?;
+            let error = secret
+                .and_then(|secret| c.save_secret(&record, secret).err())
+                .map(|error| error.to_string());
+            saved = Some(Saved {
+                record,
+                error,
+                connect,
+            });
+        }
         Task::Login(_) => return Err(Error::Invalid),
     }
     let settings = c.read()?;
@@ -125,6 +174,7 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
         imports,
         count,
         copy,
+        saved,
     })
 }
 
@@ -147,39 +197,9 @@ pub(super) fn server_target_summary(server: &Server) -> String {
     }
 }
 
-pub(super) fn labels() -> [String; 8] {
-    [
-        fl!("settings-mcp-name"),
-        fl!("settings-mcp-target"),
-        fl!("settings-mcp-args"),
-        fl!("settings-mcp-agents"),
-        fl!("settings-mcp-tools"),
-        fl!("settings-mcp-header"),
-        fl!("settings-mcp-secret"),
-        fl!("settings-mcp-search"),
-    ]
-}
-
 impl SettingsWindow {
     pub(super) fn open_gateway(&mut self, cx: &mut Context<Self>) {
-        if self.gateway.fields.is_empty() {
-            for (i, label) in labels().into_iter().enumerate() {
-                self.gateway.fields.push(provider_input(
-                    move || label.clone(),
-                    "",
-                    i == 6,
-                    &self.config,
-                    &self.theme,
-                    cx,
-                ));
-            }
-            cx.subscribe(
-                &self.gateway.fields[7],
-                |_, _, _: &crate::search_input::Changed, cx| cx.notify(),
-            )
-            .detach();
-            self.gateway.auth = Auth::Oauth;
-        }
+        self.init_gateway_fields(cx);
         self.gateway_task(Task::Load, cx)
     }
 
@@ -275,11 +295,27 @@ impl SettingsWindow {
     }
 
     pub(super) fn gateway_task(&mut self, task: Task, cx: &mut Context<Self>) {
+        let place = match &task {
+            Task::Put(Some(r), _) | Task::Probe(r) | Task::Forget(r) | Task::Login(r) => {
+                Place::Row(r.id)
+            }
+            _ => Place::Page,
+        };
+        self.gateway_task_at(place, task, cx);
+    }
+
+    fn gateway_task_at(&mut self, place: Place, task: Task, cx: &mut Context<Self>) {
         if self.gateway.busy || !self.reads_provider_credentials(cx) {
             return;
         }
-        let reset = matches!(&task, Task::Put(..) | Task::Secret(..));
+        // A finished sign-in is worth little until the server answers.
+        let login = match &task {
+            Task::Login(r) => Some(r.id),
+            _ => None,
+        };
         self.gateway.busy = true;
+        self.gateway.place = place;
+        self.gateway.form.error = None;
         self.gateway.error = None;
         self.gateway.status = Some(match task {
             Task::Load | Task::Import => fl!("settings-mcp-loading"),
@@ -364,6 +400,8 @@ impl SettingsWindow {
                     .await;
             }
             let _ = this.update(cx, |view, cx| {
+                let mut next = None;
+                let mut close = false;
                 let state = &mut view.gateway;
                 state.busy = false;
                 state.cancel = None;
@@ -398,114 +436,63 @@ impl SettingsWindow {
                             );
                             state.status = Some(fl!("settings-mcp-copied"));
                         }
-                        if reset {
-                            view.fill_gateway(
-                                None,
-                                Server {
-                                    auth: Auth::Oauth,
-                                    ..Server::default()
-                                },
-                                None,
-                                cx,
-                            );
+                        if let Some(saved) = data.saved {
+                            if let Some(error) = saved.error {
+                                // The record exists now: retrying must
+                                // replace it, not add it again.
+                                state.editing = Some(saved.record);
+                                state.error = Some(error);
+                            } else {
+                                close = true;
+                                state.place = Place::Row(saved.record.id);
+                                if saved.connect && state.settings.trusted(&saved.record) {
+                                    next = Some(if saved.record.server.auth == Auth::Oauth {
+                                        Task::Login(saved.record)
+                                    } else {
+                                        Task::Probe(saved.record)
+                                    });
+                                }
+                            }
+                        } else {
+                            state.rebase_editing();
+                        }
+                        if let Some(id) = login {
+                            next = state
+                                .settings
+                                .active()
+                                .find(|r| r.id == id && r.server.enabled)
+                                .cloned()
+                                .map(Task::Probe);
                         }
                     }
                     Err(e) => state.error = Some(e.to_string()),
+                }
+                if close {
+                    view.close_gateway_form(cx);
+                }
+                if let Some(task) = next {
+                    view.gateway_task(task, cx);
                 }
                 cx.notify();
             });
         })
         .detach();
     }
+}
 
-    pub(super) fn fill_gateway(
-        &mut self,
-        editing: Option<Record>,
-        server: Server,
-        preset: Option<Preset>,
-        cx: &mut Context<Self>,
-    ) {
-        let options = server
-            .header
-            .or(server.client_id)
-            .unwrap_or_else(|| server.secret_env.join(","));
-        let args = if server.args.is_empty() {
-            String::new()
-        } else {
-            serde_json::to_string(&server.args).unwrap_or_default()
-        };
-        let values = [
-            server.name,
-            server.url.or(server.command).unwrap_or_default(),
-            args,
-            server.agents.into_iter().collect::<Vec<_>>().join(","),
-            server.tools.into_iter().collect::<Vec<_>>().join(","),
-            options,
-            String::new(),
-        ];
-        for (field, value) in self.gateway.fields.iter().zip(values) {
-            field.update(cx, |input, cx| input.set_text_quiet(&value, cx));
-        }
-        self.gateway.editing = editing;
-        self.gateway.selected_preset = preset;
-        self.gateway.auth = server.auth;
-        self.gateway.workspace = server.workspace;
-        self.gateway.error = None;
-        cx.notify()
-    }
-
-    pub(super) fn gateway_server(&self, cx: &App) -> Option<Server> {
-        let state = &self.gateway;
-        let text = |i: usize| state.fields[i].read(cx).text().trim().to_owned();
-        let list = |i| {
-            text(i)
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect::<Vec<_>>()
-        };
-        let target = text(1);
-        let http = target.contains("://");
-        let mut s = Server {
-            name: text(0),
-            auth: if http { state.auth } else { Auth::None },
-            enabled: state.editing.as_ref().is_none_or(|r| r.server.enabled),
-            agents: list(3).into_iter().collect(),
-            tools: list(4).into_iter().collect(),
-            ..Server::default()
-        };
-        if http {
-            s.url = Some(target);
-            if s.auth == Auth::Header {
-                s.header = Some(text(5))
-            }
-            if s.auth == Auth::Oauth && !text(5).is_empty() {
-                s.client_id = Some(text(5))
-            }
-        } else {
-            s.command = Some(target);
-            s.workspace = state.workspace;
-            s.secret_env = list(5);
-            if let Some(r) = &state.editing {
-                s.env = r.server.env.clone();
-            }
-            if !text(2).is_empty() {
-                s.args = serde_json::from_str(&text(2)).ok()?;
-            }
-        }
-        Some(s)
-    }
-
-    pub(super) fn gateway_save(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.gateway_server(cx) else {
-            self.gateway.error = Some(fl!("settings-mcp-args"));
-            cx.notify();
+impl Page {
+    /// Keeps an open form on its record after that record was switched on or
+    /// off. Any other change must still fail the save, as it could be
+    /// another computer's edit.
+    fn rebase_editing(&mut self) {
+        let Some(old) = &mut self.editing else { return };
+        let Some(now) = self.settings.active().find(|r| r.id == old.id) else {
             return;
         };
-        let old = self.gateway.editing.clone();
-        let mut next = old.clone().unwrap_or_else(|| Record::new(s.clone()));
-        next.server = s;
-        self.gateway_task(Task::Put(old, Box::new(next)), cx);
+        let mut switched = old.server.clone();
+        switched.enabled = now.server.enabled;
+        if switched == now.server {
+            *old = now.clone();
+        }
     }
 }

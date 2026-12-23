@@ -11,38 +11,48 @@ For browser automation (**Playwright MCP** and **Browser MCP**), open
 or open their extension and setup links. Both write to the same gateway
 configuration managed here.
 
-1. Pick a recommended provider, import a server, or enter a name and a
-   Streamable HTTP endpoint or executable. Use letters, digits, hyphens and
-   underscores in the name. Reserve `__` for the tool separator and avoid a
-   trailing underscore. HTTP requires HTTPS except on loopback.
-2. For an executable, enter arguments as a JSON array, for example
-   `["--stdio"]`. Use **Run in the chat folder** for servers that depend on
-   the project directory. Other servers start in your home directory.
+1. Pick a recommended provider, import a server, or choose **Add server…**.
+   For a **Remote URL**, enter the Streamable HTTP endpoint. Remote servers
+   require HTTPS. Plain HTTP works on loopback and the local network: a
+   private IP address, a one-word host name, or a name ending in `.local`,
+   `.lan`, `.internal` or `.home.arpa`. It is not encrypted, so use it only
+   on a network you trust.
+2. For a **Local command**, enter the whole command line, with quotes around
+   arguments that contain spaces. Backslashes are plain characters. No shell
+   runs it, so variables and `~` are not expanded. Turn on **Run in the chat
+   folder** for servers that depend on the project directory. Other servers
+   start in your home directory.
    A command runs with your account's permissions. Review the executable,
    arguments and environment before allowing it, especially on another host.
-   Commands that receive secrets require an absolute executable path. If
+   Secret environment variables require an absolute executable path. If
    you run an interpreter, use a trusted absolute path for the script too.
    Only run these commands in folders whose contents you trust.
-3. Optionally restrict agents and tools with comma-separated names such as
-   `claude,codex` and `search,get_issue`. Use the upstream tool names without
-   the server prefix. Tool names can include dots, hyphens, underscores and
-   ASCII letters and digits, up to 128 characters. Empty lists allow all.
+3. Keep the suggested name or enter one, using letters, digits, hyphens and
+   underscores. Reserve `__` for the tool separator and avoid a trailing
+   underscore.
+4. For a URL, choose the authentication. With **OAuth**, your browser opens
+   on this computer after you add the server. Sheprd registers itself, or
+   identifies itself with <https://sheprd.org/oauth/client.json> on servers
+   such as Home Assistant that read a client metadata document. Those servers
+   need internet access to fetch it. If your provider supports neither, enter
+   a public client ID under **More options**. Sheprd checks the
+   resource and issuer in discovery documents and connects directly for
+   OAuth, bypassing proxy settings. OAuth requires public HTTPS destinations
+   except at the exact origin of a configured IP address, localhost or
+   local network HTTP URL.
+   For a bearer token or custom header, enter the token in the same form. A
+   custom header name must begin with `X-`.
+5. Under **More options**, optionally restrict agents and tools with
+   comma-separated names such as `claude,codex` and `search,get_issue`. Use
+   the upstream tool names without the server prefix. Tool names can include
+   dots, hyphens, underscores and ASCII letters and digits, up to 128
+   characters. Empty lists allow all.
    Use `custom` for a custom ACP command and `external` for terminal clients.
    These filters control what Sheprd presents. They do not isolate programs
    running as your OS user.
-4. Choose authentication and **Save**. Use **Sign in** on the saved row for
-   OAuth. Complete sign-in in your browser on this computer. Enter a public
-   client ID before saving if your provider requires one. Sheprd checks the
-   resource and issuer in discovery documents and connects directly for
-   OAuth, bypassing proxy settings. OAuth requires public HTTPS destinations
-   except at the exact origin of a configured IP address or localhost URL.
-5. For a bearer token or custom header, select **Edit** on the saved row.
-   Enter the secret in the masked field and choose **Sign in**. A custom
-   header name must begin with `X-`. For a command, save the list of secret
-   variable names first, then supply their values as a JSON object in that
-   same field. Only the launched server receives those environment values.
-6. Select **Test connection** to list the available tools. This can start
-   the executable. A workspace-specific server is tested in the home
+6. Sheprd signs in or connects as soon as you add an enabled server, which can
+   start the executable. Expand its row to see its tools or to **Test
+   connection** again. A workspace-specific server is tested in the home
    directory. Start a new chat or switch agents if this is your first
    enabled server. Existing gateways notify clients when settings change.
    Native agents without MCP support cannot use the gateway.
@@ -73,15 +83,15 @@ the page. The client starts `sheprd mcp gateway` on standard input and output.
 
 ## Use a sign-in on another computer
 
-1. Enable **Turn on fleet sync** on both computers. Both need a running
+1. Turn on **Sync shared servers with the fleet** on both computers. Both need a running
    Sheprd remote-control daemon, fleet membership and a build that supports
    MCP sync. Allow a sync cycle (normally 30 seconds), then choose **Refresh**.
-2. On the computer holding your sign-in, select **Share with fleet** on the
-   server. This makes the configuration available to fleet computers and
+2. On the computer holding your sign-in, expand the server and select
+   **Share with fleet**. This makes the configuration available to fleet computers and
    allows eligible computers to request temporary access tokens. Peers also
    exchange which shared targets connected recently. Share
    only with a fleet you trust. Enablement, edits and removal also sync.
-3. On the receiving computer, refresh, choose **Edit**, inspect the server
+3. On the receiving computer, refresh, choose **Review**, inspect the server
    and choose **Approve on this computer**. Approval stays local and cannot
    undo another computer’s edits or removals. Remote changes can require
    approval again. Install any executable locally. Enter static API keys,
@@ -114,7 +124,7 @@ sign-ins. On a borrowing computer it also withdraws local approval.
 Previously issued access tokens can remain valid until expiry. Revoke them
 at the provider if you need immediate revocation.
 
-**Pause fleet sync** stops exchanges on this host. It does not erase copies
+Turning off fleet sync stops exchanges on this host. It does not erase copies
 already received by other computers. You can still disable or remove a
 shared server locally while paused. Those changes sync when you resume,
 subject to the usual version ordering for concurrent edits.

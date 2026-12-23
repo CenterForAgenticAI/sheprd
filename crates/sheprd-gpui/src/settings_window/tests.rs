@@ -37,6 +37,8 @@ mod launch_at_login;
 mod layout_drafts;
 mod load_save;
 mod macos_navigation;
+#[cfg(feature = "mcp")]
+mod mcp_settings;
 mod navigation_groups;
 mod navigation_resize;
 mod navigation_scroll;

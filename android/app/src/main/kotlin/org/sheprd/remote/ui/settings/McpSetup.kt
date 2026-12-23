@@ -112,7 +112,7 @@ internal fun McpSetup(s: McpSession, data: McpOverview, source: String, done: ()
     if (form.redacted) Text("Only the target, name and arguments were kept. Re-enter authentication on the computer.")
     SettingsSectionHeader(if (form.command) "Local command" else "Streamable HTTP")
     FilledField(form.name, { draft = form.copy(name = it) }, "Server name", Modifier.fillMaxWidth())
-    FilledField(form.target, { draft = form.copy(target = it) }, if (form.command) "Executable" else "HTTPS URL", Modifier.fillMaxWidth())
+    FilledField(form.target, { draft = form.copy(target = it) }, if (form.command) "Executable" else "URL", Modifier.fillMaxWidth())
     if (form.command) {
         Text("Arguments as a JSON array")
         FilledField(form.args, { draft = form.copy(args = it) }, "[]", Modifier.fillMaxWidth())
