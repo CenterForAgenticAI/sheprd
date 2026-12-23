@@ -1,6 +1,7 @@
 """Publishing contracts for website/site, the page Netlify serves at sheprd.org."""
 from html.parser import HTMLParser
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -49,6 +50,17 @@ class Page(HTMLParser):
 
 
 class WebsiteTests(unittest.TestCase):
+    def test_oauth_client_document_matches_the_app(self):
+        source = (ROOT / "crates/sheprd-mcp/src/client/oauth.rs").read_text()
+        client_id = re.search(r'CLIENT_METADATA_URL: &str = "([^"]+)"', source).group(1)
+        path = urlsplit(client_id).path
+        document = json.loads((WEBSITE / path.lstrip("/")).read_text())
+        self.assertEqual(document["client_id"], client_id)
+        self.assertIn('format!("http://127.0.0.1:{port}/callback")', source)
+        self.assertEqual(document["redirect_uris"], ["http://127.0.0.1/callback"])
+        self.assertEqual(document["token_endpoint_auth_method"], "none")
+        self.assertIn(path + "\n  Content-Type: application/json", (WEBSITE / "_headers").read_text())
+
     def test_netlify_builds_website_site_from_its_own_config(self):
         config = tomllib.loads((ROOT / "website/netlify.toml").read_text())
         self.assertEqual(config["build"]["publish"], "site")

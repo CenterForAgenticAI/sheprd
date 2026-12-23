@@ -1,6 +1,6 @@
 //! The gateway owns its settings file. Fleet updates never edit unrelated preferences.
 use super::{Error, Result};
-use crate::client::validate_api_url;
+use crate::client::validate_server_url;
 use serde::{Deserialize, Serialize};
 use sheprd_client::{local_path, settings_files};
 use std::{
@@ -63,7 +63,7 @@ impl Server {
         }
         match (&self.url, &self.command) {
             (Some(url), None) => {
-                validate_api_url(url)?;
+                validate_server_url(url)?;
                 if !self.args.is_empty()
                     || !self.env.is_empty()
                     || !self.secret_env.is_empty()

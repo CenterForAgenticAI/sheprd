@@ -27,6 +27,10 @@ fn settings_are_atomic_and_enforce_unique_names() {
     assert_eq!(cfg.read().unwrap().find("issues").unwrap(), &original);
     for url in [
         "http://example.org",
+        "http://1.1.1.1/mcp",
+        "http://local.example.org/mcp",
+        "http://0.0.0.0/mcp",
+        "http://user:secret@ha.local/mcp",
         "https://user:secret@example.org",
         "https://example.org/?token=x",
         "file:///tmp/x",
@@ -34,6 +38,17 @@ fn settings_are_atomic_and_enforce_unique_names() {
         let mut s = original.server.clone();
         s.url = Some(url.into());
         assert!(s.validate().is_err());
+    }
+    for url in [
+        "http://ha.local:8123/api/mcp",
+        "http://homeassistant:8123/api/mcp",
+        "http://192.168.1.49:8123/api/mcp",
+        "http://[fd00::1]:8123/mcp",
+        "http://localhost:3000/mcp",
+    ] {
+        let mut s = original.server.clone();
+        s.url = Some(url.into());
+        assert!(s.validate().is_ok(), "{url}");
     }
     for name in ["a__b", "a_"] {
         let mut invalid = original.clone();

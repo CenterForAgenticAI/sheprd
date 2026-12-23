@@ -1,6 +1,6 @@
 //! OAuth follows URLs from untrusted discovery documents. Keep the user's
 //! explicit local origin separate from everything learned during discovery.
-use super::{Error, Result, http, validate_api_url};
+use super::{Error, Result, http, local_ip, validate_api_url, validate_server_url};
 use std::{net::IpAddr, time::Duration};
 use ureq::{
     config::Config,
@@ -14,24 +14,49 @@ use url::{Host, Url};
 
 #[derive(Debug)]
 pub(super) struct Destination {
-    // Only a literal address or explicit localhost can opt into a private
-    // destination. DNS names cannot turn into private hosts on a later lookup.
-    local: Option<(url::Origin, Option<IpAddr>)>,
+    // Only a literal address, explicit localhost or a local network name over
+    // HTTP can opt into a private destination. Other DNS names cannot turn into
+    // private hosts on a later lookup, nor local names into public ones.
+    local: Option<(url::Origin, Local)>,
+}
+
+#[derive(Debug)]
+enum Local {
+    Loopback,
+    Address(IpAddr),
+    Network,
 }
 
 impl Destination {
     pub(super) fn new(resource: Option<&str>) -> Result<Self> {
         let mut local = None;
         if let Some(raw) = resource {
-            let url = Url::parse(&validate_api_url(raw)?).map_err(|_| Error::InvalidApiUrl)?;
+            let url = Url::parse(&validate_server_url(raw)?).map_err(|_| Error::InvalidApiUrl)?;
             match url.host() {
-                Some(Host::Domain("localhost")) => local = Some((url.origin(), None)),
-                Some(Host::Ipv4(ip)) => local = Some((url.origin(), Some(ip.into()))),
-                Some(Host::Ipv6(ip)) => local = Some((url.origin(), Some(ip.into()))),
+                Some(Host::Domain("localhost")) => local = Some((url.origin(), Local::Loopback)),
+                Some(Host::Ipv4(ip)) => local = Some((url.origin(), Local::Address(ip.into()))),
+                Some(Host::Ipv6(ip)) => local = Some((url.origin(), Local::Address(ip.into()))),
+                // Validation let HTTP through only for a local network name.
+                Some(Host::Domain(_)) if url.scheme() == "http" => {
+                    local = Some((url.origin(), Local::Network));
+                }
                 _ => {}
             }
         }
         Ok(Self { local })
+    }
+
+    /// Checks a URL learned during discovery. Plain HTTP beyond loopback is
+    /// accepted only at the origin the person configured.
+    pub(super) fn endpoint(&self, raw: &str) -> Result<String> {
+        validate_api_url(raw).or_else(|error| {
+            let valid = validate_server_url(raw)?;
+            let url = Url::parse(&valid).map_err(|_| Error::InvalidApiUrl)?;
+            match &self.local {
+                Some((origin, _)) if *origin == url.origin() => Ok(valid),
+                _ => Err(error),
+            }
+        })
     }
 
     pub(super) fn agent(self, custom: bool, timeout: Duration) -> ureq::Agent {
@@ -41,10 +66,14 @@ impl Destination {
     }
 
     fn allows(&self, url: &Url, ip: IpAddr) -> bool {
-        if let Some((origin, literal)) = &self.local
+        if let Some((origin, local)) = &self.local
             && url.origin() == *origin
         {
-            return literal.map_or_else(|| ip.is_loopback(), |expected| expected == ip);
+            return match local {
+                Local::Loopback => ip.is_loopback(),
+                Local::Address(expected) => *expected == ip,
+                Local::Network => local_ip(ip),
+            };
         }
         url.scheme() == "https" && sheprd_relay::endpoint::public(ip)
     }
@@ -109,6 +138,28 @@ mod tests {
         assert!(local.allows(&Url::parse("http://127.0.0.1:1234/auth").unwrap(), ip));
         assert!(!local.allows(&Url::parse("http://127.0.0.1:4321/auth").unwrap(), ip));
         assert!(!local.allows(&auth, ip));
+    }
+
+    #[test]
+    fn local_network_server_keeps_http_to_its_own_origin() {
+        let ip = |raw: &str| raw.parse::<IpAddr>().unwrap();
+        let url = |raw| Url::parse(raw).unwrap();
+        let named = Destination::new(Some("http://ha.local:8123/api/mcp")).unwrap();
+        let token = "http://ha.local:8123/auth/token";
+        assert_eq!(named.endpoint(token).unwrap(), token);
+        assert!(named.allows(&url(token), ip("192.168.1.49")));
+        assert!(!named.allows(&url(token), ip("1.1.1.1")));
+        for other in ["http://ha.local/token", "http://nas.local:8123/token"] {
+            assert!(named.endpoint(other).is_err());
+            assert!(!named.allows(&url(other), ip("192.168.1.49")));
+        }
+        let literal = Destination::new(Some("http://192.168.1.49:8123/mcp")).unwrap();
+        let token = "http://192.168.1.49:8123/token";
+        assert!(literal.endpoint(token).is_ok());
+        assert!(literal.allows(&url(token), ip("192.168.1.49")));
+        let public = Destination::new(Some("https://example.org/mcp")).unwrap();
+        assert!(public.endpoint(token).is_err());
+        assert!(public.endpoint("https://auth.example.org/token").is_ok());
     }
 
     #[test]

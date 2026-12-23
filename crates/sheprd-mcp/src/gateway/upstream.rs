@@ -244,7 +244,14 @@ impl Upstream {
         let changes = Arc::default();
         let transport = if r.server.url.is_some() {
             Transport::Http {
-                agent: if r.server.auth == Auth::Oauth {
+                // Plain HTTP must stay on the local network, whatever its
+                // name resolves to, and never pass through a proxy.
+                agent: if r.server.auth == Auth::Oauth
+                    || r.server
+                        .url
+                        .as_deref()
+                        .is_some_and(|url| crate::client::validate_api_url(url).is_err())
+                {
                     crate::client::oauth::agent(r.server.url.as_deref(), true)?
                 } else {
                     http::build_agent(true, TIMEOUT)

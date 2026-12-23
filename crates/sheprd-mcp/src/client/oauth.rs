@@ -1,7 +1,5 @@
 //! Native OAuth with PKCE and a loopback callback.
-use super::{
-    Error, Result, SavedCredential, destination::Destination, http::read_bounded, validate_api_url,
-};
+use super::{Error, Result, SavedCredential, destination::Destination, http::read_bounded};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{Duration as ChronoDuration, Utc};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -23,12 +21,20 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 /// the code may still follow the error.
 const ERROR_GRACE: Duration = Duration::from_secs(15);
 
+/// Sheprd's client ID for authorization servers that read a client ID metadata
+/// document instead of registering clients. Published from
+/// `website/site/oauth/client.json`; its redirect URI has no port because
+/// RFC 8252 servers accept any port on loopback.
+const CLIENT_METADATA_URL: &str = "https://sheprd.org/oauth/client.json";
+
 /// Discovered OAuth authorization server endpoints and the scopes to ask for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OAuthMetadata {
     pub authorization_endpoint: String,
     pub token_endpoint: String,
     pub registration_endpoint: Option<String>,
+    /// Whether the server accepts a metadata document URL as the client ID.
+    pub client_metadata_document: bool,
     /// Space-separated scopes to request at registration and authorization.
     pub scope: String,
 }
@@ -66,7 +72,8 @@ pub fn metadata(
     custom_server: bool,
 ) -> Result<OAuthMetadata> {
     let agent = agent(Some(resource), custom_server)?;
-    let auth_base = validate_api_url(auth_server)?;
+    let destination = Destination::new(Some(resource))?;
+    let auth_base = destination.endpoint(auth_server)?;
     let as_url = well_known(&auth_base, "oauth-authorization-server")?;
     let meta = fetch_json(&agent, &as_url)
         .map_err(|e| Error::OAuth(format!("authorization server discovery failed: {e}")))?;
@@ -82,12 +89,13 @@ pub fn metadata(
     let registration_endpoint = meta
         .get("registration_endpoint")
         .and_then(Value::as_str)
-        .map(validate_api_url)
+        .map(|url| destination.endpoint(url))
         .transpose()?;
     Ok(OAuthMetadata {
-        authorization_endpoint: validate_api_url(authorization_endpoint)?,
-        token_endpoint: validate_api_url(token_endpoint)?,
+        authorization_endpoint: destination.endpoint(authorization_endpoint)?,
+        token_endpoint: destination.endpoint(token_endpoint)?,
         registration_endpoint,
+        client_metadata_document: meta["client_id_metadata_document_supported"] == true,
         scope,
     })
 }
@@ -131,7 +139,7 @@ pub fn discover(resource: &str) -> Result<OAuthMetadata> {
         .and_then(|h| h.to_str().ok())
         .and_then(challenge);
     let prm = if let Some(url) = advertised {
-        fetch_json(&agent, &validate_api_url(url)?)?
+        fetch_json(&agent, &Destination::new(Some(resource))?.endpoint(url)?)?
     } else {
         let path = well_known(resource, "oauth-protected-resource")?;
         match fetch_json(&agent, &path) {
@@ -180,6 +188,9 @@ pub fn start(
         .filter(|s| !s.is_empty())
     {
         Some(id) => id.to_owned(),
+        None if metadata.registration_endpoint.is_none() && metadata.client_metadata_document => {
+            CLIENT_METADATA_URL.to_owned()
+        }
         None => register_client(resource, &metadata, &redirect_uri, custom_server)?,
     };
 
@@ -344,8 +355,9 @@ pub fn refresh(
     else {
         return Err(Error::Authentication);
     };
-    let endpoint = validate_api_url(token_endpoint)?;
-    let agent = agent(resource.or(api_url.as_deref()), custom_server)?;
+    let configured = resource.or(api_url.as_deref());
+    let endpoint = Destination::new(configured)?.endpoint(token_endpoint)?;
+    let agent = agent(configured, custom_server)?;
     let mut form = format!(
         "grant_type=refresh_token&refresh_token={}&client_id={}",
         encode(refresh_token.expose_secret()),
@@ -633,6 +645,55 @@ mod tests {
         assert!(matches!(
             handle_callback(&mut stream, "known"),
             Ok(Callback::Ignored)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn server_without_registration_gets_the_metadata_document_client_id()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let resource = format!("{base}/mcp");
+        let document = json!({
+            "issuer": base,
+            "authorization_endpoint": format!("{base}/auth"),
+            "token_endpoint": format!("{base}/token"),
+            "client_id_metadata_document_supported": true,
+        })
+        .to_string();
+        let server = std::thread::spawn(move || -> std::io::Result<()> {
+            let (mut stream, _) = listener.accept()?;
+            let _ = stream.read(&mut [0; 4096])?;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{document}",
+                document.len()
+            )
+        });
+        let found = metadata(&resource, &base, String::new(), true)?;
+        server.join().map_err(|_| "server panicked")??;
+
+        let client_id = |metadata: &OAuthMetadata, configured| -> Result<Option<String>> {
+            let pending = start(metadata.clone(), &resource, true, configured)?;
+            let url = url::Url::parse(&pending.authorize_url).map_err(|_| Error::InvalidApiUrl)?;
+            Ok(url
+                .query_pairs()
+                .find(|(key, _)| key == "client_id")
+                .map(|(_, value)| value.into_owned()))
+        };
+        assert_eq!(
+            client_id(&found, None)?.as_deref(),
+            Some(CLIENT_METADATA_URL)
+        );
+        assert_eq!(client_id(&found, Some("mine"))?.as_deref(), Some("mine"));
+        let unsupported = OAuthMetadata {
+            client_metadata_document: false,
+            ..found
+        };
+        assert!(matches!(
+            client_id(&unsupported, None),
+            Err(Error::OAuth(_))
         ));
         Ok(())
     }
