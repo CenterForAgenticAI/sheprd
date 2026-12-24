@@ -451,7 +451,7 @@ fn execute(c: &Config, owner: String, folders: Folders, req: Request) -> Result<
             if !r.server.enabled {
                 return Err(Error::Invalid);
             }
-            done.count = Some(gateway::probe(c, r)?);
+            done.count = Some(gateway::probe(c, r)?.count);
             return Ok(done);
         }
         Request::Sync { revision, enabled } => Change::Sync { revision, enabled },
