@@ -132,7 +132,7 @@ fn secret_typed_for_a_server_never_reaches_its_replacement() {
     other.server.url = Some("https://attacker.example/mcp".into());
     let replaced = cfg.put(Some(&saved), other).unwrap();
     assert_eq!(replaced.id, saved.id);
-    assert_eq!(cfg.read().unwrap().servers, [replaced.clone()]);
+    assert_eq!(cfg.read().unwrap().servers, std::slice::from_ref(&replaced));
     assert!(matches!(
         cfg.save_secret(&saved, secrecy::SecretString::from("typed")),
         Err(Error::Changed)
