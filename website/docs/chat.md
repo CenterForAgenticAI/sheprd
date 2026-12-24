@@ -211,6 +211,8 @@ Where you cannot open files on the agent's machine, as on a phone, the agent is 
 
 ### Seeing what the agent was told
 
+With a single chat and tabs at the top, click the arrow beside the agent’s status in the title bar to reveal the chat controls. To put tabs below the window controls instead of sharing a row, choose **Settings → Tabs & panes → Header layout → Two rows**. Split panes keep their own chat controls.
+
 **As sent** in a chat's header shows the conversation as the agent received it: above each of your messages, the note that went with it, dimmed and in the terminal font, with **Copy** beside it. When the chat switched agents, the conversation handed to the new one shows there too. A message that went alone shows nothing more. Click **As sent** again to hide the notes. The agent's own system prompt, such as Claude Code's, stays inside the agent, so the chat cannot show it. A chat restored from an agent's log shows the notes the log kept.
 
 ### Changing what the agent is told

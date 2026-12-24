@@ -17,6 +17,7 @@ fn chat_header_tracks_pane_renames_and_clearing(cx: &mut TestAppContext) {
         snapshot(cursor(1, 0), vec![agent(1, "Ready.")]),
         cx,
     );
+    super::overlay::expand_header(&view, &program, cx);
     for (label, expected) in [
         (Some("First task"), Some("First task")),
         (Some("  Second task\u{202e}  "), Some("Second task")),

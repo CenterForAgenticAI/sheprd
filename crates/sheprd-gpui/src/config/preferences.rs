@@ -99,6 +99,7 @@ pub(crate) enum Preference {
     TabAgentTitle(bool),
     /// `[tab_labels] backend`: tabs draw their backend in a corner.
     TabBackend(bool),
+    HeaderLayout(HeaderLayout),
     /// `tab_layout`: how tab strips draw their tabs.
     TabLayout(TabLayoutMode),
     /// `[undo_close_tab] enabled`: closed tabs wait before Herdr closes them.
@@ -444,6 +445,7 @@ impl Config {
                 Preference::TabBackend(value) => {
                     (Some("tab_labels"), "backend", Some(value.into()))
                 }
+                Preference::HeaderLayout(mode) => (None, "header_layout", Some(mode.name().into())),
                 Preference::TabLayout(mode) => (None, "tab_layout", Some(mode.name().into())),
                 Preference::UndoCloseTab(value) => {
                     (Some("undo_close_tab"), "enabled", Some(value.into()))

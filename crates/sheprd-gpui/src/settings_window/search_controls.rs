@@ -126,6 +126,7 @@ impl SettingsWindow {
             "general-auto-update" => c.updates.auto_update != d.updates.auto_update,
             "general-auto-update-clis" => c.updates.auto_update_clis != d.updates.auto_update_clis,
             "general-update-beta" => c.updates.channel != d.updates.channel,
+            "tabs-header-layout" => c.header_layout != d.header_layout,
             "tabs-layout" => c.tab_layout != d.tab_layout,
             "tabs-position" => {
                 shared.is_some_and(|s| s.tab_bar_position != TabBarPosition::default())
