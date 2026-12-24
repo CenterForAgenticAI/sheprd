@@ -64,6 +64,14 @@ pub struct Inventory {
     pub tools: Vec<String>,
     pub partial: bool,
 }
+/// What a connection test found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Probe {
+    pub count: usize,
+    /// The tools by their upstream names. Empty when a running gateway did the
+    /// test: it lists them in [`Connections::inventory`].
+    pub tools: Vec<String>,
+}
 pub fn connections(config: &Config) -> Result<Connections> {
     request(config, Context::Connections)
 }
@@ -96,7 +104,7 @@ pub fn reconnect(config: &Config, name: String, revision: String) -> Result<usiz
     request::<Option<usize>>(config, Context::Reconnect(name, revision))?.ok_or(Error::Remote)
 }
 /// Test the saved endpoint in the running gateway, with its own credentials.
-pub fn probe(config: &Config, r: &super::Record) -> Result<usize> {
+pub fn probe(config: &Config, r: &super::Record) -> Result<Probe> {
     let key = r.key()?;
     let name = &r.server.name;
     let connection = match Connection::connect(&address(config)?, Duration::from_secs(2)) {
@@ -107,7 +115,11 @@ pub fn probe(config: &Config, r: &super::Record) -> Result<usize> {
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
             ) =>
         {
-            return Host::new(config.clone()).probe(name, &key);
+            let tools = Host::new(config.clone()).probe(name, &key)?;
+            return Ok(Probe {
+                count: tools.len(),
+                tools,
+            });
         }
         Err(e) => return Err(e.into()),
     };
@@ -121,7 +133,10 @@ pub fn probe(config: &Config, r: &super::Record) -> Result<usize> {
         return Err(Error::Remote);
     }
     let count: Option<usize> = serde_json::from_slice(&bytes)?;
-    count.ok_or(Error::Remote)
+    Ok(Probe {
+        count: count.ok_or(Error::Remote)?,
+        tools: Vec::new(),
+    })
 }
 pub fn forward(agent: String) -> Result<()> {
     let config = Config::local()?;
@@ -206,7 +221,7 @@ fn session(host: Host, c: Connection) -> Result<()> {
             return Ok(());
         }
         Context::Probe(name, key) => {
-            let count = host.probe(&name, &key).ok();
+            let count = host.probe(&name, &key).ok().map(|tools| tools.len());
             serde_json::to_writer(&mut writer, &count)?;
             writer.write_all(b"\n")?;
             writer.flush()?;

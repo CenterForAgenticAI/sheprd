@@ -347,6 +347,18 @@ impl Config {
         let _lock = self.lock("mcp.lock")?;
         self.edit_locked(change)
     }
+    /// Writes a record and returns it exactly as stored. A secret meant for it
+    /// can then never reach a target that replaced it in the meantime.
+    pub fn put(&self, previous: Option<&Record>, next: Record) -> Result<Record> {
+        let id = next.id;
+        self.edit(|s| {
+            s.put(previous, next)?;
+            s.active()
+                .find(|r| r.id == id)
+                .cloned()
+                .ok_or(Error::Changed)
+        })
+    }
     pub(super) fn edit_locked<T>(
         &self,
         change: impl FnOnce(&mut Settings) -> Result<T>,

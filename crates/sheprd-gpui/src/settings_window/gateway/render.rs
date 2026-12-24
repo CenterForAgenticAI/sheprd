@@ -301,13 +301,18 @@ impl SettingsWindow {
             move |v, c| v.gateway_request_remove(item.clone(), c),
         ));
         let prefix = format!("{}__", server.name);
-        let tools: BTreeSet<&str> = state
+        let mut tools: BTreeSet<&str> = state
             .connections
             .inventory
             .iter()
             .flat_map(|inventory| &inventory.tools)
             .filter_map(|tool| tool.strip_prefix(&prefix))
             .collect();
+        if tools.is_empty()
+            && let Some((_, tested)) = state.tested.get(&id).filter(|(tested, _)| tested == r)
+        {
+            tools.extend(tested.iter().map(String::as_str));
+        }
         let tools = if tools.is_empty() {
             div()
                 .text_size(px(11.))

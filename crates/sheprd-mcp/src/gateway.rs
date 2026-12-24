@@ -14,7 +14,7 @@ pub use credentials::PendingSignIn;
 pub use error::{Error, Result};
 pub use host::Host;
 mod endpoint;
-pub use endpoint::{Connections, Inventory, connections, forward, listen, probe, reconnect};
+pub use endpoint::{Connections, Inventory, Probe, connections, forward, listen, probe, reconnect};
 mod import;
 pub use import::{candidates, sourced_candidates};
 mod presets;

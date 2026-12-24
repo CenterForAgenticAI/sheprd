@@ -176,6 +176,58 @@ fn token_is_asked_for_with_the_server_and_kept_on_other_edits(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn secret_values_keep_their_spaces(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    let server = Server {
+        name: "local".into(),
+        command: Some("/opt/bin/mcp".into()),
+        secret_env: vec!["API_KEY".into()],
+        enabled: true,
+        ..Server::default()
+    };
+    open_page(&view, vec![], cx);
+    view.update(cx, |view, cx| {
+        view.fill_gateway(None, server.clone(), None, cx);
+        let (_, value) = view.gateway.form.secrets[0].clone();
+        value.update(cx, |input, cx| input.set_text_quiet(" pass word ", cx));
+        let secret = view.gateway_secret(&server, cx).unwrap().unwrap();
+        assert_eq!(
+            secrecy::ExposeSecret::expose_secret(&secret),
+            r#"{"API_KEY":" pass word "}"#
+        );
+    });
+}
+
+#[gpui::test]
+fn tools_of_a_test_without_a_gateway_show_until_the_server_changes(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    let record = Record::new(Server {
+        name: "linear".into(),
+        url: Some("https://mcp.linear.app/mcp".into()),
+        enabled: true,
+        ..Server::default()
+    });
+    let id = record.id;
+    let list: &'static str = format!("mcp-tool-list-{id}").leak();
+    open_page(&view, vec![record.clone()], cx);
+    click(cx, format!("mcp-expand-{id}").leak());
+    assert!(cx.debug_bounds(list).is_none());
+    view.update(cx, |view, cx| {
+        let tested = (record.clone(), vec!["search".to_owned()]);
+        view.gateway.tested.insert(id, tested);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds(list).is_some());
+    view.update(cx, |view, cx| {
+        view.gateway.settings.servers[0].version += 1;
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds(list).is_none());
+}
+
+#[gpui::test]
 fn installed_rows_expand_and_edit_in_place(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(skill_fixture);
     let record = Record::new(Server {

@@ -18,6 +18,9 @@ pub(super) struct Destination {
     // HTTP can opt into a private destination. Other DNS names cannot turn into
     // private hosts on a later lookup, nor local names into public ones.
     local: Option<(url::Origin, Local)>,
+    // Plain HTTP beyond loopback: anyone on the network can rewrite discovery,
+    // so nothing learned there may name another origin, HTTPS included.
+    pinned: bool,
 }
 
 #[derive(Debug)]
@@ -30,6 +33,7 @@ enum Local {
 impl Destination {
     pub(super) fn new(resource: Option<&str>) -> Result<Self> {
         let mut local = None;
+        let mut pinned = false;
         if let Some(raw) = resource {
             let url = Url::parse(&validate_server_url(raw)?).map_err(|_| Error::InvalidApiUrl)?;
             match url.host() {
@@ -42,13 +46,28 @@ impl Destination {
                 }
                 _ => {}
             }
+            pinned = url.scheme() == "http"
+                && match &local {
+                    Some((_, Local::Loopback)) => false,
+                    Some((_, Local::Address(ip))) => !ip.is_loopback(),
+                    _ => true,
+                };
         }
-        Ok(Self { local })
+        Ok(Self { local, pinned })
     }
 
     /// Checks a URL learned during discovery. Plain HTTP beyond loopback is
-    /// accepted only at the origin the person configured.
+    /// accepted only at the origin the person configured, and discovery read
+    /// over it cannot lead anywhere else.
     pub(super) fn endpoint(&self, raw: &str) -> Result<String> {
+        if self.pinned {
+            let valid = validate_server_url(raw)?;
+            let url = Url::parse(&valid).map_err(|_| Error::InvalidApiUrl)?;
+            return match &self.local {
+                Some((origin, _)) if *origin == url.origin() => Ok(valid),
+                _ => Err(Error::ForeignSignIn),
+            };
+        }
         validate_api_url(raw).or_else(|error| {
             let valid = validate_server_url(raw)?;
             let url = Url::parse(&valid).map_err(|_| Error::InvalidApiUrl)?;
@@ -75,7 +94,7 @@ impl Destination {
                 Local::Network => local_ip(ip),
             };
         }
-        url.scheme() == "https" && sheprd_relay::endpoint::public(ip)
+        !self.pinned && url.scheme() == "https" && sheprd_relay::endpoint::public(ip)
     }
 
     // A browser does its own DNS lookup. Check the destination before handing
@@ -157,6 +176,20 @@ mod tests {
         let token = "http://192.168.1.20:8123/token";
         assert!(literal.endpoint(token).is_ok());
         assert!(literal.allows(&url(token), ip("192.168.1.20")));
+        // Discovery over plain HTTP can be rewritten on the way, so it cannot
+        // send the code to another host, even over HTTPS.
+        let foreign = "https://auth.example.org/token";
+        for pinned in [&named, &literal] {
+            assert!(matches!(
+                pinned.endpoint(foreign),
+                Err(Error::ForeignSignIn)
+            ));
+            assert!(!pinned.allows(&url(foreign), ip("1.1.1.1")));
+        }
+        for loopback in ["http://localhost:3000/mcp", "http://127.0.0.1:3000/mcp"] {
+            let loopback = Destination::new(Some(loopback)).unwrap();
+            assert!(loopback.endpoint(foreign).is_ok());
+        }
         let public = Destination::new(Some("https://example.org/mcp")).unwrap();
         assert!(public.endpoint(token).is_err());
         assert!(public.endpoint("https://auth.example.org/token").is_ok());

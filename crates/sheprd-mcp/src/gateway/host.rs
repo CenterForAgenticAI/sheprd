@@ -69,14 +69,23 @@ impl Host {
             discovery: Arc::default(),
         }
     }
-    pub(super) fn probe(&self, name: &str, key: &str) -> Result<usize> {
+    /// The tools the server lists, without its name in front.
+    pub(super) fn probe(&self, name: &str, key: &str) -> Result<Vec<String>> {
         let settings = self.config.read()?;
         let record = settings.find(name)?;
         if record.key()? != key || !settings.trusted(record) || !record.server.enabled {
             return Err(Error::Changed);
         }
         let cwd = sheprd_client::local_path::home_dir().ok_or(Error::Invalid)?;
-        self.with(record, cwd, |up| Ok(up.tools.len()))
+        let prefix = format!("{name}__");
+        self.with(record, cwd, |up| {
+            Ok(up
+                .tools
+                .iter()
+                .filter_map(|tool| tool.name.strip_prefix(&prefix))
+                .map(str::to_owned)
+                .collect())
+        })
     }
     /// Discard idle upstream connections only. Never tear down a running
     /// tool call or its waiting callers on behalf of another client.

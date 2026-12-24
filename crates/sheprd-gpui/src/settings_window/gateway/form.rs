@@ -35,7 +35,7 @@ pub(in crate::settings_window) struct Form {
     pub(in crate::settings_window) error: Option<String>,
     /// Environment variables kept in the credential store: a name and a
     /// masked value each.
-    pub(super) secrets: Vec<(Entity<SearchInput>, Entity<SearchInput>)>,
+    pub(in crate::settings_window) secrets: Vec<(Entity<SearchInput>, Entity<SearchInput>)>,
     /// Environment variables an imported server keeps in the settings file.
     pub(super) env: BTreeMap<String, String>,
 }
@@ -347,7 +347,8 @@ impl SettingsWindow {
             .map(|(name, value)| {
                 (
                     name.read(cx).text().trim().to_owned(),
-                    value.read(cx).text().trim().to_owned(),
+                    // Spaces can be part of a password.
+                    value.read(cx).text().to_owned(),
                 )
             })
             .filter(|(name, _)| !name.is_empty())

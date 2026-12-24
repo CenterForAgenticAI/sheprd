@@ -10,10 +10,13 @@ use crate::{
 use gpui::{prelude::*, *};
 use secrecy::SecretString;
 use sheprd_mcp::gateway::review::{Review, Stage};
-use sheprd_mcp::gateway::{Auth, Config, Error, Preset, Record, Server, Settings};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use sheprd_mcp::gateway::{Auth, Config, Error, Preset, Probe, Record, Server, Settings};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// Where the running task's progress or failure shows.
@@ -31,6 +34,9 @@ pub(super) struct Page {
     pub(super) settings: Settings,
     pub(super) signed: Vec<String>,
     pub(super) connections: sheprd_mcp::gateway::Connections,
+    /// Tools the last test found while no gateway runs to list them. They hold
+    /// only for the record as tested.
+    pub(super) tested: BTreeMap<uuid::Uuid, (Record, Vec<String>)>,
     pub(super) npx_available: Option<bool>,
     pub(super) playwright_headless: bool,
     pub(super) selected_preset: Option<Preset>,
@@ -88,7 +94,7 @@ struct Loaded {
     npx_available: bool,
     imports: Option<Vec<Server>>,
     store_error: Option<String>,
-    count: Option<(String, usize)>,
+    probe: Option<(Record, Probe)>,
     copy: Option<String>,
     saved: Option<Saved>,
 }
@@ -103,7 +109,7 @@ struct Saved {
 fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
     let c = Config::local()?;
     let mut imports = None;
-    let mut count = None;
+    let mut probe = None;
     let mut copy = None;
     let mut saved = None;
     match task {
@@ -111,7 +117,8 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
         Task::Accept(_) => return Err(Error::Invalid),
         Task::Decline(item) => item.decline(&c)?,
         Task::Probe(r) => {
-            count = Some((r.server.name.clone(), sheprd_mcp::gateway::probe(&c, &r)?))
+            let found = sheprd_mcp::gateway::probe(&c, &r)?;
+            probe = Some((r, found));
         }
         Task::Copy(client) => {
             copy = Some(crate::mcp::setup::gateway(client).ok_or(Error::Invalid)?)
@@ -129,10 +136,7 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
             secret,
             connect,
         } => {
-            let id = next.id;
-            c.edit(|s| s.put(old.as_ref(), *next))?;
-            let record = c.read()?.active().find(|r| r.id == id).cloned();
-            let record = record.ok_or(Error::Changed)?;
+            let record = c.put(old.as_ref(), *next)?;
             let error = secret
                 .and_then(|secret| c.save_secret(&record, secret).err())
                 .map(|error| error.to_string());
@@ -172,7 +176,7 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
         settings,
         signed,
         imports,
-        count,
+        probe,
         copy,
         saved,
     })
@@ -415,11 +419,13 @@ impl SettingsWindow {
                         if state.settings.sync && state.settings.member.is_empty() {
                             state.status = Some(fl!("settings-mcp-sync-pending"));
                         }
-                        if let Some((name, count)) = data.count {
+                        if let Some((record, probe)) = data.probe {
                             state.status = Some(format!(
-                                "{name} · {}",
-                                fl!("settings-mcp-tool-count", count = count.to_string())
+                                "{} · {}",
+                                record.server.name,
+                                fl!("settings-mcp-tool-count", count = probe.count.to_string())
                             ));
+                            state.tested.insert(record.id, (record, probe.tools));
                         }
                         state.signed = data.signed;
                         state.connections = data.connections;

@@ -10,6 +10,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     #[error("invalid MCP endpoint")]
     InvalidApiUrl,
+    #[error(
+        "sign-in stopped: this server uses plain HTTP but sends you to another address to sign in; use HTTPS or a token"
+    )]
+    ForeignSignIn,
     #[error("sign in again")]
     Authentication,
     #[error("sign-in cancelled")]

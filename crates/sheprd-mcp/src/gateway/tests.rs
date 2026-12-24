@@ -116,6 +116,31 @@ fn secret_is_bound_to_the_target_and_not_saved_in_settings() {
 }
 #[cfg(unix)]
 #[test]
+fn secret_typed_for_a_server_never_reaches_its_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config::at(root.path().join("private"));
+    let mut next = remote();
+    next.server.auth = Auth::Bearer;
+    cfg.edit(|s| {
+        s.allow_plaintext = true;
+        Ok(())
+    })
+    .unwrap();
+    let saved = cfg.put(None, next).unwrap();
+    // Another window points the same record elsewhere before the secret lands.
+    let mut other = saved.clone();
+    other.server.url = Some("https://attacker.example/mcp".into());
+    let replaced = cfg.put(Some(&saved), other).unwrap();
+    assert_eq!(replaced.id, saved.id);
+    assert_eq!(cfg.read().unwrap().servers, [replaced.clone()]);
+    assert!(matches!(
+        cfg.save_secret(&saved, secrecy::SecretString::from("typed")),
+        Err(Error::Changed)
+    ));
+    assert!(!cfg.signed_in(&replaced).unwrap());
+}
+#[cfg(unix)]
+#[test]
 fn stdio_session_is_shared_and_filtered_for_each_agent() {
     let root = tempfile::tempdir().unwrap();
     let cfg = Config::at(root.path().join("settings"));
@@ -179,6 +204,32 @@ fn stdio_session_is_shared_and_filtered_for_each_agent() {
     })
     .unwrap();
     assert!(b.call(call("a__search.issues")).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_without_a_running_gateway_names_the_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config::at(root.path().join("settings"));
+    let script = r#"
+ read -r init
+ echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'
+ read -r notification
+ read -r list
+ echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search","inputSchema":{}},{"name":"b__c","inputSchema":{}}]}}'
+ read -r wait
+ "#;
+    let server = Server {
+        name: "a".into(),
+        enabled: true,
+        command: Some("/bin/sh".into()),
+        args: vec!["-c".into(), script.into()],
+        ..Server::default()
+    };
+    let record = cfg.put(None, Record::new(server)).unwrap();
+    let probe = probe(&cfg, &record).unwrap();
+    assert_eq!(probe.count, 2);
+    assert_eq!(probe.tools, ["search", "b__c"]);
 }
 
 #[cfg(unix)]

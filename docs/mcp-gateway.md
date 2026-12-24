@@ -42,7 +42,10 @@ configuration managed here.
    resource and issuer in discovery documents and connects directly for
    OAuth, bypassing proxy settings. OAuth requires public HTTPS destinations
    except at the exact origin of a configured IP address, localhost or
-   local network HTTP URL.
+   local network HTTP URL. A server reached over plain HTTP on the local
+   network must sign you in at its own address: others on the network could
+   rewrite its discovery documents to send your sign-in elsewhere. If it uses
+   a separate sign-in service, give the server HTTPS or use a token.
    For a bearer token or custom header, enter the token in the same form. A
    custom header name must begin with `X-`.
 5. Under **More options**, optionally restrict agents and tools with
