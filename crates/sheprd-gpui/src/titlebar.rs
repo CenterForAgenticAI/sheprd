@@ -164,6 +164,7 @@ impl SheprdWindow {
                     button.child(
                         div()
                             .id("titlebar-git-unopened")
+                            .map(in_bar)
                             .debug_selector(|| "titlebar-git-unopened".into())
                             .row()
                             .items_center()
@@ -192,6 +193,7 @@ impl SheprdWindow {
                             button.child(
                                 div()
                                     .id("titlebar-git-pr-link")
+                                    .map(in_bar)
                                     .debug_selector(|| "titlebar-git-pr-link".into())
                                     .row()
                                     .items_center()
@@ -300,6 +302,7 @@ impl SheprdWindow {
                 .child(
                     div()
                         .id("titlebar-git")
+                        .map(in_bar)
                         .debug_selector(|| "titlebar-git".into())
                         .relative()
                         .row()
@@ -428,6 +431,7 @@ impl SheprdWindow {
     pub(crate) fn sidebar_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("toggle-sidebar")
+            .map(in_bar)
             .debug_selector(|| "toggle-sidebar".into())
             .role(Role::Button)
             .aria_label(fl!("titlebar-sidebar"))
@@ -468,7 +472,7 @@ impl SheprdWindow {
             .row()
             .flex_none()
             .items_center()
-            .children(self.render_titlebar_chat(cx))
+            .children(self.render_titlebar_chat(cx).map(in_bar))
             .children(self.render_origin_button(window, cx))
             .children(self.render_git_button(window, cx))
             .children(self.remote_indicator(cx))
@@ -484,6 +488,7 @@ impl SheprdWindow {
                     .child(
                         div()
                             .id("titlebar-avatar")
+                            .map(in_bar)
                             .role(Role::Button)
                             .aria_label(if let Some(message) = &rate_limit {
                                 message.clone()
@@ -640,6 +645,11 @@ fn bar_content(background: Hsla, leading: Option<AnyElement>) -> Stateful<Div> {
 /// nothing else to move it. A server-drawn frame moves the window from its own
 /// title bar, so there `area` is left alone—unless the user has enabled window
 /// controls, which implies they may hide the WM's title bar.
+///
+/// Windows moves a window only from an area its hit test calls a caption, and
+/// then drags, zooms and shows the window menu by itself. GPUI cannot tell
+/// there whether the frame is hidden, as Moonframe hides it, so `area` is
+/// always one.
 pub(crate) fn movable<E: InteractiveElement>(area: E, window: &Window) -> E {
     movable_with_controls(area, window, false)
 }
@@ -651,6 +661,9 @@ pub(crate) fn movable_with_controls<E: InteractiveElement>(
     window: &Window,
     controls_enabled: bool,
 ) -> E {
+    if cfg!(windows) {
+        return area.window_control_area(WindowControlArea::Drag);
+    }
     let client = decorations::client(window);
     if !cfg!(target_os = "macos") && !client && !controls_enabled {
         return area;
@@ -671,6 +684,16 @@ pub(crate) fn movable_with_controls<E: InteractiveElement>(
         })
     } else {
         area
+    }
+}
+
+/// Marks a control inside a [`movable`] bar. On Windows it covers the bar's
+/// caption area, so the pointer over it reaches the control and not the frame.
+pub(crate) fn in_bar<E: InteractiveElement>(control: E) -> E {
+    if cfg!(windows) {
+        control.block_mouse_except_scroll()
+    } else {
+        control
     }
 }
 
