@@ -79,9 +79,9 @@ jobs:
     # iOS 26 SDK, which App Store Connect stops accepting in April 2027, and
     # the next step checks the SDK whichever runner takes the job.
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_IOS_RUNNER || '"xcode-27"') }}
-    # The job takes 24 to 29 minutes, and the MoonLive audit alone 5 to 8,
-    # so 30 cancelled runs that were passing.
-    timeout-minutes: 45
+    # The job takes 24 to 29 minutes on our own Macs and about twice that on
+    # GitHub's, so 45 cancelled runs that were passing.
+    timeout-minutes: 80
     permissions:
       contents: read
     steps:
