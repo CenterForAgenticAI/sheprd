@@ -62,6 +62,7 @@ mod history_pagination;
 mod html_writing;
 mod ia;
 mod imessage;
+mod interactions;
 mod jump;
 mod kit;
 mod layouts;

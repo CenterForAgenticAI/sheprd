@@ -77,6 +77,8 @@ pub(crate) struct Session {
     history_state: HistoryState,
     /// In-flight `Command::LoadMedia` requests keyed by SHA-256 media id.
     in_flight_media: HashMap<String, CommandId>,
+    /// Last entry and revision imported before live interaction directives.
+    pub(super) interaction_history: (Option<EntryId>, u64),
     /// Wall-clock timestamp of the most recent live turn update while the
     /// session is working; `None` when idle or not yet synced.
     last_activity_ms: Option<u64>,
@@ -158,6 +160,7 @@ impl Session {
         self.cursor = Some(cursor);
         self.revisions.clear();
         self.snapshots = 1;
+        self.interaction_history = (self.transcript.last_entry_id(), self.revision);
         self.summary_revision += 1;
         self.history_loaded = history_loaded;
         self.outline.clear();
@@ -560,8 +563,16 @@ impl Session {
     pub(crate) fn receive(&mut self, message: ServerMessage) -> Result<bool> {
         let previous = self.transcript.turn;
         let epoch = self.cursor.map(|cursor| cursor.epoch);
+        let snapshot = matches!(
+            message,
+            ServerMessage::Snapshot { .. } | ServerMessage::DeltaSnapshot(_)
+        );
         let changed = self.apply(message)?;
         if changed {
+            // ACP session/load streams earlier replies while the agent starts.
+            if snapshot || self.transcript.status == sheprd_chat_protocol::Status::Starting {
+                self.interaction_history = (self.transcript.last_entry_id(), self.revision);
+            }
             // A live turn starts just after its prompt. Reading this once
             // avoids attributing changes to later steering or imported history.
             if self.cursor.map(|cursor| cursor.epoch) != epoch {

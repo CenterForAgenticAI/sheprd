@@ -225,8 +225,7 @@ struct SeenEntry {
 pub(crate) struct InteractionStore {
     next_id: u64,
     items: Vec<ActiveInteraction>,
-    /// Last observed `session.snapshots()` generation per pane so initial
-    /// transcript loads and snapshot reloads are always treated as history.
+    /// Last import of history processed for each prepared pane.
     pane_snapshots: HashMap<String, u64>,
     /// Directives and cues already ingested per `(pane_id, entry_id)`.
     seen_entries: HashMap<String, HashMap<EntryId, SeenEntry>>,
@@ -261,10 +260,8 @@ impl InteractionStore {
         cx.try_global::<GlobalInteractions>().map(|g| g.0.clone())
     }
 
-    /// Records `snapshot_gen` for `pane_id`. Returns `true` when the pane is
-    /// newly observed or loaded a fresh transcript snapshot, meaning all
-    /// entries currently in the transcript must be marked as history without
-    /// firing modals or cues.
+    /// Reset directive counts when a new snapshot reaches the prepared view.
+    /// The same poll can also include live entries after the snapshot.
     pub(crate) fn begin_pane_sync(&mut self, pane_id: &str, snapshot_gen: u64) -> bool {
         let is_history = match self.pane_snapshots.get(pane_id) {
             None => true,
