@@ -37,6 +37,36 @@ exchange its redacted session records automatically; previously replicated
 sessions remain readable when their source is offline. Nothing is published
 to a public server.
 
+## Controlling indexing and sharing
+
+Both switches default to true. Choose one of these commands on each computer:
+
+- `sheprd config set traces.enabled false` stops the background indexer and all
+  Traces exchanges. Search, Usage's Cost, Tokens and You pages, and session
+  resume lose access to the index. Plan limits and machine metrics still work.
+- `sheprd config set traces.replicate false` keeps local indexing, search,
+  usage and resume. It stops incoming and outgoing exchanges and stops adding
+  records to the replication journal.
+
+The same options live under `[traces]` in `config-gpui.local.toml`. The desktop
+reloads changes automatically. Each `sheprd-acp` command reads the settings
+when it starts, so restart a standalone `traces watch` after changing them.
+With either switch off, `traces exchange` exits successfully without opening
+the database or returning any history.
+
+Neither switch deletes existing history here or on other computers. Use
+`sheprd config unset traces.enabled` or `sheprd config unset traces.replicate`
+to restore the default. Indexing catches up from the agents' files when it
+resumes. **Re-enabling replication shares indexed history, including sessions
+that changed while replication was off.**
+
+The watcher groups file notifications for up to five seconds, then reads each
+changed file once and commits small updates together. SQLite checkpoints the
+write-ahead log based on its size and at shutdown. If Sheprd closes before a
+batch is read, the next scan continues from the last committed file offsets.
+Quiet rescans check whether the database changed before reloading sessions.
+The desktop reads the daily message chart only while Traces is open.
+
 ## Agents running at once
 
 The first chart shows the highest number of sessions active at the same instant

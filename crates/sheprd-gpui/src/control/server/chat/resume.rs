@@ -59,7 +59,7 @@ pub(super) fn serve(
     let Some(pool) = traces_pool(cx) else {
         return incoming.respond(Response::error(
             ErrorCode::Unsupported,
-            "This computer keeps no session index",
+            "This computer keeps no session index. Check traces.enabled in settings.",
         ));
     };
     let found = Rc::new(RefCell::new(None));

@@ -1,8 +1,8 @@
-//! The watch loop reads today's activity on each change and the year only
+//! The visible chart reads today's activity on each change and the year only
 //! now and then: an agent writing reran a year-long aggregate every line.
 
 use super::*;
-use crate::traces::service::{ActivityCache, snapshot_cached};
+use crate::traces::service::ActivityCache;
 use sheprd_traces::{Host, Store, redact::Redactor};
 use std::time::{Duration, Instant};
 
@@ -47,8 +47,8 @@ fn today_follows_every_change_and_earlier_days_the_next_full_read() {
     let mut cache = ActivityCache::default();
     let start = Instant::now();
     let ms = now.timestamp_millis();
-    let first = snapshot_cached(&store, &mut cache, start, ms).unwrap();
-    assert_eq!(messages(&first.activity), 1);
+    let first = cache.read(&store, None, start, ms).unwrap();
+    assert_eq!(messages(&first), 1);
 
     // Another prompt today shows at the next change.
     std::fs::write(logs.join("today.jsonl"), prompt(now).repeat(2)).unwrap();
@@ -59,9 +59,21 @@ fn today_follows_every_change_and_earlier_days_the_next_full_read() {
     )
     .unwrap();
     index(&mut store);
-    let soon = snapshot_cached(&store, &mut cache, start + Duration::from_secs(1), ms).unwrap();
-    assert_eq!(messages(&soon.activity), 2);
+    let soon = cache
+        .read(&store, None, start + Duration::from_secs(1), ms)
+        .unwrap();
+    assert_eq!(messages(&soon), 2);
 
-    let later = snapshot_cached(&store, &mut cache, start + Duration::from_secs(61), ms).unwrap();
-    assert_eq!(messages(&later.activity), 3);
+    let later = cache
+        .read(&store, None, start + Duration::from_secs(61), ms)
+        .unwrap();
+    assert_eq!(messages(&later), 3);
+    let next = start + Duration::from_secs(62);
+    assert!(
+        cache
+            .read(&store, Some(vec![]), next, ms)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(messages(&cache.read(&store, None, next, ms).unwrap()), 3);
 }

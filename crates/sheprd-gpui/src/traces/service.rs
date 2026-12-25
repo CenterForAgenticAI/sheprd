@@ -9,7 +9,8 @@ use super::replication;
 use sheprd_client::device_tags::TaggedHost;
 use sheprd_client::herdr::AgentKind;
 use sheprd_traces::{
-    Activity, Host, Session, Store, StoreReadPool, StoreWriter, StoreWriterHandle, redact::Redactor,
+    Activity, Host, Session, Settings, Store, StoreReadPool, StoreWriter, StoreWriterHandle,
+    redact::Redactor,
 };
 use std::{
     ops::ControlFlow,
@@ -31,8 +32,6 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 pub(crate) struct Snapshot {
     /// Most recently updated first, at most [`sheprd_traces::MAX_LIMIT`].
     pub sessions: Vec<Session>,
-    /// Per day and agent, oldest first.
-    pub activity: Vec<Activity>,
     pub hosts: Vec<TaggedHost>,
     pub local_host: Option<String>,
     pub routes: std::collections::BTreeMap<String, String>,
@@ -70,6 +69,7 @@ pub(crate) struct Service {
     mailbox: Arc<Mailbox>,
     readers: Option<StoreReadPool>,
     replication: replication::Replication,
+    settings: Settings,
     stop: Arc<AtomicBool>,
     tags: host_filter::Publisher,
     writer: Arc<Mutex<Option<StoreWriterHandle>>>,
@@ -84,15 +84,36 @@ impl Drop for Service {
 }
 
 impl Service {
-    /// Starts watching this computer's agent sessions.
-    pub(crate) fn install(cx: &mut gpui::App) {
+    pub(crate) fn follow_settings(cx: &mut gpui::App) {
+        // An invalid startup file must not silently turn sharing back on.
+        let initial = cx.global::<crate::app::InitialAppearance>();
+        if initial.error.is_none() {
+            let settings = initial.config.traces;
+            Self::configure(cx, settings);
+        }
+        crate::config::watch::follow(cx, "traces", |config| config.traces, Self::configure)
+            .detach();
+    }
+
+    fn configure(cx: &mut gpui::App, settings: Settings) {
+        let mut generation = 1;
+        if let Some(service) = cx.try_global::<Self>() {
+            if service.settings == settings {
+                return;
+            }
+            generation = service.generation() + 1;
+            cx.remove_global::<Self>();
+        }
+        if !settings.enabled {
+            return;
+        }
         // Pure environment/path resolution; opening the file stays on workers.
         let index_path = sheprd_traces::path();
         let readers = index_path.as_ref().map(StoreReadPool::new);
         let worker_path = index_path;
         let mailbox = Arc::new(Mailbox {
             status: Mutex::new(Status::Starting),
-            generation: AtomicU64::new(1),
+            generation: AtomicU64::new(generation),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let writer = Arc::new(Mutex::new(None));
@@ -100,7 +121,13 @@ impl Service {
         let started = thread::Builder::new()
             .name("sheprd-traces".into())
             .spawn(move || {
-                if let Err(error) = run(&shared, &flag, worker_path.as_deref(), &writer_slot) {
+                if let Err(error) = run(
+                    &shared,
+                    &flag,
+                    worker_path.as_deref(),
+                    &writer_slot,
+                    settings,
+                ) {
                     tracing::warn!(%error, "traces watcher stopped");
                     shared.put(Status::Failed(error.to_string()));
                 }
@@ -108,7 +135,9 @@ impl Service {
         if let Err(error) = started {
             mailbox.put(Status::Failed(error.to_string()));
         }
+        let cancelled = stop.clone();
         cx.set_global(Self {
+            settings,
             mailbox,
             readers,
             replication: Default::default(),
@@ -119,20 +148,25 @@ impl Service {
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
+                if cancelled.load(Ordering::Acquire) {
+                    break;
+                }
                 cx.update(|cx| {
                     use gpui::BorrowAppContext as _;
-                    let wanted = replication::wanted(cx);
+                    let wanted = settings.replicate.then(|| replication::wanted(cx));
                     let status = cx.global::<Self>().status();
                     let tags = host_filter::wanted(cx, &status);
                     cx.update_global::<Self, _>(|service, _| {
                         let writer = service.writer_handle();
                         let readers = service.readers.as_ref();
-                        service.replication.poll(
-                            wanted,
-                            &service.mailbox,
-                            writer.as_ref(),
-                            readers,
-                        );
+                        if let Some(wanted) = wanted {
+                            service.replication.poll(
+                                wanted,
+                                &service.mailbox,
+                                writer.as_ref(),
+                                readers,
+                            );
+                        }
                         service
                             .tags
                             .poll(tags, &service.mailbox, writer.as_ref(), readers);
@@ -183,6 +217,7 @@ impl Service {
         let shared = mailbox.clone();
         (
             Self {
+                settings: Settings::default(),
                 mailbox,
                 readers: Some(StoreReadPool::new(path)),
                 replication: Default::default(),
@@ -200,13 +235,23 @@ fn run(
     stop: &AtomicBool,
     path: Option<&Path>,
     writer_slot: &Mutex<Option<StoreWriterHandle>>,
+    settings: Settings,
 ) -> sheprd_traces::Result<()> {
+    // A config reload cancels the previous watcher without joining on the UI
+    // thread. Let it release its writer before a replacement reads cursors.
+    static WATCHER: Mutex<()> = Mutex::new(());
+    let _watcher = WATCHER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
     let path = path.ok_or(sheprd_traces::Error::NoStateDirectory)?;
     let state = path
         .parent()
         .ok_or(sheprd_traces::Error::NoStateDirectory)?;
     let home = std::env::home_dir().ok_or(sheprd_traces::Error::NoStateDirectory)?;
-    let mut writer = StoreWriter::start(path)?;
+    let mut writer = StoreWriter::from_store(Store::open_with_settings(path, settings)?)?;
     let handle = writer.handle();
     *writer_slot
         .lock()
@@ -220,8 +265,9 @@ fn run(
     let roots = sheprd_traces::configured_roots(&home, &cwd, sheprd_client::login_env::var);
     let redactor = Redactor::new(Some(&home));
     // What was indexed before, shown while the first scan runs.
+    // Sample before reading so a concurrent commit always triggers another pass.
+    let mut version = reader.data_version().ok();
     mailbox.put(Status::Ready(Arc::new(snapshot(&reader)?)));
-    let mut activity = ActivityCache::default();
     let result = sheprd_traces::watch_with_writer(
         &reader,
         &handle,
@@ -230,14 +276,22 @@ fn run(
         &redactor,
         stop,
         now,
-        |store, _tick| {
+        |store, tick| {
             if stop.load(Ordering::Acquire) {
                 return ControlFlow::Break(());
             }
             // Idle rescans also pick up writes made by an incoming exchange
             // in another process, even when no local agent file changed.
-            match snapshot_cached(store, &mut activity, Instant::now(), now()) {
-                Ok(snapshot) => mailbox.put(Status::Ready(Arc::new(snapshot))),
+            let current = store.data_version().ok();
+            if matches!(tick, sheprd_traces::Tick::Idle) && current.is_some() && current == version
+            {
+                return ControlFlow::Continue(());
+            }
+            match snapshot(store) {
+                Ok(snapshot) => {
+                    version = current;
+                    mailbox.put(Status::Ready(Arc::new(snapshot)));
+                }
                 Err(error) => tracing::warn!(%error, "traces snapshot failed"),
             }
             ControlFlow::Continue(())
@@ -253,15 +307,7 @@ fn run(
 
 pub(crate) fn snapshot(store: &Store) -> sheprd_traces::Result<Snapshot> {
     Ok(Snapshot {
-        activity: store.activity_for(now() - HISTORY_DAYS * DAY_MS, now(), None)?,
-        ..snapshot_without_activity(store)?
-    })
-}
-
-fn snapshot_without_activity(store: &Store) -> sheprd_traces::Result<Snapshot> {
-    Ok(Snapshot {
         sessions: store.sessions(None::<AgentKind>, sheprd_traces::MAX_LIMIT)?,
-        activity: Vec::new(),
         hosts: store.hosts()?,
         local_host: store.local_host_id()?,
         routes: store
@@ -272,60 +318,59 @@ fn snapshot_without_activity(store: &Store) -> sheprd_traces::Result<Snapshot> {
     })
 }
 
-/// How often the year of activity is read whole. Between, a change reads
-/// only today's: an agent writing reran a year-long aggregate on every line.
-/// Replication can add earlier days, which show by the next full read.
+/// A visible chart reads today's messages on updates. Refresh the full
+/// range once a minute for backfills and when the selected hosts change.
 const ACTIVITY_REFRESH: Duration = Duration::from_secs(60);
 
-/// The last whole read of the activity, and when it was taken.
 #[derive(Default)]
 pub(super) struct ActivityCache {
     year: Vec<Activity>,
+    hosts: Option<Vec<String>>,
     read_at: Option<Instant>,
+    midnight: i64,
 }
 
-/// [`snapshot`], reading the activity through `cache`: whole every
-/// [`ACTIVITY_REFRESH`], today's alone in between.
-pub(super) fn snapshot_cached(
-    store: &Store,
-    cache: &mut ActivityCache,
-    at: Instant,
-    now_ms: i64,
-) -> sheprd_traces::Result<Snapshot> {
-    let activity = activity_cached(store, cache, at, now_ms)?;
-    Ok(Snapshot {
-        activity,
-        ..snapshot_without_activity(store)?
-    })
-}
-
-fn activity_cached(
-    store: &Store,
-    cache: &mut ActivityCache,
-    at: Instant,
-    now_ms: i64,
-) -> sheprd_traces::Result<Vec<Activity>> {
-    let fresh = cache
-        .read_at
-        .is_some_and(|read| at.saturating_duration_since(read) < ACTIVITY_REFRESH);
-    if !fresh {
-        cache.year = store.activity_for(now_ms - HISTORY_DAYS * DAY_MS, now_ms, None)?;
-        cache.read_at = Some(at);
-        return Ok(cache.year.clone());
+impl ActivityCache {
+    pub(super) fn expired(&self, at: Instant) -> bool {
+        self.read_at
+            .is_some_and(|read| at.saturating_duration_since(read) >= ACTIVITY_REFRESH)
     }
-    let midnight = now_ms - now_ms.rem_euclid(DAY_MS);
-    let today = chrono::DateTime::from_timestamp_millis(midnight)
-        .map(|day| day.date_naive().to_string())
-        .unwrap_or_default();
-    // Days come in order, today last, so today's rows replace the tail.
-    let mut activity: Vec<Activity> = cache
-        .year
-        .iter()
-        .filter(|row| row.day != today)
-        .cloned()
-        .collect();
-    activity.extend(store.activity_for(midnight, now_ms, None)?);
-    Ok(activity)
+
+    pub(super) fn read(
+        &mut self,
+        store: &Store,
+        hosts: Option<Vec<String>>,
+        at: Instant,
+        now_ms: i64,
+    ) -> sheprd_traces::Result<Vec<Activity>> {
+        let midnight = now_ms - now_ms.rem_euclid(DAY_MS);
+        let ids = hosts
+            .as_ref()
+            .map(|ids| ids.iter().map(String::as_str).collect::<Vec<_>>());
+        if self.read_at.is_none()
+            || self.expired(at)
+            || self.hosts != hosts
+            || self.midnight != midnight
+        {
+            self.year =
+                store.activity_for(now_ms - HISTORY_DAYS * DAY_MS, now_ms, ids.as_deref())?;
+            self.hosts = hosts;
+            self.midnight = midnight;
+            self.read_at = Some(at);
+            return Ok(self.year.clone());
+        }
+        let today = chrono::DateTime::from_timestamp_millis(midnight)
+            .map(|day| day.date_naive().to_string())
+            .unwrap_or_default();
+        let mut activity: Vec<Activity> = self
+            .year
+            .iter()
+            .filter(|row| row.day != today)
+            .cloned()
+            .collect();
+        activity.extend(store.activity_for(midnight, now_ms, ids.as_deref())?);
+        Ok(activity)
+    }
 }
 
 fn now() -> i64 {

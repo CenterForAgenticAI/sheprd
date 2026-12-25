@@ -31,48 +31,56 @@ impl SheprdWindow {
             }
             return;
         }
-        let hosts = self.trace_hosts().to_vec();
+        let Some(page) = &self.traces.page else {
+            return;
+        };
+        let scope = page.filter.scope.clone();
+        let ids = (!matches!(scope, TraceFilter::All)).then(|| {
+            let hosts = self.trace_hosts();
+            hosts
+                .iter()
+                .filter(|host| scope.includes(&host.id, hosts))
+                .map(|host| host.id.clone())
+                .collect()
+        });
         let Some(page) = &mut self.traces.page else {
             return;
         };
-        if matches!(page.filter.scope, TraceFilter::All) {
-            page.activity_dirty = false;
-            return;
-        }
         if page.activity_task.is_some() {
             page.activity_dirty = true;
             return;
         }
-        let scope = page.filter.scope.clone();
-        let ids: Vec<String> = hosts
-            .iter()
-            .filter(|host| scope.includes(&host.id, &hosts))
-            .map(|host| host.id.clone())
-            .collect();
         page.activity_dirty = false;
+        let mut cache = std::mem::take(&mut page.activity_cache);
         let read = cx.background_executor().spawn(async move {
             let readers = readers.ok_or(sheprd_traces::Error::NoStateDirectory)?;
-            let until = chrono::Utc::now().timestamp_millis();
-            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-            Ok(readers
+            let activity = readers
                 .with_read_only(|store| {
-                    store.activity_for(
-                        until - service::HISTORY_DAYS * 86_400_000,
-                        until,
-                        Some(&ids),
+                    cache.read(
+                        store,
+                        ids,
+                        std::time::Instant::now(),
+                        chrono::Utc::now().timestamp_millis(),
                     )
                 })?
-                .unwrap_or_default())
+                .unwrap_or_default();
+            Ok::<_, sheprd_traces::Error>((activity, cache))
         });
         page.activity_task = Some(cx.spawn(async move |this, cx| {
-            let result = read.await.map_err(std::sync::Arc::new);
+            let result = read.await;
             let _ = this.update(cx, |view, cx| {
                 let Some(page) = &mut view.traces.page else {
                     return;
                 };
                 let dirty = page.activity_dirty;
                 if page.filter.scope == scope && !dirty {
-                    page.activity = Some(result);
+                    page.activity = Some(match result {
+                        Ok((activity, cache)) => {
+                            page.activity_cache = cache;
+                            Ok(activity)
+                        }
+                        Err(error) => Err(std::sync::Arc::new(error)),
+                    });
                 }
                 page.activity_task = None;
                 if dirty {

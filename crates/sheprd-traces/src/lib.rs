@@ -26,6 +26,7 @@ mod reader;
 pub mod redact;
 mod roots;
 mod scan;
+mod settings;
 mod store;
 pub mod sync;
 #[cfg(test)]
@@ -41,6 +42,7 @@ pub use model::{ActiveAgent, Activity, Event, EventKind, Session, Visibility};
 pub use reader::StoreReadPool;
 pub use roots::{configured_roots, default_roots};
 pub use scan::{Report, Root, index, index_paths, index_paths_with_writer, index_with_writer};
+pub use settings::Settings;
 pub use store::{
     FileActivityQuery, FileTouch, MAX_LIMIT, Overlap, OverlapCache, OverlapPoint, SCHEMA_VERSION,
     SearchQuery, SessionFileActivity, SessionMatch, Store, WalCheckpoint,

@@ -25,6 +25,7 @@ serde.workspace         = true
 serde_json.workspace    = true
 sheprd-client.workspace = true
 thiserror.workspace     = true
+toml.workspace          = true
 uuid.workspace          = true
 
 [dev-dependencies]

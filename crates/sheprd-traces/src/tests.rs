@@ -18,6 +18,7 @@ mod scan_links;
 mod search;
 mod structured_redaction;
 mod watch;
+mod writes;
 
 const NOW: i64 = 1_800_000_000_000;
 

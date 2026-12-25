@@ -114,6 +114,9 @@ impl Store {
     }
 
     pub fn sync_request(&self, route: &str) -> Result<Request> {
+        if !self.replicate {
+            return Err(crate::Error::ReplicationDisabled);
+        }
         if route.len() > 4096 {
             return Err(Error::Limit.into());
         }
@@ -134,6 +137,9 @@ impl Store {
     }
 
     pub fn sync_respond(&mut self, request: Request) -> Result<Response> {
+        if !self.replicate {
+            return Err(crate::Error::ReplicationDisabled);
+        }
         if request.protocol != PROTOCOL {
             return Err(Error::Protocol(request.protocol).into());
         }
@@ -182,6 +188,9 @@ impl Store {
         response: Response,
         now: i64,
     ) -> Result<bool> {
+        if !self.replicate {
+            return Err(crate::Error::ReplicationDisabled);
+        }
         if response.protocol != PROTOCOL {
             return Err(Error::Protocol(response.protocol).into());
         }

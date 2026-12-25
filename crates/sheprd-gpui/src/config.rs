@@ -390,6 +390,7 @@ pub struct Config {
     /// Blank space around every terminal's cells.
     pub terminal_padding: Padding,
     pub theme: String,
+    pub traces: sheprd_traces::Settings,
     pub ui: FontConfig,
     pub undo_close_tab: UndoCloseTab,
     /// Keys the file names that this build does not know, sorted. They are
@@ -550,6 +551,7 @@ impl Default for Config {
             terminal_backend: TerminalBackend::Herdr,
             terminal_padding: Padding::default(),
             theme: "Default".into(), // i18n: data
+            traces: sheprd_traces::Settings::default(),
             ui: font(ui, 12.0),
             undo_close_tab: UndoCloseTab::default(),
             unknown_keys: Vec::new(),
@@ -924,6 +926,7 @@ impl Config {
         config.contrast = settings.contrast;
         config.agents_placement = settings.agents_placement;
         config.agent_skill = settings.agent_skill;
+        config.traces = settings.traces;
         config.usage = settings.usage;
         config.use_xwayland = settings.use_xwayland;
         config.option_as_alt = settings.option_as_alt;

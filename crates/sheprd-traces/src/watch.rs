@@ -4,8 +4,9 @@
 //! anything a watcher missed (an overflowed queue, a root created later);
 //! with nothing new it only compares file sizes.
 use crate::{
-    Host, Report, Result, Root, Store, StoreWriterHandle, index, index_paths,
-    index_paths_with_writer, index_with_writer, redact::Redactor, scan::session_file,
+    Host, Report, Result, Root, Store, StoreWriterHandle,
+    redact::Redactor,
+    scan::{Backend, session_file},
 };
 use notify::{RecursiveMode, Watcher};
 use std::{
@@ -19,10 +20,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long a burst of writes may go quiet before it is indexed.
-pub const SETTLE: Duration = Duration::from_millis(50);
-/// The longest a burst is held before it is indexed anyway.
-const BURST: Duration = Duration::from_secs(1);
+/// Collect paths for a fixed window. Reading each path once coalesces repeated
+/// appends without buffering unredacted file contents or delaying busy files forever.
+pub const SETTLE: Duration = Duration::from_secs(5);
 /// How often everything is rescanned, and `changed` hears a heartbeat.
 pub const RESCAN: Duration = Duration::from_secs(30);
 
@@ -93,7 +93,11 @@ pub fn watch_with_writer(
     };
     watch_loop(
         Scan {
-            backend: Backend::Writer { reader, writer },
+            backend: Backend::Writer {
+                reader,
+                writer,
+                stop: Some(stop),
+            },
             host,
             roots,
             redactor,
@@ -105,53 +109,6 @@ pub fn watch_with_writer(
         changed,
         Instant::now,
     )
-}
-
-enum Backend<'a> {
-    Direct(&'a mut Store),
-    Writer {
-        reader: &'a Store,
-        writer: &'a StoreWriterHandle,
-    },
-}
-
-impl Backend<'_> {
-    fn store(&self) -> &Store {
-        match self {
-            Self::Direct(store) => store,
-            Self::Writer { reader, .. } => reader,
-        }
-    }
-
-    fn index(
-        &mut self,
-        host: &Host,
-        roots: &[Root],
-        redactor: &Redactor,
-        now: i64,
-    ) -> Result<Report> {
-        match self {
-            Self::Direct(store) => index(store, host, roots, redactor, now),
-            Self::Writer { reader, writer } => {
-                index_with_writer(reader, writer, host, roots, redactor, now)
-            }
-        }
-    }
-
-    fn index_paths(
-        &mut self,
-        host: &Host,
-        roots: &[Root],
-        paths: &[PathBuf],
-        redactor: &Redactor,
-    ) -> Result<Report> {
-        match self {
-            Self::Direct(store) => index_paths(store, host, roots, paths, redactor),
-            Self::Writer { reader, writer } => {
-                index_paths_with_writer(reader, writer, host, roots, paths, redactor)
-            }
-        }
-    }
 }
 
 struct Scan<'a> {
@@ -177,6 +134,9 @@ fn watch_loop(
         redactor,
         stop,
     } = scan;
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
     follower.follow(roots);
     let report = backend.index(host, roots, redactor, now())?;
     if tick(backend.store(), &report, &mut changed).is_break() {
@@ -189,13 +149,22 @@ fn watch_loop(
             Ok(event) => {
                 let mut paths = BTreeSet::new();
                 let mut seen = collect(event, roots, &follower.aliases, &mut paths);
-                let burst = (clock() + BURST).min(rescan_at);
-                while clock() < burst && !stop.load(Ordering::Relaxed) {
-                    match events.recv_timeout(SETTLE) {
+                // Access notifications from our own reads need no batch.
+                if paths.is_empty() && seen == Seen::Files && clock() < rescan_at {
+                    continue;
+                }
+                let deadline = (clock() + SETTLE).min(rescan_at);
+                while !stop.load(Ordering::Relaxed) && paths.len() < 1024 {
+                    let wait = deadline.saturating_duration_since(clock());
+                    if wait.is_zero() {
+                        break;
+                    }
+                    match events.recv_timeout(wait.min(Duration::from_millis(250))) {
                         Ok(event) => {
                             seen = seen.max(collect(event, roots, &follower.aliases, &mut paths))
                         }
-                        Err(_) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                 }
                 if stop.load(Ordering::Relaxed) {

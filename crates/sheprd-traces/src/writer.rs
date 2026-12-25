@@ -7,7 +7,7 @@
 //! `write_low` batches (session scans and peer replication).
 //!
 //! Every committed write increments a monotonic [`AtomicU64`] generation and
-//! notifies registered commit subscribers. Between idle or low-lane batch
+//! notifies registered commit subscribers. At size-based batch
 //! boundaries the writer runs non-blocking `PRAGMA wal_checkpoint(PASSIVE)` to
 //! keep WAL growth bounded, and on clean shutdown it runs
 //! `PRAGMA wal_checkpoint(TRUNCATE)` without waiting on readers.
@@ -25,22 +25,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Wait this long after going idle before running a non-blocking WAL checkpoint.
-const IDLE_CHECKPOINT_DELAY: Duration = Duration::from_millis(100);
-/// Inspect the WAL file size every few low-lane commits (`stat` ~1 us).
-const WAL_STAT_INTERVAL_COMMITS: u64 = 4;
 /// Trigger a passive WAL checkpoint once the WAL file grows by or reaches this
 /// size (3 MiB), keeping WAL growth bounded without thrashing on every commit
 /// after a passive wrap leaves the file's allocated length at ~3 MiB.
 const WAL_CHECKPOINT_BYTES: u64 = 3 * 1024 * 1024;
 /// Hard WAL cap (8 MiB): if continuous reader saturation prevents passive
 /// checkpoints from wrapping the WAL to frame 0, run a brief bounded `RESTART`
-/// checkpoint on the low-priority lane to reclaim the WAL cleanly.
+/// checkpoint after draining interactive work to reclaim the WAL cleanly.
 const WAL_HARD_CAP_BYTES: u64 = 8 * 1024 * 1024;
 /// Maximum wait for a bounded `RESTART` checkpoint when above `WAL_HARD_CAP_BYTES`.
 const RESTART_CHECKPOINT_TIMEOUT: Duration = Duration::from_millis(25);
-/// Approximate page frame threshold matching `WAL_CHECKPOINT_BYTES` (4 KiB pages).
-const WAL_CHECKPOINT_FRAMES: i64 = 768;
 /// Minimum dirty commits before re-running a passive checkpoint against an
 /// already-wrapped WAL file of size >= `WAL_CHECKPOINT_BYTES`.
 const CHECKPOINT_MIN_DIRTY_COMMITS: u64 = 32;
@@ -254,7 +248,7 @@ impl StoreWriterHandle {
         self.submit(Priority::Low, op)
     }
 
-    /// Requests a non-blocking passive WAL checkpoint on the low-priority lane.
+    /// Requests a non-blocking passive WAL checkpoint after draining interactive work.
     pub fn wal_checkpoint_passive(&self) -> Result<WalCheckpoint> {
         self.write_low(|store| store.wal_checkpoint_passive())
     }
@@ -355,7 +349,6 @@ fn run_writer(mut store: Store, state: &State) {
         .filter(|path| !path.is_empty())
         .map(|path| PathBuf::from(format!("{path}-wal")));
     let mut dirty_commits = 0u64;
-    let mut commits_since_stat = 0u64;
     let mut commits_since_checkpoint = 0u64;
     let mut wal_baseline_bytes = wal_path
         .as_deref()
@@ -380,38 +373,12 @@ fn run_writer(mut store: Store, state: &State) {
                 if let Some(task) = queues.low.pop_front() {
                     break Some((Priority::Low, task));
                 }
-                if dirty_commits > 0 {
-                    let (guard, timeout) = state
-                        .wake
-                        .wait_timeout(queues, IDLE_CHECKPOINT_DELAY)
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    queues = guard;
-                    if timeout.timed_out() && queues.high.is_empty() && queues.low.is_empty() {
-                        drop(queues);
-                        if let Ok(cp) = store.wal_checkpoint_truncate_nowait() {
-                            if cp.checkpointed_frames >= cp.log_frames {
-                                dirty_commits = 0;
-                                pending_wrap = false;
-                            } else {
-                                pending_wrap = true;
-                            }
-                            commits_since_checkpoint = 0;
-                            wal_baseline_bytes = wal_path
-                                .as_deref()
-                                .and_then(|path| std::fs::metadata(path).ok())
-                                .map_or(0, |meta| meta.len());
-                        }
-                        queues = state
-                            .queues
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    }
-                } else {
-                    queues = state
-                        .wake
-                        .wait(queues)
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                }
+                // Keep dirty frames across short pauses so a hot page reaches
+                // the main database only once per WAL cycle.
+                queues = state
+                    .wake
+                    .wait(queues)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
             }
         };
 
@@ -423,25 +390,22 @@ fn run_writer(mut store: Store, state: &State) {
 
         if committed {
             dirty_commits += 1;
-            commits_since_stat += 1;
             commits_since_checkpoint += 1;
         }
 
-        let wal_len = if let Some(path) = &wal_path
-            && (commits_since_stat >= WAL_STAT_INTERVAL_COMMITS
-                || (pending_wrap && commits_since_checkpoint >= PENDING_WRAP_RETRY_COMMITS))
-        {
-            commits_since_stat = 0;
-            std::fs::metadata(path).ok().map(|meta| meta.len())
-        } else {
-            None
-        };
+        // One scan batch can grow the WAL by several MiB. Inspect its size
+        // before sleeping, even if no further task ever arrives.
+        let wal_len = wal_path
+            .as_deref()
+            .and_then(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.len());
 
         let should_checkpoint = if wal_path.is_some() {
-            if pending_wrap && commits_since_checkpoint >= PENDING_WRAP_RETRY_COMMITS {
-                true
+            if pending_wrap {
+                commits_since_checkpoint >= PENDING_WRAP_RETRY_COMMITS
             } else if let Some(len) = wal_len {
                 len >= wal_baseline_bytes.saturating_add(WAL_CHECKPOINT_BYTES)
+                    || (len >= WAL_HARD_CAP_BYTES && len > wal_baseline_bytes)
                     || (dirty_commits >= CHECKPOINT_MIN_DIRTY_COMMITS
                         && len >= WAL_CHECKPOINT_BYTES)
             } else {
@@ -451,15 +415,15 @@ fn run_writer(mut store: Store, state: &State) {
             dirty_commits >= CHECKPOINT_EVERY_COMMITS
         };
 
-        if should_checkpoint && priority == Priority::Low {
-            let high_waiting = {
+        if should_checkpoint {
+            let defer = {
                 let queues = state
                     .queues
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                !queues.high.is_empty()
+                !queues.high.is_empty() || (priority == Priority::High && !queues.low.is_empty())
             };
-            if !high_waiting {
+            if !defer {
                 let over_hard_cap = wal_len.is_some_and(|len| len >= WAL_HARD_CAP_BYTES);
                 let checkpoint = if over_hard_cap {
                     store.wal_checkpoint_restart_bounded(RESTART_CHECKPOINT_TIMEOUT)
@@ -468,9 +432,7 @@ fn run_writer(mut store: Store, state: &State) {
                 };
                 if let Ok(cp) = checkpoint {
                     commits_since_checkpoint = 0;
-                    let wrapped = cp.busy == 0
-                        && cp.checkpointed_frames >= cp.log_frames
-                        && (over_hard_cap || cp.log_frames <= WAL_CHECKPOINT_FRAMES);
+                    let wrapped = cp.busy == 0 && cp.checkpointed_frames >= cp.log_frames;
                     if wrapped {
                         dirty_commits = 0;
                         pending_wrap = false;
