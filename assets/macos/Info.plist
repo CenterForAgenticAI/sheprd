@@ -10,6 +10,7 @@
         <string>zh-Hans</string>
         <string>ja</string>
         <string>ko</string>
+        <string>ru</string>
     </array>
     <key>CFBundleDisplayName</key><string>Sheprd</string>
     <key>CFBundleIdentifier</key><string>so.pen.herdr-gpui</string>

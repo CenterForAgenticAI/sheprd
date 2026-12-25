@@ -1,0 +1,13 @@
+# Over an agent already running in a terminal, until its conversation is read.
+chat-loading-finding = Поиск разговора…
+chat-loading-history = Загрузка разговора…
+chat-loading-activate-input = Ваш агент продолжает работать. Активируйте эту панель, чтобы подогнать ввод.
+chat-loading-input-available = Ваш агент и его ввод остаются доступны ниже.
+# Over a native chat pane while waiting for its first snapshot.
+chat-loading-connecting = Подключение к чату…
+# $host is the remote SSH host, cloud machine, or WSL distribution name.
+chat-loading-connecting-remote = Подключение к { $host }…
+chat-loading-acp-hint = Ожидание снимка разговора.
+# Leaves the agent in its terminal instead of showing the conversation.
+chat-loading-use-terminal = Использовать терминал
+
