@@ -13,7 +13,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn app(http: &Http, auth: Auth) -> Record {
@@ -51,7 +51,18 @@ fn call(handler: &mut impl Handler) -> serde_json::Value {
         .unwrap()
 }
 fn sign_in(cfg: &Config, r: &Record) -> Result<url::Url> {
-    let pending = cfg.start_sign_in(r)?;
+    // Another test may hold the port `app` picked for a moment.
+    let start = Instant::now();
+    let pending = loop {
+        match cfg.start_sign_in(r) {
+            Err(Error::Client(crate::client::Error::CallbackBusy(_)))
+                if start.elapsed() < Duration::from_secs(5) =>
+            {
+                thread::sleep(Duration::from_millis(20));
+            }
+            result => break result?,
+        }
+    };
     let authorize = url::Url::parse(pending.authorize_url()).unwrap();
     let state = query(&authorize, "state").unwrap();
     let callback = format!(
@@ -67,7 +78,7 @@ fn sign_in(cfg: &Config, r: &Record) -> Result<url::Url> {
         let mut page = agent.get(callback).call().unwrap();
         page.body_mut().read_to_string().unwrap()
     });
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     let result = cfg.finish_sign_in(r, pending, || start.elapsed() > Duration::from_secs(5));
     let page = browser.join().unwrap();
     assert!(page.contains(&r.server.name));
