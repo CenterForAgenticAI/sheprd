@@ -10,6 +10,32 @@ fn a_listed_item_settles_only_merged_and_closed() {
 }
 
 #[core::prelude::v1::test]
+fn a_mentioned_pull_requests_number_shows_its_state_and_its_title_stays_muted() {
+    use crate::{chat::view::rail::pull_requests::row_colors, pull_request::tone_color};
+    let theme = crate::config::Theme::default();
+    let merged = tone_color(Tone::Merged, &theme);
+    let failing = tone_color(Tone::Attention, &theme);
+    assert_ne!(merged, failing);
+    assert_eq!(
+        row_colors(false, Some(Tone::Merged), &theme),
+        (merged, theme.muted)
+    );
+    assert_eq!(
+        row_colors(false, Some(Tone::Attention), &theme),
+        (failing, theme.muted)
+    );
+    assert_eq!(row_colors(false, None, &theme), (theme.muted, theme.muted));
+    assert_eq!(
+        row_colors(true, Some(Tone::Merged), &theme),
+        (merged, merged)
+    );
+    assert_eq!(
+        row_colors(true, None, &theme),
+        (theme.subtext(), theme.subtext())
+    );
+}
+
+#[core::prelude::v1::test]
 #[allow(clippy::expect_used)]
 fn a_fix_prompt_names_the_check_how_it_stopped_and_quotes_names_as_data() {
     use crate::chat::view::rail::checks::fix_prompt;

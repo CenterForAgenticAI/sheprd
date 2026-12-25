@@ -13,10 +13,23 @@ const MAX_MATCHING_PROCESSES: usize = 16;
 /// The foreground processes running `agent`, unless there are more than
 /// [`MAX_MATCHING_PROCESSES`] to verify.
 pub fn agent_processes(agent: Agent, info: &ProcessInfo) -> Option<Vec<&Process>> {
+    matching_processes(info, |process| is_agent(agent, &process.argv))
+}
+
+/// Processes whose launch is sufficiently known for read-only observation.
+/// Conversion still uses [`agent_processes`] because it must retain flags.
+pub fn observed_processes(agent: Agent, info: &ProcessInfo) -> Option<Vec<&Process>> {
+    matching_processes(info, |process| observed_args(agent, process).is_some())
+}
+
+fn matching_processes(
+    info: &ProcessInfo,
+    matches: impl Fn(&Process) -> bool,
+) -> Option<Vec<&Process>> {
     let matching: Vec<_> = info
         .foreground_processes
         .iter()
-        .filter(|process| is_agent(agent, &process.argv))
+        .filter(|process| matches(process))
         .take(MAX_MATCHING_PROCESSES + 1)
         .collect();
     (matching.len() <= MAX_MATCHING_PROCESSES).then_some(matching)
@@ -56,8 +69,23 @@ pub fn agent_args(agent: Agent, argv: &[String]) -> Option<&[String]> {
     matches.then_some(&argv[2..])
 }
 
+/// Arguments sufficient to check an observed launch. Herdr omits argv for
+/// known agents on WSL to avoid a potentially blocking cmdline read. Only
+/// Claude can use its exact process name instead: its observation policy
+/// does not inspect launch flags. Codex must retain its resume checks.
+/// Present argv always takes precedence, even when it conflicts with name.
+pub fn observed_args(agent: Agent, process: &Process) -> Option<&[String]> {
+    if process.argv.is_empty()
+        && agent == Agent::Claude
+        && process.name.as_deref() == Some(agent.name())
+    {
+        return Some(&[]);
+    }
+    agent_args(agent, &process.argv)
+}
+
 /// The one process running `agent` in a pane, among the matches
-/// [`agent_processes`] finds, all in the foreground group. npm launchers
+/// [`observed_processes`] finds, all in the foreground group. npm launchers
 /// remain in the foreground alongside their native child: that child is
 /// picked only when every other match is a verified launcher ancestor.
 /// `identity` gives each process's parent, group and birth on its host.
@@ -67,7 +95,7 @@ pub fn agent_pid(
     identity: impl Fn(u32) -> Option<ProcessIdentity>,
 ) -> Option<u32> {
     let group = info.foreground_process_group_id?;
-    let matching = agent_processes(agent, info)?;
+    let matching = observed_processes(agent, info)?;
     if matching.is_empty()
         || matching
             .iter()
@@ -78,9 +106,10 @@ pub fn agent_pid(
     if matching.len() == 1 {
         return Some(matching[0].pid);
     }
-    let mut native = matching
-        .iter()
-        .filter(|process| program(&process.argv) == Some(agent.name()));
+    let mut native = matching.iter().filter(|process| {
+        program(&process.argv) == Some(agent.name())
+            || (process.argv.is_empty() && observed_args(agent, process).is_some())
+    });
     let pid = native.next()?.pid;
     if native.next().is_some() {
         return None;

@@ -14,6 +14,7 @@ struct ComposerPalette: View {
     let context: Bool
     let busy: Bool
     @Binding var tab: Tab
+    var sendsImmediately: (ComposerChoice) -> Bool = { _ in false }
     let select: (Action) -> Void
     @State private var query = ""
     @State private var height = PresentationDetent.fraction(0.68)
@@ -85,7 +86,7 @@ struct ComposerPalette: View {
                     .foregroundStyle(.secondary).padding(.vertical)
             }
             ForEach(rows) { row in
-                PaletteRow(row: row, busy: busy) { select(.pick(row)) }
+                PaletteRow(row: row, busy: busy, sends: sendsImmediately(row)) { select(.pick(row)) }
                 Divider()
             }
         }
@@ -107,6 +108,7 @@ struct ComposerPalette: View {
 private struct PaletteRow: View {
     let row: ComposerChoice
     let busy: Bool
+    var sends = false
     let pick: () -> Void
 
     var body: some View {
@@ -122,13 +124,14 @@ private struct PaletteRow: View {
                     }
                 }
                 Spacer()
-                Image(systemName: row.opensSession ? "chevron.right" : "arrow.up.left")
+                Image(systemName: sends ? "arrow.up" : row.opensSession ? "chevron.right" : "arrow.up.left")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .padding(.vertical, Tokens.Space.m).frame(minHeight: Tokens.Size.tapTargetIOS)
             .contentShape(.rect)
         }
         .buttonStyle(.plain).disabled(waiting)
+        .accessibilityHint(sends ? "Sends this shortcut immediately" : "")
         .accessibilityIdentifier("composerChoice." + row.id)
     }
 

@@ -175,7 +175,7 @@ scrollbar_width = 6
 # Always fits the hover thumb plus its 2 px inset. Excludes terminal panes.
 scrollbar_grab_width = 16
 # Linux only: draw minimize, maximize, and close buttons at the right end of the
-# menu bar. Defaults to false on Omarchy, which adds its own controls to
+# header or menu bar. Defaults to false on Omarchy, which adds its own controls to
 # floating windows, and true elsewhere on Linux.
 # On Wayland without server-side decorations (GNOME), buttons are always shown
 # regardless of this setting.
@@ -186,11 +186,10 @@ scrollbar_grab_width = 16
 # see all Sheprd windows and record keystrokes, including terminal passwords.
 use_xwayland = false
 
-# Linux and Windows: the row of menus at the top of the window, also under
-# Settings > General. false opens windows without it; Terminal > Toggle Menu
-# Bar, or a `toggle_menu_bar` binding, hides or shows it for the session. While
-# hidden, F10 opens the menus over the window and any window controls move to
-# the title bar.
+# Linux and Windows: show the Menu button beside top tabs in one-row mode,
+# or a menu bar otherwise. Also under Settings > General. Terminal > Toggle
+# Menu Bar, or a `toggle_menu_bar` binding, toggles it for the session. F10
+# opens the menus over the window even when the button or bar is hidden.
 # show_menu_bar = true
 
 # Focus split terminal panes on hover in the active window, without clicking.
@@ -242,6 +241,9 @@ layout = "normal"
 # between tabs), or "compact" (icons only, the chosen tab named). View > Tab
 # Layout lists them all.
 tab_layout = "classic"
+# Header layout for top tabs: "one-row" shares the title bar with tabs;
+# "two-rows" gives tabs their own row below the window controls.
+header_layout = "one-row"
 # Settings > Tabs > Terminal backend accepts "herdr", "herdr-core", or "tmux" in tmux-enabled builds.
 # It applies to new terminals. Each saved pane reattaches to its original server.
 # terminal_backend = "tmux"
@@ -1084,6 +1086,12 @@ usage_suggestions = true
 # Open a space's menu when the pointer rests on its sidebar row, without a
 # right click. Moving the pointer anywhere but into that menu closes it again.
 # sidebar_hover_menu = false
+
+# Index agent sessions for search, usage and resume. Turn off replication
+# alone to keep indexing locally without exchanging history with peers.
+[traces]
+enabled = true
+replicate = true
 
 # Plan usage of AI services in the status bar, for the selected host. A
 # service shows when its sign-in is found: an agent's own login on that host

@@ -151,10 +151,55 @@ pub enum FontSize {
     },
 }
 
+/// How a proposed MCP server signs in. Names only: the person enters every
+/// secret in Settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpSignIn {
+    /// OAuth when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth: Option<McpAuth>,
+    /// Names of secret headers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<String>,
+    /// Names of secret URL parameters.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub callback_url: Option<String>,
+}
+
+impl McpSignIn {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpAuth {
+    Oauth,
+    Bearer,
+    Keys,
+    ClientCredentials,
+    None,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum McpAction {
-    Add { target: String, args: Vec<String> },
+    Add {
+        target: String,
+        args: Vec<String>,
+        /// Left out when empty, so an app from an older version still reads
+        /// a plain request. Boxed to keep every other request small.
+        #[serde(default, skip_serializing_if = "McpSignIn::is_empty")]
+        sign_in: Box<McpSignIn>,
+    },
     Disable,
     Enable,
     Remove,

@@ -738,3 +738,12 @@ it verifies the daemon is still alive and reconnects to the same boot ID with
 the created workspace/tab state intact. Normal `cargo test` leaves it ignored;
 explicitly running it without `HERDR_TEST_BINARY` fails rather than falling
 back to a personal daemon. No root manifest or additional dependency is needed.
+
+## Terminal observation
+
+Terminal observation accepts Herdr's exact `claude` process name when WSL
+omits `argv`, while still verifying its foreground process group and birth.
+Present arguments take precedence. Codex observation requires arguments for
+its resume-session checks; moving an agent into a chat also requires arguments
+so the original launch flags can be preserved. No `/proc/PID/cmdline` fallback
+is used.

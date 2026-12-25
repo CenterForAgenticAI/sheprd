@@ -1,4 +1,4 @@
-use super::{Error, Result};
+use super::{Error, Result, challenge::Bearer};
 use serde_json::Value;
 use std::{
     io::{BufRead, BufReader, Read},
@@ -143,6 +143,8 @@ pub(crate) fn response_with_events(
     if !(200..=299).contains(&status) {
         return Err(match status {
             401 => Error::Authentication,
+            403 => Bearer::insufficient_scope(response.headers())
+                .map_or(Error::Status(403), Error::InsufficientScope),
             other => Error::Status(other),
         });
     }
@@ -186,6 +188,39 @@ mod tests {
             true
         );
         assert_eq!(session.as_deref(), Some("session"));
+    }
+
+    #[test]
+    fn a_missing_scope_is_told_apart_from_other_refusals() {
+        let refuse = |status: u16, challenge: &str| {
+            let reply = ureq::http::Response::builder()
+                .status(status)
+                .header("WWW-Authenticate", challenge)
+                .body(ureq::Body::builder().data("{}"))
+                .unwrap();
+            response(reply, &mut None, &json!(1)).unwrap_err()
+        };
+        let missing = r#"Bearer error="insufficient_scope", scope="files:write""#;
+        assert!(matches!(refuse(403, missing), Error::InsufficientScope(s) if s == "files:write"));
+        assert!(matches!(refuse(401, missing), Error::Authentication));
+        assert!(matches!(
+            refuse(403, r#"Bearer error="invalid_token""#),
+            Error::Status(403)
+        ));
+    }
+
+    #[test]
+    fn a_failed_request_never_repeats_its_address() {
+        let agent = build_agent(true, Duration::from_secs(1));
+        for url in [
+            "/mcp?key=hush",
+            "ftp://a.example/?key=hush",
+            "http://?key=hush",
+        ] {
+            let error = post(&agent, url, None, &[], &json!({})).unwrap_err();
+            let source = std::error::Error::source(&error).map(ToString::to_string);
+            assert!(!format!("{error} {error:?} {source:?}").contains("hush"));
+        }
     }
 
     #[test]

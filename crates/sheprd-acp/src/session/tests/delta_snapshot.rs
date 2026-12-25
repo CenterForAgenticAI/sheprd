@@ -33,6 +33,28 @@ fn apply_all(messages: Vec<ServerMessage>, transcript: &mut Transcript) -> Optio
 }
 
 #[test]
+fn short_replay_with_a_split_interaction_is_history_but_new_chunks_are_live() {
+    let mut harness = ready();
+    prompt(&mut harness, 0, "steps");
+    harness.agent_says(":::run");
+    let client = harness.subscribe_with_delta(1, false, None, true);
+    let mut mirror = Transcript::default();
+    let cursor = apply_all(drain(&client), &mut mirror).unwrap();
+    harness.input(Input::Detach(ConnId(1)));
+    harness.agent_says("book Rotate\n- [ ] you: rotate\n:::\n");
+    assert!(harness.session.seq - cursor.seq < CATCH_UP);
+
+    let client = harness.subscribe_with_delta(2, false, Some(cursor), true);
+    let messages = drain(&client);
+    assert!(matches!(&messages[1], ServerMessage::DeltaSnapshot(_)));
+    apply_all(messages, &mut mirror);
+    assert_eq!(&mirror, harness.transcript());
+
+    harness.agent_says(":::modal Next\n:::");
+    assert!(matches!(&drain(&client)[0], ServerMessage::Change { .. }));
+}
+
+#[test]
 fn large_seq_gap_sends_delta_snapshot_with_only_changed_entries() {
     let mut harness = ready();
     let id = prompt(&mut harness, 0, "early prompt");

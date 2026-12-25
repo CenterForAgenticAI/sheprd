@@ -388,6 +388,9 @@ return component {
 		["rearranged"] = "true when the current layout has unsaved Ctrl+Option-dragged pane moves",
 		["current_root"] = "active split-tree root node for saving custom arrangements",
 		["right"] = "right float inset in pixels",
+		["inline"] = "occupy space in the native header row",
+		["compact"] = "omit the layout name in narrow sidebars",
+		["footer"] = "open upward from the status bar",
 		["header_height"] = "window header height in pixels",
 		["merge_hosts"] = "true when [sidebar] merge_hosts unifies projects across all hosts",
 	},
@@ -407,9 +410,11 @@ return component {
 		local meta = props.meta or { name = "Layout", icon = "layers" }
 		local active_id = props.active_id
 		local created_seq = (props.custom_data and props.custom_data.created_seq) or 0
-		local pill_h = math.max((props.header_height or 34) - 8, 24)
+		local pill_h = if props.footer then props.header_height else math.max((props.header_height or 34) - 8, 24)
 		return ui.row {
-			float = { top = 4, right = props.right or 12 },
+			float = if props.inline then nil else { top = 4, right = props.right or 12 },
+			shrink = false,
+			style = if props.inline then { padding = { x = 6, y = 0 } } else nil,
 			align = "center",
 			gap = "small",
 			if props.rearranged then ui.row {
@@ -465,7 +470,7 @@ return component {
 				class = "mf-layout-popover-shell",
 				open = state.layout_menu == true,
 				dismiss = { close_layout_menu = true },
-				side = "bottom",
+				side = if props.footer then "top" else "bottom",
 				align = "end",
 				gap = 4,
 				width = 360,
@@ -487,7 +492,7 @@ return component {
 						background = theme.surface,
 					},
 					ui.icon { meta.icon or "sparkles", size = "small", style = { color = theme.accent } },
-					ui.text { meta.name, size = "small", weight = "semibold" },
+					if not props.compact then ui.text { meta.name, size = "small", weight = "semibold" } else false,
 					ui.text { "▾", size = "small", tone = "muted" },
 				},
 			},

@@ -12,6 +12,10 @@ data class ComposerChoice(
 
     val opensSession get() = insertion.isEmpty()
 
+    /** A slash query counts as a draft, so completing one always leaves the text editable. */
+    fun sendsImmediately(draft: String, hasAttachments: Boolean, canSend: Boolean) =
+        shortcut != null && canSend && draft.isEmpty() && !hasAttachments
+
     /** Codex accepts these two commands only as the whole prompt. */
     fun applyingTo(draft: String, agent: String, hasAttachments: Boolean = false): String? {
         val query = slashQuery(draft)

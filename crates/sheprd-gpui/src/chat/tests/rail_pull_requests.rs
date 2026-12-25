@@ -390,6 +390,15 @@ fn only_the_branchs_pull_request_leads_and_the_rest_are_mentioned(cx: &mut TestA
     assert!(own.top() < heading.top() && heading.top() < other.top());
     assert_eq!(opens("chat-rail-pull-request-0", cx).as_deref(), Some(OWN));
     assert_eq!(opens("chat-rail-pull-request-1", cx).as_deref(), Some(URL));
+    assert!(cx.debug_bounds("chat-rail-pr-lines").is_some());
+    view.read_with(cx, |view, cx| {
+        assert!(view.chat_displays_pull_request(OWN, cx));
+        assert!(!view.chat_displays_pull_request(URL, cx));
+    });
+    let toggle = cx.debug_bounds("chat-rail-toggle").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(!view.read_with(cx, |view, cx| view.chat_displays_pull_request(OWN, cx)));
 }
 
 #[gpui::test]

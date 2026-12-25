@@ -27,6 +27,8 @@ pub(crate) async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -
     for (width, compact) in [(1200., false), (360., true)] {
         handle.update(cx, |view, window, cx| {
             view.dismiss_menu(window, cx);
+            // Exercise the full bar's physical heading targets here.
+            view.config.header_layout = crate::config::HeaderLayout::TwoRows;
             view.sidebar_visible = false;
             window.resize(size(px(width), px(500.)));
             view.focus.focus(window, cx);

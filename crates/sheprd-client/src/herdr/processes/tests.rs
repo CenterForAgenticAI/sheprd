@@ -1,4 +1,7 @@
+#![allow(clippy::unwrap_used)]
 use super::*;
+
+mod wsl;
 
 #[test]
 fn detects_actual_agent_programs_not_arguments_to_other_programs() {

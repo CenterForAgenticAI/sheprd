@@ -223,6 +223,7 @@ private fun Detail(s: McpSession, row: McpServer, access: () -> Unit) {
     fun review(action: String) = s.submit(mcpRequest("review", row) { put("action", action) })
     SettingsSectionHeader(row.name, trailing = if (row.shared) "Fleet" else "Local")
     Text(s.data?.connection(row) ?: row.status)
+    row.authenticationLabel?.let { Text("Authentication · $it") }
     if (row.auth == "oauth" && row.home != null) Text("Sign-in home · ${row.home}")
     if (row.peers.isNotEmpty()) Text("Recently connected on " + row.peers.joinToString())
     if (!row.approved) {

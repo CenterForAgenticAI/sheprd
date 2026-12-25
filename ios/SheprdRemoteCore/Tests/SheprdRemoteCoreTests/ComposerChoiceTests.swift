@@ -3,6 +3,21 @@ import Testing
 @testable import SheprdRemoteCore
 
 @Suite struct ComposerChoiceTests {
+    @Test func onlyShortcutsSendIntoAnEmptyChatComposer() {
+        let rows = ComposerChoice.choices(
+            commands: [SlashCommand(name: "review", description: ""), SlashCommand(name: "skill:pdf", description: "")],
+            shortcuts: [.proceed], session: true, model: true
+        )
+        let immediate = rows.filter { $0.sendsImmediately(draft: "", hasAttachments: false, canSend: true) }
+        #expect(immediate.map(\.insertion) == [TextShortcut.proceed.text])
+        for row in rows {
+            #expect(!row.sendsImmediately(draft: "Keep", hasAttachments: false, canSend: true))
+            #expect(!row.sendsImmediately(draft: "/pro", hasAttachments: false, canSend: true))
+            #expect(!row.sendsImmediately(draft: "", hasAttachments: true, canSend: true))
+            #expect(!row.sendsImmediately(draft: "", hasAttachments: false, canSend: false))
+        }
+    }
+
     @Test func standaloneCommandsKeepDraftsAndAttachments() throws {
         let commands = try JSONDecoder().decode([SlashCommand].self,
             from: Data(#"[{"name":"review"},{"name":"compact"}]"#.utf8))

@@ -51,6 +51,7 @@ fn a_hosted_menu_bar_spans_the_window_top_and_clears_header_top(cx: &mut TestApp
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| {
             let mut view = crate::sidebar::layout_tests::fixture_window(window, cx);
+            view.config.header_layout = crate::config::HeaderLayout::TwoRows;
             view.hosted = true;
             view.menu_bar_visible = true;
             view
@@ -132,6 +133,7 @@ fn removing_the_menu_bar_region_restores_the_body_fallback(cx: &mut TestAppConte
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| {
             let mut view = crate::sidebar::layout_tests::fixture_window(window, cx);
+            view.config.header_layout = crate::config::HeaderLayout::TwoRows;
             view.hosted = true;
             view.menu_bar_visible = true;
             view
