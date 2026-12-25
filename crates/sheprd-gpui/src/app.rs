@@ -188,6 +188,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         crate::remote::host_pull_requests::HostPullRequests::install(cx);
         crate::agent_favorites::AgentFavorites::install(cx);
         crate::agent_read::AgentRead::install(cx);
+        crate::agent_rows::AgentRowSets::install(cx);
         if !demo {
             crate::changelog::Changelog::install(cx);
         }

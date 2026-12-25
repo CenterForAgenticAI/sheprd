@@ -19,7 +19,7 @@ local WORKTREES_LEAST = 120
 local LAYOUTS = {
 	{ id = "classic",        name = "Classic",          origin = "Sheprd default · Stacked worktrees over agents",          icon = "panel-left" },
 	{ id = "three_pane",     name = "Three-Pane",       origin = "⌃⌥-draggable worktrees, agents & body side-by-side",       icon = "columns-2" },
-	{ id = "settled_stream", name = "Settled Stream",   origin = "Inspired by T3 Code & iOS Agent View · Active + Settled",  icon = "layers" },
+	{ id = "settled_stream", name = "Mobile Agent View", origin = "The phone apps' agent list, beside the agent shown",      icon = "smartphone" },
 	{ id = "project_dock",   name = "Project Dock",     origin = "Inspired by Conductor & Finder Columns (⌃⌥-draggable)",    icon = "folder" },
 	{ id = "host_dock",      name = "Host Dock",        origin = "Per-machine rail & deck · always separated by host",       icon = "panel-left" },
 	{ id = "host_matrix",    name = "Host Matrix",      origin = "Full-canvas columns per host · unmerged machine view",     icon = "columns-2" },
@@ -53,7 +53,7 @@ local PANE_TITLES = {
 	body = "Active Workspace",
 	worktrees_col = "Worktrees",
 	classic_stack = "Classic Sidebar",
-	settled_agents = "Settled Stream",
+	settled_agents = "Mobile Agent View",
 	project_dock = "Project Dock",
 	host_dock = "Host Dock",
 	host_matrix = "Host Matrix",

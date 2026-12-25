@@ -1,5 +1,8 @@
 use super::*;
-use crate::push::directives::{next_steps, without_directives, without_next_steps, wizzes};
+use crate::{
+    push::directives::{next_steps, without_directives, wizzes},
+    reply::without_next_steps,
+};
 
 /// The main suggestion `text` offers.
 fn next_step(text: &str) -> Option<String> {

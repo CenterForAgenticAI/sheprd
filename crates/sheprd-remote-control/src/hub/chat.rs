@@ -411,17 +411,7 @@ impl Chat {
             status: transcript.status.clone(),
             question: transcript.permissions.first().cloned(),
             questions: transcript.permissions.len(),
-            last_text: transcript
-                .entries
-                .iter()
-                .rev()
-                .find_map(|entry| match &entry.kind {
-                    sheprd_chat_protocol::EntryKind::Agent { text } => Some(excerpt(
-                        &crate::push::directives::without_next_steps(text),
-                        140,
-                    )),
-                    _ => None,
-                }),
+            last_text: crate::control::agent_rows::last_answer(transcript),
             first_prompt: first_prompt(transcript),
             row_summary: lock(&self.row_summary).clone(),
             turn_started_ms: transcript.turn.map(|turn| turn.started_ms),
