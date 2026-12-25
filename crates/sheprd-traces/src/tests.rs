@@ -50,7 +50,10 @@ fn append(path: &Path, text: &str) {
 }
 
 fn claude_file(home: &Path) -> std::path::PathBuf {
-    home.join(".claude/projects/-home-me-code-app/0b5c7d1e.jsonl")
+    home.join(".claude")
+        .join("projects")
+        .join("-home-me-code-app")
+        .join("0b5c7d1e.jsonl")
 }
 
 #[test]

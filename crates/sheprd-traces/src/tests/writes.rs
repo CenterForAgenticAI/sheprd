@@ -341,3 +341,29 @@ fn rotation_during_a_batch_replaces_staged_rows_and_preserves_the_cursor_guard()
         0
     );
 }
+
+#[test]
+fn reported_paths_and_directory_walks_share_the_same_cursor() {
+    let home = tempfile::tempdir().unwrap();
+    let file = claude_file(home.path());
+    let roots = roots(home.path());
+    let mut store = Store::in_memory().unwrap();
+    write(&file, fixtures::CLAUDE);
+    index(&mut store, &host(), &roots, &redactor(), NOW).unwrap();
+
+    // Mixed separators on Windows and a redundant component on every OS.
+    let reported = home
+        .path()
+        .join(".claude/projects/-home-me-code-app/./0b5c7d1e.jsonl");
+    assert_eq!(file, reported);
+    append(&file, fixtures::CLAUDE_MORE);
+    let update = crate::index_paths(&mut store, &host(), &roots, &[reported], &redactor()).unwrap();
+    assert_eq!(update.changed, 1);
+    assert_eq!(store.sessions(None, 10).unwrap()[0].messages, 4);
+    assert_eq!(
+        index(&mut store, &host(), &roots, &redactor(), NOW)
+            .unwrap()
+            .changed,
+        0
+    );
+}

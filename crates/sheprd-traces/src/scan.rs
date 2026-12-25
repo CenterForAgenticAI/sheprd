@@ -133,6 +133,17 @@ pub(crate) fn session_file(root: &Path, path: &Path) -> bool {
             .all(|part| matches!(part, std::path::Component::Normal(name) if name != "subagents"))
 }
 
+/// Use the exact spelling a directory walk would store in SQLite. Reported
+/// paths can use mixed Windows separators or redundant components. Preserve
+/// the configured root and never resolve symlinks inside it.
+pub(crate) fn reported_file<'a>(roots: &'a [Root], path: &Path) -> Option<(&'a Root, PathBuf)> {
+    let root = roots.iter().find(|root| session_file(&root.dir, path))?;
+    let relative = path.strip_prefix(&root.dir).ok()?;
+    let mut file = root.dir.clone();
+    file.extend(relative.components());
+    Some((root, file))
+}
+
 struct PreparedUpdate {
     agent: AgentKind,
     path: String,
@@ -393,10 +404,7 @@ impl Backend<'_> {
         paths: &[PathBuf],
         redactor: &Redactor,
     ) -> Result<Report> {
-        let files = paths.iter().filter_map(|path| {
-            let root = roots.iter().find(|root| session_file(&root.dir, path))?;
-            Some((root, path))
-        });
+        let files = paths.iter().filter_map(|path| reported_file(roots, path));
         self.scan(host, files, redactor)
     }
 

@@ -6,7 +6,7 @@
 use crate::{
     Host, Report, Result, Root, Store, StoreWriterHandle,
     redact::Redactor,
-    scan::{Backend, Batch, session_file},
+    scan::{Backend, Batch, reported_file, session_file},
 };
 use notify::{RecursiveMode, Watcher};
 use std::{
@@ -226,8 +226,7 @@ fn watch_loop(
                         if stop.load(Ordering::Acquire) {
                             break;
                         }
-                        if let Some(root) = roots.iter().find(|root| session_file(&root.dir, &path))
-                        {
+                        if let Some((root, path)) = reported_file(roots, &path) {
                             batch.prepare(backend.store(), host, root, &path, redactor)?;
                             if batch.full() {
                                 batch.commit(&mut backend, host)?;
