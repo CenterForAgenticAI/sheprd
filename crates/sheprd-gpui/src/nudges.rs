@@ -26,9 +26,9 @@ impl SheprdWindow {
     fn take_nudge(&mut self, seq: u64, nudge: &Nudge, now: Instant) {
         self.menu.pr_cache.nudge(
             seq,
-            |input, pr| {
+            |input, repo, pr| {
                 pr.is_some_and(|pr| nudge.about_pull(&pr.url, &pr.head_ref_oid))
-                    || nudge.opened_from(&input.branch, pr.map(|pr| pr.url.as_str()))
+                    || nudge.opened_from(&input.branch, repo, pr.map(|pr| pr.url.as_str()))
             },
             now,
         );

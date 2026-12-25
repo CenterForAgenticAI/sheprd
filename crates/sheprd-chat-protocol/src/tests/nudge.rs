@@ -66,10 +66,13 @@ fn a_nudge_says_what_it_is_about_and_refuses_odd_parts() {
     assert!(head.about_pull(url, &sha));
     assert!(!head.about_pull(url, &"b".repeat(40)));
     let opened = Nudge::new("org/app", Kind::PullRequest, Target::Branch("fix".into())).unwrap();
-    assert!(opened.opened_from("fix", None));
-    assert!(opened.opened_from("fix", Some(url)));
-    assert!(!opened.opened_from("fix", Some("https://github.com/x/y/pull/1")));
-    assert!(!opened.opened_from("main", None));
+    assert!(opened.opened_from("fix", Some("Org/App"), None));
+    assert!(opened.opened_from("fix", None, Some(url)));
+    assert!(!opened.opened_from("main", Some("org/app"), None));
+    // The same branch name in another repository, or in one not known yet.
+    assert!(!opened.opened_from("fix", Some("org/other"), None));
+    assert!(!opened.opened_from("fix", None, Some("https://github.com/x/y/pull/1")));
+    assert!(!opened.opened_from("fix", None, None));
 
     for repo in ["app", "org/app/x", "org/a b", "/app"] {
         assert!(Nudge::new(repo, Kind::Review, Target::Pull(1)).is_none());

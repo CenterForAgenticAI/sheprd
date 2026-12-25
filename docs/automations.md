@@ -460,6 +460,7 @@ and chats watching the pull request. Nothing else of the delivery is used,
 and the timers go on, so a missed one only costs time. A repository needs no
 script for this: `hooks github connect --repo O/R` says what webhook it would
 create there, and `--yes` creates it, signed and with its own secret.
+The daemon starts with it when none runs, as only a running one hears GitHub.
 `hooks github status` lists the connected repositories and when each last
 sent something, and `hooks github disconnect --repo O/R --yes` deletes the
 webhook again.
@@ -698,8 +699,9 @@ sheprd-automate status
 
 The daemon starts by itself once there is something to run: `approve`,
 `run-now` and `repo add` (for a repository with scripts) start it when none
-is running, and Sheprd starts it on any host that lists scripts with no
-daemon up, retrying at most every five minutes. It rescans scripts every 30
+is running, as do `hooks github connect` and `hooks github add` with `--yes`,
+and Sheprd starts it on any host that lists scripts or connected repositories
+with no daemon up, retrying at most every five minutes. It rescans scripts every 30
 seconds. A script runs only once it is
 approved on that host, and only in the exact text approved: any change,
 including one a `git pull` brings in, waits for approval again. A person

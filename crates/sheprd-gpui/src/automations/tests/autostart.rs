@@ -19,6 +19,13 @@ fn a_host_with_scripts_and_no_daemon_wants_one() {
     assert!(host(false, true).wants_daemon(now));
     assert!(!host(true, true).wants_daemon(now), "already running");
     assert!(!host(false, false).wants_daemon(now), "nothing to run");
+    let mut connected = status();
+    connected.daemon.running = false;
+    connected.scripts.clear();
+    connected.connected = vec!["org/app".into()];
+    let mut receiver = host(false, false);
+    receiver.read = Read::Ready(Arc::new(connected));
+    assert!(receiver.wants_daemon(now), "a connected repository");
     let mut unread = host(false, true);
     unread.read = Read::Unread;
     assert!(!unread.wants_daemon(now));

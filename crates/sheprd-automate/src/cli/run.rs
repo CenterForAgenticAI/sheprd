@@ -3,7 +3,12 @@
 //! everywhere: `error: ...` as text, `{"ok": false, "message": ...}` as
 //! JSON. Only `serve`, `watch` and `log --follow` stream instead.
 
-use super::{Command, LogTarget, RepoAction, Target, graph, graph::Action, watch};
+use super::{
+    Command, LogTarget, RepoAction, Target, graph,
+    graph::Action,
+    hooks::turn::{self, Turn},
+    watch,
+};
 use crate::{
     Error, Result,
     approve::{self, Mode},
@@ -98,10 +103,17 @@ pub fn run_with(
             Err(error) => print_error(command, &error, out),
         };
     }
+    // Before GitHub's first delivery, which comes while the command runs.
+    let early = (start_daemon && receives_webhooks(command)).then(|| start_missing(paths));
     match answer(command, paths) {
         Ok(mut answer) => {
-            if start_daemon {
-                ensure_daemon(command, paths, &mut answer);
+            let note = match early {
+                Some(note) => note,
+                None if start_daemon && leaves_scripts_to_run(command) => start_missing(paths),
+                None => None,
+            };
+            if let Some(note) = note {
+                say(&mut answer, &note);
             }
             if json(command) {
                 writeln!(out, "{}", answer.json)?;
@@ -114,22 +126,28 @@ pub fn run_with(
     }
 }
 
-/// Starts the daemon after a command that leaves scripts to run, when
-/// none is running: an approved script, a run asked for, a repository
-/// with scripts. Says so in the answer; a start that fails is reported
-/// there too, and the command still succeeded.
-fn ensure_daemon(command: &Command, paths: &Paths, answer: &mut Answer) {
-    if !leaves_scripts_to_run(command) || daemon::Lock::held(paths) {
-        return;
+/// Starts the daemon when none is running, for a command that leaves it work:
+/// an approved script, a run asked for, a repository with scripts, a webhook
+/// GitHub sends to. Returns what to say of it; a start that fails is said
+/// there too, and does not fail the command.
+fn start_missing(paths: &Paths) -> Option<String> {
+    if daemon::Lock::held(paths) {
+        return None;
     }
-    let note = match std::env::current_exe()
-        .map_err(Error::io("herdr-automate"))
-        .and_then(|exe| service::start(&exe, paths))
-    {
-        Ok(_) => "; started the daemon".to_owned(),
-        Err(error) => format!("; the daemon did not start: {error}"),
-    };
-    answer.text.push_str(&note);
+    Some(
+        match std::env::current_exe()
+            .map_err(Error::io("herdr-automate"))
+            .and_then(|exe| service::start(&exe, paths))
+        {
+            Ok(_) => "; started the daemon".to_owned(),
+            Err(error) => format!("; the daemon did not start: {error}"),
+        },
+    )
+}
+
+/// Adds `note` to an answer's text and message.
+fn say(answer: &mut Answer, note: &str) {
+    answer.text.push_str(note);
     if let Some(message) = answer
         .json
         .get("message")
@@ -138,6 +156,11 @@ fn ensure_daemon(command: &Command, paths: &Paths, answer: &mut Answer) {
     {
         answer.json["message"] = Value::String(format!("{message}{note}"));
     }
+}
+
+/// Whether `command` makes GitHub send webhooks to the daemon.
+pub(super) fn receives_webhooks(command: &Command) -> bool {
+    matches!(command, Command::Hooks { action, .. } if super::hooks::receives(action))
 }
 
 /// Whether, once `command` succeeds, there are scripts for a daemon to run.
@@ -354,6 +377,13 @@ fn needs_write_store(command: &Command) -> bool {
 }
 
 fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
+    // Before the store is read, so the command sees what the last one left.
+    let _turn = match command {
+        Command::Hooks { action, .. } if super::hooks::changes(action) => {
+            Some(Turn::take(paths, turn::WAIT)?)
+        }
+        _ => None,
+    };
     let store = if needs_write_store(command) {
         Store::open(&paths.database())?
     } else {

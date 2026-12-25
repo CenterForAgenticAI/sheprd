@@ -88,6 +88,10 @@ fn a_repository_connects_only_with_yes_and_says_when_github_last_sent() {
     assert_eq!(row.repository(), Some("o/r"));
     let (_, json) = status(&store, Some("O/R")).unwrap();
     assert_eq!(json["repositories"][0]["state"], "waiting");
+    // What makes the app start a daemon for it, without any script.
+    let paths = Paths::under(dir.path());
+    let report = crate::report::status(&paths, &store, &Default::default(), 0).unwrap();
+    assert_eq!(report.connected, ["o/r"]);
     let delivery = |status, event: &str, at| DeliveryRow {
         delivery: "d".into(),
         event: event.into(),
@@ -116,4 +120,72 @@ fn a_repository_connects_only_with_yes_and_says_when_github_last_sent() {
     assert!(calls().contains("api --method DELETE repos/o/r/hooks/77"));
     assert!(store.hooks().unwrap().is_empty());
     assert!(disconnect(&store, Some(&gh), "o/r", true).is_err());
+}
+
+#[test]
+fn a_command_that_makes_github_send_here_starts_the_daemon() {
+    let command = |rest: &[&str]| parse(args(&[&["hooks", "github"], rest].concat())).unwrap();
+    for sends in [
+        &["connect", "--repo", "o/r", "--yes"][..],
+        &["add", "ci.luau", "--trigger", "ci", "--yes"],
+    ] {
+        assert!(run::receives_webhooks(&command(sends)), "{sends:?}");
+    }
+    for quiet in [
+        &["connect", "--repo", "o/r"][..],
+        &["add", "ci.luau", "--trigger", "ci"],
+        &["disconnect", "--repo", "o/r", "--yes"],
+        &["status"],
+    ] {
+        assert!(!run::receives_webhooks(&command(quiet)), "{quiet:?}");
+    }
+}
+
+#[test]
+fn commands_that_change_webhooks_take_turns() {
+    use crate::cli::hooks::{changes, turn::Turn};
+    use std::time::{Duration, Instant};
+
+    let changes = |rest: &[&str]| match parse(args(&[&["hooks"], rest].concat())).unwrap() {
+        Command::Hooks { action, .. } => changes(&action),
+        other => panic!("{other:?}"),
+    };
+    let target = ["ci.luau", "--trigger", "ci"];
+    for writes in [
+        &["rotate"][..],
+        &["forget"],
+        &["github", "add", "--yes"],
+        &["github", "remove", "--yes"],
+    ] {
+        assert!(changes(&[writes, &target].concat()), "{writes:?}");
+    }
+    assert!(changes(&["github", "connect", "--repo", "o/r", "--yes"]));
+    assert!(changes(&["github", "disconnect", "--repo", "o/r", "--yes"]));
+    assert!(changes(&[
+        "github", "remove", "--repo", "o/r", "7", "--yes"
+    ]));
+    for reads in [&["show"][..], &["github", "add"], &["github", "remove"]] {
+        assert!(!changes(&[reads, &target].concat()), "{reads:?}");
+    }
+    assert!(!changes(&["github", "status"]));
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::under(dir.path());
+    let first = Turn::take(&paths, Duration::ZERO).unwrap();
+    let error = Turn::take(&paths, Duration::ZERO).err().unwrap();
+    assert!(error.to_string().contains("nothing changed"), "{error}");
+
+    // A real command waits for its turn before it reads the hook.
+    let forget = parse(args(&["hooks", "forget", "gone.luau", "--trigger", "ci"])).unwrap();
+    let started = Instant::now();
+    let held = Duration::from_millis(200);
+    std::thread::scope(|scope| {
+        let second = scope.spawn(|| {
+            let _ = output(&forget, &paths);
+            started.elapsed()
+        });
+        std::thread::sleep(held);
+        drop(first);
+        assert!(second.join().unwrap() >= held);
+    });
 }

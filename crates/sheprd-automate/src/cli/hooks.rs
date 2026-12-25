@@ -7,6 +7,7 @@ use crate::{Error, Result, settings::Settings, store::Store};
 
 pub(super) mod github;
 pub(super) mod repository;
+pub(super) mod turn;
 use serde::Serialize;
 use std::{fmt::Write as _, path::PathBuf};
 
@@ -81,6 +82,35 @@ pub(super) fn writes(action: &Action) -> bool {
         Action::Repository(repository) => repository::writes(repository),
         Action::Show { .. } | Action::Forget { .. } | Action::Rotate { .. } => true,
     }
+}
+
+/// Whether `action` changes a webhook's token, secret or record on GitHub,
+/// so it takes its [`turn`].
+pub(super) fn changes(action: &Action) -> bool {
+    match action {
+        Action::List | Action::Show { .. } => false,
+        Action::Forget { .. } | Action::Rotate { .. } => true,
+        Action::Github(
+            github::Action::Add { yes, .. }
+            | github::Action::Remove { yes, .. }
+            | github::Action::RemoveId { yes, .. },
+        )
+        | Action::Repository(
+            repository::Action::Connect { yes, .. } | repository::Action::Disconnect { yes, .. },
+        ) => *yes,
+        Action::Github(github::Action::List { .. })
+        | Action::Repository(repository::Action::Status { .. }) => false,
+    }
+}
+
+/// Whether `action` makes GitHub send here, at once with its ping: only a
+/// running daemon receives deliveries.
+pub(super) fn receives(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Github(github::Action::Add { yes: true, .. })
+            | Action::Repository(repository::Action::Connect { yes: true, .. })
+    )
 }
 
 #[derive(Serialize)]

@@ -46,6 +46,12 @@ pub fn status(paths: &Paths, store: &Store, settings: &Settings, now: i64) -> Re
             .map(|run| summary(store, run))
             .collect::<Result<Vec<_>>>()?;
         let repos = store.repos()?;
+        let connected = store
+            .hooks()?
+            .iter()
+            .filter(|hook| hook.github.is_some())
+            .filter_map(|hook| hook.repository().map(str::to_owned))
+            .collect();
         Ok(Status {
             protocol: PROTOCOL,
             version: daemon::version().to_owned(),
@@ -53,6 +59,7 @@ pub fn status(paths: &Paths, store: &Store, settings: &Settings, now: i64) -> Re
             caps: settings.caps.clone(),
             today: store.tokens_on(None, today)?.unwrap_or_default(),
             repos,
+            connected,
             scripts,
             runs,
         })

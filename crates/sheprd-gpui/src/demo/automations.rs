@@ -220,6 +220,7 @@ pub(crate) fn run(args: &[&str]) -> Vec<u8> {
                     cache_write: 4_800,
                 },
                 repos,
+                connected: Vec::new(),
                 scripts: st.scripts.clone(),
                 runs: st.runs.clone(),
             };

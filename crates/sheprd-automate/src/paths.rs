@@ -109,6 +109,11 @@ impl Paths {
         self.state.join("daemon.lock")
     }
 
+    /// Held by the one command that may change webhooks now.
+    pub fn hooks_lock(&self) -> PathBuf {
+        self.state.join("hooks.lock")
+    }
+
     pub fn log(&self) -> PathBuf {
         self.state.join("daemon.log")
     }

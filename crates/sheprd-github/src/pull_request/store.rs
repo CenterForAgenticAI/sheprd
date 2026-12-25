@@ -73,6 +73,9 @@ fn canonical_url(url: &str) -> Option<String> {
 pub(super) struct Entry {
     pub(super) view: View,
     pub(super) input: Input,
+    /// The `owner/name` its pull requests are in, as the last lookup that
+    /// could tell found it.
+    pub(super) repository: Option<String>,
     pub(super) value: EntryValue,
     pub(super) message: Option<String>,
     pub(super) checked: Instant,
@@ -154,7 +157,7 @@ impl Store {
     pub(super) fn nudge(
         &mut self,
         seq: u64,
-        concerns: impl Fn(&Input, Option<&PullRequest>) -> bool,
+        concerns: impl Fn(&Input, Option<&str>, Option<&PullRequest>) -> bool,
         now: Instant,
     ) {
         if seq <= self.nudged {
@@ -166,7 +169,8 @@ impl Store {
             .iter()
             .enumerate()
             .filter(|(_, entry)| {
-                entry.message.is_none() && concerns(&entry.input, self.value(entry))
+                entry.message.is_none()
+                    && concerns(&entry.input, entry.repository.as_deref(), self.value(entry))
             })
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
@@ -515,6 +519,7 @@ impl Store {
         self.entries.push(Entry {
             view: view.clone(),
             input,
+            repository: None,
             value: new_value.unwrap_or(EntryValue::None),
             message,
             checked: now,

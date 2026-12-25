@@ -119,15 +119,16 @@ impl Nudge {
         })
     }
 
-    /// Whether a pull request was opened from `branch`, which showed the one
-    /// at `known` until now, or none.
-    pub fn opened_from(&self, branch: &str, known: Option<&str>) -> bool {
+    /// Whether a pull request was opened from `branch` of a checkout whose
+    /// pull requests are in `repo` (`owner/name`), or which showed the one at
+    /// `known`. With neither it could be any repository's branch: `false`.
+    pub fn opened_from(&self, branch: &str, repo: Option<&str>, known: Option<&str>) -> bool {
         self.kind == Kind::PullRequest
             && matches!(&self.target, Target::Branch(name) if name == branch)
-            && known.is_none_or(|url| {
-                crate::PullRequest::parse(url)
-                    .is_some_and(|pull| pull.repo.eq_ignore_ascii_case(&self.repo))
-            })
+            && (repo.is_some_and(|repo| repo.eq_ignore_ascii_case(&self.repo))
+                || known
+                    .and_then(crate::PullRequest::parse)
+                    .is_some_and(|pull| pull.repo.eq_ignore_ascii_case(&self.repo)))
     }
 }
 

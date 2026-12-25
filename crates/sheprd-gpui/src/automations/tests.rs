@@ -110,6 +110,7 @@ pub(crate) fn status() -> Status {
             cache_write: 0,
         },
         repos: vec!["/repo".to_owned()],
+        connected: Vec::new(),
         scripts: vec![running, failing, waiting, paused],
         runs: vec![
             run(128, "nightly", RunState::Running, NOW - 12 * 60),

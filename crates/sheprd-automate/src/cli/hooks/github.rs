@@ -24,7 +24,7 @@ use std::{
 };
 
 /// How long one `gh` call may take.
-const GH_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const GH_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
