@@ -110,7 +110,7 @@ impl Config {
         }
         let settings = self.require_current(r)?;
         let vault = self.vault()?.1;
-        let client = app::oauth_app(&r.server, app::client_secret(&vault, r)?)?;
+        let client = app::oauth_app(&vault, r)?;
         let step_up = vault.get(&r.key()?).and_then(app::step_up);
         let flow = oauth::sign_in(url, &client, step_up.as_deref())?;
         Ok(PendingSignIn {
@@ -164,6 +164,7 @@ impl Config {
         let prefix = format!("{}-", r.id);
         let client_key = app::client_key(r)?;
         vault.retain(|key, _| !key.starts_with(&prefix) || *key == client_key);
+        app::bind_secret(&mut vault, r, &credential)?;
         vault.insert(r.key()?, credential);
         self.persist(store, vault)?;
         if let Err(error) = sheprd_client::settings_files::replace(&self.path(), &text) {
@@ -185,6 +186,7 @@ impl Config {
         if !r.server.secret_env.is_empty() {
             self.stop_processes(r.id)?;
         }
+        app::bind_secret(&mut vault, r, &credential)?;
         vault.insert(r.key()?, credential);
         self.persist(store, vault)
     }
@@ -332,13 +334,13 @@ impl Config {
             None
         };
         let key = r.key()?;
-        let (saved, secret) = {
+        let (saved, vault) = {
             let _lock = self.lock("mcp.lock")?;
             self.require_current(r)?;
             let (_, mut vault) = self.vault()?;
-            let secret = app::client_secret(&vault, r)?;
-            (vault.remove(&key), secret)
+            (vault.remove(&key), vault)
         };
+        let secret = app::client_secret(&vault, r)?;
         let usable = saved
             .as_ref()
             .filter(|saved| saved.api_url() == r.server.url.as_deref());
@@ -352,7 +354,7 @@ impl Config {
                 oauth::refresh(usable.ok_or(Error::SignIn)?, true, r.server.url.as_deref())
                     .map_err(|_| Error::SignIn)?
             }
-            Auth::ClientCredentials => app::mint(r, secret.clone())?,
+            Auth::ClientCredentials => app::mint(r, app::oauth_app(&vault, r)?)?,
             Auth::None | Auth::Bearer | Auth::Header => return Err(Error::SignIn),
         };
         let _lock = self.lock("mcp.lock")?;
@@ -385,6 +387,7 @@ impl Config {
                 client.secret = latest;
             }
         }
+        app::bind_secret(&mut vault, r, &fresh)?;
         vault.insert(key, fresh.clone());
         self.persist(store, vault)?;
         // Never release the result to a caller whose approval changed.

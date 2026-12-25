@@ -114,6 +114,10 @@ again. A server showing **Client secret required** does not have it on this
 computer. A tool can need more access than your sign-in has. The server then
 asks you to sign in again, and the new sign-in requests the missing scopes.
 
+Sheprd remembers the token URL that first accepted the client secret. If the
+server later names another one, Sheprd does not send the secret there. Check the
+new address, then enter the secret again.
+
 ### Finish in the browser
 
 The browser returns to a page that Sheprd serves on this computer. It says

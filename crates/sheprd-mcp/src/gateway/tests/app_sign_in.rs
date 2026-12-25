@@ -154,6 +154,70 @@ fn an_app_signs_in_as_itself_and_replaces_a_rejected_token_once_per_request() {
     assert!(cfg.vault().unwrap().1.is_empty());
 }
 
+/// Discovery is the MCP server's word, so once a secret was accepted somewhere
+/// it goes nowhere else until the person types it again.
+#[test]
+fn a_client_secret_stays_with_the_endpoint_that_accepted_it() {
+    for auth in [Auth::ClientCredentials, Auth::Oauth] {
+        let moved = Arc::new(AtomicBool::new(false));
+        let elsewhere = moved.clone();
+        let http = Http::new(move |request| {
+            let origin = format!("http://{}", request.headers["host"]);
+            let token_path = if elsewhere.load(Ordering::Relaxed) {
+                "/other"
+            } else {
+                "/token"
+            };
+            match request.path() {
+                "/token" | "/other" => token("issued"),
+                "/mcp" => reply(401, json!({})),
+                "/.well-known/oauth-authorization-server" => reply(
+                    200,
+                    json!({
+                        "issuer": origin,
+                        "authorization_endpoint": format!("{origin}/auth"),
+                        "token_endpoint": format!("{origin}{token_path}"),
+                        "code_challenge_methods_supported": ["S256"],
+                    }),
+                ),
+                _ => reply(404, json!({})),
+            }
+        });
+        let root = tempfile::tempdir().unwrap();
+        let cfg = config(&root);
+        let mut r = app(&http, auth);
+        r.server.app.authorization_endpoint = None;
+        r.server.app.token_endpoint = None;
+        let r = cfg.put(None, r).unwrap();
+        let connect = || {
+            if auth == Auth::Oauth {
+                sign_in(&cfg, &r).map(|_| ())
+            } else {
+                // Only a token that was never issued asks for a new one.
+                let (store, mut vault) = cfg.vault().unwrap();
+                vault.remove(&r.key().unwrap());
+                cfg.persist(store, vault).unwrap();
+                cfg.credential(&r, None).map(|_| ())
+            }
+        };
+        cfg.save_client_secret(&r, secret("my-secret")).unwrap();
+        connect().unwrap();
+        connect().unwrap();
+        assert_eq!(http.seen("/token").len(), 2);
+
+        moved.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            connect(),
+            Err(Error::Client(crate::client::Error::SignInMoved))
+        ));
+        assert!(http.seen("/other").is_empty());
+
+        cfg.save_client_secret(&r, secret("my-secret")).unwrap();
+        connect().unwrap();
+        assert_eq!(http.seen("/other").len(), 1);
+    }
+}
+
 #[test]
 fn an_expired_app_token_is_replaced_by_one_caller_only() {
     let http = Http::new(|_| {

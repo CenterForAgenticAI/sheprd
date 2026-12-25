@@ -35,10 +35,29 @@ pub(super) fn client_secret(vault: &Vault, r: &Record) -> Result<Option<SecretSt
         .filter(|saved| saved.api_url() == r.server.url.as_deref())
         .map(|saved| saved.bearer().clone()))
 }
-pub(super) fn oauth_app(
-    server: &Server,
-    client_secret: Option<SecretString>,
-) -> Result<oauth::App> {
+/// The token endpoint that accepted the saved secret, kept as its label.
+fn secret_endpoint(vault: &Vault, r: &Record) -> Result<Option<String>> {
+    Ok(match vault.get(&client_key(r)?) {
+        Some(SavedCredential::ApiKey { label, .. }) => label.clone(),
+        _ => None,
+    })
+}
+/// Binds the saved secret to the endpoint that just accepted it. Typing the
+/// secret again is what allows another one.
+pub(super) fn bind_secret(vault: &mut Vault, r: &Record, accepted: &SavedCredential) -> Result<()> {
+    if let SavedCredential::OAuth {
+        token_endpoint: Some(endpoint),
+        ..
+    } = accepted
+        && let Some(SavedCredential::ApiKey { label, .. }) = vault.get_mut(&client_key(r)?)
+    {
+        label.get_or_insert_with(|| endpoint.clone());
+    }
+    Ok(())
+}
+pub(super) fn oauth_app(vault: &Vault, r: &Record) -> Result<oauth::App> {
+    let server = &r.server;
+    let client_secret = client_secret(vault, r)?;
     if uses_secret(server) && client_secret.is_none() {
         return Err(Error::NeedsClientSecret);
     }
@@ -51,12 +70,12 @@ pub(super) fn oauth_app(
         authorization_endpoint: app.authorization_endpoint,
         token_endpoint: app.token_endpoint,
         callback_url: app.callback_url,
+        secret_endpoint: secret_endpoint(vault, r)?,
     })
 }
 /// Signs the app in as itself.
-pub(super) fn mint(r: &Record, client_secret: Option<SecretString>) -> Result<SavedCredential> {
+pub(super) fn mint(r: &Record, app: oauth::App) -> Result<SavedCredential> {
     let url = r.server.url.as_deref().ok_or(Error::Invalid)?;
-    let app = oauth_app(&r.server, client_secret)?;
     let mut fresh = oauth::client_credentials(url, &app).map_err(|error| match error {
         // No person signs in here. Network and server errors keep their own
         // text, so nobody replaces a secret that works.

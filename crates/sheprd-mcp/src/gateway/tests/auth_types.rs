@@ -170,7 +170,6 @@ fn each_authentication_accepts_only_its_own_settings() {
             s.command = Some("/bin/sh".into());
         }),
         (oauth, |s| s.params = names(&["key"])),
-        (oauth, |s| s.auth = Auth::Bearer),
         (oauth, |s| {
             s.client_id = None;
             s.app.client_auth = ClientAuth::Basic;

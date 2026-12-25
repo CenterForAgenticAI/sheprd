@@ -86,7 +86,8 @@ impl From<sheprd_mcp::client::Error> for Error {
             // Review services always use a free port, so only the first happens.
             error @ (Client::ClientIdRequired
             | Client::InvalidCallback
-            | Client::CallbackBusy(_)) => Self::OAuth(error.to_string()),
+            | Client::CallbackBusy(_)
+            | Client::SignInMoved) => Self::OAuth(error.to_string()),
             Client::InsufficientScope(_) => Self::InsufficientScope,
             Client::TokenRejected(v) => Self::TokenRejected(v),
             Client::OAuthTimeout => Self::OAuthTimeout,

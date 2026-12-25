@@ -84,6 +84,19 @@ pub struct App {
     pub token_endpoint: Option<String>,
     /// Defaults to [`CALLBACK_URL`] with a `client_id`, else a free port.
     pub callback_url: Option<String>,
+    /// Where the secret was accepted before. Discovery is the MCP server's
+    /// word, so it may not send the secret anywhere else afterwards.
+    pub secret_endpoint: Option<String>,
+}
+impl App {
+    fn check_secret_endpoint(&self, token_endpoint: &str) -> Result<()> {
+        match filled(&self.secret_endpoint) {
+            Some(known) if self.client_secret.is_some() && known != token_endpoint => {
+                Err(Error::SignInMoved)
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 fn filled(value: &Option<String>) -> Option<&str> {
@@ -120,6 +133,7 @@ pub fn sign_in(endpoint: &str, app: &App, step_up: Option<&str>) -> Result<Pendi
             ));
         }
     };
+    app.check_secret_endpoint(&metadata.token_endpoint)?;
     let own = filled(&app.scope);
     let base = own.unwrap_or(&metadata.scope);
     // Alone it would ask for less than the server's default scopes.
@@ -153,6 +167,7 @@ pub fn client_credentials(endpoint: &str, app: &App) -> Result<SavedCredential> 
             (found.token_endpoint()?, found.scope)
         }
     };
+    app.check_secret_endpoint(&url)?;
     let scope = match filled(&app.scope) {
         Some(own) => scopes([own]),
         // There is no refresh token to ask for here.
