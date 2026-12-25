@@ -49,7 +49,10 @@ impl Settings {
                     return Ok(Self::default());
                 }
                 return Ok(toml::from_str::<File>(&text)
-                    .map_err(|source| Error::Settings { path, source })?
+                    .map_err(|source| Error::Settings {
+                        path,
+                        source: Box::new(source),
+                    })?
                     .traces);
             }
         }

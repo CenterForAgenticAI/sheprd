@@ -115,10 +115,14 @@ pub(crate) fn run(command: Command) -> Result<()> {
             let (host, roots, redactor) = local()?;
             sheprd_traces::index(&mut store, &host, &roots, &redactor, now)?;
             if stream {
-                sheprd_traces::sync::serve_stream(
+                sheprd_traces::sync::serve_stream_while(
                     &mut store,
                     io::BufReader::new(io::stdin().lock()),
                     io::stdout().lock(),
+                    || {
+                        let settings = sheprd_traces::Settings::load()?;
+                        Ok(settings.enabled && settings.replicate)
+                    },
                 )?;
             } else {
                 sheprd_traces::sync::serve(&mut store, io::stdin().lock(), io::stdout().lock())?;

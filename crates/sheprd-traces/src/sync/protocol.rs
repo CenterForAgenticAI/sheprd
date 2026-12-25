@@ -72,10 +72,17 @@ pub fn serve(store: &mut Store, input: impl Read, mut output: impl Write) -> Res
 
 /// Multiple exchanges over one long-lived authenticated channel, framed as
 /// newline-delimited JSON (one request line, one response line) until EOF.
-pub fn serve_stream(
+pub fn serve_stream(store: &mut Store, input: impl BufRead, output: impl Write) -> Result<()> {
+    serve_stream_while(store, input, output, || Ok(true))
+}
+
+/// Recheck the host policy after each blocking read, before importing a
+/// request or disclosing any data to a previously connected peer.
+pub fn serve_stream_while(
     store: &mut Store,
     mut input: impl BufRead,
     mut output: impl Write,
+    mut allowed: impl FnMut() -> Result<bool>,
 ) -> Result<()> {
     let mut line = Vec::new();
     loop {
@@ -95,6 +102,9 @@ pub fn serve_stream(
         }
         if line.is_empty() {
             continue;
+        }
+        if !allowed()? {
+            return Ok(());
         }
         let response = store.sync_respond(decode(&line)?)?;
         let mut encoded = encode(&response)?;

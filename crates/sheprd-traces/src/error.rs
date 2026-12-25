@@ -29,7 +29,7 @@ pub enum Error {
     Settings {
         path: PathBuf,
         #[source]
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
     #[error("Saved parser state is not valid: {0}")]
     State(#[source] serde_json::Error),

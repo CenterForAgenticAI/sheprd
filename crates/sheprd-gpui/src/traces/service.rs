@@ -10,14 +10,14 @@ use sheprd_client::device_tags::TaggedHost;
 use sheprd_client::herdr::AgentKind;
 use sheprd_traces::{
     Activity, Host, Session, Settings, Store, StoreReadPool, StoreWriter, StoreWriterHandle,
-    redact::Redactor,
+    WatchControl, redact::Redactor,
 };
 use std::{
     ops::ControlFlow,
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -70,7 +70,8 @@ pub(crate) struct Service {
     readers: Option<StoreReadPool>,
     replication: replication::Replication,
     settings: Settings,
-    stop: Arc<AtomicBool>,
+    stop: Arc<WatchControl>,
+    worker: Option<thread::JoinHandle<()>>,
     tags: host_filter::Publisher,
     writer: Arc<Mutex<Option<StoreWriterHandle>>>,
 }
@@ -79,12 +80,29 @@ impl gpui::Global for Service {}
 
 impl Drop for Service {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
+        if !self.stop.stopped() {
+            self.stop.cancel();
+        }
     }
 }
 
 impl Service {
     pub(crate) fn follow_settings(cx: &mut gpui::App) {
+        cx.on_app_quit(|cx| {
+            let worker = if cx.has_global::<Self>() {
+                let service = cx.global_mut::<Self>();
+                service.stop.shutdown();
+                service.worker.take()
+            } else {
+                None
+            };
+            cx.background_executor().spawn(async move {
+                if let Some(worker) = worker {
+                    let _ = worker.join();
+                }
+            })
+        })
+        .detach();
         // An invalid startup file must not silently turn sharing back on.
         let initial = cx.global::<crate::app::InitialAppearance>();
         if initial.error.is_none() {
@@ -115,7 +133,7 @@ impl Service {
             status: Mutex::new(Status::Starting),
             generation: AtomicU64::new(generation),
         });
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(WatchControl::default());
         let writer = Arc::new(Mutex::new(None));
         let (shared, flag, writer_slot) = (mailbox.clone(), stop.clone(), writer.clone());
         let started = thread::Builder::new()
@@ -132,7 +150,7 @@ impl Service {
                     shared.put(Status::Failed(error.to_string()));
                 }
             });
-        if let Err(error) = started {
+        if let Err(error) = &started {
             mailbox.put(Status::Failed(error.to_string()));
         }
         let cancelled = stop.clone();
@@ -142,13 +160,14 @@ impl Service {
             readers,
             replication: Default::default(),
             stop,
+            worker: started.ok(),
             tags: Default::default(),
             writer,
         });
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
-                if cancelled.load(Ordering::Acquire) {
+                if cancelled.stopped() {
                     break;
                 }
                 cx.update(|cx| {
@@ -221,7 +240,8 @@ impl Service {
                 mailbox,
                 readers: Some(StoreReadPool::new(path)),
                 replication: Default::default(),
-                stop: Arc::new(AtomicBool::new(false)),
+                stop: Arc::new(WatchControl::default()),
+                worker: None,
                 tags: Default::default(),
                 writer: Arc::new(Mutex::new(None)),
             },
@@ -232,7 +252,7 @@ impl Service {
 
 fn run(
     mailbox: &Mailbox,
-    stop: &AtomicBool,
+    stop: &WatchControl,
     path: Option<&Path>,
     writer_slot: &Mutex<Option<StoreWriterHandle>>,
     settings: Settings,
@@ -243,7 +263,7 @@ fn run(
     let _watcher = WATCHER
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if stop.load(Ordering::Acquire) {
+    if stop.stopped() {
         return Ok(());
     }
     let path = path.ok_or(sheprd_traces::Error::NoStateDirectory)?;
@@ -268,16 +288,15 @@ fn run(
     // Sample before reading so a concurrent commit always triggers another pass.
     let mut version = reader.data_version().ok();
     mailbox.put(Status::Ready(Arc::new(snapshot(&reader)?)));
-    let result = sheprd_traces::watch_with_writer(
+    let result = stop.watch(
         &reader,
         &handle,
         &host,
         &roots,
         &redactor,
-        stop,
         now,
         |store, tick| {
-            if stop.load(Ordering::Acquire) {
+            if stop.stopped() {
                 return ControlFlow::Break(());
             }
             // Idle rescans also pick up writes made by an incoming exchange
