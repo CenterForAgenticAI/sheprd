@@ -99,6 +99,7 @@ pub(super) struct Settings {
     pub(super) terminal: FontSettings,
     pub(super) terminal_backend: Option<TerminalBackend>,
     pub(super) theme: Option<String>,
+    pub(super) traces: sheprd_traces::Settings,
     pub(super) ui: FontSettings,
     pub(super) undo_close_tab: undo_close::UndoCloseTabSettings,
     pub(super) updates: UpdatesConfig,

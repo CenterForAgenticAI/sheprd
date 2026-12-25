@@ -72,10 +72,17 @@ pub fn serve(store: &mut Store, input: impl Read, mut output: impl Write) -> Res
 
 /// Multiple exchanges over one long-lived authenticated channel, framed as
 /// newline-delimited JSON (one request line, one response line) until EOF.
-pub fn serve_stream(
+pub fn serve_stream(store: &mut Store, input: impl BufRead, output: impl Write) -> Result<()> {
+    serve_stream_while(store, input, output, || Ok(true))
+}
+
+/// Recheck the host policy after each blocking read, before importing a
+/// request or disclosing any data to a previously connected peer.
+pub fn serve_stream_while(
     store: &mut Store,
     mut input: impl BufRead,
     mut output: impl Write,
+    mut allowed: impl FnMut() -> Result<bool>,
 ) -> Result<()> {
     let mut line = Vec::new();
     loop {
@@ -96,6 +103,9 @@ pub fn serve_stream(
         if line.is_empty() {
             continue;
         }
+        if !allowed()? {
+            return Ok(());
+        }
         let response = store.sync_respond(decode(&line)?)?;
         let mut encoded = encode(&response)?;
         encoded.push(b'\n');
@@ -114,6 +124,9 @@ impl Store {
     }
 
     pub fn sync_request(&self, route: &str) -> Result<Request> {
+        if !self.replicate {
+            return Err(crate::Error::ReplicationDisabled);
+        }
         if route.len() > 4096 {
             return Err(Error::Limit.into());
         }
@@ -134,6 +147,9 @@ impl Store {
     }
 
     pub fn sync_respond(&mut self, request: Request) -> Result<Response> {
+        if !self.replicate {
+            return Err(crate::Error::ReplicationDisabled);
+        }
         if request.protocol != PROTOCOL {
             return Err(Error::Protocol(request.protocol).into());
         }
@@ -182,6 +198,9 @@ impl Store {
         response: Response,
         now: i64,
     ) -> Result<bool> {
+        if !self.replicate {
+            return Err(crate::Error::ReplicationDisabled);
+        }
         if response.protocol != PROTOCOL {
             return Err(Error::Protocol(response.protocol).into());
         }

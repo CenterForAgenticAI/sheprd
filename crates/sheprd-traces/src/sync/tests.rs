@@ -367,3 +367,19 @@ fn streaming_exchange_converges_over_one_stdio_session() {
     assert_eq!(a.sessions(None, 10).unwrap().len(), 2);
     assert_eq!(b.sessions(None, 10).unwrap().len(), 2);
 }
+
+#[test]
+fn disabling_sharing_stops_an_open_stream_before_the_next_request() {
+    let (a, mut b) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
+    let mut input = encode(&a.sync_request("B").unwrap()).unwrap();
+    input.extend_from_slice(b"\ninvalid if decoded\n");
+    let mut output = Vec::new();
+    let mut requests = 0;
+    serve_stream_while(&mut b, input.as_slice(), &mut output, || {
+        requests += 1;
+        Ok(requests == 1)
+    })
+    .unwrap();
+    assert_eq!(requests, 2);
+    assert_eq!(output.iter().filter(|&&b| b == b'\n').count(), 1);
+}

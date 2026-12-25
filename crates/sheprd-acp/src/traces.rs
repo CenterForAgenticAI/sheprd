@@ -95,8 +95,12 @@ pub(crate) enum Command {
 }
 
 pub(crate) fn run(command: Command) -> Result<()> {
+    let settings = sheprd_traces::Settings::load()?;
+    if matches!(command, Command::Exchange { .. }) && !(settings.enabled && settings.replicate) {
+        return Ok(());
+    }
     let path = sheprd_traces::path().context("no state directory for traces")?;
-    let mut store = Store::open(&path)?;
+    let mut store = Store::open_with_settings(&path, settings)?;
     let now = chrono::Utc::now().timestamp_millis();
     let local = || -> Result<_> {
         let home = std::env::home_dir().context("no home directory")?;
@@ -111,10 +115,14 @@ pub(crate) fn run(command: Command) -> Result<()> {
             let (host, roots, redactor) = local()?;
             sheprd_traces::index(&mut store, &host, &roots, &redactor, now)?;
             if stream {
-                sheprd_traces::sync::serve_stream(
+                sheprd_traces::sync::serve_stream_while(
                     &mut store,
                     io::BufReader::new(io::stdin().lock()),
                     io::stdout().lock(),
+                    || {
+                        let settings = sheprd_traces::Settings::load()?;
+                        Ok(settings.enabled && settings.replicate)
+                    },
                 )?;
             } else {
                 sheprd_traces::sync::serve(&mut store, io::stdin().lock(), io::stdout().lock())?;

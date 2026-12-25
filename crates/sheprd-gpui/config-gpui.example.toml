@@ -1085,6 +1085,12 @@ usage_suggestions = true
 # right click. Moving the pointer anywhere but into that menu closes it again.
 # sidebar_hover_menu = false
 
+# Index agent sessions for search, usage and resume. Turn off replication
+# alone to keep indexing locally without exchanging history with peers.
+[traces]
+enabled = true
+replicate = true
+
 # Plan usage of AI services in the status bar, for the selected host. A
 # service shows when its sign-in is found: an agent's own login on that host
 # (read over SSH for a remote host, and never copied off it), or a key or

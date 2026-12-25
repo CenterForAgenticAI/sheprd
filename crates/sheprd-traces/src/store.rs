@@ -87,7 +87,6 @@ CREATE TABLE IF NOT EXISTS events (
     text TEXT NOT NULL,
     UNIQUE (session_id, seq)
 );
-CREATE INDEX IF NOT EXISTS events_at ON events(at);
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts
     USING fts5(tool, text, content = 'events', content_rowid = 'id');
 CREATE TRIGGER IF NOT EXISTS events_ai AFTER INSERT ON events BEGIN
@@ -108,10 +107,12 @@ CREATE TABLE IF NOT EXISTS file_cursors (
 );
 ";
 
-/// Covering indexes for daily activity, overlap peaks, and per-session recounts.
+/// Daily activity and overlap use the time prefix. Session reads already
+/// have UNIQUE(session_id, seq), and appends no longer recount by kind.
 const PERF_INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS events_at_kind_session ON events(at, kind, session_id);
-CREATE INDEX IF NOT EXISTS events_session_kind ON events(session_id, kind);
+DROP INDEX IF EXISTS events_at;
+DROP INDEX IF EXISTS events_session_kind;
 ";
 
 const COLUMNS: &str = "s.session_id, s.host_id, h.label, s.agent, s.native_id, s.user, s.title, \
@@ -136,6 +137,7 @@ pub(crate) struct Cursor {
 #[derive(Debug)]
 pub struct Store {
     pub(crate) connection: Connection,
+    pub(crate) replicate: bool,
 }
 
 fn is_busy(error: &rusqlite::Error) -> bool {
@@ -209,22 +211,49 @@ fn configure_connection(connection: &mut Connection, read_only: bool) -> Result<
     Ok(())
 }
 
+// events_at was part of the base schema, so its presence identifies the
+// one-time cleanup. Older helpers can recreate events_session_kind alone.
+// Leave that copy in place to avoid a drop/rebuild cycle on mixed installs.
 fn has_perf_indexes(connection: &Connection) -> Result<bool> {
-    let count: i64 = connection.query_row(
-        "SELECT count(*) FROM sqlite_master
-         WHERE type = 'index' AND name IN ('events_at_kind_session', 'events_session_kind')",
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='events_at_kind_session')
+            AND NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index'
+                           AND name='events_at')",
         [],
         |row| row.get(0),
-    )?;
-    Ok(count == 2)
+    )?)
 }
 
 impl Store {
     /// Opens `path`, creating the private directory and file when missing,
     /// and migrates it to [`SCHEMA_VERSION`].
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_settings(path, crate::Settings::default())
+    }
+
+    /// Check policy before touching the directory, including on first launch.
+    pub fn open_with_settings(path: &Path, settings: crate::Settings) -> Result<Self> {
+        if !settings.enabled {
+            return Err(Error::Disabled);
+        }
         sheprd_client::private_file::prepare(path)?;
-        Self::with(Connection::open(path)?)
+        let mut store = Self::with(Connection::open(path)?, settings.replicate)?;
+        if settings.replicate {
+            crate::sync::storage::resume(&mut store.connection)?;
+        } else {
+            store
+                .connection
+                .execute_batch(crate::sync::storage::PENDING)?;
+        }
+        Ok(store)
+    }
+
+    /// Compare only on the same reader. Changes when another connection
+    /// commits, including an incoming exchange from a separate process.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .connection
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
     }
 
     /// Opens an existing, migrated index for reads without taking a write lock
@@ -255,7 +284,10 @@ impl Store {
         if found < SCHEMA_VERSION {
             return Ok(None);
         }
-        Ok(Some(Self { connection }))
+        Ok(Some(Self {
+            connection,
+            replicate: true,
+        }))
     }
 
     /// Opens `path` read-only when already initialized at [`SCHEMA_VERSION`],
@@ -319,10 +351,10 @@ impl Store {
 
     #[cfg(test)]
     pub(crate) fn in_memory() -> Result<Self> {
-        Self::with(Connection::open_in_memory()?)
+        Self::with(Connection::open_in_memory()?, true)
     }
 
-    fn with(mut connection: Connection) -> Result<Self> {
+    fn with(mut connection: Connection, replicate: bool) -> Result<Self> {
         configure_connection(&mut connection, false)?;
         enable_wal(&connection)?;
         let found = query_user_version(&connection)?;
@@ -333,7 +365,10 @@ impl Store {
             });
         }
         if found == SCHEMA_VERSION && has_perf_indexes(&connection)? {
-            return Ok(Self { connection });
+            return Ok(Self {
+                connection,
+                replicate,
+            });
         }
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -352,7 +387,7 @@ impl Store {
             usage::migrate(&transaction)?;
         }
         if found < 2 {
-            crate::sync::storage::migrate(&transaction)?;
+            crate::sync::storage::migrate(&transaction, replicate)?;
         }
         if found < 3 {
             crate::sync::tags::migrate(&transaction)?;
@@ -362,32 +397,23 @@ impl Store {
             transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         transaction.commit()?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            replicate,
+        })
     }
 
-    /// Records `host` as seen at `now` (Unix milliseconds).
+    /// Refresh the timestamp only when the host changes or becomes local.
     pub(crate) fn host(&self, host: &Host, kind: &str, now: i64) -> Result<()> {
         let mut statement = self.connection.prepare_cached(
             "INSERT INTO hosts (host_id, label, os, kind, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(host_id) DO UPDATE SET label = ?2, os = ?3, kind = ?4, last_seen_at = ?5",
+             ON CONFLICT(host_id) DO UPDATE SET label = ?2, os = ?3, kind = ?4, last_seen_at = ?5
+             WHERE label != ?2 OR os != ?3 OR kind != ?4 OR
+                (?4 = 'local' AND host_id != (SELECT host_id FROM hosts WHERE kind = 'local'
+                    ORDER BY last_seen_at DESC, host_id LIMIT 1))",
         )?;
         statement.execute(params![host.id, host.label, host.os, kind, now])?;
         Ok(())
-    }
-
-    /// Lightweight check of `(ident, offset)` without decoding the parser state.
-    /// Only a cursor that counted its file's usage can skip the file.
-    pub(crate) fn cursor_head(&self, host_id: &str, path: &str) -> Result<Option<(String, u64)>> {
-        let mut statement = self.connection.prepare_cached(
-            "SELECT ident, offset FROM file_cursors
-             WHERE host_id = ?1 AND path = ?2 AND counted = 1",
-        )?;
-        let row = statement
-            .query_row(params![host_id, path], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })
-            .optional()?;
-        Ok(row.map(|(ident, offset)| (ident, u64::try_from(offset).unwrap_or_default())))
     }
 
     pub(crate) fn cursor(&self, host_id: &str, path: &str) -> Result<Option<Cursor>> {
@@ -418,63 +444,21 @@ impl Store {
         .transpose()
     }
 
-    /// Keeps what one scan of one file found, in one transaction: the
-    /// session's metadata, its new events, its recounted totals, and the
-    /// file's cursor. `restart` first drops the session's events, for a
-    /// file that was replaced or shrank.
+    #[cfg(test)]
     pub(crate) fn apply(&mut self, update: &Update<'_>) -> Result<usize> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        upsert_session(&transaction, update)?;
-        if update.restart {
-            transaction.execute(
-                "DELETE FROM events WHERE session_id = ?1",
-                [update.cursor.session_id.as_str()],
-            )?;
-            usage::delete(&transaction, &update.cursor.session_id)?;
-        }
-        usage::insert(&transaction, &update.cursor.session_id, update.usage)?;
+        self.apply_batch(std::iter::once(*update))
+    }
+
+    /// Commit the cursors with their events, so a failed batch is replayable.
+    pub(crate) fn apply_batch<'a>(
+        &mut self,
+        updates: impl IntoIterator<Item = Update<'a>>,
+    ) -> Result<usize> {
+        let transaction = self.connection.transaction()?;
         let mut added = 0;
-        {
-            let mut insert = transaction.prepare_cached(
-                "INSERT OR IGNORE INTO events (session_id, seq, at, kind, tool, text)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
-            for event in update.events {
-                added += insert.execute(params![
-                    update.cursor.session_id,
-                    event.seq,
-                    event.at,
-                    event.kind.as_str(),
-                    event.tool,
-                    event.text,
-                ])?;
-            }
+        for update in updates {
+            added += apply_one(&transaction, &update, self.replicate)?;
         }
-        recount(&transaction, &update.cursor.session_id)?;
-        crate::sync::storage::record_local(
-            &transaction,
-            update.host,
-            &update.cursor.session_id,
-            update.events,
-            update.usage,
-            update.restart,
-        )?;
-        transaction.execute(
-            "INSERT INTO file_cursors (host_id, path, session_id, ident, offset, parser, counted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)
-             ON CONFLICT(host_id, path) DO UPDATE SET
-                session_id = ?3, ident = ?4, offset = ?5, parser = ?6, counted = 1",
-            params![
-                update.host.id,
-                update.path,
-                update.cursor.session_id,
-                update.cursor.ident,
-                i64::try_from(update.cursor.offset).unwrap_or(i64::MAX),
-                serde_json::to_string(&update.cursor.parser).map_err(Error::State)?,
-            ],
-        )?;
         transaction.commit()?;
         Ok(added)
     }
@@ -602,10 +586,12 @@ pub(crate) fn events_on(
 }
 
 /// What one scan of one file found.
+#[derive(Clone, Copy)]
 pub(crate) struct Update<'a> {
     pub host: &'a Host,
     pub agent: AgentKind,
     pub path: &'a str,
+    pub previous: Option<&'a (String, u64)>,
     pub cursor: &'a Cursor,
     pub events: &'a [Event],
     /// What the file's new replies used; all of the file's after a restart
@@ -614,7 +600,7 @@ pub(crate) struct Update<'a> {
     pub restart: bool,
 }
 
-fn upsert_session(transaction: &Transaction<'_>, update: &Update<'_>) -> Result<()> {
+fn upsert_session(transaction: &Transaction<'_>, update: &Update<'_>) -> Result<bool> {
     let Meta {
         native_id,
         title,
@@ -628,13 +614,15 @@ fn upsert_session(transaction: &Transaction<'_>, update: &Update<'_>) -> Result<
         tokens_out,
     } = &update.cursor.parser.meta;
     let native_id = native_id.as_deref().unwrap_or(update.path);
-    transaction.execute(
+    let changed = transaction.execute(
         "INSERT INTO sessions (session_id, host_id, agent, native_id, user, title, model, cwd,
             branch, agent_version, started_at, updated_at, tokens_in, tokens_out)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT(session_id) DO UPDATE SET native_id = ?4, title = ?6, model = ?7,
             cwd = ?8, branch = ?9, agent_version = ?10, started_at = ?11, updated_at = ?12,
-            tokens_in = ?13, tokens_out = ?14",
+            tokens_in = ?13, tokens_out = ?14
+         WHERE (native_id,title,model,cwd,branch,agent_version,started_at,updated_at,tokens_in,tokens_out)
+            IS NOT (?4,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
         params![
             update.cursor.session_id,
             update.host.id,
@@ -652,34 +640,7 @@ fn upsert_session(transaction: &Transaction<'_>, update: &Update<'_>) -> Result<
             tokens_out,
         ],
     )?;
-    Ok(())
-}
-
-pub(crate) fn recount(transaction: &Transaction<'_>, session_id: &str) -> Result<()> {
-    let mut statement = transaction.prepare_cached(
-        "SELECT
-            coalesce(sum(CASE WHEN kind IN ('user', 'agent') THEN 1 ELSE 0 END), 0),
-            coalesce(sum(CASE WHEN kind = 'user' THEN 1 ELSE 0 END), 0),
-            coalesce(sum(CASE WHEN kind = 'tool_call' THEN 1 ELSE 0 END), 0),
-            coalesce(sum(CASE WHEN kind = 'error' THEN 1 ELSE 0 END), 0)
-         FROM events WHERE session_id = ?1",
-    )?;
-    let (messages, user_messages, tool_calls, errors): (i64, i64, i64, i64) = statement
-        .query_row([session_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?;
-    let mut update = transaction.prepare_cached(
-        "UPDATE sessions SET messages = ?2, user_messages = ?3, tool_calls = ?4, errors = ?5
-         WHERE session_id = ?1",
-    )?;
-    update.execute(params![
-        session_id,
-        messages,
-        user_messages,
-        tool_calls,
-        errors
-    ])?;
-    Ok(())
+    Ok(changed != 0)
 }
 
 fn session(row: &Row<'_>) -> rusqlite::Result<Option<Session>> {
@@ -710,4 +671,123 @@ fn session(row: &Row<'_>) -> rusqlite::Result<Option<Session>> {
         tokens_out: row.get(18)?,
         visibility: Visibility::parse(&visibility).unwrap_or_default(),
     }))
+}
+
+/// Lightweight check of `(ident, offset)` without decoding the parser state.
+/// Only a cursor that counted its file's usage can skip the file.
+pub(crate) fn cursor_head(
+    connection: &Connection,
+    host_id: &str,
+    path: &str,
+) -> Result<Option<(String, u64)>> {
+    let mut statement = connection.prepare_cached(
+        "SELECT ident, offset FROM file_cursors
+             WHERE host_id = ?1 AND path = ?2 AND counted = 1",
+    )?;
+    let row = statement
+        .query_row(params![host_id, path], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })
+        .optional()?;
+    Ok(row.map(|(ident, offset)| (ident, u64::try_from(offset).unwrap_or_default())))
+}
+
+fn apply_one(transaction: &Transaction<'_>, update: &Update<'_>, replicate: bool) -> Result<usize> {
+    // A separate host command can advance the file while we prepare the
+    // rest of the batch. Never rewind its parser or replay a stale reset.
+    if cursor_head(transaction, &update.host.id, update.path)?.as_ref() != update.previous {
+        return Ok(0);
+    }
+    let metadata_changed = upsert_session(transaction, update)?;
+    if update.restart {
+        transaction.execute(
+            "DELETE FROM events WHERE session_id = ?1",
+            [update.cursor.session_id.as_str()],
+        )?;
+        usage::delete(transaction, &update.cursor.session_id)?;
+    }
+    usage::insert(transaction, &update.cursor.session_id, update.usage)?;
+    let id = &update.cursor.session_id;
+    let added = insert_events(transaction, id, update.events, update.restart)?;
+    if update.restart || metadata_changed || added > 0 || !update.usage.is_empty() {
+        if replicate {
+            crate::sync::storage::record_local(
+                transaction,
+                update.host,
+                id,
+                update.events,
+                update.usage,
+                update.restart,
+            )?;
+        } else {
+            crate::sync::storage::defer(transaction, id)?;
+        }
+    }
+    transaction.execute(
+        "INSERT INTO file_cursors (host_id, path, session_id, ident, offset, parser, counted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)
+         ON CONFLICT(host_id, path) DO UPDATE SET
+            session_id = ?3, ident = ?4, offset = ?5, parser = ?6, counted = 1",
+        params![
+            update.host.id,
+            update.path,
+            update.cursor.session_id,
+            update.cursor.ident,
+            i64::try_from(update.cursor.offset).unwrap_or(i64::MAX),
+            serde_json::to_string(&update.cursor.parser).map_err(Error::State)?,
+        ],
+    )?;
+    Ok(added)
+}
+
+/// Keep counters in step with inserted rows, including on overlapping scans
+/// or imports. Duplicate sequence numbers must not count twice.
+pub(crate) fn insert_events(
+    transaction: &Transaction<'_>,
+    id: &str,
+    events: &[Event],
+    reset: bool,
+) -> Result<usize> {
+    let mut added = 0;
+    let (mut messages, mut prompts, mut calls, mut errors) = (0i64, 0i64, 0i64, 0i64);
+    {
+        let mut insert = transaction.prepare_cached(
+            "INSERT OR IGNORE INTO events (session_id, seq, at, kind, tool, text)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for event in events {
+            let inserted = insert.execute(params![
+                id,
+                event.seq,
+                event.at,
+                event.kind.as_str(),
+                event.tool,
+                event.text,
+            ])?;
+            added += inserted;
+            if inserted != 0 {
+                match event.kind {
+                    EventKind::User => {
+                        messages += 1;
+                        prompts += 1;
+                    }
+                    EventKind::Agent => messages += 1,
+                    EventKind::ToolCall => calls += 1,
+                    EventKind::Error => errors += 1,
+                    EventKind::Thinking | EventKind::ToolResult => {}
+                }
+            }
+        }
+    }
+    if reset || messages + calls + errors > 0 {
+        let sql = if reset {
+            "UPDATE sessions SET messages=?2, user_messages=?3, tool_calls=?4, errors=?5
+             WHERE session_id=?1"
+        } else {
+            "UPDATE sessions SET messages=messages+?2, user_messages=user_messages+?3,
+             tool_calls=tool_calls+?4, errors=errors+?5 WHERE session_id=?1"
+        };
+        transaction.execute(sql, params![id, messages, prompts, calls, errors])?;
+    }
+    Ok(added)
 }

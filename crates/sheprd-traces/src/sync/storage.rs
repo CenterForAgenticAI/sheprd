@@ -3,7 +3,7 @@ use super::{BATCH_BYTES, Batch, Error, MAX_EVENTS, MAX_RECORDS, MAX_USAGE, Recor
 use crate::{
     Event, Host, Result,
     store::{
-        events_on, recount, session_on,
+        events_on, insert_events, session_on,
         usage::{self, usage_on},
     },
     usage::Usage,
@@ -27,12 +27,20 @@ CREATE TABLE trace_peers (
 );
 ";
 
-pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
+pub(crate) fn migrate(tx: &Transaction<'_>, replicate: bool) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
     tx.execute(
         "INSERT INTO trace_replica VALUES (1, ?1, 0)",
         [uuid::Uuid::new_v4().to_string()],
     )?;
+    if !replicate {
+        tx.execute_batch(PENDING)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO trace_pending SELECT session_id FROM sessions",
+            [],
+        )?;
+        return Ok(());
+    }
     // Seed schema-1 history in bounded pages, atomically with the migration.
     let mut after = String::new();
     loop {
@@ -44,24 +52,67 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
             )
             .optional()?;
         let Some(id) = id else { break };
-        after = id.clone();
-        let Some(session) = session_on(tx, &id)? else {
-            continue;
-        };
-        let os = tx.query_row(
-            "SELECT os FROM hosts WHERE host_id = ?1",
-            [&session.host_id],
-            |row| row.get(0),
-        )?;
-        let host = Host {
-            id: session.host_id,
-            label: session.host,
-            user: session.user,
-            os,
-        };
-        republish(tx, &host, &id)?;
+        republish_session(tx, &id)?;
+        after = id;
     }
     Ok(())
+}
+
+// Only local-only indexes need this table. Keep one id per changed session,
+// even for a replacement, without copying its transcript into the journal.
+pub(crate) const PENDING: &str = "
+    CREATE TABLE IF NOT EXISTS trace_pending(session_id TEXT PRIMARY KEY) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS trace_local_revision(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);";
+
+pub(crate) fn defer(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    tx.execute("INSERT OR IGNORE INTO trace_pending VALUES (?1)", [id])?;
+    // Invalidate cached peaks on appends and replacements without advancing
+    // the causal clock or generating a record that could reach a peer.
+    tx.execute(
+        "INSERT INTO trace_local_revision VALUES (1, 1)
+         ON CONFLICT(id) DO UPDATE SET revision = revision + 1",
+        [],
+    )?;
+    Ok(())
+}
+
+/// Start a fresh generation for each changed session when sharing resumes.
+/// Each committed session is removed atomically so interrupted work can resume.
+pub(crate) fn resume(connection: &mut Connection) -> Result<()> {
+    if !connection.table_exists(None, "trace_pending")? {
+        return Ok(());
+    }
+    loop {
+        let tx = connection.transaction()?;
+        let id: Option<String> = tx
+            .query_row("SELECT session_id FROM trace_pending LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let Some(id) = id else { break };
+        republish_session(&tx, &id)?;
+        tx.execute("DELETE FROM trace_pending WHERE session_id=?1", [id])?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+fn republish_session(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    let Some(session) = session_on(tx, id)? else {
+        return Ok(());
+    };
+    let os = tx.query_row(
+        "SELECT os FROM hosts WHERE host_id = ?1",
+        [&session.host_id],
+        |row| row.get(0),
+    )?;
+    let host = Host {
+        id: session.host_id,
+        label: session.host,
+        user: session.user,
+        os,
+    };
+    republish(tx, &host, id)
 }
 
 /// Journals everything kept of `id` again: its events, then its usage.
@@ -148,14 +199,7 @@ pub(crate) fn record_local(
         return Err(Error::Invalid("missing local session").into());
     };
     set_versions(tx, id, &generation, &version)?;
-    // Events, then usage, a bounded piece per record; one metadata-only
-    // record for updates without either.
-    let pieces = events
-        .chunks(MAX_EVENTS)
-        .map(|chunk| (chunk, &[][..]))
-        .chain(usage.chunks(MAX_USAGE).map(|chunk| (&[][..], chunk)))
-        .chain((events.is_empty() && usage.is_empty()).then_some((&[][..], &[][..])));
-    for (events, usage) in pieces {
+    let write = |events: &[Event], usage: &[Usage]| -> Result<()> {
         let sequence = head(tx, &replica)?.checked_add(1).ok_or(Error::Limit)?;
         let record = Record {
             origin: replica.clone(),
@@ -167,7 +211,18 @@ pub(crate) fn record_local(
             events: events.to_vec(),
             usage: usage.to_vec(),
         };
-        append(tx, &record)?;
+        append(tx, &record)
+    };
+    // Keep the common case in one record. Split large imports into the same
+    // bounded pieces as before, including usage backfills without events.
+    if events.len() <= MAX_EVENTS && usage.len() <= MAX_EVENTS {
+        return write(events, usage);
+    }
+    for chunk in events.chunks(MAX_EVENTS) {
+        write(chunk, &[])?;
+    }
+    for chunk in usage.chunks(MAX_USAGE) {
+        write(&[], chunk)?;
     }
     Ok(())
 }
@@ -298,21 +353,7 @@ pub(crate) fn import(tx: &Transaction<'_>, batch: &Batch) -> Result<()> {
         append(tx, record)?;
     }
     for id in rebase {
-        let Some(session) = session_on(tx, &id)? else {
-            continue;
-        };
-        let os = tx.query_row(
-            "SELECT os FROM hosts WHERE host_id=?1",
-            [&session.host_id],
-            |row| row.get(0),
-        )?;
-        let host = Host {
-            id: session.host_id,
-            label: session.host,
-            user: session.user,
-            os,
-        };
-        republish(tx, &host, &id)?;
+        republish_session(tx, &id)?;
     }
     Ok(())
 }
@@ -358,9 +399,6 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<()> {
         )?;
         set_versions(tx, &s.id, &record.generation, &record.version)?;
     }
-    for event in &record.events {
-        tx.execute("INSERT OR IGNORE INTO events(session_id,seq,at,kind,tool,text) VALUES (?1,?2,?3,?4,?5,?6)", params![s.id,event.seq,event.at,event.kind.as_str(),event.tool,event.text])?;
-    }
-    usage::insert(tx, &s.id, &record.usage)?;
-    recount(tx, &s.id)
+    insert_events(tx, &s.id, &record.events, newer_generation)?;
+    usage::insert(tx, &s.id, &record.usage)
 }

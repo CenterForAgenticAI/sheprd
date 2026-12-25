@@ -196,6 +196,9 @@ sheprd traces list [--cwd DIR | --all] [--agent AGENT] [--limit N]
 sheprd traces overlap [--days N] [--agent AGENT] [--host ID] [--at MS]
     Concurrent active session counts per UTC day, or active sessions at MS.
     These run here against the local traces index; Sheprd need not run.
+    sheprd config set traces.enabled false stops indexing and replication.
+    sheprd config set traces.replicate false keeps only local indexing.
+    Both default to true. Re-enabling replication shares indexed history.
     `files` and `list` exit 4 when nothing matches."
         }
         "demo" => {
