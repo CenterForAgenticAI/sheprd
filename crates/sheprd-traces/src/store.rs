@@ -26,7 +26,7 @@ use std::{
 };
 
 /// The newest schema this build reads and writes.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 /// The most sessions or events one read returns.
 pub const MAX_LIMIT: usize = 1000;
 
@@ -356,6 +356,11 @@ impl Store {
 
     fn with(mut connection: Connection, replicate: bool) -> Result<Self> {
         configure_connection(&mut connection, false)?;
+        // Switching to WAL writes the first page. Set this while the file
+        // is still empty so a fresh index never needs a full rebuild.
+        if query_user_version(&connection)? == 0 {
+            connection.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")?;
+        }
         enable_wal(&connection)?;
         let found = query_user_version(&connection)?;
         if found > SCHEMA_VERSION {
@@ -369,6 +374,13 @@ impl Store {
                 connection,
                 replicate,
             });
+        }
+        // SQLite needs one rebuild to install pointer maps on legacy files.
+        // Do it before advancing user_version so interruption can be retried.
+        if found < 5 && connection.query_row("PRAGMA auto_vacuum", [], |r| r.get::<_, i64>(0))? == 0
+        {
+            connection.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")?;
+            connection.execute_batch("VACUUM;")?;
         }
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -389,14 +401,19 @@ impl Store {
         if found < 2 {
             crate::sync::storage::migrate(&transaction, replicate)?;
         }
+        if (2..5).contains(&found) {
+            crate::sync::journal::migrate(&transaction)?;
+        }
         if found < 3 {
             crate::sync::tags::migrate(&transaction)?;
         }
         transaction.execute_batch(PERF_INDEXES)?;
         if found < SCHEMA_VERSION {
+            crate::sync::retention::maintain(&transaction)?;
             transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         transaction.commit()?;
+        crate::sync::retention::reclaim(&connection);
         Ok(Self {
             connection,
             replicate,
@@ -459,7 +476,9 @@ impl Store {
         for update in updates {
             added += apply_one(&transaction, &update, self.replicate)?;
         }
+        crate::sync::retention::maintain(&transaction)?;
         transaction.commit()?;
+        crate::sync::retention::reclaim(&self.connection);
         Ok(added)
     }
 
@@ -550,7 +569,7 @@ pub(crate) fn session_on(connection: &Connection, session_id: &str) -> Result<Op
         .flatten())
 }
 
-fn event(row: &Row<'_>) -> rusqlite::Result<Option<Event>> {
+pub(crate) fn event(row: &Row<'_>) -> rusqlite::Result<Option<Event>> {
     let kind: String = row.get(2)?;
     let Some(kind) = EventKind::parse(&kind) else {
         return Ok(None);
@@ -700,6 +719,7 @@ fn apply_one(transaction: &Transaction<'_>, update: &Update<'_>, replicate: bool
     }
     let metadata_changed = upsert_session(transaction, update)?;
     if update.restart {
+        crate::sync::journal::freeze(transaction, &update.cursor.session_id)?;
         transaction.execute(
             "DELETE FROM events WHERE session_id = ?1",
             [update.cursor.session_id.as_str()],
