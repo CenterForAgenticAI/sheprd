@@ -1,6 +1,6 @@
 //! The gateway owns its settings file. Fleet updates never edit unrelated preferences.
 use super::{Error, Result};
-use crate::client::validate_api_url;
+use crate::client::{oauth::ClientAuth, validate_mcp_url};
 use serde::{Deserialize, Serialize};
 use sheprd_client::{local_path, settings_files};
 use std::{
@@ -18,7 +18,35 @@ pub enum Auth {
     None,
     Oauth,
     Bearer,
+    /// Secret headers, secret URL parameters, or both.
     Header,
+    /// An app signs in as itself, with a client ID and secret and no browser.
+    ClientCredentials,
+}
+
+/// How a server's own OAuth app signs in. Empty means discovery decides.
+/// The client secret itself is only ever in the credential store.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct App {
+    pub client_auth: ClientAuth,
+    /// Space separated. Replaces the scopes the server advertises.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// Both endpoints or neither. Together they skip discovery. Client
+    /// credentials need only the token endpoint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorization_endpoint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_endpoint: Option<String>,
+    /// `http://127.0.0.1:PORT/PATH` or `http://localhost:PORT/PATH`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub callback_url: Option<String>,
+}
+impl App {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -34,6 +62,16 @@ pub struct Server {
     pub auth: Auth,
     pub header: Option<String>,
     pub client_id: Option<String>,
+    // The fields below are newer than the fleet exchange. Leave them out when
+    // empty, so records that do not use them stay readable by older peers.
+    /// Names of further secret headers, beside `header`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<String>,
+    /// Names of secret URL parameters.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<String>,
+    #[serde(skip_serializing_if = "App::is_empty")]
+    pub app: App,
     pub enabled: bool,
     pub agents: BTreeSet<String>,
     pub tools: BTreeSet<String>,
@@ -63,7 +101,7 @@ impl Server {
         }
         match (&self.url, &self.command) {
             (Some(url), None) => {
-                validate_api_url(url)?;
+                validate_mcp_url(url)?;
                 if !self.args.is_empty()
                     || !self.env.is_empty()
                     || !self.secret_env.is_empty()
@@ -71,17 +109,14 @@ impl Server {
                 {
                     return Err(Error::Invalid);
                 }
-                match (self.auth, self.header.as_deref()) {
-                    (Auth::Header, Some(name))
-                        if valid_name(name) && name.to_ascii_lowercase().starts_with("x-") => {}
-                    (Auth::Header, _) | (_, Some(_)) => return Err(Error::Invalid),
-                    _ => {}
-                }
+                super::auth::validate(self, url)?;
             }
             (None, Some(cmd))
                 if !cmd.trim().is_empty()
                     && self.auth == Auth::None
-                    && self.header.is_none()
+                    && self.secret_headers().next().is_none()
+                    && self.params.is_empty()
+                    && self.app.is_empty()
                     && self.client_id.is_none() =>
             {
                 if self
@@ -120,12 +155,16 @@ impl Server {
     pub(super) fn permits(&self, name: &str) -> bool {
         valid_tool_name(name) && (self.tools.is_empty() || self.tools.contains(name))
     }
+    /// Every secret header this server is sent, the first one included.
+    pub fn secret_headers(&self) -> impl Iterator<Item = &str> {
+        self.header.iter().chain(&self.headers).map(String::as_str)
+    }
     pub fn requires_secret(&self) -> bool {
         self.auth != Auth::None || !self.secret_env.is_empty()
     }
     pub fn binding(&self) -> Result<String> {
         use sha2::{Digest, Sha256};
-        let bytes = serde_json::to_vec(&(
+        let mut bytes = serde_json::to_vec(&(
             &self.url,
             &self.command,
             &self.args,
@@ -136,6 +175,14 @@ impl Server {
             &self.header,
             &self.client_id,
         ))?;
+        // Existing servers keep their binding, and so their saved credential.
+        if !self.headers.is_empty() || !self.params.is_empty() || !self.app.is_empty() {
+            bytes.extend(serde_json::to_vec(&(
+                &self.headers,
+                &self.params,
+                &self.app,
+            ))?);
+        }
         use base64::Engine as _;
         Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(bytes)))
     }
@@ -347,6 +394,18 @@ impl Config {
         let _lock = self.lock("mcp.lock")?;
         self.edit_locked(change)
     }
+    /// Writes a record and returns it exactly as stored. A secret meant for it
+    /// can then never reach a target that replaced it in the meantime.
+    pub fn put(&self, previous: Option<&Record>, next: Record) -> Result<Record> {
+        let id = next.id;
+        self.edit(|s| {
+            s.put(previous, next)?;
+            s.active()
+                .find(|r| r.id == id)
+                .cloned()
+                .ok_or(Error::Changed)
+        })
+    }
     pub(super) fn edit_locked<T>(
         &self,
         change: impl FnOnce(&mut Settings) -> Result<T>,
@@ -361,8 +420,14 @@ impl Config {
                 .retain(|id, _| mcp.servers.iter().any(|r| !r.deleted && r.id == *id));
             let file = File { mcp };
             let text = file.encode()?;
-            self.purge_changed(&before, &file.mcp)?;
-            settings_files::replace(&self.path(), &text)?;
+            let previous = self.purge_changed(&before, &file.mcp)?;
+            if let Err(error) = settings_files::replace(&self.path(), &text) {
+                // The old target is still in place, so give it back its secrets.
+                if let Some((store, vault)) = previous {
+                    self.persist(store, vault)?;
+                }
+                return Err(error.into());
+            }
         }
         Ok(result)
     }

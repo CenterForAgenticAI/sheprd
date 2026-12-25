@@ -159,7 +159,7 @@ fn a_state_holding_a_key_for_a_non_member_is_refused() {
 
 #[test]
 fn the_exchange_level_reads_vault_keys() {
-    assert_eq!(crate::control::fleet::exchange::LEVEL, VAULT_KEY_LEVEL);
+    const { assert!(crate::control::fleet::exchange::LEVEL >= VAULT_KEY_LEVEL) };
     const { assert!(VAULT_KEY_LEVEL > crate::control::fleet::exchange::LARGE_FLEET_LEVEL) };
 }
 

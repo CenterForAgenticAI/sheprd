@@ -644,7 +644,7 @@ what Sheprd shows or keeps.
 
 | To | Run |
 | --- | --- |
-| List the computer's MCP servers and sign-in state | `sheprd mcp servers status --json`. Open changes for review with `sheprd mcp servers add NAME URL` or `sheprd mcp servers sign-in NAME`. Enter secrets only in Settings > MCP. |
+| List the computer's MCP servers and sign-in state | `sheprd mcp servers status --json`. Open changes for review with `sheprd mcp servers add NAME URL` (`--auth keys --header NAME --param NAME` for secret headers and URL parameters, `--auth bearer\|client-credentials\|none`, or `--client-id ID --scope SCOPES` for an own OAuth app) or `sheprd mcp servers sign-in NAME`. Enter secrets only in Settings > MCP. |
 | Show a file at a line, read-only | `sheprd code open src/main.rs:42` |
 | Share an already-running virtual device with this phone chat | `sheprd display device ios:UDID` or `sheprd display device android:emulator-5554`, with `--pane ID` when needed. Check `--status --json`. On isolated managed targets use only `--input JSON` and wait on contention or `phone_controlled`. Never bypass handoff with raw tools. `--detach` leaves the device running. |
 | Record a visible stream when asked | `sheprd display record start`, `stop`, or `status --json` with the same `--pane ID` (add `--machine` for a VM), or `--tab ID` for a streamed VM tab. Poll for `status.path` after stopping |

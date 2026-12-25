@@ -101,7 +101,8 @@ struct MCPForm {
         return form
     }
 
-    func server() throws -> MCPDraft {
+    /// `anyHeader` when the computer takes header names other than X- ones.
+    func server(anyHeader: Bool = false) throws -> MCPDraft {
         guard !target.isEmpty, name.range(of: "^[a-zA-Z0-9_-]{1,64}$", options: .regularExpression) != nil,
               !name.contains("__"), !name.hasSuffix("_") else { throw Invalid.configuration }
         var result = MCPDraft(name: name)
@@ -115,14 +116,13 @@ struct MCPForm {
             guard let parts = URLComponents(string: target), let host = parts.host, !host.isEmpty,
                   parts.scheme == "https" || (parts.scheme == "http" && ["localhost","127.0.0.1","[::1]"].contains(host)),
                   parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-                  auth != "header" || header.lowercased().hasPrefix("x-") else { throw Invalid.configuration }
+                  auth != "header" || Self.accepts(header: header, any: anyHeader) else { throw Invalid.configuration }
             result.url = target
             result.auth = auth
             if auth == "header" { result.header = header }
             if auth == "oauth" && !clientID.isEmpty { result.client_id = clientID }
         }
-        let identifiers = result.secret_env + [result.header].compactMap { $0 }
-        guard identifiers.allSatisfy({ $0.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) != nil }),
+        guard result.secret_env.allSatisfy({ $0.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) != nil }),
               result.args.count <= 128, result.secret_env.count <= 64,
               result.secret_env.isEmpty || target.hasPrefix("/") ||
                 target.range(of: #"^[a-zA-Z]:[\\/]"#, options: .regularExpression) != nil
@@ -134,6 +134,12 @@ struct MCPForm {
                 .contains(where: { value.lowercased().contains($0) }) else { throw Invalid.configuration }
         }
         return result
+    }
+
+    private static func accepts(header: String, any: Bool) -> Bool {
+        // An HTTP token. Older computers take fewer characters after X-.
+        let pattern = any ? "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}\\z" : "^[Xx]-[A-Za-z0-9_-]{1,62}\\z"
+        return header.range(of: pattern, options: .regularExpression) != nil
     }
 }
 
@@ -164,7 +170,7 @@ private struct MCPSetup: View {
                 if form.redacted { Text("Only the target, name and arguments were kept. Re-enter authentication on the computer.") }
                 Section(form.command ? "Local command" : "Streamable HTTP") {
                     TextField("Server name", text: $form.name)
-                    TextField(form.command ? "Executable" : "HTTPS URL", text: $form.target)
+                    TextField(form.command ? "Executable" : "URL", text: $form.target)
                     if form.command {
                         TextField("Arguments as a JSON array", text: $form.args, axis: .vertical)
                         TextField("Secret variable names, comma separated", text: $form.secretNames)
@@ -177,7 +183,7 @@ private struct MCPSetup: View {
                             Text("Custom header").tag("header")
                             Text("None").tag("none")
                         }
-                        if form.auth == "header" { TextField("X- header name only", text: $form.header) }
+                        if form.auth == "header" { TextField(model.supports("any-header") ? "Header name only" : "X- header name only", text: $form.header) }
                         if form.auth == "oauth" { TextField("Public client ID, optional", text: $form.clientID) }
                     }
                 }.autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -196,7 +202,7 @@ private struct MCPSetup: View {
     }
 
     private func submit() {
-        guard var server = try? form.server() else {
+        guard var server = try? form.server(anyHeader: model.supports("any-header")) else {
             issue = "Check the server name, public URL or executable, arguments and authentication."
             return
         }

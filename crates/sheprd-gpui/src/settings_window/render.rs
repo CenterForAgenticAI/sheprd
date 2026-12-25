@@ -42,7 +42,8 @@ impl Render for SettingsWindow {
             }
         };
         let body_toolbar = self.body_toolbar(cx);
-        let hero = (!searching).then(|| {
+        // An item's page has the item's own card on top instead.
+        let hero = (!searching && self.open_item().is_none()).then(|| {
             let title = if self.section.is_pane_root() {
                 self.section.pane().label()
             } else {
