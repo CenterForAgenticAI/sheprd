@@ -48,21 +48,24 @@ pub(crate) struct RailPulls {
 }
 
 struct Read {
-    /// Whether any read of it found the pull request (`None` when none did),
+    /// Whether the last read found the pull request (`None` when it failed),
     /// and whether that one had merged or closed.
     found: Option<bool>,
     at: Instant,
 }
 
 impl RailPulls {
-    /// Whether `url` should be read at `now`.
-    fn due(&self, url: &str, now: Instant) -> bool {
+    /// Whether `url` should be read at `now`. One a read found but the
+    /// shared store no longer `answered` for, as after a sign-out or an
+    /// eviction, is read again at once rather than on its timer.
+    fn due(&self, url: &str, answered: bool, now: Instant) -> bool {
         let key = key(url);
         if self.in_flight.contains(&key) || self.in_flight.len() >= MAX_IN_FLIGHT {
             return false;
         }
         self.read.get(&key).is_none_or(|read| {
             let wait = match read.found {
+                Some(_) if !answered => Duration::ZERO,
                 None => RETRY,
                 Some(true) => SETTLED,
                 Some(false) => EVERY,
@@ -94,9 +97,9 @@ impl RailPulls {
         }
         let read = self.read.entry(key).or_insert(Read { found, at: now });
         read.at = now;
-        if found.is_some() {
-            read.found = found;
-        }
+        // A failed read waits to retry, so a dropped answer it cannot
+        // restore is not asked for on every tick.
+        read.found = found;
     }
 }
 
@@ -211,7 +214,8 @@ impl SheprdWindow {
         };
         let now = Instant::now();
         for url in chat_urls(chat) {
-            if self.menu.pr_cache.has_live(&url) || !self.rail_pulls.due(&url, now) {
+            let answered = self.menu.pr_cache.by_url(&url).is_some();
+            if self.menu.pr_cache.has_live(&url) || !self.rail_pulls.due(&url, answered, now) {
                 continue;
             }
             let Some(token) = parts(&url).and_then(|(owner, ..)| self.rail_token(&owner)) else {
