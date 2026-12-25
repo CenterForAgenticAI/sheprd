@@ -173,12 +173,16 @@ internal fun SlashResults(choices: List<ComposerChoice>, query: String, busy: Bo
 
 @Composable
 internal fun ComposerPaletteSample() {
-    var open by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf(Tab.Commands) }
-    TextButton(onClick = { open = true }) { Text("Browse composer actions") }
-    if (open) ComposerPalette(
+    var paletteDraft by remember { mutableStateOf<String?>(null) }
+    var tab by remember { mutableStateOf(Tab.Shortcuts) }
+    Text("Preview the send and insert arrows. Nothing is sent.", style = MaterialTheme.typography.bodySmall)
+    TextButton(onClick = { tab = Tab.Shortcuts; paletteDraft = "" }) { Text("Shortcuts in an empty composer") }
+    TextButton(onClick = { tab = Tab.Shortcuts; paletteDraft = "Check the tests first." }) { Text("Shortcuts with a draft") }
+    val draft = paletteDraft ?: return
+    ComposerPalette(
         "Codex", ComposerChoice.choices(listOf(org.sheprd.model.SlashCommand("skill:pdf", "Read PDFs")),
             listOf(org.sheprd.model.TextShortcut("a", "Commit", "Commit the changes")), true, true),
-        tab, false, false, { tab = it }, { open = false }, {}, {}, {}, {}, {}, {},
+        tab, false, false, { tab = it }, { paletteDraft = null }, {}, {}, {}, {}, {}, {},
+        sendsImmediately = { it.sendsImmediately(draft, hasAttachments = false, canSend = true) },
     )
 }
