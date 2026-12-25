@@ -73,12 +73,12 @@ jobs:
     # Drafts run nothing until marked ready for review.
     if: github.event.pull_request.draft != true
     name: Swift tests and simulator build
-    # Our own Macs (macOS 27, Xcode 27) when CI_MACOS_RUNNER names them, for
-    # members' code only, as in CI's checks job; otherwise GitHub's Xcode 27
-    # image. macos-26 tops out at the iOS 26 SDK, which App Store Connect
-    # stops accepting in April 2027, and the next step checks the SDK
-    # whichever runner takes the job.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_MACOS_RUNNER || '"xcode-27"') }}
+    # Our own Macs when CI_IOS_RUNNER names ones with Xcode 27, which not
+    # every Mac CI_MACOS_RUNNER names has, for members' code only, as in CI's
+    # checks job; otherwise GitHub's Xcode 27 image. macos-26 tops out at the
+    # iOS 26 SDK, which App Store Connect stops accepting in April 2027, and
+    # the next step checks the SDK whichever runner takes the job.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_IOS_RUNNER || '"xcode-27"') }}
     # The job takes 24 to 29 minutes, and the MoonLive audit alone 5 to 8,
     # so 30 cancelled runs that were passing.
     timeout-minutes: 45
@@ -93,21 +93,6 @@ jobs:
       - name: Clean the self-hosted checkout but its build
         if: runner.environment == 'self-hosted'
         run: bash scripts/ci-clean-self-hosted.sh
-      - name: Select Xcode on our own Mac
-        # A Mac whose active developer directory is the command line tools has
-        # no iOS SDK. This job alone then uses the installed Xcode; the Mac's
-        # own choice stays.
-        if: runner.environment == 'self-hosted'
-        run: |
-          xcodebuild -version >/dev/null 2>&1 && exit 0
-          for app in /Applications/Xcode.app /Applications/Xcode*.app; do
-            if DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version; then
-              echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
-              exit 0
-            fi
-          done
-          echo "::error::$(xcode-select -p) is not Xcode, and no usable Xcode is in /Applications of $RUNNER_NAME"
-          exit 1
       - name: Require the iOS 27 SDK
         # App Store Connect refuses builds made with an older SDK from April
         # 2027 (ITMS-90725). Fail here instead of uploading one it warns about.

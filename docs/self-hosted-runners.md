@@ -40,8 +40,10 @@ on the pull request, so a fork's code never reaches our machines, nor does a
 bot's: Dependabot's branches live here too, but bring in new dependencies'
 build scripts. A member whose organization membership is private may be
 listed otherwise, and then runs hosted. The iOS workflow's Swift tests and
-simulator build run here too, on the macOS 27 VMs with Xcode 27; its
-TestFlight upload stays hosted, since it imports signing keys. Windows, Nix,
+simulator build run here only when `CI_IOS_RUNNER` names the labels of Macs
+with Xcode 27, as not every Mac `CI_MACOS_RUNNER` names has it; without it
+they run on GitHub's `xcode-27` image. Its TestFlight upload stays hosted,
+since it imports signing keys. Windows, Nix,
 and the release workflow stay hosted, as does x86_64 Linux.
 
 Android's JVM tests and debug APK builds share one macOS slot under the
@@ -131,9 +133,7 @@ without it its jobs wait for a runner forever.
 1. In the image or user the runner works as, install the Xcode command line
    tools, Homebrew, and `brew install rustup python@3.12 jq openssl@3`,
    then `rustup-init -y`. The jobs need Python 3.11 or later first on
-   `PATH`, `jq`, and `brew --prefix openssl@3`. The iOS job also needs
-   Xcode 27 in `/Applications`; it finds it there when `xcode-select` names
-   the command line tools.
+   `PATH`, `jq`, and `brew --prefix openssl@3`.
 2. Install Rosetta (`softwareupdate --install-rosetta --agree-to-license`):
    the x86_64 release build runs its CLI tests under it.
 3. Register the runner with the labels `CI_MACOS_RUNNER` names, and run it

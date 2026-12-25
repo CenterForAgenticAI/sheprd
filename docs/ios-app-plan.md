@@ -1400,7 +1400,7 @@ A `ios-testflight` job in `.github/workflows/ios.yml` builds and uploads on
 every push to `main` that touches `ios/**` or the v2 fixtures, and on each
 release tag; pull requests run only `ios-test` and the unsigned build.
 
-- The upload runs on GitHub's `xcode-27` runner (macOS 27, Xcode 27), never on our own Macs, since it imports signing keys; the tests and unsigned build use our macOS 27 runners (`CI_MACOS_RUNNER`) for members' code. App Store Connect requires the iOS 27 SDK from April 2027, and both jobs fail on an older one.
+- The upload runs on GitHub's `xcode-27` runner (macOS 27, Xcode 27), never on our own Macs, since it imports signing keys; the tests and unsigned build use it too, or our macOS 27 runners for members' code when `CI_IOS_RUNNER` names them. App Store Connect requires the iOS 27 SDK from April 2027, and both jobs fail on an older one.
 - `xcodegen`, then `xcodebuild archive` with automatic signing through an
   App Store Connect API key (`-allowProvisioningUpdates
   -authenticationKeyPath ... -authenticationKeyID ... -authenticationKeyIssuerID ...`),
