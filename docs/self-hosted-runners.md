@@ -19,8 +19,12 @@ When it is set, `.github/workflows/ci.yml` sends the `checks` macOS legs,
 `relay-agent` on macOS, and `build-macos` to runners with every label in it.
 `CI_LINUX_ARM_RUNNER` does the same for the `checks` and `relay-agent` legs on
 `ubuntu-24.04-arm`, for example with
-`["self-hosted", "Linux", "ARM64", "tart-linux"]`, on Ubuntu 24.04 VMs. The
-x86_64 `ubuntu-24.04` legs stay hosted. Lightweight metadata and gate jobs
+`["self-hosted", "Linux", "ARM64", "tart-linux"]`, on Ubuntu 24.04 VMs, and
+`CI_LINUX_RUNNER` for the x86_64 `ubuntu-24.04` legs, for example with
+`["self-hosted", "Linux", "X64", "mf-linux"]`: Ubuntu 24.04 libvirt VMs with
+8 vCPU and 16 GB each, on two Linux hosts, shared with moonframehq/moonframe.
+Each host suspends its idle VMs to disk and resumes them when a job asks for
+their labels, so a job may wait a few seconds for one to wake. Lightweight metadata and gate jobs
 (`zizmor`, `commits`, `source-checks`, `website`, and `checks-passed`) stay on
 GitHub-hosted `ubuntu-24.04` runners: they take seconds to a few minutes, need no warm `target/`
 directory, and previously queued for 6–16 minutes behind 14-minute Rust builds

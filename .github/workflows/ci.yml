@@ -331,15 +331,16 @@ jobs:
         # account's few hosted macOS runners. Main and the merge queue run
         # every leg.
         exclude: ${{ fromJSON(github.event_name != 'pull_request' && '[]' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)) && (needs.commits.outputs.every_leg != 'true' && '[{"runner":"ubuntu-24.04"},{"runner":"macos-15","features":"all"}]' || '[{"runner":"ubuntu-24.04"}]') || needs.commits.outputs.full != 'true' && '[{"runner":"macos-15","features":"all"},{"runner":"ubuntu-24.04-arm"}]' || '[{"runner":"macos-15","features":"all"}]') }}
-    # The repository variables CI_MACOS_RUNNER and CI_LINUX_ARM_RUNNER, JSON
-    # label lists such as '["self-hosted", "macOS", "ARM64", "tart"]', move
-    # the macOS and ARM64 Linux legs to our own machines, past the account's
+    # The repository variables CI_MACOS_RUNNER, CI_LINUX_ARM_RUNNER and
+    # CI_LINUX_RUNNER, JSON label lists such as
+    # '["self-hosted", "macOS", "ARM64", "tart"]', move the macOS, ARM64 Linux
+    # and x86_64 Linux legs to our own machines, past the account's
     # five hosted macOS jobs and onto warm build directories, for code only
     # members wrote: main, the merge queue, and pull requests from branches of
     # this repository opened by its owner, members, or collaborators. A
     # fork's pull request, or a bot's such as Dependabot's, which brings in
     # new dependencies' build scripts, stays on hosted runners.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER) || toJSON(matrix.runner)) }}
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER || matrix.runner == 'ubuntu-24.04' && vars.CI_LINUX_RUNNER) || toJSON(matrix.runner)) }}
     timeout-minutes: ${{ matrix.runner == 'macos-15' && 120 || (startsWith(matrix.runner, 'ubuntu-') && matrix.features == 'all') && 90 || 60 }}
     permissions:
       contents: read
@@ -426,8 +427,9 @@ jobs:
       # until the runner was shut down mid-build, in Clippy as in the tests, so
       # this comes before both. A warm runner compiles little
       # else, so one job at a time costs little there.
-      - name: Limit build jobs on self-hosted Linux
-        if: runner.environment == 'self-hosted' && runner.os == 'Linux'
+      # The x86_64 VMs have 16 GB and build in parallel.
+      - name: Limit build jobs on self-hosted ARM64 Linux
+        if: runner.environment == 'self-hosted' && runner.os == 'Linux' && runner.arch == 'ARM64'
         run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
       # Only a release builds the static host binaries, so check before merge
       # that nothing they depend on needs the C++ compiler musl lacks.
@@ -866,8 +868,8 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
         exclude: ${{ fromJSON(needs.commits.outputs.full != 'true' && '[{"runner":"macos-15"},{"runner":"ubuntu-24.04-arm"}]' || '[]') }}
-    # Our own machines for members' macOS and ARM64 legs, as in the checks job.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER) || toJSON(matrix.runner)) }}
+    # Our own machines for members' macOS and Linux legs, as in the checks job.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER || matrix.runner == 'ubuntu-24.04' && vars.CI_LINUX_RUNNER) || toJSON(matrix.runner)) }}
     timeout-minutes: 30
     permissions:
       contents: read
