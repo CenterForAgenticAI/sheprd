@@ -41,6 +41,12 @@ pages until you reach an earlier prompt, the available history ends or a
 loading limit is reached. The phone keeps older messages only while you
 have the chat open.
 
+On iOS and Android, **Prompts only** automatically reads back through
+available history, even if the recent messages are all replies. Switch the
+filter off to stop reading back. Beyond the phone’s full message limit,
+older prompts appear as text without their replies. A notice at the top
+indicates when history was trimmed or a [phone limit](ios-app-plan.md) was reached.
+
 Pick one from **View > Agent Layout**, or select a layout directly with:
 
 ```sh
@@ -293,10 +299,12 @@ session's own folder, so the current chat keeps running.
 
 A session a chat already runs is marked **Open**, and picking it shows that
 chat, in this window or another, rather than starting a second one on the same
-session; a chat just started for a session holds it until it shows. Claude
-and Codex sessions are listed: the traces index reads only their histories
-(and Pi's, which a chat cannot show yet). The project's sessions are read
-from the whole index, however many newer sessions other projects have.
+session; a chat just started for a session holds it until it shows.
+
+The list includes Claude, Codex, and Pi sessions. Pi continues with the
+session's context, but the new chat doesn't display earlier Pi messages.
+Sheprd searches the whole index for the project's sessions, however many
+newer sessions other projects have.
 Only sessions on this computer are listed, so a chat on an SSH host or
 another machine's Herdr 2 does not offer it.
 
@@ -1328,6 +1336,20 @@ list row's excerpt, and a push's text. The rule for a line
 - A reply offers its suggestions in the order written, exact repeats
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
+
+A reply that has no `::next` lines and ends with a question offers **Yes**,
+with a thumbs-up, so answering takes one tap. The question counts when the
+reply's last line of prose outside code ends with `?` (or `？`), perhaps
+inside emphasis, parentheses or quotes. A bubble's text counts, without its
+closing `:::`. Blank lines and directive lines such as `::wizz` after it do
+not matter, but a fenced or indented code block or an interaction block
+after it means no Yes. Yes
+comes before the computer's live suggestions, and dismissing it works like
+any other suggestion. The agent's own `::next` lines replace it, so an agent
+asking "A or B?" should offer those choices. [Auto](#auto) never sends Yes
+on its own, a finished turn's push does not offer it, and `/suggestions`
+does not list it. The rule for a line is `next_step::question`, mirrored by
+the iOS and Android apps.
 
 On desktop, type `/suggestions` and press Enter to revisit up to 100 distinct
 suggestions from this chat's loaded messages, newest replies first. They
