@@ -123,6 +123,13 @@ impl ChatPane {
         }
     }
 
+    /// Only pair directives with the revisions their bodies were prepared for.
+    /// A hidden pane can be several snapshots ahead of its view.
+    pub(crate) fn interaction_keys(&self) -> Option<&[(EntryId, u64)]> {
+        (!self.view_stale && self.list_snapshots == self.session.snapshots())
+            .then_some(&self.list_keys)
+    }
+
     /// How many rows the list has, and the last one's version: what changes
     /// as entries come and grow.
     pub(crate) fn revision(&self) -> (usize, Option<(EntryId, u64)>) {

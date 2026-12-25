@@ -134,6 +134,8 @@ pub(crate) fn poll(view: &SheprdWindow, window: &Window, cx: &mut Context<Sheprd
         }
         Some(Link::Open { .. }) => local_snapshot(view).is_some(),
         Some(Link::Relay { .. } | Link::Share { .. }) => true,
+        #[cfg(feature = "mcp")]
+        Some(Link::Mcp { .. }) => true,
     };
     let Some(handle) = MainWindow::of(window, cx) else {
         return;
@@ -194,6 +196,15 @@ fn follow_link(link: Link, handle: MainWindow, cx: &mut App) -> Result<Response,
             let message = format!("Asking in Settings to add {relay}");
             crate::settings_window::offer_linked_relay(source, relay, token, cx);
             Ok(Response::done(message))
+        }
+        #[cfg(feature = "mcp")]
+        Link::Mcp { server } => {
+            let Ok(source) = handle.update(cx, |_, _, cx| cx.entity().downgrade()) else {
+                return Err(Refusal::Closed);
+            };
+            crate::settings_window::show_mcp_server(source, server, cx);
+            // i18n: data
+            Ok(Response::done("Showing Settings > MCP"))
         }
         // The sheet only reads the session; it asks before starting a chat.
         Link::Share { link } => handle

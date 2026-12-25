@@ -5,6 +5,8 @@ use std::{io, path::PathBuf};
 pub enum Error {
     #[error("Traces database failed: {0}")]
     Database(#[from] rusqlite::Error),
+    #[error("Traces is disabled in settings")]
+    Disabled,
     #[error("Could not read {}: {source}", path.display())]
     Io {
         path: PathBuf,
@@ -18,7 +20,17 @@ pub enum Error {
     #[error("No state directory is available for traces")]
     NoStateDirectory,
     #[error(transparent)]
+    Path(#[from] sheprd_client::local_path::PathError),
+    #[error(transparent)]
     Private(#[from] sheprd_client::private_file::Error),
+    #[error("Traces replication is disabled in settings")]
+    ReplicationDisabled,
+    #[error("Could not read Traces settings from {}: {source}", path.display())]
+    Settings {
+        path: PathBuf,
+        #[source]
+        source: Box<toml::de::Error>,
+    },
     #[error("Saved parser state is not valid: {0}")]
     State(#[source] serde_json::Error),
     #[error(transparent)]

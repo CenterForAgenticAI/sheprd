@@ -278,7 +278,13 @@ fn store_writer_keeps_wal_bounded_and_truncates_on_shutdown() {
     let file = claude_file(home.path());
     write(&file, fixtures::CLAUDE);
 
-    let writer = StoreWriter::start(&db_path).unwrap();
+    // Exercise several live-frame wraps without writing 100 MiB in a unit test.
+    let writer = StoreWriter::with_limits(
+        Store::open(&db_path).unwrap(),
+        3 * 1024 * 1024,
+        Duration::from_secs(300),
+    )
+    .unwrap();
     let handle = writer.handle();
     let pool = StoreReadPool::new(&db_path);
     let h = host();
@@ -463,4 +469,38 @@ fn writer_panic_marks_stopped_and_unblocks_pending_and_future_writes() {
 
     // Dropping the writer after a worker panic completes cleanly.
     drop(writer);
+}
+
+#[test]
+fn an_idle_wal_is_checkpointed_by_age_without_another_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("traces/traces.sqlite3");
+    let store = Store::open(&path).unwrap();
+    store.wal_checkpoint_truncate().unwrap();
+    let writer = StoreWriter::with_limits(store, u64::MAX, Duration::from_millis(80)).unwrap();
+    let reader = Store::open_read_only(&path).unwrap().unwrap();
+    writer
+        .handle()
+        .write_low(|s| s.host(&host(), "local", NOW))
+        .unwrap();
+    assert_eq!(reader.local_host_id().unwrap(), Some(host().id));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        // NOOP observes SQLite's current backfill count without advancing it.
+        let (log, copied): (i64, i64) = reader
+            .connection
+            .query_row("PRAGMA wal_checkpoint(NOOP)", [], |row| {
+                Ok((row.get(1)?, row.get(2)?))
+            })
+            .unwrap();
+        if log > 0 && log == copied {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "idle WAL still has {log} frames, {copied} copied"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    writer.shutdown();
 }

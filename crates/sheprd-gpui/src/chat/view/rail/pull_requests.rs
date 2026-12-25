@@ -1,7 +1,9 @@
 //! The rail's Pull requests section: the pull request of the branch the
 //! chat's checkout has out, its icon colored as its badge is, with where it
 //! stands (see `status`) when known. Every other one the agent worked on or
-//! read follows under Mentioned, newest first, muted and without it.
+//! read follows under Mentioned, newest first, without it: its title muted,
+//! its icon and number colored by its state once known, so a merged one
+//! reads apart from one still open.
 
 use super::{Heading, LINE, ROWS, chat_rail_badge, chat_section_rows};
 use crate::{
@@ -20,6 +22,21 @@ use sheprd_chat_protocol::PullRequest;
 pub(crate) struct Known {
     pub(crate) title: Option<String>,
     pub(crate) tone: Option<Tone>,
+}
+
+/// The colors of a row's icon and number, and of its title: the branch's
+/// own one's title takes the default text color, a mentioned one's is muted.
+pub(super) fn row_colors(
+    own: bool,
+    tone: Option<Tone>,
+    theme: &crate::config::Theme,
+) -> (u32, u32) {
+    let state = match tone {
+        Some(tone) => tone_color(tone, theme),
+        None if own => theme.subtext(),
+        None => theme.muted,
+    };
+    (state, if own { state } else { theme.muted })
 }
 
 /// The tone a listed item's own state word gives, when it settles one:
@@ -155,11 +172,7 @@ impl SheprdWindow {
             .map(|(index, (pull, own))| {
                 let cached = own.then(|| self.rail_pull_request(&pull.url)).flatten();
                 let known = self.chat_pull_request_known(pull, cx);
-                let color = match known.tone {
-                    _ if !own => theme.muted,
-                    Some(tone) => tone_color(tone, theme),
-                    None => theme.subtext(),
-                };
+                let (color, title_color) = row_colors(own, known.tone, theme);
                 let url = pull.url.clone();
                 let label = known.title.unwrap_or_else(|| pull.repo.clone());
                 let title_row = div()
@@ -194,7 +207,7 @@ impl SheprdWindow {
                                     .line_clamp(2)
                                     .text_ellipsis()
                                     .font_weight(FontWeight::SEMIBOLD),
-                                false => label.truncate().text_color(rgb(color)),
+                                false => label.truncate().text_color(rgb(title_color)),
                             })
                             .child(safe_text(&label, 200)),
                     )

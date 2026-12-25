@@ -35,6 +35,7 @@ fn oauth() -> SavedCredential {
         expires_at: Some(Utc::now()),
         client_id: Some("sheprd".into()),
         token_endpoint: None,
+        client: Default::default(),
         tenant: None,
         email: None,
         api_url: None,

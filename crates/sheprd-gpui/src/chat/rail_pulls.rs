@@ -1,16 +1,18 @@
 //! Pull requests a chat rail names that no checkout's lookup follows, such
 //! as a spawned agent's or one an agent's button acts on, read by number in
 //! the background so their CI, conditions, and merge buttons know their
-//! state. Read from a window tick for on-screen chats only: at most
-//! [`MAX_IN_FLIGHT`] at once, each again every [`EVERY`] while shown. What a
-//! read finds goes to the shared pull request store, so the sidebar badge
-//! and the rail always show one status; this only schedules the reads.
+//! state, and the Pull requests section colors each number by it. Read
+//! from a window tick for on-screen chats only: at most [`MAX_IN_FLIGHT`] at
+//! once, each again every [`EVERY`] while shown, or [`SETTLED`] once merged
+//! or closed. What a read finds goes to the shared pull request store, so
+//! the sidebar badge and the rail always show one status; this only
+//! schedules the reads.
 
 use crate::{
     SheprdWindow,
     chat::chats::ChatPane,
     github::{Server, ServerToken},
-    pull_request::PullRequest,
+    pull_request::{PullRequest, State},
 };
 use gpui::Context;
 use sheprd_chat_protocol::{RailAction, RailComponent, RailPanel};
@@ -26,6 +28,8 @@ mod tests;
 
 /// How often a shown pull request is read again.
 const EVERY: Duration = Duration::from_secs(60);
+/// How often a merged or closed one, which rarely changes again, is read.
+const SETTLED: Duration = Duration::from_secs(15 * 60);
 /// How long one that could not be read waits before it is tried again.
 const RETRY: Duration = Duration::from_secs(120);
 /// Reads at once, across every chat.
@@ -44,8 +48,9 @@ pub(crate) struct RailPulls {
 }
 
 struct Read {
-    /// Whether any read of it found the pull request.
-    found: bool,
+    /// Whether any read of it found the pull request (`None` when none did),
+    /// and whether that one had merged or closed.
+    found: Option<bool>,
     at: Instant,
 }
 
@@ -57,7 +62,11 @@ impl RailPulls {
             return false;
         }
         self.read.get(&key).is_none_or(|read| {
-            let wait = if read.found { EVERY } else { RETRY };
+            let wait = match read.found {
+                None => RETRY,
+                Some(true) => SETTLED,
+                Some(false) => EVERY,
+            };
             now.saturating_duration_since(read.at) >= wait
         })
     }
@@ -66,10 +75,11 @@ impl RailPulls {
         self.in_flight.insert(key(url));
     }
 
-    /// Notes that a read of `url` ended and whether it `found` the pull
-    /// request, which the caller keeps in the shared store. A failed read
-    /// leaves what an earlier one found there, so it does not blink out.
-    fn finish(&mut self, url: &str, found: bool, now: Instant) {
+    /// Notes that a read of `url` ended and what it `found`, which the
+    /// caller keeps in the shared store. A failed read leaves what an
+    /// earlier one found there, so it does not blink out.
+    fn finish(&mut self, url: &str, found: Option<&PullRequest>, now: Instant) {
+        let found = found.map(|pr| matches!(pr.state, State::Merged | State::Closed));
         let key = key(url);
         self.in_flight.remove(&key);
         if !self.read.contains_key(&key)
@@ -84,7 +94,9 @@ impl RailPulls {
         }
         let read = self.read.entry(key).or_insert(Read { found, at: now });
         read.at = now;
-        read.found |= found;
+        if found.is_some() {
+            read.found = found;
+        }
     }
 }
 
@@ -134,16 +146,18 @@ fn panel_urls(panel: &RailPanel) -> impl Iterator<Item = &str> {
 }
 
 /// The pull requests `chat`'s rail shows state for: its newest ones, whose
-/// CI shows, and those its agents' buttons name.
+/// CI shows, those its agents' buttons name, then older listed ones, whose
+/// numbers the Pull requests section colors.
 pub(crate) fn chat_urls(chat: &ChatPane) -> Vec<String> {
     let transcript = chat.session.transcript();
     let mut urls: Vec<String> = Vec::new();
-    let listed = transcript
-        .pull_requests
-        .iter()
-        .rev()
-        .take(CI_PULL_REQUESTS)
-        .map(|pull| pull.url.as_str());
+    let listed = || {
+        transcript
+            .pull_requests
+            .iter()
+            .rev()
+            .map(|pull| pull.url.as_str())
+    };
     let named = transcript
         .rail_panels
         .iter()
@@ -154,7 +168,8 @@ pub(crate) fn chat_urls(chat: &ChatPane) -> Vec<String> {
                 .map(|shared| &shared.panel),
         )
         .flat_map(panel_urls);
-    for url in listed.chain(named) {
+    let older = listed().skip(CI_PULL_REQUESTS);
+    for url in listed().take(CI_PULL_REQUESTS).chain(named).chain(older) {
         if urls.len() == MAX_PER_CHAT {
             break;
         }
@@ -177,7 +192,7 @@ impl SheprdWindow {
     /// store.
     pub(crate) fn finish_rail_read(&mut self, url: &str, found: Option<PullRequest>) {
         let now = Instant::now();
-        self.rail_pulls.finish(url, found.is_some(), now);
+        self.rail_pulls.finish(url, found.as_ref(), now);
         if let Some(pr) = found {
             self.menu.pr_cache.record_read(pr, now);
         }

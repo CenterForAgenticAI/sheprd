@@ -129,20 +129,7 @@ fn mcp_page_prefills_browser_presets_with_command_args_and_links(cx: &mut TestAp
     view.update(cx, |view, cx| {
         view.section = Section::Mcp;
         // Initialize fields without triggering disk I/O in the headless test fixture.
-        if view.gateway.fields.is_empty() {
-            for (i, label) in gateway::labels().into_iter().enumerate() {
-                view.gateway
-                    .fields
-                    .push(crate::settings_window::providers::provider_input(
-                        move || label.clone(),
-                        "",
-                        i == 6,
-                        &view.config,
-                        &view.theme,
-                        cx,
-                    ));
-            }
-        }
+        view.init_gateway_fields(cx);
         view.gateway.npx_available = Some(false);
         cx.notify();
     });

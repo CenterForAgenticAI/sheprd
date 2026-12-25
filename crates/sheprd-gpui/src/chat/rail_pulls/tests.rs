@@ -1,4 +1,5 @@
 use super::*;
+use crate::pull_request::fixture;
 use sheprd_chat_protocol::{RailButton, RailTone, RailWhen};
 
 const URL: &str = "https://github.com/Example/Project/pull/8";
@@ -10,7 +11,7 @@ fn a_shown_pull_request_is_read_again_only_after_a_while() {
     assert!(pulls.due(URL, now));
     pulls.start(URL);
     assert!(!pulls.due(URL, now), "one read at a time");
-    pulls.finish(URL, true, now);
+    pulls.finish(URL, Some(&fixture().unwrap()), now);
     assert!(
         !pulls.due("https://github.com/example/project/pull/8", now),
         "kept by address, whatever its case"
@@ -20,10 +21,10 @@ fn a_shown_pull_request_is_read_again_only_after_a_while() {
 
     // A failed read after a found one still reads again on the short wait,
     // and one never found waits longer.
-    pulls.finish(URL, false, now);
+    pulls.finish(URL, None, now);
     assert!(pulls.due(URL, now + EVERY));
     let gone = "https://github.com/example/project/pull/9";
-    pulls.finish(gone, false, now);
+    pulls.finish(gone, None, now);
     assert!(!pulls.due(gone, now + EVERY));
     assert!(pulls.due(gone, now + RETRY));
 }
@@ -39,11 +40,7 @@ fn reads_in_flight_and_kept_pull_requests_are_bounded() {
     assert!(!pulls.due(&url(99), now));
     let mut pulls = RailPulls::default();
     for number in 1..=(MAX_KEPT + 5) {
-        pulls.finish(
-            &url(number),
-            false,
-            now + Duration::from_secs(number as u64),
-        );
+        pulls.finish(&url(number), None, now + Duration::from_secs(number as u64));
     }
     assert_eq!(pulls.read.len(), MAX_KEPT);
     assert!(!pulls.read.contains_key(&key(&url(1))));
@@ -80,4 +77,15 @@ fn a_panel_names_the_pull_requests_its_buttons_merge_or_wait_for() {
     assert_eq!(urls, [URL, "https://github.com/o/r/pull/2"]);
     assert_eq!(parts(URL), Some(("Example".into(), "Project".into(), 8)));
     assert_eq!(parts("https://example.com/o/r/pull/2"), None);
+}
+
+#[test]
+fn a_merged_or_closed_pull_request_is_read_again_less_often() {
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    let mut merged = fixture().unwrap();
+    merged.state = State::Merged;
+    pulls.finish(URL, Some(&merged), now);
+    assert!(!pulls.due(URL, now + EVERY));
+    assert!(pulls.due(URL, now + SETTLED));
 }

@@ -24,7 +24,11 @@ future requests. These confirmations wait for your answer even with
 auto-accept on.
 
 `render_existing` opts into discovery of running Codex and Claude sessions.
-It is disabled by default. The chat header cycles
+It is disabled by default.
+
+With top tabs, a single attached composer chat puts its status in the title
+bar. Click the arrow beside the status to show or hide the chat header.
+Split panes keep separate headers. The layout button in the chat header cycles
 through **Timeline**, **Bubbles**, **Terminal**, **Document**, **Cards**,
 **iMessage**, **iA**, and **OpenCode**. **iA** sets the chat like iA Writer: one
 column at about 70 characters a line, your prompts and the agent's steps as quiet
@@ -1025,9 +1029,11 @@ reaches all of them. A host without the program is skipped.
 
 On iOS and Android, tap **+** to browse Commands, Shortcuts and Skills.
 The sheet remembers the last tab. Search matches names and descriptions.
-Type `/` at the start of a draft for grouped suggestions. Pick a shortcut to
-insert its text and edit it before sending. Next suggestions still send in
-one tap. **Manage** opens shortcut settings. The mobile `/status` and
+In a chat, tap a shortcut to send it immediately when the composer is empty.
+If you already have text, photos or context, the shortcut joins the draft.
+Type `/` at the start of a draft for grouped suggestions. Picking a shortcut
+there replaces the query so you can edit the text before sending.
+Next suggestions send in one tap. **Manage** opens shortcut settings. The mobile `/status` and
 `/model` rows open session settings when the agent has no command of its
 own with that name and the setting is available.
 
@@ -1329,14 +1335,20 @@ Tests pass and the branch is pushed.
 ::next Apply the fix to iOS too
 ```
 
-The iPhone and iPad app and the Android app show them above the composer:
-one suggestion as a single button, several as a card with one row each, the
-first one emphasised. Tapping a row sends it as a prompt; long-pressing puts
-it in the composer to edit; ✕ dismisses them all. The desktop chat shows them
-as chips above an empty composer: a click sends one, Option-click puts it in
-the composer, and ✕ dismisses them. Every client hides the lines: the
-desktop chat, the terminal chat view, the phone web app, voice reading, a
-list row's excerpt, and a push's text. The rule for a line
+On iPhone, iPad and Android, a single suggestion appears as a button above
+the composer. Several appear as a card with a row for each suggestion and
+the first one emphasised. Desktop shows the same choices as chips. A tap
+or click sends one suggestion immediately.
+
+To combine suggestions, hold one with your finger or mouse, or Alt-click
+(Option-click on Mac). It goes into the composer. Tap or click any remaining
+**+** choices to append them, one per line, in the order you pick. **Add all**
+inserts all remaining choices in display order. You can edit the message
+before pressing Send. ✕ hides the remaining suggestions and keeps the draft.
+
+The suggestion lines stay hidden in desktop chat, the terminal chat view,
+the phone web app, voice reading, list excerpts, and push notifications.
+The rule for a line
 (`sheprd_chat_protocol::next_step`) is shared by every Rust reader:
 
 - It sits outside a code fence, indented by three spaces at most and no tab,

@@ -13,6 +13,38 @@ pub enum Source {
     OAuth,
 }
 
+/// How a client identifies itself to a token endpoint.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientAuth {
+    /// A public client: only its ID.
+    #[default]
+    None,
+    /// `client_secret_basic`: the ID and secret in an `Authorization` header.
+    Basic,
+    /// `client_secret_post`: the ID and secret in the form body.
+    Post,
+}
+
+/// The client and scopes an OAuth credential was issued to.
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Client {
+    pub auth: ClientAuth,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_opt_secret"
+    )]
+    pub secret: Option<SecretString>,
+    /// Space separated scopes granted, or requested if the server did not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// Scopes a server asked for with `insufficient_scope`. The next sign-in
+    /// requests them with `scope`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_up: Option<String>,
+}
+
 /// Persisted credential payload (serialized as JSON inside `sheprd-credentials`).
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -48,6 +80,10 @@ pub enum SavedCredential {
         tenant: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         email: Option<String>,
+        /// How the token endpoint knows this client: the app's own secret, or
+        /// one the server issued at registration.
+        #[serde(default)]
+        client: Client,
         /// The API URL this credential was issued for; a service whose URL
         /// differs refuses it. Absent on credentials saved before binding.
         #[serde(default, skip_serializing_if = "Option::is_none")]

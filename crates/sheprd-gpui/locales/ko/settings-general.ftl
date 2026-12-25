@@ -17,10 +17,10 @@ settings-general-language-system = 시스템 ({ $language })
 # 조사가 이름에 따라 바뀌지 않도록 괄호로 씁니다.
 settings-general-language-unavailable = { $tag } (표시 언어: { $language })
 settings-general-menu-bar = 메뉴 막대 보이기
-settings-general-menu-bar-description = 창 위쪽의 메뉴 줄입니다. 숨기면 F10으로 메뉴를 창 위에 열 수 있고, 메뉴 막대 보이기/숨기기로 다시 보이게 할 수 있습니다.
+settings-general-menu-bar-description = 한 줄 모드에서는 탭 옆에 메뉴 버튼을, 그 외에는 메뉴 막대를 표시합니다. 숨겨도 F10으로 메뉴를 열 수 있습니다.
 
 settings-general-window-controls = 창 컨트롤 보이기
-settings-general-window-controls-description = 최소화, 최대화, 닫기 버튼을 메뉴 막대에 그립니다. 메뉴 막대를 숨기면 제목 표시줄에 그립니다. 막대가 두 줄로 보이지 않도록 창 관리자의 서버 측 장식을 끄세요.
+settings-general-window-controls-description = 최소화, 최대화, 닫기 버튼을 메뉴 막대 또는 창 헤더에 표시합니다. 막대가 두 줄로 보이지 않도록 창 관리자의 서버 측 장식을 끄세요.
 settings-general-browser-skill-missing = 설치되지 않았습니다.
 settings-general-browser-skill-install = 설치
 settings-general-browser-skill-remove = 제거

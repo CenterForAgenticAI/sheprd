@@ -46,9 +46,10 @@ const _: () = assert!(MAX_BATCHES * MAX_BATCH >= super::saved::MAX_HELD);
 /// levels. Sent in `Hello`.
 /// Level 2 accepts a separate MCP session. Level 3 identifies rejected
 /// grants in renewal requests. Level 4 reads `VaultKey` operations and
-/// a state holding vault keys ([`super::VAULT_KEY_LEVEL`]). The fleet log
-/// stays at version 1.
-pub const LEVEL: u8 = super::VAULT_KEY_LEVEL;
+/// a state holding vault keys ([`super::VAULT_KEY_LEVEL`]). Level 5 syncs
+/// MCP servers with fields older builds reject. The fleet log stays at
+/// version 1.
+pub const LEVEL: u8 = 5;
 pub const LARGE_FLEET_LEVEL: u8 = 1;
 /// Members one `Roster` names.
 pub const MAX_ROSTER: usize = 1024;

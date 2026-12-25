@@ -71,6 +71,9 @@ Usage:
                         announce an edit or check staged paths for overlap.
   sheprd-acp pod exchange
                         Desktop discovery protocol on stdin/stdout.
+  Traces follows [traces] in this host's config-gpui.local.toml.
+  enabled = false disables indexing. replicate = false keeps indexing local.
+  Both default to true. Either switch off makes exchange return no output.
   sheprd-acp traces index [--json]
                         Index this host's Claude Code, Codex, Pi and omp sessions,
                         reading only what changed; secrets are redacted.

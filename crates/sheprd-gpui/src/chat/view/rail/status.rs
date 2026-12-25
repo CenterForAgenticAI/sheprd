@@ -102,6 +102,25 @@ impl SheprdWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(verdict.headline()),
             )
+            .when(pr.has_details(), |headline| {
+                headline.child(
+                    div()
+                        .debug_selector(|| "chat-rail-pr-lines".into())
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_color(rgb(theme.ink(theme.palette[2])))
+                                .child(format!("+{}", crate::sidebar::compact(pr.additions))),
+                        )
+                        .child(
+                            div()
+                                .text_color(rgb(theme.ink(theme.palette[1])))
+                                .child(format!("-{}", crate::sidebar::compact(pr.deletions))),
+                        ),
+                )
+            })
             .children(detail(pr, verdict, reviewers).map(|detail| {
                 div()
                     .min_w_0()

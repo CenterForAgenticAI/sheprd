@@ -35,6 +35,7 @@ fn running(argv: &[&str]) -> ProcessInfo {
         shell_pid: Some(1),
         foreground_processes: vec![Process {
             pid: 9,
+            name: None,
             argv: strings(argv),
             cwd: None,
         }],

@@ -1,5 +1,7 @@
 //! Optional, bounded exchanges independent of fleet history and checkpoints.
 //! No MCP data precedes the peer's acknowledgement and proof on this tunnel.
+mod records;
+use self::records::{ALL_RECORDS_LEVEL, Build, Records, for_old_build, keep_unseen};
 use super::{Fleet, Message, plan};
 use crate::{
     control::fleet::{
@@ -27,13 +29,20 @@ const CONDITIONAL_REFRESH_LEVEL: u8 = 3;
 const ACK: &[u8] = b"sheprd-mcp-v1";
 const MAX: usize = 1_048_576;
 const TIMEOUT: Duration = Duration::from_secs(25);
+/// How long to trust what an old build without an open session last said it
+/// runs. It may have been updated since.
+const RECHECK: Duration = Duration::from_secs(600);
 static INBOUND: Semaphore = Semaphore::const_new(4);
 static OUTBOUND: Semaphore = Semaphore::const_new(4);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum Request {
-    Sync(Vec<Record>),
+    /// Sent to builds before [`ALL_RECORDS_LEVEL`], and by them: only records
+    /// they read, both ways.
+    Sync(Records),
+    /// Every shared record, both ways.
+    SyncAll(Records),
     Token {
         key: String,
         // Keep ordinary requests compatible with v1 peers. A legacy retry
@@ -57,7 +66,8 @@ impl Request {
             return Err(Error::Home);
         }
         match self {
-            Self::Sync(_) => Ok(Self::Sync(records(settings))),
+            Self::Sync(_) => Ok(Self::Sync(Records(for_old_build(records(settings))))),
+            Self::SyncAll(_) => Ok(Self::SyncAll(Records(records(settings)))),
             Self::Token { ref key, .. } => {
                 let home = peer.to_string();
                 if !settings.active().any(|r| {
@@ -86,12 +96,15 @@ impl Request {
         {
             *rejected = None;
         }
-        Ok(self)
+        Ok(match self {
+            Self::Sync(records) if level >= ALL_RECORDS_LEVEL => Self::SyncAll(records),
+            request => request,
+        })
     }
 }
 #[derive(Serialize, Deserialize)]
 enum Reply {
-    Records(Vec<Record>, Vec<String>),
+    Records(Records, Vec<String>),
     Token(Grant),
     Denied,
 }
@@ -121,8 +134,15 @@ async fn write(io: &mut (impl AsyncWrite + Unpin), value: &impl Serialize) -> Re
 pub(super) struct Activity {
     local: BTreeMap<String, Instant>,
     peers: BTreeMap<MemberId, (Instant, Vec<String>)>,
+    /// When each member was last asked what it runs.
+    asked: BTreeMap<MemberId, Instant>,
 }
 impl Activity {
+    fn ask_again(&self, peer: MemberId) -> bool {
+        self.asked
+            .get(&peer)
+            .is_none_or(|at| at.elapsed() >= RECHECK)
+    }
     fn observe(&mut self, key: String, success: bool) {
         self.local
             .retain(|_, at| at.elapsed() < Duration::from_secs(600));
@@ -158,11 +178,21 @@ fn records(settings: &Settings) -> Vec<Record> {
         .cloned()
         .collect()
 }
-fn merge(fleet: &Fleet, id: FleetId, peer: MemberId, incoming: Vec<Record>) -> Result<Vec<Record>> {
+fn merge(
+    fleet: &Fleet,
+    id: FleetId,
+    peer: MemberId,
+    build: Build,
+    Records(mut incoming): Records,
+) -> Result<Vec<Record>> {
     let cfg = Config::local()?;
+    let levels = fleet.peers.shared().levels.clone();
     cfg.edit(|s| {
         if !enabled(s, id, fleet.me()) || !current(fleet, id, peer) {
             return Err(Error::Home);
+        }
+        if keep_unseen(s, &mut incoming, peer, build, |m| levels.get(&m).copied()) {
+            fleet.peers.shared().mcp.asked.remove(&peer);
         }
         s.merge(incoming)?;
         Ok(records(s))
@@ -195,9 +225,15 @@ pub(crate) async fn serve(
             }
             match request {
                 Request::Sync(incoming) => {
-                    let records = merge(&f, id, peer, incoming)?;
+                    let build = Build::Old { confirmed: false };
+                    let records = for_old_build(merge(&f, id, peer, build, incoming)?);
                     let recent = f.peers.shared().mcp.report(&records);
-                    Ok(Reply::Records(records, recent))
+                    Ok(Reply::Records(Records(records), recent))
+                }
+                Request::SyncAll(incoming) => {
+                    let records = merge(&f, id, peer, Build::Current, incoming)?;
+                    let recent = f.peers.shared().mcp.report(&records);
+                    Ok(Reply::Records(Records(records), recent))
                 }
                 Request::Token { key, rejected, .. } => {
                     let config = Config::local()?;
@@ -222,7 +258,13 @@ pub(crate) async fn serve(
     })
     .await;
 }
-async fn exchange(fleet: &Fleet, id: FleetId, peer: MemberId, request: Request) -> Result<Reply> {
+/// The answer to `request`, and the build that gave it.
+async fn exchange(
+    fleet: &Fleet,
+    id: FleetId,
+    peer: MemberId,
+    request: Request,
+) -> Result<(Reply, Build)> {
     let _permit = OUTBOUND.try_acquire().map_err(|_| Error::Limit)?;
     tokio::time::timeout(TIMEOUT, async {
         let record = plan(fleet)
@@ -235,9 +277,23 @@ async fn exchange(fleet: &Fleet, id: FleetId, peer: MemberId, request: Request) 
             .map_err(|_| Error::Home)?
             .map_err(|_| Error::Home)?;
         // A relayed roster entry alone is insufficient. Ask for a direct Hello
-        // if the home host isn't our anchor and we have never spoken to it.
-        let direct = fleet.peers.shared().direct.get(&peer).copied();
-        if direct.is_none() {
+        // if the home host isn't our anchor and we have never spoken to it, or
+        // if an old build may have been updated since. An open session already
+        // tells, and asking would take its place at the peer.
+        let (known, live) = {
+            let shared = fleet.peers.shared();
+            let live = shared.streams.contains_key(&peer);
+            let again = matches!(request, Request::Sync(_)) && shared.mcp.ask_again(peer);
+            let known = shared
+                .direct
+                .get(&peer)
+                .copied()
+                .filter(|level| live || *level >= ALL_RECORDS_LEVEL || !again);
+            (known, live)
+        };
+        let (level, confirmed) = if let Some(level) = known {
+            (level, live)
+        } else {
             let (_connection, mut probe) = connect::open_record(&record, &keys)
                 .await
                 .map_err(|_| Error::Home)?;
@@ -248,14 +304,14 @@ async fn exchange(fleet: &Fleet, id: FleetId, peer: MemberId, request: Request) 
                 return Err(Error::Home);
             };
             fleet.peers.heard(peer, level);
-        }
-        let level = fleet
-            .peers
-            .shared()
-            .direct
-            .get(&peer)
-            .copied()
-            .ok_or(Error::Home)?;
+            fleet.peers.shared().mcp.asked.insert(peer, Instant::now());
+            (level, true)
+        };
+        let build = if level < ALL_RECORDS_LEVEL {
+            Build::Old { confirmed }
+        } else {
+            Build::Current
+        };
         let request = request.for_level(level)?;
         let (_connection, mut tunnel) = connect::open_record(&record, &keys)
             .await
@@ -287,7 +343,7 @@ async fn exchange(fleet: &Fleet, id: FleetId, peer: MemberId, request: Request) 
             return Err(Error::Home);
         }
         write(&mut tunnel.io, &request).await?;
-        read(&mut tunnel.io).await
+        Ok((read(&mut tunnel.io).await?, build))
     })
     .await
     .map_err(|_| Error::Timeout)?
@@ -345,7 +401,7 @@ impl Broker for Home {
                 rejected,
             },
         ))? {
-            Reply::Token(token) => Ok(token),
+            (Reply::Token(token), _) => Ok(token),
             _ => Err(Error::SignIn),
         }
     }
@@ -414,9 +470,16 @@ async fn run(fleet: Arc<Fleet>) {
                 .collect()
         };
         for peer in peers {
-            let Ok(Reply::Records(incoming, recent)) =
-                exchange(&fleet, id, peer, Request::Sync(Vec::new())).await
-            else {
+            let answer = exchange(&fleet, id, peer, Request::Sync(Records::default())).await;
+            if answer.is_err() {
+                // It may run an older build again, which cannot read what the
+                // last level it gave allows. Ask it, though not every time.
+                let mut shared = fleet.peers.shared();
+                if !shared.streams.contains_key(&peer) && shared.mcp.ask_again(peer) {
+                    shared.direct.remove(&peer);
+                }
+            }
+            let Ok((Reply::Records(incoming, recent), build)) = answer else {
                 continue;
             };
             let f = fleet.clone();
@@ -424,7 +487,7 @@ async fn run(fleet: Arc<Fleet>) {
                 continue;
             }
             let Ok(Ok(records)) =
-                tokio::task::spawn_blocking(move || merge(&f, id, peer, incoming)).await
+                tokio::task::spawn_blocking(move || merge(&f, id, peer, build, incoming)).await
             else {
                 continue;
             };
@@ -470,7 +533,7 @@ mod tests {
         r.home = peer.to_string();
         s.put(None, r).unwrap();
         let captured = records(&s);
-        let sync = || Request::Sync(captured.clone());
+        let sync = || Request::Sync(Records(captured.clone()));
         let token = || Request::Token {
             key: captured[0].key().unwrap(),
             retry: false,
@@ -482,7 +545,9 @@ mod tests {
         assert!(token().prepare(&s, id, me, peer).is_err());
         s.sync = true;
         s.servers[0].server.enabled = false;
-        assert!(matches!(sync().prepare(&s,id,me,peer),Ok(Request::Sync(v)) if v == s.servers));
+        assert!(
+            matches!(sync().prepare(&s,id,me,peer),Ok(Request::Sync(Records(v))) if v == s.servers)
+        );
         assert!(token().prepare(&s, id, me, peer).is_err());
         s.bind_fleet(FleetId([4; 32]).to_string(), me.to_string())
             .unwrap();
@@ -549,9 +614,11 @@ mod tests {
         let mut malformed = &b"\0\0\0\x02{}"[..];
         assert!(read::<Request>(&mut malformed).await.is_err());
         let mut bytes = Vec::new();
-        write(&mut bytes, &Request::Sync(vec![])).await.unwrap();
+        write(&mut bytes, &Request::Sync(Records::default()))
+            .await
+            .unwrap();
         assert!(
-            matches!(read::<Request>(&mut bytes.as_slice()).await, Ok(Request::Sync(v)) if v.is_empty())
+            matches!(read::<Request>(&mut bytes.as_slice()).await, Ok(Request::Sync(Records(v))) if v.is_empty())
         );
     }
 }

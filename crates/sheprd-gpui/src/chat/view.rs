@@ -23,6 +23,7 @@ mod embeds;
 mod entries;
 mod files;
 pub(super) mod guest;
+mod header;
 mod history;
 mod home;
 mod jump;
@@ -465,7 +466,13 @@ impl SheprdWindow {
             }))
             .children(self.chat_ground())
             .children(self.chat_pages_check(chat))
-            .child(self.render_chat_header(chat, rail::fits(bounds), cx))
+            .map(|view| {
+                if self.chat_header_collapsed(chat, cx) {
+                    view.children(self.render_chat_sent_banner(chat))
+                } else {
+                    view.child(self.render_chat_header(chat, rail::fits(bounds), cx))
+                }
+            })
             .children(self.render_chat_machine_unplaced(chat, cx))
             .children(self.render_chat_display_panel(chat, cx))
             .child(
@@ -809,36 +816,7 @@ impl SheprdWindow {
                     .child(fl!("chat-reconnecting"))
             }
         });
-        let share = chat.attached().then(|| {
-            let target = chat.target.clone();
-            let share_key = crate::remote::share_pane_key(&target);
-            let agent = chat.session.agent().to_owned();
-            let sharing = crate::remote::Supervisor::is_pane_shared(&share_key, cx);
-            let viewers = crate::remote::Supervisor::pane_viewers(&share_key, cx).unwrap_or(0);
-            let ink = if sharing {
-                crate::menu::accent(theme)
-            } else {
-                rgb(theme.subtext())
-            };
-            button("chat-share")
-                .when(sharing, |btn| btn.bg(rgb(theme.active)))
-                .text_color(ink)
-                .child(
-                    svg()
-                        .path("icons/external.svg")
-                        .size(px(12.))
-                        .text_color(ink),
-                )
-                .child(match (sharing, viewers) {
-                    (true, 0) => fl!("chat-sharing"),
-                    (true, count) => fl!("chat-sharing-watching", count = count),
-                    (false, _) => fl!("chat-share"),
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_share_session_for(&target, agent.clone(), window, cx);
-                }))
-        });
+        let share = self.chat_share_button(chat, false, cx);
         let layout = {
             let current = self.config.chat.layout;
             button("chat-layout")

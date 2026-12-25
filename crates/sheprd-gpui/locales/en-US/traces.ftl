@@ -5,6 +5,7 @@
 traces-title = Traces
 traces-subtitle = Agent sessions across your connected computers, kept here for offline access
 traces-search = Search sessions, folders, branches, models
+traces-disabled = Traces is off. Set traces.enabled to true to index agent sessions.
 traces-starting = Reading agent sessions…
 traces-failed = Traces could not read agent sessions: { $error }
 traces-none = No sessions match. Widen the range or clear the search.

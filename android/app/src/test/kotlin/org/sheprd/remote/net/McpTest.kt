@@ -1,6 +1,7 @@
 package org.sheprd.remote.net
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -13,6 +14,26 @@ class McpTest {
         assertTrue(runCatching { McpDraft("demo", "/bin/stub", true, variables = "KEY=value").validated() }.isFailure)
         assertTrue(runCatching { McpDraft.parse("""{"mcp_servers":{"demo":{"url":"https://example.org/?key=value"}}}""") }.isFailure)
         assertTrue(runCatching { McpDraft.parse("""{"mcpServers":{"demo":{"command":"test","args":["--token","value"]}}}""") }.isFailure)
+    }
+
+    @Test fun headerNamesFollowWhatTheComputerTakes() {
+        fun header(name: String, any: Boolean) = runCatching {
+            McpDraft("demo", "https://example.org", auth = "header", header = name)
+                .validated(any).getValue("header").jsonPrimitive.content
+        }.getOrNull()
+        assertEquals("X-Key", header("X-Key", false))
+        for (name in listOf("X-Key", "Authorization", "DD-API-KEY", "Api.Key")) assertEquals(name, header(name, true))
+        for (name in listOf("Authorization", "DD-API-KEY", "X-", "X-Api.Key")) assertNull(header(name, false))
+        for (name in listOf("", "Key: value", "Api Key", "Key\n", "Clé", "k".repeat(65))) assertNull(header(name, true))
+    }
+
+    @Test fun clientCredentialsAreEnteredOnTheComputer() {
+        val row = McpServer("a", "s", true, true, false, false, auth = "client_credentials")
+        assertEquals("Client credentials", row.authenticationLabel)
+        assertTrue(row.needsAuth)
+        assertEquals("Sign-in required", row.status)
+        assertNull(row.copy(auth = "later").authenticationLabel)
+        assertTrue(row.copy(auth = "later").needsAuth)
     }
 
     @Test fun inventoryIsBoundToRevisionAgentAndFolder() {

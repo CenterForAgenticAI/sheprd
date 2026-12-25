@@ -1,5 +1,5 @@
 //! Refresh under a process lock. Re-read after acquiring it, including on a 401.
-use super::{Auth, Config, Error, Record, Result, Settings, TokenId};
+use super::{Auth, Config, Error, Record, Result, Settings, TokenId, app, keys};
 use crate::client::{SavedCredential, oauth};
 use chrono::Utc;
 use secrecy::{ExposeSecret, SecretString};
@@ -10,15 +10,29 @@ use uuid::Uuid;
 pub struct PendingSignIn {
     record: Record,
     sign_out: Option<Uuid>,
+    // Scopes asked for because a server refused a call without them.
+    step_up: Option<String>,
     flow: oauth::PendingOAuth,
 }
 impl PendingSignIn {
     pub fn authorize_url(&self) -> &str {
         &self.flow.authorize_url
     }
+    /// Sets what the browser shows when it returns. An empty server name and
+    /// a missing link come from the record.
+    pub fn with_return_page(mut self, mut page: oauth::ReturnPage) -> Self {
+        if page.server.is_empty() {
+            page.server.clone_from(&self.record.server.name);
+        }
+        // Only the ID: any web page can open such a link.
+        page.link
+            .get_or_insert_with(|| format!("sheprd://mcp?server={}", self.record.id));
+        self.flow = self.flow.with_return_page(page);
+        self
+    }
 }
 
-type Vault = BTreeMap<String, SavedCredential>;
+pub(super) type Vault = BTreeMap<String, SavedCredential>;
 const ENTRY: Entry<Error> = Entry {
     service: "org.sheprd.mcp",
     account: "servers",
@@ -69,9 +83,15 @@ impl Config {
             }
         } else if !matches!(r.server.auth, Auth::Header | Auth::Bearer) {
             return Err(Error::Invalid);
+        } else if r.server.auth == Auth::Header && keys::single(&r.server).is_none() {
+            // Several values need their names: `save_keys`.
+            return Err(Error::Invalid);
         } else {
             check(secret.expose_secret())?;
         }
+        self.save_api_key(r, secret)
+    }
+    pub(super) fn save_api_key(&self, r: &Record, secret: SecretString) -> Result<()> {
         let _lock = self.lock("mcp.lock")?;
         self.save_locked(
             r,
@@ -89,17 +109,17 @@ impl Config {
             return Err(Error::Changed);
         }
         let settings = self.require_current(r)?;
-        let flow = oauth::start(
-            oauth::discover(url)?,
-            url,
-            true,
-            r.server.client_id.as_deref(),
-        )?;
+        let vault = self.vault()?.1;
+        let client = app::oauth_app(&vault, r)?;
+        let step_up = vault.get(&r.key()?).and_then(app::step_up);
+        let flow = oauth::sign_in(url, &client, step_up.as_deref())?;
         Ok(PendingSignIn {
             record: r.clone(),
+            step_up,
             sign_out: settings.sign_outs.get(&r.id).copied(),
             flow,
-        })
+        }
+        .with_return_page(oauth::ReturnPage::default()))
     }
     pub fn finish_sign_in(
         &self,
@@ -120,6 +140,16 @@ impl Config {
         if cancel() || settings.sign_outs.get(&r.id).copied() != pending.sign_out {
             return Err(Error::Changed);
         }
+        let (store, previous) = self.vault()?;
+        if let Some(client) = app::client_mut(&mut credential) {
+            // Keep what was asked for and not granted, so a server that wants
+            // it again does not start another sign-in.
+            client.scope = app::union(client.scope.as_deref(), pending.step_up.as_deref());
+            client.step_up = None;
+            if let Some(secret) = app::client_secret(&previous, r)? {
+                client.secret = Some(secret);
+            }
+        }
         if !r.shared || r.home == settings.member {
             return self.save_locked(r, credential);
         }
@@ -130,10 +160,11 @@ impl Config {
         next.home.clone_from(&settings.member);
         settings.put(Some(r), next)?;
         let text = settings.encode()?;
-        let (store, previous) = self.vault()?;
         let mut vault = previous.clone();
         let prefix = format!("{}-", r.id);
-        vault.retain(|key, _| !key.starts_with(&prefix));
+        let client_key = app::client_key(r)?;
+        vault.retain(|key, _| !key.starts_with(&prefix) || *key == client_key);
+        app::bind_secret(&mut vault, r, &credential)?;
         vault.insert(r.key()?, credential);
         self.persist(store, vault)?;
         if let Err(error) = sheprd_client::settings_files::replace(&self.path(), &text) {
@@ -142,7 +173,7 @@ impl Config {
         }
         Ok(())
     }
-    fn require_current(&self, r: &Record) -> Result<Settings> {
+    pub(super) fn require_current(&self, r: &Record) -> Result<Settings> {
         let settings = self.read()?;
         if settings.find(&r.server.name)? != r || !settings.trusted(r) {
             return Err(Error::Changed);
@@ -155,12 +186,18 @@ impl Config {
         if !r.server.secret_env.is_empty() {
             self.stop_processes(r.id)?;
         }
+        app::bind_secret(&mut vault, r, &credential)?;
         vault.insert(r.key()?, credential);
         self.persist(store, vault)
     }
     // Called under the settings write lock, before publishing the new target.
     // Remove every historical binding and borrowed grant for the affected UUID.
-    pub(super) fn purge_changed(&self, before: &Settings, after: &Settings) -> Result<()> {
+    // Returns the store and what it held if this changed it.
+    pub(super) fn purge_changed(
+        &self,
+        before: &Settings,
+        after: &Settings,
+    ) -> Result<Option<(Store, Vault)>> {
         let mut purge = Vec::new();
         for old in before.active().filter(|r| r.server.requires_secret()) {
             let new = after.active().find(|r| r.id == old.id);
@@ -184,22 +221,40 @@ impl Config {
                 self.stop_processes(old.id)?;
             }
             if obsolete {
-                purge.push(format!("{}-", old.id));
+                let kept = match new {
+                    Some(next) if app::same_client(&old.server, &next.server) => {
+                        Some((app::client_key(old)?, app::client_key(next)?))
+                    }
+                    _ => None,
+                };
+                purge.push((format!("{}-", old.id), kept));
             }
         }
         self.purge(&purge)
     }
-    fn purge(&self, prefixes: &[String]) -> Result<()> {
-        if prefixes.is_empty() {
-            return Ok(());
+    // Erases every entry under each prefix, except a client secret that moves
+    // from its old key to its new one.
+    fn purge(
+        &self,
+        entries: &[(String, Option<(String, String)>)],
+    ) -> Result<Option<(Store, Vault)>> {
+        if entries.is_empty() {
+            return Ok(None);
         }
-        let (store, mut vault) = self.vault()?;
-        let count = vault.len();
-        vault.retain(|key, _| !prefixes.iter().any(|prefix| key.starts_with(prefix)));
-        if count != vault.len() {
-            self.persist(store, vault)?;
+        let (store, previous) = self.vault()?;
+        let mut vault = previous.clone();
+        for (prefix, kept) in entries {
+            let secret = kept
+                .as_ref()
+                .and_then(|(from, to)| Some((to.clone(), vault.remove(from)?)));
+            vault.retain(|key, _| !key.starts_with(prefix));
+            vault.extend(secret);
         }
-        Ok(())
+        if vault.keys().eq(previous.keys()) {
+            return Ok(None);
+        }
+        self.persist(store, vault)?;
+        Ok(Some((store, previous)))
     }
     pub fn forget(&self, r: &Record) -> Result<()> {
         self.forget_at(r, None)
@@ -227,7 +282,16 @@ impl Config {
                 Ok(())
             })?;
         }
-        self.purge(&[format!("{}-", r.id)])
+        // Signing out ends the person's session. The secret of their own app
+        // is not part of it, unless it is all there is to sign in with.
+        let kept = if r.server.auth == Auth::Oauth {
+            let key = app::client_key(r)?;
+            Some((key.clone(), key))
+        } else {
+            None
+        };
+        self.purge(&[(format!("{}-", r.id), kept)])?;
+        Ok(())
     }
     pub fn signed_in(&self, r: &Record) -> Result<bool> {
         if !r.server.requires_secret() {
@@ -241,7 +305,13 @@ impl Config {
                 matches!(vault.get(&key),Some(SavedCredential::OAuth{expires_at:Some(exp),..}) if *exp>Utc::now()),
             );
         }
-        Ok(vault.contains_key(&r.key()?))
+        if r.server.auth == Auth::ClientCredentials {
+            return Ok(app::client_secret(&vault, r)?.is_some());
+        }
+        Ok(vault
+            .get(&r.key()?)
+            // The server asked for more access than this sign-in has.
+            .is_some_and(|saved| app::step_up(saved).is_none()))
     }
     pub(super) fn credential(
         &self,
@@ -258,37 +328,66 @@ impl Config {
         }
         // Serialize rotation for this sign-in across daemon and fallback
         // processes, without keeping the settings lock during network I/O.
-        let _refresh = if r.server.auth == Auth::Oauth {
+        let _refresh = if matches!(r.server.auth, Auth::Oauth | Auth::ClientCredentials) {
             Some(self.lock(&format!("mcp-{}-refresh.lock", r.id))?)
         } else {
             None
         };
         let key = r.key()?;
-        let saved = {
+        let (saved, vault) = {
             let _lock = self.lock("mcp.lock")?;
             self.require_current(r)?;
             let (_, mut vault) = self.vault()?;
-            vault.remove(&key).ok_or(Error::SignIn)?
+            (vault.remove(&key), vault)
         };
-        if saved.api_url() != r.server.url.as_deref() {
-            return Err(Error::SignIn);
+        let secret = app::client_secret(&vault, r)?;
+        let usable = saved
+            .as_ref()
+            .filter(|saved| saved.api_url() == r.server.url.as_deref());
+        if let Some(saved) = usable
+            && !TokenId::needs_refresh(saved, rejected)
+        {
+            return Ok(Some(saved.clone()));
         }
-        if !TokenId::needs_refresh(&saved, rejected) {
-            return Ok(Some(saved));
-        }
-        if r.server.auth != Auth::Oauth {
-            return Err(Error::SignIn);
-        }
-        let fresh =
-            oauth::refresh(&saved, true, r.server.url.as_deref()).map_err(|_| Error::SignIn)?;
+        let mut fresh = match r.server.auth {
+            Auth::Oauth => {
+                oauth::refresh(usable.ok_or(Error::SignIn)?, true, r.server.url.as_deref())
+                    .map_err(|_| Error::SignIn)?
+            }
+            Auth::ClientCredentials => app::mint(r, app::oauth_app(&vault, r)?)?,
+            Auth::None | Auth::Bearer | Auth::Header => return Err(Error::SignIn),
+        };
         let _lock = self.lock("mcp.lock")?;
         // Preserve a rotated refresh token across a concurrent rename or
         // disable. Sign-out, retargeting and removal erase this binding.
         let (store, mut vault) = self.vault()?;
-        let current = vault.get(&key).ok_or(Error::SignIn)?;
-        if TokenId::of(current) != TokenId::of(&saved) {
+        let current = vault.get(&key);
+        if current.is_none() && r.server.auth == Auth::Oauth {
+            return Err(Error::SignIn);
+        }
+        if current.map(TokenId::of) != saved.as_ref().map(TokenId::of) {
             return Err(Error::Changed);
         }
+        let latest = app::client_secret(&vault, r)?;
+        if r.server.auth == Auth::ClientCredentials {
+            // Signed out, or a new secret was saved, during the request.
+            if latest.as_ref().map(ExposeSecret::expose_secret)
+                != secret.as_ref().map(ExposeSecret::expose_secret)
+            {
+                return Err(Error::Changed);
+            }
+        } else if let Some(client) = app::client_mut(&mut fresh) {
+            // Either may have been saved during the request.
+            if let Some(SavedCredential::OAuth { client: now, .. }) = current {
+                client.step_up.clone_from(&now.step_up);
+                // A reply names what was granted, not what was refused.
+                client.scope = app::union(client.scope.as_deref(), now.scope.as_deref());
+            }
+            if latest.is_some() {
+                client.secret = latest;
+            }
+        }
+        app::bind_secret(&mut vault, r, &fresh)?;
         vault.insert(key, fresh.clone());
         self.persist(store, vault)?;
         // Never release the result to a caller whose approval changed.
@@ -347,6 +446,7 @@ mod vault_capture {
                 expires_at: None,
                 client_id: None,
                 token_endpoint: None,
+                client: Default::default(),
                 tenant: None,
                 email: None,
                 api_url: None,

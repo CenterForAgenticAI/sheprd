@@ -26,6 +26,7 @@ chat-status-failed = 失败
 chat-status-exited = 已退出
 chat-status-elapsed = { $status } · { $elapsed }
 chat-needs-input = 等待输入
+chat-header-actions = 聊天控件
 chat-watching = { $count } 个窗口正在查看
 chat-reconnecting = 正在重新连接…
 chat-show-chat = 聊天
