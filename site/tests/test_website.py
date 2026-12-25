@@ -56,7 +56,8 @@ class WebsiteTests(unittest.TestCase):
         path = urlsplit(client_id).path
         document = json.loads((WEBSITE / path.lstrip("/")).read_text())
         self.assertEqual(document["client_id"], client_id)
-        self.assertIn('format!("http://127.0.0.1:{port}/callback")', source)
+        callback = (ROOT / "crates/sheprd-mcp/src/client/oauth/callback.rs").read_text()
+        self.assertIn('format!("http://127.0.0.1:{port}/callback")', callback)
         self.assertEqual(document["redirect_uris"], ["http://127.0.0.1/callback"])
         self.assertEqual(document["token_endpoint_auth_method"], "none")
         self.assertIn(path + "\n  Content-Type: application/json", (WEBSITE / "_headers").read_text())
