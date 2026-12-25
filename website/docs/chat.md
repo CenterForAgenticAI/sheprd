@@ -175,6 +175,8 @@ Limits:
 
 The header shows how long the running turn has taken, how full the context window is (yellow past 75%, red past 90%), and what the session has cost when the agent reports it. It also stops a turn and switches back to the pane's terminal. Buttons under it pick the agent's model, thinking level, and mode; the gear lists the rest. In the prompt box, `/` completes the agent's commands and Up recalls earlier prompts. During a turn, Enter or Send queues your message for the next turn. To steer an agent that supports it, click the curved arrow on the queued message. Hover over the arrow to see what it does, or click × to withdraw the message.
 
+In the prompt box, press **Cmd-Z** to undo and **Cmd-Shift-Z** to redo (use **Ctrl** on Linux and Windows), or choose **Edit → Undo** or **Edit → Redo**. Undo after sending brings the draft back for editing. It leaves sent and queued messages alone. If a long paste became a `.txt` attachment, undo once to put the text in the box and again to restore the previous draft. If both steps won’t fit in the 4 MiB undo history, undo removes the attachment and keeps the draft.
+
 When a turn finishes, its divider shows how long it took. If the chat recorded a finish time, the divider also shows that time in your local time zone and how long ago it was, such as `1h01 ago`.
 
 ### What the agent is doing
@@ -216,6 +218,8 @@ Besides your words, a chat tells the agent two things it cannot see, in a note a
 Where you cannot open files on the agent's machine, as on a phone, the agent is asked to put pictures in the chat instead of giving a path: it saves a screenshot or a mockup as an image and links it, which attaches the picture to the message. HTML mockups are rendered to screenshots first.
 
 ### Seeing what the agent was told
+
+With a single chat and tabs at the top, click the arrow beside the agent’s status in the title bar to reveal the chat controls. To put tabs below the window controls instead of sharing a row, choose **Settings → Tabs & panes → Header layout → Two rows**. Split panes keep their own chat controls.
 
 **As sent** in a chat's header shows the conversation as the agent received it: above each of your messages, the note that went with it, dimmed and in the terminal font, with **Copy** beside it. When the chat switched agents, the conversation handed to the new one shows there too. A message that went alone shows nothing more. Click **As sent** again to hide the notes. The agent's own system prompt, such as Claude Code's, stays inside the agent, so the chat cannot show it. A chat restored from an agent's log shows the notes the log kept.
 

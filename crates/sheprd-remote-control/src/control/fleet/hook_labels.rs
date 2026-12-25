@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 /// The [`super::exchange::LEVEL`] that reads
 /// [`super::exchange::Message::HookLabels`].
-pub const HOOK_LABELS_LEVEL: u8 = 5;
+pub const HOOK_LABELS_LEVEL: u8 = 6;
 /// Names one computer shares: the one it uses now and those before it, as
 /// a webhook made on an earlier relay is still its own.
 pub const MAX_HOSTS: usize = 8;

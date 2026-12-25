@@ -108,3 +108,14 @@ fn a_nudge_reads_sooner_but_not_after_a_failure() {
     pulls.nudge(&nudge(8));
     assert!(!pulls.due(URL, soon + nudge::FLOOR));
 }
+
+#[test]
+fn a_merged_or_closed_pull_request_is_read_again_less_often() {
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    let mut merged = fixture().unwrap();
+    merged.state = State::Merged;
+    pulls.finish(URL, Some(merged), now);
+    assert!(!pulls.due(URL, now + EVERY));
+    assert!(pulls.due(URL, now + SETTLED));
+}

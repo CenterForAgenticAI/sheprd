@@ -1,16 +1,17 @@
 //! Pull requests a chat rail names that no checkout's lookup follows, such
 //! as a spawned agent's or one an agent's button acts on, read by number in
 //! the background so their CI, conditions, and merge buttons know their
-//! state. Read from a window tick for on-screen chats only: at most
-//! [`MAX_IN_FLIGHT`] at once, each again every [`EVERY`] while shown, and
-//! [`MAX_KEPT`] kept. A checkout's own lookup, which refreshes on its own,
+//! state, and the Pull requests section colors each number by it. Read
+//! from a window tick for on-screen chats only: at most [`MAX_IN_FLIGHT`] at
+//! once, each again every [`EVERY`] while shown, or [`SETTLED`] once merged
+//! or closed, and [`MAX_KEPT`] kept. A checkout's own lookup, which refreshes on its own,
 //! wins over these.
 
 use crate::{
     SheprdWindow,
     chat::chats::ChatPane,
     github::{Server, ServerToken},
-    pull_request::PullRequest,
+    pull_request::{PullRequest, State},
 };
 use gpui::Context;
 use sheprd_chat_protocol::{
@@ -30,6 +31,8 @@ mod tests;
 
 /// How often a shown pull request is read again.
 const EVERY: Duration = Duration::from_secs(60);
+/// How often a merged or closed one, which rarely changes again, is read.
+const SETTLED: Duration = Duration::from_secs(15 * 60);
 /// How long one that could not be read waits before it is tried again.
 const RETRY: Duration = Duration::from_secs(120);
 /// Reads at once, across every chat.
@@ -70,10 +73,11 @@ impl RailPulls {
             return false;
         }
         self.read.get(&key).is_none_or(|read| {
-            let wait = match read.pr {
-                Some(_) if read.nudged && !read.failed => nudge::FLOOR,
-                Some(_) => EVERY,
+            let wait = match &read.pr {
                 None => RETRY,
+                Some(_) if read.nudged && !read.failed => nudge::FLOOR,
+                Some(pr) if matches!(pr.state, State::Merged | State::Closed) => SETTLED,
+                Some(_) => EVERY,
             };
             now.saturating_duration_since(read.at) >= wait
         })
@@ -188,16 +192,18 @@ fn panel_urls(panel: &RailPanel) -> impl Iterator<Item = &str> {
 }
 
 /// The pull requests `chat`'s rail shows state for: its newest ones, whose
-/// CI shows, and those its agents' buttons name.
+/// CI shows, those its agents' buttons name, then older listed ones, whose
+/// numbers the Pull requests section colors.
 pub(crate) fn chat_urls(chat: &ChatPane) -> Vec<String> {
     let transcript = chat.session.transcript();
     let mut urls: Vec<String> = Vec::new();
-    let listed = transcript
-        .pull_requests
-        .iter()
-        .rev()
-        .take(CI_PULL_REQUESTS)
-        .map(|pull| pull.url.as_str());
+    let listed = || {
+        transcript
+            .pull_requests
+            .iter()
+            .rev()
+            .map(|pull| pull.url.as_str())
+    };
     let named = transcript
         .rail_panels
         .iter()
@@ -208,7 +214,8 @@ pub(crate) fn chat_urls(chat: &ChatPane) -> Vec<String> {
                 .map(|shared| &shared.panel),
         )
         .flat_map(panel_urls);
-    for url in listed.chain(named) {
+    let older = listed().skip(CI_PULL_REQUESTS);
+    for url in listed().take(CI_PULL_REQUESTS).chain(named).chain(older) {
         if urls.len() == MAX_PER_CHAT {
             break;
         }

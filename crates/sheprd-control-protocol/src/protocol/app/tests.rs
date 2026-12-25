@@ -43,3 +43,19 @@ fn agent_group_ops_keep_their_wire_form() {
     assert_eq!(list, UiOp::AgentGroups);
     assert!(serde_json::from_str::<UiOp>(r#"{"op":"agent_group","group":"demo"}"#).is_err());
 }
+
+#[test]
+fn a_proposed_mcp_server_keeps_the_older_form_unless_it_says_how_to_sign_in() {
+    // What an app from before `sign_in` reads and sends.
+    const OLD: &str = r#"{"op":"add","target":"https://a.example/mcp","args":[]}"#;
+    let mut action: McpAction = serde_json::from_str(OLD).unwrap();
+    assert_eq!(serde_json::to_string(&action).unwrap(), OLD);
+    let McpAction::Add { sign_in, .. } = &mut action else {
+        panic!("not an addition")
+    };
+    sign_in.auth = Some(McpAuth::ClientCredentials);
+    sign_in.client_id = Some("app".into());
+    let text = serde_json::to_string(&action).unwrap();
+    assert!(text.contains(r#""auth":"client_credentials""#), "{text}");
+    assert_eq!(serde_json::from_str::<McpAction>(&text).unwrap(), action);
+}

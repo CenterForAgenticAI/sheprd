@@ -199,7 +199,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
             crate::pods::install(cx);
         }
         // Nor do they read the user's agent sessions.
-        crate::traces::service::Service::install(cx);
+        crate::traces::service::Service::follow_settings(cx);
         // Nor do they, or the demo, count the person's clicks and keys.
         if !demo {
             crate::habits::install(cx);

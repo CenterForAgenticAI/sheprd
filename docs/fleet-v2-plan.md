@@ -157,7 +157,7 @@ for MLS, whose commits need one orderer at a time.
 - **Webhook addresses beside the log.** Each computer signs the names it
   takes webhooks at (`control::fleet::hook_labels`), and each passes the
   newest of every member on over its open sessions, both ways
-  (`Message::HookLabels`), only to a side whose `Hello` said level 5. A
+  (`Message::HookLabels`), only to a side whose `Hello` said level 6. A
   computer behind an older one in the tree is not heard until that one is
   updated. They stay out of the log, which older builds would refuse.
 - **Presence through the tree.** Each computer tells the one it follows

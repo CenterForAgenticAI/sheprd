@@ -27,7 +27,7 @@ fn chat_header_opens_the_pane_menu_but_transcript_does_not(cx: &mut TestAppConte
     cx.simulate_mouse_up(prose, MouseButton::Right, Modifiers::default());
     assert!(view.read_with(cx, |view, _| view.menu.page.is_none()));
 
-    let header = cx.debug_bounds("chat-agent").unwrap().center();
+    let header = cx.debug_bounds("chat-header-actions").unwrap().center();
     cx.simulate_mouse_down(header, MouseButton::Right, Modifiers::default());
     poll(&view, &program, cx);
     view.read_with(cx, |view, _| {
