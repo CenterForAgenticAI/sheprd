@@ -366,7 +366,7 @@ fn the_tour_never_covers_an_agents_card(cx: &mut gpui::TestAppContext) {
                 workspace_root: None,
                 entry_id: sheprd_chat_protocol::EntryId(2),
                 revision: 1,
-                origin: InteractionOrigin::Live(Default::default()),
+                origin: InteractionOrigin::Live,
                 presence: Presence::OtherApp,
                 interactions: &[card],
                 cues: &[],

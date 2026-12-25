@@ -351,15 +351,16 @@ impl InteractionStore {
             .seen_entries
             .entry(sync.pane_id.to_owned())
             .or_default();
-        let history = matches!(sync.origin, InteractionOrigin::History);
-        let imported = match sync.origin {
+        let imported = match &sync.origin {
             InteractionOrigin::History => DirectiveCounts {
                 interactions: sync.interactions.len(),
                 cues: sync.cues.len(),
             },
-            InteractionOrigin::Live(prefix) => prefix,
+            InteractionOrigin::Live => DirectiveCounts::default(),
+            InteractionOrigin::Resumed(prefix) => prefix.counts,
         };
-        let first_time = !history && !pane_seen.contains_key(&sync.entry_id);
+        let first_time = matches!(sync.origin, InteractionOrigin::Live)
+            && !pane_seen.contains_key(&sync.entry_id);
         let entry_slot = pane_seen.entry(sync.entry_id).or_default();
         // Imported directives may refresh an open card. Only the live suffix
         // can open a new card or trigger a cue.
@@ -428,7 +429,7 @@ impl InteractionStore {
                     }
                     if !was_done && now_done {
                         existing.expires_at = Some(sync.now + DONE_FLASH);
-                        if !history {
+                        if !sync.origin.imported_completion(idx) {
                             self.trigger_cue(CueKind::Done, sync.now, sync.volume);
                         }
                     }

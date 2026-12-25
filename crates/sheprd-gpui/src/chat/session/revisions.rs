@@ -24,7 +24,7 @@ impl Session {
     pub(crate) fn interaction_origin(&self, id: EntryId) -> InteractionOrigin {
         self.revisions
             .get(&id)
-            .map_or(InteractionOrigin::History, |r| r.origin)
+            .map_or(InteractionOrigin::History, |r| r.origin.clone())
     }
 
     pub(super) fn interaction_origin_before(&self, change: &Change) -> InteractionOrigin {
@@ -33,17 +33,17 @@ impl Session {
             return InteractionOrigin::History;
         }
         let id = match change {
-            Change::Push { .. } => return InteractionOrigin::Live(Default::default()),
+            Change::Push { .. } => return InteractionOrigin::Live,
             Change::Replace { entry } => entry.id,
             Change::Append { id, .. } => *id,
             _ => return InteractionOrigin::History,
         };
         match self.interaction_origin(id) {
-            live @ InteractionOrigin::Live(_) => live,
+            live @ (InteractionOrigin::Live | InteractionOrigin::Resumed(_)) => live,
             InteractionOrigin::History => {
                 match self.transcript.entry(id).map(|entry| &entry.kind) {
                     Some(EntryKind::Agent { text }) => InteractionOrigin::after_import(text),
-                    _ => InteractionOrigin::Live(Default::default()),
+                    _ => InteractionOrigin::Live,
                 }
             }
         }
@@ -80,11 +80,12 @@ impl Session {
     fn affects_summary(&self, change: &Change) -> bool {
         match change {
             Change::Push { entry } | Change::Replace { entry } => {
-                !matches!(entry.kind, sheprd_chat_protocol::EntryKind::Notice { .. })
+                !matches!(entry.kind, EntryKind::Notice { .. })
             }
-            Change::Append { id, .. } => self.transcript.entry(*id).is_some_and(|entry| {
-                matches!(entry.kind, sheprd_chat_protocol::EntryKind::User { .. })
-            }),
+            Change::Append { id, .. } => self
+                .transcript
+                .entry(*id)
+                .is_some_and(|entry| matches!(entry.kind, EntryKind::User { .. })),
             Change::Status { .. }
             | Change::PermissionAsked { .. }
             | Change::PermissionResolved { .. }

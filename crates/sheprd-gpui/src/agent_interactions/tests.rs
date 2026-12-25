@@ -244,7 +244,7 @@ fn initial_snapshot_history_never_replays_saved_alerts_even_starting_at_entry_1(
         workspace_root: None,
         entry_id: EntryId(1),
         revision: 1,
-        origin: InteractionOrigin::Live(Default::default()),
+        origin: InteractionOrigin::Live,
         presence: Presence::OtherApp,
         interactions: std::slice::from_ref(&urgent),
         cues: &[CueKind::Yubikey],
@@ -280,7 +280,7 @@ fn streaming_chunks_update_in_place_and_never_reopen_dismissed_alerts() {
         workspace_root: None,
         entry_id: EntryId(2),
         revision: 1,
-        origin: InteractionOrigin::Live(Default::default()),
+        origin: InteractionOrigin::Live,
         presence: Presence::OtherApp,
         interactions: &[partial],
         cues: &[],
@@ -303,7 +303,7 @@ fn streaming_chunks_update_in_place_and_never_reopen_dismissed_alerts() {
         workspace_root: None,
         entry_id: EntryId(2),
         revision: 2,
-        origin: InteractionOrigin::Live(Default::default()),
+        origin: InteractionOrigin::Live,
         presence: Presence::OtherApp,
         interactions: std::slice::from_ref(&complete),
         cues: &[],
@@ -330,7 +330,7 @@ fn streaming_chunks_update_in_place_and_never_reopen_dismissed_alerts() {
         workspace_root: None,
         entry_id: EntryId(2),
         revision: 3,
-        origin: InteractionOrigin::Live(Default::default()),
+        origin: InteractionOrigin::Live,
         presence: Presence::OtherApp,
         interactions: &[complete],
         cues: &[],
@@ -345,6 +345,22 @@ fn streaming_chunks_update_in_place_and_never_reopen_dismissed_alerts() {
 
 #[test]
 fn imported_progress_completion_expires_the_open_pill_without_a_cue() {
+    check_progress_completion(InteractionOrigin::History, None);
+}
+
+#[test]
+fn live_prose_after_a_replayed_completion_does_not_replay_its_sound() {
+    let imported = InteractionOrigin::after_import(":::progress Build\ndone: true\n:::\n");
+    check_progress_completion(imported, None);
+}
+
+#[test]
+fn live_completion_of_an_imported_progress_block_still_plays_its_sound() {
+    let imported = InteractionOrigin::after_import(":::progress Build\npercent: 10\n");
+    check_progress_completion(imported, Some(CueKind::Done));
+}
+
+fn check_progress_completion(origin: InteractionOrigin, cue: Option<CueKind>) {
     let mut store = InteractionStore::default();
     let now = Instant::now();
     let mut sync = |revision, origin, inner| {
@@ -368,13 +384,9 @@ fn imported_progress_completion_expires_the_open_pill_without_a_cue() {
             progress_pill_enabled: true,
         })
     };
-    assert!(sync(
-        1,
-        InteractionOrigin::Live(Default::default()),
-        "percent: 10"
-    ));
-    assert!(sync(2, InteractionOrigin::History, "done: true"));
-    assert_eq!(store.active_edge_cue(now), None);
+    assert!(sync(1, InteractionOrigin::Live, "percent: 10"));
+    assert!(sync(2, origin, "done: true"));
+    assert_eq!(store.active_edge_cue(now), cue);
     assert_eq!(
         store.progress_items(now)[0].expires_at,
         Some(now + DONE_FLASH)
@@ -402,7 +414,7 @@ fn checked_runbook_steps_survive_unchanged_polls_and_streamed_revisions() {
         workspace_root: None,
         entry_id: EntryId(2),
         revision: 1,
-        origin: InteractionOrigin::Live(Default::default()),
+        origin: InteractionOrigin::Live,
         presence: Presence::SameWindowOtherTab,
         interactions: std::slice::from_ref(&runbook_v1),
         cues: &[],
@@ -427,7 +439,7 @@ fn checked_runbook_steps_survive_unchanged_polls_and_streamed_revisions() {
         workspace_root: None,
         entry_id: EntryId(2),
         revision: 1,
-        origin: InteractionOrigin::Live(Default::default()),
+        origin: InteractionOrigin::Live,
         presence: Presence::SameWindowOtherTab,
         interactions: &[runbook_v1],
         cues: &[],
@@ -452,7 +464,7 @@ fn checked_runbook_steps_survive_unchanged_polls_and_streamed_revisions() {
         workspace_root: None,
         entry_id: EntryId(2),
         revision: 2,
-        origin: InteractionOrigin::Live(Default::default()),
+        origin: InteractionOrigin::Live,
         presence: Presence::SameWindowOtherTab,
         interactions: &[runbook_v2],
         cues: &[],
@@ -490,7 +502,7 @@ fn presence_routing_respects_in_chat_and_escalates_on_tab_or_app_switch() {
         workspace_root: None,
         entry_id: EntryId(2),
         revision: 1,
-        origin: InteractionOrigin::Live(Default::default()),
+        origin: InteractionOrigin::Live,
         presence: Presence::InChat,
         interactions: &[urgent],
         cues: &[],
@@ -548,7 +560,7 @@ fn newer_entry_auto_clears_modals_but_preserves_progress_and_runbook() {
         workspace_root: None,
         entry_id: EntryId(2),
         revision: 1,
-        origin: InteractionOrigin::Live(Default::default()),
+        origin: InteractionOrigin::Live,
         presence: Presence::OtherApp,
         interactions: &[urgent, progress],
         cues: &[],
@@ -570,7 +582,7 @@ fn newer_entry_auto_clears_modals_but_preserves_progress_and_runbook() {
         workspace_root: None,
         entry_id: EntryId(3),
         revision: 1,
-        origin: InteractionOrigin::Live(Default::default()),
+        origin: InteractionOrigin::Live,
         presence: Presence::OtherApp,
         interactions: &[],
         cues: &[],
