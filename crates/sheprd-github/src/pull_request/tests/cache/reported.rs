@@ -209,11 +209,32 @@ fn a_checkout_and_its_address_give_one_status() {
     peer.cache.record_read(read, now + Duration::from_secs(5));
     assert_eq!(tones(&peer), (Some(Tone::Waiting), Some(Tone::Waiting)));
 
-    // A newer report answers both again.
+    // A newer report of it still open has no checks: the read keeps
+    // answering both while it is fresh.
+    peer.cache.report(
+        &view,
+        vec![(first.clone(), Some(reported(7, Tone::Ready)))],
+        now + Duration::from_secs(8),
+    );
+    assert_eq!(tones(&peer), (Some(Tone::Waiting), Some(Tone::Waiting)));
+
+    // A newer report that it merged answers both.
     peer.cache.report(
         &view,
         vec![(first.clone(), Some(reported(7, Tone::Merged)))],
         now + Duration::from_secs(10),
     );
     assert_eq!(tones(&peer), (Some(Tone::Merged), Some(Tone::Merged)));
+}
+
+/// Reads by address name no account, so signing out forgets them.
+#[test]
+fn signing_out_forgets_reads_by_address() {
+    let now = Instant::now();
+    let mut peer = Peer::new();
+    let url = "https://github.com/acme/api/pull/7";
+    peer.cache.record_read(reported(7, Tone::Waiting), now);
+    assert!(peer.cache.by_url(url).is_some());
+    peer.cache.clear();
+    assert!(peer.cache.by_url(url).is_none());
 }

@@ -13,6 +13,9 @@ const RECENT_LIMIT: usize = 32;
 const RECENT_FOR: Duration = Duration::from_secs(30 * 60);
 /// Pull requests kept that were read by address (see [`Store::read`]).
 const READ_LIMIT: usize = 64;
+/// How long a read by address, which its reader repeats about every
+/// minute while it shows the pull request, still beats a fresher report.
+const READ_FRESH: Duration = Duration::from_secs(5 * 60);
 /// How late a lookup's next read may be before its answer stops counting
 /// as live: a slow request, a busy worker, or a window coming to the front.
 const OVERDUE_GRACE: Duration = Duration::from_secs(120);
@@ -203,9 +206,10 @@ impl Store {
 
     /// The one answer for the pull request at `url`, whoever asks: the
     /// freshest cached or read by address across views, else the last one
-    /// dropped within [`RECENT_FOR`]. A lookup still refreshing here beats
-    /// a fresher report of an open pull request, whose checks a report
-    /// leaves out, but not one saying it merged or closed.
+    /// dropped within [`RECENT_FOR`]. A lookup still refreshing here, or a
+    /// read by address within [`READ_FRESH`], beats a fresher report of an
+    /// open pull request, whose checks a report leaves out, but not one
+    /// saying it merged or closed.
     pub(super) fn by_url(&self, url: &str) -> Option<&PullRequest> {
         self.by_url_at(url, Instant::now())
     }
@@ -213,11 +217,15 @@ impl Store {
     pub(super) fn by_url_at(&self, url: &str, now: Instant) -> Option<&PullRequest> {
         let key = canonical_url(url)?;
         let newest = freshest(self.pull_requests.iter().chain(&self.read), &key);
-        let read = self
+        let refreshing = self
             .pull_requests
             .iter()
-            .filter(|stored| stored.url == key && self.refreshing(stored, now))
-            .max_by_key(|stored| stored.checked);
+            .filter(|stored| self.refreshing(stored, now));
+        let read_fresh = self
+            .read
+            .iter()
+            .filter(|stored| now.saturating_duration_since(stored.checked) < READ_FRESH);
+        let read = freshest(refreshing.chain(read_fresh), &key);
         let chosen = match (newest, read) {
             (Some(newest), Some(read))
                 if newest.reported
@@ -449,10 +457,16 @@ impl Store {
             self.hidden.len(),
             self.pauses.len(),
             self.asking.len(),
+            self.read.len(),
         );
         if !login.is_empty() && !self.confirmed.is_empty() {
             self.confirmed.clear();
             self.merge_revision = self.merge_revision.wrapping_add(1);
+        }
+        // Reads by address name no account, so signing out of any one
+        // forgets them all; the rail reads what it still shows again.
+        if !login.is_empty() {
+            self.read.clear();
         }
         self.entries.retain(|entry| entry.view.login != login);
         self.prune_pull_requests();
@@ -467,6 +481,7 @@ impl Store {
             self.hidden.len(),
             self.pauses.len(),
             self.asking.len(),
+            self.read.len(),
         );
         if after != before {
             self.changed();
