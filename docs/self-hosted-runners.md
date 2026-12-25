@@ -131,7 +131,9 @@ without it its jobs wait for a runner forever.
 1. In the image or user the runner works as, install the Xcode command line
    tools, Homebrew, and `brew install rustup python@3.12 jq openssl@3`,
    then `rustup-init -y`. The jobs need Python 3.11 or later first on
-   `PATH`, `jq`, and `brew --prefix openssl@3`.
+   `PATH`, `jq`, and `brew --prefix openssl@3`. The iOS job also needs
+   Xcode 27 in `/Applications`; it finds it there when `xcode-select` names
+   the command line tools.
 2. Install Rosetta (`softwareupdate --install-rosetta --agree-to-license`):
    the x86_64 release build runs its CLI tests under it.
 3. Register the runner with the labels `CI_MACOS_RUNNER` names, and run it

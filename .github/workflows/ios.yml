@@ -93,6 +93,21 @@ jobs:
       - name: Clean the self-hosted checkout but its build
         if: runner.environment == 'self-hosted'
         run: bash scripts/ci-clean-self-hosted.sh
+      - name: Select Xcode on our own Mac
+        # A Mac whose active developer directory is the command line tools has
+        # no iOS SDK. This job alone then uses the installed Xcode; the Mac's
+        # own choice stays.
+        if: runner.environment == 'self-hosted'
+        run: |
+          xcodebuild -version >/dev/null 2>&1 && exit 0
+          for app in /Applications/Xcode.app /Applications/Xcode*.app; do
+            if DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version; then
+              echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "::error::$(xcode-select -p) is not Xcode, and no usable Xcode is in /Applications of $RUNNER_NAME"
+          exit 1
       - name: Require the iOS 27 SDK
         # App Store Connect refuses builds made with an older SDK from April
         # 2027 (ITMS-90725). Fail here instead of uploading one it warns about.
