@@ -1,5 +1,5 @@
 //! The title bar folded into the tab row, as Chrome and Conductor draw it.
-//! With Herdr's tab bar at the top the window keeps no header of its own: the
+//! With one row and top tabs the window keeps no header of its own: the
 //! sidebar's column starts with the traffic-light clearance, the sidebar
 //! toggle, and Back and Forward. The leftmost group's strip takes the controls
 //! that no longer fit in the sidebar, and the rightmost one ends with git, account,
@@ -52,7 +52,8 @@ impl SheprdWindow {
     /// tabs stay left to right with the panes under them, and one row cannot
     /// read both ways.
     pub(crate) fn tabs_in_titlebar(&self, first: GroupId, cx: &App) -> bool {
-        self.tab_bar_position() == TabBarPosition::Top
+        self.config.header_layout == crate::config::HeaderLayout::OneRow
+            && self.tab_bar_position() == TabBarPosition::Top
             && !self.strip_hidden(first, cx)
             && !crate::direction::is_rtl()
     }

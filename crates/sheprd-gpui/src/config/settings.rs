@@ -40,6 +40,7 @@ pub(super) struct Settings {
     /// Legacy `[greptile]`, read only while `[reviews]` is absent.
     #[cfg(feature = "reviews")]
     pub(super) greptile: Option<sheprd_review::LegacyGreptileConfig>,
+    pub(super) header_layout: HeaderLayout,
     pub(super) herdr_2_scrollback: Option<usize>,
     pub(super) herdr_2_terminals: Option<bool>,
     pub(super) inbox: crate::inbox::InboxConfig,

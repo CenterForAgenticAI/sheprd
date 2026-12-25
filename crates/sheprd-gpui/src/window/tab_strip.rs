@@ -423,6 +423,9 @@ impl SheprdWindow {
                 ends.filter(|ends| ends.leading)
                     .and_then(|_| self.strip_leading(window, cx)),
             )
+            .when(ends.is_some_and(|end| end.leading), |strip| {
+                strip.children(self.application_menu_button(cx))
+            })
             .children(self.strip_launcher(slot, launcher::Spot::Leading, cx))
             // Tabs size to their content and shrink when the row is full, so
             // the button sits after the last tab instead of at the far right

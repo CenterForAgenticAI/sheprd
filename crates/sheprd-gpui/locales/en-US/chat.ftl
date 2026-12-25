@@ -45,6 +45,7 @@ chat-watching = { $count } watching
 chat-reconnecting = Reconnecting…
 # Shown in the header while a rested or cached transcript catches up to live.
 chat-syncing = Syncing…
+chat-header-actions = Chat controls
 chat-share = Share
 chat-sharing = Sharing
 chat-sharing-watching = Sharing · { $count } watching

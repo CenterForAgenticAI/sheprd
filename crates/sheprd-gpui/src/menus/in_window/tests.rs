@@ -1,8 +1,16 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::sidebar::layout_tests::{fixture_window, full_draw};
+use crate::sidebar::layout_tests::{fixture_window as base_window, full_draw};
 use core::prelude::v1::test;
 use gpui::{TestAppContext, VisualTestContext};
+
+// These tests exercise the full-width bar and its hidden overlay. The
+// one-row tests start with the default window instead.
+fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>) -> SheprdWindow {
+    let mut view = base_window(window, cx);
+    view.config.header_layout = crate::config::HeaderLayout::TwoRows;
+    view
+}
 
 fn window(cx: &mut TestAppContext) -> (Entity<SheprdWindow>, &mut VisualTestContext) {
     cx.add_window_view(|window, cx| {
@@ -28,6 +36,8 @@ mod dragging;
 mod hidden;
 mod navigation;
 mod no_bar_to_toggle;
+#[cfg(any(target_os = "linux", windows))]
+mod one_row;
 #[cfg(any(target_os = "linux", windows))]
 mod resizing;
 #[cfg(any(target_os = "linux", windows))]

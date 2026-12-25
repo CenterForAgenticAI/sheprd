@@ -24,7 +24,11 @@ future requests. These confirmations wait for your answer even with
 auto-accept on.
 
 `render_existing` opts into discovery of running Codex and Claude sessions.
-It is disabled by default. The chat header cycles
+It is disabled by default.
+
+With top tabs, a single attached composer chat puts its status in the title
+bar. Click the arrow beside the status to show or hide the chat header.
+Split panes keep separate headers. The layout button in the chat header cycles
 through **Timeline**, **Bubbles**, **Terminal**, **Document**, **Cards**,
 **iMessage**, **iA**, and **OpenCode**. **iA** sets the chat like iA Writer: one
 column at about 70 characters a line, your prompts and the agent's steps as quiet
