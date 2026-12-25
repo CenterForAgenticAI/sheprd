@@ -340,19 +340,28 @@ pub(crate) fn snapshot(store: &Store) -> sheprd_traces::Result<Snapshot> {
 /// A visible chart reads today's messages on updates. Refresh the full
 /// range once a minute for backfills and when the selected hosts change.
 const ACTIVITY_REFRESH: Duration = Duration::from_secs(60);
+const ACTIVITY_RETRY: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub(super) struct ActivityCache {
     year: Vec<Activity>,
     hosts: Option<Vec<String>>,
-    read_at: Option<Instant>,
-    midnight: i64,
+    refresh_at: Option<Instant>,
+    midnight: Option<i64>,
 }
 
 impl ActivityCache {
+    /// A failed query or an index still being created has no cached year.
+    /// Retry on the visible page's timer even if the watcher stays idle.
+    pub(super) fn unavailable(at: Instant) -> Self {
+        Self {
+            refresh_at: Some(at + ACTIVITY_RETRY),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn expired(&self, at: Instant) -> bool {
-        self.read_at
-            .is_some_and(|read| at.saturating_duration_since(read) >= ACTIVITY_REFRESH)
+        self.refresh_at.is_some_and(|deadline| at >= deadline)
     }
 
     pub(super) fn read(
@@ -366,16 +375,12 @@ impl ActivityCache {
         let ids = hosts
             .as_ref()
             .map(|ids| ids.iter().map(String::as_str).collect::<Vec<_>>());
-        if self.read_at.is_none()
-            || self.expired(at)
-            || self.hosts != hosts
-            || self.midnight != midnight
-        {
+        if self.expired(at) || self.hosts != hosts || self.midnight != Some(midnight) {
             self.year =
                 store.activity_for(now_ms - HISTORY_DAYS * DAY_MS, now_ms, ids.as_deref())?;
             self.hosts = hosts;
-            self.midnight = midnight;
-            self.read_at = Some(at);
+            self.midnight = Some(midnight);
+            self.refresh_at = Some(at + ACTIVITY_REFRESH);
             return Ok(self.year.clone());
         }
         let today = chrono::DateTime::from_timestamp_millis(midnight)

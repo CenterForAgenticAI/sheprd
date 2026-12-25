@@ -54,17 +54,21 @@ impl SheprdWindow {
         let mut cache = std::mem::take(&mut page.activity_cache);
         let read = cx.background_executor().spawn(async move {
             let readers = readers.ok_or(sheprd_traces::Error::NoStateDirectory)?;
-            let activity = readers
-                .with_read_only(|store| {
-                    cache.read(
-                        store,
-                        ids,
-                        std::time::Instant::now(),
-                        chrono::Utc::now().timestamp_millis(),
-                    )
-                })?
-                .unwrap_or_default();
-            Ok::<_, sheprd_traces::Error>((activity, cache))
+            let activity = readers.with_read_only(|store| {
+                cache.read(
+                    store,
+                    ids,
+                    std::time::Instant::now(),
+                    chrono::Utc::now().timestamp_millis(),
+                )
+            })?;
+            Ok::<_, sheprd_traces::Error>(match activity {
+                Some(rows) => (rows, cache),
+                None => (
+                    Vec::new(),
+                    service::ActivityCache::unavailable(std::time::Instant::now()),
+                ),
+            })
         });
         page.activity_task = Some(cx.spawn(async move |this, cx| {
             let result = read.await;
@@ -79,7 +83,11 @@ impl SheprdWindow {
                             page.activity_cache = cache;
                             Ok(activity)
                         }
-                        Err(error) => Err(std::sync::Arc::new(error)),
+                        Err(error) => {
+                            page.activity_cache =
+                                service::ActivityCache::unavailable(std::time::Instant::now());
+                            Err(std::sync::Arc::new(error))
+                        }
                     });
                 }
                 page.activity_task = None;

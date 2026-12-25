@@ -76,4 +76,13 @@ fn today_follows_every_change_and_earlier_days_the_next_full_read() {
             .is_empty()
     );
     assert_eq!(messages(&cache.read(&store, None, next, ms).unwrap()), 3);
+
+    // The retry must reload the earlier backfill even when the database
+    // recovers before the deadline and an unrelated change triggers a read.
+    let mut retry = ActivityCache::unavailable(next);
+    assert!(!retry.expired(next + Duration::from_secs(9)));
+    assert!(retry.expired(next + Duration::from_secs(10)));
+    assert_eq!(messages(&retry.read(&store, None, next, ms).unwrap()), 3);
+    assert!(!retry.expired(next + Duration::from_secs(10)));
+    assert!(retry.expired(next + Duration::from_secs(60)));
 }
