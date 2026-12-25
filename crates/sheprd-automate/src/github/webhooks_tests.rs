@@ -89,6 +89,22 @@ fn a_real_failed_ping_parses_and_is_asked_for_again() {
 }
 
 #[test]
+fn the_next_page_is_the_one_the_link_header_names() {
+    let printed = b"HTTP/2.0 200 OK\r\nContent-Type: application/json\r\nLink: <https://api.github.com/repositories/1/hooks/9/deliveries?per_page=100&cursor=v1_386>; rel=\"next\"\r\n\r\n[]";
+    let (headers, body) = split_headers(printed);
+    let headers = std::str::from_utf8(headers).unwrap();
+    assert_eq!(next_cursor(headers).as_deref(), Some("v1_386"));
+    assert_eq!(body, b"[]");
+    for none in [
+        "HTTP/2.0 200 OK",
+        "Link: <https://x/y?cursor=a>; rel=\"prev\"",
+        "Link: <https://x/y?cursor=a/../b>; rel=\"next\"",
+    ] {
+        assert_eq!(next_cursor(none), None, "{none}");
+    }
+}
+
+#[test]
 fn a_webhook_is_checked_against_what_the_trigger_needs() {
     let url = "https://a.b/h/x";
     let parsed = |change: fn(&mut Value)| {

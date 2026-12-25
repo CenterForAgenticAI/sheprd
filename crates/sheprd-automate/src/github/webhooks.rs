@@ -27,9 +27,26 @@ pub fn api(
     body: Option<&Value>,
     until: Until<'_>,
 ) -> Result<Value> {
+    let stdout = call(gh, method, path, &[], body, until)?;
+    if stdout.trim_ascii().is_empty() {
+        return Ok(Value::Null);
+    }
+    Ok(serde_json::from_slice(&stdout)?)
+}
+
+/// What `gh api` printed, given `options` too.
+fn call(
+    gh: Option<&Path>,
+    method: &str,
+    path: &str,
+    options: &[&str],
+    body: Option<&Value>,
+    until: Until<'_>,
+) -> Result<Vec<u8>> {
     check_until(until)?;
     let program = find_gh(gh);
     let mut args = vec!["api", "--method", method, path];
+    args.extend(options);
     if body.is_some() {
         args.extend(["--input", "-"]);
     }
@@ -83,10 +100,7 @@ pub fn api(
             message: String::from_utf8_lossy(said).trim().to_owned(),
         });
     }
-    if stdout.trim_ascii().is_empty() {
-        return Ok(Value::Null);
-    }
-    Ok(serde_json::from_slice(&stdout)?)
+    Ok(stdout)
 }
 
 /// One of a repository's webhooks. Its URL may hold a secret when it is not
@@ -310,16 +324,61 @@ pub fn parse_deliveries(body: &Value) -> Vec<Sent> {
         .collect()
 }
 
+/// A page of the deliveries GitHub made, newest first, and the cursor of the
+/// next; the first page without a `cursor`.
 #[cfg(unix)]
-pub fn deliveries(gh: Option<&Path>, slug: &str, hook: u64, until: Until<'_>) -> Result<Vec<Sent>> {
-    let body = api(
-        gh,
-        "GET",
-        &format!("repos/{slug}/hooks/{hook}/deliveries?per_page={PAGE}"),
-        None,
-        until,
-    )?;
-    Ok(parse_deliveries(&body))
+pub fn deliveries(
+    gh: Option<&Path>,
+    slug: &str,
+    hook: u64,
+    cursor: Option<&str>,
+    until: Until<'_>,
+) -> Result<(Vec<Sent>, Option<String>)> {
+    let mut path = format!("repos/{slug}/hooks/{hook}/deliveries?per_page={PAGE}");
+    if let Some(cursor) = cursor {
+        path.push_str("&cursor=");
+        path.push_str(cursor);
+    }
+    let printed = call(gh, "GET", &path, &["--include"], None, until)?;
+    let (headers, body) = split_headers(&printed);
+    let sent = parse_deliveries(&serde_json::from_slice(body)?);
+    Ok((sent, next_cursor(&String::from_utf8_lossy(headers))))
+}
+
+/// The headers `gh api --include` prints, and the body after the blank line.
+#[cfg(any(unix, test))]
+fn split_headers(printed: &[u8]) -> (&[u8], &[u8]) {
+    let blank = b"\r\n\r\n";
+    printed
+        .windows(blank.len())
+        .position(|bytes| bytes == blank)
+        .map_or((&[], printed), |at| {
+            (&printed[..at], &printed[at + blank.len()..])
+        })
+}
+
+/// The `cursor` of the `Link` header's next page.
+#[cfg(any(unix, test))]
+fn next_cursor(headers: &str) -> Option<String> {
+    let links = headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("link").then_some(value)
+    })?;
+    let next = links
+        .split(',')
+        .find(|link| link.contains("rel=\"next\""))?;
+    let url = next.split_once('<')?.1.split_once('>')?.0;
+    let cursor = url
+        .split_once('?')?
+        .1
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("cursor="))?;
+    // It goes into the next request's path as it is.
+    (!cursor.is_empty()
+        && cursor
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.%=".contains(&b)))
+    .then(|| cursor.to_owned())
 }
 
 #[cfg(unix)]

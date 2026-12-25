@@ -39,6 +39,9 @@ const NUDGES: &str = "nudges";
 /// Deliveries kept per hook.
 #[cfg(any(unix, test))]
 pub const KEEP: i64 = 100;
+/// How long GitHub is given to make a delivery it was asked for again.
+#[cfg(unix)]
+pub const REQUEST_SECONDS: i64 = 600;
 /// How long a delivery is kept.
 #[cfg(any(unix, test))]
 pub const KEEP_SECONDS: i64 = 7 * 86_400;
@@ -255,13 +258,15 @@ impl Store {
     }
 
     /// Whether `name` has any record of delivery `id`: it came, or catching
-    /// up already asked for it. One refused as too many may be asked for.
+    /// up asked for it in the [`REQUEST_SECONDS`] before `now`. One refused as
+    /// too many, or asked for longer ago and still lost, may be asked for.
     #[cfg(unix)]
-    pub fn delivery_known(&self, path: &str, name: &str, id: &str) -> Result<bool> {
+    pub fn delivery_known(&self, path: &str, name: &str, id: &str, now: i64) -> Result<bool> {
         Ok(self.connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM hook_deliveries
-             WHERE path = ?1 AND name = ?2 AND delivery = ?3 AND status != 429)",
-            params![path, name, id],
+             WHERE path = ?1 AND name = ?2 AND delivery = ?3 AND status != 429
+             AND (outcome != 'requested' OR received_at > ?4))",
+            params![path, name, id, now - REQUEST_SECONDS],
             |row| row.get(0),
         )?)
     }

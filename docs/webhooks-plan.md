@@ -178,7 +178,10 @@ signed-in `gh`, as `sheprd.on_pr` uses it:
   back after being away, the daemon lists the hook's recent deliveries
   (`GET /repos/O/R/hooks/ID/deliveries`), and asks GitHub to deliver again
   each one that failed in the last 24 hours and that it has not seen
-  (`POST …/deliveries/DID/attempts`), at most 100 per hook. They arrive
+  (`POST …/deliveries/DID/attempts`), at most 100 per hook. It reads the
+  list page by page to 24 hours back, 50 pages at most. One that is lost
+  again, or refused because the queue was full, is asked for again at the
+  next hourly look. They arrive
   through the same route, signed, and run with `fire.hook.late = true`.
   The relay holds nothing for this to work.
 - **Sender address:** remote control knows the sender's address from the

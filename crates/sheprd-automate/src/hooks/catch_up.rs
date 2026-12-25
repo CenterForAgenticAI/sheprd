@@ -28,6 +28,9 @@ const LOOK_EVERY: Duration = Duration::from_secs(60);
 const CATCH_UP_EVERY: i64 = 3_600;
 const RANGES_EVERY: i64 = 86_400;
 const RANGES_RETRY: i64 = 60;
+/// Pages of a hook's deliveries one catch-up reads, for a repository so busy
+/// that its last day would take many more.
+const MAX_PAGES: usize = 50;
 const GH_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// When GitHub's addresses are fetched: daily, and after a failure again
@@ -166,6 +169,52 @@ impl Keeper {
         }
     }
 
+    /// The deliveries of webhook `id` on `slug` to ask for again, read page by
+    /// page to a day ago, or until there are as many as one catch-up asks for.
+    /// A page that fails ends the reading: an attempt that got through is
+    /// newer than the one it repeats, so the pages before it are enough to
+    /// judge those they list.
+    fn lost(
+        &self,
+        name: &str,
+        (slug, id): (&str, u64),
+        now: i64,
+        known: impl Fn(&str) -> bool,
+    ) -> Vec<(u64, String)> {
+        let mut sent = Vec::new();
+        let mut lost = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_PAGES {
+            let page = webhooks::deliveries(
+                self.gh.as_deref(),
+                slug,
+                id,
+                cursor.as_deref(),
+                self.until(),
+            );
+            let (page, next) = match page {
+                Ok(page) => page,
+                Err(error) => {
+                    self.log.warn(format!("webhooks: {name}: {error}"));
+                    return lost;
+                }
+            };
+            let past = page
+                .last()
+                .is_none_or(|oldest| oldest.delivered_at < now - webhooks::CATCH_UP_SECONDS);
+            sent.extend(page);
+            lost = webhooks::to_redeliver(&sent, now, &known);
+            if past || next.is_none() || lost.len() >= webhooks::MAX_REDELIVERIES {
+                return lost;
+            }
+            cursor = next;
+        }
+        self.log.warn(format!(
+            "webhooks: {name}: more than {MAX_PAGES} pages of deliveries in a day; older ones are not asked for again"
+        ));
+        lost
+    }
+
     fn catch_up(&self, due: &HashSet<String>, now: i64) {
         let store = match Store::open(&self.paths.database()) {
             Ok(store) => store,
@@ -186,19 +235,12 @@ impl Keeper {
             if !due.contains(&hook.token) || self.stop.load(Ordering::Relaxed) {
                 continue;
             }
-            let sent = match webhooks::deliveries(self.gh.as_deref(), slug, *id, self.until()) {
-                Ok(sent) => sent,
-                Err(error) => {
-                    self.log.warn(format!("webhooks: {}: {error}", hook.name));
-                    continue;
-                }
-            };
             let known = |guid: &str| {
                 store
-                    .delivery_known(&hook.path, &hook.name, guid)
+                    .delivery_known(&hook.path, &hook.name, guid, now)
                     .unwrap_or(true)
             };
-            let lost = webhooks::to_redeliver(&sent, now, known);
+            let lost = self.lost(&hook.name, (slug, *id), now, known);
             for (delivery, guid) in &lost {
                 let guid = guid.chars().take(64).collect::<String>();
                 // Written first: GitHub may deliver before it answers, and
@@ -251,18 +293,26 @@ mod tests {
         let now = 2_000_000_000;
         let at = |seconds: i64| jiff::Timestamp::from_second(seconds).unwrap().to_string();
         let deliveries = format!(
-            r#"[{{"id": 11, "guid": "lost", "delivered_at": "{}", "status_code": 0}},
-               {{"id": 12, "guid": "fine", "delivered_at": "{}", "status_code": 202}}]"#,
-            at(now - 600),
-            at(now - 300)
+            "HTTP/2.0 200 OK\r\nLink: <https://api.github.com/x?cursor=v1_2>; rel=\"next\"\r\n\r\n{}",
+            format_args!(
+                r#"[{{"id": 12, "guid": "fine", "delivered_at": "{}", "status_code": 202}}]"#,
+                at(now - 300)
+            )
         );
+        // Newer deliveries pushed the lost one off the first page.
+        let older = format!(
+            r#"[{{"id": 11, "guid": "lost", "delivered_at": "{}", "status_code": 0}}]"#,
+            at(now - 600),
+        );
+        std::fs::write(dir.path().join("older.json"), older).unwrap();
         std::fs::write(dir.path().join("deliveries.json"), deliveries).unwrap();
         let gh = dir.path().join("gh");
         std::fs::write(
             &gh,
             format!(
-                "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in\n  *'GET repos/o/r/hooks/9/deliveries'*) cat '{}' ;;\n  *attempts*) grep -qs requested '{}'* && touch '{}'; test ! -e '{}' ;;\nesac\n",
+                "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in\n  *cursor=v1_2*) cat '{}' ;;\n  *'GET repos/o/r/hooks/9/deliveries'*) cat '{}' ;;\n  *attempts*) grep -qs requested '{}'* && touch '{}'; test ! -e '{}' ;;\nesac\n",
                 log.display(),
+                dir.path().join("older.json").display(),
                 dir.path().join("deliveries.json").display(),
                 paths.database().display(),
                 dir.path().join("marked").display(),
@@ -314,7 +364,7 @@ mod tests {
         );
         assert!(
             !store
-                .delivery_known("/s/ci.luau", "main-ci", "lost")
+                .delivery_known("/s/ci.luau", "main-ci", "lost", now)
                 .unwrap()
         );
         std::fs::remove_file(dir.path().join("refuse")).unwrap();
@@ -335,6 +385,36 @@ mod tests {
                 .delivery_requested("/s/ci.luau", "main-ci", "lost")
                 .unwrap()
         );
+
+        // It came and was refused as too many: the next hour asks again.
+        let refused = DeliveryRow {
+            delivery: "lost".into(),
+            event: "push".into(),
+            size: 2,
+            received_at: now + 1,
+            status: 429,
+            outcome: "queue_full".into(),
+        };
+        store
+            .record_delivery("/s/ci.luau", "main-ci", &refused)
+            .unwrap();
+        let asked = || {
+            let calls = std::fs::read_to_string(&log).unwrap();
+            calls.lines().filter(|l| l.contains("attempts")).count()
+        };
+        keeper.catch_up(&due, now + CATCH_UP_EVERY);
+        assert_eq!(asked(), 2);
+        // It ran: never again.
+        let fired = DeliveryRow {
+            status: 202,
+            outcome: "fired".into(),
+            ..refused
+        };
+        store
+            .record_delivery("/s/ci.luau", "main-ci", &fired)
+            .unwrap();
+        keeper.catch_up(&due, now + 2 * CATCH_UP_EVERY);
+        assert_eq!(asked(), 2);
     }
 
     #[test]
