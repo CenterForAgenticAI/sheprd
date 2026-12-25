@@ -1,5 +1,6 @@
 //! What Settings reads about a server's tools, and how it reaches it.
 use super::*;
+use serde_json::json;
 
 fn named(name: &str, item: serde_json::Value) -> ToolDetail {
     ToolDetail::new(name, &item)
