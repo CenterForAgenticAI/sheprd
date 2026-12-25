@@ -1764,6 +1764,10 @@ run on the agent's host through the existing encrypted connection. Remote helper
 installation is explicit. Observation creates no listening port or persistent
 service. Closing the GUI stops its observer children and leaves agents running.
 Unsupported hosts or unverifiable identities retain the original terminal.
+On WSL, Herdr omits the launch arguments of agents it knows by name. Claude Code
+is still observed there, by its exact process name; Codex keeps its terminal
+when its arguments are missing, because they are checked against the session.
+Moving either into a chat is refused then, so its launch options are not lost.
 Explicit historical mirrors remain available through `chat.mirrors`, but are
 ignored while `render_existing` is enabled so they cannot mask a changed or lost
 live session.

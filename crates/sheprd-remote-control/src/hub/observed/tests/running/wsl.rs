@@ -4,12 +4,15 @@ use tokio::{
     net::UnixListener,
 };
 
-/// Real host identity, synthetic Herdr metadata: no personal daemon or agent.
-#[tokio::test]
-async fn binding_accepts_herdrs_name_only_claude_and_keeps_its_birth() {
+const SESSION: &str = "12345678-1234-4123-8123-123456789abc";
+
+/// The binding found when Herdr names this process as `agent`, without
+/// arguments. Real host identity, synthetic Herdr metadata: no personal
+/// daemon or agent.
+async fn name_only(agent: Agent) -> crate::hub::Result<Binding> {
     let pid = std::process::id();
     let identity = local_identity(pid).unwrap();
-    let session = "12345678-1234-4123-8123-123456789abc";
+    let name = agent.name();
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let listener = UnixListener::bind(dir.path().join("h.sock")).unwrap();
     let peer = async move {
@@ -25,15 +28,15 @@ async fn binding_accepts_herdrs_name_only_claude_and_keeps_its_birth() {
             assert_eq!(request["params"]["pane_id"], "w1:p1");
             let result = if method == "pane.get" {
                 json!({"pane": {
-                    "pane_id": "w1:p1", "tab_id": "w1:t1", "agent": "claude",
-                    "agent_session": {"agent": "claude", "kind": "id",
-                        "source": "herdr:claude", "value": session}
+                    "pane_id": "w1:p1", "tab_id": "w1:t1", "agent": name,
+                    "agent_session": {"agent": name, "kind": "id",
+                        "source": format!("herdr:{name}"), "value": SESSION}
                 }})
             } else {
                 json!({"process_info": {
                     "foreground_process_group_id": identity.group,
                     "shell_pid": 1,
-                    "foreground_processes": [{"pid": pid, "name": "claude", "cwd": "/project"}]
+                    "foreground_processes": [{"pid": pid, "name": name, "cwd": "/project"}]
                 }})
             };
             let answer = format!("{}\n", json!({"id": "remote", "result": result}));
@@ -50,15 +53,29 @@ async fn binding_accepts_herdrs_name_only_claude_and_keeps_its_birth() {
     })
     .await
     .unwrap();
-    let found = found.unwrap();
+    found
+}
+
+#[tokio::test]
+async fn binding_accepts_herdrs_name_only_claude_and_keeps_its_birth() {
+    let pid = std::process::id();
     assert_eq!(
-        found,
+        name_only(Agent::Claude).await.unwrap(),
         Binding {
             pane: "w1:p1".into(),
             agent: Agent::Claude,
-            session: session.into(),
+            session: SESSION.into(),
             pid,
-            started: identity.started,
+            started: local_identity(pid).unwrap().started,
         }
     );
+}
+
+#[tokio::test]
+async fn a_name_only_codex_is_refused_for_its_missing_arguments() {
+    let refused = name_only(Agent::Codex).await.unwrap_err();
+    assert!(matches!(
+        refused,
+        crate::hub::Error::Observed(Error::Arguments(Agent::Codex))
+    ));
 }
