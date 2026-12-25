@@ -49,3 +49,18 @@ remote-update-all-confirm = { $count ->
     [one] Update 1 computer
    *[other] Update all { $count }
 }
+
+# When the machine's package install waits for its account password: Sheprd
+# there would show the system's authentication prompt on its own screen.
+# The pill when it waits.
+remote-update-pill-password = Password needed
+remote-update-pill-tooltip-password = { $host } needs its password to install the Sheprd update. Click to enter it.
+remote-update-pill-tooltip-rejected = { $host } did not accept the password sent for the Sheprd update. Click to try again.
+remote-update-password-title = { $host } needs its password
+remote-update-password-body = Sheprd on { $host } is ready to install the update, and installing a system package there needs the password of its account. It goes to { $host } over this connection and is not saved. No one needs to be at { $host }.
+remote-update-password-placeholder = Password
+remote-update-password-label = Password for the update
+remote-update-password-rejected = That password was not accepted. Try again.
+remote-update-password-remember = Don't ask again for Sheprd updates on { $host }
+remote-update-password-remember-note = Adds a system rule there that lets this account install signed Sheprd updates without a password. Delete /etc/polkit-1/rules.d/49-sheprd-updates.rules to undo it.
+remote-update-password-send = Install

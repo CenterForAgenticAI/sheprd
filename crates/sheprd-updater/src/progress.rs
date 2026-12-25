@@ -9,6 +9,12 @@ pub enum Progress {
     /// Linux: the package transaction waits for the system's
     /// authentication prompt.
     Approve,
+    /// Linux: the password sent for the package transaction was not
+    /// accepted; another may be sent until the authorization time runs out.
+    Rejected,
+    /// Linux: the install helper runs as root, so the authentication is
+    /// over. Printed by that helper; never shown.
+    Authorized,
     /// Homebrew is asked to upgrade the cask, the first time.
     Asking,
     /// Homebrew's installed version is read back.
@@ -35,6 +41,10 @@ impl Progress {
     pub(crate) fn from_helper(line: String) -> Self {
         if line == Self::Approve.to_string() {
             Self::Approve
+        } else if line == Self::Rejected.to_string() {
+            Self::Rejected
+        } else if line == Self::Authorized.to_string() {
+            Self::Authorized
         } else {
             Self::Package(line)
         }
@@ -48,6 +58,10 @@ impl fmt::Display for Progress {
             Self::Approve => {
                 f.write_str("Approve the system authentication prompt to install the package...")
             }
+            Self::Rejected => f.write_str(
+                "The password was not accepted. Send it again to install the package...",
+            ),
+            Self::Authorized => f.write_str("Authorized to install the package..."),
             Self::Asking => f.write_str("Asking Homebrew to upgrade the cask..."),
             Self::Checking => f.write_str("Checking the installed Homebrew cask version..."),
             Self::Homebrew(line) => write!(f, "Homebrew: {line}"),

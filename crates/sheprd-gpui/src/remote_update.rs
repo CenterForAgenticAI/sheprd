@@ -16,6 +16,7 @@ mod batch;
 mod dialog;
 mod error;
 mod fetch;
+mod password;
 #[cfg(test)]
 mod tests;
 mod window;
@@ -26,6 +27,7 @@ pub(crate) use batch::{
 pub use error::Error;
 /// The script that runs another machine's Sheprd command line.
 pub(crate) use fetch::script;
+pub(crate) use password::PasswordPrompt;
 
 use crate::{automations::Machine, teleport::Host};
 use gpui::Task;
@@ -64,6 +66,10 @@ pub(crate) enum Phase {
     Offered,
     /// Checking, downloading, installing, or restarting.
     Working,
+    /// The package install waits for the machine's password.
+    Authorizing,
+    /// The password sent was not accepted; the install waits for another.
+    Rejected,
     Current,
     /// Updates are off in that build.
     Off,
@@ -74,6 +80,11 @@ pub(crate) enum Phase {
 }
 
 impl Phase {
+    /// The updater is in the middle of something.
+    fn busy(self) -> bool {
+        matches!(self, Self::Working | Self::Authorizing | Self::Rejected)
+    }
+
     /// The state's name as the command line prints it; an unknown name,
     /// from a newer app, is treated as nothing to show.
     pub(crate) fn parse(state: &str) -> Self {
@@ -81,6 +92,8 @@ impl Phase {
             "available" | "ready" | "homebrew" | "restart" => Self::Offered,
             "checking" | "downloading" | "installing" | "upgrading" | "restarting"
             | "cancelling" => Self::Working,
+            "authorizing" => Self::Authorizing,
+            "rejected" => Self::Rejected,
             "current" => Self::Current,
             "disabled" => Self::Off,
             "error" => Self::Failed,
@@ -113,6 +126,11 @@ pub(crate) struct Install {
     /// Whether a read showed the updater working since.
     seen_working: bool,
     failed: Option<Arc<Error>>,
+    /// Whether the user was asked for the machine's password since it last
+    /// asked for one: once, so closing the prompt leaves only the pill.
+    asked: bool,
+    /// Until when reads may still show the wait a sent password answered.
+    quiet_until: Option<Instant>,
 }
 
 impl Install {
@@ -124,6 +142,8 @@ impl Install {
             request_id: None,
             seen_working: false,
             failed: None,
+            asked: false,
+            quiet_until: None,
         }
     }
 }
@@ -140,7 +160,7 @@ enum Settle {
 fn settle(install: &mut Install, read: &Result<Remote, Arc<Error>>, now: Instant) -> Settle {
     let elapsed = now.saturating_duration_since(install.started);
     if let Ok(remote) = read {
-        if remote.phase == Phase::Working {
+        if remote.phase.busy() {
             install.seen_working = true;
         }
         // The app restarted as another version: whatever it says now is
@@ -186,6 +206,11 @@ pub(crate) enum Pill {
         current: Option<String>,
     },
     Updating,
+    /// The machine waits for its password to install the package.
+    Password {
+        /// The last one sent was not accepted.
+        rejected: bool,
+    },
     Failed(Arc<Error>),
 }
 
@@ -226,6 +251,17 @@ impl HostUpdate {
     }
 
     pub(crate) fn pill(&self) -> Option<Pill> {
+        let failed = self
+            .install
+            .as_ref()
+            .is_some_and(|install| install.failed.is_some());
+        if let Some(phase) = self.waits_for_password()
+            && !failed
+        {
+            return Some(Pill::Password {
+                rejected: phase == Phase::Rejected,
+            });
+        }
         if let Some(install) = &self.install {
             return Some(match &install.failed {
                 Some(error) => Pill::Failed(error.clone()),
@@ -255,6 +291,9 @@ impl HostUpdate {
                     None => "its last update check failed".into(),                     // i18n: data
                 }),
                 Phase::Idle | Phase::Working => Some("it has not finished checking".into()), // i18n: data
+                Phase::Authorizing | Phase::Rejected => {
+                    Some("it waits for its password to install the update".into()) // i18n: data
+                }
                 Phase::Current | Phase::Offered => None,
             },
         }
@@ -278,10 +317,7 @@ impl HostUpdate {
         }
         let every = if self.following() {
             FOLLOW_EVERY
-        } else if self
-            .remote()
-            .is_some_and(|remote| remote.phase == Phase::Working)
-        {
+        } else if self.remote().is_some_and(|remote| remote.phase.busy()) {
             WORKING_EVERY
         } else if matches!(&self.read, Some(Err(error)) if matches!(**error, Error::Missing)) {
             MISSING_EVERY
@@ -322,6 +358,8 @@ pub(crate) enum Dialog {
     /// A batch across the fleet or every connected machine (`sheprd fleet
     /// update`, `sheprd host update --all`, or the UI's Update all action).
     All(Batch),
+    /// The password one machine's package install waits for.
+    Password(Machine),
 }
 
 /// Every machine's Sheprd in a window.
@@ -330,6 +368,8 @@ pub(crate) struct RemoteUpdates {
     hosts: Vec<HostUpdate>,
     /// What the open confirmation is about.
     pub(crate) dialog: Option<Dialog>,
+    /// The password field, while [`Dialog::Password`] is open.
+    pub(crate) password: Option<PasswordPrompt>,
     /// Tells reads in flight to stop when the window goes.
     cancelled: Arc<AtomicBool>,
 }
@@ -386,8 +426,9 @@ impl RemoteUpdates {
         let hosts = &self.hosts;
         let has_host = |machine: &Machine| hosts.iter().any(|host| host.machine == *machine);
         match &mut self.dialog {
-            Some(Dialog::One(machine)) if !has_host(machine) => {
+            Some(Dialog::One(machine) | Dialog::Password(machine)) if !has_host(machine) => {
                 self.dialog = None;
+                self.password = None;
             }
             Some(Dialog::All(batch)) => {
                 batch
