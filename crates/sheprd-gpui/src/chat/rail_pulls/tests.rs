@@ -1,5 +1,4 @@
 use super::*;
-use crate::pull_request::fixture;
 use sheprd_chat_protocol::{RailButton, RailTone, RailWhen};
 
 const URL: &str = "https://github.com/Example/Project/pull/8";
@@ -11,24 +10,20 @@ fn a_shown_pull_request_is_read_again_only_after_a_while() {
     assert!(pulls.due(URL, now));
     pulls.start(URL);
     assert!(!pulls.due(URL, now), "one read at a time");
-    pulls.finish(URL, Some(fixture().unwrap()), now);
-    assert_eq!(
-        pulls
-            .get("https://github.com/example/project/pull/8")
-            .map(|pr| pr.number),
-        Some(8),
+    pulls.finish(URL, true, now);
+    assert!(
+        !pulls.due("https://github.com/example/project/pull/8", now),
         "kept by address, whatever its case"
     );
     assert!(!pulls.due(URL, now + Duration::from_secs(30)));
     assert!(pulls.due(URL, now + EVERY));
 
-    // A failed read keeps what an earlier one found, and waits longer when
-    // nothing was ever found.
-    pulls.finish(URL, None, now);
-    assert!(pulls.get(URL).is_some());
+    // A failed read after a found one still reads again on the short wait,
+    // and one never found waits longer.
+    pulls.finish(URL, false, now);
+    assert!(pulls.due(URL, now + EVERY));
     let gone = "https://github.com/example/project/pull/9";
-    pulls.finish(gone, None, now);
-    assert!(pulls.get(gone).is_none());
+    pulls.finish(gone, false, now);
     assert!(!pulls.due(gone, now + EVERY));
     assert!(pulls.due(gone, now + RETRY));
 }
@@ -44,7 +39,11 @@ fn reads_in_flight_and_kept_pull_requests_are_bounded() {
     assert!(!pulls.due(&url(99), now));
     let mut pulls = RailPulls::default();
     for number in 1..=(MAX_KEPT + 5) {
-        pulls.finish(&url(number), None, now + Duration::from_secs(number as u64));
+        pulls.finish(
+            &url(number),
+            false,
+            now + Duration::from_secs(number as u64),
+        );
     }
     assert_eq!(pulls.read.len(), MAX_KEPT);
     assert!(!pulls.read.contains_key(&key(&url(1))));

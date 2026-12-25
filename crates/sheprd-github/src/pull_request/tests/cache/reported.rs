@@ -175,3 +175,45 @@ fn a_lookup_that_stopped_refreshing_yields_to_reports() {
         Some("Reported".into())
     );
 }
+
+/// The sidebar reads a checkout's entry and a chat's rail reads the address:
+/// both must give one status. A read by address, which the rail makes when
+/// only a device's report knows the pull request, answers both, and so
+/// does a lookup on another view.
+#[test]
+fn a_checkout_and_its_address_give_one_status() {
+    let now = Instant::now();
+    let mut peer = Peer::new();
+    let url = "https://github.com/acme/api/pull/7";
+    let view = View {
+        origin: Origin::Ssh("studio".into()),
+        login: "@host".into(),
+    };
+    let first = input("feature");
+    peer.cache.report(
+        &view,
+        vec![(first.clone(), Some(reported(7, Tone::Ready)))],
+        now,
+    );
+    let tones = |peer: &Peer| {
+        (
+            peer.cache.peek_input(&view, &first).map(|pr| pr.tone()),
+            peer.cache.by_url(url).map(|pr| pr.tone()),
+        )
+    };
+    assert_eq!(tones(&peer), (Some(Tone::Ready), Some(Tone::Ready)));
+
+    // The rail reads GitHub itself: checks still run.
+    let mut read = reported(7, Tone::Waiting);
+    read.title = "Read".into();
+    peer.cache.record_read(read, now + Duration::from_secs(5));
+    assert_eq!(tones(&peer), (Some(Tone::Waiting), Some(Tone::Waiting)));
+
+    // A newer report answers both again.
+    peer.cache.report(
+        &view,
+        vec![(first.clone(), Some(reported(7, Tone::Merged)))],
+        now + Duration::from_secs(10),
+    );
+    assert_eq!(tones(&peer), (Some(Tone::Merged), Some(Tone::Merged)));
+}
