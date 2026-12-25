@@ -194,6 +194,9 @@ pub struct ProcessInfo {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Process {
     pub pid: u32,
+    /// Herdr can omit argv on WSL when this name already identifies an agent.
+    #[serde(default)]
+    pub name: Option<String>,
     #[serde(default)]
     pub argv: Vec<String>,
     pub cwd: Option<String>,

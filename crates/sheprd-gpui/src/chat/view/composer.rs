@@ -62,6 +62,66 @@ pub(super) fn submenu_max_height(
     available.min(cap)
 }
 impl SheprdWindow {
+    /// Scope the Edit menu and shortcuts to the field, including when
+    /// expanded. The transcript, search boxes and terminal keep their keys.
+    fn composer_field<E: ParentElement + InteractiveElement + IntoElement>(
+        field: E,
+        chat: &ChatPane,
+        cx: &mut Context<Self>,
+    ) -> E {
+        let Some(input) = &chat.composer else {
+            return field;
+        };
+        let undo = chat.target.pane_id.clone();
+        let redo = undo.clone();
+        let keys = undo.clone();
+        field
+            .child(input.clone())
+            .when(input.read(cx).can_restore(false), |field| {
+                field.on_action(cx.listener(move |this, _: &crate::actions::Undo, _, cx| {
+                    this.restore_composer(&undo, false, cx);
+                }))
+            })
+            .when(input.read(cx).can_restore(true), |field| {
+                field.on_action(cx.listener(move |this, _: &crate::actions::Redo, _, cx| {
+                    this.restore_composer(&redo, true, cx);
+                }))
+            })
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if crate::actions::history_key(key)
+                    && this.restore_composer(&keys, key.modifiers.shift, cx)
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+    }
+
+    fn restore_composer(&mut self, pane_id: &str, redo: bool, cx: &mut Context<Self>) -> bool {
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return false;
+        };
+        let Some(input) = &pane.composer else {
+            return false;
+        };
+        if input.read(cx).is_composing() {
+            return false;
+        }
+        // Even an empty history owns Ctrl-Z while this field has focus.
+        if !input.read(cx).can_restore(redo) {
+            return true;
+        }
+        pane.history.stop();
+        input.update(cx, |input, cx| {
+            input.restore(redo, &mut pane.attachments, cx)
+        });
+        pane.send = pane.send_button(input.read(cx).text());
+        self.redraw_terminal(cx);
+        cx.notify();
+        true
+    }
+
     /// An icon-only action beside the composer settings.
     pub(in crate::chat) fn chat_composer_action(
         &self,
@@ -369,29 +429,40 @@ impl SheprdWindow {
                     .items_center()
                     .gap(px(1.))
                     .child(compact_action(self.render_chat_long_form_button(chat, cx)))
-                    .when(transcript.status.accepts_prompts(), |row| {
-                        let hint = self.chat_hint(chat.dictation.label());
-                        row.child(
-                            compact_action(self.render_chat_dictation_button(chat, cx))
-                                .tooltip(hint),
-                        )
-                        .child(compact_action(self.render_chat_voice_button(chat, cx)))
-                    }),
+                    .when(
+                        transcript.status.accepts_prompts() && crate::voice::setup::configured(cx),
+                        |row| {
+                            let hint = self.chat_hint(chat.dictation.label());
+                            row.child(
+                                compact_action(self.render_chat_dictation_button(chat, cx))
+                                    .tooltip(hint),
+                            )
+                            .child(compact_action(self.render_chat_voice_button(chat, cx)))
+                        },
+                    ),
             )
             .child(send);
         let long_form = long_form_shown > 0.;
         let draft = div()
-            .relative()
-            .debug_selector(|| "chat-composer".into())
-            .min_h(px(self.chat_text_size() * 1.6))
-            .flex()
-            .items_center()
+            // MultilineInput consumes the press to place its caret. Activate
+            // the pane before that, without intercepting selection or dragging.
+            .capture_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    this.focus_chat_surface(&pane_id, cx);
+                }
+            }))
             .when(!long_form, |draft| {
-                draft.child(super::long_form::measure_height(
-                    chat.long_form.collapsed_field_height(),
-                ))
+                draft
+                    .relative()
+                    .debug_selector(|| "chat-composer".into())
+                    .min_h(px(self.chat_text_size() * 1.6))
+                    .flex()
+                    .items_center()
+                    .child(super::long_form::measure_height(
+                        chat.long_form.collapsed_field_height(),
+                    ))
             })
-            .children(chat.composer.clone());
+            .map(|field| Self::composer_field(field, chat, cx));
         let settings = self
             .render_chat_settings_buttons(chat, cx)
             .into_iter()

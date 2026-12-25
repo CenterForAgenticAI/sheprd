@@ -108,6 +108,18 @@ import Testing
         return transcript
     }
 
+    @Test func submittingWithAPhotoDismissesTheOriginalHints() throws {
+        let chat = finished([Entry(id: 2, kind: .agent(text: "Done."))])
+        let live = NextStep.Recommendations(hints: [.init(key: "job", label: "Fix CI", shortcut: nil)], passed: false)
+        let offer = try #require(NextStep.offer(in: chat, live: live))
+        var draft = NextStep.Draft(entry: offer.entry)
+        draft.add(offer.suggestions(shortcuts: []), live: live)
+        // During upload the composer clears before the transcript changes.
+        #expect(NextStep.offer(in: chat, dismissed: draft.entry, live: live, hidden: draft.hintKeys) == nil)
+        let fresh = NextStep.Recommendations(hints: [.init(key: "new", label: "Review", shortcut: nil)], passed: true)
+        #expect(NextStep.offer(in: chat, dismissed: draft.entry, live: fresh, hidden: draft.hintKeys)?.texts == ["Review"])
+    }
+
     @Test func liveSuggestionsChangeWithoutAnotherReply() {
         let transcript = finished([Entry(id: 2, kind: .agent(text: "Done."))])
         let failed = NextStep.Recommendations(hints: [.init(key: "job", label: "Fix CI", shortcut: "Fix CI")], passed: false)
@@ -174,5 +186,45 @@ import Testing
             Entry(id: 4, kind: .agent(text: "Committed.\n::next Merge the PR")),
         ])
         #expect(NextStep.offer(in: again, dismissed: 2) == NextStep.Offer(entry: 4, texts: ["Merge the PR"]))
+    }
+
+    @Test func aLineAsksWhenItsLastMarkIsAQuestionMark() {
+        #expect(NextStep.question("Want me to start on step 1 + 2?") == true)
+        #expect(NextStep.question("**Ship it?**  ") == true)
+        #expect(NextStep.question("(or should I wait?)") == true)
+        #expect(NextStep.question("He asked \u{201C}why?\u{201D}") == true)
+        #expect(NextStep.question("続けますか？") == true)
+        #expect(NextStep.question("Tests pass.") == false)
+        #expect(NextStep.question("Is it? No, it is fine.") == false)
+        #expect(NextStep.question("   ") == nil)
+        #expect(NextStep.question("::next Commit") == nil)
+        #expect(NextStep.question(":::slam") == nil)
+        #expect(NextStep.question("    ::next Is it?") == true)
+    }
+
+    @Test func aReplyEndingWithAQuestionOffersYes() {
+        #expect(AgentMessage.asks("Plan ready.\n\nWant me to start on step 1 + 2?"))
+        #expect(AgentMessage.asks("**Ship it?**\n\n::wizz"))
+        #expect(!AgentMessage.asks("Is that right? It is.\n"))
+        #expect(!AgentMessage.asks("Does this compile?\n```rust\nfn main() {}\n```"))
+        #expect(!AgentMessage.asks("```\nwhy?\n```"))
+        #expect(AgentMessage.asks(":::loud Ship it? :::"))
+        #expect(AgentMessage.asks(":::slam\nShip it? :::"))
+        #expect(!AgentMessage.asks("Example:\n\n    Continue?"))
+        #expect(!AgentMessage.asks("Example:\n\n\tContinue?"))
+        #expect(AgentMessage.asks("Want me to\n    start?"))
+        #expect(!AgentMessage.asks("Pick one.\n:::modal Deploy?\nWhich host?\n:::"))
+        #expect(AgentMessage.asks(":::modal Deploy\nWhich host\n:::\nGo ahead?"))
+        #expect(!AgentMessage.asks(":::slam ```text\nwhy?\n```\n:::"))
+
+        let question = Entry(id: 4, kind: .agent(text: "Plan ready.\nWant me to start?"))
+        #expect(NextStep.offer(in: finished([asked, question])) == NextStep.Offer(entry: 4, texts: ["Yes"], asks: true))
+        #expect(NextStep.offer(in: finished([asked, question]), dismissed: 4) == nil)
+        // The agent's own suggestions win over Yes.
+        let own = Entry(id: 5, kind: .agent(text: "Which one?\n::next The first"))
+        #expect(NextStep.offer(in: finished([asked, own])) == NextStep.Offer(entry: 5, texts: ["The first"]))
+        // Yes comes before the computer's live suggestions.
+        let live = NextStep.Recommendations(hints: [.init(key: "commit", label: "Commit", shortcut: nil)], passed: false)
+        #expect(NextStep.offer(in: finished([asked, question]), live: live)?.texts == ["Yes", "Commit"])
     }
 }

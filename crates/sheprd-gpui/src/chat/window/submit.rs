@@ -105,10 +105,11 @@ impl SheprdWindow {
                         pane.menu = None;
                     }
                 }
+                pane.next.submitted(input.read(cx).text());
                 pane.error = None;
                 pane.autopilot.person_sent();
                 crate::chat::autopilot::forget(&pane.chat_target);
-                pane.attachments.clear();
+                let files = std::mem::take(&mut pane.attachments);
                 if matches!(
                     pane.menu,
                     Some(chats::Menu::Shortcuts | chats::Menu::Drafts)
@@ -117,7 +118,7 @@ impl SheprdWindow {
                     pane.menu = None;
                     pane.menu_search = None;
                     pane.shortcuts.set(false, now, false);
-                    pane.drafts_menu.set(false, now, false);
+                    pane.drafts_menu.set(false, now, 0);
                 }
                 let used = std::mem::take(&mut pane.pending_shortcut_uses);
                 let empty_field = input
@@ -132,7 +133,7 @@ impl SheprdWindow {
                 pane.long_form.adjust_collapsed_height(empty_field);
                 pane.long_form.close();
                 input.update(cx, |input, cx| {
-                    input.clear(cx);
+                    input.clear_with_files(files, cx);
                     input.set_fill(false, cx);
                 });
                 if !used.is_empty() {

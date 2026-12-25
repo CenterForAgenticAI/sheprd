@@ -33,8 +33,12 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   the top right of each opens the account sheet: at half height it shows your
   computers, Mark All Read, Reconnect, Speak Results, Appearance, and each
   account's plan limit, tightest first; scrolling up raises it into every setting.
-  The avatar is your GitHub picture, and its dot is green when every computer
-  is connected, gray while one connects, and orange when one needs a look. New
+  A crossed-out Wi-Fi icon marks offline computers in Filter Agents and
+  beside their names on Home. Going offline or connecting leaves the
+  bottom of the list clear.
+  Tap the avatar to see which computers are online. Its dot stays green when
+  at least one computer is connected, turns gray while one connects or all
+  are offline, and turns orange when one needs attention. New
   Workspace sits in the bar above the tabs and folds into a + beside them as
   you scroll down. iPad keeps Settings as a sidebar tab and searches in its
   sidebar.
@@ -91,6 +95,10 @@ full notes. See [publishing mobile changelogs](../website/README.md#mobile-chang
 when promoting a build.
 
 ## Chat continuity
+
+Turn on **Prompts only** to see sent prompts from the whole available
+conversation. Older prompts appear automatically as the phone reads back
+from the computer. **Try again** resumes an interrupted load.
 
 [Hold a completed response to continue in a new chat](../docs/rich-chat.md#fork-from-this-response-on-a-phone).
 Open Agent history from the workspace or session menu, or type `/resume`.

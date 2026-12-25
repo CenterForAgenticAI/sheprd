@@ -3,6 +3,7 @@ use super::{Board, POD_PANEL, RailComponent, RailPanel, RailTone, Row, collect};
 use crate::sidebar::layout_tests::{SidebarFixture, fixture_window, full_draw};
 use gpui::{AppContext as _, Modifiers, px, size};
 use sheprd_chat_protocol::RailBadge;
+use sheprd_control_protocol::ActivityPanel;
 use std::collections::BTreeMap;
 
 #[test]
@@ -97,15 +98,25 @@ fn pods_have_their_own_section_listed_only_with_the_lab(cx: &mut gpui::TestAppCo
         ("pods-filter-1", "pod-header-group-3", false),
         ("pods-filter-2", "pod-header-group-1", false),
         ("pods-filter-0", "pod-header-group-1", true),
-        // Traces keeps its own page, with no way into pods.
-        ("activity-traces", "pods-section", false),
-        ("activity-pods", "pods-section", true),
     ] {
         let button = cx.debug_bounds(id).unwrap();
         cx.simulate_click(button.center(), Modifiers::default());
         cx.update(|window, cx| full_draw(window, cx).clear(cx));
         assert_eq!(cx.debug_bounds(expected).is_some(), shown, "{id}");
     }
+    // Traces keeps its own page, with no way into pods. Its icon waits for
+    // an indexed session, so the section opens the way a link would.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.show_activity_panel(ActivityPanel::Traces, window, cx);
+        });
+        full_draw(window, cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("pods-section").is_none());
+    let pods = cx.debug_bounds("activity-pods").unwrap();
+    cx.simulate_click(pods.center(), Modifiers::default());
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("pods-section").is_some());
     view.update(cx, |view, cx| {
         view.config.features.virtual_pods = false;
         cx.notify();

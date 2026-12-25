@@ -15,6 +15,36 @@ final class MCPTests: XCTestCase {
         XCTAssertThrowsError(try MCPForm.parse(#"{"mcpServers":{"demo":{"command":"test","args":["--token","value"]}}}"#))
     }
 
+    func testHeaderNamesFollowWhatTheComputerTakes() throws {
+        func header(_ name: String, any: Bool) throws -> String? {
+            try MCPForm(name: "demo", target: "https://example.org", auth: "header", header: name)
+                .server(anyHeader: any).header
+        }
+        XCTAssertEqual(try header("X-Key", any: false), "X-Key")
+        for name in ["X-Key", "Authorization", "DD-API-KEY", "Api.Key"] {
+            XCTAssertEqual(try header(name, any: true), name)
+        }
+        for name in ["Authorization", "DD-API-KEY", "X-", "X-Api.Key"] {
+            XCTAssertThrowsError(try header(name, any: false))
+        }
+        for name in ["", "Key: value", "Api Key", "Key\n", "Clé", String(repeating: "k", count: 65)] {
+            XCTAssertThrowsError(try header(name, any: true))
+        }
+    }
+
+    func testClientCredentialsAreEnteredOnTheComputer() throws {
+        func row(_ auth: String) throws -> MCPServer {
+            let text = #"{"id":"a","name":"s","approved":true,"enabled":true,"shared":false,"signed":false,"auth":"\#(auth)"}"#
+            return try JSONDecoder().decode(MCPServer.self, from: Data(text.utf8))
+        }
+        let machine = try row("client_credentials")
+        XCTAssertEqual(machine.authenticationLabel, "Client credentials")
+        XCTAssertTrue(machine.requiresAuth)
+        XCTAssertEqual(machine.status, "Sign-in required")
+        XCTAssertNil(try row("later").authenticationLabel)
+        XCTAssertTrue(try row("later").requiresAuth)
+    }
+
     func testInventoryIsBoundToRevisionAgentAndFolder() throws {
         let text = """
         {"schema":1,"online":true,"sync":false,"sync_revision":"sync","folders":{"one":"Project"},

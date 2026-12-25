@@ -70,12 +70,60 @@ impl SheprdWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let layer = if self.menu_bar_visible {
+        let layer = if self.menu_bar_shown() {
             BarLayer::Base
         } else {
             BarLayer::Collapsed
         };
         self.application_bar(layer, window, cx)
+    }
+
+    /// Open the same overlay as F10, including the compact list when the
+    /// localized headings don't fit. The bar never pushes the tabs down.
+    pub(crate) fn application_menu_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if !self.menu_in_header() {
+            return None;
+        }
+        let theme = &self.theme;
+        let label = SharedString::from(fl!("menus-menu"));
+        let (foreground, surface) = (theme.foreground, theme.surface);
+        Some(
+            div()
+                .id("header-menu")
+                .debug_selector(|| "header-menu".into())
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .map(|button| {
+                    self.chrome_stop(crate::window::chrome_focus::Region::TitleBar, button)
+                })
+                .block_mouse_except_scroll()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .self_center()
+                .gap(px(3.))
+                .rounded(px(crate::config::corners::CONTROL))
+                .cursor_pointer()
+                .hover(|button| button.bg(rgb(theme.active)))
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::usage::Hint {
+                        text: label.clone(),
+                        foreground,
+                        surface,
+                    })
+                    .into()
+                })
+                .children((0..3).map(|_| div().w(px(14.)).h(px(1.)).bg(rgb(foreground))))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let compact = this.menu.application_bar.compact();
+                    this.open_application_menu((!compact).then_some(0), window, cx);
+                })),
+        )
     }
 
     fn application_bar(
@@ -170,6 +218,7 @@ impl SheprdWindow {
                             .is_some_and(|menu| compact || menu.heading == index);
                         div()
                             .id(SharedString::from(selector.clone()))
+                            .map(crate::titlebar::in_bar)
                             .debug_selector(move || selector.clone())
                             .when(measure, |button| {
                                 let heading = button.role(Role::MenuItem).aria_label(name.clone());

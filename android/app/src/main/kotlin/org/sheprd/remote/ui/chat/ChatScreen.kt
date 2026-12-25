@@ -23,12 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.filled.Smartphone
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Terminal
@@ -47,7 +43,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -72,17 +67,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.repeatOnLifecycle
 import java.io.IOException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.sheprd.github.GitHubPullSummary
 import org.sheprd.model.AgentRoute
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatCreditTrigger
-import org.sheprd.model.ChatItem
 import org.sheprd.model.FileLink
 import org.sheprd.model.Home
 import org.sheprd.model.NextStep
@@ -93,14 +85,11 @@ import org.sheprd.model.PaneKey
 import org.sheprd.model.ScreenEffect
 import org.sheprd.model.ScreenLink
 import org.sheprd.model.SharedFileLink
-import org.sheprd.model.TerminalItem
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.terminal.TermInput
 import org.sheprd.remote.data.ChatCreditFeed
-import org.sheprd.model.displayName
 import org.sheprd.remote.data.FleetController
-import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.loadChatCredit
 import org.sheprd.remote.ui.DetailRoute
@@ -113,42 +102,6 @@ import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.design.AnswerCard
 import org.sheprd.remote.ui.design.ComposerAction
 import org.sheprd.remote.ui.design.rememberReduceMotion
-
-private data class ChatScreenMeta(
-    val item: ChatItem? = null,
-    val origin: Home.ChatRow? = null,
-    val terminal: TerminalItem? = null,
-    val workspace: Home.Workspace? = null,
-    val activeMachine: Home.Machine? = null,
-    val title: String = "",
-    val link: MachineLinkState? = null,
-    val pin: String? = null,
-    val computerName: String = "",
-    /** The computer's name as the session sheet shows it, told apart from same-named ones. */
-    val hostName: String? = null,
-    val secrets: List<Home.Secret> = emptyList(),
-    val devices: List<org.sheprd.model.Simulator> = emptyList(),
-)
-
-private fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): ChatScreenMeta {
-    val foundItem = st.chatItems.firstOrNull { it.key == key }
-    val foundTerm = st.terminalItems.firstOrNull { it.computer.device == key.device && it.agent?.pane == key.pane }
-    val ws = foundItem?.workspace ?: foundTerm?.workspace
-    val computer = st.machines.firstOrNull { it.computer.device == key.device }
-    val machine = computer?.home?.liveTargetFor(key.pane, ws?.id)
-    val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
-    return ChatScreenMeta(
-        foundItem, foundItem?.let { computer?.home?.originOf(it.chat) }, foundTerm, ws, machine, resolvedTitle,
-        // The raw link, not presentedStatus: a stale "needs update" must
-        // never hide that the computer went offline or unpaired.
-        link = computer?.status.takeUnless { st.demoMode },
-        pin = computer?.computer?.fingerprint?.hex.takeUnless { st.demoMode },
-        computerName = computer?.computer?.name.orEmpty(),
-        hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
-        devices = computer?.home?.simulators.orEmpty().filter { it.pane == key.pane },
-        secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -202,7 +155,7 @@ fun ChatScreen(
         if (!edit.folded) HostMessageEditor(fleet, key, chatState, edit) { queuedEdit = null }
     }
 
-    var promptsOnly by remember { mutableStateOf(false) }
+    var promptsOnly by remember(key) { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
     var continuation by rememberContinuation(key)
     fun fork(request: org.sheprd.model.ContinueRequest) {
@@ -375,9 +328,12 @@ fun ChatScreen(
     }
 
     val dismissedNext = NextStepDismissals.of(key)
-    val composerEmpty = draft.isBlank() && pickedImages.isEmpty() && contexts.isEmpty()
+    val textOnly = pickedImages.isEmpty() && contexts.isEmpty()
+    val composerEmpty = draft.isBlank() && textOnly
     val (dictation, dictate) = rememberDictation(key, { draft }, { draft = it }, { sendError = it })
-    val composerIdle = composerEmpty && !dictation.active
+    var nextDraft by remember(key) { mutableStateOf<NextStep.Draft?>(null) }
+    val adding = nextDraft?.takeIf { draft.isNotEmpty() && it.text == draft }
+    val composerIdle = textOnly && !dictation.active && (draft.isBlank() || adding != null)
     val liveSteps = item?.chat?.recommendations.takeIf { online }
     val nextStep = remember(transcript, composerIdle, dismissedNext, liveSteps, settings.shortcuts) {
         NextStep.shown(
@@ -396,9 +352,11 @@ fun ChatScreen(
     }
     LaunchedEffect(creditTrigger, draft) { creditTrigger?.let { creditFeed.offer(it, draft) } }
     // A suggested text shortcut shows as its label and sends its text; one this phone lacks is left out.
-    val nextSuggestions = remember(nextStep, settings.shortcuts) {
+    val offered = remember(nextStep, settings.shortcuts) {
         nextStep?.let { NextSuggestion.resolve(it.suggestions, settings.shortcuts) }.orEmpty()
     }
+
+    val nextSuggestions = if (adding != null && nextStep != null) adding.remaining(nextStep, offered) else offered
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_CHAT_PICTURES),
@@ -421,56 +379,20 @@ fun ChatScreen(
         }
     }
 
-    val earlier = rememberEarlierMessages(key, chatState.cursor?.epoch, transcript) { epoch, before ->
+    val historyEnabled = !chatState.stale && meta.link == MachineLinkState.ONLINE
+    val earlier = rememberEarlierMessages(key, chatState.cursor?.epoch, transcript, promptsOnly, historyEnabled) { epoch, before ->
         fleet.earlierPage(key, epoch, before)
     }
-    val header = earlier?.takeUnless { it.history.end == org.sheprd.model.ChatHistory.End.COMPLETE }
+    val header = earlier?.takeUnless { it.history.endFor(promptsOnly) == org.sheprd.model.ChatHistory.End.COMPLETE }
     val headerCount = if (header == null) 0 else 1
-    val prefix = earlier?.history?.entries.orEmpty()
-    val displayed = remember(prefix, transcript?.entries) {
-        if (prefix.isEmpty()) transcript?.entries.orEmpty() else prefix + transcript?.entries.orEmpty()
+    val history = earlier?.history
+    val displayed = remember(history, transcript?.entries, promptsOnly) {
+        val live = transcript?.entries.orEmpty()
+        val prefix = history?.entries.orEmpty()
+        val archive = if (promptsOnly) history?.olderPrompts.orEmpty() else emptyList()
+        if (prefix.isEmpty() && archive.isEmpty()) live else archive + prefix + live
     }
-    // Split turns and parse Markdown blocks off the UI thread so streaming multi-MB transcripts
-    // never block frames, and flatten into per-block LazyColumn items for silky 120Hz scrolling.
-    val rendered by produceState<Pair<List<ChatListItem>, Long?>>(emptyList<ChatListItem>() to null, displayed, promptsOnly) {
-        val rows = withContext(Dispatchers.Default) { flattenChatTurns(displayed, promptsOnly) }
-        value = rows to prefix.firstOrNull()?.id
-    }
-    val (flatItems, oldestLoaded) = rendered
-    var lastLoaded by remember(key) { mutableStateOf<Long?>(null) }
-    var jumpedInitially by remember(key) { mutableStateOf(false) }
-
-    LaunchedEffect(flatItems.size, oldestLoaded) {
-        // Prepends are reading history, even when a short list is close to the live tail.
-        val prepended = oldestLoaded != null && oldestLoaded != lastLoaded
-        lastLoaded = oldestLoaded
-        if (prepended) {
-            jumpedInitially = true
-            return@LaunchedEffect
-        }
-        val jump = fleet.responseJump?.takeIf { it.first == key }
-        if (jump != null && flatItems.isNotEmpty()) {
-            val index = flatItems.indexOfFirst { it is ChatListItem.TurnFooter && it.point?.through == jump.second }
-            if (index >= 0) {
-                jumpedInitially = true
-                listState.scrollToItem(headerCount + (index - 1).coerceAtLeast(0))
-                fleet.responseJump = null
-                return@LaunchedEffect
-            }
-        }
-        if (flatItems.isNotEmpty()) {
-            val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(flatItems.lastIndex + headerCount)
-            if (!jumpedInitially) {
-                jumpedInitially = true
-                listState.scrollToItem(target)
-            } else {
-                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                if (target - lastVisible <= 4) {
-                    listState.animateScrollToItem(target)
-                }
-            }
-        }
-    }
+    val flatItems = rememberChatRows(fleet, key, listState, displayed, promptsOnly, history?.entries?.firstOrNull()?.id, headerCount)
 
     // Components whose message went stop; "prompts only" hides them without ending them.
     LaunchedEffect(flatItems, transcript?.entries?.isEmpty()) {
@@ -526,82 +448,6 @@ fun ChatScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
             val hasActivityPanel = transcript?.hasActivityPanel == true
-            val overflowActions = buildList {
-                if (terminal != null) {
-                    add(
-                        ChatBarAction(
-                            label = "Open terminal",
-                            menuIcon = { Icon(Icons.Default.Terminal, contentDescription = null) },
-                            toolbarButton = {
-                                IconButton(onClick = { onOpenTerm(key, terminal.title) }) {
-                                    Icon(Icons.Default.Terminal, contentDescription = "Open terminal")
-                                }
-                            },
-                            onClick = { onOpenTerm(key, terminal.title) },
-                        ),
-                    )
-                }
-                if (meta.devices.isNotEmpty()) {
-                    val count = meta.devices.size
-                    add(
-                        ChatBarAction(
-                            label = "Devices ($count)",
-                            menuIcon = { DeviceCount(count) },
-                            toolbarButton = {
-                                IconButton(onClick = { showDevices = true }) {
-                                    DeviceCount(count)
-                                }
-                            },
-                            onClick = { showDevices = true },
-                        ),
-                    )
-                }
-                if (activeMachine != null) {
-                    add(
-                        ChatBarAction(
-                            label = if (showLiveMachine) "Hide ${activeMachine.name}" else "Show ${activeMachine.name}",
-                            menuIcon = {
-                                Icon(
-                                    if (activeMachine.isAndroid) Icons.Default.Smartphone else Icons.Default.Computer,
-                                    contentDescription = null,
-                                )
-                            },
-                            toolbarButton = {
-                                LiveMachineToolbarAction(
-                                    machine = activeMachine,
-                                    active = showLiveMachine,
-                                    onClick = { showLiveMachine = !showLiveMachine },
-                                )
-                            },
-                            onClick = { showLiveMachine = !showLiveMachine },
-                        ),
-                    )
-                }
-                if (flatItems.isNotEmpty()) {
-                    add(
-                        ChatBarAction(
-                            label = if (promptsOnly) "Show all messages" else "Prompts only",
-                            menuIcon = {
-                                Icon(
-                                    Icons.Default.FilterList,
-                                    contentDescription = null,
-                                    tint = if (promptsOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                            toolbarButton = {
-                                IconButton(onClick = { promptsOnly = !promptsOnly }) {
-                                    Icon(
-                                        Icons.Default.FilterList,
-                                        contentDescription = "Prompts only",
-                                        tint = if (promptsOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            },
-                            onClick = { promptsOnly = !promptsOnly },
-                        ),
-                    )
-                }
-            }
             ChatTopBar(
                 title = title,
                 promptOpen = showPromptPanel.takeIf { titlePrompt != null },
@@ -623,7 +469,15 @@ fun ChatScreen(
                 onOpenSession = { showSessionSheet = true }.takeIf { transcript != null && terminal == null },
                 isFavorite = isFavorite,
                 onToggleFavorite = ::toggleFavorite.takeIf { favoriteKey != null },
-                overflowActions = overflowActions,
+                overflowActions = meta.barActions(
+                    showFilter = promptsOnly || flatItems.isNotEmpty() || earlier != null,
+                    promptsOnly = promptsOnly,
+                    showLiveMachine = showLiveMachine,
+                    openTerminal = { onOpenTerm(key, it) },
+                    openDevices = { showDevices = true },
+                    toggleMachine = { showLiveMachine = !showLiveMachine },
+                    toggleFilter = { promptsOnly = !promptsOnly },
+                ),
                 pinnedActionCount = (if (hasActivityPanel) 1 else 0) + 1,
                 belowBar = {
                     meta.origin?.let { parent ->
@@ -715,7 +569,7 @@ fun ChatScreen(
                         ) {
                             if (header != null) {
                                 item(key = "chat-history", contentType = "history") {
-                                    header.Header(enabled = !chatState.stale && meta.link == MachineLinkState.ONLINE)
+                                    header.Header(enabled = historyEnabled, promptsOnly = promptsOnly)
                                 }
                             }
                             if (flatItems.isEmpty() && transcript.entries.isEmpty() && transcript.permissions.isEmpty() && transcript.queued.isEmpty()) {
@@ -852,6 +706,8 @@ fun ChatScreen(
                 }
             }
 
+            val canSendShortcut = !sending && !dictation.active && transcript != null &&
+                (!transcript.readOnly || terminal != null)
             val browse = composerActions(
                 fleet, settings, transcript, draft, picker.takeIf { contextScope != null && !sending },
                 full = pickedImages.size >= MAX_CHAT_PICTURES || pasting || sending,
@@ -863,6 +719,10 @@ fun ChatScreen(
                 },
                 onPaste = ::pastePhotos,
                 onSession = { showSessionSheet = true },
+                onSendShortcut = if (!canSendShortcut) null else { text ->
+                    draft = text
+                    submit(text, emptyList()) { draft = draft.removePrefix(text) }
+                },
                 onText = { text, focus ->
                     dictation.cancel()
                     draft = text
@@ -912,7 +772,10 @@ fun ChatScreen(
                         }
                         NextStepSuggestions(
                             suggestions = nextSuggestions,
+                            asks = shownNext.asks && nextSuggestions.first() == offered.first(),
+                            adding = adding != null,
                             onSend = { step ->
+                                if (draft.isNotBlank() || sending) return@NextStepSuggestions
                                 if (settings.haptics) {
                                     view.performHapticFeedback(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
@@ -929,8 +792,12 @@ fun ChatScreen(
                                 }
                                 submit(step.text, emptyList()) { dismiss() }
                             },
-                            onEdit = { step ->
-                                draft = step.text
+                            onEdit = { choices ->
+                                val unchanged = adding?.let { it.text == draft } ?: draft.isBlank()
+                                if (sending || !unchanged) return@NextStepSuggestions
+                                val combined = (adding ?: NextStep.Draft(shownNext.entry)).add(choices, liveSteps)
+                                nextDraft = combined
+                                draft = combined.text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },
@@ -953,6 +820,7 @@ fun ChatScreen(
                         onDraftChange = { next ->
                             // Typing takes over from the voice, which would overwrite it.
                             dictation.cancel()
+                            nextDraft = null
                             draft = if (next.endsWith(" ")) {
                                 val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
                                 if (matchedId != null) {
@@ -997,6 +865,11 @@ fun ChatScreen(
                                     val sentImages = pickedImages
                                     submit(if (contexts.isEmpty()) sentDraft.trim() else sentDraft, sentImages, includeContext = contexts.isNotEmpty(), typed = true) {
                                         if (contexts.isNotEmpty()) ChatDrafts.update(key) { it.copy(context = it.context - contexts.toSet()) }
+                                        // Attachments can hide the card before submission.
+                                        if (adding != null) {
+                                            NextStepDismissals.dismiss(key, adding.entry, adding.hintKeys)
+                                        }
+                                        nextDraft = null
                                         draft = draft.removePrefix(sentDraft)
                                         pickedImages = pickedImages - sentImages.toSet()
                                     }

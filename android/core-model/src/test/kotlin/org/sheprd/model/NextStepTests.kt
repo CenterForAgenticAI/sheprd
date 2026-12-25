@@ -7,9 +7,24 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NextStepTests {
+    @Test
+    fun suggestionsCombineInPickOrderWithShortcutTextAndNoRepeats() {
+        val offer = NextStep(7, listOf("Test", "Review", "shortcut:ship"))
+        val rows = listOf(NextSuggestion.plain("Test"), NextSuggestion.plain("Review"), NextSuggestion("Ship", "Commit\nPush", "ship"))
+        val first = NextStep.Draft(7).add(listOf(rows.last()))
+        assertEquals(rows.take(2), first.remaining(offer, rows))
+        assertTrue(first.remaining(offer.copy(entry = 8), rows).isEmpty())
+        val pair = first.add(listOf(rows.first()))
+        assertEquals("Commit\nPush\nTest", pair.text)
+        assertEquals(listOf(rows[1]), pair.remaining(offer, rows))
+        assertEquals("Commit\nPush\nTest\nReview", pair.add(rows).text)
+        assertEquals("Test\nReview\nCommit\nPush", NextStep.Draft(7).add(rows).text)
+    }
+
     private fun visibleText(message: AgentMessage): String = message.parts.joinToString("\n") { part ->
         when (part) {
             is AgentMessage.Part.Markdown -> part.blocks.joinToString("\n") { it.toString() }
@@ -125,6 +140,18 @@ class NextStepTests {
         assertEquals("Tests pass.", AgentMessage.rowLine("Tests pass. ::next Commit and open a PR"))
         assertEquals("", AgentMessage.rowLine("::next Commit"))
         assertEquals("Use `::next` lines", AgentMessage.rowLine("Use `::next` lines"))
+    }
+
+    @Test
+    fun submittingWithAPhotoDismissesTheOriginalHints() {
+        val chat = idle(agent(2, "Done."))
+        val live = Recommendations(listOf(Recommendations.Hint("job", "Fix CI")), false)
+        val offer = requireNotNull(NextStep.shown(chat, true, live = live))
+        val draft = NextStep.Draft(offer.entry).add(NextSuggestion.resolve(offer.suggestions, TextShortcuts()), live)
+        assertNull(NextStep.shown(chat, false, live = live))
+        assertNull(NextStep.shown(chat, true, dismissedEntry = draft.entry, live = live, hidden = draft.hintKeys))
+        val fresh = Recommendations(listOf(Recommendations.Hint("new", "Review")), true)
+        assertEquals("Review", NextStep.shown(chat, true, dismissedEntry = draft.entry, live = fresh, hidden = draft.hintKeys)?.text)
     }
 
     @Test
@@ -330,5 +357,47 @@ class NextStepTests {
         val fits = "x".repeat(NextStep.ACTION_TITLE_CHARS)
         assertEquals("↑ $fits", NextStep.actionTitle(fits))
         assertEquals("↑ Send next step", NextStep.actionTitle(fits + "y"))
+    }
+
+    @Test
+    fun aLineAsksWhenItsLastMarkIsAQuestionMark() {
+        assertEquals(true, NextStep.question("Want me to start on step 1 + 2?"))
+        assertEquals(true, NextStep.question("**Ship it?**  "))
+        assertEquals(true, NextStep.question("(or should I wait?)"))
+        assertEquals(true, NextStep.question("He asked \u201Cwhy?\u201D"))
+        assertEquals(true, NextStep.question("続けますか？"))
+        assertEquals(false, NextStep.question("Tests pass."))
+        assertEquals(false, NextStep.question("Is it? No, it is fine."))
+        assertNull(NextStep.question("   "))
+        assertNull(NextStep.question("::next Commit"))
+        assertNull(NextStep.question(":::slam"))
+        assertEquals(true, NextStep.question("    ::next Is it?"))
+    }
+
+    @Test
+    fun aReplyEndingWithAQuestionOffersYes() {
+        assertTrue(NextStep.asks("Plan ready.\n\nWant me to start on step 1 + 2?"))
+        assertTrue(NextStep.asks("**Ship it?**\n\n::wizz"))
+        assertFalse(NextStep.asks("Is that right? It is.\n"))
+        assertFalse(NextStep.asks("Does this compile?\n```rust\nfn main() {}\n```"))
+        assertFalse(NextStep.asks("```\nwhy?\n```"))
+        assertTrue(NextStep.asks(":::loud Ship it? :::"))
+        assertTrue(NextStep.asks(":::slam\nShip it? :::"))
+        assertFalse(NextStep.asks("Example:\n\n    Continue?"))
+        assertFalse(NextStep.asks("Example:\n\n\tContinue?"))
+        assertTrue(NextStep.asks("Want me to\n    start?"))
+        assertFalse(NextStep.asks("Pick one.\n:::modal Deploy?\nWhich host?\n:::"))
+        assertTrue(NextStep.asks(":::modal Deploy\nWhich host\n:::\nGo ahead?"))
+        assertFalse(NextStep.asks(":::slam ```text\nwhy?\n```\n:::"))
+
+        val question = idle(user(1, "Plan it"), agent(4, "Plan ready.\nWant me to start?"))
+        assertEquals(NextStep(4, listOf("Yes"), asks = true), NextStep.shown(question, true))
+        assertNull(NextStep.shown(question, true, dismissedEntry = 4))
+        // The agent's own suggestions win over Yes.
+        val own = idle(agent(5, "Which one?\n::next The first"))
+        assertEquals(NextStep(5, listOf("The first")), NextStep.shown(own, true))
+        // Yes comes before the computer's live suggestions.
+        val live = Recommendations(listOf(Recommendations.Hint("commit", "Commit")), false)
+        assertEquals(listOf("Yes", "Commit"), NextStep.shown(question, true, live = live)?.suggestions)
     }
 }

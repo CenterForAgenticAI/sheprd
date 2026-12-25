@@ -22,6 +22,18 @@ pub enum Error {
     Store(#[from] sheprd_credentials::Error),
     #[error("Sign in again in Settings > MCP")]
     SignIn,
+    #[error("Enter the client secret in Settings > MCP")]
+    NeedsClientSecret,
+    #[error(
+        "The sign-in service refused this app. Check its client ID, secret and scopes in Settings > MCP"
+    )]
+    ClientRefused,
+    #[error("The server needs more access for this. Sign in again in Settings > MCP to allow it")]
+    MoreAccess,
+    #[error(
+        "The server refused this: the sign-in or key lacks the access it needs. Check its permissions at the provider"
+    )]
+    AccessDenied,
     #[error("MCP server did not respond in time")]
     Timeout,
     #[error("MCP service limit exceeded")]

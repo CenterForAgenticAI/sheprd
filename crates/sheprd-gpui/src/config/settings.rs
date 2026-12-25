@@ -40,6 +40,7 @@ pub(super) struct Settings {
     /// Legacy `[greptile]`, read only while `[reviews]` is absent.
     #[cfg(feature = "reviews")]
     pub(super) greptile: Option<sheprd_review::LegacyGreptileConfig>,
+    pub(super) header_layout: HeaderLayout,
     pub(super) herdr_2_scrollback: Option<usize>,
     pub(super) herdr_2_terminals: Option<bool>,
     pub(super) inbox: crate::inbox::InboxConfig,
@@ -60,6 +61,7 @@ pub(super) struct Settings {
     pub(super) palette: crate::palette::PaletteConfig,
     pub(super) pane_keys: PaneKeys,
     pub(super) power: Power,
+    pub(super) project_size: ProjectSizeScale,
     pub(super) px0: crate::px0::Config,
     pub(super) record_capacity: Option<bool>,
     pub(super) remote: RemoteConfig,
@@ -98,6 +100,7 @@ pub(super) struct Settings {
     pub(super) terminal: FontSettings,
     pub(super) terminal_backend: Option<TerminalBackend>,
     pub(super) theme: Option<String>,
+    pub(super) traces: sheprd_traces::Settings,
     pub(super) ui: FontSettings,
     pub(super) undo_close_tab: undo_close::UndoCloseTabSettings,
     pub(super) updates: UpdatesConfig,

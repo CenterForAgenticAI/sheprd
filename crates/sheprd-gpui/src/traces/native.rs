@@ -65,6 +65,7 @@ async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()
                 ];
                 view.ensure_traces_page(cx);
                 if let Some(page) = &mut view.traces.page {
+                    page.activity = Some(Ok(activity(&snapshot, &TraceFilter::All)));
                     // Keep both activity charts visible on shorter guest displays.
                     page.scroll.set_offset(point(px(0.), px(-255.)));
                     page.overlap
@@ -241,18 +242,16 @@ fn snapshot() -> Snapshot {
         tags: sheprd_client::device_tags::ComputerTags::new([tag], 1),
     })
     .collect();
-    let mut snapshot = Snapshot {
+    Snapshot {
         sessions,
         hosts,
         ..Snapshot::default()
-    };
-    snapshot.activity = activity(&snapshot, &TraceFilter::All);
-    snapshot
+    }
 }
 
 fn activity(snapshot: &Snapshot, scope: &TraceFilter) -> Vec<Activity> {
     let today = Utc::now().date_naive();
-    let agents = model::agents(&snapshot.sessions, &snapshot.activity);
+    let agents = model::agents(&snapshot.sessions, &[]);
     let mut activity = Vec::new();
     for day in 0..30 {
         for (h, host) in snapshot

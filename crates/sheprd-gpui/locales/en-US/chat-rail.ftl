@@ -28,30 +28,56 @@ chat-rail-source-worktree = worktree
 chat-rail-source-automation = automation
 chat-rail-drag-hint = Drag titles to reorder
 chat-rail-reset-order = Reset order
-chat-rail-empty-title = Waiting for context
-chat-rail-empty-body = Pull requests, automations, worktree panels, agent panels, TODOs, shells, and changed files appear here. Drag section titles to reorder.
+chat-rail-empty-title = Nothing here yet
 chat-rail-copied = Copied to clipboard
 chat-rail-copied-text = Copied: { $text }
-chat-rail-merge-clean = ✓ Clean
-chat-rail-merge-conflicts = ✕ Conflicts
-chat-rail-merge-blocked = Blocked
 chat-rail-merge-cli = Merge with GitHub CLI
 chat-rail-merge-cli-confirm = Confirm #{ $number } with local gh
-chat-rail-merge-behind = Behind
 chat-rail-checks-passed = { $passed } of { $total } checks passed
-chat-rail-checks-all-passed = { $total ->
-    [one] ✓ 1 check passed
-   *[other] ✓ { $total } checks passed
-}
 chat-rail-checks-more = { $count } more
-chat-rail-check-failed = failed
 chat-rail-check-timed-out = timed out
 chat-rail-check-cancelled = cancelled
-chat-rail-check-running = running
 chat-rail-check-steps-loading = Loading steps…
 chat-rail-check-steps-unavailable = Steps unavailable
 chat-rail-check-log = Log
 chat-rail-check-fix = Fix in chat
+chat-rail-check-fix-short = Fix
+chat-rail-checks = Checks
+chat-rail-checks-still-running = Still running
+# Where the branch's own pull request stands, in one line, and the counts
+# under it.
+chat-rail-verdict-merged = Merged
+chat-rail-verdict-closed = Closed
+chat-rail-verdict-queued = In the merge queue
+chat-rail-verdict-fix = { $count ->
+    [one] 1 thing to fix
+   *[other] { $count } things to fix
+}
+chat-rail-verdict-running = Checks are running
+chat-rail-verdict-ready = Ready to merge
+chat-rail-verdict-review = Waiting for review
+chat-rail-verdict-conversations = { $count ->
+    [one] 1 open conversation
+   *[other] { $count } open conversations
+}
+chat-rail-verdict-changes = Changes requested
+chat-rail-verdict-passed = { $count ->
+    [one] 1 check passed
+   *[other] { $count } checks passed
+}
+chat-rail-verdict-approvals = { $count ->
+    [one] 1 approval
+   *[other] { $count } approvals
+}
+chat-rail-verdict-no-conflicts = No conflicts
+# Its reviewers. $name is a person's name or login.
+chat-rail-reviews = Reviews
+chat-rail-review-unresolved = { $count } unresolved
+chat-rail-review-reviewing = Reviewing
+chat-rail-review-waiting = Waiting
+chat-rail-review-again = Ask { $name } for another review
+chat-rail-review-asked = Asked { $name } for another review
+chat-rail-review-ask-failed = Could not ask for a review: { $error }
 chat-rail-sent = Sent to the agent
 chat-rail-send-failed = Could not send: { $error }
 chat-rail-send-confirm = Send this to the agent as your message?
@@ -61,17 +87,13 @@ chat-rail-send-cancel = Cancel
 # it is ready: it merges, or adds it to its base's merge queue.
 chat-rail-merge-now = Merge now
 chat-rail-merge-queue = Add to merge queue
-# Why Merge now is disabled. $base is the base branch, such as main.
+# Why it cannot merge yet. $base is the base branch, such as main.
 chat-rail-merge-why-draft = Draft
 chat-rail-merge-why-conflicts = Conflicts with { $base }
 chat-rail-merge-why-behind = Behind { $base }
 chat-rail-merge-why-failed = { $count ->
     [one] 1 check failed
    *[other] { $count } checks failed
-}
-chat-rail-merge-why-pending = { $count ->
-    [one] Waiting for 1 check
-   *[other] Waiting for { $count } checks
 }
 chat-rail-merge-why-blocked = Blocked by the branch's rules
 chat-rail-merge-why-unknown = Waiting for GitHub to check it merges
@@ -111,15 +133,14 @@ chat-rail-main-ci-partial = { $verdict ->
 
 # What was sent in this chat: pictures, files, pages, and links.
 chat-rail-shared = Shared here
-# The agent's tabs in the rail. `+` asks the agent ($agent, such as Claude)
-# for a tab; the prompt it sends is chat-rail-tabs-ask.
-chat-rail-tabs-add = Ask { $agent } for a tab here
-chat-rail-tabs-ask = Show me this as UI in a tab of the right pane.
+# The agent's tabs in the rail. `+` opens an empty tab (chat-rail-tabs-new);
+# $agent, such as Claude, fills it when the person asks in the chat.
+chat-rail-tabs-add = New tab
 chat-rail-tabs-new = New tab
-chat-rail-tabs-building = { $agent } is building this tab…
+chat-rail-tabs-blank = Ask { $agent } to fill this tab
 chat-rail-tabs-loading = Loading this tab…
 chat-rail-tabs-missing = This tab’s file could not be read.
-chat-rail-tabs-mode = { $agent } shows results in tabs here
+chat-rail-tabs-mode = { $agent } shows what you ask for in tabs here
 chat-rail-tabs-off = Turn off
 chat-rail-tabs-close = Close { $title }
 chat-rail-tabs-closed = Closed { $title }

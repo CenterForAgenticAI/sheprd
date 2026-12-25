@@ -9,18 +9,9 @@ use crate::{
     chat::prepared::{Body, Part},
 };
 use gpui::{Context, Window};
-use sheprd_chat_protocol::{Command, EntryId};
+use sheprd_chat_protocol::Command;
 use sheprd_control_protocol::protocol::modal::CueKind;
 use std::{path::PathBuf, time::Instant};
-
-struct PendingPane {
-    pane_id: String,
-    snapshot_gen: u64,
-    agent: String,
-    workspace_label: String,
-    workspace_root: Option<PathBuf>,
-    entries: Vec<(EntryId, u64, Vec<ParsedInteraction>, Vec<CueKind>)>,
-}
 
 impl SheprdWindow {
     /// Syncs newly arrived interaction directives & cues from every live chat
@@ -34,30 +25,6 @@ impl SheprdWindow {
         let global_modals = self.config.chat.global_modals;
         let progress_pill = self.config.chat.progress_pill;
 
-        let mut pending = Vec::new();
-        for pane in self.chats.panes() {
-            let pane_id = pane.target.pane_id.clone();
-            let snapshot_gen = pane.session.snapshots();
-            let agent = pane.session.transcript().agent.clone();
-            let (workspace_label, workspace_root) = self.workspace_info_for_pane(&pane_id);
-            let mut entries = Vec::new();
-            for (entry_id, revision) in pane.session.keys() {
-                let Some(body) = pane.prepared.body(entry_id) else {
-                    continue;
-                };
-                let (interactions, cues) = extract_interactions(&body);
-                entries.push((entry_id, revision, interactions, cues));
-            }
-            pending.push(PendingPane {
-                pane_id,
-                snapshot_gen,
-                agent,
-                workspace_label,
-                workspace_root,
-                entries,
-            });
-        }
-
         let focused_pane = self
             .live
             .snapshot
@@ -65,7 +32,7 @@ impl SheprdWindow {
             .and_then(|s| s.focused_pane_id.clone());
         let active_window = self.active;
 
-        let Some(store) = (if pending.is_empty() {
+        let Some(store) = (if self.chats.panes().next().is_none() {
             InteractionStore::try_global(cx)
         } else {
             Some(InteractionStore::global(cx))
@@ -75,26 +42,34 @@ impl SheprdWindow {
 
         let mut any_changed = false;
         store.update(cx, |s, cx| {
-            for pane in pending {
-                let is_history = s.begin_pane_sync(&pane.pane_id, pane.snapshot_gen);
-                let presence =
-                    if active_window && focused_pane.as_deref() == Some(pane.pane_id.as_str()) {
-                        Presence::InChat
-                    } else if active_window {
-                        Presence::SameWindowOtherTab
-                    } else {
-                        Presence::OtherApp
+            for pane in self.chats.panes() {
+                let Some(keys) = pane.interaction_keys() else {
+                    continue;
+                };
+                let pane_id = pane.target.pane_id.as_str();
+                let (workspace_label, workspace_root) = self.workspace_info_for_pane(pane_id);
+                s.begin_pane_sync(pane_id, pane.session.snapshots());
+                let presence = if active_window && focused_pane.as_deref() == Some(pane_id) {
+                    Presence::InChat
+                } else if active_window {
+                    Presence::SameWindowOtherTab
+                } else {
+                    Presence::OtherApp
+                };
+                for &(entry_id, revision) in keys {
+                    let Some(body) = pane.prepared.body(entry_id) else {
+                        continue;
                     };
-                for (entry_id, revision, interactions, cues) in pane.entries {
+                    let (interactions, cues) = extract_interactions(&body);
                     any_changed |= s.sync_chat_entry(ChatEntrySync {
                         window_id: win_id,
-                        pane_id: &pane.pane_id,
-                        agent_label: &pane.agent,
-                        workspace_label: &pane.workspace_label,
-                        workspace_root: pane.workspace_root.clone(),
+                        pane_id,
+                        agent_label: &pane.session.transcript().agent,
+                        workspace_label: &workspace_label,
+                        workspace_root: workspace_root.clone(),
                         entry_id,
                         revision,
-                        history: is_history,
+                        origin: pane.session.interaction_origin(entry_id),
                         presence,
                         interactions: &interactions,
                         cues: &cues,

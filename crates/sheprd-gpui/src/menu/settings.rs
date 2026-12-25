@@ -182,7 +182,7 @@ impl SheprdWindow {
                             theme: theme.clone(),
                             error: None,
                         });
-                        crate::caffeine::set_scope(config.status_bar.keep_awake_scope, cx);
+                        crate::caffeine::configure(&config.status_bar, cx);
                         crate::motion::set_power_policy(config.power.still_motion, cx);
                         crate::i18n::follow_config(&config.language, cx);
                         let menus_changed = crate::menus::changed(&this.config, &config);
@@ -212,6 +212,9 @@ impl SheprdWindow {
                         }
                         if config.show_menu_bar != this.config.show_menu_bar {
                             this.menu_bar_visible = config.show_menu_bar;
+                        }
+                        if config.chat.device_view != this.config.chat.device_view {
+                            this.reset_automatic_displays(cx);
                         }
                         this.config = config.clone();
                         // i18n: data

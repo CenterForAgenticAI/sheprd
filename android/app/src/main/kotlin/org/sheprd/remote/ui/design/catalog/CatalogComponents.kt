@@ -448,11 +448,16 @@ internal fun ControlsPage() {
     }
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
+        NextStepPill(org.sheprd.model.NextStep.YES, onSend = {}, onEdit = {}, onDismiss = {}, answer = true)
         NextStepSuggestions(
             listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too").map(NextSuggestion::plain),
             onSend = {},
             onEdit = {},
             onDismiss = {},
+        )
+        NextStepSuggestions(
+            listOf(NextSuggestion.plain("Apply the fix to iOS too")),
+            onSend = {}, onEdit = {}, onDismiss = {}, adding = true,
         )
         ComposerBarSamples()
         org.sheprd.remote.ui.design.ComposerPaletteSample()

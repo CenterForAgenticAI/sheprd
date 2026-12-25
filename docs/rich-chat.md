@@ -16,12 +16,19 @@ render_existing = true
 ```
 
 `[chat] auto_accept = true` opts into auto-accepting permission requests once per session when writable chats attach in this window (default off); later manual toggles win, and read-only observers are skipped.
-When Codex asks for permission to run an MCP tool, Sheprd shows the tool
-and server names. Choose **Allow once** or **Decline** for that call.
-These confirmations always wait for your answer, even with auto-accept on.
+When Codex asks for permission to run an MCP tool, Sheprd shows the question
+with the tool and server names in the details. Choose **Allow once** or
+**Decline** for that call. When Codex offers them, **Allow for this session**
+and **Always allow** let Codex remember your choice for the session or for
+future requests. These confirmations wait for your answer even with
+auto-accept on.
 
 `render_existing` opts into discovery of running Codex and Claude sessions.
-It is disabled by default. The chat header cycles
+It is disabled by default.
+
+With top tabs, a single attached composer chat puts its status in the title
+bar. Click the arrow beside the status to show or hide the chat header.
+Split panes keep separate headers. The layout button in the chat header cycles
 through **Timeline**, **Bubbles**, **Terminal**, **Document**, **Cards**,
 **iMessage**, **iA**, and **OpenCode**. **iA** sets the chat like iA Writer: one
 column at about 70 characters a line, your prompts and the agent's steps as quiet
@@ -40,6 +47,12 @@ messages** at the top on desktop, iOS or Android. One click or tap loads
 pages until you reach an earlier prompt, the available history ends or a
 loading limit is reached. The phone keeps older messages only while you
 have the chat open.
+
+On iOS and Android, **Prompts only** automatically reads back through
+available history, even if the recent messages are all replies. Switch the
+filter off to stop reading back. Beyond the phone’s full message limit,
+older prompts appear as text without their replies. A notice at the top
+indicates when history was trimmed or a [phone limit](ios-app-plan.md) was reached.
 
 Pick one from **View > Agent Layout**, or select a layout directly with:
 
@@ -97,8 +110,8 @@ leave a turn without a dot. A missing dot does not prove that no files changed.
 ## Choosing the agent
 
 The tab strip's **Agent** button (`[chat] launcher = "agent"`, the default)
-starts a chat with the agent you used last, unless plan usage says it is
-short: when its plan has hit a limit, is 80% used, or is half used and on
+normally starts a chat with the agent you used last. By default, when its
+plan has hit a limit, is 80% used, or is half used and on
 pace to run out before it resets, the button starts the installed agent with
 the most room instead, and its tooltip says why. Usage comes from the status
 bar's last reading of the selected host, matched by name (Claude, Codex,
@@ -123,9 +136,16 @@ offers the same choice as the first row of **Ctrl+O**.
 
 Until the first prompt, a line over the composer says why the chat started
 with another agent than the one you used last. Whenever the running agent's
-plan is short and another's is not, the line offers to switch to it in one
-click, which hands that agent the conversation. The
-model stays the agent's own default; pick it from the composer as before.
+plan is short and another agent has room, click **Switch to** beside the
+usage text to hand the conversation to that agent. Clicking the usage text
+itself leaves the agent unchanged. After a switch, the new agent uses its
+default model. You can pick another model in the composer.
+
+Choose **Don’t suggest again** there or turn off **Settings > Chat > Choose
+agents by plan usage** to hide both messages and keep the last agent for
+new chats. If that agent is unavailable, Sheprd uses the first available
+agent. You can still switch manually and see plan usage in the status bar.
+The equivalent command is `sheprd config set chat.usage_suggestions false`.
 
 Chats on an SSH host keep the agent they start with, because the host's own
 `sheprd-acp` may predate switching. So do chats run by an older `sheprd-acp`
@@ -293,10 +313,12 @@ session's own folder, so the current chat keeps running.
 
 A session a chat already runs is marked **Open**, and picking it shows that
 chat, in this window or another, rather than starting a second one on the same
-session; a chat just started for a session holds it until it shows. Claude
-and Codex sessions are listed: the traces index reads only their histories
-(and Pi's, which a chat cannot show yet). The project's sessions are read
-from the whole index, however many newer sessions other projects have.
+session; a chat just started for a session holds it until it shows.
+
+The list includes Claude, Codex, and Pi sessions. Pi continues with the
+session's context, but the new chat doesn't display earlier Pi messages.
+Sheprd searches the whole index for the project's sessions, however many
+newer sessions other projects have.
 Only sessions on this computer are listed, so a chat on an SSH host or
 another machine's Herdr 2 does not offer it.
 
@@ -1007,9 +1029,11 @@ reaches all of them. A host without the program is skipped.
 
 On iOS and Android, tap **+** to browse Commands, Shortcuts and Skills.
 The sheet remembers the last tab. Search matches names and descriptions.
-Type `/` at the start of a draft for grouped suggestions. Pick a shortcut to
-insert its text and edit it before sending. Next suggestions still send in
-one tap. **Manage** opens shortcut settings. The mobile `/status` and
+In a chat, tap a shortcut to send it immediately when the composer is empty.
+If you already have text, photos or context, the shortcut joins the draft.
+Type `/` at the start of a draft for grouped suggestions. Picking a shortcut
+there replaces the query so you can edit the text before sending.
+Next suggestions send in one tap. **Manage** opens shortcut settings. The mobile `/status` and
 `/model` rows open session settings when the agent has no command of its
 own with that name and the setting is available.
 
@@ -1311,14 +1335,20 @@ Tests pass and the branch is pushed.
 ::next Apply the fix to iOS too
 ```
 
-The iPhone and iPad app and the Android app show them above the composer:
-one suggestion as a single button, several as a card with one row each, the
-first one emphasised. Tapping a row sends it as a prompt; long-pressing puts
-it in the composer to edit; ✕ dismisses them all. The desktop chat shows them
-as chips above an empty composer: a click sends one, Option-click puts it in
-the composer, and ✕ dismisses them. Every client hides the lines: the
-desktop chat, the terminal chat view, the phone web app, voice reading, a
-list row's excerpt, and a push's text. The rule for a line
+On iPhone, iPad and Android, a single suggestion appears as a button above
+the composer. Several appear as a card with a row for each suggestion and
+the first one emphasised. Desktop shows the same choices as chips. A tap
+or click sends one suggestion immediately.
+
+To combine suggestions, hold one with your finger or mouse, or Alt-click
+(Option-click on Mac). It goes into the composer. Tap or click any remaining
+**+** choices to append them, one per line, in the order you pick. **Add all**
+inserts all remaining choices in display order. You can edit the message
+before pressing Send. ✕ hides the remaining suggestions and keeps the draft.
+
+The suggestion lines stay hidden in desktop chat, the terminal chat view,
+the phone web app, voice reading, list excerpts, and push notifications.
+The rule for a line
 (`sheprd_chat_protocol::next_step`) is shared by every Rust reader:
 
 - It sits outside a code fence, indented by three spaces at most and no tab,
@@ -1328,6 +1358,20 @@ list row's excerpt, and a push's text. The rule for a line
 - A reply offers its suggestions in the order written, exact repeats
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
+
+A reply that has no `::next` lines and ends with a question offers **Yes**,
+with a thumbs-up, so answering takes one tap. The question counts when the
+reply's last line of prose outside code ends with `?` (or `？`), perhaps
+inside emphasis, parentheses or quotes. A bubble's text counts, without its
+closing `:::`. Blank lines and directive lines such as `::wizz` after it do
+not matter, but a fenced or indented code block or an interaction block
+after it means no Yes. Yes
+comes before the computer's live suggestions, and dismissing it works like
+any other suggestion. The agent's own `::next` lines replace it, so an agent
+asking "A or B?" should offer those choices. [Auto](#auto) never sends Yes
+on its own, a finished turn's push does not offer it, and `/suggestions`
+does not list it. The rule for a line is `next_step::question`, mirrored by
+the iOS and Android apps.
 
 On desktop, type `/suggestions` and press Enter to revisit up to 100 distinct
 suggestions from this chat's loaded messages, newest replies first. They

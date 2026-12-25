@@ -58,7 +58,15 @@ impl SheprdWindow {
         let hover_fill = mix(theme.surface, accent, 24);
         let foreground = theme.foreground;
         let surface = theme.surface;
-        let show_title = f32::from(window.viewport_size().width) >= ORIGIN_TITLE_MIN_WIDTH;
+        // Only abbreviate a creator's prompt when it competes with tabs.
+        // Bottom and hidden strips leave the full header available.
+        let beside_tabs = origin.kind == crate::space_origin::OriginKind::Chat
+            && self
+                .drawn_group_slots()
+                .first()
+                .is_some_and(|first| self.tabs_in_titlebar(first.id, cx));
+        let show_title =
+            !beside_tabs && f32::from(window.viewport_size().width) >= ORIGIN_TITLE_MIN_WIDTH;
         let tooltip_text = match &origin.title {
             Some(title) => fl!(
                 "titlebar-origin-tooltip",
@@ -88,6 +96,7 @@ impl SheprdWindow {
                 .child(
                     div()
                         .id("titlebar-origin")
+                        .map(super::in_bar)
                         .debug_selector(|| "titlebar-origin".into())
                         .role(Role::Button)
                         .aria_label(aria)

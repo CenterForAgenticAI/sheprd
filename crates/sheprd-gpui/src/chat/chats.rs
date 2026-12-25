@@ -76,9 +76,7 @@ pub(crate) struct ChatPane {
     /// Which slash-command completion is selected.
     pub(crate) completion: usize,
     pub(in crate::chat) palette: crate::chat::shortcuts::Palette,
-    /// The agent message whose `::next` suggestions the person put away.
-    pub(crate) next_dismissed: Option<EntryId>,
-    pub(crate) hidden_hints: Vec<String>,
+    pub(crate) next: super::next_steps::State,
     /// Auto: follows the Next suggestions until the pull request is ready.
     pub(crate) autopilot: sheprd_remote_control::control::autopilot::Autopilot,
     pub(crate) composer: Option<Entity<MultilineInput>>,
@@ -174,8 +172,8 @@ pub(crate) struct ChatPane {
     /// closes with [`Menu::Shortcuts`].
     pub(crate) shortcuts: crate::motion::Toggle,
     /// How much of the saved drafts popover shows, as it opens and closes with
-    /// [`Menu::Drafts`].
-    pub(crate) drafts_menu: crate::motion::Toggle,
+    /// [`Menu::Drafts`], and whether its search field stays.
+    pub(crate) drafts_menu: super::view::drafts::DraftsMenu,
     /// Shortcut IDs staged while the palette stays open, recorded
     /// once it closes so MostUsed ordering does not jump rows mid-selection.
     pub(crate) pending_shortcut_uses: Vec<String>,
@@ -293,8 +291,7 @@ impl ChatPane {
             code: Default::default(),
             completion: 0,
             palette: Default::default(),
-            next_dismissed: None,
-            hidden_hints: Vec::new(),
+            next: Default::default(),
             autopilot: Default::default(),
             composer: None,
             long_form: Default::default(),

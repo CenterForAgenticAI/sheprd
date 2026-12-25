@@ -12562,6 +12562,7 @@ dependencies = [
 name = "sheprd-core-client"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "crossbeam-channel",
  "libproc",
  "rustix",
@@ -12747,6 +12748,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
+ "objc2-io-kit",
  "objc2-user-notifications",
  "objc2-virtualization",
  "objc2-web-kit",
@@ -13273,6 +13275,8 @@ dependencies = [
  "listeners",
  "maud",
  "mdns-sd",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "p256 0.14.0",
  "percent-encoding",
  "process-wrap",
@@ -13477,6 +13481,7 @@ dependencies = [
  "sheprd-client",
  "tempfile",
  "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
  "uuid",
  "windows-sys 0.61.2",
 ]

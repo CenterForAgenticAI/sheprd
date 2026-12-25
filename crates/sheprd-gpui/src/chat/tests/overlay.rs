@@ -24,6 +24,8 @@ pub(super) fn open(
     target: ConnectTarget,
 ) -> (Entity<SheprdWindow>, MockPeer, &mut VisualTestContext) {
     let peer = MockPeer::advertising(&[]);
+    // Chats here may dictate and talk; the composer hides both otherwise.
+    cx.update(|cx| crate::voice::setup::set(true, cx));
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
         view.config.features.acp_chats = true;
@@ -103,6 +105,18 @@ pub(super) fn attach_with(
     stream
 }
 
+/// Exercise the disclosure rather than reaching into the pane's UI state.
+pub(super) fn expand_header(
+    view: &Entity<SheprdWindow>,
+    program: &Program,
+    cx: &mut VisualTestContext,
+) {
+    let toggle = cx.debug_bounds("chat-header-actions").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    poll(view, program, cx);
+    assert!(cx.debug_bounds("chat-header").is_some());
+}
+
 #[gpui::test]
 fn a_local_chat_pane_is_drawn_over_its_cells(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
@@ -127,7 +141,23 @@ fn a_local_chat_pane_is_drawn_over_its_cells(cx: &mut TestAppContext) {
     assert_eq!(chat.top(), outer.top());
     assert_eq!(chat.size.width, pane.size.width);
     assert_eq!(chat.bottom(), terminal.top() + pane.bottom());
+    assert!(cx.debug_bounds("chat-header").is_none());
+    assert!(cx.debug_bounds("chat-header-actions").is_some());
+    assert!(cx.debug_bounds("chat-share").is_some());
+    expand_header(&view, &program, cx);
     assert!(cx.debug_bounds("chat-agent").is_some());
+    let toggle = cx.debug_bounds("chat-header-actions").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-header").is_none());
+    view.update(cx, |view, cx| {
+        view.config.header_layout = crate::config::HeaderLayout::TwoRows;
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+    let bar = cx.debug_bounds("titlebar").unwrap();
+    assert!(bar.contains(&cx.debug_bounds("chat-header-actions").unwrap().center()));
+    assert!(cx.debug_bounds("chat-header").is_none());
 }
 
 #[gpui::test]
@@ -206,6 +236,7 @@ fn the_terminal_can_be_shown_instead_and_back(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach(&view, &program, cx);
+    expand_header(&view, &program, cx);
     let button = cx.debug_bounds("chat-terminal").unwrap();
     cx.simulate_click(button.center(), Modifiers::default());
     poll(&view, &program, cx);

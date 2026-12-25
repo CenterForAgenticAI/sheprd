@@ -72,10 +72,19 @@ fn the_title_bar_end_starts_under_the_menu_bar(cx: &mut TestAppContext) {
     let (view, cx) = hosted(cx);
     view.update_in(cx, |view, window, cx| {
         view.menu_bar_visible = true;
+        // One row keeps the menu button in the strip, not above it.
+        let inline = view.region_sizes(window);
+        assert_eq!((inline.menu_bar, inline.header_top), (0., 0.));
+
+        view.config.header_layout = crate::config::HeaderLayout::TwoRows;
         let bar = view.application_bar_height(window);
         let expected = if crate::menus::IN_WINDOW { bar } else { 0. };
         assert!(bar > 0.);
-        assert_eq!(view.region_sizes(window).header_top, expected);
+        let separate = view.region_sizes(window);
+        assert_eq!(
+            (separate.menu_bar, separate.header_top),
+            (expected, expected)
+        );
         view.command(crate::Command::ToggleZenMode, window, cx);
         assert_eq!(view.region_sizes(window).header_top, 0.);
         view.command(crate::Command::ToggleZenMode, window, cx);

@@ -10,6 +10,10 @@ settings-tabs-section-session-restore = セッションの復元
 
 ## Rows.
 
+settings-tabs-header-layout = ヘッダーのレイアウト
+settings-tabs-header-layout-description = 上部のタブをタイトルバー内（1 行）またはその下（2 行）に配置します。
+settings-tabs-one-row = 1 行
+settings-tabs-two-rows = 2 行
 settings-tabs-position-top = 上
 settings-tabs-position-bottom = 下
 # Under each SSH host's scrollback restore switch, which the host names.

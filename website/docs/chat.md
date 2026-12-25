@@ -83,12 +83,18 @@ ANTHROPIC_BASE_URL = "https://llm.example.com"
 ## Starting a chat
 
 - **From a group's menu.** A group's **…** menu lists **New Chat** with one row per agent. A row opens a tab named after the agent in the focused workspace, in the focused pane's folder.
-- **With one click.** Each tab strip offers a button per installed agent that starts its chat in a new tab; **+** still opens a terminal tab. `[chat] launcher` places the buttons: `plus` (the default, sliding out from under **+**), `beside`, `leading`, `trailing`, `button` (one button for the agent last started), or `off`.
+- **With one click.** By default, the **Agent** button beside **+** starts a chat with the last agent you used. If that agent is near its plan limit, Sheprd can start another agent with more capacity. The `[chat] launcher` setting controls which buttons appear. Options include `agent` (the default), `plus` (agents slide out from under **+**), `beside`, `leading`, `trailing`, `button` (one button for the last agent), and `off`. **+** still opens a terminal tab.
 - **From the command line.** `sheprd chat new AGENT` does the same from a pane, and `sheprd-acp claude` starts a chat by hand in any pane. Run by a chat's agent, `sheprd chat new` with no agent starts one like that chat: the same agent, model, thinking level, and permission mode. The chat tells its agent so, so asking it to start an agent in a new workspace gets a chat rather than a terminal agent.
 
 The rows and buttons show once the app has found `sheprd-acp`, first beside its own executable and then on the login shell's `PATH`.
 
 In a Herdr 2 tab, starting a chat splits the pane in use and runs the chat beside it, so a tab can hold several chats along with plain terminals. The chat view comes back after a restart and shows in every window that shows the pane. A chat in a terminal on another machine keeps its terminal view, as does a `sheprd-acp` started by hand in a Herdr 2 pane.
+
+### Plan usage and agent suggestions
+
+When your agent nears its limit, the composer can suggest another agent. Click **Switch to** beside the usage text to switch. Choose **Don’t suggest again** to hide suggestions and stop Sheprd from choosing another agent for new chats based on usage. You can still see usage in the status bar and switch agents manually.
+
+You can also turn **Choose agents by plan usage** on or off in **Settings > Chat**. To turn it off from the command line, run `sheprd config set chat.usage_suggestions false`.
 
 ## Idle chats
 
@@ -169,6 +175,8 @@ Limits:
 
 The header shows how long the running turn has taken, how full the context window is (yellow past 75%, red past 90%), and what the session has cost when the agent reports it. It also stops a turn and switches back to the pane's terminal. Buttons under it pick the agent's model, thinking level, and mode; the gear lists the rest. In the prompt box, `/` completes the agent's commands and Up recalls earlier prompts. During a turn, Enter or Send queues your message for the next turn. To steer an agent that supports it, click the curved arrow on the queued message. Hover over the arrow to see what it does, or click × to withdraw the message.
 
+In the prompt box, press **Cmd-Z** to undo and **Cmd-Shift-Z** to redo (use **Ctrl** on Linux and Windows), or choose **Edit → Undo** or **Edit → Redo**. Undo after sending brings the draft back for editing. It leaves sent and queued messages alone. If a long paste became a `.txt` attachment, undo once to put the text in the box and again to restore the previous draft. If both steps won’t fit in the 4 MiB undo history, undo removes the attachment and keeps the draft.
+
 When a turn finishes, its divider shows how long it took. If the chat recorded a finish time, the divider also shows that time in your local time zone and how long ago it was, such as `1h01 ago`.
 
 ### What the agent is doing
@@ -210,6 +218,8 @@ Besides your words, a chat tells the agent two things it cannot see, in a note a
 Where you cannot open files on the agent's machine, as on a phone, the agent is asked to put pictures in the chat instead of giving a path: it saves a screenshot or a mockup as an image and links it, which attaches the picture to the message. HTML mockups are rendered to screenshots first.
 
 ### Seeing what the agent was told
+
+With a single chat and tabs at the top, click the arrow beside the agent’s status in the title bar to reveal the chat controls. To put tabs below the window controls instead of sharing a row, choose **Settings → Tabs & panes → Header layout → Two rows**. Split panes keep their own chat controls.
 
 **As sent** in a chat's header shows the conversation as the agent received it: above each of your messages, the note that went with it, dimmed and in the terminal font, with **Copy** beside it. When the chat switched agents, the conversation handed to the new one shows there too. A message that went alone shows nothing more. Click **As sent** again to hide the notes. The agent's own system prompt, such as Claude Code's, stays inside the agent, so the chat cannot show it. A chat restored from an agent's log shows the notes the log kept.
 

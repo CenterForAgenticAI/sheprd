@@ -13,6 +13,7 @@ mod components;
 mod controls;
 mod live_buttons;
 mod main_ci;
+mod marks;
 mod merge_now;
 pub(super) mod order;
 mod panels;
@@ -20,7 +21,9 @@ pub(super) mod pull_requests;
 #[cfg(feature = "reviews")]
 mod reviews;
 mod shared;
+mod status;
 mod tabs;
+mod verdict;
 
 use self::{
     activity::{Group, running_height},
@@ -145,6 +148,17 @@ impl SheprdWindow {
             return false;
         }
         chat.rail_state.pinned_open || self.chat_rail_has_view(chat)
+    }
+
+    pub(super) fn rail_displays_pull_request(&self, chat: &ChatPane, url: &str) -> bool {
+        let section = RailSection::PullRequests;
+        !self.chat_rail_uses_luau()
+            && chat.rail_state.tabs.front == crate::chat::rail_tabs::Front::Context
+            && !is_hidden(&self.chat_rail_hidden, section_key(section))
+            && self.chat_rail_fold(chat, section).is_open()
+            && self
+                .chat_own_pull_request(chat)
+                .is_some_and(|pr| pr.url == url)
     }
 
     fn chat_rail_has_view(&self, chat: &ChatPane) -> bool {
@@ -669,7 +683,7 @@ impl SheprdWindow {
                     .into_any_element(),
             );
         } else if visible_count == 0 {
-            body_children.push(self.render_chat_rail_empty().into_any_element());
+            body_children.push(self.render_chat_rail_empty(chat, cx).into_any_element());
         }
 
         let moving = chat.rail_folds.moving(motion::now());

@@ -4,7 +4,7 @@
 //! panes stay aligned to cell rows.
 
 use super::{
-    overlay::{attach_with, open, poll},
+    overlay::{attach_with, expand_header, open, poll},
     terminal_input::observed,
     *,
 };
@@ -91,6 +91,7 @@ fn top_edge_chat_header_is_flush_with_terminal_across_fractional_heights(cx: &mu
         cx,
     );
 
+    expand_header(&view, &program, cx);
     for line_multiple in [None, Some(1.4)] {
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
@@ -150,6 +151,7 @@ fn terminal_padding_applies_cleanly_to_flush_top_chat(cx: &mut TestAppContext) {
         snapshot(cursor(1, 0), vec![agent(1, "Padded.")]),
         cx,
     );
+    expand_header(&view, &program, cx);
     let padding = Padding {
         x: Sides::new(16., 8.).unwrap(),
         y: Sides::new(6., 12.).unwrap(),
@@ -352,15 +354,15 @@ fn chat_switch_and_file_drop_work_in_the_top_remainder_band(cx: &mut TestAppCont
 
     let terminal = cx.debug_bounds("terminal").unwrap();
     let cells = view.read_with(cx, |view, _| view.bounds);
-    let header = cx.debug_bounds("chat-header").unwrap();
+    let chat = cx.debug_bounds("chat-view").unwrap();
     assert!(
         cells.top() > terminal.top() + px(2.),
         "expected a non-zero top remainder above cells"
     );
-    assert_eq!(header.top(), terminal.top());
+    assert_eq!(chat.top(), terminal.top());
 
     // Drop a file directly inside the top remainder band (above `view.bounds.top()`).
-    let in_top_band = point(header.center().x, terminal.top() + px(2.));
+    let in_top_band = point(chat.center().x, terminal.top() + px(2.));
     assert!(in_top_band.y < cells.top());
     let file = PathBuf::from("/work/top-band.png");
     cx.simulate_event(FileDropEvent::Entered {
@@ -378,6 +380,7 @@ fn chat_switch_and_file_drop_work_in_the_top_remainder_band(cx: &mut TestAppCont
 
     // Switching to raw terminal places `chat-switch` flush at the top (with its
     // 6px inset) and clicking it brings the chat back.
+    expand_header(&view, &program, cx);
     let toggle = cx.debug_bounds("chat-terminal").unwrap();
     cx.simulate_click(toggle.center(), Modifiers::default());
     poll(&view, &program, cx);

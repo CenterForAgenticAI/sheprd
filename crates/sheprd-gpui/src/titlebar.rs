@@ -134,6 +134,8 @@ impl SheprdWindow {
         };
         let note =
             unopened.filter(|_| f32::from(window.viewport_size().width) >= UNOPENED_NOTE_MIN_WIDTH);
+        let one_row = self.config.header_layout == crate::config::HeaderLayout::OneRow
+            && self.tab_bar_position() == crate::herdr_settings::TabBarPosition::Top;
         let pr = match checkout_status {
             Some(crate::pull_request::CheckoutStatus::PullRequest(pr)) => Some((
                 format!("#{}", pr.number),
@@ -142,6 +144,7 @@ impl SheprdWindow {
                 pr.deletions,
                 pr.url.clone(),
                 pr.has_details(),
+                self.chat_displays_pull_request(&pr.url, cx),
             )),
             _ => None,
         };
@@ -161,6 +164,7 @@ impl SheprdWindow {
                     button.child(
                         div()
                             .id("titlebar-git-unopened")
+                            .map(in_bar)
                             .debug_selector(|| "titlebar-git-unopened".into())
                             .row()
                             .items_center()
@@ -184,63 +188,78 @@ impl SheprdWindow {
                     )
                 })
                 .map(|button| match pr {
-                    Some((number, color, additions, deletions, url, details)) => button
-                        .child(
-                            div()
-                                .id("titlebar-git-pr-link")
-                                .debug_selector(|| "titlebar-git-pr-link".into())
-                                .row()
-                                .items_center()
-                                .gap(px(4.))
-                                .h(px(24.))
-                                .px(px(6.))
-                                .rounded(px(crate::config::corners::CONTROL))
-                                .cursor_pointer()
-                                .hover(|link| {
-                                    link.bg(background.blend(rgba((theme.foreground << 8) | 0x14)))
-                                })
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.open_url(&url);
-                                })
-                                .child(
-                                    div()
-                                        .debug_selector(|| "titlebar-git-pr".into())
-                                        .text_color(rgb(color))
-                                        .child(number),
-                                )
-                                .child(
-                                    div()
-                                        .debug_selector(|| "titlebar-git-pr-lines".into())
-                                        // A host's report may not say.
-                                        .when(!details, |lines| lines.hidden())
-                                        .row()
-                                        .child(
-                                            div()
-                                                .debug_selector(|| {
-                                                    "titlebar-git-pr-additions".into()
-                                                })
-                                                .text_color(rgb(theme.ink(theme.palette[2])))
-                                                .child(format!(
-                                                    "+{}",
-                                                    crate::sidebar::compact(additions)
-                                                )),
+                    Some((number, color, additions, deletions, url, details, in_rail)) => button
+                        .when(!(in_rail && one_row), |button| {
+                            button.child(
+                                div()
+                                    .id("titlebar-git-pr-link")
+                                    .map(in_bar)
+                                    .debug_selector(|| "titlebar-git-pr-link".into())
+                                    .row()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .h(px(24.))
+                                    .px(px(6.))
+                                    .rounded(px(crate::config::corners::CONTROL))
+                                    .cursor_pointer()
+                                    .hover(|link| {
+                                        link.bg(
+                                            background.blend(rgba((theme.foreground << 8) | 0x14))
                                         )
-                                        .child(div().text_color(rgb(theme.muted)).child("/"))
-                                        .child(
+                                    })
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.open_url(&url);
+                                    })
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "titlebar-git-pr".into())
+                                            .text_color(rgb(color))
+                                            .child(number),
+                                    )
+                                    .when(!in_rail, |link| {
+                                        link.child(
                                             div()
-                                                .debug_selector(|| {
-                                                    "titlebar-git-pr-deletions".into()
-                                                })
-                                                .text_color(rgb(theme.ink(theme.palette[1])))
-                                                .child(format!(
-                                                    "-{}",
-                                                    crate::sidebar::compact(deletions)
-                                                )),
-                                        ),
-                                ),
-                        )
+                                                .debug_selector(|| "titlebar-git-pr-lines".into())
+                                                // A host's report may not say.
+                                                .when(!details, |lines| lines.hidden())
+                                                .row()
+                                                .child(
+                                                    div()
+                                                        .debug_selector(|| {
+                                                            "titlebar-git-pr-additions".into()
+                                                        })
+                                                        .text_color(
+                                                            rgb(theme.ink(theme.palette[2])),
+                                                        )
+                                                        .child(format!(
+                                                            "+{}",
+                                                            crate::sidebar::compact(additions)
+                                                        )),
+                                                )
+                                                .child(
+                                                    div().text_color(rgb(theme.muted)).child("/"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .debug_selector(|| {
+                                                            "titlebar-git-pr-deletions".into()
+                                                        })
+                                                        .text_color(
+                                                            rgb(theme.ink(theme.palette[1])),
+                                                        )
+                                                        .child(format!(
+                                                            "-{}",
+                                                            crate::sidebar::compact(deletions)
+                                                        )),
+                                                ),
+                                        )
+                                    }),
+                            )
+                        })
                         // The pull request's churn is history; the badge
                         // says work is still sitting in the checkout.
                         .when(uncommitted, |button| {
@@ -283,6 +302,7 @@ impl SheprdWindow {
                 .child(
                     div()
                         .id("titlebar-git")
+                        .map(in_bar)
                         .debug_selector(|| "titlebar-git".into())
                         .relative()
                         .row()
@@ -367,6 +387,9 @@ impl SheprdWindow {
                 f32::from(window.viewport_size().width) >= NAVIGATION_MIN_WIDTH,
                 |leading| leading.child(self.navigation(cx)),
             )
+            // A hidden single tab or an activity section has no strip to
+            // carry the one-row menu button.
+            .children(self.application_menu_button(cx))
             .into_any_element();
         render(
             self.fill().tint(bar(self.theme.surface)),
@@ -379,6 +402,25 @@ impl SheprdWindow {
                 .flex_1()
                 .min_w_0()
                 .h_full()
+                .row()
+                .items_center()
+                .when(
+                    self.config.header_layout == crate::config::HeaderLayout::TwoRows,
+                    |center| {
+                        center.when_some(self.git.tracked(), |center, input| {
+                            center.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .ps(px(12.))
+                                    .text_font(&self.config.ui)
+                                    .text_size(px(self.config.ui.size))
+                                    .text_color(rgb(self.theme.subtext()))
+                                    .child(crate::notifications::safe_text(&input.branch, 120)),
+                            )
+                        })
+                    },
+                )
                 .when(self.config.usage.topbar, |center| {
                     center.child(status::render(&self.live, &self.config.ui, &self.theme))
                 }),
@@ -389,6 +431,7 @@ impl SheprdWindow {
     pub(crate) fn sidebar_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("toggle-sidebar")
+            .map(in_bar)
             .debug_selector(|| "toggle-sidebar".into())
             .role(Role::Button)
             .aria_label(fl!("titlebar-sidebar"))
@@ -429,6 +472,7 @@ impl SheprdWindow {
             .row()
             .flex_none()
             .items_center()
+            .children(self.render_titlebar_chat(cx).map(in_bar))
             .children(self.render_origin_button(window, cx))
             .children(self.render_git_button(window, cx))
             .children(self.remote_indicator(cx))
@@ -444,6 +488,7 @@ impl SheprdWindow {
                     .child(
                         div()
                             .id("titlebar-avatar")
+                            .map(in_bar)
                             .role(Role::Button)
                             .aria_label(if let Some(message) = &rate_limit {
                                 message.clone()
@@ -600,6 +645,11 @@ fn bar_content(background: Hsla, leading: Option<AnyElement>) -> Stateful<Div> {
 /// nothing else to move it. A server-drawn frame moves the window from its own
 /// title bar, so there `area` is left alone—unless the user has enabled window
 /// controls, which implies they may hide the WM's title bar.
+///
+/// Windows moves a window only from an area its hit test calls a caption, and
+/// then drags, zooms and shows the window menu by itself. GPUI cannot tell
+/// there whether the frame is hidden, as Moonframe hides it, so `area` is
+/// always one.
 pub(crate) fn movable<E: InteractiveElement>(area: E, window: &Window) -> E {
     movable_with_controls(area, window, false)
 }
@@ -611,6 +661,9 @@ pub(crate) fn movable_with_controls<E: InteractiveElement>(
     window: &Window,
     controls_enabled: bool,
 ) -> E {
+    if cfg!(windows) {
+        return area.window_control_area(WindowControlArea::Drag);
+    }
     let client = decorations::client(window);
     if !cfg!(target_os = "macos") && !client && !controls_enabled {
         return area;
@@ -631,6 +684,16 @@ pub(crate) fn movable_with_controls<E: InteractiveElement>(
         })
     } else {
         area
+    }
+}
+
+/// Marks a control inside a [`movable`] bar. On Windows it covers the bar's
+/// caption area, so the pointer over it reaches the control and not the frame.
+pub(crate) fn in_bar<E: InteractiveElement>(control: E) -> E {
+    if cfg!(windows) {
+        control.block_mouse_except_scroll()
+    } else {
+        control
     }
 }
 

@@ -289,6 +289,7 @@ fn format_time_label(
 struct AgentRowMeta<'a> {
     status: AgentStatus,
     summary: agent_summary::AgentSummary,
+    pane: Option<String>,
     show_state: bool,
     unread: bool,
     drafted: bool,
@@ -332,7 +333,7 @@ fn agent_state(agent: &Listed<'_>, meta: AgentRowMeta<'_>) -> Value {
         "kind": agent.identity(),
         "name": agent.name(),
         "pane": agent.id(),
-        "pane_name": agent.pane(),
+        "pane_name": meta.pane,
         "project_id": meta.project.map(|p| p.project_id.as_str()),
         "project_name": meta.project.map(|p| p.project_name.as_str()),
         "show_backend": if meta.hide_host {
@@ -455,7 +456,7 @@ impl SheprdWindow {
     /// Whether a host's state may have changed; see [`Stamp`].
     pub(crate) fn hosted_stamp(&self, cx: &App) -> Stamp {
         Stamp {
-            agent_activity: self.hosted_agent_activity_stamp(),
+            agent_activity: self.hosted_agent_activity_stamp(cx),
             agent_read: self.agent_read.clone(),
             agent_sort: self.agent_sort,
             agents_list: self.hosted_agents_list(),
@@ -512,9 +513,22 @@ impl SheprdWindow {
 
     /// Cheap fingerprint of live chat summaries and herdr-core terminal titles.
     /// Allocates nothing so it is safe to run on every window notification.
-    fn hosted_agent_activity_stamp(&self) -> u64 {
+    fn hosted_agent_activity_stamp(&self, cx: &App) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut stamp = self.core_terminals.titles_stamp();
+        // A rename in another window can change a row without changing
+        // this window's cached tabs, or even restoring the tab here.
+        if let Some(store) = cx.try_global::<crate::browser::Store>() {
+            let mut saved = DefaultHasher::new();
+            for tab in store.tabs() {
+                if let Some(crate::browser::Location::CoreTerminal { names, .. }) = &tab.location
+                    && !names.is_empty()
+                {
+                    (tab.id.number(), names).hash(&mut saved);
+                }
+            }
+            stamp = stamp.wrapping_add(saved.finish());
+        }
         for pane in self.chats.panes() {
             let mut hasher = DefaultHasher::new();
             (
@@ -526,27 +540,6 @@ impl SheprdWindow {
             stamp = stamp.wrapping_add(hasher.finish());
         }
         stamp
-    }
-
-    /// The user-assigned name of a `herdr-core` split pane, if any: first from
-    /// the live tab's `shown.names`, falling back to its saved `Store` entry
-    /// when the tab has not yet been opened in this window.
-    fn hosted_core_pane_label(&self, agent: &Listed<'_>, cx: &App) -> Option<String> {
-        let Listed::Core(core) = agent else {
-            return None;
-        };
-        let tab = crate::browser::TabId::from(core.agent.tab.parse::<u64>().ok()?);
-        let terminal = sheprd_backend::TerminalId::new(core.agent.pane.as_str()).ok()?;
-        if let Some(name) = self.core_terminals.pane_name(tab, &terminal) {
-            return Some(name.to_owned());
-        }
-        let store = cx.try_global::<crate::browser::Store>()?;
-        let Some(crate::browser::Location::CoreTerminal { names, .. }) =
-            store.get(tab)?.location.as_ref()
-        else {
-            return None;
-        };
-        names.get(&terminal).cloned()
     }
 
     /// Every listed device's agents in the order the agents list paints them,
@@ -595,7 +588,7 @@ impl SheprdWindow {
                 let project =
                     project_meta.get(&(endpoint.id.clone(), agent.workspace().to_owned()));
                 let status = self.listed_status(index, &agent);
-                let core_label = self.hosted_core_pane_label(&agent, cx);
+                let core_label = self.core_agent_pane_name(&agent, cx);
                 let transcript = self
                     .listed_chat_pane(index, &agent)
                     .filter(|pane| pane.session.synced())
@@ -607,6 +600,7 @@ impl SheprdWindow {
                     AgentRowMeta {
                         status,
                         summary,
+                        pane: agent.pane(core_label),
                         show_state: shows,
                         unread,
                         drafted,
@@ -623,11 +617,10 @@ impl SheprdWindow {
             .collect()
     }
 
-    /// Whether the sidebar shows the agents list: agents shown, and listed
-    /// apart rather than under their workspaces.
+    /// Whether the sidebar shows the agents list, as the native sidebar
+    /// decides it (`agents_panel_shown`).
     fn hosted_agents_list(&self) -> bool {
-        self.config.show_agents
-            && self.config.agents_placement == crate::config::AgentsPlacement::Panel
+        self.agents_panel_shown()
     }
 
     /// Serializes the latest explicit native left-sidebar click for 3-Pane
@@ -702,10 +695,11 @@ impl SheprdWindow {
     /// The window's state for a host's layout.
     pub(crate) fn hosted_state(&self, cx: &App) -> HostedState {
         let counts = self.activity_counts(cx);
+        let reveal = self.activity_reveal(cx);
         let panels: Vec<Value> = ActivityPanel::ALL
             .iter()
             .copied()
-            .filter(|panel| self.activity_panel_listed(*panel))
+            .filter(|panel| self.activity_panel_in_bar(*panel, &reveal, cx))
             .map(|panel| {
                 json!({
                     "count": counts.of(panel).filter(|count| *count > 0),
@@ -784,6 +778,12 @@ impl SheprdWindow {
                 "layout": layout_state(self.config.layout.mode.name(), &self.hosted_metrics()),
                 "connected": self.live.status.is_connected(),
                 "moonframe_tools": self.config.features.moonframe_tools,
+                "project_size": {
+                    "green": self.config.project_size.green,
+                    "yellow": self.config.project_size.yellow,
+                    "orange": self.config.project_size.orange,
+                    "red": self.config.project_size.red,
+                },
                 "details_visible": self.details_position.visible(),
                 "details_left": self.details_position == crate::preferences::DetailsPosition::Left,
                 "panel": panel_id(self.activity_panel()),

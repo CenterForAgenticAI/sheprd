@@ -175,7 +175,7 @@ scrollbar_width = 6
 # Always fits the hover thumb plus its 2 px inset. Excludes terminal panes.
 scrollbar_grab_width = 16
 # Linux only: draw minimize, maximize, and close buttons at the right end of the
-# menu bar. Defaults to false on Omarchy, which adds its own controls to
+# header or menu bar. Defaults to false on Omarchy, which adds its own controls to
 # floating windows, and true elsewhere on Linux.
 # On Wayland without server-side decorations (GNOME), buttons are always shown
 # regardless of this setting.
@@ -186,11 +186,10 @@ scrollbar_grab_width = 16
 # see all Sheprd windows and record keystrokes, including terminal passwords.
 use_xwayland = false
 
-# Linux and Windows: the row of menus at the top of the window, also under
-# Settings > General. false opens windows without it; Terminal > Toggle Menu
-# Bar, or a `toggle_menu_bar` binding, hides or shows it for the session. While
-# hidden, F10 opens the menus over the window and any window controls move to
-# the title bar.
+# Linux and Windows: show the Menu button beside top tabs in one-row mode,
+# or a menu bar otherwise. Also under Settings > General. Terminal > Toggle
+# Menu Bar, or a `toggle_menu_bar` binding, toggles it for the session. F10
+# opens the menus over the window even when the button or bar is hidden.
 # show_menu_bar = true
 
 # Focus split terminal panes on hover in the active window, without clicking.
@@ -242,6 +241,9 @@ layout = "normal"
 # between tabs), or "compact" (icons only, the chosen tab named). View > Tab
 # Layout lists them all.
 tab_layout = "classic"
+# Header layout for top tabs: "one-row" shares the title bar with tabs;
+# "two-rows" gives tabs their own row below the window controls.
+header_layout = "one-row"
 # Settings > Tabs > Terminal backend accepts "herdr", "herdr-core", or "tmux" in tmux-enabled builds.
 # It applies to new terminals. Each saved pane reattaches to its original server.
 # terminal_backend = "tmux"
@@ -465,6 +467,14 @@ project_roots = []
 
 # Preferences offers a searchable picker for all four families together or each row.
 # Platform default removes the local family override; fallback cascades remain active.
+[project_size]
+# The Details project-size pill, in megabytes: gray below green, then green,
+# yellow, orange, and red from red up. Bands must stay increasing.
+# green = 100
+# yellow = 500
+# orange = 1000
+# red = 2000
+
 [sidebar]
 # Additional open folders whose direct child projects form a foldable group.
 # workspace_groups = ["~/Projects"]
@@ -670,6 +680,11 @@ message_effects = true
 # ::wizz, in percent of the widest shake (0-100). 0 keeps the chat still.
 # Settings > Chat edits this.
 # wizz_shake = 30
+# When a chat uses Android tools such as adb, show a device button ("button"),
+# open the live screen automatically ("auto"), or skip detection ("off").
+# An explicit sheprd display open works in every mode.
+device_view = "button"
+
 # Opt in to auto-accept permission requests when writable chats attach (default off).
 # Applied once per session in this window; later manual toggles win. Read-only chats are skipped.
 # auto_accept = false
@@ -702,12 +717,19 @@ message_effects = true
 # auto_convert = false
 #
 # Where tab strips offer a one-click chat with each installed agent; "+" keeps
-# opening a terminal tab in every placement. "plus" (the agents slide out
+# opening a terminal tab in every placement. "agent" (the default, a single
+# Agent button after "+"), "plus" (the agents slide out
 # beside "+" under the pointer), "beside" (right after "+"), "leading" (before
 # the tabs), "trailing" (at the strip's right end), "button" (one button for
 # the agent last started, the others sliding out beside it), or "off".
-# Settings > General edits this while ACP chats are on.
-# launcher = "plus"
+# Settings > Chat edits this while ACP chats are on.
+# launcher = "agent"
+#
+# When an agent nears its plan limit, suggest a switch in the composer and
+# let the Agent button start new chats with another agent. Turn this off to
+# keep the last agent without hiding usage in the status bar. Settings > Chat.
+# Command line: sheprd config set chat.usage_suggestions false
+usage_suggestions = true
 #
 # The installed agents local chats offer, by name: "antigravity", "claude",
 # "codex", "copilot", "gemini", "kimi", "muse", "opencode", or "pi". Left out
@@ -977,6 +999,11 @@ message_effects = true
 # lets the display sleep and lock. A cup already on keeps its scope until it is
 # turned off and on again.
 # keep_awake_scope = "display"
+# macOS: after this many minutes without keyboard, mouse or trackpad input, a
+# cup keeping the display on dims every display, external ones too, until the
+# next input. Not while another app keeps the display on, such as a video.
+# 0 never dims.
+# keep_awake_dim_minutes = 10
 # Start an indefinite keep-awake hold automatically when Sheprd launches.
 # keep_awake_on_launch = false
 # Buttons: "label" for icon and name, "icon" for the icon alone, or "hidden".
@@ -1059,6 +1086,12 @@ message_effects = true
 # Open a space's menu when the pointer rests on its sidebar row, without a
 # right click. Moving the pointer anywhere but into that menu closes it again.
 # sidebar_hover_menu = false
+
+# Index agent sessions for search, usage and resume. Turn off replication
+# alone to keep indexing locally without exchanging history with peers.
+[traces]
+enabled = true
+replicate = true
 
 # Plan usage of AI services in the status bar, for the selected host. A
 # service shows when its sign-in is found: an agent's own login on that host

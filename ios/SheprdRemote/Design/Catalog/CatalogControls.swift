@@ -7,7 +7,8 @@ import SwiftUI
 struct CatalogControls: View {
     @State private var range: ClosedRange<Int>? = 7...10
     @State private var browsing = false
-    @State private var tab = ComposerChoice.Tab.commands
+    @State private var tab = ComposerChoice.Tab.shortcuts
+    @State private var paletteDraft = ""
     @State private var query = ""
     @State private var filters: Set<String> = ["Unread"]
     @State private var view = "Pull requests"
@@ -109,13 +110,26 @@ struct CatalogControls: View {
                     ChangedFile(path: "retry.test.ts", status: .added, added: 12, removed: 0, shown: .text)
                 ], total: 2)) { _ in 1 }
             }
-            Button("Browse composer actions") { browsing = true }
-                .sheet(isPresented: $browsing) {
-                    ComposerPalette(agent: "Codex", choices: ComposerChoice.choices(
-                        commands: [SlashCommand(name: "skill:pdf", description: "Read PDFs")],
-                        shortcuts: [.proceed], session: true, model: true),
-                        full: false, paste: true, context: true, busy: false, tab: $tab) { _ in browsing = false }
+            CatalogSection(title: "Composer actions", note: "Preview the send and insert arrows. Nothing is sent.") {
+                Button("Shortcuts in an empty composer") {
+                    paletteDraft = ""
+                    tab = .shortcuts
+                    browsing = true
                 }
+                Button("Shortcuts with a draft") {
+                    paletteDraft = "Check the tests first."
+                    tab = .shortcuts
+                    browsing = true
+                }
+            }
+            .sheet(isPresented: $browsing) {
+                ComposerPalette(agent: "Codex", choices: ComposerChoice.choices(
+                    commands: [SlashCommand(name: "skill:pdf", description: "Read PDFs")],
+                    shortcuts: [.proceed], session: true, model: true),
+                    full: false, paste: true, context: true, busy: false, tab: $tab,
+                    sendsImmediately: { $0.sendsImmediately(draft: paletteDraft, hasAttachments: false, canSend: true) }
+                ) { _ in browsing = false }
+            }
             CatalogSection(title: "Composer", note: "One capsule: attach, the field, then mic and talk, send, or stop as the draft and the agent allow.") {
                 HStack(alignment: .bottom, spacing: 2) {
                     IconCircleButton(systemImage: "plus", label: "Attach", inline: true) {}
@@ -143,13 +157,18 @@ struct CatalogControls: View {
                 QuestionFileRow(name: "map.csv", status: "Uploading…") {}
                 QuestionFileRow(name: "notes.txt", status: "Not uploaded") {}
             }
-            CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit. A suggested text shortcut shows its label and sends its text.") {
+            CatalogSection(title: "Next step", note: "Tap to send, hold to start a draft, then tap to add more. A suggested text shortcut shows its label and sends its text. A reply that ends with a question and suggests nothing offers Yes, with a thumbs-up.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
+                NextStepPill(text: NextStep.yes, answer: true, send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: TextShortcut.proceed.label, shortcut: true, send: {}, edit: {}, dismiss: {})
                 NextStepCard(
                     suggestions: ["Commit and open a PR", "shortcut:\(TextShortcut.proceed.id)", "Apply the fix to iOS too"]
                         .compactMap { NextStep.Suggestion(text: $0, shortcuts: [.proceed]) },
                     send: { _ in }, edit: { _ in }, dismiss: {}
+                )
+                NextStepCard(
+                    suggestions: ["Apply the fix to iOS too"].compactMap { NextStep.Suggestion(text: $0, shortcuts: []) },
+                    adding: true, send: { _ in }, edit: { _ in }, dismiss: {}
                 )
             }
             CatalogSection(title: "Plan credit", note: "A model suggested for the draft above the composer, which Use sends and nothing switches on its own; one prompt, the chat, and the last hour under it. The pickers show each other choice's factor: cheaper, dearer, about the same.") {

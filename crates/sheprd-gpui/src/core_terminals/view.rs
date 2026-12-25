@@ -4,6 +4,7 @@
 
 mod accessibility;
 mod cells;
+mod composition;
 mod copy_mode;
 mod find;
 mod history;
@@ -101,6 +102,8 @@ pub(crate) struct PaneLook {
 }
 
 pub(crate) struct CoreTerminalView {
+    /// Ends a composition when the keyboard goes elsewhere.
+    blur: Option<Subscription>,
     /// Foreground push-wake task driven by the worker's mailbox notifier.
     _wake: Task<()>,
     /// Where the cells were last painted, for the IME's candidate window.
@@ -152,6 +155,9 @@ pub(crate) struct CoreTerminalView {
     quote_ready: Option<Result<String, super::Error>>,
     /// Text an IME is composing; committed text goes to the terminal.
     marked: String,
+    /// The IME's caret or the clause it is converting, in UTF-16 units of
+    /// `marked`.
+    marked_selection: Option<Range<usize>>,
     /// The last history request's ID.
     next_request: u64,
     /// A mirror's view: it watches and never types.
@@ -232,6 +238,7 @@ impl CoreTerminalView {
         let owner = cx.weak_entity();
         let cells = cx.new(|_| cells::CellsView::new(owner, painter));
         Self {
+            blur: None,
             _wake: wake,
             bounds: None,
             cells,
@@ -258,6 +265,7 @@ impl CoreTerminalView {
             quoting: None,
             quote_ready: None,
             marked: String::new(),
+            marked_selection: None,
             next_request: 0,
             observe,
             pane: None,
@@ -603,6 +611,7 @@ impl Focusable for CoreTerminalView {
 impl Render for CoreTerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.report_focus(window);
+        self.watch_blur(window, cx);
         let entity = cx.entity();
         let fitting = entity.clone();
         let mut highlights = self.find_highlights();
@@ -611,6 +620,10 @@ impl Render for CoreTerminalView {
         let find_bar = self.render_find(cx);
         let copy_badge = self.render_copy_mode(cx);
         let uploads = self.render_uploads(cx);
+        // One moment for both, so the composition stays on the cursor's row
+        // while the cells slide.
+        let now = crate::motion::now();
+        let composition = self.render_composition(now, cx);
         let link_rows = self.link_rows();
         let on_link = !link_rows.is_empty();
         let pane = self.pane;
@@ -618,7 +631,7 @@ impl Render for CoreTerminalView {
         let focus = self.focus.clone();
         let status = self.status();
         let selecting = self.press == Some(pointer::Press::Selecting);
-        let sliding = self.sliding(crate::motion::now());
+        let sliding = self.sliding(now);
         if sliding.is_some() {
             window.request_animation_frame();
         }
@@ -680,6 +693,7 @@ impl Render for CoreTerminalView {
                 )
                 .size_full(),
             )
+            .children(composition)
             .when(self.stale, |body| {
                 body.child(div().absolute().inset_0().bg(background.opacity(STALE_DIM)))
             })
@@ -799,10 +813,9 @@ impl EntityInputHandler for CoreTerminalView {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let text: Vec<u16> = self.marked.encode_utf16().collect();
-        let range = range.start.min(text.len())..range.end.min(text.len());
-        *adjusted = Some(range.clone());
-        Some(String::from_utf16_lossy(&text[range]))
+        let (text, range) = crate::text_editing::utf16_slice(&self.marked, range);
+        *adjusted = Some(range);
+        Some(text.to_owned())
     }
 
     fn selected_text_range(
@@ -811,9 +824,11 @@ impl EntityInputHandler for CoreTerminalView {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let end = self.marked.encode_utf16().count();
         Some(UTF16Selection {
-            range: end..end,
+            range: crate::text_editing::composition_selection(
+                &self.marked,
+                self.marked_selection.as_ref(),
+            ),
             reversed: false,
         })
     }
@@ -823,8 +838,7 @@ impl EntityInputHandler for CoreTerminalView {
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.marked.is_empty() {
-            self.marked.clear();
+        if self.clear_composition() {
             cx.notify();
         }
     }
@@ -836,8 +850,7 @@ impl EntityInputHandler for CoreTerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let had_marked = !self.marked.is_empty();
-        self.marked.clear();
+        let had_marked = self.clear_composition();
         if self.copy_mode_active() {
             self.copy_mode_text(text, window, cx);
             cx.notify();
@@ -855,33 +868,32 @@ impl EntityInputHandler for CoreTerminalView {
         &mut self,
         _: Option<Range<usize>>,
         text: &str,
-        _: Option<Range<usize>>,
+        selected: Option<Range<usize>>,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Copy mode has no composition: a key it does not know types nothing.
+        if self.copy_mode_active() {
+            return;
+        }
+        // The composition shows at the cursor, so it brings back the live
+        // screen, as the typing it commits to does.
+        if !text.is_empty() && self.screen.history.offset != 0 {
+            self.scroll_history(0);
+        }
         self.marked = text.into();
+        self.marked_selection = selected;
         cx.notify();
     }
 
-    /// The cursor's cell, so the IME's candidate window opens beside it.
     fn bounds_for_range(
         &mut self,
-        _: Range<usize>,
+        range: Range<usize>,
         _: Bounds<Pixels>,
-        _: &mut Window,
-        _: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let bounds = self.bounds?;
-        let cursor = self.screen.frame.as_ref()?.cursor.as_ref()?;
-        let origin = bounds.origin
-            + point(
-                px(f32::from(cursor.x) * self.look.cell_width),
-                px(f32::from(cursor.y) * self.look.cell_height),
-            );
-        Some(Bounds::new(
-            origin,
-            size(px(self.look.cell_width), px(self.look.cell_height)),
-        ))
+        self.composition_range(range, window, cx)
     }
 
     fn character_index_for_point(

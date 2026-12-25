@@ -48,6 +48,11 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
             || (!inline && detail.localizedCaseInsensitiveContains(query))
     }
 
+    /// A slash query counts as a draft, so completing one always leaves the text editable.
+    public func sendsImmediately(draft: String, hasAttachments: Bool, canSend: Bool) -> Bool {
+        shortcut != nil && canSend && draft.isEmpty && !hasAttachments
+    }
+
     /// Codex accepts these two commands only as the whole prompt.
     public func applying(to draft: String, agent: String, hasAttachments: Bool = false) -> String? {
         let query = Self.slashQuery(draft)

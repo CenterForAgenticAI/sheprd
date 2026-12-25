@@ -37,6 +37,43 @@ exchange its redacted session records automatically; previously replicated
 sessions remain readable when their source is offline. Nothing is published
 to a public server.
 
+## Controlling indexing and sharing
+
+Both switches default to true. Choose one of these commands on each computer:
+
+- `sheprd config set traces.enabled false` stops the background indexer and all
+  Traces exchanges. Search, Usage's Cost, Tokens and You pages, and session
+  resume lose access to the index. Plan limits and machine metrics still work.
+- `sheprd config set traces.replicate false` keeps local indexing, search,
+  usage and resume. It stops incoming and outgoing exchanges and stops adding
+  records to the replication journal.
+
+The same options live under `[traces]` in `config-gpui.local.toml`. The desktop
+reloads changes automatically. Each `sheprd-acp` command reads the settings
+when it starts, so restart a standalone `traces watch` after changing them.
+With either switch off, `traces exchange` exits successfully without opening
+the database or returning any history. An open exchange stream rechecks
+these settings before processing each new request.
+
+Neither switch deletes existing history here or on other computers. Use
+`sheprd config unset traces.enabled` or `sheprd config unset traces.replicate`
+to restore the default. Indexing catches up from the agents' files when it
+resumes. **Re-enabling replication shares indexed history, including sessions
+that changed while replication was off.**
+
+The watcher parses and redacts new lines as they arrive, then commits small
+updates together within five seconds. Large bursts are split into bounded
+transactions. On normal quit the desktop wakes the watcher to flush pending
+updates. A settings change cancels the old batch. After an interruption, the
+next scan continues from the last committed file offsets.
+
+The desktop writer checkpoints the SQLite write-ahead log at about 32 MiB
+or five minutes after the first pending write, whichever comes first. It
+retries if an active reader holds a snapshot and truncates the log on clean
+shutdown when readers permit.
+Quiet rescans check whether the database changed before reloading sessions.
+The desktop reads the daily message chart only while Traces is open.
+
 ## Agents running at once
 
 The first chart shows the highest number of sessions active at the same instant
@@ -84,14 +121,48 @@ from zero; rebuilding a source index preserves its current native files over
 older replicated contents. Schema-1 indexes are migrated and their existing
 history is made available for replication.
 
-The new schema is version 4 (replication protocol 3); older builds refuse it rather than guessing its
-contents. Version 4 adds each model reply's token usage (see [Usage](usage.md));
-files indexed by an older build are read once more for their usage, and records
-carry it to peers, so replicated history gains it as each source upgrades. The UI reports waiting, synchronizing, caught-up, and failed states
-for connected routes; `sheprd ui traces --json` reads the same prepared status.
-An incoming exchange from another process becomes visible
-on the receiving app's next local watcher refresh (at most 30 seconds while idle).
-The replication journal currently has no compaction or retention policy.
+Schema 5 uses replication protocol 3. An older helper can still exchange data
+from its own index, but cannot open a schema-5 file. Version 4 introduced
+per-reply [usage](usage.md). Files indexed by an older build are read once more
+for their usage, which reaches peers as each source upgrades.
+
+The UI reports waiting, synchronizing, caught-up, and failed states for
+connected routes. `sheprd ui traces --json` reads the same prepared status.
+An incoming exchange from another process becomes visible on the receiving
+app's next local watcher refresh (at most 30 seconds while idle).
+
+### Journal retention and recovery
+
+The journal keeps session metadata, usage and the exact event sequence numbers
+in each change. Export reads the redacted text from `events`. A replacement
+preserves the previous text for outstanding deliveries before reusing those
+sequence numbers. Forwarded records whose text differs from the local index
+also keep their original content until pruned.
+
+Each exchange records progress in both directions. The caller commits its
+cursor with the imported reply. The server counts the next pull as an
+acknowledgement only at a batch boundary it offered to that caller. A new
+receiver UUID identifies each handshake. The server tracks up to 256 incoming
+streams. Eviction or an expired cursor starts a fresh handshake.
+
+- Writes and exchanges remove the prefix acknowledged by every tracked peer.
+  Without a peer, the journal remains available up to the limits below.
+- The oldest entries also expire after **30 days** or when serialized journal
+  payloads exceed **32 MiB**. Migration dates existing rows from the upgrade.
+  These limits exclude the searchable index, SQLite overhead, the WAL and
+  one retry page per recovering stream. Session history, generation stamps
+  and origin high-water marks survive pruning.
+- A new or lagging peer missing the prefix receives current sessions, events
+  and usage in pages, then changes made during the scan. A lost reply can
+  replay the pending page. Each recovery stream uses a new origin and
+  consecutive sequence numbers. Protocol 3 requires consecutive logical
+  clock advances, so large histories can need additional metadata-only
+  batches before event delivery. Recovery restarts if the tail expires.
+- SQLite reclaims up to 64 free pages per incremental vacuum pass. Enabling
+  incremental vacuum on an older database without pointer maps requires a
+  one-time full SQLite rebuild on writable open. Allow temporary disk space
+  for that rebuild and migration. Failed journal conversions roll back and
+  retry on the next writable open.
 
 Event text and titles pass through the diagnostics redactor before storage.
 Structured tool data and JSON-encoded arguments are scrubbed recursively before
@@ -148,7 +219,7 @@ batches are capped at 64 records and 512 KiB of serialized record data.
   spaces** field queries `events_fts` across synced hosts, while the Traces
   page's own filter still searches session metadata.
 - Pagination beyond the displayed session/event limits.
-- Retention, journal compaction, and a delete-everywhere operation with durable
+- Session expiry and a delete-everywhere operation with durable
   deletion records. Disconnecting or deleting a source file does not remove
   copies already replicated to another host.
 - Per-session replication exclusions, public/link sharing, and additional agent

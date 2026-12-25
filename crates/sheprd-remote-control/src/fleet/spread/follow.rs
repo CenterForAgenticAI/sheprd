@@ -76,6 +76,7 @@ impl Drop for Registered<'_> {
         {
             shared.streams.remove(&self.peer);
             shared.below.remove(&self.peer);
+            shared.said.remove(&self.peer);
             if shared
                 .roster
                 .as_ref()
@@ -154,6 +155,18 @@ pub(super) async fn run(
         () = drain(queued, &mut writer) => {}
         () = session(fleet, serving, peer, outbound, &mut reader, &outbox, &mut followed) => {}
     }
+    if followed {
+        // The peer may come back updated: what it ran no longer counts as
+        // known until it says so again.
+        let mut shared = fleet.peers.shared();
+        if shared
+            .streams
+            .get(&peer)
+            .is_none_or(|stream| stream.id == id)
+        {
+            shared.direct.remove(&peer);
+        }
+    }
     followed
 }
 
@@ -202,6 +215,7 @@ async fn session(
                 let ok = match message {
                     Message::Hello { digest, level: said_level, locators } => {
                         fleet.peers.heard(peer, said_level);
+                        fleet.peers.said(peer, digest);
                         given.clear();
                         *followed = true;
                         let ok = answer(fleet, serving, peer, outbox, digest, &locators, &mut said);

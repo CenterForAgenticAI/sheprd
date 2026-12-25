@@ -1,4 +1,4 @@
-use crate::chat::next_steps::{Chip, chips, offer, steps};
+use crate::chat::next_steps::{Chip, asks, chips, offer, steps};
 use sheprd_chat_protocol::{Entry, EntryId, EntryKind, Status, Transcript};
 use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
 
@@ -330,6 +330,32 @@ mod window {
         poll(&view, &program, cx);
         assert!(cx.debug_bounds("chat-next-1").is_some());
         let chip = cx.debug_bounds("chat-next-1").unwrap();
+        cx.simulate_click(
+            chip.center(),
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        );
+        let draft = |cx: &gpui::VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                view.chats
+                    .panes()
+                    .next()
+                    .unwrap()
+                    .composer
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .text()
+                    .to_owned()
+            })
+        };
+        assert_eq!(draft(cx), "Run it");
+        cx.simulate_keystrokes(crate::actions::HISTORY_KEYS[0]);
+        assert_eq!(draft(cx), "");
+        poll(&view, &program, cx);
+        let chip = cx.debug_bounds("chat-next-1").unwrap();
         cx.simulate_click(chip.center(), Modifiers::default());
         match read(&mut stream) {
             Some(ClientMessage::Command {
@@ -344,6 +370,80 @@ mod window {
         // Gone before the prompt reaches the transcript: no second send.
         poll(&view, &program, cx);
         assert!(cx.debug_bounds("chat-next-steps").is_none());
+    }
+
+    #[gpui::test]
+    fn holding_then_clicking_combines_suggestions_until_enter(cx: &mut TestAppContext) {
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let mut stream = attach_with(&view, &program, offered(), cx);
+        let run = cx.debug_bounds("chat-next-1").unwrap().center();
+        cx.simulate_mouse_down(run, gpui::MouseButton::Left, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.simulate_mouse_up(run, gpui::MouseButton::Left, Modifiers::default());
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-1").is_none());
+        assert!(cx.debug_bounds("chat-next-all").is_none());
+        let commit = cx.debug_bounds("chat-next-0").unwrap().center();
+        cx.simulate_click(commit, Modifiers::default());
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+        cx.simulate_input(" please");
+        cx.simulate_keystrokes("enter");
+        match read(&mut stream) {
+            Some(ClientMessage::Command {
+                command: Command::Prompt { text, .. },
+                ..
+            }) => assert_eq!(text, "Run it\nCommit please"),
+            other => panic!("expected the combined prompt, got {other:?}"),
+        }
+    }
+
+    #[gpui::test]
+    fn add_all_drafts_three_in_order_with_full_shortcut_text(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::text_shortcuts::Store::hold(cx, ship()));
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let reply = agent(1, "::next Test 🦀\n::next Review\n::next shortcut:ship");
+        let _stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![reply]), cx);
+        let all = cx.debug_bounds("chat-next-all").unwrap().center();
+        cx.simulate_click(all, Modifiers::default());
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+        view.read_with(cx, |view, cx| {
+            let pane = view.chats.pane("w1:p1").unwrap();
+            assert_eq!(
+                pane.composer.as_ref().unwrap().read(cx).text(),
+                "Test 🦀\nReview\nCommit, push, and open a PR"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn alt_click_then_typing_hides_the_other_choices(cx: &mut TestAppContext) {
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let _stream = attach_with(&view, &program, offered(), cx);
+        let chip = cx.debug_bounds("chat-next-0").unwrap().center();
+        cx.simulate_click(
+            chip,
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        );
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-0").is_some());
+        cx.simulate_input(" later");
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+        view.read_with(cx, |view, cx| {
+            let pane = view.chats.pane("w1:p1").unwrap();
+            assert_eq!(
+                pane.composer.as_ref().unwrap().read(cx).text(),
+                "Commit later"
+            );
+        });
     }
 
     #[gpui::test]
@@ -510,4 +610,72 @@ fn live_recommendations_follow_the_checkout_without_a_new_reply() {
     pr.state = State::Closed;
     checkout.pr = PrFacts::of(&pr);
     assert!(checkout.suggest(&rail).hints.is_empty());
+}
+
+#[test]
+fn a_reply_ending_with_a_question_offers_yes() {
+    assert!(asks(
+        "Step 1 plus step 2 is a first PR.\n\nWant me to start on step 1 + 2?"
+    ));
+    assert!(asks("**Ship it?**\n\n::wizz"));
+    assert!(!asks("Is that right? It is.\n"));
+    assert!(!asks("Does this compile?\n```rust\nfn main() {}\n```"));
+    assert!(!asks("```\nwhy?\n```"));
+    assert!(asks(":::loud Ship it? :::"));
+    assert!(!asks("Example:\n\n    Continue?"));
+    assert!(!asks(":::slam ```text\nwhy?\n```\n:::"));
+
+    let question = agent(4, "Plan ready.\nWant me to start?");
+    let offered = offer(&idle(vec![question.clone()]), None).expect("offered");
+    assert_eq!(offered.steps, ["Yes"]);
+    assert!(offered.asks);
+    // Dismissed, it offers nothing.
+    assert_eq!(offer(&idle(vec![question]), Some(EntryId(4))), None);
+    // The agent's own suggestions win over Yes.
+    let own = offer(&idle(vec![agent(5, "Which one?\n::next The first")]), None).expect("own");
+    assert_eq!(
+        (own.steps.as_slice(), own.asks),
+        (&["The first".to_owned()][..], false)
+    );
+}
+
+#[test]
+fn yes_comes_before_the_live_recommendations() {
+    use crate::chat::next_steps::current;
+    use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
+
+    let live = Recommendations {
+        hints: vec![Hint {
+            key: "commit".into(),
+            label: "Commit".into(),
+            shortcut: None,
+            step: Default::default(),
+        }],
+        ..Default::default()
+    };
+    let transcript = idle(vec![agent(1, "Want me to push it too?")]);
+    let (offer, chips) =
+        current(&transcript, None, &[], &live, &TextShortcuts::default()).expect("offered");
+    assert!(offer.asks);
+    assert_eq!(
+        chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+        ["Yes", "Commit"]
+    );
+    // Still three at most, as on the phones.
+    let hint = |key: &str| Hint {
+        key: key.into(),
+        label: key.into(),
+        shortcut: None,
+        step: Default::default(),
+    };
+    let full = Recommendations {
+        hints: vec![hint("A"), hint("B"), hint("C")],
+        ..Default::default()
+    };
+    let (_, chips) =
+        current(&transcript, None, &[], &full, &TextShortcuts::default()).expect("offered");
+    assert_eq!(
+        chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+        ["Yes", "A", "B"]
+    );
 }

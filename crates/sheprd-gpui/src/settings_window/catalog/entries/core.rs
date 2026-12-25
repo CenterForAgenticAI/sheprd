@@ -187,6 +187,30 @@ pub(super) const CORE: &[Entry] = &[
         "settings-sidebar-host-colours-description",
     ),
     entry(
+        Section::Sidebar,
+        "sidebar-project-size-green",
+        "settings-sidebar-size-green-label",
+        "settings-sidebar-size-green-description",
+    ),
+    entry(
+        Section::Sidebar,
+        "sidebar-project-size-yellow",
+        "settings-sidebar-size-yellow-label",
+        "settings-sidebar-size-yellow-description",
+    ),
+    entry(
+        Section::Sidebar,
+        "sidebar-project-size-orange",
+        "settings-sidebar-size-orange-label",
+        "settings-sidebar-size-orange-description",
+    ),
+    entry(
+        Section::Sidebar,
+        "sidebar-project-size-red",
+        "settings-sidebar-size-red-label",
+        "settings-sidebar-size-red-description",
+    ),
+    entry(
         Section::Indicators,
         "indicators-edge-rail",
         "settings-indicators-edge-rail",
@@ -295,6 +319,13 @@ pub(super) const CORE: &[Entry] = &[
         "status-keep-awake",
         "settings-status-keep-awake",
         "settings-status-keep-awake-description",
+    ),
+    #[cfg(target_os = "macos")]
+    entry(
+        Section::StatusBar,
+        "status-keep-awake-dim",
+        "settings-status-keep-awake-dim",
+        "settings-status-keep-awake-dim-description",
     ),
     entry(
         Section::StatusBar,
@@ -461,6 +492,12 @@ pub(super) const CORE: &[Entry] = &[
         "general-update-beta",
         "settings-general-update-beta",
         "settings-general-update-beta-description",
+    ),
+    entry(
+        Section::Tabs,
+        "tabs-header-layout",
+        "settings-tabs-header-layout",
+        "settings-tabs-header-layout-description",
     ),
     entry(
         Section::Tabs,

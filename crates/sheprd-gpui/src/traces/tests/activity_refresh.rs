@@ -38,14 +38,12 @@ fn returning_to_a_host_filter_refreshes_dirty_counts_without_another_service_upd
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
         view.config.sidebar_style.activity_bar = true;
+        view.activity.panel = ActivityPanel::Workspaces;
+        view.poll_traces(cx);
+        assert!(view.traces.page.is_none());
         view.activity.panel = ActivityPanel::Traces;
         view.poll_traces(cx);
-        view.set_trace_filter(
-            TraceFilter::Host {
-                id: host.id.clone(),
-            },
-            cx,
-        );
+        assert!(view.traces.page.as_ref().unwrap().activity_task.is_some());
         view
     });
     cx.run_until_parked();
@@ -64,6 +62,16 @@ fn returning_to_a_host_filter_refreshes_dirty_counts_without_another_service_upd
             .sum::<i64>()
     };
     assert_eq!(view.read_with(cx, |view, _| messages(view)), 1);
+    view.update(cx, |view, cx| {
+        view.set_trace_filter(
+            TraceFilter::Host {
+                id: host.id.clone(),
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |view, _| messages(view)), 1);
     view.update(cx, |view, _| {
         view.activity.panel = ActivityPanel::Workspaces
     });
@@ -74,6 +82,7 @@ fn returning_to_a_host_filter_refreshes_dirty_counts_without_another_service_upd
         view.poll_traces(cx);
         assert_eq!(messages(view), 1);
         assert!(view.traces.page.as_ref().unwrap().activity_dirty);
+        assert!(view.traces.page.as_ref().unwrap().activity_task.is_none());
         view.activity.panel = ActivityPanel::Traces;
         view.poll_traces(cx);
         assert!(view.traces.page.as_ref().unwrap().activity_task.is_some());

@@ -31,6 +31,12 @@
   Content-Type: application/json; charset=utf-8
   Cache-Control: public, max-age=300
 
+# Sheprd's OAuth client ID is this document's URL. Authorization servers fetch
+# it during sign-in (crates/sheprd-mcp/src/client/oauth.rs), so never move it.
+/oauth/client.json
+  Content-Type: application/json; charset=utf-8
+  Cache-Control: public, max-age=300
+
 # The relay deploy page sends a DigitalOcean token to api.digitalocean.com
 # only, and reads the relay's files from GitHub; nothing else may load or run.
 /relay/*

@@ -50,6 +50,7 @@ mod option_as_alt;
 mod padding;
 mod power;
 pub(crate) mod preferences;
+mod project_size;
 #[cfg(feature = "reviews")]
 mod reviews;
 pub(crate) use sheprd_remote_control::app::config as remote;
@@ -130,6 +131,7 @@ pub use option_as_alt::{OptionAsAlt, OptionKeys};
 pub use padding::Padding;
 pub(crate) use padding::{Axis, MAX_PADDING, Side, Sides};
 pub use power::{Power, StillMotion};
+pub(crate) use project_size::{Band, MAX_MB, ProjectSizeScale};
 pub use remote::RemoteConfig;
 pub(crate) use scrollbar::{ScrollbarGrabWidth, ScrollbarWidth};
 use serde::Deserialize;
@@ -178,7 +180,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub use tab_labels::TabLabels;
-pub use tab_layout::TabLayoutMode;
+pub use tab_layout::{HeaderLayout, TabLayoutMode};
 pub use theme::Theme;
 pub(crate) use theme::ThemeName;
 pub(crate) use theme::mix;
@@ -253,6 +255,7 @@ pub struct Config {
     pub github: GitHubConfig,
     /// Where GitLab tokens pasted in the account menu are saved.
     pub gitlab: GitLabConfig,
+    pub header_layout: HeaderLayout,
     /// Lines of output each Herdr 2 terminal keeps to scroll back through.
     pub herdr_2_scrollback: usize,
     /// New tabs run in herdr-core (Herdr 2) rather than Herdr 1, for their
@@ -300,6 +303,7 @@ pub struct Config {
     /// reason.
     pub(crate) pane_keys: PaneKeys,
     pub power: Power,
+    pub project_size: ProjectSizeScale,
     pub(crate) px0: crate::px0::Config,
     /// Record each connected host's CPU and memory for the 90 days of history
     /// the Usage section's Machines page shows, keeping hosts sampled even
@@ -387,6 +391,7 @@ pub struct Config {
     /// Blank space around every terminal's cells.
     pub terminal_padding: Padding,
     pub theme: String,
+    pub traces: sheprd_traces::Settings,
     pub ui: FontConfig,
     pub undo_close_tab: UndoCloseTab,
     /// Keys the file names that this build does not know, sorted. They are
@@ -478,6 +483,7 @@ impl Default for Config {
             focus_follows_mouse: true,
             github: GitHubConfig::default(),
             gitlab: GitLabConfig::default(),
+            header_layout: HeaderLayout::default(),
             herdr_2_scrollback: HERDR_2_SCROLLBACK,
             herdr_2_terminals: false,
             icon_font_missing: false,
@@ -503,6 +509,7 @@ impl Default for Config {
             palette: crate::palette::PaletteConfig::default(),
             pane_keys: PaneKeys::new(),
             power: Power::default(),
+            project_size: ProjectSizeScale::default(),
             px0: crate::px0::Config::default(),
             record_capacity: true,
             remote: RemoteConfig::default(),
@@ -546,6 +553,7 @@ impl Default for Config {
             terminal_backend: TerminalBackend::Herdr,
             terminal_padding: Padding::default(),
             theme: "Default".into(), // i18n: data
+            traces: sheprd_traces::Settings::default(),
             ui: font(ui, 12.0),
             undo_close_tab: UndoCloseTab::default(),
             unknown_keys: Vec::new(),
@@ -774,6 +782,7 @@ impl Config {
         config.github = settings.github;
         config.azure_devops = settings.azure_devops;
         config.gitlab = settings.gitlab;
+        config.header_layout = settings.header_layout;
         #[cfg(feature = "reviews")]
         {
             let reviews = settings.reviews.take().unwrap_or_else(|| {
@@ -868,6 +877,7 @@ impl Config {
         config.confirm_close_tab = settings.confirm_close_tab.unwrap_or(true);
         config.confirm_close_workspace = settings.confirm_close_workspace.unwrap_or(true);
         config.focus_follows_mouse = settings.focus_follows_mouse.unwrap_or(true);
+        config.project_size = settings.project_size.normalized();
         config.record_capacity = settings
             .record_capacity
             .or(settings.show_system_load)
@@ -919,6 +929,7 @@ impl Config {
         config.contrast = settings.contrast;
         config.agents_placement = settings.agents_placement;
         config.agent_skill = settings.agent_skill;
+        config.traces = settings.traces;
         config.usage = settings.usage;
         config.use_xwayland = settings.use_xwayland;
         config.option_as_alt = settings.option_as_alt;

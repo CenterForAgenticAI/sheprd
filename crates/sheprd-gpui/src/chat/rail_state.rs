@@ -69,6 +69,8 @@ impl<K: Eq, V> BoundedMap<K, V> {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RailPanelState {
+    /// The chat controls below the tabs, expanded by this pane's disclosure.
+    pub(crate) header_open: bool,
     /// True once the user explicitly clicked `◫` while the sidebar had no
     /// content, keeping it open on an empty chat until they hide it again.
     pub(crate) pinned_open: bool,
@@ -78,6 +80,8 @@ pub(crate) struct RailPanelState {
     pub(crate) tabs: super::rail_tabs::TabsUi,
     /// GitHub job IDs the person expanded, independent of check order.
     open_jobs: BoundedMap<u64, ()>,
+    /// Whether the checks still running are listed, not only counted.
+    pub(crate) running_checks_open: bool,
     /// A panel remembers its initial state even if another chat changes the default.
     panel_open: RefCell<BoundedMap<String, bool>>,
     /// Nested group folds keyed by `(panel_id, group_key)`.
