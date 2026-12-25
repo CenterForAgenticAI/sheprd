@@ -136,7 +136,13 @@ fn a_run_script_is_located_reviewed_trusted_and_typed_into_a_new_tab(
     assert!(cx.debug_bounds("worktree-script-trust-run").is_some());
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            // A click landing as the question opens is not an answer.
+            // A click landing as the question opens is not an answer. Drawing
+            // it can outlast the arming delay on a busy computer: start it anew.
+            if let Some(Step::Asking { shown, .. }) =
+                view.worktree_script.as_mut().map(|job| &mut job.step)
+            {
+                *shown = Some(std::time::Instant::now());
+            }
             view.trust_worktree_script(window, cx);
             assert_eq!(view.menu.page, Some(Page::WorktreeScript));
             assert_eq!(step(view), "asking");
