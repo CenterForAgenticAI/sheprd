@@ -82,3 +82,14 @@ fn a_panel_names_the_pull_requests_its_buttons_merge_or_wait_for() {
     assert_eq!(parts(URL), Some(("Example".into(), "Project".into(), 8)));
     assert_eq!(parts("https://example.com/o/r/pull/2"), None);
 }
+
+#[test]
+fn a_merged_or_closed_pull_request_is_read_again_less_often() {
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    let mut merged = fixture().unwrap();
+    merged.state = State::Merged;
+    pulls.finish(URL, Some(merged), now);
+    assert!(!pulls.due(URL, now + EVERY));
+    assert!(pulls.due(URL, now + SETTLED));
+}
