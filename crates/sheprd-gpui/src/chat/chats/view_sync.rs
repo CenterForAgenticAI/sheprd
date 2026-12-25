@@ -130,26 +130,6 @@ impl ChatPane {
             .then_some(&self.list_keys)
     }
 
-    /// A full snapshot advances the snapshot count. Delta snapshots and
-    /// session/load advance the revision instead. Either can arrive with a
-    /// live append to the imported tail before the view catches up.
-    pub(crate) fn interaction_generation(&self) -> u64 {
-        self.session.snapshots() + self.session.interaction_history.1
-    }
-
-    /// Cached, snapshotted and paged entries have revision zero. Delta
-    /// snapshots and session replay can also bring history at later revisions.
-    /// A live change may follow a snapshot in the very same poll.
-    pub(crate) fn historical_interaction(
-        &self,
-        id: EntryId,
-        revision: u64,
-        new_snapshot: bool,
-    ) -> bool {
-        let (tail, through) = self.session.interaction_history;
-        revision & !crate::chat::session::STREAMING <= through || (new_snapshot && Some(id) <= tail)
-    }
-
     /// How many rows the list has, and the last one's version: what changes
     /// as entries come and grow.
     pub(crate) fn revision(&self) -> (usize, Option<(EntryId, u64)>) {

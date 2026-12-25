@@ -167,3 +167,94 @@ fn session_load_replays_old_replies_before_the_first_live_turn(cx: &mut TestAppC
     dismiss_runbook(cx);
     assert_quiet(cx);
 }
+
+#[gpui::test]
+fn first_visible_poll_alerts_only_for_the_suffix_appended_after_import(cx: &mut TestAppContext) {
+    use sheprd_control_protocol::protocol::modal::CueKind;
+
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut peer = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), vec![]), cx);
+    // A fenced example does not count. The real old request must stay quiet.
+    let old = "```\n:::modal Example\n:::\n```\n::cue yubikey\n:::modal Old\n:::\n";
+    send(&mut peer, &snapshot(cursor(2, 0), vec![agent(1, old)]));
+    poll(&view, cx, false, cursor(2, 0));
+    send(
+        &mut peer,
+        &change(append(1, "::cue done\n:::run"), cursor(2, 1)),
+    );
+    send(
+        &mut peer,
+        &change(
+            append(1, "book Rotate\n- [ ] you: rotate\n:::"),
+            cursor(2, 2),
+        ),
+    );
+    poll(&view, cx, false, cursor(2, 2));
+    assert_quiet(cx);
+    poll(&view, cx, true, cursor(2, 2));
+    dismiss_runbook(cx);
+    cx.update(|_, cx| {
+        let store = InteractionStore::global(cx);
+        assert_eq!(
+            store.read(cx).active_edge_cue(Instant::now()),
+            Some(CueKind::Done)
+        );
+    });
+}
+
+#[gpui::test]
+fn delta_refreshes_the_open_runbook_without_replaying_its_cue(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut peer = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), vec![]), cx);
+    send(
+        &mut peer,
+        &change(
+            Change::Push {
+                entry: agent(1, RUNBOOK),
+            },
+            cursor(1, 1),
+        ),
+    );
+    poll(&view, cx, true, cursor(1, 1));
+    let id = cx.update(|_, cx| {
+        InteractionStore::global(cx).update(cx, |store, _| {
+            let id = store.summaries(Instant::now())[0].id.clone();
+            assert!(store.toggle_runbook_step(&id, 0).unwrap().done);
+            id
+        })
+    });
+    let meta = view.read_with(cx, |view, _| {
+        view.chats
+            .pane("w1:p1")
+            .unwrap()
+            .session
+            .transcript()
+            .meta()
+    });
+    let updated = "::cue done\n:::runbook Verify\n- [ ] you: rotate\n- [x] agent: test\n:::";
+    send(
+        &mut peer,
+        &ServerMessage::DeltaSnapshot(Box::new(DeltaSnapshot {
+            cursor: cursor(1, 5),
+            base_seq: 1,
+            truncated_before: None,
+            entries: vec![agent(1, updated)],
+            meta,
+        })),
+    );
+    poll(&view, cx, true, cursor(1, 5));
+    cx.update(|_, cx| {
+        InteractionStore::global(cx).update(cx, |store, _| {
+            let items = store.summaries(Instant::now());
+            assert_eq!(items[0].id, id);
+            assert_eq!(items[0].title, "Verify");
+            // Both local and remote checks survived. Toggling either clears it.
+            assert!(!store.toggle_runbook_step(&id, 0).unwrap().done);
+            assert!(!store.toggle_runbook_step(&id, 1).unwrap().done);
+            assert!(store.dismiss(&id));
+        });
+    });
+    assert_quiet(cx);
+}

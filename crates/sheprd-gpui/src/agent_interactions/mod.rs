@@ -19,6 +19,7 @@ mod tests;
 
 pub(crate) use parse::{BlockDirective, Defaults, ParsedInteraction, Payload};
 
+use crate::chat::prepared::interactions::{DirectiveCounts, InteractionOrigin};
 use crate::window::main_window::MainWindow;
 use gpui::{App, AppContext, Context, Entity, Global, WindowId};
 use sheprd_chat_protocol::EntryId;
@@ -124,7 +125,7 @@ pub(crate) struct ChatEntrySync<'a> {
     pub(crate) workspace_root: Option<PathBuf>,
     pub(crate) entry_id: EntryId,
     pub(crate) revision: u64,
-    pub(crate) history: bool,
+    pub(crate) origin: InteractionOrigin,
     pub(crate) presence: Presence,
     pub(crate) interactions: &'a [ParsedInteraction],
     pub(crate) cues: &'a [CueKind],
@@ -210,15 +211,6 @@ pub(crate) struct EdgeCue {
     pub(crate) until: Instant,
 }
 
-/// How many directives and standalone cues have already been triggered for a
-/// chat entry, so streaming chunks update in-place without replaying cues or
-/// reopening dismissed modals.
-#[derive(Clone, Copy, Debug, Default)]
-struct SeenEntry {
-    interactions: usize,
-    cues: usize,
-}
-
 /// App-global store of all active persistent modals, progress pills, runbooks,
 /// spotlights, and semantic cues across windows and the floating global HUD.
 #[derive(Default)]
@@ -228,7 +220,7 @@ pub(crate) struct InteractionStore {
     /// Last import of history processed for each prepared pane.
     pane_snapshots: HashMap<String, u64>,
     /// Directives and cues already ingested per `(pane_id, entry_id)`.
-    seen_entries: HashMap<String, HashMap<EntryId, SeenEntry>>,
+    seen_entries: HashMap<String, HashMap<EntryId, DirectiveCounts>>,
     /// Currently selected card index inside the stacked deck.
     pub(crate) deck_index: usize,
     /// Whether the global Dynamic Progress Pill is expanded on hover/click.
@@ -269,6 +261,12 @@ impl InteractionStore {
         };
         if is_history {
             self.pane_snapshots.insert(pane_id.to_owned(), snapshot_gen);
+            // Full snapshots can reuse a revision number for changed content.
+            for item in &mut self.items {
+                if item.source.pane_id.as_deref() == Some(pane_id) {
+                    item.source_revision = None;
+                }
+            }
             self.seen_entries
                 .entry(pane_id.to_owned())
                 .or_default()
@@ -353,17 +351,24 @@ impl InteractionStore {
             .seen_entries
             .entry(sync.pane_id.to_owned())
             .or_default();
-        if sync.history {
-            let entry = pane_seen.entry(sync.entry_id).or_default();
-            entry.interactions = entry.interactions.max(sync.interactions.len());
-            entry.cues = entry.cues.max(sync.cues.len());
-            return false;
-        }
-        let first_time = !pane_seen.contains_key(&sync.entry_id);
-        let prev_seen = pane_seen.get(&sync.entry_id).copied().unwrap_or_default();
+        let history = matches!(sync.origin, InteractionOrigin::History);
+        let imported = match sync.origin {
+            InteractionOrigin::History => DirectiveCounts {
+                interactions: sync.interactions.len(),
+                cues: sync.cues.len(),
+            },
+            InteractionOrigin::Live(prefix) => prefix,
+        };
+        let first_time = !history && !pane_seen.contains_key(&sync.entry_id);
         let entry_slot = pane_seen.entry(sync.entry_id).or_default();
-        entry_slot.interactions = entry_slot.interactions.max(sync.interactions.len());
-        entry_slot.cues = entry_slot.cues.max(sync.cues.len());
+        // Imported directives may refresh an open card. Only the live suffix
+        // can open a new card or trigger a cue.
+        let prev_seen = DirectiveCounts {
+            interactions: entry_slot.interactions.max(imported.interactions),
+            cues: entry_slot.cues.max(imported.cues),
+        };
+        entry_slot.interactions = prev_seen.interactions.max(sync.interactions.len());
+        entry_slot.cues = prev_seen.cues.max(sync.cues.len());
 
         let mut changed = false;
 
@@ -423,7 +428,9 @@ impl InteractionStore {
                     }
                     if !was_done && now_done {
                         existing.expires_at = Some(sync.now + DONE_FLASH);
-                        self.trigger_cue(CueKind::Done, sync.now, sync.volume);
+                        if !history {
+                            self.trigger_cue(CueKind::Done, sync.now, sync.volume);
+                        }
                     }
                     changed = true;
                 }

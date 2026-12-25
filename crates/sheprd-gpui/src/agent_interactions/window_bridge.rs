@@ -48,7 +48,7 @@ impl SheprdWindow {
                 };
                 let pane_id = pane.target.pane_id.as_str();
                 let (workspace_label, workspace_root) = self.workspace_info_for_pane(pane_id);
-                let new_snapshot = s.begin_pane_sync(pane_id, pane.interaction_generation());
+                s.begin_pane_sync(pane_id, pane.session.snapshots());
                 let presence = if active_window && focused_pane.as_deref() == Some(pane_id) {
                     Presence::InChat
                 } else if active_window {
@@ -69,7 +69,7 @@ impl SheprdWindow {
                         workspace_root: workspace_root.clone(),
                         entry_id,
                         revision,
-                        history: pane.historical_interaction(entry_id, revision, new_snapshot),
+                        origin: pane.session.interaction_origin(entry_id),
                         presence,
                         interactions: &interactions,
                         cues: &cues,

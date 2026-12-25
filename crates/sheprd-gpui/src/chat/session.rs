@@ -3,7 +3,10 @@
 //! from a link's messages, so ordering and fencing are tested without a
 //! socket.
 
+mod revisions;
+
 use super::{Error, MAX_PENDING, Result};
+use revisions::EntryRevision;
 use sheprd_chat_protocol::{
     Change, ClientMessage, Command, CommandId, Cursor, EntryId, Image, OutlineTurn, PermissionId,
     Rejection, ServerMessage, Transcript, VERSION, valid_media_id,
@@ -77,8 +80,6 @@ pub(crate) struct Session {
     history_state: HistoryState,
     /// In-flight `Command::LoadMedia` requests keyed by SHA-256 media id.
     in_flight_media: HashMap<String, CommandId>,
-    /// Last entry and revision imported before live interaction directives.
-    pub(super) interaction_history: (Option<EntryId>, u64),
     /// Wall-clock timestamp of the most recent live turn update while the
     /// session is working; `None` when idle or not yet synced.
     last_activity_ms: Option<u64>,
@@ -101,7 +102,7 @@ pub(crate) struct Session {
     tab_written: Option<String>,
     /// The revision each entry last changed at, so the view redraws only
     /// the entries that did.
-    revisions: HashMap<EntryId, u64>,
+    revisions: HashMap<EntryId, EntryRevision>,
     revision: u64,
     /// Snapshots applied, so the view starts its list over after one.
     snapshots: u64,
@@ -160,7 +161,6 @@ impl Session {
         self.cursor = Some(cursor);
         self.revisions.clear();
         self.snapshots = 1;
-        self.interaction_history = (self.transcript.last_entry_id(), self.revision);
         self.summary_revision += 1;
         self.history_loaded = history_loaded;
         self.outline.clear();
@@ -453,7 +453,7 @@ impl Session {
     /// message a running turn still writes carries [`STREAMING`], so it is
     /// prepared and measured again once the turn ends.
     pub(crate) fn keys(&self) -> Vec<(EntryId, u64)> {
-        let revision = |id: &EntryId| self.revisions.get(id).copied().unwrap_or(0);
+        let revision = |id: &EntryId| self.revisions.get(id).map_or(0, |r| r.number);
         let mut steps: HashMap<&str, u64> = HashMap::new();
         for entry in &self.transcript.entries {
             if let sheprd_chat_protocol::EntryKind::Tool(tool) = &entry.kind
@@ -563,16 +563,8 @@ impl Session {
     pub(crate) fn receive(&mut self, message: ServerMessage) -> Result<bool> {
         let previous = self.transcript.turn;
         let epoch = self.cursor.map(|cursor| cursor.epoch);
-        let snapshot = matches!(
-            message,
-            ServerMessage::Snapshot { .. } | ServerMessage::DeltaSnapshot(_)
-        );
         let changed = self.apply(message)?;
         if changed {
-            // ACP session/load streams earlier replies while the agent starts.
-            if snapshot || self.transcript.status == sheprd_chat_protocol::Status::Starting {
-                self.interaction_history = (self.transcript.last_entry_id(), self.revision);
-            }
             // A live turn starts just after its prompt. Reading this once
             // avoids attributing changes to later steering or imported history.
             if self.cursor.map(|cursor| cursor.epoch) != epoch {
@@ -681,7 +673,8 @@ impl Session {
                         .binary_search_by_key(&entry.id, |existing| existing.id)
                         .is_ok()
                     {
-                        self.revisions.insert(entry.id, self.revision);
+                        self.revisions
+                            .insert(entry.id, EntryRevision::imported(self.revision));
                     }
                 }
                 self.summary_revision += 1;
@@ -734,6 +727,7 @@ impl Session {
                     self.cursor = Some(cursor);
                     return Ok(false);
                 }
+                let origin = self.interaction_origin_before(&change);
                 if matches!(change, Change::Truncate { .. })
                     && (self.history_loaded
                         || matches!(self.history_state, HistoryState::Loading(_)))
@@ -756,7 +750,7 @@ impl Session {
                 }
                 self.cursor = Some(cursor);
                 self.record_activity(&change);
-                self.touch(&change);
+                self.touch(&change, origin);
                 Ok(true)
             }
             ServerMessage::History {
@@ -951,47 +945,6 @@ impl Session {
         };
         if active {
             self.last_activity_ms = Some(super::now_ms());
-        }
-    }
-
-    fn touch(&mut self, change: &Change) {
-        self.revision += 1;
-        if let Change::RailTabWrite { tab } = change {
-            self.tab_written = Some(tab.id.clone());
-        }
-        if self.affects_summary(change) {
-            self.summary_revision += 1;
-        }
-        let id = match change {
-            Change::Push { entry } | Change::Replace { entry } => entry.id,
-            Change::Append { id, .. } => *id,
-            Change::Truncate { .. } => {
-                let entries = &self.transcript.entries;
-                self.revisions
-                    .retain(|id, _| entries.binary_search_by_key(id, |entry| entry.id).is_ok());
-                return;
-            }
-            _ => return,
-        };
-        self.revisions.insert(id, self.revision);
-    }
-
-    fn affects_summary(&self, change: &Change) -> bool {
-        match change {
-            Change::Push { entry } | Change::Replace { entry } => {
-                !matches!(entry.kind, sheprd_chat_protocol::EntryKind::Notice { .. })
-            }
-            Change::Append { id, .. } => self.transcript.entry(*id).is_some_and(|entry| {
-                matches!(entry.kind, sheprd_chat_protocol::EntryKind::User { .. })
-            }),
-            Change::Status { .. }
-            | Change::PermissionAsked { .. }
-            | Change::PermissionResolved { .. }
-            | Change::Plan { .. }
-            | Change::Turn { .. }
-            | Change::Session { .. }
-            | Change::Activity { .. } => true,
-            _ => false,
         }
     }
 }
