@@ -15,6 +15,9 @@ const RECENT_FOR: Duration = Duration::from_secs(30 * 60);
 /// as live: a slow request, a busy worker, or a window coming to the front.
 const OVERDUE_GRACE: Duration = Duration::from_secs(120);
 
+/// The least time between two reads of one checkout that nudges ask for.
+pub(super) const NUDGE_FLOOR: Duration = Duration::from_secs(10);
+
 /// Whose lookups an entry is: the device the checkout is on and the GitHub
 /// account that read it. A window refreshes only its selected device's view,
 /// and each device's rows show their own view's answers.
@@ -111,6 +114,11 @@ pub struct Store {
     pub(super) pauses: Vec<Pause>,
     /// Checkouts some window is asking about, so another does not ask too.
     pub(super) asking: Vec<(View, Input)>,
+    /// Those of `asking` a nudge came for meanwhile: their answer may be
+    /// from before the change, so they are asked once more.
+    again: Vec<(View, Input)>,
+    /// The last nudge taken, as every window passes on each.
+    nudged: u64,
     /// Counts every change a window could show, so each window redraws
     /// when another one records an answer, a pause, or a lookup.
     pub(super) revision: u64,
@@ -137,6 +145,45 @@ impl Store {
         self.confirmed.push_back(key);
         self.merge_revision = self.merge_revision.wrapping_add(1);
         self.changed();
+    }
+
+    /// Something changed at GitHub, which nudge number `seq` says: the
+    /// checkouts it `concerns` are due now, or [`NUDGE_FLOOR`] after their
+    /// last read. One whose last read failed keeps its wait, and a paused
+    /// account's are asked only once it resumes.
+    pub(super) fn nudge(
+        &mut self,
+        seq: u64,
+        concerns: impl Fn(&Input, Option<&PullRequest>) -> bool,
+        now: Instant,
+    ) {
+        if seq <= self.nudged {
+            return;
+        }
+        self.nudged = seq;
+        let concerned = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.message.is_none() && concerns(&entry.input, self.value(entry))
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        for index in concerned {
+            let Some(entry) = self.entries.get_mut(index) else {
+                continue;
+            };
+            let key = (entry.view.clone(), entry.input.clone());
+            if self.asking.contains(&key) {
+                if !self.again.contains(&key) {
+                    self.again.push(key);
+                }
+                continue;
+            }
+            entry.due = entry.due.min(now.max(entry.checked + NUDGE_FLOOR));
+            entry.urgent = true;
+        }
     }
 
     pub fn merge_revision(&self) -> u64 {
@@ -429,6 +476,12 @@ impl Store {
         (now, due): (Instant, Instant),
     ) {
         self.changed();
+        let waiting = self.again.len();
+        self.again
+            .retain(|(asked, again)| asked != view || *again != input);
+        // After a failure its own wait stands.
+        let again = waiting != self.again.len() && message.is_none();
+        let due = if again { now + NUDGE_FLOOR } else { due };
         let new_value = value.map(|value| self.store_value(view, &input.branch, value, now));
         if let Some(entry) = self.entry_mut(view, &input) {
             let replaced = new_value.is_some();
@@ -438,7 +491,7 @@ impl Store {
             entry.message = message;
             entry.checked = now;
             entry.due = due;
-            entry.urgent = false;
+            entry.urgent = again;
             if replaced {
                 self.prune_pull_requests();
             }

@@ -75,3 +75,27 @@ fn answers_round_trip_and_only_planned_statuses_are_allowed() {
     assert!(!Answer { status: 302 }.is_allowed());
     assert!(decode_answer(&[b' '; MAX_ANSWER + 1]).is_err());
 }
+
+#[test]
+fn only_a_sheprd_hooks_url_names_a_computer() {
+    let token = "t".repeat(TOKEN_LEN);
+    let host = "abcdefghij.aaaabbbbccccdddd.zone.test";
+    assert_eq!(
+        url_host(&format!(
+            "https://ABCDEFGHIJ.aaaabbbbccccdddd.zone.test/h/{token}"
+        )),
+        Some(host.to_owned())
+    );
+    for url in [
+        format!("http://{host}/h/{token}"),
+        format!("https://{host}/h/{token}?x=1"),
+        format!("https://{host}/h/short"),
+        format!("https://{host}:8443/h/{token}"),
+        format!("https://me:pass@{host}/h/{token}"),
+        format!("https://ci.example.com/h/{token}"),
+        format!("https://abcdefghij.example.com/h/{token}"),
+        format!("https://abcdefghij.aaaabbbbccccdddd/h/{token}"),
+    ] {
+        assert_eq!(url_host(&url), None, "{url}");
+    }
+}

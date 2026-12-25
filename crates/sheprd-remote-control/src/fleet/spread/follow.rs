@@ -21,9 +21,11 @@
 use super::{Fleet, MemberId, checkpoint_for, decode_checkpoint, frames_for, with_log, write};
 use crate::control::fleet::{
     FleetId, Op, OpId,
-    exchange::{self, MAX_BATCHES, MAX_CHECKPOINT_FRAME, Message},
+    exchange::{self, MAX_BATCHES, MAX_CHECKPOINT_FRAME, MAX_HOOK_LABELS, Message},
+    hook_labels::{HOOK_LABELS_LEVEL, Signed},
 };
 use std::{
+    collections::BTreeMap,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -172,6 +174,9 @@ async fn session(
 ) {
     let mut changed = fleet.watch();
     let mut roster = fleet.peers.roster.subscribe();
+    let mut labels = fleet.hook_labels.watch();
+    // The webhook addresses the other side holds, by when each was signed.
+    let mut shown: BTreeMap<MemberId, u64> = BTreeMap::new();
     let mut frames = Frames::default();
     let mut ping = tokio::time::interval(PING);
     let mut compare = tokio::time::interval(COMPARE);
@@ -211,6 +216,7 @@ async fn session(
                         let retell = said_level != level;
                         level = said_level;
                         ok && (!retell || tell(fleet, outbox, outbound, level, &mut told))
+                            && show_labels(fleet, serving, outbox, level, &mut shown)
                     }
                     Message::Ops { ops, .. } => take(fleet, serving, ops, &mut given).await,
                     Message::Checkpoint(json) => adopt(fleet, serving, json).await,
@@ -232,6 +238,10 @@ async fn session(
                         if !outbound {
                             fleet.peers.take_below(peer, members);
                         }
+                        true
+                    }
+                    Message::HookLabels(records) => {
+                        shown.extend(take_labels(fleet, serving, records).await);
                         true
                     }
                     Message::Pong | Message::Done { .. } => true,
@@ -263,8 +273,19 @@ async fn session(
                     break;
                 }
             }
+            result = labels.changed() => {
+                if result.is_err()
+                    || !still_member(fleet, serving, peer)
+                    || !show_labels(fleet, serving, outbox, level, &mut shown)
+                {
+                    break;
+                }
+            }
             _ = compare.tick() => {
                 said = None;
+                // Sent again with the answering `Hello`: one that came
+                // before its signer's admission was dropped.
+                shown.clear();
                 if !still_member(fleet, serving, peer) || !hello(fleet, serving, outbox, &mut said) {
                     break;
                 }
@@ -453,6 +474,37 @@ fn remember(given: &mut Vec<OpId>, ids: Vec<OpId>) {
         let over = given.len() - MAX_GIVEN;
         given.drain(..over);
     }
+}
+
+/// Sends the webhook addresses the other side lacks, when its build reads
+/// them.
+fn show_labels(
+    fleet: &Fleet,
+    serving: FleetId,
+    outbox: &Outbox,
+    level: u8,
+    shown: &mut BTreeMap<MemberId, u64>,
+) -> bool {
+    level < HOOK_LABELS_LEVEL
+        || fleet
+            .hook_labels
+            .untold(serving, shown)
+            .chunks(MAX_HOOK_LABELS)
+            .all(|records| outbox.queue(Message::HookLabels(records.to_vec())))
+}
+
+/// Keeps the webhook addresses the other side sent, and says which it holds.
+async fn take_labels(
+    fleet: &Arc<Fleet>,
+    serving: FleetId,
+    records: Vec<Signed>,
+) -> Vec<(MemberId, u64)> {
+    let taking = fleet.clone();
+    tokio::task::spawn_blocking(move || {
+        taking.take_hook_labels(serving, records, crate::web::now_ms())
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Tells the other side who is connected, unless it was told the same:

@@ -60,6 +60,14 @@ impl Ranges {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(ranges);
     }
 
+    /// Whether the ranges were fetched yet.
+    pub fn known(&self) -> bool {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
     /// Whether `sender` (`address:port`, as remote control gives it) is
     /// GitHub's. An unknown sender or unknown ranges are not.
     pub fn is_github(&self, sender: Option<&str>) -> bool {

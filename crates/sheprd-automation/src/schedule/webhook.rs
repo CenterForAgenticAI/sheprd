@@ -160,6 +160,14 @@ pub fn as_text(value: &Value) -> Option<String> {
     }
 }
 
+/// A query name or value as its sender meant it: `+` is a space and `%XX` a
+/// byte. A broken escape stays as written.
+fn decode_query(text: &str) -> String {
+    percent_encoding::percent_decode_str(&text.replace('+', " "))
+        .decode_utf8_lossy()
+        .into_owned()
+}
+
 /// The one value filters and `{hook.…}` tokens read: `body` (decoded JSON,
 /// or null), `headers` (lowercase names; a repeated one keeps the last),
 /// and `query` (decoded `name=value` pairs).
@@ -173,7 +181,7 @@ pub fn delivery_data(body: Option<Value>, headers: &[(String, String)], query: &
         .filter(|pair| !pair.is_empty())
         .map(|pair| {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-            (name.to_owned(), Value::String(value.to_owned()))
+            (decode_query(name), Value::String(decode_query(value)))
         })
         .collect::<serde_json::Map<_, _>>();
     serde_json::json!({

@@ -2,7 +2,10 @@
 //! thread, and a delivery it takes starts a run that sees its values.
 use super::schedule::daemon;
 use super::*;
-use crate::hooks::{Fired, Gate};
+use crate::{
+    hooks::{Fired, Gate},
+    store::Switch,
+};
 use sheprd_automation::HookValues;
 use sheprd_remote_control::hooks::Delivery;
 
@@ -96,6 +99,7 @@ fn a_delivery_waits_for_the_scripts_running_run() {
     fire.send(Fired {
         path: path.clone(),
         trigger: 0,
+        slot: Default::default(),
         hook: HookValues {
             name: "main-ci".into(),
             ..HookValues::default()
@@ -137,6 +141,7 @@ end)
         fire.send(Fired {
             path: path.clone(),
             trigger: 0,
+            slot: Default::default(),
             hook: HookValues {
                 name: "ci".into(),
                 data,
@@ -212,6 +217,7 @@ end)
             fire.send(Fired {
                 path: path.clone(),
                 trigger: 0,
+                slot: Default::default(),
                 hook: HookValues {
                     name: "ci".into(),
                     data,
@@ -232,4 +238,59 @@ end)
     daemon.take_hooks(2_000);
     assert_eq!(daemon.hooks.waiting.len(), QUEUE);
     assert_eq!(daemon.hooks.coalescing.len(), QUEUE - 1);
+}
+
+#[test]
+fn pausing_drops_held_deliveries() {
+    let fixture = Fixture::new();
+    let repo = fixture.repo();
+    let script = fixture.script(
+        &repo,
+        "ci",
+        r#"sheprd.on_webhook({ name = "ci", verify = "none",
+  coalesce = { key = "body.sha", window = "2m" } }, function(fire)
+  notify("ci {hook.body.sha}")
+end)
+"#,
+    );
+    let (mut daemon, _finished) = daemon(&fixture);
+    let path = script.to_string_lossy().into_owned();
+    daemon.store.add_repo(&repo.to_string_lossy(), 1).unwrap();
+    daemon.refresh(1_000).unwrap();
+    let hash = Source::read(&script).unwrap().hash;
+    daemon.store.approve(&path, &hash, "test", 1_001).unwrap();
+    let held = Fired {
+        path: path.clone(),
+        trigger: 0,
+        slot: Default::default(),
+        hook: HookValues {
+            name: "ci".into(),
+            ..HookValues::default()
+        },
+    };
+    let slot = (path.clone(), 0, "a".to_owned());
+    for all in [false, true] {
+        daemon.hooks.waiting.push_back(held.clone());
+        daemon
+            .hooks
+            .coalescing
+            .insert(slot.clone(), (9_000, held.clone()));
+        let switch = |paused| Switch {
+            paused,
+            ..Switch::default()
+        };
+        if all {
+            daemon.store.set_paused_all(true).unwrap();
+        } else {
+            daemon.store.set_switch(&path, &switch(true)).unwrap();
+        }
+        daemon.take_hooks(1_010);
+        assert!(daemon.hooks.waiting.is_empty());
+        assert!(daemon.hooks.coalescing.is_empty());
+        // Resuming starts nothing that came before the pause.
+        daemon.store.set_switch(&path, &switch(false)).unwrap();
+        daemon.store.set_paused_all(false).unwrap();
+        daemon.take_hooks(9_001);
+        assert!(daemon.live.is_empty());
+    }
 }

@@ -117,6 +117,7 @@ fn on_disk(
         Ok(())
     };
     forget_access(keys, state_dir)?;
+    super::hook_labels::forget_members(state_dir);
     scrubbed?;
     removed?;
     revoke(&proven?)?;

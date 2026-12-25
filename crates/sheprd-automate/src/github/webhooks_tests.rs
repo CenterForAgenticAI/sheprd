@@ -56,12 +56,13 @@ fn only_lost_unseen_recent_deliveries_are_asked_for_again_once_each() {
         sent(7, "refused", now - 50, 401),
         sent(8, "seen", now - 50, 502),
         sent(9, "other", now - 700, 0),
+        sent(10, "full", now - 100, 429),
     ];
     let ids = to_redeliver(&list, now, |guid| guid == "seen")
         .into_iter()
         .map(|(id, _)| id)
         .collect::<Vec<_>>();
-    assert_eq!(ids, [9, 2]);
+    assert_eq!(ids, [9, 2, 10]);
 }
 
 /// As GitHub really answered for a ping to an unreachable host: an id past
@@ -85,4 +86,34 @@ fn a_real_failed_ping_parses_and_is_asked_for_again() {
             "d9851a7a-008b-11f2-9324-2ffb067c3626".to_owned()
         )]
     );
+}
+
+#[test]
+fn a_webhook_is_checked_against_what_the_trigger_needs() {
+    let url = "https://a.b/h/x";
+    let parsed = |change: fn(&mut Value)| {
+        let mut hook = json!({
+            "id": 7, "active": true, "events": ["push", "workflow_run"],
+            "config": { "url": "https://a.b/h/x", "content_type": "json",
+                        "insecure_ssl": "0", "secret": "********" }
+        });
+        change(&mut hook);
+        parse_hooks(&json!([hook])).remove(0)
+    };
+    let events = ["workflow_run".to_owned(), "push".to_owned()];
+    assert!(parsed(|_| {}).differs(url, &events).is_empty());
+    for change in [
+        (|hook: &mut Value| hook["active"] = json!(false)) as fn(&mut Value),
+        |hook| hook["events"] = json!(["push"]),
+        |hook| hook["config"]["url"] = json!("https://a.b/h/old"),
+        |hook| hook["config"]["content_type"] = json!("form"),
+        |hook| hook["config"]["insecure_ssl"] = json!("1"),
+        |hook| {
+            hook["config"].as_object_mut().unwrap().remove("secret");
+        },
+    ] {
+        assert_eq!(parsed(change).differs(url, &events).len(), 1);
+    }
+    // No events named asks for every one.
+    assert!(!parsed(|_| {}).differs(url, &[]).is_empty());
 }

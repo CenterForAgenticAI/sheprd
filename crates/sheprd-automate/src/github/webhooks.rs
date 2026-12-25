@@ -5,15 +5,17 @@
 //! process list.
 
 use super::{Error, Keep, Result, check_until, drain, find_gh};
-use serde::Serialize;
 use serde_json::{Value, json};
 use sheprd_core_client::agent::Until;
 use std::{io::Write, path::Path, process::Stdio, thread};
 
+#[cfg(unix)]
 /// GitHub's own limit on the deliveries one listing returns.
 const PAGE: u32 = 100;
+#[cfg(any(unix, test))]
 /// How far back failed deliveries are asked for again.
 pub const CATCH_UP_SECONDS: i64 = 24 * 3_600;
+#[cfg(any(unix, test))]
 /// At most this many redeliveries per hook per catch-up.
 pub const MAX_REDELIVERIES: usize = 100;
 
@@ -87,16 +89,18 @@ pub fn api(
     Ok(serde_json::from_slice(&stdout)?)
 }
 
-/// One of a repository's webhooks.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// One of a repository's webhooks. Its URL may hold a secret when it is not
+/// Sheprd's: show only its host.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepoHook {
     pub id: u64,
     pub url: String,
     pub events: Vec<String>,
     pub active: bool,
     /// What GitHub last got back, as it says it (`OK`, `Invalid HTTP Response: 503`).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_response: Option<String>,
+    /// Sends signed JSON over checked TLS, as [`create_body`] asks.
+    pub signed_json: bool,
 }
 
 pub fn parse_hooks(body: &Value) -> Vec<RepoHook> {
@@ -125,6 +129,16 @@ pub fn parse_hooks(body: &Value) -> Vec<RepoHook> {
                     .and_then(Value::as_str)
                     .filter(|message| !message.is_empty())
                     .map(str::to_owned),
+                signed_json: hook.pointer("/config/content_type") == Some(&json!("json"))
+                    && matches!(
+                        hook.pointer("/config/insecure_ssl"),
+                        Some(Value::String(off)) if off == "0"
+                    )
+                    // GitHub masks the secret, but says whether there is one.
+                    && hook
+                        .pointer("/config/secret")
+                        .and_then(Value::as_str)
+                        .is_some_and(|secret| !secret.is_empty()),
             })
         })
         .collect()
@@ -141,25 +155,74 @@ pub fn list(gh: Option<&Path>, slug: &str, until: Until<'_>) -> Result<Vec<RepoH
     Ok(parse_hooks(&body))
 }
 
-/// The body that creates a webhook sending `events` to `url`, signed with
-/// `secret`; every event when `events` is empty.
-pub fn create_body(url: &str, secret: &str, events: &[String]) -> Value {
-    let events = if events.is_empty() {
+/// The events to name to GitHub: every one when `events` is empty.
+fn events_or_all(events: &[String]) -> Vec<String> {
+    if events.is_empty() {
         vec!["*".to_owned()]
     } else {
         events.to_vec()
-    };
+    }
+}
+
+/// Where a webhook sends and how it signs. GitHub replaces the whole of it,
+/// so an update that left the secret out would remove it.
+fn config(url: &str, secret: &str) -> Value {
+    json!({
+        "url": url,
+        "content_type": "json",
+        "secret": secret,
+        "insecure_ssl": "0",
+    })
+}
+
+/// The body that creates a webhook sending `events` to `url`, signed with
+/// `secret`; every event when `events` is empty.
+pub fn create_body(url: &str, secret: &str, events: &[String]) -> Value {
     json!({
         "name": "web",
         "active": true,
-        "events": events,
-        "config": {
-            "url": url,
-            "content_type": "json",
-            "secret": secret,
-            "insecure_ssl": "0",
-        },
+        "events": events_or_all(events),
+        "config": config(url, secret),
     })
+}
+
+/// The body that brings a webhook in line with what [`create_body`] makes.
+pub fn repair_body(url: &str, secret: &str, events: &[String]) -> Value {
+    json!({
+        "active": true,
+        "events": events_or_all(events),
+        "config": config(url, secret),
+    })
+}
+
+/// The body that moves a webhook to a new URL and secret, leaving the rest.
+pub fn rotate_body(url: &str, secret: &str) -> Value {
+    json!({ "config": config(url, secret) })
+}
+
+impl RepoHook {
+    /// What differs from the webhook [`create_body`] makes; whether the
+    /// secret is the right one, GitHub never says.
+    pub fn differs(&self, url: &str, events: &[String]) -> Vec<&'static str> {
+        let set = |events: &[String]| {
+            events
+                .iter()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        [
+            (self.url != url, "its URL is an old one"),
+            (
+                set(&self.events) != set(&events_or_all(events)),
+                "it sends other events",
+            ),
+            (!self.active, "it is turned off"),
+            (!self.signed_json, "it does not send signed JSON"),
+        ]
+        .into_iter()
+        .filter_map(|(differs, why)| differs.then_some(why))
+        .collect()
+    }
 }
 
 /// Creates the webhook; GitHub's id for it.
@@ -179,6 +242,29 @@ pub fn create(gh: Option<&Path>, slug: &str, body: &Value, until: Until<'_>) -> 
         })
 }
 
+/// Changes webhook `id` in place, so its id and delivery history stay.
+pub fn update(
+    gh: Option<&Path>,
+    slug: &str,
+    id: u64,
+    body: &Value,
+    until: Until<'_>,
+) -> Result<()> {
+    api(
+        gh,
+        "PATCH",
+        &format!("repos/{slug}/hooks/{id}"),
+        Some(body),
+        until,
+    )
+    .map(|_| ())
+}
+
+/// Whether `gh` said the repository has no such webhook.
+pub fn is_gone(error: &Error) -> bool {
+    matches!(error, Error::Command { message, .. } if message.contains("HTTP 404"))
+}
+
 pub fn delete(gh: Option<&Path>, slug: &str, id: u64, until: Until<'_>) -> Result<()> {
     api(
         gh,
@@ -190,6 +276,7 @@ pub fn delete(gh: Option<&Path>, slug: &str, id: u64, until: Until<'_>) -> Resul
     .map(|_| ())
 }
 
+#[cfg(any(unix, test))]
 /// One delivery GitHub made, as its delivery list gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sent {
@@ -202,6 +289,7 @@ pub struct Sent {
     pub status_code: u16,
 }
 
+#[cfg(any(unix, test))]
 pub fn parse_deliveries(body: &Value) -> Vec<Sent> {
     body.as_array()
         .into_iter()
@@ -222,6 +310,7 @@ pub fn parse_deliveries(body: &Value) -> Vec<Sent> {
         .collect()
 }
 
+#[cfg(unix)]
 pub fn deliveries(gh: Option<&Path>, slug: &str, hook: u64, until: Until<'_>) -> Result<Vec<Sent>> {
     let body = api(
         gh,
@@ -233,6 +322,7 @@ pub fn deliveries(gh: Option<&Path>, slug: &str, hook: u64, until: Until<'_>) ->
     Ok(parse_deliveries(&body))
 }
 
+#[cfg(unix)]
 pub fn redeliver(
     gh: Option<&Path>,
     slug: &str,
@@ -250,13 +340,15 @@ pub fn redeliver(
     .map(|_| ())
 }
 
+#[cfg(any(unix, test))]
 /// The deliveries to ask for again: those that never reached this
-/// computer (no connection, or an answer of 502 or 503 from remote control)
+/// computer (no connection, or an answer of 502 to 504 from remote control)
+/// or found its queue full (429)
 /// in the last [`CATCH_UP_SECONDS`], once per GUID, when no attempt with that
 /// GUID got through and `known` has not seen it; the newest attempt of
 /// each, at most [`MAX_REDELIVERIES`].
 pub fn to_redeliver(sent: &[Sent], now: i64, known: impl Fn(&str) -> bool) -> Vec<(u64, String)> {
-    let lost = |code: u16| code == 0 || code == 502 || code == 503 || code == 504;
+    let lost = |code: u16| matches!(code, 0 | 429 | 502 | 503 | 504);
     let mut picked: Vec<&Sent> = Vec::new();
     for one in sent {
         if one.delivered_at < now - CATCH_UP_SECONDS || known(&one.guid) {
@@ -282,6 +374,7 @@ pub fn to_redeliver(sent: &[Sent], now: i64, known: impl Fn(&str) -> bool) -> Ve
         .collect()
 }
 
+#[cfg(unix)]
 /// GitHub's webhook source blocks (`GET /meta`, `hooks`).
 pub fn hook_ranges(gh: Option<&Path>, until: Until<'_>) -> Result<Vec<String>> {
     let meta = api(gh, "GET", "meta", None, until)?;

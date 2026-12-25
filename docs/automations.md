@@ -407,15 +407,32 @@ settings (content type `application/json`). Or let the host's signed-in `gh`
 do it: `hooks github add SCRIPT --trigger NAME` says what it would create on
 the trigger's `github.repo` (else `--repo`, else the script's repository),
 and creates it with `--yes`; the secret reaches `gh` on stdin, never on its
-command line. `hooks github remove SCRIPT --trigger NAME --yes` deletes it.
-`hooks github list --repo O/R` lists a repository's webhooks as this
-computer's, another Sheprd computer's, or not Sheprd's (shown by host only),
-and `hooks github remove --repo O/R ID --yes` deletes a Sheprd one by id.
+command line. Run it again after changing the trigger's events, or when the
+webhook was changed or deleted on GitHub: it says what differs, and with
+`--yes` sets the URL, secret and events again, or makes a new one. `hooks
+github remove SCRIPT --trigger NAME --yes` deletes it.
+
+Each computer registers its own webhook. `hooks github list --repo O/R`
+names the computer behind each: this one, another of your fleet with whether
+it is connected or since when it is offline, or an unknown computer, for a
+Sheprd URL no fleet member says is its own. A computer that was off or runs
+an older Sheprd may not have said yet, which the list notes. Any other
+webhook shows its host only, and no other computer's full URL is ever
+printed. `hooks github remove --repo O/R ID --yes` deletes any Sheprd one,
+and leaves the others alone; without `--yes` it names the repository and the
+computer first.
+
+If a URL leaks, `hooks rotate SCRIPT --trigger NAME` gives the trigger a new
+one, and `--secret` a new secret too. The old one stops at once, and the
+webhook `hooks github add` made is updated in place. If GitHub cannot be
+reached then, the command fails and says so, `hooks list` marks the webhook
+as out of date, and `hooks github add SCRIPT --trigger NAME --yes` finishes
+the job; until then GitHub's deliveries are refused.
 
 GitHub does not send a failed delivery again by itself. For a webhook `hooks
 github add` made, the daemon asks GitHub, when remote control's webhooks
 address comes up and hourly after, to deliver again what never reached this
-computer in the last day (no connection, or 502 to 504), at most 100 per
+computer in the last day (no connection, 502 to 504, or 429), at most 100 per
 hook. Those runs see `{hook.late}` as `true`; a `max_age` still applies. A paused, disabled or
 unapproved script's URL answers 404, like one that never existed.
 
@@ -436,9 +453,21 @@ takes 60 deliveries a minute; past that, or with 16 already waiting, it
 answers 429. A delivery that comes while the script's previous run is going
 waits for it.
 
+A signed delivery no script takes still helps: Sheprd reads the pull request,
+branch or commit it is about again within seconds instead of at its next
+timer, for `sheprd.on_pr`, the pull request rail, CI, Greptile's findings,
+and chats watching the pull request. Nothing else of the delivery is used,
+and the timers go on, so a missed one only costs time. A repository needs no
+script for this: `hooks github connect --repo O/R` says what webhook it would
+create there, and `--yes` creates it, signed and with its own secret.
+`hooks github status` lists the connected repositories and when each last
+sent something, and `hooks github disconnect --repo O/R --yes` deletes the
+webhook again.
+
 Each hook keeps a log of its last 100 deliveries, at most a week old: when,
 the event and delivery id, the size, the answer, and why (`fired`,
-`filtered`, `ping`, `duplicate`, `unsigned`, `stale`, `rate`, `queue_full`).
+`filtered`, `nudged`, `ping`, `duplicate`, `unsigned`, `stale`, `rate`,
+`queue_full`).
 It never keeps a body or a header. `hooks show` prints the last ten.
 
 The built-in `main-ci` sample is the example above, plus one run per
@@ -691,7 +720,9 @@ hostile agent: an agent with a shell could run commands directly.
 | `runs [SCRIPT]`, `runs show RUN`, `log RUN [--step N]` | Runs, a run's steps, a step's full output |
 | `stop RUN` | Stop a running run |
 | `hooks [list]`, `hooks show\|forget SCRIPT --trigger NAME` | The URL paths of `on_webhook` triggers; `show` adds the secret, `forget` retires a URL for good |
-| `hooks github add\|remove SCRIPT --trigger NAME [--repo O/R] [--yes]`, `hooks github list --repo O/R`, `hooks github remove --repo O/R ID [--yes]` | Make or delete a trigger's repository webhook with `gh`, or list a repository's; without `--yes`, only say what would change |
+| `hooks rotate SCRIPT --trigger NAME [--secret]` | A new URL (and secret) for a trigger; the old one stops at once, and its GitHub webhook is updated in place |
+| `hooks github add\|remove SCRIPT --trigger NAME [--repo O/R] [--yes]`, `hooks github list --repo O/R`, `hooks github remove --repo O/R ID [--yes]` | Make, repair or delete a trigger's repository webhook with `gh`, or list a repository's by computer; without `--yes`, only say what would change |
+| `hooks github connect\|disconnect --repo O/R [--yes]`, `hooks github status [--repo O/R]` | Give a repository its own webhook, so Sheprd follows its pull requests and CI within seconds without a script, or delete it; `status` tells `connected` from `waiting` and the time of the last delivery |
 | `usage [SCRIPT] [--since 24h\|7d\|30d\|all] [--by script\|run\|step]` | Tokens, CPU and memory |
 | `log --daemon [--lines N] [--follow]` | The daemon's own log |
 | `start`, `shutdown`, `install-service`, `uninstall-service` | The daemon itself |

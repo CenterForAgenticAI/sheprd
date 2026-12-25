@@ -157,3 +157,21 @@ fn upgraded_store_supports_dispatch_deduplication() {
             .unwrap()
     );
 }
+
+#[test]
+fn a_schema_6_hook_keeps_its_token_and_gains_the_pending_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.sqlite");
+    let store = Store::open(&path).unwrap();
+    let hook = store.hook("/a.luau", "main-ci", 1).unwrap();
+    drop(store);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE hooks DROP COLUMN github_pending;
+             UPDATE meta SET value = '6' WHERE key = 'schema';",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.hooks().unwrap(), [hook]);
+}

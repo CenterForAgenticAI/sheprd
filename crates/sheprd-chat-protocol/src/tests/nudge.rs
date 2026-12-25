@@ -1,0 +1,85 @@
+use crate::nudge::{KEPT, Kind, LOOK_EVERY, Nudge, Reader, Target, publish};
+use std::time::Instant;
+
+fn pull(number: u64) -> Nudge {
+    Nudge::new("Org/App", Kind::PullRequest, Target::Pull(number)).unwrap()
+}
+
+#[test]
+fn a_reader_gets_each_nudge_once_and_none_from_before_it_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().join("nudges");
+    let now = Instant::now();
+    let mut early = Reader::new(&dir);
+    assert!(early.poll(now).is_empty());
+    publish(&dir, [pull(1)], 1_000).unwrap();
+    let mut late = Reader::new(&dir);
+    assert!(late.poll(now).is_empty());
+    // Not looked at again within the second.
+    assert!(early.poll(now).is_empty());
+    let now = now + LOOK_EVERY;
+    let got = early.poll(now);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].nudge, pull(1));
+
+    // Numbers grow even when the clock went back.
+    publish(&dir, [pull(2), pull(3)], 5).unwrap();
+    let now = now + LOOK_EVERY;
+    for reader in [&mut early, &mut late] {
+        let got = reader.poll(now);
+        assert_eq!(
+            got.iter().map(|sent| sent.seq).collect::<Vec<_>>(),
+            [1_001, 1_002]
+        );
+        assert!(reader.poll(now + LOOK_EVERY).is_empty());
+    }
+    assert!(Reader::default().poll(now).is_empty());
+}
+
+#[test]
+fn the_file_stays_small_private_and_survives_damage() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("nudges");
+    publish(&dir, (1..=KEPT as u64 + 5).map(pull), 1).unwrap();
+    let path = dir.join("journal.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches("\"seq\"").count(), KEPT);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    std::fs::write(&path, "not json").unwrap();
+    publish(&dir, [pull(9)], 2_000).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("2000"));
+}
+
+#[test]
+fn a_nudge_says_what_it_is_about_and_refuses_odd_parts() {
+    let url = "https://github.com/org/app/pull/7";
+    let sha = "a".repeat(40);
+    assert!(pull(7).about_pull(url, ""));
+    assert!(!pull(8).about_pull(url, ""));
+    assert!(!pull(7).about_pull("https://github.com/org/other/pull/7", ""));
+    let head = Nudge::new("org/app", Kind::Checks, Target::Head(sha.clone())).unwrap();
+    assert!(head.about_pull(url, &sha));
+    assert!(!head.about_pull(url, &"b".repeat(40)));
+    let opened = Nudge::new("org/app", Kind::PullRequest, Target::Branch("fix".into())).unwrap();
+    assert!(opened.opened_from("fix", None));
+    assert!(opened.opened_from("fix", Some(url)));
+    assert!(!opened.opened_from("fix", Some("https://github.com/x/y/pull/1")));
+    assert!(!opened.opened_from("main", None));
+
+    for repo in ["app", "org/app/x", "org/a b", "/app"] {
+        assert!(Nudge::new(repo, Kind::Review, Target::Pull(1)).is_none());
+    }
+    for target in [
+        Target::Pull(0),
+        Target::Head("abc".into()),
+        Target::Branch("a\nb".into()),
+        Target::Branch("x".repeat(256)),
+    ] {
+        assert!(Nudge::new("org/app", Kind::Review, target).is_none());
+    }
+}

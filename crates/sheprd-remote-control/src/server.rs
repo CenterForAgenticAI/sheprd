@@ -385,6 +385,7 @@ pub async fn run(options: Options) -> Result<()> {
     tokio::spawn(crate::fleet::grants::follow(state.clone()));
     if let Some(fleet) = state.fleet.clone() {
         tokio::spawn(crate::fleet::removals::flood(fleet.clone()));
+        tokio::spawn(crate::fleet::hook_labels::run(state.clone(), fleet.clone()));
         tokio::spawn(crate::fleet::spread::run(fleet));
     }
     tokio::spawn(web::follow_favorite_boot(state.clone()));

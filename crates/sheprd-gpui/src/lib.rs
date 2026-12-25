@@ -146,6 +146,7 @@ mod navigation;
 mod network_quality;
 mod notification_mutes;
 mod notifications;
+mod nudges;
 mod opening;
 mod orchestrator;
 mod osc52;

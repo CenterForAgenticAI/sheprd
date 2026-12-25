@@ -3,12 +3,19 @@
 //! Every refusal is an answer, never an error, and says no more than its
 //! status.
 
-use crate::store::{Store, hooks::DeliveryRow};
+use super::{
+    admission::{Admission, Slot},
+    nudges,
+};
+use crate::store::{
+    Store,
+    hooks::{DeliveryRow, HookRow},
+};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
 use sheprd_automation::{
     HookValues, Webhook,
-    webhook::{Verify, delivery_data, event_time},
+    webhook::{Verify, as_text, delivery_data, event_time, lookup},
 };
 use sheprd_remote_control::hooks::Delivery;
 use std::{
@@ -18,6 +25,9 @@ use std::{
 
 /// Deliveries one hook takes a minute; GitHub sends far fewer.
 const PER_HOOK_PER_MINUTE: u32 = 60;
+/// Deliveries a repository's own hook takes a minute: each costs a lookup
+/// and starts nothing, and one push of a large CI sends more than 60.
+const PER_REPOSITORY_PER_MINUTE: u32 = 300;
 /// `X-GitHub-Delivery` ids remembered, so a redelivery runs nothing twice.
 const SEEN: usize = 1024;
 
@@ -37,21 +47,27 @@ pub struct Fired {
     pub path: String,
     pub trigger: usize,
     pub hook: HookValues,
+    /// Its place among those the daemon holds.
+    pub slot: Slot,
 }
 
 /// The active hooks by token, which the daemon replaces as scripts are
-/// approved, paused and edited.
+/// approved, paused and edited; `None` until it first did.
 #[derive(Debug, Default)]
-pub struct Registry(RwLock<HashMap<String, Arc<Entry>>>);
+pub struct Registry(RwLock<Option<HashMap<String, Arc<Entry>>>>);
 
 impl Registry {
     pub fn replace(&self, entries: HashMap<String, Arc<Entry>>) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = entries;
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(entries);
     }
 
-    /// Whether `token` belongs to an active trigger.
-    pub fn active(&self, token: &str) -> bool {
-        self.get(token).is_some()
+    /// The active triggers' tokens; `None` before the daemon read the scripts.
+    pub fn tokens(&self) -> Option<HashSet<String>> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|entries| entries.keys().cloned().collect())
     }
 
     /// Whether any active trigger takes only GitHub's addresses.
@@ -59,17 +75,42 @@ impl Registry {
         self.0
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .values()
+            .iter()
+            .flat_map(HashMap::values)
             .any(|entry| entry.webhook.from_github)
+    }
+
+    /// The active trigger `row` belongs to, with the secret `row` has now.
+    fn of(&self, row: &HookRow) -> Option<Arc<Entry>> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .flat_map(HashMap::values)
+            .find(|entry| entry.path == row.path && entry.name == row.name)
+            .map(|entry| {
+                Arc::new(Entry {
+                    secret: row.secret.clone(),
+                    ..Entry::clone(entry)
+                })
+            })
     }
 
     fn get(&self, token: &str) -> Option<Arc<Entry>> {
         self.0
             .read()
             .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()?
             .get(token)
             .cloned()
     }
+}
+
+/// Whose hook a token is.
+enum Found {
+    Nothing,
+    Trigger(Arc<Entry>),
+    Repository(Box<HookRow>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -111,6 +152,9 @@ pub struct Gate {
     /// Where deliveries are logged, and checked against for redelivery;
     /// `None` keeps only the in-memory check.
     store: Option<Store>,
+    admission: Admission,
+    /// Where deliveries no script claims go.
+    nudges: Arc<nudges::Queue>,
     /// GitHub's addresses, for `from_github`.
     ranges: super::ranges::Shared,
     /// Per token: the minute counted, and deliveries in it.
@@ -124,6 +168,8 @@ impl Gate {
         Self {
             registry,
             store: None,
+            admission: Admission::default(),
+            nudges: Arc::default(),
             ranges: Arc::default(),
             windows: HashMap::new(),
             seen: HashSet::new(),
@@ -138,6 +184,12 @@ impl Gate {
         self
     }
 
+    /// Sends deliveries no script claims to `nudges`.
+    pub fn with_nudges(mut self, nudges: Arc<nudges::Queue>) -> Self {
+        self.nudges = nudges;
+        self
+    }
+
     /// Reads GitHub's addresses from `ranges`, which another thread fills.
     pub fn with_ranges(mut self, ranges: super::ranges::Shared) -> Self {
         self.ranges = ranges;
@@ -147,8 +199,14 @@ impl Gate {
     /// What becomes of `delivery`. Each one for a known hook is logged but
     /// one that fires, which [`Gate::fired`] logs once the daemon has it.
     pub fn decide(&mut self, delivery: &Delivery, body: &[u8]) -> Outcome {
-        let Some(entry) = self.registry.get(&delivery.token) else {
-            return Outcome::Answer(404);
+        let entry = match self.find(&delivery.token) {
+            Found::Nothing => return Outcome::Answer(404),
+            Found::Trigger(entry) => entry,
+            Found::Repository(row) => {
+                let (status, why) = self.judge_repository(&row, delivery, body);
+                self.record(&row.path, &row.name, delivery, body.len(), status, why);
+                return Outcome::Answer(status);
+            }
         };
         match self.judge(&entry, delivery, body) {
             Ok(fired) => Outcome::Fire(Box::new(fired)),
@@ -156,6 +214,71 @@ impl Gate {
                 self.record(&entry.path, &entry.name, delivery, body.len(), status, why);
                 Outcome::Answer(status)
             }
+        }
+    }
+
+    /// Whose hook `token` is. The store says, so a token made, rotated or
+    /// forgotten counts at once; the registry says which triggers are active.
+    fn find(&self, token: &str) -> Found {
+        let row = match self.store.as_ref().map(|store| store.hook_by_token(token)) {
+            Some(Ok(None)) => return Found::Nothing,
+            Some(Ok(Some(row))) => row,
+            // No store to ask: the registry has the tokens of its last sync.
+            None | Some(Err(_)) => {
+                return self
+                    .registry
+                    .get(token)
+                    .map_or(Found::Nothing, Found::Trigger);
+            }
+        };
+        if row.repository().is_some() {
+            return Found::Repository(Box::new(row));
+        }
+        self.registry
+            .of(&row)
+            .map_or(Found::Nothing, Found::Trigger)
+    }
+
+    /// What becomes of a delivery to a repository's own hook: always
+    /// signed, and only ever a nudge.
+    fn judge_repository(
+        &mut self,
+        row: &HookRow,
+        delivery: &Delivery,
+        body: &[u8],
+    ) -> (u16, &'static str) {
+        // Beside the signature, so its first ping need not wait for them.
+        if self.ranges.known() && !self.ranges.is_github(delivery.sender.as_deref()) {
+            return (404, "not_github");
+        }
+        if !signed(&row.secret, header(delivery, "x-hub-signature-256"), body) {
+            return (401, "unsigned");
+        }
+        if !self.within_rate(
+            &delivery.token,
+            delivery.received_at,
+            PER_REPOSITORY_PER_MINUTE,
+        ) {
+            return (429, "rate");
+        }
+        let event = header(delivery, "x-github-event");
+        if event == Some("ping") {
+            return (200, "ping");
+        }
+        let data = delivery_data(decode_body(delivery, body), &[], "");
+        let nudges = nudges::of(event, &data, row.repository());
+        if nudges.is_empty() {
+            return (200, "filtered");
+        }
+        self.nudges.push(nudges);
+        (202, "nudged")
+    }
+
+    /// Nudges for a signed delivery its trigger lets go.
+    fn unclaimed(&self, entry: &Entry, event: Option<&str>, data: &serde_json::Value) {
+        if entry.webhook.verify == Verify::Github {
+            self.nudges
+                .push(nudges::of(event, data, entry.webhook.repo.as_deref()));
         }
     }
 
@@ -191,7 +314,7 @@ impl Gate {
         {
             return Err((401, "unsigned"));
         }
-        if !self.within_rate(&delivery.token, delivery.received_at) {
+        if !self.within_rate(&delivery.token, delivery.received_at, PER_HOOK_PER_MINUTE) {
             return Err((429, "rate"));
         }
         let event = header(delivery, "x-github-event");
@@ -204,18 +327,29 @@ impl Gate {
             delivery.query.as_deref().unwrap_or_default(),
         );
         if !entry.webhook.takes(event, &data) {
+            self.unclaimed(entry, event, &data);
             return Err((200, "filtered"));
         }
         if let Some(max_age) = entry.webhook.max_age
             && too_old(&data, delivery.received_at, max_age)
         {
+            self.unclaimed(entry, event, &data);
             return Err((200, "stale"));
         }
         let id = header(delivery, "x-github-delivery").unwrap_or_default();
         if !id.is_empty() && (!self.remember(id) || self.ran_before(entry, id)) {
             return Err((200, "duplicate"));
         }
+        let window = entry.webhook.coalesce.as_ref().map(|coalesce| {
+            let key = lookup(&data, &coalesce.key).and_then(as_text);
+            (entry.path.clone(), entry.trigger, key.unwrap_or_default())
+        });
+        let Some(slot) = self.admission.admit(window) else {
+            self.forget(id);
+            return Err((429, "queue_full"));
+        };
         Ok(Fired {
+            slot,
             path: entry.path.clone(),
             trigger: entry.trigger,
             hook: HookValues {
@@ -280,13 +414,13 @@ impl Gate {
         }
     }
 
-    fn within_rate(&mut self, token: &str, now: u64) -> bool {
+    fn within_rate(&mut self, token: &str, now: u64, most: u32) -> bool {
         let minute = now / 60;
         // Only active hooks have windows, so this stays as small as they are.
         self.windows.retain(|_, (at, _)| *at == minute);
         let (_, count) = self.windows.entry(token.to_owned()).or_insert((minute, 0));
         *count += 1;
-        *count <= PER_HOOK_PER_MINUTE
+        *count <= most
     }
 
     /// Whether `id` is new, remembering it.

@@ -231,6 +231,7 @@ struct Arguments {
     by: Option<String>,
     repos: Vec<OsString>,
     yes: bool,
+    secret: bool,
 }
 
 impl Arguments {
@@ -263,6 +264,7 @@ impl Arguments {
             match flag {
                 "--json" => parsed.json = true,
                 "--yes" => parsed.yes = true,
+                "--secret" => parsed.secret = true,
                 "--all" => parsed.all = true,
                 "--follow" => parsed.follow = true,
                 "--daemon" => parsed.daemon = true,
@@ -333,7 +335,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
     let name = command.to_string_lossy().into_owned();
     let flags: &[&'static str] = match name.as_str() {
         "approve" => &["--json", "--hash"],
-        "hooks" => &["--json", "--trigger", "--repo", "--yes"],
+        "hooks" => &["--json", "--trigger", "--repo", "--secret", "--yes"],
         "install-sample" => &["--json", "--repo"],
         "pause" | "resume" => &["--json", "--all"],
         "personal" => &["--json", "--sha256"],

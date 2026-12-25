@@ -310,6 +310,19 @@ impl Cache {
         }
     }
 
+    /// Asks sooner about the checkouts nudge number `seq` `concerns`, given
+    /// each one's pull request as last read; see [`Store::nudge`].
+    pub fn nudge(
+        &mut self,
+        seq: u64,
+        concerns: impl Fn(&Input, Option<&PullRequest>) -> bool,
+        now: Instant,
+    ) {
+        if let Ok(mut store) = self.store.try_borrow_mut() {
+            store.nudge(seq, concerns, now);
+        }
+    }
+
     /// Request fresh details without discarding the visible value or interrupting
     /// an in-flight lookup. The poll task still owns dispatch and account backoff.
     pub fn refresh(&mut self, input: Input, now: Instant) {

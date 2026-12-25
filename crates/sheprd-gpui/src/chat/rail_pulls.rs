@@ -13,7 +13,10 @@ use crate::{
     pull_request::PullRequest,
 };
 use gpui::Context;
-use sheprd_chat_protocol::{RailAction, RailComponent, RailPanel};
+use sheprd_chat_protocol::{
+    RailAction, RailComponent, RailPanel,
+    nudge::{self, Nudge},
+};
 use std::{
     cell::Ref,
     collections::{HashMap, HashSet},
@@ -48,6 +51,10 @@ struct Read {
     /// `None` when it could not be read or GitHub has no such pull request.
     pr: Option<PullRequest>,
     at: Instant,
+    /// The last read found nothing, so its wait stands whatever is nudged.
+    failed: bool,
+    /// A nudge says it changed since the last read began.
+    nudged: bool,
 }
 
 impl RailPulls {
@@ -63,13 +70,29 @@ impl RailPulls {
             return false;
         }
         self.read.get(&key).is_none_or(|read| {
-            let wait = if read.pr.is_some() { EVERY } else { RETRY };
+            let wait = match read.pr {
+                Some(_) if read.nudged && !read.failed => nudge::FLOOR,
+                Some(_) => EVERY,
+                None => RETRY,
+            };
             now.saturating_duration_since(read.at) >= wait
         })
     }
 
     fn start(&mut self, url: &str) {
-        self.in_flight.insert(key(url));
+        let key = key(url);
+        if let Some(read) = self.read.get_mut(&key) {
+            read.nudged = false;
+        }
+        self.in_flight.insert(key);
+    }
+
+    /// Reads the pull request `nudge` is about again soon.
+    pub(crate) fn nudge(&mut self, nudge: &Nudge) {
+        for (url, read) in &mut self.read {
+            let head = read.pr.as_ref().map_or("", |pr| pr.head_ref_oid.as_str());
+            read.nudged |= nudge.about_pull(url, head);
+        }
     }
 
     /// Keeps what a read of `url` found. A failed read keeps the pull
@@ -87,8 +110,14 @@ impl RailPulls {
         {
             self.read.remove(&oldest);
         }
-        let read = self.read.entry(key).or_insert(Read { pr: None, at: now });
+        let read = self.read.entry(key).or_insert(Read {
+            pr: None,
+            at: now,
+            failed: false,
+            nudged: false,
+        });
         read.at = now;
+        read.failed = found.is_none();
         if found.is_some() {
             read.pr = found;
         }

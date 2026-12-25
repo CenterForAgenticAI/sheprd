@@ -36,6 +36,36 @@ pub fn valid_token(token: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
+/// Characters of a hooks label: 50 random bits in base32.
+const LABEL_LEN: usize = 10;
+
+/// Whether `host` is a name a Sheprd computer takes webhooks at,
+/// `HOOKS.HOST.ZONE` in lowercase.
+pub fn valid_host(host: &str) -> bool {
+    let mut parts = host.splitn(3, '.');
+    let (Some(label), Some(computer), Some(zone)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    host.len() <= sheprd_relay::web_share::MAX_NAME
+        && label.len() == LABEL_LEN
+        && label
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'2'..=b'7'))
+        && sheprd_relay::web_share::HostLabel::parse(computer)
+            .is_some_and(|parsed| parsed.as_str() == computer)
+        && sheprd_relay::web_share::Zone::parse(zone).is_some_and(|parsed| parsed.as_str() == zone)
+}
+
+/// The name a hook's URL is sent to, lowercase, when it has the shape of
+/// one some Sheprd computer made: `https://HOOKS.HOST.ZONE/h/TOKEN` and
+/// nothing after.
+pub fn url_host(url: &str) -> Option<String> {
+    let (host, token) = url.strip_prefix("https://")?.split_once(PATH_PREFIX)?;
+    let host = host.to_ascii_lowercase();
+    (valid_host(&host) && valid_token(token)).then_some(host)
+}
+
 /// One delivery, as remote control received it. Nothing in it is trusted.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Delivery {

@@ -27,6 +27,7 @@ pub(super) fn daemon(
             fired: mpsc::sync_channel(1).1,
             waiting: Default::default(),
             coalescing: Default::default(),
+            nudges: Arc::default(),
         },
     };
     (daemon, finished)

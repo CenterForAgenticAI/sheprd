@@ -923,7 +923,8 @@ first relay's web zone with a certificate only this computer holds
 Webhooks ([webhooks](webhooks-plan.md)), which take deliveries at a second
 address under the same certificate and hand them to the automation daemon, are
 turned on with `webhooks = true` under `[remote]`, whether or not the web app
-is on the web. Until scripts can declare hooks, every delivery is answered 404.
+is on the web. `sheprd-automate hooks` lists and registers them
+([automations](automations.md)); any other address is answered 404.
 While it is off, `remote status` says so and exits 0; `pair`, `devices`,
 `shares`, `revoke`, and `restart` exit 1. A dialog already open in the window refuses `pair`, `share`, and
 `revoke` (exit 6). `--json` gives `{"enabled", "running", "status", "error"}`

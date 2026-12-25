@@ -5,15 +5,26 @@
 //! with the same key takes its place.
 
 use super::Daemon;
-use crate::hooks::{Entry, Fired, QUEUE, Registry};
+use crate::{
+    hooks::{CHANNEL, Entry, Fired, Gate, QUEUE, Registry, catch_up, nudges, ranges},
+    logbook::Logbook,
+    paths::Paths,
+    store::Store,
+};
 use sheprd_automation::{
     Schedule,
     report::Reason,
     webhook::{as_text, lookup},
 };
 use std::{
-    collections::{HashMap, VecDeque},
-    sync::{Arc, mpsc::Receiver},
+    collections::{HashMap, HashSet, VecDeque},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::AtomicBool,
+        mpsc::{self, Receiver},
+    },
+    thread::JoinHandle,
 };
 
 /// What the daemon holds for webhooks between ticks.
@@ -25,6 +36,48 @@ pub(super) struct Hooks {
     /// Deliveries in a coalescing window, by script, trigger and key: when
     /// the window ends, and the newest delivery.
     pub(super) coalescing: HashMap<(String, usize, String), (i64, Fired)>,
+    /// Nudges from deliveries no script claims.
+    pub(super) nudges: Arc<nudges::Queue>,
+}
+
+/// Starts the hooks threads, which end once `stop` is set.
+pub(super) fn start(
+    paths: &Paths,
+    log: &Logbook,
+    gh: Option<PathBuf>,
+    stop: &Arc<AtomicBool>,
+) -> (Hooks, Vec<JoinHandle<()>>) {
+    let registry = Arc::new(Registry::default());
+    let ranges = ranges::Shared::default();
+    let nudges = Arc::new(nudges::Queue::default());
+    let (fire, fired) = mpsc::sync_channel(CHANNEL);
+    let gate = Gate::new(registry.clone())
+        .with_ranges(ranges.clone())
+        .with_nudges(nudges.clone());
+    let gate = match Store::open(&paths.database()) {
+        Ok(store) => gate.with_store(store),
+        Err(error) => {
+            log.warn(format!("webhooks: no delivery log: {error}"));
+            gate
+        }
+    };
+    let keeper = catch_up::spawn(catch_up::Keeper {
+        paths: paths.clone(),
+        gh,
+        registry: registry.clone(),
+        ranges,
+        log: log.clone(),
+        stop: stop.clone(),
+    });
+    let listener = crate::hooks::listen(paths, log, stop.clone(), gate, fire);
+    let hooks = Hooks {
+        registry,
+        fired,
+        waiting: VecDeque::new(),
+        coalescing: HashMap::new(),
+        nudges,
+    };
+    (hooks, listener.into_iter().chain([keeper]).collect())
 }
 
 impl Daemon<'_> {
@@ -48,11 +101,7 @@ impl Daemon<'_> {
             }
             let approved = self.store.approved_hash(path).ok().flatten().as_deref()
                 == Some(script.fingerprint.hash.as_str());
-            let on = self
-                .store
-                .switch(path)
-                .is_ok_and(|switch| !switch.paused && !switch.disabled);
-            if !(approved && on) {
+            if !(approved && self.hook_script_on(path)) {
                 continue;
             }
             for (index, name, webhook) in hooks {
@@ -116,9 +165,11 @@ impl Daemon<'_> {
         let room = QUEUE.saturating_sub(self.hooks.waiting.len());
         for (_, slot) in ended.into_iter().take(room) {
             if let Some((_, fired)) = self.hooks.coalescing.remove(&slot) {
+                fired.slot.close();
                 self.hooks.waiting.push_back(fired);
             }
         }
+        self.drop_paused_hooks();
         let waiting = std::mem::take(&mut self.hooks.waiting);
         for fired in waiting {
             if self.live.contains_key(&fired.path) {
@@ -146,6 +197,37 @@ impl Daemon<'_> {
         }
     }
 
+    /// Lets go of held deliveries whose script was paused or turned off since,
+    /// as a schedule skips what falls due meanwhile.
+    fn drop_paused_hooks(&mut self) {
+        let paused_all = self.store.paused_all().unwrap_or(true);
+        let off = self
+            .hooks
+            .waiting
+            .iter()
+            .map(|fired| &fired.path)
+            .chain(self.hooks.coalescing.keys().map(|(path, _, _)| path))
+            .filter(|path| paused_all || !self.hook_script_on(path))
+            .cloned()
+            .collect::<HashSet<_>>();
+        for path in off {
+            self.hooks.waiting.retain(|fired| fired.path != path);
+            self.hooks
+                .coalescing
+                .retain(|(held, _, _), _| *held != path);
+            self.log.info(format!(
+                "on_webhook: {path}: dropped its held deliveries; it is paused or off"
+            ));
+        }
+    }
+
+    /// Whether the script is neither paused nor turned off.
+    fn hook_script_on(&self, path: &str) -> bool {
+        self.store
+            .switch(path)
+            .is_ok_and(|switch| !switch.paused && !switch.disabled)
+    }
+
     /// The key and window of a delivery whose trigger coalesces.
     fn coalesce_key(&self, fired: &Fired) -> Option<(String, u64)> {
         let trigger = self
@@ -169,6 +251,7 @@ impl Daemon<'_> {
             path,
             trigger,
             hook,
+            slot: _,
         } = fired;
         let extra = super::Extra {
             task: None,

@@ -215,15 +215,46 @@ stays as the slow fallback when webhooks are down.
 inline review comments. Today Sheprd only learns of a new score or a
 changed "Last reviewed commit" on its next poll. With nudges, an
 `issue_comment` `created` or `edited`, or a `pull_request_review` from that
-login, refreshes the PR's Greptile state at once: the rail's score, the
-`greptile_5` check of `pr_check` and `pr_land`, and the prompt telling a
-chat that a review came. Two overlapping reviews can finish out of order
+login, refreshes the PR's Greptile state at once: the rail's score and
+findings, and the prompt telling a chat that a review came. (`pr_check` and
+`pr_land` steps still ask by themselves every 30 s while they run.) Two overlapping reviews can finish out of order
 and leave an older summary last; the nudge only triggers a fetch, and the
 fetch compares the summary's reviewed commit with the head as it does
 now, so the order of deliveries changes nothing.
 
 Nudges need no script and no approval: they start nothing and carry no
 payload text. They are on for every repository with a connected webhook.
+
+**A repository's own hook.** `hooks github connect --repo O/R` makes a
+webhook that belongs to the repository rather than to a script. It is a row
+of the same `hooks` table, under `repo:O/R` and the name `nudges`, with its
+own token and secret, so the gate checks it as it does a script's. Nothing
+is made on GitHub without `--yes`. `hooks github disconnect --repo O/R
+--yes` deletes it there and forgets the token. The gate reads tokens from
+the store, so a new hook takes GitHub's `ping` at once and a removed one is
+404 at once. It is always signed. GitHub's address ranges apply once they
+are fetched, and it takes 300 deliveries a minute, as one push of a large
+CI sends over 60. What a nudge missed while the computer was off is not
+asked for again: the timers read the present state. `hooks github status
+[--repo O/R] --json` gives each repository's state (`waiting` until the
+first signed delivery, usually the `ping`, then `connected`) and the time
+of the last one.
+
+**From the daemon to the caches.** The daemon writes nudges to a small
+private file, `nudges/journal.json`, beside `chat-recovery` and
+`worktree-rail`, the folders it already shares with chats: the last 64,
+each numbered, replaced whole (`sheprd_chat_protocol::nudge`). The desktop
+app and the chats look at the file's time once a second and read it when it
+changed. A process that starts later skips what is already there. The
+daemon's own `on_pr` is told directly. `sheprd-remote-control` keeps no pull
+request timer of its own; phones get what the desktop app reports.
+
+**Bounds.** The daemon sends the first nudge for a target at once and holds
+equal ones for 20 s, sending one more if any came, and sends at most 30 a
+minute; the rest wait, at most 64. Each reader also leaves 10 s between two
+reads of one pull request (15 s for `on_pr`). A nudge only brings a timer
+forward: while a read failed, or an account is paused for its rate limit,
+the timer's own wait stands.
 
 ## Many computers
 
@@ -237,8 +268,8 @@ per repository and event.
 - **Nudges** land on every computer that registered, and each refreshes
   its own state, which is what each needs anyway.
 - **Scripts** run where they are approved. Two computers that approved the
-  same `on_webhook` script both run it; the plan check warns when the
-  fleet already lists that script on another computer.
+  same `on_webhook` script both run it. A warning in the plan check waits
+  until the fleet shares which scripts its computers have.
 - **Which computer a webhook belongs to** is shown in Sheprd, not written
   in the URL: a URL with the computer's name would show it to everyone who
   can read the repository's webhook settings, and to every other service
@@ -248,8 +279,9 @@ per repository and event.
 ### Seeing and removing a repository's webhooks
 
 Sheprd lists a repository's webhooks (`GET /repos/O/R/hooks`) with the
-signed-in `gh` and recognizes its own: an `https` URL under a relay zone in
-Sheprd's relay list or the user's `relays`, with a `/h/` path. It names the
+signed-in `gh` and recognizes its own: an `https` URL shaped as
+`HOOKS.HOST.ZONE/h/TOKEN`, with labels and a token of the lengths Sheprd
+makes, so one on a relay this computer does not list is still seen. It names the
 computer behind each by its hooks label, which every member of the fleet
 learns from the others over the fleet's existing links, so a label never
 has to be guessed from the URL.
@@ -302,10 +334,10 @@ for those can use a sender with its own retries or keep the computer up.
 | Body | 1 MiB | 413 |
 | Headers | 64, 16 KiB in all | 431 |
 | Reading the request | 5 s | connection closed |
-| Deliveries per hook | 60 a minute | 429 |
+| Deliveries per hook | 60 a minute; 300 for a repository's own hook | 429 |
 | Deliveries per host, all hooks | 600 a minute | 429 |
 | Hooks per host | 64 | the plan checker refuses the script |
-| Waiting deliveries per hook | 16 | 429 |
+| Waiting deliveries per host, all hooks | 16, those of one open coalescing window counting as one | 429 |
 | Dedupe keys kept | 7 days | key forgotten |
 | Coalescing window | 10 s to 1 h | the plan checker refuses it |
 
@@ -380,17 +412,16 @@ sheprd remote status                                    # adds "Webhooks: https:
 | 1. Route (built) | `[remote] webhooks` (`--webhooks`, `--hooks-socket`), the hooks label, mapping server names to targets in `web_share::serve`, the hooks router and its limits (`web_share/hooks.rs`), the socket's framing (`sheprd_remote_control::hooks`), the automation daemon's state directory resolved once (`sheprd_client::local_path::automate_state_dir_with`), `hooks.sock` with a stub answering 404 (`sheprd-automate`'s `hooks`), and `Webhooks:` in `sheprd remote status`. | A request through a loopback relay reaches the socket; every other method, path, media type, oversized body, and the UI's label when the UI is off are refused; the UI share is unchanged (`web_share/tests/hooks.rs`). |
 | 2. Trigger (built) | `sheprd.on_webhook` in `sheprd-automation` (plan text, checks, `{hook.…}` tokens wrapped as untrusted data, `sh` refusing them), each trigger's token and secret in the store (`hooks` table, schema 6), the hooks thread's gate (`sheprd-automate`'s `hooks/gate.rs`: GitHub HMAC, events, filters, forks, dedupe by delivery id in memory, 60 a minute per hook, a queue of 16), runs with reason `webhook`, a delivery waiting for its script's running run, `hooks list/show/forget`, docs in `docs/automations.md`, and the `main-ci` sample. | Signed deliveries run with their values; unsigned, forged, filtered, duplicate, and fork ones do not; a hook value in an `sh` step fails the plan (`hooks/gate_tests.rs`, `daemon/tests/hooks.rs`, `sheprd-automation`'s `tests/webhook.rs`). |
 | 2b. Trigger, rest (built) | `max_age` judged by `EVENT_TIMES` in the body, else arrival; `coalesce` with a path as its key (`{ key = "body.…", window }`) held by the daemon; the delivery log (`hook_deliveries`: metadata only, last 100 or 7 days per hook) written by the hooks thread's own store connection, which also keeps a delivery that ran from running again after a restart; `hooks show` lists the last ten. Bodies and headers for the Deliveries view wait for phase 4. | A burst on one key runs once with the newest payload; a stale delivery is logged and skipped; a redelivery after a restart runs nothing (`hooks/gate_tests.rs`, `daemon/tests/hooks.rs`). |
-| 3. GitHub (built) | `hooks github add\|remove SCRIPT --trigger NAME [--yes]` (body on `gh`'s stdin), `hooks github list --repo O/R` telling this computer's, another Sheprd computer's, and other webhooks apart, `hooks github remove --repo O/R ID`, GitHub's hook id in the store, `hooks list/show` with the full URL; catch-up (`hooks/catch_up.rs`) when remote control's address comes up and hourly, for 0 and 502 to 504 answers in the last day, marking those runs late; `from_github` against `GET /meta` ranges fetched daily, failing closed. | Fake-`gh` tests: add and remove, the secret only on stdin, catch-up asking once (`cli/tests/hooks.rs`, `hooks/catch_up.rs`). Not yet run against a real repository. |
-| 3b. Nudges | Deliveries no script claims become nudges that wake the PR cache, the rail, `on_pr`, and Greptile state; `ping` marks a repository connected. | A Greptile summary edited on a settled PR shows on the rail within seconds, with polling still the fallback. |
-| 3c. Many computers | Fleet members share their hooks labels; the repository's webhook list with each computer named, unknown Sheprd URLs flagged, and Remove. | Two computers registered on one repository: each is named on the other, removing one from either leaves the other working. |
+| 3. GitHub (built) | `hooks github add\|remove SCRIPT --trigger NAME [--yes]` (body on `gh`'s stdin), `hooks github list --repo O/R` telling this computer's, another Sheprd computer's, and other webhooks apart, `hooks github remove --repo O/R ID`, GitHub's hook id in the store, `hooks list/show` with the full URL; catch-up (`hooks/catch_up.rs`) when remote control's address comes up and hourly, for 0 and 502 to 504 answers in the last day, marking those runs late; `from_github` against `GET /meta` ranges fetched daily, failing closed. | Fake-`gh` tests: add and remove, the secret only on stdin, catch-up asking once (`cli/tests/hooks.rs`, `hooks/catch_up.rs`). Add, list and remove were run against a real private repository; a delivery through a relay was not. |
+| 3b. Nudges (built) | `hooks github connect\|disconnect\|status` for a repository's own webhook, in `gh` and the `hooks` table; signed deliveries no script takes become nudges (`sheprd-automate`'s `hooks/nudges.rs`, `sheprd_chat_protocol::nudge`) that wake `on_pr`, the PR cache, the PR rail, the default branch's CI, chats watching a PR, and Greptile's findings; `ping` marks a repository connected. | Tests per reader: a nudge brings its next read forward, one during a read asks once more, and a failure or rate limit keeps its wait. Not yet run against a real repository: a Greptile summary edited on a settled PR should show on the rail within seconds. |
+| 3c. Many computers (built) | Fleet members share the names they take webhooks at (`control::fleet::hook_labels`: signed by each, passed on over the open sessions as `Message::HookLabels`, level 5, kept in `fleet/hooks.json`, dropped with the member), answered as `Ask::Hooks`; `hooks github list` naming each computer, `hooks github remove --repo O/R ID` for any Sheprd one, `hooks github add` repairing what drifted, and `hooks rotate SCRIPT --trigger NAME [--secret]`. The plan check does not warn of the same script on another computer: the fleet shares no list of scripts. | Two computers registered on one repository: each is named on the other, removing one from either leaves the other working (`cli/tests/hooks.rs`, `fleet/tests/hook_labels.rs`). |
 | 4. Interface | Settings switch and status, the automation card's hooks and Deliveries, phone list, run source in chats. | Native screenshots on desktop and iOS; feedback within the UI rules. |
-| 5. Public relays | Rides web shares' Phase 4. | The PSL entry has landed. |
+| 5. Public relays | Rides web shares' Phase 4: the relay side is built, the ordered steps are in the [runbook](web-share-runbook.md), which also says why hooks should not go live there before the PSL entry. | The PSL entry has landed. |
 
 ## Later
 
-- **Waking `on_pr`:** a `pull_request`, `check_suite`, or `workflow_run`
-  delivery for a watched repository triggers that repository's next poll at
-  once.
+- **Waking `pr_check` and `pr_land`:** a nudge for the pull request they
+  wait on ends their 30 s wait early, as it does for `on_pr`.
 - **Two relays:** the same hook on two relays as two GitHub webhooks,
   deduped by delivery id, so one relay down loses nothing. It needs the
   second relay's own wildcard and a second hooks address.

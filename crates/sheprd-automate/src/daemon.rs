@@ -135,7 +135,8 @@ struct Daemon<'a> {
     next_commit_poll: i64,
     /// `on_pr`'s GitHub polls.
     pr_polls: prs::Polls,
-    /// `on_webhook`'s registry and deliveries.
+    /// `on_webhook`'s registry and deliveries, and nudges.
+    #[cfg(unix)]
     hooks: hooks::Hooks,
 }
 
@@ -172,24 +173,8 @@ pub fn serve(paths: &Paths) -> Result<()> {
         );
         thread::spawn(move || sampler::run(&paths, &drive, &log, &stop))
     };
-    let registry = Arc::new(crate::hooks::Registry::default());
-    let (fire, fired) = mpsc::sync_channel(crate::hooks::QUEUE);
-    let ranges = crate::hooks::ranges::Shared::default();
-    let listener = crate::hooks::listen(
-        paths,
-        &log,
-        stop_sampler.clone(),
-        hooks_gate(paths, &log, &registry).with_ranges(ranges.clone()),
-        fire,
-    );
-    let keeper = crate::hooks::catch_up::spawn(crate::hooks::catch_up::Keeper {
-        paths: paths.clone(),
-        gh: settings.gh.clone(),
-        registry: registry.clone(),
-        ranges,
-        log: log.clone(),
-        stop: stop_sampler.clone(),
-    });
+    #[cfg(unix)]
+    let (hooks, hook_threads) = hooks::start(paths, &log, settings.gh.clone(), &stop_sampler);
     let (done, finished) = mpsc::channel();
     let mut daemon = Daemon {
         paths,
@@ -205,12 +190,8 @@ pub fn serve(paths: &Paths) -> Result<()> {
         commit_watch: crate::commits::Watch::default(),
         next_commit_poll: 0,
         pr_polls: prs::Polls::default(),
-        hooks: hooks::Hooks {
-            registry,
-            fired,
-            waiting: Default::default(),
-            coalescing: Default::default(),
-        },
+        #[cfg(unix)]
+        hooks,
     };
     let served = daemon.serve(started, &finished);
     // Withdraw the heartbeat before shutdown waits for running scripts.
@@ -220,10 +201,10 @@ pub fn serve(paths: &Paths) -> Result<()> {
     daemon.shut_down(&finished)?;
     stop_sampler.store(true, Ordering::Relaxed);
     let _ = sampler.join();
-    if let Some(listener) = listener {
-        let _ = listener.join();
+    #[cfg(unix)]
+    for thread in hook_threads {
+        let _ = thread.join();
     }
-    let _ = keeper.join();
     daemon.store.clear_beat()?;
     if let Err(error) = daemon.store.wal_checkpoint_truncate_nowait() {
         daemon
@@ -302,9 +283,14 @@ impl Daemon<'_> {
                 self.schedule(&path, paused_all, now)?;
             }
             self.watch_commits(paused_all, now);
+            #[cfg(unix)]
+            self.send_nudges(now);
             self.watch_prs(paused_all, now);
-            self.sync_hooks(paused_all, now);
-            self.take_hooks(now);
+            #[cfg(unix)]
+            {
+                self.sync_hooks(paused_all, now);
+                self.take_hooks(now);
+            }
             bots.tick(paused_all, self.settings.gh.as_deref(), &self.log, now);
             while let Ok((path, run, ended)) = finished.try_recv() {
                 self.live.remove(&path);
@@ -707,23 +693,6 @@ fn finish(store: &Store, path: &str, run: i64, ended: Result<Ended>, log: &Logbo
     Ok(())
 }
 
-/// The hooks thread's gate, logging to its own store connection when it
-/// opens.
-fn hooks_gate(
-    paths: &Paths,
-    log: &Logbook,
-    registry: &Arc<crate::hooks::Registry>,
-) -> crate::hooks::Gate {
-    let gate = crate::hooks::Gate::new(registry.clone());
-    match Store::open(&paths.database()) {
-        Ok(store) => gate.with_store(store),
-        Err(error) => {
-            log.warn(format!("webhooks: no delivery log: {error}"));
-            gate
-        }
-    }
-}
-
 /// The trigger a manual run starts: by name, by number from 1, or the first
 /// manual trigger, else the first trigger.
 pub(crate) fn manual_trigger(plan: &Plan, wanted: Option<&str>) -> Option<usize> {
@@ -765,7 +734,10 @@ pub(crate) fn input_trigger(plan: &Plan, wanted: Option<&str>, input: &RunInput)
 
 mod commits;
 mod graph;
+#[cfg(unix)]
 mod hooks;
+#[cfg(unix)]
+mod nudges;
 mod prs;
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]

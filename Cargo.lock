@@ -12453,6 +12453,7 @@ version = "0.1.0"
 dependencies = [
  "jiff 0.2.38",
  "mlua",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sha2 0.11.3",

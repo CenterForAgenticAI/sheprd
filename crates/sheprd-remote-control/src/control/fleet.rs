@@ -39,6 +39,7 @@ mod error;
 pub mod exchange;
 mod fold;
 mod graph;
+pub mod hook_labels;
 mod hosts;
 mod log;
 mod membership;

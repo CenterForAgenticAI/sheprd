@@ -3,8 +3,13 @@
 //! decides each one; those a trigger takes go to the daemon, which starts
 //! the runs. The daemon's lock makes the socket its own, so one left by a
 //! daemon that died is replaced.
+//!
+//! Remote control hands deliveries over only where there are Unix sockets,
+//! so the rest of this is not built elsewhere.
 
+#[cfg(unix)]
 use crate::{logbook::Logbook, paths::Paths};
+#[cfg(unix)]
 use std::{
     sync::{
         Arc,
@@ -15,17 +20,30 @@ use std::{
 };
 
 pub mod address;
+#[cfg(unix)]
+mod admission;
+#[cfg(unix)]
 pub mod catch_up;
+#[cfg(unix)]
 pub(crate) mod gate;
+#[cfg(unix)]
+pub mod nudges;
+#[cfg(unix)]
 pub mod ranges;
 
+#[cfg(unix)]
 pub use gate::{Entry, Fired, Gate, Registry};
 
-/// Deliveries waiting for the daemon; past it they are answered 429.
+/// Deliveries the daemon holds; past it they are answered 429.
+#[cfg(unix)]
 pub const QUEUE: usize = 16;
+/// Deliveries on their way to the daemon. More than [`QUEUE`], as a burst
+/// for one coalescing window holds one place.
+#[cfg(unix)]
+pub const CHANNEL: usize = 64;
 
-/// Listens until `stop` is set, answering each delivery; `None` where
-/// there is no Unix socket, or when it cannot bind, which it logs.
+/// Listens until `stop` is set, answering each delivery; `None` when it
+/// cannot bind, which it logs.
 #[cfg(unix)]
 pub fn listen(
     paths: &Paths,
@@ -73,17 +91,6 @@ pub fn listen(
         }
         let _ = std::fs::remove_file(&path);
     }))
-}
-
-#[cfg(not(unix))]
-pub fn listen(
-    _: &Paths,
-    _: &Logbook,
-    _: Arc<AtomicBool>,
-    _: Gate,
-    _: SyncSender<Fired>,
-) -> Option<JoinHandle<()>> {
-    None
 }
 
 /// Reads one delivery and answers it. Remote control gives each delivery 5

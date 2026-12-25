@@ -810,3 +810,4 @@ fn confirmed_space_survives_the_cli_and_queue_without_downgrading() {
 }
 
 mod hooks;
+mod repository_hooks;

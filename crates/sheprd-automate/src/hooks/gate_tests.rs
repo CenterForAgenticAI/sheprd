@@ -192,12 +192,20 @@ fn deliveries_are_logged_and_one_that_ran_does_not_run_after_a_restart() {
     let database = dir.path().join("state.db");
     let open = || gate_with(|_| {}).with_store(Store::open(&database).unwrap());
     let mut gate = open();
-    let one = delivery("push", "d1", Some(sign(b"{}")));
+    let row = Store::open(&database)
+        .unwrap()
+        .hook("/s/ci.luau", "main-ci", 1)
+        .unwrap();
+    let delivery = |event, id, signed: bool| Delivery {
+        token: row.token.clone(),
+        ..delivery(event, id, signed.then(|| sign_with(&row.secret, b"{}")))
+    };
+    let one = delivery("push", "d1", true);
     let Outcome::Fire(fired) = gate.decide(&one, b"{}") else {
         panic!("not fired");
     };
     gate.fired(Sent::of(&fired, 2), 202);
-    let unsigned = delivery("push", "d2", None);
+    let unsigned = delivery("push", "d2", false);
     assert_eq!(gate.decide(&unsigned, b"{}"), Outcome::Answer(401));
 
     // A new daemon: its memory is empty, the log is not.
@@ -218,7 +226,7 @@ fn deliveries_are_logged_and_one_that_ran_does_not_run_after_a_restart() {
         ]
     );
     // One the daemon could not take may come again.
-    let two = delivery("push", "d3", Some(sign(b"{}")));
+    let two = delivery("push", "d3", true);
     let Outcome::Fire(fired) = gate.decide(&two, b"{}") else {
         panic!("not fired");
     };
@@ -288,14 +296,151 @@ fn a_delivery_catching_up_asked_for_comes_late() {
         .record_delivery("/s/ci.luau", "main-ci", &requested)
         .unwrap();
     let mut gate = gate_with(|_| {}).with_store(Store::open(&database).unwrap());
-    let one = delivery("push", "lost", Some(sign(b"{}")));
+    let row = store.hook("/s/ci.luau", "main-ci", 1).unwrap();
+    let delivery = |id| Delivery {
+        token: row.token.clone(),
+        ..delivery("push", id, Some(sign_with(&row.secret, b"{}")))
+    };
+    let one = delivery("lost");
     let Outcome::Fire(fired) = gate.decide(&one, b"{}") else {
         panic!("not fired");
     };
     assert!(fired.hook.late);
-    let fresh = delivery("push", "new", Some(sign(b"{}")));
+    let fresh = delivery("new");
     let Outcome::Fire(fired) = gate.decide(&fresh, b"{}") else {
         panic!("not fired");
     };
     assert!(!fired.hook.late);
+}
+
+/// A gate over a store that holds a repository's own hook, and the queue
+/// its nudges go to.
+fn repository_gate(dir: &std::path::Path) -> (Gate, HookRow, Arc<nudges::Queue>) {
+    let path = dir.join("state.sqlite");
+    let row = Store::open(&path)
+        .unwrap()
+        .repository_hook("Org/App", 1)
+        .unwrap();
+    let queue = Arc::new(nudges::Queue::default());
+    let gate = Gate::new(Arc::default())
+        .with_store(Store::open(&path).unwrap())
+        .with_nudges(queue.clone());
+    (gate, row, queue)
+}
+
+fn sign_with(secret: &str, body: &[u8]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body);
+    let hex = |b: &u8| format!("{b:02x}");
+    let bytes = mac.finalize().into_bytes();
+    format!("sha256={}", bytes.iter().map(hex).collect::<String>())
+}
+
+const REVIEWED: &[u8] = br#"{"action":"submitted","repository":{"full_name":"org/app"},
+    "pull_request":{"number":7},"review":{"user":{"login":"sam","type":"User"}}}"#;
+
+#[test]
+fn a_repositorys_hook_takes_signed_deliveries_as_nudges_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut gate, row, queue) = repository_gate(dir.path());
+    let store = Store::open(&dir.path().join("state.sqlite")).unwrap();
+    assert_eq!(row.repository(), Some("org/app"));
+    let send = |event: &str, body: &[u8], secret: &str| Delivery {
+        token: row.token.clone(),
+        ..delivery(event, "d1", Some(sign_with(secret, body)))
+    };
+    let forged = send("pull_request_review", REVIEWED, "other");
+    assert_eq!(gate.decide(&forged, REVIEWED), Outcome::Answer(401));
+    assert_eq!(store.last_accepted(&row.path, &row.name).unwrap(), None);
+    assert!(queue.take_due(0).is_empty());
+
+    let ping = send("ping", b"{}", &row.secret);
+    assert_eq!(gate.decide(&ping, b"{}"), Outcome::Answer(200));
+    assert_eq!(
+        store.last_accepted(&row.path, &row.name).unwrap(),
+        Some((1_000, "ping".into()))
+    );
+    assert!(queue.take_due(0).is_empty());
+
+    let review = send("pull_request_review", REVIEWED, &row.secret);
+    assert_eq!(gate.decide(&review, REVIEWED), Outcome::Answer(202));
+    assert_eq!(queue.take_due(0).len(), 1);
+
+    // Once GitHub's addresses are known, only they may send.
+    gate.ranges.replace(vec![
+        super::super::ranges::Cidr::parse("192.0.2.0/24").unwrap(),
+    ]);
+    assert_eq!(gate.decide(&review, REVIEWED), Outcome::Answer(404));
+    let github = Delivery {
+        sender: Some("192.0.2.9:443".into()),
+        ..review
+    };
+    assert_eq!(gate.decide(&github, REVIEWED), Outcome::Answer(202));
+
+    store.forget_hook(&row.path, &row.name).unwrap();
+    assert_eq!(gate.decide(&github, REVIEWED), Outcome::Answer(404));
+}
+
+#[test]
+fn a_signed_delivery_a_script_lets_go_is_a_nudge_and_one_it_takes_is_not() {
+    let queue = Arc::new(nudges::Queue::default());
+    let sha = "a".repeat(40);
+    let run = |action: &str| {
+        format!(
+            r#"{{"action":"{action}","repository":{{"full_name":"org/app"}},"check_run":{{"head_sha":"{sha}"}},"workflow_run":{{"head_sha":"{sha}"}}}}"#
+        )
+        .into_bytes()
+    };
+    let body = run("completed");
+    let mut signed = gate(Verify::Github).with_nudges(queue.clone());
+    let taken = delivery("workflow_run", "a", Some(sign(&body)));
+    assert!(matches!(signed.decide(&taken, &body), Outcome::Fire(_)));
+    assert!(queue.take_due(0).is_empty());
+    let other = delivery("check_run", "b", Some(sign(&body)));
+    assert_eq!(signed.decide(&other, &body), Outcome::Answer(200));
+    assert_eq!(queue.take_due(0).len(), 1);
+    // Unsigned, it wakes nothing.
+    let mut open = gate(Verify::None).with_nudges(queue.clone());
+    assert_eq!(open.decide(&other, &body), Outcome::Answer(200));
+    assert!(queue.take_due(100).is_empty());
+}
+
+#[test]
+fn a_rotated_token_and_secret_count_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.sqlite");
+    let store = Store::open(&path).unwrap();
+    let old = store.hook("/s/ci.luau", "main-ci", 1).unwrap();
+    // The registry still has the trigger under its old token and secret.
+    let mut gate = gate(Verify::Github).with_store(Store::open(&path).unwrap());
+    store.forget_hook("/s/ci.luau", "main-ci").unwrap();
+    let new = store.hook("/s/ci.luau", "main-ci", 2).unwrap();
+    let send = |row: &HookRow| Delivery {
+        token: row.token.clone(),
+        ..delivery("workflow_run", "d", Some(sign_with(&row.secret, COMPLETED)))
+    };
+    assert_eq!(gate.decide(&send(&old), COMPLETED), Outcome::Answer(404));
+    assert!(matches!(
+        gate.decide(&send(&new), COMPLETED),
+        Outcome::Fire(_)
+    ));
+}
+
+#[test]
+fn a_delivery_the_daemon_has_no_place_for_is_refused_and_may_come_again() {
+    use crate::hooks::QUEUE;
+    let mut gate = gate_with(|_| {});
+    let mut held = Vec::new();
+    for n in 0..QUEUE {
+        let one = delivery("push", &n.to_string(), Some(sign(b"{}")));
+        let Outcome::Fire(fired) = gate.decide(&one, b"{}") else {
+            panic!("refused with room left");
+        };
+        held.push(fired);
+    }
+    let late = delivery("push", "late", Some(sign(b"{}")));
+    assert_eq!(gate.decide(&late, b"{}"), Outcome::Answer(429));
+    // One runs: its place is free, and the redelivery is no duplicate.
+    held.pop();
+    assert!(matches!(gate.decide(&late, b"{}"), Outcome::Fire(_)));
 }

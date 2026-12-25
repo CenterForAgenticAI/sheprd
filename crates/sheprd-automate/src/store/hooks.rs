@@ -5,6 +5,9 @@
 //! never a body or a header, for the last [`KEEP`] deliveries or
 //! [`KEEP_SECONDS`], whichever is less. It also keeps a redelivery from
 //! running twice across daemon restarts.
+//!
+//! A repository's own webhook, which only sends nudges, is a row here too:
+//! its path is [`REPOSITORY`] and `owner/name`, which no script's can be.
 
 use super::Store;
 use crate::Result;
@@ -23,9 +26,21 @@ CREATE TABLE IF NOT EXISTS hook_deliveries (
 CREATE INDEX IF NOT EXISTS hook_deliveries_by_hook ON hook_deliveries (path, name, id);
 ";
 
+/// What schema 7 adds: whether GitHub was told of the webhook's current
+/// token and secret. Kept apart from [`SCHEMA`], which makes schema 6.
+pub(crate) const PENDING: &str =
+    "ALTER TABLE hooks ADD COLUMN github_pending INTEGER NOT NULL DEFAULT 0;";
+
+/// What the path of a repository's own webhook starts with.
+const REPOSITORY: &str = "repo:";
+/// The name of a repository's own webhook.
+const NUDGES: &str = "nudges";
+
 /// Deliveries kept per hook.
+#[cfg(any(unix, test))]
 pub const KEEP: i64 = 100;
 /// How long a delivery is kept.
+#[cfg(any(unix, test))]
 pub const KEEP_SECONDS: i64 = 7 * 86_400;
 
 /// One delivery a hook got, and what became of it.
@@ -41,7 +56,7 @@ pub struct DeliveryRow {
     /// What it was answered.
     pub status: u16,
     /// Why: `fired`, `filtered`, `ping`, `duplicate`, `unsigned`, `stale`,
-    /// `rate`, `queue_full`, `not_github`, or `requested` (catching up asked
+    /// `nudged`, `rate`, `queue_full`, `not_github`, or `requested` (catching up asked
     /// GitHub for it again; status 0).
     pub outcome: String,
 }
@@ -59,9 +74,19 @@ pub struct HookRow {
     /// The repository webhook `hooks github add` made: `owner/name` and
     /// GitHub's id for it.
     pub github: Option<(String, u64)>,
+    /// The token or secret changed and that webhook was not told yet.
+    pub github_pending: bool,
 }
 
 impl HookRow {
+    /// `owner/name`, lowercase, when this is a repository's own webhook
+    /// rather than a trigger's.
+    pub fn repository(&self) -> Option<&str> {
+        self.path
+            .strip_prefix(REPOSITORY)
+            .filter(|_| self.name == NUDGES)
+    }
+
     fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             path: row.get(0)?,
@@ -76,6 +101,7 @@ impl HookRow {
                 (Some(repo), Some(id)) => u64::try_from(id).ok().map(|id| (repo, id)),
                 _ => None,
             },
+            github_pending: row.get(7)?,
         })
     }
 }
@@ -87,7 +113,8 @@ fn random() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-const COLUMNS: &str = "path, name, token, secret, created_at, github_repo, github_id";
+const COLUMNS: &str =
+    "path, name, token, secret, created_at, github_repo, github_id, github_pending";
 
 impl Store {
     /// The webhook of trigger `name` of the script at `path`, made the
@@ -115,6 +142,43 @@ impl Store {
         ))
     }
 
+    /// The webhook of the repository `slug` itself, made the first time.
+    pub fn repository_hook(&self, slug: &str, now: i64) -> Result<HookRow> {
+        self.hook(
+            &format!("{REPOSITORY}{}", slug.to_ascii_lowercase()),
+            NUDGES,
+            now,
+        )
+    }
+
+    /// The webhook whose URL ends in `token`.
+    #[cfg(unix)]
+    pub fn hook_by_token(&self, token: &str) -> Result<Option<HookRow>> {
+        Ok(self
+            .connection
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM hooks WHERE token = ?1"),
+                params![token],
+                HookRow::read,
+            )
+            .optional()?)
+    }
+
+    /// When `name` last got a delivery it accepted (signed, when it asks for
+    /// that), and its event.
+    pub fn last_accepted(&self, path: &str, name: &str) -> Result<Option<(i64, String)>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT received_at, event FROM hook_deliveries
+                 WHERE path = ?1 AND name = ?2 AND status IN (200, 202)
+                 ORDER BY id DESC LIMIT 1",
+                params![path, name],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
     /// Every webhook made so far, by script and name.
     pub fn hooks(&self) -> Result<Vec<HookRow>> {
         let mut statement = self
@@ -125,6 +189,7 @@ impl Store {
     }
 
     /// Records a delivery `name` got, dropping those past what is kept.
+    #[cfg(any(unix, test))]
     pub fn record_delivery(&self, path: &str, name: &str, row: &DeliveryRow) -> Result<()> {
         self.connection.execute(
             "INSERT INTO hook_deliveries
@@ -150,7 +215,27 @@ impl Store {
         Ok(())
     }
 
-    /// Records the repository webhook made for `name`, or that it is gone.
+    /// Gives `name` a new token, and with `secret` a new secret, at once in
+    /// place of the old. A repository webhook made for it is then pending
+    /// until [`Self::set_hook_github`] says it was told.
+    pub fn rotate_hook(&self, path: &str, name: &str, secret: bool) -> Result<HookRow> {
+        let new_secret = if secret { Some(random()?) } else { None };
+        self.connection
+            .query_row(
+                &format!(
+                    "UPDATE hooks SET token = ?3, secret = COALESCE(?4, secret),
+                     github_pending = github_id IS NOT NULL
+                     WHERE path = ?1 AND name = ?2 RETURNING {COLUMNS}"
+                ),
+                params![path, name, random()?, new_secret],
+                HookRow::read,
+            )
+            .optional()?
+            .ok_or_else(|| crate::Error::NoHook(format!("{path} --trigger {name}")))
+    }
+
+    /// Records the repository webhook made for `name`, which has its
+    /// current URL and secret, or that it is gone.
     pub fn set_hook_github(
         &self,
         path: &str,
@@ -162,24 +247,38 @@ impl Store {
             None => (None, None),
         };
         self.connection.execute(
-            "UPDATE hooks SET github_repo = ?3, github_id = ?4 WHERE path = ?1 AND name = ?2",
+            "UPDATE hooks SET github_repo = ?3, github_id = ?4, github_pending = 0
+             WHERE path = ?1 AND name = ?2",
             params![path, name, repo, id],
         )?;
         Ok(())
     }
 
     /// Whether `name` has any record of delivery `id`: it came, or catching
-    /// up already asked for it.
+    /// up already asked for it. One refused as too many may be asked for.
+    #[cfg(unix)]
     pub fn delivery_known(&self, path: &str, name: &str, id: &str) -> Result<bool> {
         Ok(self.connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM hook_deliveries
-             WHERE path = ?1 AND name = ?2 AND delivery = ?3)",
+             WHERE path = ?1 AND name = ?2 AND delivery = ?3 AND status != 429)",
             params![path, name, id],
             |row| row.get(0),
         )?)
     }
 
+    /// Takes back that catching up asked for `id`, as GitHub was not asked.
+    #[cfg(unix)]
+    pub fn forget_requested(&self, path: &str, name: &str, id: &str) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM hook_deliveries
+             WHERE path = ?1 AND name = ?2 AND delivery = ?3 AND outcome = 'requested'",
+            params![path, name, id],
+        )?;
+        Ok(())
+    }
+
     /// Whether catching up asked GitHub to deliver `id` again, so it comes late.
+    #[cfg(unix)]
     pub fn delivery_requested(&self, path: &str, name: &str, id: &str) -> Result<bool> {
         Ok(self.connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM hook_deliveries
@@ -190,6 +289,7 @@ impl Store {
     }
 
     /// Whether `name` already ran delivery `id`.
+    #[cfg(unix)]
     pub fn delivery_fired(&self, path: &str, name: &str, id: &str) -> Result<bool> {
         Ok(self.connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM hook_deliveries

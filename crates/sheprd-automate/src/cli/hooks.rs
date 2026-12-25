@@ -6,18 +6,32 @@ use super::{Arguments, Error as Usage};
 use crate::{Error, Result, settings::Settings, store::Store};
 
 pub(super) mod github;
+pub(super) mod repository;
 use serde::Serialize;
 use std::{fmt::Write as _, path::PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     List,
-    Show { script: PathBuf, trigger: String },
-    Forget { script: PathBuf, trigger: String },
+    Show {
+        script: PathBuf,
+        trigger: String,
+    },
+    Forget {
+        script: PathBuf,
+        trigger: String,
+    },
+    Rotate {
+        script: PathBuf,
+        trigger: String,
+        secret: bool,
+    },
     Github(github::Action),
+    Repository(repository::Action),
 }
 
 pub(super) fn parse(parsed: &mut Arguments) -> std::result::Result<Action, Usage> {
+    let secret = std::mem::take(&mut parsed.secret);
     let word = parsed
         .positional
         .first()
@@ -27,7 +41,7 @@ pub(super) fn parse(parsed: &mut Arguments) -> std::result::Result<Action, Usage
         let trigger = parsed.trigger.take().ok_or(Usage::Missing("--trigger"))?;
         Ok::<_, Usage>((script, trigger))
     };
-    Ok(match word.as_deref() {
+    let action = match word.as_deref() {
         Some("list") | None => {
             parsed.extra(1)?;
             Action::List
@@ -40,16 +54,32 @@ pub(super) fn parse(parsed: &mut Arguments) -> std::result::Result<Action, Usage
             let (script, trigger) = target(parsed)?;
             Action::Forget { script, trigger }
         }
-        Some("github") => Action::Github(github::parse(parsed)?),
+        Some("rotate") => {
+            let (script, trigger) = target(parsed)?;
+            return Ok(Action::Rotate {
+                script,
+                trigger,
+                secret,
+            });
+        }
+        Some("github") => match repository::parse(parsed) {
+            Some(action) => Action::Repository(action?),
+            None => Action::Github(github::parse(parsed)?),
+        },
         Some(other) => return Err(Usage::Unexpected(other.to_owned())),
-    })
+    };
+    if secret {
+        return Err(Usage::Unexpected("--secret".into()));
+    }
+    Ok(action)
 }
 
 pub(super) fn writes(action: &Action) -> bool {
     match action {
         Action::List => false,
         Action::Github(github) => github::writes(github),
-        Action::Show { .. } | Action::Forget { .. } => true,
+        Action::Repository(repository) => repository::writes(repository),
+        Action::Show { .. } | Action::Forget { .. } | Action::Rotate { .. } => true,
     }
 }
 
@@ -65,6 +95,10 @@ struct Listed {
     /// The repository webhook `hooks github add` made: `owner/name`, id.
     #[serde(skip_serializing_if = "Option::is_none")]
     github: Option<(String, u64)>,
+    /// GitHub still sends to the URL before the last `rotate`, which this
+    /// computer refuses.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    github_out_of_date: bool,
     created_at: i64,
 }
 
@@ -90,7 +124,10 @@ pub(super) fn answer(
     // Asked only where shown: a command that lists nothing need not wait on it.
     let base = match action {
         Action::List | Action::Show { .. } => crate::hooks::address::base().ok(),
-        Action::Forget { .. } | Action::Github(_) => None,
+        Action::Forget { .. }
+        | Action::Rotate { .. }
+        | Action::Github(_)
+        | Action::Repository(_) => None,
     };
     let listed = |row: &crate::store::hooks::HookRow| Listed {
         script: row.path.clone(),
@@ -98,12 +135,18 @@ pub(super) fn answer(
         path: format!("/h/{}", row.token),
         url: base.as_ref().map(|base| format!("{base}{}", row.token)),
         github: row.github.clone(),
+        github_out_of_date: row.github_pending,
         created_at: row.created_at,
     };
     let where_ = |hook: &Listed| {
         let mut text = hook.url.clone().unwrap_or_else(|| hook.path.clone());
         if let Some((repo, id)) = &hook.github {
             let _ = write!(text, "  (GitHub webhook {id} on {repo})");
+            if hook.github_out_of_date {
+                text.push_str(
+                    "\n  GitHub still sends to the old URL: run `hooks github add --yes` to update it",
+                );
+            }
         }
         text
     };
@@ -117,8 +160,15 @@ pub(super) fn answer(
     };
     Ok(match action {
         Action::Github(github) => return github::answer(store, settings, github, known),
+        Action::Repository(repository) => return repository::answer(store, settings, repository),
         Action::List => {
-            let rows = store.hooks()?.iter().map(listed).collect::<Vec<_>>();
+            let rows = store
+                .hooks()?
+                .iter()
+                // A repository's own shows under `hooks github status`.
+                .filter(|row| row.repository().is_none())
+                .map(listed)
+                .collect::<Vec<_>>();
             let mut text = String::new();
             if rows.is_empty() {
                 text.push_str(
@@ -170,6 +220,15 @@ pub(super) fn answer(
                 );
             }
             (text, serde_json::to_value(&shown)?)
+        }
+        Action::Rotate {
+            script,
+            trigger,
+            secret,
+        } => {
+            let row = find(script, trigger)?;
+            let base = crate::hooks::address::base();
+            return github::rotate(store, settings.gh.as_deref(), &row, *secret, base, script);
         }
         Action::Forget { script, trigger } => {
             let row = find(script, trigger)?;

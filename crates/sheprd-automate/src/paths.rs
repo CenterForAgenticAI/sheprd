@@ -113,6 +113,7 @@ impl Paths {
         self.state.join("daemon.log")
     }
 
+    #[cfg(unix)]
     /// Where remote control hands this daemon webhook deliveries.
     pub fn hooks_socket(&self) -> PathBuf {
         self.state

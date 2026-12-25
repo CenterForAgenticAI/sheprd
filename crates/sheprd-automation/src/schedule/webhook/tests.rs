@@ -142,3 +142,18 @@ fn the_plan_says_what_a_webhook_takes() {
     };
     assert!(open.to_string().contains("no signature"));
 }
+
+#[test]
+fn query_names_and_values_are_decoded() {
+    let data = delivery_data(
+        None,
+        &[],
+        "branch=release%2Fnext&a%5Fb=one+two%2B&raw=100%&caf%C3%A9=",
+    );
+    assert_eq!(
+        data["query"],
+        serde_json::json!({
+            "branch": "release/next", "a_b": "one two+", "raw": "100%", "caf\u{e9}": ""
+        })
+    );
+}
