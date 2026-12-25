@@ -1,9 +1,10 @@
 //! Blocking MCP client primitives shared by reviews and the host gateway.
+mod challenge;
 mod credential;
 mod destination;
 pub mod http;
 pub mod oauth;
-pub use credential::{SavedCredential, Source};
+pub use credential::{Client, ClientAuth, SavedCredential, Source};
 use url::{Host, Url};
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, thiserror::Error)]
@@ -18,8 +19,17 @@ pub enum Error {
     Authentication,
     #[error("sign-in cancelled")]
     Cancelled,
-    #[error("OAuth discovery or authorization failed")]
+    #[error("OAuth sign-in failed: {0}")]
     OAuth(String),
+    /// The server registers no apps on its own, or refused to.
+    #[error("this server needs an OAuth app of your own; enter its client ID")]
+    ClientIdRequired,
+    #[error(
+        "invalid callback address: use http://127.0.0.1:PORT/PATH or http://localhost:PORT/PATH"
+    )]
+    InvalidCallback,
+    #[error("port {0} is in use, so the sign-in cannot return to Sheprd; free it and retry")]
+    CallbackBusy(u16),
     #[error("token rejected (HTTP {0})")]
     TokenRejected(u16),
     #[error("OAuth sign-in timed out")]
@@ -32,6 +42,10 @@ pub enum Error {
     Size,
     #[error("HTTP {0}")]
     Status(u16),
+    /// The token is valid but lacks these space separated scopes. Empty when
+    /// the server named none.
+    #[error("this sign-in lacks a permission the server needs; sign in again")]
+    InsufficientScope(String),
     #[error("MCP request failed")]
     Transport(#[source] Box<ureq::Error>),
     #[error("invalid MCP response")]
@@ -39,7 +53,16 @@ pub enum Error {
 }
 impl From<ureq::Error> for Error {
     fn from(e: ureq::Error) -> Self {
-        Self::Transport(Box::new(e))
+        // These quote a URL or header, either of which can hold a secret.
+        Self::Transport(Box::new(match e {
+            ureq::Error::BadUri(_) => ureq::Error::BadUri("invalid address".into()),
+            ureq::Error::ConnectProxyFailed(_) => ureq::Error::ConnectProxyFailed("refused".into()),
+            ureq::Error::RequireHttpsOnly(_) => {
+                ureq::Error::RequireHttpsOnly("invalid address".into())
+            }
+            ureq::Error::Protocol(_) => ureq::Error::ConnectionFailed,
+            e => e,
+        }))
     }
 }
 /// Accepts HTTPS, and HTTP on loopback only.
@@ -55,6 +78,18 @@ pub fn validate_api_url(raw: &str) -> Result<String> {
 /// configured. Never use it alone on a URL learned from a server.
 pub fn validate_server_url(raw: &str) -> Result<String> {
     validate(raw, local_host)
+}
+/// Like [`validate_server_url`], for the MCP endpoint itself: servers may
+/// take options in its query. Secret parameters are kept apart from the URL.
+pub fn validate_mcp_url(raw: &str) -> Result<String> {
+    let mut url = Url::parse(raw.trim()).map_err(|_| Error::InvalidApiUrl)?;
+    let query = url.query().map(str::to_owned);
+    url.set_query(None);
+    let base = validate_server_url(url.as_str())?;
+    Ok(match query {
+        Some(query) if !query.is_empty() => format!("{base}?{query}"),
+        _ => base,
+    })
 }
 fn local_host(url: &Url) -> bool {
     match url.host() {

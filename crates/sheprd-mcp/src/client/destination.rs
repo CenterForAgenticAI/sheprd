@@ -1,6 +1,8 @@
 //! OAuth follows URLs from untrusted discovery documents. Keep the user's
 //! explicit local origin separate from everything learned during discovery.
-use super::{Error, Result, http, local_ip, validate_api_url, validate_server_url};
+use super::{
+    Error, Result, http, local_ip, validate_api_url, validate_mcp_url, validate_server_url,
+};
 use std::{net::IpAddr, time::Duration};
 use ureq::{
     config::Config,
@@ -35,7 +37,7 @@ impl Destination {
         let mut local = None;
         let mut pinned = false;
         if let Some(raw) = resource {
-            let url = Url::parse(&validate_server_url(raw)?).map_err(|_| Error::InvalidApiUrl)?;
+            let url = Url::parse(&validate_mcp_url(raw)?).map_err(|_| Error::InvalidApiUrl)?;
             match url.host() {
                 Some(Host::Domain("localhost")) => local = Some((url.origin(), Local::Loopback)),
                 Some(Host::Ipv4(ip)) => local = Some((url.origin(), Local::Address(ip.into()))),
@@ -60,22 +62,24 @@ impl Destination {
     /// accepted only at the origin the person configured, and discovery read
     /// over it cannot lead anywhere else.
     pub(super) fn endpoint(&self, raw: &str) -> Result<String> {
+        let url = Url::parse(raw.trim()).map_err(|_| Error::InvalidApiUrl)?;
+        // An endpoint may have a query of its own (RFC 6749 section 3.1), and
+        // is used as given: a server can tell a trailing slash apart.
+        let mut bare = url.clone();
+        bare.set_query(None);
+        let own = matches!(&self.local, Some((origin, _)) if *origin == url.origin());
         if self.pinned {
-            let valid = validate_server_url(raw)?;
-            let url = Url::parse(&valid).map_err(|_| Error::InvalidApiUrl)?;
-            return match &self.local {
-                Some((origin, _)) if *origin == url.origin() => Ok(valid),
-                _ => Err(Error::ForeignSignIn),
-            };
-        }
-        validate_api_url(raw).or_else(|error| {
-            let valid = validate_server_url(raw)?;
-            let url = Url::parse(&valid).map_err(|_| Error::InvalidApiUrl)?;
-            match &self.local {
-                Some((origin, _)) if *origin == url.origin() => Ok(valid),
-                _ => Err(error),
+            validate_server_url(bare.as_str())?;
+            if !own {
+                return Err(Error::ForeignSignIn);
             }
-        })
+        } else if let Err(error) = validate_api_url(bare.as_str()) {
+            validate_server_url(bare.as_str())?;
+            if !own {
+                return Err(error);
+            }
+        }
+        Ok(url.into())
     }
 
     pub(super) fn agent(self, custom: bool, timeout: Duration) -> ureq::Agent {

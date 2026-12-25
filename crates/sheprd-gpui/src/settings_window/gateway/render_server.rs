@@ -68,15 +68,17 @@ impl SettingsWindow {
                 let item = r.clone();
                 buttons.push(self.gateway_button(
                     format!("mcp-in-{id}"),
-                    if r.shared && r.home != state.settings.member {
+                    if state.waits_for_home(r) {
                         fl!("settings-mcp-move")
+                    } else if state.wants_client_secret(r) {
+                        fl!("settings-mcp-client-secret-enter")
                     } else if signed {
                         fl!("settings-mcp-in-again")
                     } else {
                         fl!("settings-mcp-in")
                     },
                     cx,
-                    move |v, c| v.gateway_task(Task::Login(item.clone()), c),
+                    move |v, c| v.gateway_sign_in(item.clone(), c),
                 ));
             }
             if signed {
@@ -153,13 +155,11 @@ impl SettingsWindow {
             )
         });
         if server.url.is_some() {
-            let auth = match server.auth {
-                Auth::Oauth => "OAuth".to_owned(), // i18n: data
-                Auth::Bearer => fl!("settings-mcp-bearer"),
-                Auth::Header => fl!("settings-mcp-header-auth"),
-                Auth::None => fl!("settings-mcp-no-auth"),
-            };
-            facts.push(fact("auth", fl!("settings-mcp-auth"), auth));
+            facts.extend(
+                Self::gateway_auth_facts(server)
+                    .into_iter()
+                    .map(|(key, label, value)| fact(key, label, value)),
+            );
         }
         if !server.agents.is_empty() {
             let agents: Vec<&str> = server.agents.iter().map(String::as_str).collect();

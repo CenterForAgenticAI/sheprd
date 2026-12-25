@@ -54,6 +54,9 @@ async fn run<T: Serialize + Send + 'static>(
             ApiError::Invalid(match e {
                 Error::Changed => "Settings changed or request expired. Refresh and review again.",
                 Error::Home => "Waiting for the sign-in home computer.",
+                Error::NeedsClientSecret => {
+                    "Enter the client secret in Settings → MCP on the computer, then sign in."
+                }
                 Error::SignIn => "Complete sign-in on this computer.",
                 Error::Limit => "MCP limit reached. Reduce the selection.",
                 Error::Invalid | Error::SecretCommand => {
@@ -117,6 +120,7 @@ fn snapshot(c: &Config, folders: Folders, members: BTreeMap<String, String>) -> 
             Auth::Oauth => "oauth",
             Auth::Bearer => "bearer",
             Auth::Header => "header",
+            Auth::ClientCredentials => "client_credentials",
         };
         let borrowed = r.shared && server.auth == Auth::Oauth && r.home != settings.member;
         let peers = cached
@@ -158,6 +162,8 @@ fn snapshot(c: &Config, folders: Folders, members: BTreeMap<String, String>) -> 
             "access",
             "review",
             "add",
+            // An `add` may name any HTTP header, not only X- ones.
+            "any-header",
             "import",
             "login",
             "approve",
@@ -291,7 +297,7 @@ pub(in crate::web) enum Request {
         enabled: bool,
     },
     Add {
-        server: Server,
+        server: Box<Server>,
         policy: Policy,
     },
     Import {
@@ -364,6 +370,7 @@ fn validate_draft(server: &Server) -> Result<()> {
     if !server.env.is_empty()
         || server.args.len() > 128
         || server.secret_env.len() > 64
+        || server.headers.len() + server.params.len() > 64
         || server
             .command
             .as_ref()
@@ -377,6 +384,12 @@ fn validate_draft(server: &Server) -> Result<()> {
         .chain(server.command.iter())
         .chain(server.client_id.iter())
         .chain(server.url.iter())
+        .chain(&server.headers)
+        .chain(&server.params)
+        .chain(server.app.scope.iter())
+        .chain(server.app.authorization_endpoint.iter())
+        .chain(server.app.token_endpoint.iter())
+        .chain(server.app.callback_url.iter())
     {
         let lower = value.to_ascii_lowercase();
         if value.len() > 2048
@@ -485,7 +498,7 @@ fn execute(c: &Config, owner: String, folders: Folders, req: Request) -> Result<
             check_policy(&policy, &Policy::default(), &folders)?;
             server.enabled = true;
             Change::Add {
-                servers: vec![server],
+                servers: vec![*server],
                 policy,
             }
         }
@@ -503,7 +516,13 @@ fn execute(c: &Config, owner: String, folders: Folders, req: Request) -> Result<
             let action = match action {
                 ReviewAction::Approve if !settings.trusted(r) => Action::Approve,
                 ReviewAction::Share if !r.shared && settings.sync => Action::Share,
-                ReviewAction::Login if r.server.auth == Auth::Oauth => Action::Login,
+                ReviewAction::Login if r.server.auth == Auth::Oauth => {
+                    // Only the computer takes it. Say so now, not after a review.
+                    if c.needs_client_secret(r)? {
+                        return Err(Error::NeedsClientSecret);
+                    }
+                    Action::Login
+                }
                 _ => return Err(Error::Invalid),
             };
             Change::Update {

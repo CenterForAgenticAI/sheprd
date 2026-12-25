@@ -1,10 +1,12 @@
 //! Rendering for the Add and Edit server form in Settings > MCP.
 use super::{
     Place, Task,
-    form::{AGENTS, CLIENT, COMMAND, HEADER, NAME, SEARCH, SECRET, TOOLS, URL},
+    form::{AGENTS, COMMAND, NAME, SEARCH, TOOLS, URL},
 };
 use crate::{
+    control::protocol::app::{McpAuth, McpSignIn},
     i18n::fl,
+    search_input::SearchInput,
     settings_window::{
         SettingsWindow,
         providers::{action_row, clickable_button, feedback_banner, labeled_input},
@@ -18,7 +20,7 @@ use sheprd_mcp::gateway::{Auth, PRESETS, Preset, Server};
 const SEARCH_FROM: usize = 9;
 
 impl SettingsWindow {
-    fn gateway_note(&self, text: String) -> Div {
+    pub(super) fn gateway_note(&self, text: String) -> Div {
         div()
             .text_size(px(11.))
             .line_height(px(15.))
@@ -26,7 +28,7 @@ impl SettingsWindow {
             .child(text)
     }
 
-    fn gateway_label(&self, text: String) -> Div {
+    pub(super) fn gateway_label(&self, text: String) -> Div {
         div()
             .text_size(px(12.))
             .font_weight(FontWeight::MEDIUM)
@@ -34,7 +36,12 @@ impl SettingsWindow {
     }
 
     /// One of the form's fields. Empty before the page first opened.
-    fn gateway_field(&self, field: usize, label: String, note: Option<String>) -> Option<Div> {
+    pub(super) fn gateway_field(
+        &self,
+        field: usize,
+        label: String,
+        note: Option<String>,
+    ) -> Option<Div> {
         let input = self.gateway.fields.get(field)?.clone();
         Some(labeled_input(&self.theme, label, note, input))
     }
@@ -163,76 +170,25 @@ impl SettingsWindow {
         block.child(action_row(links))
     }
 
-    /// How to sign in to a URL, and the fields that choice needs.
-    fn render_gateway_auth(&self, cx: &mut Context<Self>) -> Div {
-        let state = &self.gateway;
-        let view = cx.entity();
-        let options = [
-            (Auth::Oauth, "OAuth".to_owned()),
-            (Auth::Bearer, fl!("settings-mcp-bearer")),
-            (Auth::Header, fl!("settings-mcp-header-auth")),
-            (Auth::None, fl!("settings-mcp-no-auth")),
-        ];
-        let mut block = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(self.gateway_label(fl!("settings-mcp-auth")))
-            .child(div().flex().child(ui::segmented(
-                &self.theme,
-                "mcp-auth",
-                &options,
-                Some(state.auth),
-                !state.busy,
-                move |auth, _, cx| {
-                    view.update(cx, |view, cx| {
-                        view.gateway.auth = auth;
-                        view.gateway.form.error = None;
-                        cx.notify();
-                    })
-                },
-            )));
-        block = match state.auth {
-            Auth::Oauth => block.child(self.gateway_note(fl!("settings-mcp-oauth-note"))),
-            Auth::None => block,
-            Auth::Bearer | Auth::Header => {
-                let keep = state.editing.as_ref().is_some_and(|r| {
-                    r.server.auth == state.auth && state.signed.contains(&r.server.name)
-                });
-                block
-                    .when(state.auth == Auth::Header, |block| {
-                        block.children(self.gateway_field(HEADER, fl!("settings-mcp-header"), None))
-                    })
-                    .children(self.gateway_field(
-                        SECRET,
-                        fl!("settings-mcp-token"),
-                        Some(if keep {
-                            fl!("settings-mcp-token-kept")
-                        } else {
-                            fl!("settings-mcp-token-note")
-                        }),
-                    ))
-            }
-        };
-        block
+    /// The frame of a field that shares its row with others.
+    pub(super) fn gateway_frame(&self, input: Entity<SearchInput>) -> Div {
+        let theme = &self.theme;
+        div()
+            .flex_1()
+            .min_w_0()
+            .px(px(8.))
+            .py(px(5.))
+            .rounded(px(crate::config::corners::CONTROL))
+            .border_1()
+            .border_color(rgb(theme.active))
+            .bg(rgb(theme.background))
+            .child(input)
     }
 
     /// The environment and folder a command runs with.
     fn render_gateway_process(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let state = &self.gateway;
-        let frame = |input| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .px(px(8.))
-                .py(px(5.))
-                .rounded(px(crate::config::corners::CONTROL))
-                .border_1()
-                .border_color(rgb(theme.active))
-                .bg(rgb(theme.background))
-                .child(input)
-        };
         let mut block = div()
             .flex()
             .flex_col()
@@ -248,8 +204,8 @@ impl SettingsWindow {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(frame(name.clone()))
-                    .child(frame(value.clone()))
+                    .child(self.gateway_frame(name.clone()))
+                    .child(self.gateway_frame(value.clone()))
                     .child(self.gateway_button(
                         format!("mcp-variable-remove-{index}"),
                         fl!("settings-mcp-remove"),
@@ -331,6 +287,7 @@ impl SettingsWindow {
                         .child(fl!("settings-mcp-http-warning")),
                 )
             })
+            .children(self.render_gateway_url_secret(cx))
         } else {
             body.children(self.gateway_field(
                 COMMAND,
@@ -371,11 +328,7 @@ impl SettingsWindow {
                     Some(fl!("settings-mcp-all-note")),
                 ))
                 .when(form.remote && state.auth == Auth::Oauth, |body| {
-                    body.children(self.gateway_field(
-                        CLIENT,
-                        fl!("settings-mcp-client"),
-                        Some(fl!("settings-mcp-client-note")),
-                    ))
+                    body.child(self.render_gateway_app(cx))
                 });
         }
         let running = state.place == Place::Form;
@@ -417,11 +370,12 @@ impl SettingsWindow {
     }
 
     /// Fills the form with what `sheprd mcp servers add` proposed.
-    pub(super) fn propose_gateway(
+    pub(in crate::settings_window) fn propose_gateway(
         &mut self,
         name: String,
         target: String,
         args: Vec<String>,
+        sign_in: McpSignIn,
         cx: &mut Context<Self>,
     ) {
         let mut server = Server {
@@ -431,7 +385,18 @@ impl SettingsWindow {
         };
         if target.contains("://") {
             server.url = Some(target);
-            server.auth = Auth::Oauth;
+            server.auth = match sign_in.auth {
+                None | Some(McpAuth::Oauth) => Auth::Oauth,
+                Some(McpAuth::Bearer) => Auth::Bearer,
+                Some(McpAuth::Keys) => Auth::Header,
+                Some(McpAuth::ClientCredentials) => Auth::ClientCredentials,
+                Some(McpAuth::None) => Auth::None,
+            };
+            server.headers = sign_in.headers;
+            server.params = sign_in.params;
+            server.client_id = sign_in.client_id;
+            server.app.scope = sign_in.scope;
+            server.app.callback_url = sign_in.callback_url;
         } else {
             server.command = Some(target);
         }

@@ -1,18 +1,23 @@
 //! One MCP gateway per user, shared across chat providers.
+mod app;
+mod auth;
 mod config;
 mod credentials;
 mod discovery;
 mod error;
 mod host;
+mod keys;
 mod policy;
 pub use policy::{Policy, digest, folder_id};
 mod process;
 pub mod review;
 mod upstream;
-pub use config::{Auth, Config, Record, Server, Settings, valid_name};
+pub use auth::{secret_param, valid_header};
+pub use config::{App, Auth, Config, Record, Server, Settings, valid_name};
 pub use credentials::PendingSignIn;
 pub use error::{Error, Result};
 pub use host::Host;
+pub use keys::Keys;
 mod endpoint;
 pub use endpoint::{
     Connections, Inventory, Probe, connections, forward, listen, probe, reconnect, tools,

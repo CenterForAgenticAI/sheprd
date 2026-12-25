@@ -1,4 +1,9 @@
 use super::*;
+#[cfg(unix)]
+mod app_sign_in;
+mod auth_types;
+#[cfg(unix)]
+mod http;
 mod mobile;
 mod presets;
 #[cfg(unix)]
@@ -32,7 +37,7 @@ fn settings_are_atomic_and_enforce_unique_names() {
         "http://0.0.0.0/mcp",
         "http://user:secret@ha.local/mcp",
         "https://user:secret@example.org",
-        "https://example.org/?token=x",
+        "https://example.org/#token",
         "file:///tmp/x",
     ] {
         let mut s = original.server.clone();
@@ -271,6 +276,7 @@ fn only_temporary_access_tokens_cross_the_fleet_boundary() {
         api_url: r.server.url.clone(),
         client_id: Some("private-client".into()),
         token_endpoint: Some("https://example.org/token".into()),
+        client: Default::default(),
         tenant: None,
         email: None,
     };

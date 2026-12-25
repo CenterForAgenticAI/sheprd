@@ -2,6 +2,7 @@
 //! while idle and let the caller terminate a stuck child during a blocked write.
 use super::{
     Auth, Config, Error, Record, Result,
+    keys::Sent,
     process::{Group, Supervisor},
 };
 use crate::{
@@ -248,15 +249,17 @@ impl Upstream {
             Transport::Http {
                 // Plain HTTP must stay on the local network, whatever its
                 // name resolves to, and never pass through a proxy.
-                agent: if r.server.auth == Auth::Oauth
-                    || r.server
-                        .url
-                        .as_deref()
-                        .is_some_and(|url| crate::client::validate_api_url(url).is_err())
-                {
-                    crate::client::oauth::agent(r.server.url.as_deref(), true)?
-                } else {
-                    http::build_agent(true, TIMEOUT)
+                agent: {
+                    let url = r.server.url.as_deref().ok_or(Error::Invalid)?;
+                    // Only the address decides, not the server's options.
+                    let base = url.split_once('?').map_or(url, |(base, _)| base);
+                    if matches!(r.server.auth, Auth::Oauth | Auth::ClientCredentials)
+                        || crate::client::validate_api_url(base).is_err()
+                    {
+                        crate::client::oauth::agent(Some(base), true)?
+                    } else {
+                        http::build_agent(true, TIMEOUT)
+                    }
                 },
                 session: None,
             }
@@ -296,6 +299,7 @@ impl Upstream {
         }
         this.version = version.to_owned();
         this.send(
+            config,
             r,
             &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
             STDIO_CALL_TIMEOUT,
@@ -383,15 +387,15 @@ impl Upstream {
     ) -> Result<Value> {
         self.id += 1;
         let payload = json!({"jsonrpc":"2.0","method":method,"id":self.id,"params":params});
-        let reply = match self.send(r, &payload, stdio_timeout) {
+        let reply = match self.send(config, r, &payload, stdio_timeout) {
             Err(Error::Client(crate::client::Error::Authentication))
-                if r.server.auth == Auth::Oauth =>
+                if matches!(r.server.auth, Auth::Oauth | Auth::ClientCredentials) =>
             {
                 self.credential =
                     config.credential(r, self.credential.as_ref().map(super::TokenId::of))?;
                 // The replacement grant can expose a different inventory.
                 self.changes.fetch_add(1, Ordering::Relaxed);
-                self.send(r, &payload, stdio_timeout)?
+                self.send(config, r, &payload, stdio_timeout)?
             }
             other => other?,
         };
@@ -400,32 +404,36 @@ impl Upstream {
         }
         reply.get("result").cloned().ok_or(Error::Remote)
     }
-    fn send(&mut self, r: &Record, payload: &Value, stdio_timeout: Duration) -> Result<Value> {
+    fn send(
+        &mut self,
+        config: &Config,
+        r: &Record,
+        payload: &Value,
+        stdio_timeout: Duration,
+    ) -> Result<Value> {
+        self.exchange(r, payload, stdio_timeout)
+            .map_err(|error| match error {
+                Error::Client(crate::client::Error::InsufficientScope(scope)) => {
+                    config.insufficient_scope(r, &scope)
+                }
+                other => other,
+            })
+    }
+    fn exchange(&mut self, r: &Record, payload: &Value, stdio_timeout: Duration) -> Result<Value> {
         match &mut self.transport {
             Transport::Stdio(child) => child.send(payload.clone(), stdio_timeout),
             Transport::Http { agent, session } => {
-                let mut headers = Vec::new();
-                let bearer;
-                if let Some(credential) = &self.credential {
-                    let secret = credential.bearer().expose_secret();
-                    super::credentials::check(secret)?;
-                    if let Some(header) = r.server.header.as_deref() {
-                        headers.push((header, secret))
-                    } else {
-                        bearer = format!("Bearer {secret}");
-                        headers.push(("Authorization", &bearer));
-                    }
-                }
+                let sent = Sent::new(&r.server, self.credential.as_ref())?;
+                let mut headers: Vec<_> = sent
+                    .headers
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.expose_secret()))
+                    .collect();
                 if !self.version.is_empty() {
                     headers.push(("MCP-Protocol-Version", &self.version));
                 }
-                let response = http::post(
-                    agent,
-                    r.server.url.as_deref().ok_or(Error::Invalid)?,
-                    session.as_deref(),
-                    &headers,
-                    payload,
-                )?;
+                let response =
+                    http::post(agent, &sent.endpoint, session.as_deref(), &headers, payload)?;
                 if payload.get("id").is_none() && response.status().is_success() {
                     return Ok(Value::Null);
                 }
@@ -433,7 +441,7 @@ impl Upstream {
                     http::response_with_events(response, session, &payload["id"], |message| {
                         observe(message, &self.changes);
                     })?;
-                redact(&reply, self.credential.iter().map(SavedCredential::bearer))?;
+                redact(&reply, sent.hidden.iter())?;
                 Ok(reply)
             }
         }

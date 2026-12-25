@@ -33,12 +33,13 @@ configuration managed here.
 3. Keep the suggested name or enter one, using letters, digits, hyphens and
    underscores. Reserve `__` for the tool separator and avoid a trailing
    underscore.
-4. For a URL, choose the authentication. With **OAuth**, your browser opens
+4. For a URL, choose the [authentication](#choose-the-authentication). With
+   **OAuth**, your browser opens
    on this computer after you add the server. Sheprd registers itself, or
    identifies itself with <https://sheprd.org/oauth/client.json> on servers
    such as Home Assistant that read a client metadata document. Those servers
-   need internet access to fetch it. If your provider supports neither, enter
-   a public client ID under **More options**. Sheprd checks the
+   need internet access to fetch it. If your provider supports neither,
+   [register your own app](#use-your-own-oauth-app). Sheprd checks the
    resource and issuer in discovery documents and connects directly for
    OAuth, bypassing proxy settings. OAuth requires public HTTPS destinations
    except at the exact origin of a configured IP address, localhost or
@@ -46,8 +47,6 @@ configuration managed here.
    network must sign you in at its own address: others on the network could
    rewrite its discovery documents to send your sign-in elsewhere. If it uses
    a separate sign-in service, give the server HTTPS or use a token.
-   For a bearer token or custom header, enter the token in the same form. A
-   custom header name must begin with `X-`.
 5. Under **More options**, optionally restrict agents and tools with
    comma-separated names such as `claude,codex` and `search,get_issue`. Use
    the upstream tool names without the server prefix. Tool names can include
@@ -66,6 +65,75 @@ configuration managed here.
    directory. Start a new chat or switch agents if this is your first
    enabled server. Existing gateways notify clients when settings change.
    Native agents without MCP support cannot use the gateway.
+
+### Choose the authentication
+
+| Choice | When to use it | What to enter |
+| --- | --- | --- |
+| **OAuth** | The server signs you in with a browser | Usually nothing. For your own app, a client ID and the fields below |
+| **Bearer token** | The provider gave you one token | The token, without `Bearer` |
+| **API keys** | The server wants its own headers or URL parameters | One row for each: **Header** or **URL parameter**, its name and its value |
+| **Client credentials** | An app signs in as itself, without a person | Client ID and client secret. Scopes and the token URL are optional |
+| **None** | The server is open, or your network protects it | Nothing |
+
+With **API keys**, you can send up to 16 headers and parameters. Any header
+name works, `Authorization` included, except those that HTTP or MCP sets
+itself, such as `Host`, `Content-Type` or `Mcp-Session-Id`. Enter the whole
+header value: for `Authorization` that includes a scheme such as `Basic`.
+Sheprd sends secret parameters with each request and keeps them out of the
+saved URL.
+
+A server URL can have a query, such as `?project_ref=abc`. If a parameter
+looks like a secret, such as `api_key` or `token`, Sheprd does not save the
+URL. Choose **Move to API keys** to keep its value in the credential store.
+
+When you edit a server, leave every secret empty to keep the saved ones. If
+you change one API key, or add or rename one, enter all the values again.
+
+### Use your own OAuth app
+
+Some providers only accept an app you registered with them:
+
+1. Choose **OAuth**, open **More options** and enter the **Client ID**.
+2. Copy the callback address and register it with the provider. It is
+   `http://127.0.0.1:17823/callback` unless you enter a **Callback URL**. A
+   custom one must be `http://127.0.0.1:PORT/PATH` or
+   `http://localhost:PORT/PATH`. The port must be free while you sign in, as
+   Sheprd listens there only until the browser returns. If another program
+   uses it, choose **Pick a free port** and register the new address.
+3. Enter the **Client secret** if the provider gave you one. Choose whether
+   to send it in the `Authorization` header (`client_secret_basic`, the
+   default) or in the request body (`client_secret_post`).
+4. Enter **Scopes**, separated by spaces, to replace those the server asks
+   for. If Sheprd cannot find the sign-in service, enter both its
+   authorization URL and its token URL.
+
+The client secret stays when you sign out or change only the scopes or
+callback. Changing the client, the server URL or the token URL requires it
+again. A server showing **Client secret required** does not have it on this
+computer. A tool can need more access than your sign-in has. The server then
+asks you to sign in again, and the new sign-in requests the missing scopes.
+
+### Finish in the browser
+
+The browser returns to a page that Sheprd serves on this computer. It says
+whether you are signed in, declined or need to try again, and names the
+server. Sheprd then comes forward with the result. If it does not, choose
+**Open Sheprd** on the page: that opens the server in **Settings > MCP**. You
+can close the page.
+
+### Known limits
+
+- Remote servers must use Streamable HTTP. The older HTTP with SSE transport
+  is not supported.
+- Client credentials work with a client secret, not with a signed JWT
+  (`private_key_jwt`) or a client certificate.
+- Enterprise-managed sign-in and provider-specific schemes, such as AWS
+  request signing, are not supported.
+- One server uses one kind of authentication. OAuth cannot be combined with
+  API keys.
+- Each computer needs its own copy of API keys, tokens and client
+  credentials. Only OAuth access tokens can be borrowed through the fleet.
 
 The gateway checks up to eight servers at once. After one second it returns
 the tools that are ready. If more tools arrive, it asks connected clients
@@ -104,8 +172,8 @@ the page. The client starts `sheprd mcp gateway` on standard input and output.
 3. On the receiving computer, refresh, choose **Review**, inspect the server
    and choose **Approve on this computer**. Approval stays local and cannot
    undo another computer’s edits or removals. Remote changes can require
-   approval again. Install any executable locally. Enter static API keys,
-   custom header values and secret environment variables separately on
+   approval again. Install any executable locally. Enter tokens, API keys,
+   client credentials and secret environment variables separately on
    each computer.
 
 If two servers have the same name, this computer keeps its existing entry

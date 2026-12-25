@@ -1,14 +1,19 @@
 //! The Add and Edit server form: its fields, and how they become a server.
-use super::{Page, Place, Task};
+use super::{
+    Page, Place, Task,
+    auth::{Key, take_secret_params},
+};
 use crate::{
     i18n::fl,
     search_input::{Changed, SearchInput},
     settings_window::{SettingsWindow, providers::provider_input},
 };
 use gpui::{prelude::*, *};
-use secrecy::SecretString;
 use sheprd_mcp::{
-    client::{validate_api_url, validate_server_url},
+    client::{
+        oauth::{CALLBACK_URL, ClientAuth},
+        validate_api_url, validate_mcp_url, validate_server_url,
+    },
     gateway::{Auth, Error, Preset, Record, Server, valid_name},
 };
 use std::{
@@ -17,25 +22,37 @@ use std::{
 };
 
 pub(super) const NAME: usize = 0;
-pub(super) const URL: usize = 1;
-pub(super) const COMMAND: usize = 2;
+pub(in crate::settings_window) const URL: usize = 1;
+pub(in crate::settings_window) const COMMAND: usize = 2;
 pub(super) const AGENTS: usize = 3;
 pub(super) const TOOLS: usize = 4;
-pub(super) const HEADER: usize = 5;
-pub(super) const SECRET: usize = 6;
-pub(super) const SEARCH: usize = 7;
-pub(super) const CLIENT: usize = 8;
+pub(in crate::settings_window) const SECRET: usize = 5;
+pub(super) const SEARCH: usize = 6;
+pub(in crate::settings_window) const CLIENT: usize = 7;
+pub(in crate::settings_window) const CLIENT_SECRET: usize = 8;
+pub(in crate::settings_window) const SCOPE: usize = 9;
+pub(in crate::settings_window) const AUTHORIZE_URL: usize = 10;
+pub(in crate::settings_window) const TOKEN_URL: usize = 11;
+pub(in crate::settings_window) const CALLBACK: usize = 12;
 
 #[derive(Default)]
 pub(in crate::settings_window) struct Form {
     pub(in crate::settings_window) open: bool,
     /// A URL rather than a command on this computer.
     pub(in crate::settings_window) remote: bool,
-    pub(super) advanced: bool,
+    pub(in crate::settings_window) advanced: bool,
     pub(in crate::settings_window) error: Option<String>,
     /// Environment variables kept in the credential store: a name and a
     /// masked value each.
     pub(in crate::settings_window) secrets: Vec<(Entity<SearchInput>, Entity<SearchInput>)>,
+    /// Secret headers and URL parameters.
+    pub(in crate::settings_window) keys: Vec<Key>,
+    /// How the client secret is sent. Header or body, never none.
+    pub(in crate::settings_window) client_auth: ClientAuth,
+    /// The edited server's app has a client secret already.
+    pub(in crate::settings_window) client_kept: bool,
+    /// The callback address was just copied.
+    pub(super) copied: bool,
     /// Environment variables an imported server keeps in the settings file.
     pub(super) env: BTreeMap<String, String>,
 }
@@ -86,7 +103,9 @@ impl Page {
     /// network can read or impersonate.
     pub(super) fn sends_clear_text(&self, cx: &App) -> bool {
         let url = self.text(URL, cx);
-        validate_api_url(&url).is_err() && validate_server_url(&url).is_ok()
+        // Whether the address is encrypted does not depend on its query.
+        let url = url.split_once('?').map_or(url.as_str(), |(base, _)| base);
+        validate_api_url(url).is_err() && validate_server_url(url).is_ok()
     }
 
     /// Whether saving `server` would point the record at another target or
@@ -102,7 +121,7 @@ impl Page {
 }
 
 impl SettingsWindow {
-    fn gateway_input(
+    pub(super) fn gateway_input(
         &self,
         placeholder: &'static str,
         masked: bool,
@@ -120,6 +139,7 @@ impl SettingsWindow {
         input.update(cx, |input, cx| input.set_frameless(cx));
         cx.subscribe(&input, |view, _, _: &Changed, cx| {
             view.gateway.form.error = None;
+            view.gateway.form.copied = false;
             view.sync_suggested_name(cx);
             cx.notify();
         })
@@ -141,10 +161,22 @@ impl SettingsWindow {
             ),
             (fl!("settings-mcp-agents"), "claude, codex", false),
             (fl!("settings-mcp-tools"), "search, get_issue", false),
-            (fl!("settings-mcp-header"), "X-API-Key", false), // i18n: data
             (fl!("settings-mcp-token"), "", true),
             (fl!("settings-mcp-search"), "", false),
             (fl!("settings-mcp-client"), "", false),
+            (fl!("settings-mcp-client-secret"), "", true),
+            (fl!("settings-mcp-scope"), "read write", false), // i18n: data
+            (
+                fl!("settings-mcp-authorize-url"),
+                "https://example.com/authorize",
+                false,
+            ),
+            (
+                fl!("settings-mcp-token-url"),
+                "https://example.com/token",
+                false,
+            ),
+            (fl!("settings-mcp-callback-url"), CALLBACK_URL, false),
         ] {
             let input = self.gateway_input(placeholder, masked, cx);
             input.update(cx, |input, cx| input.set_label(&label, cx));
@@ -193,23 +225,39 @@ impl SettingsWindow {
         self.init_gateway_fields(cx);
         let join = |items: BTreeSet<String>| items.into_iter().collect::<Vec<_>>().join(", ");
         let remote = server.command.is_none();
+        let keys: Vec<(bool, String)> = server
+            .secret_headers()
+            .map(|name| (false, name.to_owned()))
+            .chain(server.params.iter().map(|name| (true, name.clone())))
+            .collect();
         let command: Vec<String> = server.command.into_iter().chain(server.args).collect();
-        let advanced =
-            !server.agents.is_empty() || !server.tools.is_empty() || server.client_id.is_some();
+        let own_app = server.client_id.is_some() || !server.app.is_empty();
+        let advanced = !server.agents.is_empty()
+            || !server.tools.is_empty()
+            || (own_app && server.auth == Auth::Oauth);
+        let app = server.app;
         for (field, value) in [
             (NAME, server.name),
             (URL, server.url.unwrap_or_default()),
             (COMMAND, join_command(&command)),
             (AGENTS, join(server.agents)),
             (TOOLS, join(server.tools)),
-            (HEADER, server.header.unwrap_or_default()),
             (SECRET, String::new()),
             (CLIENT, server.client_id.unwrap_or_default()),
+            (CLIENT_SECRET, String::new()),
+            (SCOPE, app.scope.unwrap_or_default()),
+            (
+                AUTHORIZE_URL,
+                app.authorization_endpoint.unwrap_or_default(),
+            ),
+            (TOKEN_URL, app.token_endpoint.unwrap_or_default()),
+            (CALLBACK, app.callback_url.unwrap_or_default()),
         ] {
             if let Some(input) = self.gateway.fields.get(field) {
                 input.update(cx, |input, cx| input.set_text_quiet(&value, cx));
             }
         }
+        let client_kept = editing.is_some() && app.client_auth != ClientAuth::None;
         self.gateway.editing = editing;
         self.gateway.selected_preset = preset;
         // A command has no sign-in of its own; OAuth is the first choice if
@@ -221,11 +269,21 @@ impl SettingsWindow {
             remote,
             advanced,
             env: server.env,
+            client_auth: match app.client_auth {
+                ClientAuth::Post => ClientAuth::Post,
+                ClientAuth::None | ClientAuth::Basic => ClientAuth::Basic,
+            },
+            client_kept,
             ..Form::default()
         };
         for name in &server.secret_env {
             self.add_gateway_secret(name, cx);
         }
+        for (param, name) in &keys {
+            self.add_gateway_key(*param, name, cx);
+        }
+        // Shows the first empty key, if that is how the server signs in.
+        self.set_gateway_auth(self.gateway.auth, cx);
         self.sync_suggested_name(cx);
         cx.notify()
     }
@@ -259,24 +317,14 @@ impl SettingsWindow {
             if url.is_empty() {
                 return Err(fl!("settings-mcp-need-url"));
             }
-            if validate_server_url(&url).is_err() {
+            if validate_mcp_url(&url).is_err() {
                 return Err(fl!("settings-mcp-bad-url"));
             }
-            server.url = Some(url);
-            server.auth = state.auth;
-            match state.auth {
-                Auth::Header => {
-                    let header = state.text(HEADER, cx);
-                    if !valid_name(&header) || !header.to_ascii_lowercase().starts_with("x-") {
-                        return Err(fl!("settings-mcp-bad-header"));
-                    }
-                    server.header = Some(header);
-                }
-                Auth::Oauth => {
-                    server.client_id = Some(state.text(CLIENT, cx)).filter(|id| !id.is_empty());
-                }
-                Auth::Bearer | Auth::None => {}
+            if take_secret_params(&url).is_some() {
+                return Err(fl!("settings-mcp-secret-in-url"));
             }
+            server.url = Some(url);
+            state.read_auth(&mut server, cx)?;
         } else {
             let words = split_command(&state.text(COMMAND, cx))
                 .ok_or_else(|| fl!("settings-mcp-bad-quotes"))?;
@@ -320,64 +368,23 @@ impl SettingsWindow {
         Ok(server)
     }
 
-    /// The secret typed for `server`. None keeps the saved one, which only
-    /// an unchanged target still has.
-    pub(in crate::settings_window) fn gateway_secret(
-        &self,
-        server: &Server,
-        cx: &App,
-    ) -> Result<Option<SecretString>, String> {
-        let state = &self.gateway;
-        if !server.requires_secret() || server.auth == Auth::Oauth {
-            return Ok(None);
-        }
-        let keep = !state.retargets(server);
-        if server.secret_env.is_empty() {
-            let token = state.text(SECRET, cx);
-            return match token.is_empty() {
-                false => Ok(Some(SecretString::from(token))),
-                true if keep => Ok(None),
-                true => Err(fl!("settings-mcp-need-token")),
-            };
-        }
-        let values: BTreeMap<String, String> = state
-            .form
-            .secrets
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.read(cx).text().trim().to_owned(),
-                    // Spaces can be part of a password.
-                    value.read(cx).text().to_owned(),
-                )
-            })
-            .filter(|(name, _)| !name.is_empty())
-            .collect();
-        if keep && values.values().all(String::is_empty) {
-            return Ok(None);
-        }
-        // The store replaces every value of a server at once.
-        if values.values().any(String::is_empty) {
-            return Err(fl!("settings-mcp-need-values"));
-        }
-        serde_json::to_string(&values)
-            .map(|text| Some(SecretString::from(text)))
-            .map_err(|error| error.to_string())
-    }
-
     pub(in crate::settings_window) fn gateway_save(&mut self, cx: &mut Context<Self>) {
         let form = self
             .gateway_server(cx)
-            .and_then(|server| Ok((self.gateway_secret(&server, cx)?, server)));
-        let (secret, server) = match form {
+            .and_then(|server| Ok((self.gateway.secrets(&server, cx)?, server)));
+        let (secrets, server) = match form {
             Ok(form) => form,
             Err(error) => {
+                // The field to correct may be among the hidden ones.
+                if self.gateway.form.remote && self.gateway.has_own_app(cx) {
+                    self.gateway.form.advanced = true;
+                }
                 self.gateway.form.error = Some(error);
                 cx.notify();
                 return;
             }
         };
-        let connect = server.enabled && (secret.is_some() || self.gateway.retargets(&server));
+        let connect = server.enabled && (secrets.is_some() || self.gateway.retargets(&server));
         let old = self.gateway.editing.clone();
         let mut next = old.clone().unwrap_or_else(|| Record::new(server.clone()));
         next.server = server;
@@ -386,7 +393,7 @@ impl SettingsWindow {
             Task::Save {
                 old,
                 next: Box::new(next),
-                secret,
+                secrets,
                 connect,
             },
             cx,

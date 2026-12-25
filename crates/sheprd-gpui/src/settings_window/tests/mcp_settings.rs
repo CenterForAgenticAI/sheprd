@@ -1,7 +1,8 @@
 //! Settings > MCP: the installed list, and the form that adds a server.
 use super::*;
+use crate::settings_window::gateway::auth::Secrets;
 use crate::settings_window::gateway::form::{
-    join_command, name_from_command, name_from_url, split_command,
+    COMMAND, SECRET as TOKEN, URL, join_command, name_from_command, name_from_url, split_command,
 };
 use sheprd_mcp::gateway::{Auth, Record, Server, ToolDetail};
 
@@ -37,10 +38,6 @@ fn type_in(view: &Entity<SettingsWindow>, field: usize, text: &str, cx: &mut Vis
     });
     draw(cx);
 }
-
-const URL: usize = 1;
-const COMMAND: usize = 2;
-const TOKEN: usize = 6;
 
 #[test]
 fn command_lines_split_and_join_without_loss() {
@@ -161,16 +158,16 @@ fn token_is_asked_for_with_the_server_and_kept_on_other_edits(cx: &mut TestAppCo
         view.fill_gateway(Some(record.clone()), record.server.clone(), None, cx);
         let server = view.gateway_server(cx).unwrap();
         assert_eq!(server, record.server);
-        assert!(view.gateway_secret(&server, cx).unwrap().is_none());
+        assert!(view.gateway.secrets(&server, cx).unwrap().is_none());
         let moved = Server {
             url: Some("http://nas.local/mcp".into()),
             ..server
         };
-        assert!(view.gateway_secret(&moved, cx).is_err());
+        assert!(view.gateway.secrets(&moved, cx).is_err());
     });
     type_in(&view, TOKEN, "typed", cx);
     view.read_with(cx, |view, cx| {
-        let secret = view.gateway_secret(&record.server, cx).unwrap();
+        let secret = view.gateway.secrets(&record.server, cx).unwrap();
         assert!(secret.is_some());
     });
 }
@@ -190,7 +187,9 @@ fn secret_values_keep_their_spaces(cx: &mut TestAppContext) {
         view.fill_gateway(None, server.clone(), None, cx);
         let (_, value) = view.gateway.form.secrets[0].clone();
         value.update(cx, |input, cx| input.set_text_quiet(" pass word ", cx));
-        let secret = view.gateway_secret(&server, cx).unwrap().unwrap();
+        let Some(Secrets::Value(secret)) = view.gateway.secrets(&server, cx).unwrap() else {
+            panic!("not a plain value")
+        };
         assert_eq!(
             secrecy::ExposeSecret::expose_secret(&secret),
             r#"{"API_KEY":" pass word "}"#

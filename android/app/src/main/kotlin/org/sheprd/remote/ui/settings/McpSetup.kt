@@ -128,14 +128,15 @@ internal fun McpSetup(s: McpSession, data: McpOverview, source: String, done: ()
                     draft = form.copy(auth = auth)
                 }
             }
-        if (form.auth == "header") FilledField(form.header, { draft = form.copy(header = it) }, "X- header name only", Modifier.fillMaxWidth())
+        if (form.auth == "header") FilledField(form.header, { draft = form.copy(header = it) },
+            if (s.supports("any-header")) "Header name only" else "X- header name only", Modifier.fillMaxWidth())
         if (form.auth == "oauth") FilledField(form.clientId, { draft = form.copy(clientId = it) }, "Public client ID, optional", Modifier.fillMaxWidth())
     }
     Text("Never include secrets in a target or arguments. Enter values only on ${s.name}.")
     val access = remember(s.device, source) { drafts.permissions(null, data) }
     AccessFields(data, access)
     Button(enabled = !s.locked && access.valid, onClick = {
-        val server = runCatching { form.validated() }.getOrNull()
+        val server = runCatching { form.validated(s.supports("any-header")) }.getOrNull()
         if (server == null) {
             issue = "Check the name, public URL or executable, arguments and authentication."
         } else {

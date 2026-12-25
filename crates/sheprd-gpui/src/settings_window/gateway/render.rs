@@ -1,5 +1,5 @@
 //! Rendering for Settings > MCP: requests to review and installed servers.
-use super::{Place, Task, server_target_summary};
+use super::{Place, Task, render_auth::auth_label, server_target_summary};
 use crate::{
     cli::control::McpClient,
     control::protocol::app::McpAction,
@@ -64,6 +64,20 @@ impl SettingsWindow {
                 cx.listener(move |_, _, _, _| cancel.store(true, Ordering::Relaxed)),
             )
         });
+        // Another port must be registered with the provider first, so this
+        // opens the form rather than trying again.
+        let port = state
+            .busy_port
+            .and_then(|id| state.settings.active().find(|r| r.id == id))
+            .cloned()
+            .map(|record| {
+                self.gateway_button(
+                    "mcp-replace-port",
+                    fl!("settings-mcp-callback-port"),
+                    cx,
+                    move |v, c| v.replace_callback_port(record.clone(), c),
+                )
+            });
         Some(
             div()
                 .debug_selector(|| "mcp-feedback".into())
@@ -71,7 +85,8 @@ impl SettingsWindow {
                 .items_center()
                 .gap(px(10.))
                 .child(banner.min_w_0())
-                .children(cancel),
+                .children(cancel)
+                .children(port.map(|port| div().flex_none().child(port))),
         )
     }
 
@@ -141,8 +156,19 @@ impl SettingsWindow {
                     cx,
                     move |view, cx| {
                         view.gateway.review = None;
-                        if let McpAction::Add { target, args } = &action {
-                            view.propose_gateway(name.clone(), target.clone(), args.clone(), cx);
+                        if let McpAction::Add {
+                            target,
+                            args,
+                            sign_in,
+                        } = &action
+                        {
+                            view.propose_gateway(
+                                name.clone(),
+                                target.clone(),
+                                args.clone(),
+                                (**sign_in).clone(),
+                                cx,
+                            );
                         } else if let Ok(r) = view.gateway.settings.find(&name).cloned() {
                             // Only a local review of the complete form can approve
                             // a previously unknown execution target.
@@ -161,7 +187,7 @@ impl SettingsWindow {
                                     view.gateway_task(Task::Put(Some(r), Box::new(next)), cx);
                                 }
                                 McpAction::SignIn if r.server.auth == Auth::Oauth => {
-                                    view.gateway_task(Task::Login(r), cx)
+                                    view.gateway_sign_in(r, cx)
                                 }
                                 McpAction::SignOut => view.gateway_task(Task::Forget(r), cx),
                                 McpAction::Remove => {
@@ -191,9 +217,13 @@ impl SettingsWindow {
             (fl!("settings-mcp-untrusted"), attention)
         } else if !server.enabled {
             (fl!("settings-mcp-off"), theme.muted)
+        } else if state.needs_access.contains(&r.id) {
+            (fl!("settings-mcp-needs-access"), attention)
         } else if server.requires_secret() && !state.signed.contains(&server.name) {
-            if server.auth == Auth::Oauth && r.shared && r.home != state.settings.member {
+            if state.waits_for_home(r) {
                 (fl!("settings-mcp-waiting"), attention)
+            } else if state.wants_client_secret(r) {
+                (fl!("settings-mcp-needs-client-secret"), attention)
             } else {
                 (fl!("settings-mcp-needed"), attention)
             }
@@ -243,18 +273,25 @@ impl SettingsWindow {
         let id = r.id;
         let trusted = state.settings.trusted(r);
         let mut controls = div().flex().flex_none().items_center().gap(px(8.));
+        let needs_secret = state.wants_client_secret(r);
         let needs_sign_in = trusted
             && server.enabled
-            && server.auth == Auth::Oauth
-            && !state.signed.contains(&server.name)
-            && !(r.shared && r.home != state.settings.member);
+            && (needs_secret
+                || (server.auth == Auth::Oauth
+                    && (!state.signed.contains(&server.name)
+                        || state.needs_access.contains(&r.id))
+                    && !state.waits_for_home(r)));
         if needs_sign_in {
             let item = r.clone();
             controls = controls.child(self.gateway_primary(
                 format!("mcp-sign-in-{id}"),
-                fl!("settings-mcp-in"),
+                if needs_secret {
+                    fl!("settings-mcp-client-secret-enter")
+                } else {
+                    fl!("settings-mcp-in")
+                },
                 cx,
-                move |v, c| v.gateway_task(Task::Login(item.clone()), c),
+                move |v, c| v.gateway_sign_in(item.clone(), c),
             ));
         }
         let item = r.clone();
@@ -337,7 +374,14 @@ impl SettingsWindow {
                             .truncate()
                             .text_size(px(11.))
                             .text_color(rgb(theme.muted))
-                            .child(server_target_summary(server)),
+                            .child(match server.url {
+                                Some(_) => format!(
+                                    "{} · {}",
+                                    auth_label(server.auth),
+                                    server_target_summary(server)
+                                ),
+                                None => server_target_summary(server),
+                            }),
                     ),
             );
         let controls = self.gateway_server_controls(r, cx);

@@ -1,6 +1,9 @@
 //! MCP gateway preferences. All store, process and network work runs off the UI thread.
+pub(super) mod auth;
+pub(super) mod callback;
 pub(super) mod form;
 mod render;
+mod render_auth;
 mod render_form;
 mod render_server;
 
@@ -9,13 +12,12 @@ use crate::{
     cli::control::McpClient, control::protocol::app::McpAction, i18n::fl, search_input::SearchInput,
 };
 use gpui::{prelude::*, *};
-use secrecy::SecretString;
 use sheprd_mcp::gateway::review::{Review, Stage};
 use sheprd_mcp::gateway::{
     Auth, Config, Error, Preset, Probe, Record, Server, Settings, ToolDetail,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -36,6 +38,12 @@ pub(super) struct Page {
     pub(super) phone: Option<Review>,
     pub(super) settings: Settings,
     pub(super) signed: Vec<String>,
+    /// Servers whose OAuth app has no client secret on this computer yet.
+    pub(super) needs_client: BTreeSet<uuid::Uuid>,
+    /// Servers that asked for more access than their sign-in has.
+    pub(super) needs_access: BTreeSet<uuid::Uuid>,
+    /// The server whose last sign-in found its callback port in use.
+    pub(super) busy_port: Option<uuid::Uuid>,
     pub(super) connections: sheprd_mcp::gateway::Connections,
     /// The tools each server last listed, and the server as it was then.
     pub(super) tools: BTreeMap<uuid::Uuid, (Server, Vec<ToolDetail>)>,
@@ -74,12 +82,12 @@ pub(super) enum Task {
     Import,
     Sync,
     Put(Option<Record>, Box<Record>),
-    /// The form: the record, then its secret. `connect` signs in or tests
+    /// The form: the record, then its secrets. `connect` signs in or tests
     /// the connection afterwards.
     Save {
         old: Option<Record>,
         next: Box<Record>,
-        secret: Option<SecretString>,
+        secrets: Option<auth::Secrets>,
         connect: bool,
     },
     Probe(Record),
@@ -92,6 +100,8 @@ struct Loaded {
     phone: Option<Review>,
     settings: Settings,
     signed: Vec<String>,
+    needs_client: BTreeSet<uuid::Uuid>,
+    needs_access: BTreeSet<uuid::Uuid>,
     connections: sheprd_mcp::gateway::Connections,
     tools: BTreeMap<uuid::Uuid, Vec<ToolDetail>>,
     npx_available: bool,
@@ -102,7 +112,7 @@ struct Loaded {
     saved: Option<Saved>,
 }
 
-/// A record the form wrote. Its secret can still have failed.
+/// A record the form wrote. Its secrets can still have failed.
 struct Saved {
     record: Record,
     error: Option<String>,
@@ -136,12 +146,12 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
         Task::Save {
             old,
             next,
-            secret,
+            secrets,
             connect,
         } => {
             let record = c.put(old.as_ref(), *next)?;
-            let error = secret
-                .and_then(|secret| c.save_secret(&record, secret).err())
+            let error = secrets
+                .and_then(|secrets| secrets.save(&c, &record).err())
                 .map(|error| error.to_string());
             saved = Some(Saved {
                 record,
@@ -153,11 +163,25 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
     }
     let settings = c.read()?;
     let mut signed = vec![];
+    let mut needs_client = BTreeSet::new();
+    let mut needs_access = BTreeSet::new();
     let mut store_error = None;
     for r in settings.active().filter(|r| r.server.requires_secret()) {
-        match c.signed_in(r) {
-            Ok(true) => signed.push(r.server.name.clone()),
-            Ok(false) => {}
+        let state = c
+            .signed_in(r)
+            .and_then(|signed| Ok((signed, c.needs_client_secret(r)?, c.needs_access(r)?)));
+        match state {
+            Ok((is_signed, needs, access)) => {
+                if is_signed {
+                    signed.push(r.server.name.clone());
+                }
+                if needs {
+                    needs_client.insert(r.id);
+                }
+                if access {
+                    needs_access.insert(r.id);
+                }
+            }
             Err(e) => {
                 // A locked keyring must not hide the server list or its controls.
                 store_error = Some(e.to_string());
@@ -183,6 +207,8 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
         store_error,
         settings,
         signed,
+        needs_client,
+        needs_access,
         imports,
         probe,
         copy,
@@ -332,6 +358,7 @@ impl SettingsWindow {
             _ => None,
         };
         self.gateway.busy = true;
+        self.gateway.busy_port = None;
         self.gateway.place = place;
         self.gateway.form.error = None;
         self.gateway.error = None;
@@ -348,6 +375,7 @@ impl SettingsWindow {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let mut browser_review = None;
+            let mut in_browser = false;
             let result = async {
                 let task = if let Task::Accept(item) = task {
                     let proposal = item.clone();
@@ -369,12 +397,13 @@ impl SettingsWindow {
                 };
                 if let Task::Login(r) = task {
                     let phone = browser_review.clone();
+                    let page = callback::return_page(&r);
                     let record = r.clone();
                     let (config, pending) = cx
                         .background_executor()
                         .spawn(async move {
                             let config = Config::local()?;
-                            let pending = config.start_sign_in(&record)?;
+                            let pending = config.start_sign_in(&record)?.with_return_page(page);
                             if let Some(item) = phone {
                                 item.report(&config, Stage::Browser);
                             }
@@ -389,12 +418,18 @@ impl SettingsWindow {
                         cx.notify();
                     });
                     cx.update(|cx| cx.open_url(pending.authorize_url()));
-                    cx.background_executor()
+                    let stopped = cancel.clone();
+                    let finished = cx
+                        .background_executor()
                         .spawn(async move {
-                            config
-                                .finish_sign_in(&r, pending, || cancel.load(Ordering::Relaxed))?;
-                            load(Task::Load)
+                            config.finish_sign_in(&r, pending, || stopped.load(Ordering::Relaxed))
                         })
+                        .await;
+                    // Whoever cancelled did so in Sheprd, and is there.
+                    in_browser = !cancel.load(Ordering::Relaxed);
+                    finished?;
+                    cx.background_executor()
+                        .spawn(async move { load(Task::Load) })
                         .await
                 } else {
                     cx.background_executor()
@@ -417,7 +452,7 @@ impl SettingsWindow {
                     })
                     .await;
             }
-            let _ = this.update(cx, |view, cx| {
+            let shown = this.update(cx, |view, cx| {
                 let mut next = None;
                 let mut close = false;
                 let state = &mut view.gateway;
@@ -450,6 +485,8 @@ impl SettingsWindow {
                             }
                         }
                         state.signed = data.signed;
+                        state.needs_client = data.needs_client;
+                        state.needs_access = data.needs_access;
                         state.connections = data.connections;
                         if let Some(imports) = data.imports {
                             if imports.is_empty() {
@@ -485,6 +522,7 @@ impl SettingsWindow {
                             state.rebase_editing();
                         }
                         if let Some(id) = login {
+                            state.needs_access.remove(&id);
                             next = state
                                 .settings
                                 .active()
@@ -493,7 +531,20 @@ impl SettingsWindow {
                                 .map(Task::Probe);
                         }
                     }
-                    Err(e) => state.error = Some(e.to_string()),
+                    Err(e) => {
+                        if let Place::Row(id) = state.place {
+                            match &e {
+                                Error::MoreAccess => {
+                                    state.needs_access.insert(id);
+                                }
+                                Error::Client(sheprd_mcp::client::Error::CallbackBusy(_)) => {
+                                    state.busy_port = Some(id)
+                                }
+                                _ => {}
+                            }
+                        }
+                        state.error = Some(e.to_string())
+                    }
                 }
                 if close {
                     view.close_gateway_form(cx);
@@ -503,6 +554,9 @@ impl SettingsWindow {
                 }
                 cx.notify();
             });
+            if in_browser && shown.is_ok() {
+                cx.update(callback::bring_forward);
+            }
         })
         .detach();
     }
