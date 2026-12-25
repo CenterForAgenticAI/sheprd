@@ -7,6 +7,8 @@
 use super::{Error, Keep, Result, check_until, drain, find_gh};
 use serde_json::{Value, json};
 use sheprd_core_client::agent::Until;
+#[cfg(any(unix, test))]
+use std::collections::HashSet;
 use std::{io::Write, path::Path, process::Stdio, thread};
 
 #[cfg(unix)]
@@ -408,14 +410,17 @@ pub fn redeliver(
 /// each, at most [`MAX_REDELIVERIES`].
 pub fn to_redeliver(sent: &[Sent], now: i64, known: impl Fn(&str) -> bool) -> Vec<(u64, String)> {
     let lost = |code: u16| matches!(code, 0 | 429 | 502 | 503 | 504);
+    let through: HashSet<&str> = sent
+        .iter()
+        .filter(|one| !lost(one.status_code))
+        .map(|one| one.guid.as_str())
+        .collect();
     let mut picked: Vec<&Sent> = Vec::new();
     for one in sent {
-        if one.delivered_at < now - CATCH_UP_SECONDS || known(&one.guid) {
-            continue;
-        }
-        if sent
-            .iter()
-            .any(|other| other.guid == one.guid && !lost(other.status_code))
+        // `known` reads the store, so it is asked last.
+        if one.delivered_at < now - CATCH_UP_SECONDS
+            || through.contains(one.guid.as_str())
+            || known(&one.guid)
         {
             continue;
         }

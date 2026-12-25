@@ -63,6 +63,16 @@ fn only_lost_unseen_recent_deliveries_are_asked_for_again_once_each() {
         .map(|(id, _)| id)
         .collect::<Vec<_>>();
     assert_eq!(ids, [9, 2, 10]);
+    // The store is not read for what got through, or is too old.
+    let asked = std::cell::RefCell::new(Vec::new());
+    to_redeliver(&list, now, |guid| {
+        asked.borrow_mut().push(guid.to_owned());
+        false
+    });
+    assert_eq!(
+        asked.into_inner(),
+        ["lost", "lost", "seen", "other", "full"]
+    );
 }
 
 /// As GitHub really answered for a ping to an unreachable host: an id past

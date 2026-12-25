@@ -14,7 +14,8 @@ use crate::{
 };
 use sheprd_core_client::agent::Until;
 use std::{
-    collections::HashSet,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc,
@@ -181,6 +182,16 @@ impl Keeper {
         now: i64,
         known: impl Fn(&str) -> bool,
     ) -> Vec<(u64, String)> {
+        // Each page judges the ones before it again: the store is read once.
+        let seen = RefCell::new(HashMap::<String, bool>::new());
+        let known = |guid: &str| {
+            if let Some(known) = seen.borrow().get(guid) {
+                return *known;
+            }
+            let known = known(guid);
+            seen.borrow_mut().insert(guid.to_owned(), known);
+            known
+        };
         let mut sent = Vec::new();
         let mut lost = Vec::new();
         let mut cursor: Option<String> = None;
@@ -203,7 +214,7 @@ impl Keeper {
                 .last()
                 .is_none_or(|oldest| oldest.delivered_at < now - webhooks::CATCH_UP_SECONDS);
             sent.extend(page);
-            lost = webhooks::to_redeliver(&sent, now, &known);
+            lost = webhooks::to_redeliver(&sent, now, known);
             if past || next.is_none() || lost.len() >= webhooks::MAX_REDELIVERIES {
                 return lost;
             }
@@ -282,7 +293,7 @@ mod tests {
     use super::*;
     use crate::hooks::Entry;
     use sheprd_automation::{Webhook, webhook::Verify};
-    use std::{collections::HashMap, os::unix::fs::PermissionsExt};
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn catching_up_asks_once_for_what_never_arrived() {
