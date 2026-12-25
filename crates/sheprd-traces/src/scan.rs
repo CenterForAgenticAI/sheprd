@@ -15,7 +15,10 @@ use std::{
     fs::{self, Metadata},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use uuid::Uuid;
 
@@ -77,6 +80,7 @@ pub fn index_with_writer(
         reader,
         writer,
         stop: None,
+        cancelled: None,
     }
     .index(host, roots, redactor, now)
 }
@@ -109,6 +113,7 @@ pub fn index_paths_with_writer(
         reader,
         writer,
         stop: None,
+        cancelled: None,
     }
     .index_paths(host, roots, paths, redactor)
 }
@@ -146,21 +151,26 @@ fn prepare_file(
     root: &Root,
     path: &Path,
     redactor: &Redactor,
+    pending: Option<&Cursor>,
 ) -> Result<Option<PreparedUpdate>> {
     let io = |source| Error::Io {
         path: path.to_owned(),
         source,
     };
-    // Most files of a rescan did not change: a stat of the path settles that
-    // without opening each one. It only ever skips: a file that changes
-    // after it is read by the next event or rescan, and anything else, a
-    // link or a file that moved, is opened and checked as below.
+    // While a batch is open, use the parser and offset from its last
+    // complete line. The persisted cursor still guards the eventual commit.
+    let key = path.to_string_lossy();
+    let head = match pending {
+        Some(cursor) => Some((cursor.ident.clone(), cursor.offset)),
+        None => cursor_head(&reader.connection, &host.id, &key)?,
+    };
+    let unchanged = |stat: &Metadata| {
+        head.as_ref()
+            .is_some_and(|(id, offset)| *offset == stat.len() && *id == ident(stat))
+    };
     if let Ok(stat) = fs::symlink_metadata(path)
         && stat.is_file()
-        && let Some((saved_ident, saved_offset)) =
-            cursor_head(&reader.connection, &host.id, &path.to_string_lossy())?
-        && saved_ident == ident(&stat)
-        && saved_offset == stat.len()
+        && unchanged(&stat)
     {
         return Ok(None);
     }
@@ -169,16 +179,14 @@ fn prepare_file(
     };
     let agent = root.agent;
     let metadata = handle.metadata().map_err(io)?;
-    let ident = ident(&metadata);
-    let key = path.to_string_lossy();
-    // Fast skip for unchanged files without deserializing the parser state.
-    if let Some((saved_ident, saved_offset)) = cursor_head(&reader.connection, &host.id, &key)?
-        && saved_ident == ident
-        && saved_offset == metadata.len()
-    {
+    if unchanged(&metadata) {
         return Ok(None);
     }
-    let saved = reader.cursor(&host.id, &key)?;
+    let ident = ident(&metadata);
+    let saved = match pending {
+        Some(cursor) => Some(cursor.clone()),
+        None => reader.cursor(&host.id, &key)?,
+    };
     let previous = saved
         .as_ref()
         .filter(|cursor| cursor.counted)
@@ -260,12 +268,86 @@ fn prepare_file(
     }))
 }
 
+/// Only parsed, redacted updates are retained across watcher notifications.
+/// Keep the same memory and transaction limits for catch-up and live appends.
+#[derive(Default)]
+pub(crate) struct Batch {
+    report: Report,
+    updates: Vec<PreparedUpdate>,
+    rows: usize,
+}
+
+impl Batch {
+    pub(crate) fn prepare(
+        &mut self,
+        reader: &Store,
+        host: &Host,
+        root: &Root,
+        path: &Path,
+        redactor: &Redactor,
+    ) -> Result<()> {
+        self.report.files += 1;
+        let key = path.to_string_lossy();
+        let pending = self.updates.iter_mut().find(|u| u.path == key);
+        let cursor = pending.as_deref().map(|u| &u.cursor);
+        let mut next = match prepare_file(reader, host, root, path, redactor, cursor) {
+            Ok(Some(update)) => update,
+            Ok(None) => return Ok(()),
+            Err(Error::Io { path, source }) => {
+                self.report
+                    .skipped
+                    .push(format!("{}: {source}", path.display()));
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        self.rows += next.events.len() + next.usage.len();
+        if let Some(old) = pending {
+            if next.restart {
+                // A rotation invalidates even the uncommitted part of this file.
+                self.rows -= old.events.len() + old.usage.len();
+                next.previous = old.previous.take();
+                *old = next;
+            } else {
+                old.cursor = next.cursor;
+                old.events.append(&mut next.events);
+                old.usage.append(&mut next.usage);
+            }
+        } else {
+            self.report.changed += 1;
+            if !self.report.sessions.contains(&next.cursor.session_id) {
+                self.report.sessions.push(next.cursor.session_id.clone());
+            }
+            self.updates.push(next);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn full(&self) -> bool {
+        self.updates.len() >= 32 || self.rows >= 256
+    }
+
+    pub(crate) fn commit(&mut self, backend: &mut Backend<'_>, host: &Host) -> Result<()> {
+        if !self.updates.is_empty() {
+            self.report.events += backend.flush(host, std::mem::take(&mut self.updates))?;
+            self.rows = 0;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self, backend: &mut Backend<'_>, host: &Host) -> Result<Report> {
+        self.commit(backend, host)?;
+        Ok(self.report)
+    }
+}
+
 pub(crate) enum Backend<'a> {
     Direct(&'a mut Store),
     Writer {
         reader: &'a Store,
         writer: &'a StoreWriterHandle,
         stop: Option<&'a AtomicBool>,
+        cancelled: Option<&'a Arc<AtomicBool>>,
     },
 }
 
@@ -324,43 +406,17 @@ impl Backend<'_> {
         files: impl Iterator<Item = (&'a Root, impl AsRef<Path>)>,
         redactor: &Redactor,
     ) -> Result<Report> {
-        let mut report = Report::default();
-        let mut batch = Vec::new();
-        let mut rows = 0;
+        let mut batch = Batch::default();
         for (root, path) in files {
             if self.stopped() {
-                return Ok(Report::default());
+                break;
             }
-            report.files += 1;
-            let prepared = match prepare_file(self.store(), host, root, path.as_ref(), redactor) {
-                Ok(Some(update)) => update,
-                Ok(None) => continue,
-                Err(Error::Io { path, source }) => {
-                    report.skipped.push(format!("{}: {source}", path.display()));
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            if self.stopped() {
-                return Ok(Report::default());
-            }
-            report.changed += 1;
-            if !report.sessions.contains(&prepared.cursor.session_id) {
-                report.sessions.push(prepared.cursor.session_id.clone());
-            }
-            // Bound additional memory and time on the writer lane during catch-up.
-            // One large file still has its own CHUNK limit.
-            rows += prepared.events.len() + prepared.usage.len();
-            batch.push(prepared);
-            if batch.len() >= 32 || rows >= 256 {
-                report.events += self.flush(host, std::mem::take(&mut batch))?;
-                rows = 0;
+            batch.prepare(self.store(), host, root, path.as_ref(), redactor)?;
+            if batch.full() {
+                batch.commit(self, host)?;
             }
         }
-        if !batch.is_empty() {
-            report.events += self.flush(host, batch)?;
-        }
-        Ok(report)
+        batch.finish(self, host)
     }
 
     fn flush(&mut self, host: &Host, batch: Vec<PreparedUpdate>) -> Result<usize> {
@@ -379,7 +435,18 @@ impl Backend<'_> {
         };
         match self {
             Self::Direct(store) => commit(store),
-            Self::Writer { writer, .. } => writer.write_low(commit),
+            Self::Writer {
+                writer, cancelled, ..
+            } => {
+                // Settings may change while a scan waits behind other writes.
+                let cancelled = cancelled.cloned();
+                writer.write_low(move |store| {
+                    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                        return Ok(0);
+                    }
+                    commit(store)
+                })
+            }
         }
     }
 }

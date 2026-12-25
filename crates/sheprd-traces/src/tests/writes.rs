@@ -306,3 +306,43 @@ fn local_only_backfill_invalidates_cached_peaks_without_journaling() {
     assert!(next.daily.iter().any(|day| day.count == 2));
     assert_eq!(journal(&store), 0);
 }
+
+#[test]
+fn rotation_during_a_batch_replaces_staged_rows_and_preserves_the_cursor_guard() {
+    let home = tempfile::tempdir().unwrap();
+    let file = claude_file(home.path());
+    let mut store = Store::in_memory().unwrap();
+    let roots = roots(home.path());
+    let host = host();
+    write(&file, fixtures::CLAUDE);
+    index(&mut store, &host, &roots, &redactor(), NOW).unwrap();
+    let root = roots
+        .iter()
+        .find(|root| file.starts_with(&root.dir))
+        .unwrap();
+    let mut batch = crate::scan::Batch::default();
+    append(&file, fixtures::CLAUDE_MORE);
+    batch
+        .prepare(&store, &host, root, &file, &redactor())
+        .unwrap();
+    write(
+        &file,
+        "{\"type\":\"user\",\"message\":{\"content\":\"replacement\"}}\n",
+    );
+    batch
+        .prepare(&store, &host, root, &file, &redactor())
+        .unwrap();
+    let report = batch
+        .finish(&mut crate::scan::Backend::Direct(&mut store), &host)
+        .unwrap();
+    assert_eq!((report.events, report.changed), (1, 1));
+    let sessions = store.sessions(None, 10).unwrap();
+    assert_eq!(sessions[0].messages, 1);
+    assert_eq!(sessions[0].title.as_deref(), Some("replacement"));
+    assert_eq!(
+        index(&mut store, &host, &roots, &redactor(), NOW)
+            .unwrap()
+            .changed,
+        0
+    );
+}

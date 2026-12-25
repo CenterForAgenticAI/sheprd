@@ -7,7 +7,7 @@
 //! `write_low` batches (session scans and peer replication).
 //!
 //! Every committed write increments a monotonic [`AtomicU64`] generation and
-//! notifies registered commit subscribers. At size-based batch
+//! notifies registered commit subscribers. At size or age
 //! boundaries the writer runs non-blocking `PRAGMA wal_checkpoint(PASSIVE)` to
 //! keep WAL growth bounded, and on clean shutdown it runs
 //! `PRAGMA wal_checkpoint(TRUNCATE)` without waiting on readers.
@@ -25,24 +25,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Trigger a passive WAL checkpoint once the WAL file grows by or reaches this
-/// size (3 MiB), keeping WAL growth bounded without thrashing on every commit
-/// after a passive wrap leaves the file's allocated length at ~3 MiB.
-const WAL_CHECKPOINT_BYTES: u64 = 3 * 1024 * 1024;
-/// Hard WAL cap (8 MiB): if continuous reader saturation prevents passive
-/// checkpoints from wrapping the WAL to frame 0, run a brief bounded `RESTART`
-/// checkpoint after draining interactive work to reclaim the WAL cleanly.
-const WAL_HARD_CAP_BYTES: u64 = 8 * 1024 * 1024;
-/// Maximum wait for a bounded `RESTART` checkpoint when above `WAL_HARD_CAP_BYTES`.
+const WAL_CHECKPOINT_BYTES: u64 = 32 * 1024 * 1024;
+const WAL_CHECKPOINT_AGE: Duration = Duration::from_secs(5 * 60);
+/// A reader may prevent a passive checkpoint from recycling the WAL. Allow
+/// another 8 MiB of growth before briefly waiting for the reader to leave.
+const PINNED_GROWTH: u64 = 8 * 1024 * 1024;
 const RESTART_CHECKPOINT_TIMEOUT: Duration = Duration::from_millis(25);
-/// Minimum dirty commits before re-running a passive checkpoint against an
-/// already-wrapped WAL file of size >= `WAL_CHECKPOINT_BYTES`.
-const CHECKPOINT_MIN_DIRTY_COMMITS: u64 = 32;
-/// Commits to wait before retrying a passive checkpoint after a reader pinned
-/// an earlier snapshot.
-const PENDING_WRAP_RETRY_COMMITS: u64 = 4;
-/// Fallback commit threshold when the database has no file path (in-memory).
-const CHECKPOINT_EVERY_COMMITS: u64 = 256;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Priority {
@@ -50,11 +38,9 @@ enum Priority {
     Low,
 }
 
-type TaskFn = Box<dyn FnOnce(&mut Store, &State) -> bool + Send>;
+type TaskFn = Box<dyn FnOnce(&mut Store, &State) + Send>;
 
 struct Task {
-    /// Returns true if the operation committed (`Ok`), advancing the generation
-    /// and notifying subscribers before replying to the caller.
     run: TaskFn,
 }
 
@@ -120,6 +106,27 @@ impl StoreWriter {
     /// Moves an already-opened read-write [`Store`] onto a dedicated writer
     /// thread.
     pub fn from_store(store: Store) -> Result<Self> {
+        Self::with_limits(store, WAL_CHECKPOINT_BYTES, WAL_CHECKPOINT_AGE)
+    }
+
+    pub(crate) fn with_limits(mut store: Store, bytes: u64, age: Duration) -> Result<Self> {
+        // SQLite reuses the allocated file after a passive checkpoint. Count
+        // live frames instead of statting its high-water mark after each task.
+        // Installing the hook also replaces SQLite's default auto-checkpoint.
+        let page_size: u32 = store
+            .connection
+            .query_row("PRAGMA page_size", [], |row| row.get(0))?;
+        let written = Arc::new(AtomicU64::new(0));
+        let observed = written.clone();
+        store
+            .connection
+            .wal_hook(Some(move |_: &mut rusqlite::hooks::Wal, frames: i32| {
+                observed.store(
+                    u64::from(page_size + 24) * frames.max(0) as u64,
+                    Ordering::Relaxed,
+                );
+                Ok(())
+            }))?;
         let state = Arc::new(State {
             queues: Mutex::new(Queues {
                 high: VecDeque::new(),
@@ -136,7 +143,7 @@ impl StoreWriter {
         let worker_state = Arc::clone(&state);
         let worker = thread::Builder::new()
             .name("sheprd-traces-writer".into())
-            .spawn(move || run_writer(store, &worker_state))
+            .spawn(move || run_writer(store, &worker_state, &written, bytes, age))
             .map_err(|source| Error::Io {
                 path: PathBuf::from("sheprd-traces-writer"),
                 source,
@@ -296,7 +303,6 @@ impl StoreWriterHandle {
                     notify_subscribers(state, generation);
                 }
                 let _ = reply_tx.send(result);
-                ok
             }),
         };
         {
@@ -336,120 +342,71 @@ impl Drop for ExitGuard<'_> {
     }
 }
 
-fn run_writer(mut store: Store, state: &State) {
+fn run_writer(mut store: Store, state: &State, written: &AtomicU64, bytes: u64, age: Duration) {
     let _exit = ExitGuard(state);
-    // StoreWriter owns WAL checkpointing so an interactive `write_high`
-    // commit never unexpectedly triggers SQLite's automatic checkpoint fsync.
-    let _ = store
-        .connection
-        .pragma_update(None, "wal_autocheckpoint", 0i64);
-    let wal_path = store
-        .connection
-        .path()
-        .filter(|path| !path.is_empty())
-        .map(|path| PathBuf::from(format!("{path}-wal")));
-    let mut dirty_commits = 0u64;
-    let mut commits_since_checkpoint = 0u64;
-    let mut wal_baseline_bytes = wal_path
-        .as_deref()
-        .and_then(|path| std::fs::metadata(path).ok())
-        .map_or(0, |meta| meta.len());
-    let mut pending_wrap = false;
-
-    loop {
-        let next = {
-            let mut queues = state
-                .queues
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut deadline: Option<Instant> = None;
+    let mut size = 0;
+    let mut threshold = bytes;
+    let mut pinned = false;
+    'worker: loop {
+        let task = {
+            let mut queues = state.queues.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 if let Some(task) = queues.high.pop_front() {
-                    break Some((Priority::High, task));
+                    break Some(task);
                 }
                 if queues.stopped {
                     queues.low.clear();
+                    break 'worker;
+                }
+                // Checkpoint before more background writes, never ahead of
+                // an interactive task. An idle dirty WAL still has a deadline.
+                let wait = deadline.map(|at| at.saturating_duration_since(Instant::now()));
+                if size >= threshold || wait.is_some_and(|d| d.is_zero()) {
                     break None;
                 }
                 if let Some(task) = queues.low.pop_front() {
-                    break Some((Priority::Low, task));
+                    break Some(task);
                 }
-                // Keep dirty frames across short pauses so a hot page reaches
-                // the main database only once per WAL cycle.
-                queues = state
-                    .wake
-                    .wait(queues)
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-            }
-        };
-
-        let Some((priority, task)) = next else {
-            break;
-        };
-
-        let committed = (task.run)(&mut store, state);
-
-        if committed {
-            dirty_commits += 1;
-            commits_since_checkpoint += 1;
-        }
-
-        // One scan batch can grow the WAL by several MiB. Inspect its size
-        // before sleeping, even if no further task ever arrives.
-        let wal_len = wal_path
-            .as_deref()
-            .and_then(|path| std::fs::metadata(path).ok())
-            .map(|meta| meta.len());
-
-        let should_checkpoint = if wal_path.is_some() {
-            if pending_wrap {
-                commits_since_checkpoint >= PENDING_WRAP_RETRY_COMMITS
-            } else if let Some(len) = wal_len {
-                len >= wal_baseline_bytes.saturating_add(WAL_CHECKPOINT_BYTES)
-                    || (len >= WAL_HARD_CAP_BYTES && len > wal_baseline_bytes)
-                    || (dirty_commits >= CHECKPOINT_MIN_DIRTY_COMMITS
-                        && len >= WAL_CHECKPOINT_BYTES)
-            } else {
-                false
-            }
-        } else {
-            dirty_commits >= CHECKPOINT_EVERY_COMMITS
-        };
-
-        if should_checkpoint {
-            let defer = {
-                let queues = state
-                    .queues
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                !queues.high.is_empty() || (priority == Priority::High && !queues.low.is_empty())
-            };
-            if !defer {
-                let over_hard_cap = wal_len.is_some_and(|len| len >= WAL_HARD_CAP_BYTES);
-                let checkpoint = if over_hard_cap {
-                    store.wal_checkpoint_restart_bounded(RESTART_CHECKPOINT_TIMEOUT)
-                } else {
-                    store.wal_checkpoint_passive()
-                };
-                if let Ok(cp) = checkpoint {
-                    commits_since_checkpoint = 0;
-                    let wrapped = cp.busy == 0 && cp.checkpointed_frames >= cp.log_frames;
-                    if wrapped {
-                        dirty_commits = 0;
-                        pending_wrap = false;
-                        wal_baseline_bytes = wal_path
-                            .as_deref()
-                            .and_then(|path| std::fs::metadata(path).ok())
-                            .map_or(0, |meta| meta.len());
-                    } else {
-                        // A short-lived reader held an earlier snapshot; retry soon so
-                        // the WAL wraps back to frame 0 instead of growing unboundedly.
-                        pending_wrap = true;
+                queues = match wait {
+                    Some(delay) => {
+                        state
+                            .wake
+                            .wait_timeout(queues, delay)
+                            .unwrap_or_else(|e| e.into_inner())
+                            .0
                     }
-                }
+                    None => state.wake.wait(queues).unwrap_or_else(|e| e.into_inner()),
+                };
             }
+        };
+        if let Some(task) = task {
+            (task.run)(&mut store, state);
+            let committed = written.swap(0, Ordering::Relaxed);
+            if committed > 0 {
+                size = committed;
+                deadline.get_or_insert_with(|| Instant::now() + age);
+            }
+            continue;
+        }
+        let result =
+            if size >= bytes.saturating_add(PINNED_GROWTH) || (pinned && size >= PINNED_GROWTH) {
+                store.wal_checkpoint_restart_bounded(RESTART_CHECKPOINT_TIMEOUT)
+            } else {
+                store.wal_checkpoint_passive()
+            };
+        pinned =
+            !matches!(result, Ok(cp) if cp.busy == 0 && cp.checkpointed_frames >= cp.log_frames);
+        if pinned {
+            // Do not spin on a busy database. Retry after growth or on age.
+            threshold = size.saturating_add(PINNED_GROWTH);
+            deadline = Some(Instant::now() + age);
+        } else {
+            size = 0;
+            threshold = bytes;
+            deadline = None;
         }
     }
-
     let _ = store.wal_checkpoint_truncate_nowait();
 }
 

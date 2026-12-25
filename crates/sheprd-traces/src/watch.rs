@@ -6,7 +6,7 @@
 use crate::{
     Host, Report, Result, Root, Store, StoreWriterHandle,
     redact::Redactor,
-    scan::{Backend, session_file},
+    scan::{Backend, Batch, session_file},
 };
 use notify::{RecursiveMode, Watcher};
 use std::{
@@ -14,14 +14,15 @@ use std::{
     ops::ControlFlow,
     path::{Path, PathBuf},
     sync::{
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
 };
 
-/// Collect paths for a fixed window. Reading each path once coalesces repeated
-/// appends without buffering unredacted file contents or delaying busy files forever.
+/// Parse as notifications arrive. Flush the redacted updates at a fixed
+/// deadline so a busy file cannot keep delaying its own commit.
 pub const SETTLE: Duration = Duration::from_secs(5);
 /// How often everything is rescanned, and `changed` hears a heartbeat.
 pub const RESCAN: Duration = Duration::from_secs(30);
@@ -47,26 +48,17 @@ pub fn watch(
     now: impl Fn() -> i64,
     changed: impl FnMut(&Store, Tick<'_>) -> ControlFlow<()>,
 ) -> Result<()> {
-    let (sender, events) = mpsc::channel();
-    let follower = Follower {
-        watcher: notify::recommended_watcher(sender)?,
-        watched: vec![false; roots.len()],
-        parents: BTreeSet::new(),
-        aliases: Vec::new(),
-    };
-    watch_loop(
+    follow(
         Scan {
             backend: Backend::Direct(store),
             host,
             roots,
             redactor,
             stop,
+            control: None,
         },
-        follower,
-        events,
         now,
         changed,
-        Instant::now,
     )
 }
 
@@ -84,31 +76,98 @@ pub fn watch_with_writer(
     now: impl Fn() -> i64,
     changed: impl FnMut(&Store, Tick<'_>) -> ControlFlow<()>,
 ) -> Result<()> {
-    let (sender, events) = mpsc::channel();
-    let follower = Follower {
-        watcher: notify::recommended_watcher(sender)?,
-        watched: vec![false; roots.len()],
-        parents: BTreeSet::new(),
-        aliases: Vec::new(),
-    };
-    watch_loop(
+    follow(
         Scan {
             backend: Backend::Writer {
                 reader,
                 writer,
                 stop: Some(stop),
+                cancelled: None,
             },
             host,
             roots,
             redactor,
             stop,
+            control: None,
         },
-        follower,
-        events,
         now,
         changed,
-        Instant::now,
     )
+}
+
+/// A desktop watcher can be woken immediately at quit. Reloading settings
+/// cancels the pending batch instead, so it cannot use the old sharing policy.
+#[derive(Default)]
+pub struct WatchControl {
+    stopped: AtomicBool,
+    cancelled: Arc<AtomicBool>,
+    wake: Mutex<Option<mpsc::Sender<notify::Result<notify::Event>>>>,
+}
+
+impl WatchControl {
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    pub fn shutdown(&self) {
+        self.stopped.store(true, Ordering::Release);
+        if let Some(wake) = self.wake.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = wake.send(Ok(notify::Event::default()));
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.shutdown();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn watch(
+        &self,
+        reader: &Store,
+        writer: &StoreWriterHandle,
+        host: &Host,
+        roots: &[Root],
+        redactor: &Redactor,
+        now: impl Fn() -> i64,
+        changed: impl FnMut(&Store, Tick<'_>) -> ControlFlow<()>,
+    ) -> Result<()> {
+        follow(
+            Scan {
+                backend: Backend::Writer {
+                    reader,
+                    writer,
+                    stop: Some(&self.stopped),
+                    cancelled: Some(&self.cancelled),
+                },
+                host,
+                roots,
+                redactor,
+                stop: &self.stopped,
+                control: Some(self),
+            },
+            now,
+            changed,
+        )
+    }
+}
+
+fn follow(
+    scan: Scan<'_>,
+    now: impl Fn() -> i64,
+    changed: impl FnMut(&Store, Tick<'_>) -> ControlFlow<()>,
+) -> Result<()> {
+    let (sender, events) = mpsc::channel();
+    if let Some(control) = scan.control {
+        *control.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(sender.clone());
+    }
+    let follower = Follower {
+        watcher: notify::recommended_watcher(sender)?,
+        watched: vec![false; scan.roots.len()],
+        parents: BTreeSet::new(),
+        aliases: Vec::new(),
+    };
+    watch_loop(scan, follower, events, now, changed, Instant::now)
 }
 
 struct Scan<'a> {
@@ -117,6 +176,7 @@ struct Scan<'a> {
     roots: &'a [Root],
     redactor: &'a Redactor,
     stop: &'a AtomicBool,
+    control: Option<&'a WatchControl>,
 }
 
 fn watch_loop(
@@ -133,6 +193,7 @@ fn watch_loop(
         roots,
         redactor,
         stop,
+        control,
     } = scan;
     if stop.load(Ordering::Acquire) {
         return Ok(());
@@ -145,7 +206,11 @@ fn watch_loop(
     let mut rescan_at = clock() + RESCAN;
     while !stop.load(Ordering::Relaxed) {
         let wait = rescan_at.saturating_duration_since(clock());
-        match events.recv_timeout(wait.min(Duration::from_secs(1))) {
+        match events.recv_timeout(if control.is_some() {
+            wait
+        } else {
+            wait.min(Duration::from_secs(1))
+        }) {
             Ok(event) => {
                 let mut paths = BTreeSet::new();
                 let mut seen = collect(event, roots, &follower.aliases, &mut paths);
@@ -154,37 +219,63 @@ fn watch_loop(
                     continue;
                 }
                 let deadline = (clock() + SETTLE).min(rescan_at);
-                while !stop.load(Ordering::Relaxed) && paths.len() < 1024 {
+                let mut batch = Batch::default();
+                let mut notices = 0;
+                loop {
+                    for path in std::mem::take(&mut paths) {
+                        if stop.load(Ordering::Acquire) {
+                            break;
+                        }
+                        if let Some(root) = roots.iter().find(|root| session_file(&root.dir, &path))
+                        {
+                            batch.prepare(backend.store(), host, root, &path, redactor)?;
+                            if batch.full() {
+                                batch.commit(&mut backend, host)?;
+                            }
+                        }
+                    }
                     let wait = deadline.saturating_duration_since(clock());
-                    if wait.is_zero() {
+                    if wait.is_zero() || stop.load(Ordering::Acquire) || notices >= 1024 {
                         break;
                     }
-                    match events.recv_timeout(wait.min(Duration::from_millis(250))) {
+                    match events.recv_timeout(if control.is_some() {
+                        wait
+                    } else {
+                        wait.min(Duration::from_millis(250))
+                    }) {
                         Ok(event) => {
-                            seen = seen.max(collect(event, roots, &follower.aliases, &mut paths))
+                            notices += 1;
+                            seen = seen.max(collect(event, roots, &follower.aliases, &mut paths));
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                 }
-                if stop.load(Ordering::Relaxed) {
+                if control.is_some_and(|c| c.cancelled.load(Ordering::Acquire)) {
                     break;
                 }
-                // A root that just appeared may already hold files written
-                // before its watch began: read everything once.
-                // A perpetually ready queue must not starve catch-up scans.
+                let mut report = batch.finish(&mut backend, host)?;
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                // A newly created root or a missed event may contain other files.
                 let rescan = clock() >= rescan_at
                     || seen == Seen::Rescan
                     || (seen == Seen::Parent && follower.follow(roots));
-                let report = if rescan {
+                if rescan {
                     follower.follow(roots);
-                    let report = backend.index(host, roots, redactor, now())?;
+                    let extra = backend.index(host, roots, redactor, now())?;
+                    report.files += extra.files;
+                    report.changed += extra.changed;
+                    report.events += extra.events;
+                    report.skipped.extend(extra.skipped);
+                    for id in extra.sessions {
+                        if !report.sessions.contains(&id) {
+                            report.sessions.push(id);
+                        }
+                    }
                     rescan_at = clock() + RESCAN;
-                    report
-                } else {
-                    let paths: Vec<PathBuf> = paths.into_iter().collect();
-                    backend.index_paths(host, roots, &paths, redactor)?
-                };
+                }
                 let flow = if rescan && report.sessions.is_empty() {
                     changed(backend.store(), Tick::Idle)
                 } else {

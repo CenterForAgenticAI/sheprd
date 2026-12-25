@@ -20,7 +20,7 @@ mobile-card = ["card"]
 resvg = { optional = true, workspace = true }
 chrono.workspace        = true
 notify.workspace        = true
-rusqlite.workspace      = true
+rusqlite = { features = ["hooks"], workspace = true }
 serde.workspace         = true
 serde_json.workspace    = true
 sheprd-client.workspace = true
