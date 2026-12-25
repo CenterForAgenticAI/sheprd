@@ -130,7 +130,7 @@ async fn a_phone_pairs_with_the_desktops_approval_and_signs_in() {
     assert_eq!(origins["origins"], json!(state.origins()));
 
     #[cfg(unix)]
-    voice_exchange(&state, &claim_id, &token, dir.path()).await;
+    voice_exchange(&state, &claim_id, &token, &dir.path().join("voice")).await;
 
     // Revoking from the desktop ends the session at once.
     control(
