@@ -171,3 +171,65 @@ end)
     assert!(texts[0].contains(">3<"), "{texts:?}");
     assert!(texts[1].contains(">4<"), "{texts:?}");
 }
+
+#[test]
+fn ended_windows_wait_for_room_in_the_queue() {
+    use crate::hooks::QUEUE;
+    let fixture = Fixture::new();
+    let repo = fixture.repo();
+    let script = fixture.script(
+        &repo,
+        "ci",
+        r#"sheprd.on_webhook({ name = "ci", verify = "none",
+  coalesce = { key = "body.sha", window = "2m" } }, function(fire)
+  notify("ci {hook.body.sha}")
+end)
+"#,
+    );
+    let (mut daemon, _finished) = daemon(&fixture);
+    let (fire, fired) = mpsc::sync_channel(QUEUE);
+    daemon.hooks.fired = fired;
+    let path = script.to_string_lossy().into_owned();
+    daemon.store.add_repo(&repo.to_string_lossy(), 1).unwrap();
+    daemon.refresh(1_000).unwrap();
+    daemon.live.insert(
+        path.clone(),
+        Live {
+            run: 99,
+            stop: Arc::default(),
+        },
+    );
+    // The script stays busy while three full rounds of windows open and end.
+    for round in 0..3 {
+        let now = 1_000 + round * 200;
+        for n in 0..QUEUE {
+            let sha = format!("{round}-{n}");
+            let data = sheprd_automation::webhook::delivery_data(
+                Some(serde_json::json!({ "sha": sha })),
+                &[],
+                "",
+            );
+            fire.send(Fired {
+                path: path.clone(),
+                trigger: 0,
+                hook: HookValues {
+                    name: "ci".into(),
+                    data,
+                    ..HookValues::default()
+                },
+            })
+            .unwrap();
+        }
+        daemon.take_hooks(now);
+        daemon.take_hooks(now + 120);
+        assert_eq!(daemon.hooks.waiting.len(), QUEUE);
+        assert!(daemon.hooks.coalescing.len() <= QUEUE);
+    }
+    // The second round's windows are held, not dropped, and move up as
+    // the queue drains.
+    assert_eq!(daemon.hooks.coalescing.len(), QUEUE);
+    daemon.hooks.waiting.pop_front();
+    daemon.take_hooks(2_000);
+    assert_eq!(daemon.hooks.waiting.len(), QUEUE);
+    assert_eq!(daemon.hooks.coalescing.len(), QUEUE - 1);
+}

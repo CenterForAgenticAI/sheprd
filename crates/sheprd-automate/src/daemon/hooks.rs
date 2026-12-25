@@ -103,14 +103,18 @@ impl Daemon<'_> {
             }
             self.hooks.waiting.push_back(fired);
         }
-        let ended = self
+        // A window that ended while the queue is full stays, bounded as the
+        // open ones are and still taking newer deliveries, until there is room.
+        let mut ended = self
             .hooks
             .coalescing
             .iter()
             .filter(|(_, (ends, _))| *ends <= now)
-            .map(|(slot, _)| slot.clone())
+            .map(|(slot, (ends, _))| (*ends, slot.clone()))
             .collect::<Vec<_>>();
-        for slot in ended {
+        ended.sort();
+        let room = QUEUE.saturating_sub(self.hooks.waiting.len());
+        for (_, slot) in ended.into_iter().take(room) {
             if let Some((_, fired)) = self.hooks.coalescing.remove(&slot) {
                 self.hooks.waiting.push_back(fired);
             }
