@@ -15,8 +15,8 @@ use crate::{
 pub(crate) use passes::candidate_repos;
 use passes::{Pass, choose_passes, nothing_to_do};
 use sheprd_automation::{
-    BatchValues, CommitEvent, End, FileValues, IssueValues, Kind, Limits, PaneValues, Plan,
-    PrValues, RepoValues, Schedule, Source, SpaceValues, Values, Verdict, Walker,
+    BatchValues, CommitEvent, End, FileValues, HookValues, IssueValues, Kind, Limits, PaneValues,
+    Plan, PrValues, RepoValues, Schedule, Source, SpaceValues, Values, Verdict, Walker,
     report::{InputKind, RunInput, RunState, StepState},
 };
 use std::{
@@ -49,6 +49,8 @@ pub struct Job {
     /// The daemon started it on pull requests that `on_pr` recorded as fired:
     /// those the run never gets to are put back for a later one.
     pub on_pr: bool,
+    /// The delivery an `on_webhook` trigger fired on: its `{hook.…}` values.
+    pub hook: Option<HookValues>,
     pub stop: Arc<AtomicBool>,
 }
 
@@ -373,6 +375,7 @@ pub fn execute(
                         repo: for_repo.then_some(&*repo_val),
                         file: for_file.then_some(&*file),
                         batch: for_batch.then_some(&*batch),
+                        hook: job.hook.as_ref(),
                     })
                 };
                 let summary = match &label {

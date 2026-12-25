@@ -181,6 +181,7 @@ fn print_error(command: &Command, error: &Error, out: &mut impl Write) -> io::Re
 fn json(command: &Command) -> bool {
     match command {
         Command::Graph { json, .. }
+        | Command::Hooks { json, .. }
         | Command::Approve { json, .. }
         | Command::Check { json, .. }
         | Command::CheckDraft { json, .. }
@@ -313,6 +314,7 @@ fn check(file: &Path) -> Result<Answer> {
 fn needs_write_store(command: &Command) -> bool {
     match command {
         Command::Graph { action, .. } => matches!(action, Action::Submit(_) | Action::Cancel(_)),
+        Command::Hooks { action, .. } => super::hooks::writes(action),
         Command::Status { .. }
         | Command::Runs { .. }
         | Command::RunShow { .. }
@@ -359,6 +361,11 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
     };
     let settings = Settings::read(&paths.settings())?;
     match command {
+        Command::Hooks { action, .. } => {
+            let (text, json) =
+                super::hooks::answer(&store, &settings, action, |file| known(&store, file))?;
+            Answer::of(text, &json)
+        }
         Command::Graph { action, .. } => match action {
             Action::Check(file) | Action::Submit(file) => {
                 let review = graph::review(paths, &store, file)?;

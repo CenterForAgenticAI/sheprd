@@ -801,6 +801,10 @@ pub struct Status {
     /// leaves it out. Boxed, as it is rare and the status is kept by value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<Box<WebShareState>>,
+    /// Webhooks (`[remote] webhooks`), when they are on: the certificate's
+    /// state with the URL deliveries go under. An older daemon leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hooks: Option<Box<WebShareState>>,
 }
 
 /// Where the web share stands (`docs/web-share-plan.md`): this computer's

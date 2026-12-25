@@ -336,6 +336,13 @@ impl Call {
                     }
                     _ => {
                         let command = site.text(first, Text::body("command", 4_096))?;
+                        if command.contains(crate::tokens::HOOK_PREFIX) {
+                            return Err(site.refuse(crate::Problem::Shape {
+                                field: "command",
+                                rule: "free of `{hook.…}` values: a webhook's text is a \
+                                       stranger's, so hand it to an agent's prompt instead",
+                            }));
+                        }
                         if !crate::tokens::shell_tokens_placeable(&command) {
                             return Err(site.refuse(crate::Problem::Shape {
                                 field: "command",

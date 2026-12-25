@@ -41,6 +41,7 @@ fn run_personal(
         .unwrap();
     let job = Job {
         on_pr: false,
+        hook: None,
         run,
         path,
         repo: None,
@@ -364,6 +365,7 @@ fn repository_script_keeps_its_own_repo_even_with_another_repo_input() {
         .unwrap();
     let job = Job {
         on_pr: false,
+        hook: None,
         run,
         path,
         repo: Some(repo_a.clone()),

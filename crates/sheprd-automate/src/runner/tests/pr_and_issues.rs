@@ -164,6 +164,7 @@ mod unix_runner {
             .unwrap();
         let job = Job {
             on_pr: false,
+            hook: None,
             run,
             path,
             repo: Some(repo.to_path_buf()),

@@ -1,0 +1,389 @@
+//! What becomes of one delivery: which hook its token names, whether GitHub
+//! signed it, whether the trigger takes it, and whether it was seen before.
+//! Every refusal is an answer, never an error, and says no more than its
+//! status.
+
+use crate::store::{Store, hooks::DeliveryRow};
+use hmac::{Hmac, KeyInit as _, Mac as _};
+use sha2::Sha256;
+use sheprd_automation::{
+    HookValues, Webhook,
+    webhook::{Verify, delivery_data, event_time},
+};
+use sheprd_remote_control::hooks::Delivery;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{Arc, PoisonError, RwLock},
+};
+
+/// Deliveries one hook takes a minute; GitHub sends far fewer.
+const PER_HOOK_PER_MINUTE: u32 = 60;
+/// `X-GitHub-Delivery` ids remembered, so a redelivery runs nothing twice.
+const SEEN: usize = 1024;
+
+/// One active `on_webhook` trigger.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub path: String,
+    pub trigger: usize,
+    pub name: String,
+    pub secret: String,
+    pub webhook: Webhook,
+}
+
+/// A delivery a trigger takes, for the daemon to start a run on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fired {
+    pub path: String,
+    pub trigger: usize,
+    pub hook: HookValues,
+}
+
+/// The active hooks by token, which the daemon replaces as scripts are
+/// approved, paused and edited.
+#[derive(Debug, Default)]
+pub struct Registry(RwLock<HashMap<String, Arc<Entry>>>);
+
+impl Registry {
+    pub fn replace(&self, entries: HashMap<String, Arc<Entry>>) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = entries;
+    }
+
+    /// Whether `token` belongs to an active trigger.
+    pub fn active(&self, token: &str) -> bool {
+        self.get(token).is_some()
+    }
+
+    /// Whether any active trigger takes only GitHub's addresses.
+    pub fn wants_github_ranges(&self) -> bool {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .any(|entry| entry.webhook.from_github)
+    }
+
+    fn get(&self, token: &str) -> Option<Arc<Entry>> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(token)
+            .cloned()
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    /// Answered as is: 200 for one taken and let go, else a refusal.
+    Answer(u16),
+    /// Taken: 202 once the daemon has it.
+    Fire(Box<Fired>),
+}
+
+/// What the log keeps of a delivery that fired, taken before it goes to
+/// the daemon.
+pub struct Sent {
+    path: String,
+    name: String,
+    row: DeliveryRow,
+}
+
+impl Sent {
+    pub fn of(fired: &Fired, size: usize) -> Self {
+        Self {
+            path: fired.path.clone(),
+            name: fired.hook.name.clone(),
+            row: DeliveryRow {
+                delivery: fired.hook.delivery.chars().take(64).collect(),
+                event: fired.hook.event.chars().take(64).collect(),
+                size: size as u64,
+                received_at: i64::try_from(fired.hook.received_at).unwrap_or_default(),
+                status: 0,
+                outcome: String::new(),
+            },
+        }
+    }
+}
+
+/// The listener's state across deliveries.
+pub struct Gate {
+    registry: Arc<Registry>,
+    /// Where deliveries are logged, and checked against for redelivery;
+    /// `None` keeps only the in-memory check.
+    store: Option<Store>,
+    /// GitHub's addresses, for `from_github`.
+    ranges: super::ranges::Shared,
+    /// Per token: the minute counted, and deliveries in it.
+    windows: HashMap<String, (u64, u32)>,
+    seen: HashSet<String>,
+    seen_order: VecDeque<String>,
+}
+
+impl Gate {
+    pub fn new(registry: Arc<Registry>) -> Self {
+        Self {
+            registry,
+            store: None,
+            ranges: Arc::default(),
+            windows: HashMap::new(),
+            seen: HashSet::new(),
+            seen_order: VecDeque::new(),
+        }
+    }
+
+    /// Logs deliveries in `store` too, which also remembers those that ran
+    /// across restarts.
+    pub fn with_store(mut self, store: Store) -> Self {
+        self.store = Some(store);
+        self
+    }
+
+    /// Reads GitHub's addresses from `ranges`, which another thread fills.
+    pub fn with_ranges(mut self, ranges: super::ranges::Shared) -> Self {
+        self.ranges = ranges;
+        self
+    }
+
+    /// What becomes of `delivery`. Each one for a known hook is logged but
+    /// one that fires, which [`Gate::fired`] logs once the daemon has it.
+    pub fn decide(&mut self, delivery: &Delivery, body: &[u8]) -> Outcome {
+        let Some(entry) = self.registry.get(&delivery.token) else {
+            return Outcome::Answer(404);
+        };
+        match self.judge(&entry, delivery, body) {
+            Ok(fired) => Outcome::Fire(Box::new(fired)),
+            Err((status, why)) => {
+                self.record(&entry.path, &entry.name, delivery, body.len(), status, why);
+                Outcome::Answer(status)
+            }
+        }
+    }
+
+    /// Logs what the daemon made of a delivery that fired: 202 once it has
+    /// it, 429 when its queue was full, which also lets a redelivery run.
+    pub fn fired(&mut self, sent: Sent, status: u16) {
+        let taken = status == 202;
+        if !taken {
+            self.forget(&sent.row.delivery);
+        }
+        let row = DeliveryRow {
+            status,
+            outcome: if taken { "fired" } else { "queue_full" }.to_owned(),
+            ..sent.row
+        };
+        if let Some(store) = &self.store {
+            let _ = store.record_delivery(&sent.path, &sent.name, &row);
+        }
+    }
+
+    fn judge(
+        &mut self,
+        entry: &Entry,
+        delivery: &Delivery,
+        body: &[u8],
+    ) -> Result<Fired, (u16, &'static str)> {
+        // As unknown as a wrong token, to whoever is not GitHub.
+        if entry.webhook.from_github && !self.ranges.is_github(delivery.sender.as_deref()) {
+            return Err((404, "not_github"));
+        }
+        if entry.webhook.verify == Verify::Github
+            && !signed(&entry.secret, header(delivery, "x-hub-signature-256"), body)
+        {
+            return Err((401, "unsigned"));
+        }
+        if !self.within_rate(&delivery.token, delivery.received_at) {
+            return Err((429, "rate"));
+        }
+        let event = header(delivery, "x-github-event");
+        if event == Some("ping") {
+            return Err((200, "ping"));
+        }
+        let data = delivery_data(
+            decode_body(delivery, body),
+            &delivery.headers,
+            delivery.query.as_deref().unwrap_or_default(),
+        );
+        if !entry.webhook.takes(event, &data) {
+            return Err((200, "filtered"));
+        }
+        if let Some(max_age) = entry.webhook.max_age
+            && too_old(&data, delivery.received_at, max_age)
+        {
+            return Err((200, "stale"));
+        }
+        let id = header(delivery, "x-github-delivery").unwrap_or_default();
+        if !id.is_empty() && (!self.remember(id) || self.ran_before(entry, id)) {
+            return Err((200, "duplicate"));
+        }
+        Ok(Fired {
+            path: entry.path.clone(),
+            trigger: entry.trigger,
+            hook: HookValues {
+                name: entry.name.clone(),
+                event: event.unwrap_or_default().to_owned(),
+                delivery: id.to_owned(),
+                received_at: delivery.received_at,
+                late: self.store.as_ref().is_some_and(|store| {
+                    !id.is_empty()
+                        && store
+                            .delivery_requested(&entry.path, &entry.name, id)
+                            .unwrap_or(false)
+                }),
+                data,
+            },
+        })
+    }
+
+    fn ran_before(&self, entry: &Entry, id: &str) -> bool {
+        self.store.as_ref().is_some_and(|store| {
+            store
+                .delivery_fired(&entry.path, &entry.name, id)
+                .unwrap_or(false)
+        })
+    }
+
+    fn record(
+        &self,
+        path: &str,
+        name: &str,
+        delivery: &Delivery,
+        size: usize,
+        status: u16,
+        why: &str,
+    ) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let row = DeliveryRow {
+            delivery: header(delivery, "x-github-delivery")
+                .unwrap_or_default()
+                .chars()
+                .take(64)
+                .collect(),
+            event: header(delivery, "x-github-event")
+                .unwrap_or_default()
+                .chars()
+                .take(64)
+                .collect(),
+            size: size as u64,
+            received_at: i64::try_from(delivery.received_at).unwrap_or_default(),
+            status,
+            outcome: why.to_owned(),
+        };
+        let _ = store.record_delivery(path, name, &row);
+    }
+
+    /// Forgets a delivery the daemon could not take, so a redelivery may run.
+    pub fn forget(&mut self, id: &str) {
+        if self.seen.remove(id) {
+            self.seen_order.retain(|known| known != id);
+        }
+    }
+
+    fn within_rate(&mut self, token: &str, now: u64) -> bool {
+        let minute = now / 60;
+        // Only active hooks have windows, so this stays as small as they are.
+        self.windows.retain(|_, (at, _)| *at == minute);
+        let (_, count) = self.windows.entry(token.to_owned()).or_insert((minute, 0));
+        *count += 1;
+        *count <= PER_HOOK_PER_MINUTE
+    }
+
+    /// Whether `id` is new, remembering it.
+    fn remember(&mut self, id: &str) -> bool {
+        if !self.seen.insert(id.to_owned()) {
+            return false;
+        }
+        self.seen_order.push_back(id.to_owned());
+        if self.seen_order.len() > SEEN
+            && let Some(oldest) = self.seen_order.pop_front()
+        {
+            self.seen.remove(&oldest);
+        }
+        true
+    }
+}
+
+/// Whether what `data` reports happened over `max_age` seconds before
+/// `received_at`: by the time GitHub put in the body, else by arrival,
+/// which is never too old.
+fn too_old(data: &serde_json::Value, received_at: u64, max_age: u64) -> bool {
+    let Some(at) = event_time(data).and_then(|text| text.parse::<jiff::Timestamp>().ok()) else {
+        return false;
+    };
+    let age = i64::try_from(received_at).unwrap_or(i64::MAX) - at.as_second();
+    age > i64::try_from(max_age).unwrap_or(i64::MAX)
+}
+
+fn header<'a>(delivery: &'a Delivery, name: &str) -> Option<&'a str> {
+    delivery
+        .headers
+        .iter()
+        .rev()
+        .find(|(known, _)| known.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+/// Whether `signature` is `sha256=` and the HMAC-SHA256 of `body` under
+/// `secret`, compared in constant time.
+pub fn signed(secret: &str, signature: Option<&str>, body: &[u8]) -> bool {
+    let Some(hex) = signature.and_then(|value| value.strip_prefix("sha256=")) else {
+        return false;
+    };
+    let Some(expected) = decode_hex(hex) else {
+        return false;
+    };
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else {
+        return false;
+    };
+    mac.update(body);
+    mac.verify_slice(&expected).is_ok()
+}
+
+fn decode_hex(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() != 64 {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
+        .collect()
+}
+
+/// The JSON body, or GitHub's form encoding of it (`payload=…`); `None`
+/// when it is neither.
+fn decode_body(delivery: &Delivery, body: &[u8]) -> Option<serde_json::Value> {
+    let form = header(delivery, "content-type")
+        .is_some_and(|kind| kind.starts_with("application/x-www-form-urlencoded"));
+    if !form {
+        return serde_json::from_slice(body).ok();
+    }
+    let text = std::str::from_utf8(body).ok()?;
+    let payload = text
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("payload="))?;
+    serde_json::from_slice(&percent_decode(payload)?).ok()
+}
+
+fn percent_decode(text: &str) -> Option<Vec<u8>> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'+' => out.push(b' '),
+            b'%' => {
+                let hex = text.get(at + 1..at + 3)?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                at += 2;
+            }
+            other => out.push(other),
+        }
+        at += 1;
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+#[path = "gate_tests.rs"]
+mod tests;

@@ -421,6 +421,7 @@ fn run_line(run: &RunSummary, now: i64) -> String {
         Reason::Manual => "manual",
         Reason::Commit => "commit",
         Reason::PullRequest => "pull-request",
+        Reason::Webhook => "webhook",
     };
     let mut facts = vec![fl!(
         "automations-run-started",

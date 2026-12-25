@@ -18,6 +18,7 @@ mod schedule;
 mod steps;
 mod tokens;
 mod walker;
+mod webhook;
 
 const CAPS: &str =
     "sheprd.caps { agents_per_run = 2, tokens_per_day = 2_000_000, wall_time = \"3h\" }\n";

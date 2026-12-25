@@ -11,10 +11,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The state directory itself, as the user service is given it.
-pub const STATE_DIR: &str = "HERDR_AUTOMATE_STATE_DIR";
-/// The config directory itself, as the user service is given it.
-pub const CONFIG_DIR: &str = "HERDR_AUTOMATE_CONFIG_DIR";
+/// The state and config directories themselves, as the user service is
+/// given them.
+pub use sheprd_client::local_path::{
+    AUTOMATE_CONFIG_DIR as CONFIG_DIR, AUTOMATE_STATE_DIR as STATE_DIR,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paths {
@@ -43,7 +44,10 @@ impl Paths {
 
     /// As `from_env`, reading set, non-empty variables through `var`.
     fn from_vars(var: impl Fn(&str) -> Option<PathBuf>) -> Result<Self> {
-        if let (Some(state), Some(config)) = (var(STATE_DIR), var(CONFIG_DIR)) {
+        // Resolved where remote control resolves it too, for `hooks.sock`.
+        let state =
+            sheprd_client::local_path::automate_state_dir_with(&var).ok_or(Error::NoHome)?;
+        if let (Some(_), Some(config)) = (var(STATE_DIR), var(CONFIG_DIR)) {
             let worktree_rail = state
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -60,8 +64,11 @@ impl Paths {
                 worktree_rail,
             });
         }
-        if let Some(root) = var("HERDR_AUTOMATE_HOME") {
-            return Ok(Self::under(&root));
+        if let Some(root) = var(sheprd_client::local_path::AUTOMATE_HOME) {
+            return Ok(Self {
+                state,
+                ..Self::under(&root)
+            });
         }
         let home = var("HOME")
             .or_else(|| var("USERPROFILE"))
@@ -70,19 +77,17 @@ impl Paths {
             var(name).map(PathBuf::into_os_string)
         });
         if cfg!(windows) {
-            let local = var("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"));
             let roaming = var("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming"));
             return Ok(Self {
                 worktree_rail,
-                state: local.join("herdr-automate"),
+                state,
                 config: roaming.join("herdr-automate"),
             });
         }
-        let state = var("XDG_STATE_HOME").unwrap_or_else(|| home.join(".local").join("state"));
         let config = var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
         Ok(Self {
             worktree_rail,
-            state: state.join("herdr-automate"),
+            state,
             config: config.join("herdr-automate"),
         })
     }
@@ -106,6 +111,12 @@ impl Paths {
 
     pub fn log(&self) -> PathBuf {
         self.state.join("daemon.log")
+    }
+
+    /// Where remote control hands this daemon webhook deliveries.
+    pub fn hooks_socket(&self) -> PathBuf {
+        self.state
+            .join(sheprd_client::local_path::AUTOMATE_HOOKS_SOCKET)
     }
 
     /// Step output, one directory per run.

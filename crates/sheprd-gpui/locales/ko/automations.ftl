@@ -48,6 +48,10 @@ automations-sample-pr-fix-ci-name = PR CI 실패 고치기
 automations-sample-pr-fix-ci-category = 풀 리퀘스트
 automations-sample-pr-fix-ci-schedule = PR의 CI가 실패할 때
 automations-sample-pr-fix-ci-description = GitHub가 CI 실패를 알리면 그 풀 리퀘스트에 열려 있는 에이전트에게 바로 프롬프트를 보냅니다. 커밋의 검사가 모두 끝나고 하나라도 실패했으면 실패한 검사 이름을 보냅니다. 에이전트는 로그를 살피고, 실패를 고치고, push합니다. 커밋마다 한 번만 보내며, 작업 중인 에이전트는 현재 턴이 끝난 뒤 프롬프트를 받습니다.
+automations-sample-main-ci-name = main CI 실패 알림
+automations-sample-main-ci-category = 웹훅
+automations-sample-main-ci-schedule = GitHub가 main의 실패한 실행을 알릴 때
+automations-sample-main-ci-description = 원격 제어를 통해 훅의 시크릿으로 서명된 GitHub의 workflow_run 웹훅을 받습니다. main의 실행이 실패하거나 시간 초과로 끝나면 저장소에서 에이전트 채팅을 열어 원인을 찾고, 일시적인 실패인지 말하고, push하지 않고 수정을 제안합니다. 전달된 모든 값은 신뢰할 수 없는 데이터로 표시되어 프롬프트에 들어갑니다. [remote]의 webhooks = true와, `sheprd-automate hooks show`가 주는 URL과 시크릿을 저장소의 웹훅 설정에 넣어야 합니다.
 automations-sample-triage-issues-name = 이슈를 분류해 PR 만들기
 automations-sample-triage-issues-category = 이슈
 automations-sample-triage-issues-schedule = 평일 09:00

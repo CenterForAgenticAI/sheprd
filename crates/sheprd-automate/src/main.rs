@@ -16,6 +16,7 @@ mod fingerprint;
 mod github;
 mod herdr;
 mod herdr_core;
+mod hooks;
 mod logbook;
 mod notify;
 mod paths;

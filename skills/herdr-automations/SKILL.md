@@ -87,6 +87,7 @@ at the top level: 0 to 16 agents, up to 1,000,000,000 tokens a day, `1m` to
 | `sheprd.cron("*/15 9-17 * * mon-fri", { tz = ... }, fn)` | Five-field cron |
 | `sheprd.on_commit({ on = "commit", debounce = "90s" }, fn)` | Once per open space whose new commit (or push, `on = "push"`) stayed put for `debounce` (`10s` to `1h`) |
 | `sheprd.on_pr({ on = "ci_failed", prs = "with_agent" }, fn)` | Once per commit of an open PR that GitHub reports `ci_failed` (every check done), `check_failed` (the first red check, sooner), `ci_passed`, `changes_requested`, `approved` or `conflicts`; `prs = "all"` also covers PRs with no opened agent |
+| `sheprd.on_webhook({ name = "main-ci", github = { events = { "workflow_run" } }, filter = { { "body.action", "equals", "completed" } } }, fn)` | Once per signed delivery to the trigger's webhook URL that its events and filters take; needs `webhooks = true` under `[remote]` |
 | `sheprd.manual(fn)` | Only by hand |
 
 Every trigger can also be run by hand. Each takes `{ name = "..." }`
@@ -122,6 +123,17 @@ like a `pr` trigger and fires once per commit, so pass `idle_only = false` to
 `prompt_agent`: the default fails on a busy agent and the event is gone. Use
 `prs = "all"` only for steps that need no agent, such as `notify`, or that
 start one. The `pr-fix-ci` sample prompts the PR's agent when CI fails.
+
+To react the moment a service reports something ("when CI fails on main",
+"when an issue is labelled"), use `sheprd.on_webhook` with a `name`. Its
+values are `{hook.body.…}` tokens that reach prompts wrapped as untrusted
+data, so the prompt should say to treat them as data; `sh` steps refuse
+them. After the person approves the script, `sheprd-automate hooks show
+SCRIPT --trigger NAME` gives the URL and secret they paste into GitHub, or
+`hooks github add SCRIPT --trigger NAME` shows the repository webhook it
+would make; let the person run it with `--yes`. Never paste or print the
+secret elsewhere. The `main-ci` sample
+opens an agent chat when CI fails on main.
 
 To spend spare plan quota ("when Claude is on pace to leave room this
 week, take the next issue"), gate a step on `usage_check` with

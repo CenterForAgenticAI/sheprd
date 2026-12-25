@@ -17,6 +17,13 @@ Running them on this host:
   status | list              Scripts, their state and next firing, recent runs
   run-now SCRIPT [--trigger NAME|N] [--space ID|PATH... | --confirmed-space JSON | --pane ID... | --pr [REPO#]N... | --issue [REPO#]N... | --repo PATH... | --file PATH...]
                              Start a trigger or action by hand on 1..N items
+  hooks [list] | hooks show|forget SCRIPT --trigger NAME
+                             Webhook URLs and GitHub secrets of on_webhook triggers;
+                             forget retires a URL for good
+  hooks github add|remove SCRIPT --trigger NAME [--repo O/R] [--yes]
+  hooks github list --repo O/R | hooks github remove --repo O/R ID [--yes]
+                             Make or delete the repository webhook with gh; without
+                             --yes, only say what would change
   graph check FILE           Validate JSON with id and tasks (name, script, after)
   graph submit FILE          Confirm once on a terminal. Each approved manual script
                              must have one bound chat_task. Direct dependents receive

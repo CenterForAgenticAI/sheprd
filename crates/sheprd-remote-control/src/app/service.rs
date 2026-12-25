@@ -110,6 +110,9 @@ impl Plan {
         if config.web_share {
             args.push("--web-share".into());
         }
+        if config.webhooks {
+            args.push("--webhooks".into());
+        }
         if config.github_cli {
             args.push("--github-cli".into());
         }

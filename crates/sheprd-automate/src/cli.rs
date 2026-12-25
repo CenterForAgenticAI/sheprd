@@ -10,6 +10,7 @@ use std::{
 
 mod graph;
 mod help;
+mod hooks;
 pub(crate) mod personal;
 mod run;
 mod sample;
@@ -50,6 +51,10 @@ pub enum Command {
         json: bool,
     },
     Help,
+    Hooks {
+        action: hooks::Action,
+        json: bool,
+    },
     InstallSample {
         id: String,
         /// The repository to copy it into; `None` installs it as a personal
@@ -225,6 +230,7 @@ struct Arguments {
     since: Option<String>,
     by: Option<String>,
     repos: Vec<OsString>,
+    yes: bool,
 }
 
 impl Arguments {
@@ -256,6 +262,7 @@ impl Arguments {
             };
             match flag {
                 "--json" => parsed.json = true,
+                "--yes" => parsed.yes = true,
                 "--all" => parsed.all = true,
                 "--follow" => parsed.follow = true,
                 "--daemon" => parsed.daemon = true,
@@ -326,6 +333,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
     let name = command.to_string_lossy().into_owned();
     let flags: &[&'static str] = match name.as_str() {
         "approve" => &["--json", "--hash"],
+        "hooks" => &["--json", "--trigger", "--repo", "--yes"],
         "install-sample" => &["--json", "--repo"],
         "pause" | "resume" => &["--json", "--all"],
         "personal" => &["--json", "--sha256"],
@@ -499,6 +507,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
             };
             Command::Graph { action, json }
         }
+        "hooks" => Command::Hooks {
+            action: hooks::parse(&mut parsed)?,
+            json,
+        },
         "run-now" => Command::RunNow {
             file: parsed.one("script")?.into(),
             trigger: parsed.trigger,

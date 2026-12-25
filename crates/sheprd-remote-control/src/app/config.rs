@@ -15,6 +15,7 @@
 //! push_relay = true            # iPhone pushes through push.sheprd.org, the only way they go
 //! relays = ["https://relay.example.org"]  # reach this computer from any network
 //! web_share = true             # the web app at a public HTTPS address, through the first relay
+//! webhooks = true              # webhooks through the first relay, to the automation daemon
 //! github_hosts = ["ghe.example.com"]       # Enterprise Server hosts besides gh's
 //! ```
 //!
@@ -103,6 +104,10 @@ pub struct RemoteConfig {
     /// Whether the web app is also served at a public HTTPS address under
     /// the first relay's web zone (`docs/web-share-plan.md`); off by default.
     pub web_share: bool,
+    /// Whether webhooks are taken at a public HTTPS address under the first
+    /// relay's web zone and handed to the automation daemon
+    /// (`docs/webhooks-plan.md`); off by default.
+    pub webhooks: bool,
     // keep-sorted end
 }
 
@@ -125,6 +130,7 @@ impl Default for RemoteConfig {
             push_relay: true,
             relays: None,
             web_share: false,
+            webhooks: false,
             // keep-sorted end
         }
     }

@@ -22,6 +22,12 @@ pub(super) fn daemon(
         commit_watch: crate::commits::Watch::default(),
         next_commit_poll: 0,
         pr_polls: crate::daemon::prs::Polls::default(),
+        hooks: crate::daemon::hooks::Hooks {
+            registry: Arc::default(),
+            fired: mpsc::sync_channel(1).1,
+            waiting: Default::default(),
+            coalescing: Default::default(),
+        },
     };
     (daemon, finished)
 }
