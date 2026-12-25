@@ -701,6 +701,8 @@ fun ChatScreen(
                 }
             }
 
+            val canSendShortcut = !sending && !dictation.active && transcript != null &&
+                (!transcript.readOnly || terminal != null)
             val browse = composerActions(
                 fleet, settings, transcript, draft, picker.takeIf { contextScope != null && !sending },
                 full = pickedImages.size >= MAX_CHAT_PICTURES || pasting || sending,
@@ -712,6 +714,10 @@ fun ChatScreen(
                 },
                 onPaste = ::pastePhotos,
                 onSession = { showSessionSheet = true },
+                onSendShortcut = if (!canSendShortcut) null else { text ->
+                    draft = text
+                    submit(text, emptyList()) { draft = draft.removePrefix(text) }
+                },
                 onText = { text, focus ->
                     dictation.cancel()
                     draft = text

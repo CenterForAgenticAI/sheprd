@@ -37,6 +37,7 @@ internal fun ComposerPalette(
     onPaste: (() -> Unit)?,
     onContext: ((Kind) -> Unit)?,
     onManage: () -> Unit,
+    sendsImmediately: (ComposerChoice) -> Boolean = { false },
 ) {
     val sheet = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
@@ -103,7 +104,7 @@ internal fun ComposerPalette(
                 if (rows.isEmpty()) Text(if (query.isBlank()) "No " + tab.name.lowercase() + " available" else "No results")
             }
             items(rows) { row ->
-                PaletteRow(row, busy) { choose { onPick(row) } }
+                PaletteRow(row, busy, sendsImmediately(row)) { choose { onPick(row) } }
                 HorizontalDivider()
             }
         }
@@ -121,7 +122,7 @@ private fun QuickAction(label: String, icon: ImageVector, enabled: Boolean = tru
 }
 
 @Composable
-private fun PaletteRow(row: ComposerChoice, busy: Boolean, onClick: () -> Unit) {
+private fun PaletteRow(row: ComposerChoice, busy: Boolean, sends: Boolean = false, onClick: () -> Unit) {
     val waiting = busy && row.tab == Tab.Commands && !row.opensSession
     val icon = when (row.tab) {
         Tab.Skills -> Icons.Outlined.Extension
@@ -145,7 +146,8 @@ private fun PaletteRow(row: ComposerChoice, busy: Boolean, onClick: () -> Unit) 
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Icon(if (row.opensSession) Icons.Outlined.ChevronRight else Icons.Outlined.NorthWest, null)
+        if (sends) Icon(Icons.Outlined.ArrowUpward, "Send immediately")
+        else Icon(if (row.opensSession) Icons.Outlined.ChevronRight else Icons.Outlined.NorthWest, null)
     }
 }
 

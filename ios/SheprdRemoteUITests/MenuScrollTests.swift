@@ -80,16 +80,43 @@ final class MenuScrollTests: XCTestCase {
     }
 
     @MainActor
-    func testSlashInsertsShortcut() throws {
+    private func shortcutChat() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         let saved = Data(#"{"shortcuts":[{"id":"ship","title":"Ship","text":"Commit my changes"}],"updated_ms":1}"#.utf8)
         app.launchArguments = [
             "-demo", "YES", "-demoChat", "c1", "-hideDemoBar", "YES", "-draft", "",
-            "-provisionalAlerts", "YES", "-sharedTextShortcuts",
+            "-provisionalAlerts", "YES", "-AppleLanguages", "(en)", "-sharedTextShortcuts",
             "<" + saved.map { String(format: "%02x", $0) }.joined() + ">",
         ]
         app.launch()
+        return app
+    }
+
+    @MainActor
+    func testShortcutSheetSendsOnTapAndKeepsARefusedPromptForRetry() {
+        let app = shortcutChat()
+        let attach = app.buttons["Add photos, context, commands, shortcuts or skills"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 10))
+        attach.tap()
+        let tab = app.segmentedControls.buttons["Shortcuts"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        tab.tap()
+        let shortcut = app.buttons["composerChoice.Shortcuts:ship"]
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+        shortcut.tap()
+
+        // Only a send reaches the demo computer, which refuses every prompt.
+        let refusal = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "This is a demo, so nothing is sent.")
+        )
+        XCTAssertTrue(refusal.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textViews.firstMatch.value as? String, "Commit my changes")
+    }
+
+    @MainActor
+    func testSlashInsertsShortcut() throws {
+        let app = shortcutChat()
         let field = app.textViews.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()

@@ -203,7 +203,7 @@ struct Composer: View {
             contextPanel
             if focused, !composing, !readOnly, !dictation.active, let query = ComposerChoice.slashQuery(draft) {
                 SlashResults(choices: choices, query: query, busy: transcript.status == .working,
-                             browse: { tab = $0; browse() }, pick: pick)
+                             browse: { tab = $0; browse() }, pick: { pick($0) })
             }
             // The field itself takes a pasted picture, so the strip shows
             // only what is attached.
@@ -347,6 +347,11 @@ struct Composer: View {
         browsing = true
     }
 
+    private func sendsImmediately(_ row: ComposerChoice) -> Bool {
+        row.sendsImmediately(draft: draft, hasAttachments: !pictures.isEmpty || !contexts.isEmpty,
+                             canSend: !readOnly && !saving && checking == nil && !dictation.active && !composing)
+    }
+
     private var attachMenu: some View {
         Button(action: browse) {
             Image(systemName: "plus").font(.title2)
@@ -357,9 +362,16 @@ struct Composer: View {
         .sheet(isPresented: $browsing, onDismiss: applySelection) {
             ComposerPalette(agent: transcript.agent, choices: choices, full: pictures.count >= 4,
                             paste: clipboardHasImage, context: contextScope != nil,
-                            busy: transcript.status == .working, tab: $tab) {
-                selected = $0
+                            busy: transcript.status == .working, tab: $tab,
+                            sendsImmediately: sendsImmediately) { action in
+                guard browsing else { return }
                 browsing = false
+                // Decide at the tap, before a shared draft can change during dismissal.
+                if case .pick(let row) = action, sendsImmediately(row) {
+                    pick(row, send: true)
+                } else {
+                    selected = action
+                }
             }
         }
     }
@@ -377,7 +389,7 @@ struct Composer: View {
         }
     }
 
-    private func pick(_ row: ComposerChoice) {
+    private func pick(_ row: ComposerChoice, send: Bool = false) {
         guard choices.contains(row) else { return }
         guard let text = row.applying(to: draft, agent: transcript.agent,
                                       hasAttachments: !pictures.isEmpty || !contexts.isEmpty) else {
@@ -386,7 +398,9 @@ struct Composer: View {
         }
         if let shortcut = row.shortcut { model.shortcuts.recordUse(shortcut.id) }
         draft = text
-        if row.opensSession {
+        if send {
+            sendPrompt()
+        } else if row.opensSession {
             focused = false
             openSession?()
         } else {
