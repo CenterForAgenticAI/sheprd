@@ -37,7 +37,8 @@ fn chat_record(address: &str, endpoint: &EndpointId) -> Value {
 fn hub_on(source: &Arc<Source>, layout: Layout) -> Hub {
     let mut hub = Hub::offline_in(layout, None, None);
     hub.core = Some(source.clone());
-    hub.program = Some(PathBuf::from("/bin/sheprd-acp"));
+    // Not where an installed one could be, which would be asked its options.
+    hub.program = Some(PathBuf::from("/nonexistent/sheprd-acp"));
     hub
 }
 
@@ -137,7 +138,7 @@ async fn a_chat_starts_on_the_core_with_its_endpoint_labelled() {
     let run = request(&fake);
     assert_eq!(run["method"], "terminal.run");
     let params = &run["params"];
-    assert_eq!(params["argv"], json!(["/bin/sheprd-acp", "claude"]));
+    assert_eq!(params["argv"], json!(["/nonexistent/sheprd-acp", "claude"]));
     assert_eq!(params["cwd"], "/code/one");
     assert_eq!(params["env"][ENDPOINT_ENV], params["labels"][TOKEN]);
     assert_eq!(params["env"]["HERDR_PANE_ID"], "");
