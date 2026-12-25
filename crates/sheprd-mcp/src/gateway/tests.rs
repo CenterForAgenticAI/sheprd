@@ -216,7 +216,7 @@ fn a_test_without_a_running_gateway_names_the_tools() {
  echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'
  read -r notification
  read -r list
- echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search","inputSchema":{}},{"name":"b__c","inputSchema":{}}]}}'
+ echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search","description":" Finds things. ","inputSchema":{},"annotations":{"title":"Search","readOnlyHint":true}},{"name":"b__c","inputSchema":{}}]}}'
  read -r wait
  "#;
     let server = Server {
@@ -229,7 +229,15 @@ fn a_test_without_a_running_gateway_names_the_tools() {
     let record = cfg.put(None, Record::new(server)).unwrap();
     let probe = probe(&cfg, &record).unwrap();
     assert_eq!(probe.count, 2);
-    assert_eq!(probe.tools, ["search", "b__c"]);
+    let search = &probe.tools[0];
+    assert_eq!(
+        (search.name.as_str(), search.title.as_deref()),
+        ("search", Some("Search"))
+    );
+    assert_eq!(search.description, "Finds things.");
+    assert_eq!(search.read_only, Some(true));
+    assert_eq!(probe.tools[1].name, "b__c");
+    assert_eq!(probe.tools[1].read_only, None);
 }
 
 #[cfg(unix)]
@@ -740,3 +748,4 @@ fn sign_out_stops_every_workspace_even_during_a_blocked_call() {
 }
 
 mod reliability;
+mod tool_details;

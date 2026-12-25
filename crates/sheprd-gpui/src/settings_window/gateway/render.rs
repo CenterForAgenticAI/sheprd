@@ -13,7 +13,6 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_mcp::gateway::review::{Action as ReviewAction, Change as ReviewChange};
 use sheprd_mcp::gateway::{Auth, Error, Record};
-use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
 impl SettingsWindow {
@@ -50,7 +49,7 @@ impl SettingsWindow {
     }
 
     /// What the running or last task reports, at the `place` it belongs to.
-    fn gateway_feedback(&self, place: Place, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn gateway_feedback(&self, place: Place, cx: &mut Context<Self>) -> Option<Div> {
         let state = &self.gateway;
         if state.place != place {
             return None;
@@ -182,7 +181,7 @@ impl SettingsWindow {
     }
 
     /// The state in words, and the dot's color.
-    fn gateway_state(&self, r: &Record) -> (String, u32) {
+    pub(super) fn gateway_state(&self, r: &Record) -> (String, u32) {
         let theme = &self.theme;
         let state = &self.gateway;
         let server = &r.server;
@@ -198,13 +197,17 @@ impl SettingsWindow {
             } else {
                 (fl!("settings-mcp-needed"), attention)
             }
-        } else if let Some(count) = state.connections.local.get(&server.name) {
-            (
-                fl!("settings-mcp-connected", count = count.to_string()),
-                good,
-            )
         } else {
-            (fl!("settings-mcp-ready"), good)
+            let mut text = if state.connections.local.contains_key(&server.name) {
+                fl!("settings-mcp-live")
+            } else {
+                fl!("settings-mcp-ready")
+            };
+            if let Some(tools) = state.tool_summary(r) {
+                text.push_str(" · ");
+                text.push_str(&tools);
+            }
+            (text, good)
         };
         if let Some(policy) = state.settings.policies.get(&r.id) {
             if !policy.future || !policy.folders.is_empty() {
@@ -232,190 +235,13 @@ impl SettingsWindow {
         (text, color)
     }
 
-    /// The tools a connected server offers, and its less common actions.
-    fn render_gateway_details(&self, r: &Record, cx: &mut Context<Self>) -> Div {
+    /// Sign in, edit and switch: what the row and the page share.
+    pub(super) fn gateway_server_controls(&self, r: &Record, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let state = &self.gateway;
         let server = &r.server;
         let id = r.id;
         let trusted = state.settings.trusted(r);
-        let signed = state.signed.contains(&server.name);
-        let mut buttons = vec![];
-        if trusted {
-            if server.enabled {
-                let item = r.clone();
-                buttons.push(self.gateway_button(
-                    format!("mcp-probe-{id}"),
-                    fl!("settings-mcp-probe"),
-                    cx,
-                    move |v, c| v.gateway_task(Task::Probe(item.clone()), c),
-                ));
-            }
-            if server.auth == Auth::Oauth {
-                let item = r.clone();
-                buttons.push(self.gateway_button(
-                    format!("mcp-in-{id}"),
-                    if r.shared && r.home != state.settings.member {
-                        fl!("settings-mcp-move")
-                    } else if signed {
-                        fl!("settings-mcp-in-again")
-                    } else {
-                        fl!("settings-mcp-in")
-                    },
-                    cx,
-                    move |v, c| v.gateway_task(Task::Login(item.clone()), c),
-                ));
-            }
-            if signed {
-                let item = r.clone();
-                buttons.push(self.gateway_button(
-                    format!("mcp-out-{id}"),
-                    fl!("settings-mcp-out"),
-                    cx,
-                    move |v, c| v.gateway_task(Task::Forget(item.clone()), c),
-                ));
-            }
-            if state.settings.sync && !state.settings.member.is_empty() && !r.shared {
-                let item = r.clone();
-                buttons.push(self.gateway_button(
-                    format!("mcp-share-{id}"),
-                    fl!("settings-mcp-share"),
-                    cx,
-                    move |v, c| {
-                        let mut new = item.clone();
-                        new.shared = true;
-                        v.gateway_task(Task::Put(Some(item.clone()), Box::new(new)), c)
-                    },
-                ));
-            }
-        }
-        let item = r.clone();
-        buttons.push(self.gateway_button(
-            format!("mcp-remove-{id}"),
-            if state.confirm.as_ref() == Some(r) {
-                fl!("settings-mcp-confirm")
-            } else {
-                fl!("settings-mcp-remove")
-            },
-            cx,
-            move |v, c| v.gateway_request_remove(item.clone(), c),
-        ));
-        let prefix = format!("{}__", server.name);
-        let mut tools: BTreeSet<&str> = state
-            .connections
-            .inventory
-            .iter()
-            .flat_map(|inventory| &inventory.tools)
-            .filter_map(|tool| tool.strip_prefix(&prefix))
-            .collect();
-        if tools.is_empty()
-            && let Some((_, tested)) = state.tested.get(&id).filter(|(tested, _)| tested == r)
-        {
-            tools.extend(tested.iter().map(String::as_str));
-        }
-        let tools = if tools.is_empty() {
-            div()
-                .text_size(px(11.))
-                .text_color(rgb(theme.subtext()))
-                .child(fl!("settings-mcp-tools-unknown"))
-        } else {
-            div()
-                .debug_selector(move || format!("mcp-tool-list-{id}"))
-                .flex()
-                .flex_wrap()
-                .gap(px(4.))
-                .children(tools.into_iter().map(|tool| {
-                    div()
-                        .px(px(6.))
-                        .py(px(1.))
-                        .rounded(px(crate::config::corners::SMALL))
-                        .bg(rgb(theme.active))
-                        .text_size(px(11.))
-                        .child(tool.to_owned())
-                }))
-        };
-        div()
-            .debug_selector(move || format!("mcp-details-{id}"))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .pl(px(22.))
-            .child(tools)
-            .child(action_row(buttons))
-    }
-
-    fn render_gateway_server(&self, r: &Record, last: bool, cx: &mut Context<Self>) -> Div {
-        let theme = &self.theme;
-        let state = &self.gateway;
-        let server = &r.server;
-        let id = r.id;
-        let trusted = state.settings.trusted(r);
-        let editing = state.form.open && state.editing.as_ref().is_some_and(|e| e.id == id);
-        let expanded = state.expanded == Some(id) && !editing;
-        let (status, color) = self.gateway_state(r);
-        let summary = div()
-            .id(ElementId::Name(format!("mcp-expand-{id}").into()))
-            .debug_selector(move || format!("mcp-expand-{id}"))
-            .role(Role::Button)
-            .aria_label(format!("{} {status}", server.name))
-            .aria_expanded(expanded)
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .cursor_pointer()
-            .on_click(cx.listener(move |v, _, _, c| {
-                let open = v.gateway.expanded == Some(id);
-                v.gateway.expanded = (!open).then_some(id);
-                v.gateway.confirm = None;
-                c.notify();
-            }))
-            .child(
-                svg()
-                    .path(if expanded {
-                        "icons/chevron-down.svg"
-                    } else {
-                        "icons/chevron-right.svg"
-                    })
-                    .size(px(14.))
-                    .flex_none()
-                    .text_color(rgb(theme.muted)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_size(px(12.))
-                            .child(div().flex_none().size(px(8.)).rounded_full().bg(rgb(color)))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(server.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(11.))
-                                    .text_color(rgb(theme.subtext()))
-                                    .child(status),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(11.))
-                            .text_color(rgb(theme.muted))
-                            .child(server_target_summary(server)),
-                    ),
-            );
         let mut controls = div().flex().flex_none().items_center().gap(px(8.));
         let needs_sign_in = trusted
             && server.enabled
@@ -456,6 +282,65 @@ impl SettingsWindow {
                         }),
                 );
         }
+        controls
+    }
+
+    fn render_gateway_server(&self, r: &Record, last: bool, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
+        let state = &self.gateway;
+        let server = &r.server;
+        let id = r.id;
+        let editing = state.form.open && state.editing.as_ref().is_some_and(|e| e.id == id);
+        let (status, color) = self.gateway_state(r);
+        let item = r.clone();
+        let chevron = r.clone();
+        let summary = div()
+            .id(ElementId::Name(format!("mcp-open-{id}").into()))
+            .debug_selector(move || format!("mcp-open-{id}"))
+            .role(Role::Button)
+            .aria_label(format!("{} {status}", server.name))
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .cursor_pointer()
+            .on_click(cx.listener(move |v, _, _, c| v.open_gateway_server(item.clone(), c)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.))
+                            .child(div().flex_none().size(px(8.)).rounded_full().bg(rgb(color)))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(server.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(theme.subtext()))
+                                    .child(status),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(rgb(theme.muted))
+                            .child(server_target_summary(server)),
+                    ),
+            );
+        let controls = self.gateway_server_controls(r, cx);
         div()
             .flex()
             .flex_col()
@@ -471,23 +356,39 @@ impl SettingsWindow {
                     .items_center()
                     .gap(px(16.))
                     .child(summary)
-                    .child(controls),
+                    .child(controls)
+                    // Last, so it lines up whatever buttons a row has.
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("mcp-chevron-{id}").into()))
+                            .flex_none()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |v, _, _, c| {
+                                v.open_gateway_server(chevron.clone(), c)
+                            }))
+                            .child(
+                                svg()
+                                    .path("icons/chevron-right.svg")
+                                    .size(px(14.))
+                                    .text_color(rgb(theme.muted)),
+                            ),
+                    ),
             )
             .children(
                 self.gateway_feedback(Place::Row(id), cx)
-                    .map(|feedback| feedback.pl(px(22.))),
+                    .map(|feedback| feedback.pl(px(14.))),
             )
-            .when(expanded, |row| {
-                row.child(self.render_gateway_details(r, cx))
-            })
             .when(editing, |row| {
-                row.child(self.render_gateway_form(cx).pl(px(22.)))
+                row.child(self.render_gateway_form(cx).pl(px(14.)))
             })
     }
 
     pub(in crate::settings_window) fn render_gateway(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let state = &self.gateway;
+        if let Some(r) = self.gateway_open_server() {
+            return self.render_gateway_page(r, cx);
+        }
         let servers: Vec<&Record> = state.settings.active().collect();
         let mut installed = ui::SectionCard::new(theme, &fl!("settings-mcp-installed"))
             .debug_selector(|| "mcp-servers".into())

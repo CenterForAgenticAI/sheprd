@@ -2,10 +2,11 @@
 //! length-prefixed input on Windows, where a pipe has no half-close.
 #[cfg(any(windows, test))]
 mod frames;
-use super::{Config, Error, Host, Result, valid_name};
+use super::{Config, Error, Host, Result, ToolDetail, valid_name};
 use crate::{MAX_GATEWAY_MESSAGE, ServerInfo, line, server::serve_with_limit};
 use sheprd_client::private_endpoint::{self, Connection, Listener};
 use std::{
+    collections::BTreeMap,
     io::{self, BufReader, Write},
     path::PathBuf,
     sync::Arc,
@@ -41,6 +42,10 @@ enum Context {
     #[cfg(any(windows, test))]
     FramedChat(String, PathBuf),
     Probe(String, String),
+    /// Like `Probe`, answered with the tools rather than their number.
+    Inspect(String, String),
+    /// The tools of every connected server.
+    Tools,
     Reconnect(String, String),
     Connections,
     Review(super::review::Decision),
@@ -53,8 +58,8 @@ pub struct Connections {
     pub management: bool,
     #[serde(default)]
     pub inventory: Vec<Inventory>,
-    pub local: std::collections::BTreeMap<String, usize>,
-    pub peers: std::collections::BTreeMap<String, Vec<String>>,
+    pub local: BTreeMap<String, usize>,
+    pub peers: BTreeMap<String, Vec<String>>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Inventory {
@@ -68,12 +73,15 @@ pub struct Inventory {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Probe {
     pub count: usize,
-    /// The tools by their upstream names. Empty when a running gateway did the
-    /// test: it lists them in [`Connections::inventory`].
-    pub tools: Vec<String>,
+    /// Empty if the running gateway is too old to describe them.
+    pub tools: Vec<ToolDetail>,
 }
 pub fn connections(config: &Config) -> Result<Connections> {
     request(config, Context::Connections)
+}
+/// The tools of every server the running gateway is connected to.
+pub fn tools(config: &Config) -> Result<BTreeMap<uuid::Uuid, Vec<ToolDetail>>> {
+    request(config, Context::Tools)
 }
 pub(super) fn review(
     config: &Config,
@@ -82,10 +90,18 @@ pub(super) fn review(
     request(config, Context::Review(decision))
 }
 fn request<T: serde::de::DeserializeOwned>(config: &Config, context: Context) -> Result<T> {
-    let timeout = if matches!(context, Context::Reconnect(..)) {
+    let timeout = if matches!(
+        context,
+        Context::Reconnect(..) | Context::Inspect(..) | Context::Probe(..)
+    ) {
         75
     } else {
         2
+    };
+    let limit = if matches!(context, Context::Inspect(..) | Context::Tools) {
+        MAX_GATEWAY_MESSAGE
+    } else {
+        crate::MAX_MESSAGE
     };
     let connection = Connection::connect(&address(config)?, Duration::from_secs(1))?;
     let (mut reader, mut writer, _closer) = connection.split()?;
@@ -94,8 +110,7 @@ fn request<T: serde::de::DeserializeOwned>(config: &Config, context: Context) ->
     writer.write_all(b"\n")?;
     writer.flush()?;
     let mut bytes = Vec::new();
-    if line::read(&mut BufReader::new(reader), &mut bytes, crate::MAX_MESSAGE)? != line::Line::Read
-    {
+    if line::read(&mut BufReader::new(reader), &mut bytes, limit)? != line::Line::Read {
         return Err(Error::Remote);
     }
     Ok(serde_json::from_slice(&bytes)?)
@@ -107,32 +122,35 @@ pub fn reconnect(config: &Config, name: String, revision: String) -> Result<usiz
 pub fn probe(config: &Config, r: &super::Record) -> Result<Probe> {
     let key = r.key()?;
     let name = &r.server.name;
-    let connection = match Connection::connect(&address(config)?, Duration::from_secs(2)) {
-        Ok(c) => c,
-        Err(e)
+    let found = |tools: Vec<ToolDetail>| Probe {
+        count: tools.len(),
+        tools,
+    };
+    match request::<Option<_>>(config, Context::Inspect(name.clone(), key.clone())) {
+        Ok(tools) => tools.map(found).ok_or(Error::Remote),
+        Err(Error::Io(e))
             if matches!(
                 e.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
             ) =>
         {
-            let tools = Host::new(config.clone()).probe(name, &key)?;
-            return Ok(Probe {
-                count: tools.len(),
-                tools,
-            });
+            Host::new(config.clone()).probe(name, &key).map(found)
         }
-        Err(e) => return Err(e.into()),
-    };
-    let (mut reader, mut writer, _closer) = connection.split()?;
-    reader.set_timeout(Some(Duration::from_secs(75)))?;
-    serde_json::to_writer(&mut writer, &Context::Probe(name.clone(), key))?;
-    writer.write_all(b"\n")?;
-    writer.flush()?;
-    let mut bytes = Vec::new();
-    if line::read(&mut BufReader::new(reader), &mut bytes, 256)? != line::Line::Read {
-        return Err(Error::Remote);
+        // A gateway from before `Inspect` hangs up without an answer.
+        Err(Error::Remote) => count_only(config, name, key),
+        Err(Error::Io(e))
+            if matches!(
+                e.kind(),
+                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+            ) =>
+        {
+            count_only(config, name, key)
+        }
+        Err(e) => Err(e),
     }
-    let count: Option<usize> = serde_json::from_slice(&bytes)?;
+}
+fn count_only(config: &Config, name: &str, key: String) -> Result<Probe> {
+    let count: Option<usize> = request(config, Context::Probe(name.to_owned(), key))?;
     Ok(Probe {
         count: count.ok_or(Error::Remote)?,
         tools: Vec::new(),
@@ -216,6 +234,19 @@ fn session(host: Host, c: Connection) -> Result<()> {
         Context::Reconnect(name, revision) => {
             let count = host.reconnect(&name, &revision).ok();
             serde_json::to_writer(&mut writer, &count)?;
+            writer.write_all(b"\n")?;
+            writer.flush()?;
+            return Ok(());
+        }
+        Context::Inspect(name, key) => {
+            let tools = host.probe(&name, &key).ok();
+            serde_json::to_writer(&mut writer, &tools)?;
+            writer.write_all(b"\n")?;
+            writer.flush()?;
+            return Ok(());
+        }
+        Context::Tools => {
+            serde_json::to_writer(&mut writer, &host.tools()?)?;
             writer.write_all(b"\n")?;
             writer.flush()?;
             return Ok(());

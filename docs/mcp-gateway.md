@@ -57,8 +57,12 @@ configuration managed here.
    These filters control what Sheprd presents. They do not isolate programs
    running as your OS user.
 6. Sheprd signs in or connects as soon as you add an enabled server, which can
-   start the executable. Expand its row to see its tools or to **Test
-   connection** again. A workspace-specific server is tested in the home
+   start the executable. Its row counts the tools that read and the
+   tools that write. Click the row for a page with its settings, every tool
+   and its description, and **Test connection**. Names, descriptions and
+   access come from the server and are not verified. Once a server marks some
+   tools, unmarked ones count as writing. If it marks none, the row shows one
+   total. A workspace-specific server is tested in the home
    directory. Start a new chat or switch agents if this is your first
    enabled server. Existing gateways notify clients when settings change.
    Native agents without MCP support cannot use the gateway.
@@ -92,7 +96,7 @@ the page. The client starts `sheprd mcp gateway` on standard input and output.
 1. Turn on **Sync shared servers with the fleet** on both computers. Both need a running
    Sheprd remote-control daemon, fleet membership and a build that supports
    MCP sync. Allow a sync cycle (normally 30 seconds), then choose **Refresh**.
-2. On the computer holding your sign-in, expand the server and select
+2. On the computer holding your sign-in, open the server and select
    **Share with fleet**. This makes the configuration available to fleet computers and
    allows eligible computers to request temporary access tokens. Peers also
    exchange which shared targets connected recently. Share

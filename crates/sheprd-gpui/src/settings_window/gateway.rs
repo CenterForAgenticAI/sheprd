@@ -2,6 +2,7 @@
 pub(super) mod form;
 mod render;
 mod render_form;
+mod render_server;
 
 use super::SettingsWindow;
 use crate::{
@@ -10,7 +11,9 @@ use crate::{
 use gpui::{prelude::*, *};
 use secrecy::SecretString;
 use sheprd_mcp::gateway::review::{Review, Stage};
-use sheprd_mcp::gateway::{Auth, Config, Error, Preset, Probe, Record, Server, Settings};
+use sheprd_mcp::gateway::{
+    Auth, Config, Error, Preset, Probe, Record, Server, Settings, ToolDetail,
+};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -34,9 +37,8 @@ pub(super) struct Page {
     pub(super) settings: Settings,
     pub(super) signed: Vec<String>,
     pub(super) connections: sheprd_mcp::gateway::Connections,
-    /// Tools the last test found while no gateway runs to list them. They hold
-    /// only for the record as tested.
-    pub(super) tested: BTreeMap<uuid::Uuid, (Record, Vec<String>)>,
+    /// The tools each server last listed, and the server as it was then.
+    pub(super) tools: BTreeMap<uuid::Uuid, (Server, Vec<ToolDetail>)>,
     pub(super) npx_available: Option<bool>,
     pub(super) playwright_headless: bool,
     pub(super) selected_preset: Option<Preset>,
@@ -45,8 +47,8 @@ pub(super) struct Page {
     pub(super) workspace: bool,
     pub(super) editing: Option<Record>,
     pub(super) form: form::Form,
-    /// The installed server whose details show.
-    pub(super) expanded: Option<uuid::Uuid>,
+    /// The installed server whose page shows.
+    pub(super) open: Option<uuid::Uuid>,
     pub(super) place: Place,
     pub(super) confirm: Option<Record>,
     pub(super) review: Option<(String, McpAction)>,
@@ -91,6 +93,7 @@ struct Loaded {
     settings: Settings,
     signed: Vec<String>,
     connections: sheprd_mcp::gateway::Connections,
+    tools: BTreeMap<uuid::Uuid, Vec<ToolDetail>>,
     npx_available: bool,
     imports: Option<Vec<Server>>,
     store_error: Option<String>,
@@ -162,8 +165,12 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
             }
         }
     }
-    let connections = if settings.active().next().is_some() {
-        sheprd_mcp::gateway::connections(&c).unwrap_or_default()
+    let (connections, tools) = if settings.active().next().is_some() {
+        (
+            sheprd_mcp::gateway::connections(&c).unwrap_or_default(),
+            // A gateway from an older version only counts them.
+            sheprd_mcp::gateway::tools(&c).unwrap_or_default(),
+        )
     } else {
         Default::default()
     };
@@ -171,6 +178,7 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
     Ok(Loaded {
         phone: sheprd_mcp::gateway::review::pending(&c).ok().flatten(),
         connections,
+        tools,
         npx_available,
         store_error,
         settings,
@@ -180,6 +188,12 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
         copy,
         saved,
     })
+}
+
+/// Whether what `old` listed still describes `new`.
+fn same_tools(old: &Server, new: &Server) -> bool {
+    old.tools == new.tools
+        && matches!((old.binding(), new.binding()), (Ok(old), Ok(new)) if old == new)
 }
 
 pub(super) fn server_target_summary(server: &Server) -> String {
@@ -423,9 +437,17 @@ impl SettingsWindow {
                             state.status = Some(format!(
                                 "{} · {}",
                                 record.server.name,
-                                fl!("settings-mcp-tool-count", count = probe.count.to_string())
+                                fl!("settings-mcp-tool-count", count = probe.count)
                             ));
-                            state.tested.insert(record.id, (record, probe.tools));
+                            if probe.tools.len() == probe.count {
+                                state.tools.insert(record.id, (record.server, probe.tools));
+                            }
+                        }
+                        for (id, tools) in data.tools {
+                            if let Some(r) = state.settings.active().find(|r| r.id == id) {
+                                let server = r.server.clone();
+                                state.tools.insert(id, (server, tools));
+                            }
                         }
                         state.signed = data.signed;
                         state.connections = data.connections;

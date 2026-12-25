@@ -233,6 +233,8 @@ pub(super) struct Upstream {
     listed: u64,
     http_refresh_at: Option<Instant>,
     pub tools: Vec<crate::Tool>,
+    /// The same tools, as Settings shows them.
+    pub details: Vec<super::ToolDetail>,
     pub credential: Option<SavedCredential>,
 }
 impl Upstream {
@@ -275,6 +277,7 @@ impl Upstream {
             listed: 0,
             http_refresh_at: None,
             tools: Vec::new(),
+            details: Vec::new(),
             credential,
         };
         let init = this.request_with_timeout(
@@ -319,6 +322,7 @@ impl Upstream {
         // A notification racing any page must also invalidate this listing.
         let version = self.changes.load(Ordering::Relaxed);
         let mut tools = Vec::new();
+        let mut details = Vec::new();
         let mut params = json!({});
         let mut bytes = 0;
         for _ in 0..8 {
@@ -334,6 +338,7 @@ impl Upstream {
                 if tools.len() >= 256 || bytes > MAX_MESSAGE {
                     return Err(Error::Limit);
                 }
+                details.push(super::ToolDetail::new(name, item));
                 tools.push(crate::Tool {
                     name: format!("{}__{name}", r.server.name),
                     description: format!(
@@ -348,6 +353,7 @@ impl Upstream {
             }
             let Some(cursor) = result["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
                 self.tools = tools;
+                self.details = details;
                 self.listed = version;
                 if matches!(self.transport, Transport::Http { .. }) {
                     self.http_refresh_at = Some(Instant::now() + HTTP_TOOL_TTL);

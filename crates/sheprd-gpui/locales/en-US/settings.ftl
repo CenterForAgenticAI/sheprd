@@ -504,7 +504,23 @@ settings-mcp-header-auth = Custom header
 settings-mcp-no-auth = No authentication
 settings-mcp-probe = Test connection
 settings-mcp-testing = Connecting and listing tools…
-settings-mcp-tool-count = { $count } tools
+settings-mcp-tool-count = { $count ->
+    [one] 1 tool
+   *[other] { $count } tools
+}
+settings-mcp-read-tools = { $count ->
+    [one] 1 read tool
+   *[other] { $count } read tools
+}
+settings-mcp-write-tools = { $count ->
+    [one] 1 write tool
+   *[other] { $count } write tools
+}
+settings-mcp-tools-note = Names, descriptions and read or write access come from the server. Sheprd does not verify them.
+settings-mcp-tools-limited = Only the tools you allowed are listed.
+settings-mcp-tools-none = This server lists no tools you allow.
+settings-mcp-tool-undescribed = No description.
+settings-mcp-live = Connected
 settings-mcp-no-import = No compatible servers found.
 settings-mcp-sync-pending = Waiting for the fleet daemon. Refresh after it connects.
 settings-mcp-search = Search recommended and imported servers

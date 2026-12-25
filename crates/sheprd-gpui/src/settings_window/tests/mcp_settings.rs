@@ -3,7 +3,7 @@ use super::*;
 use crate::settings_window::gateway::form::{
     join_command, name_from_command, name_from_url, split_command,
 };
-use sheprd_mcp::gateway::{Auth, Record, Server};
+use sheprd_mcp::gateway::{Auth, Record, Server, ToolDetail};
 
 fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
@@ -198,8 +198,17 @@ fn secret_values_keep_their_spaces(cx: &mut TestAppContext) {
     });
 }
 
+fn tool(name: &str, read_only: Option<bool>) -> ToolDetail {
+    ToolDetail {
+        name: name.into(),
+        description: format!("What {name} does"),
+        read_only,
+        ..ToolDetail::default()
+    }
+}
+
 #[gpui::test]
-fn tools_of_a_test_without_a_gateway_show_until_the_server_changes(cx: &mut TestAppContext) {
+fn rows_count_tools_by_access_and_never_list_them(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(skill_fixture);
     let record = Record::new(Server {
         name: "linear".into(),
@@ -207,28 +216,46 @@ fn tools_of_a_test_without_a_gateway_show_until_the_server_changes(cx: &mut Test
         enabled: true,
         ..Server::default()
     });
-    let id = record.id;
-    let list: &'static str = format!("mcp-tool-list-{id}").leak();
     open_page(&view, vec![record.clone()], cx);
-    click(cx, format!("mcp-expand-{id}").leak());
-    assert!(cx.debug_bounds(list).is_none());
-    view.update(cx, |view, cx| {
-        let tested = (record.clone(), vec!["search".to_owned()]);
-        view.gateway.tested.insert(id, tested);
-        cx.notify();
+    let list = |marked: bool| -> Vec<ToolDetail> {
+        (0..30)
+            .map(|n| tool(&format!("t{n}"), (marked && n < 10).then_some(true)))
+            .collect()
+    };
+    // Without the marks that isolate a number in right-to-left text.
+    let summary = |state: &gateway::Page| {
+        state
+            .tool_summary(&record)
+            .map(|text| text.replace(['\u{2068}', '\u{2069}'], ""))
+    };
+    view.update(cx, |view, _| {
+        let state = &mut view.gateway;
+        assert_eq!(summary(state), None);
+        // A gateway from an older version only gives a number.
+        state.connections.local.insert("linear".into(), 30);
+        assert_eq!(summary(state).unwrap(), "30 tools");
+        state
+            .tools
+            .insert(record.id, (record.server.clone(), list(false)));
+        assert_eq!(summary(state).unwrap(), "30 tools");
+        state
+            .tools
+            .insert(record.id, (record.server.clone(), list(true)));
+        assert_eq!(summary(state).unwrap(), "10 read tools, 20 write tools");
+        // Switching a server off and on keeps its list; a new target does not.
+        let mut next = record.clone();
+        next.server.enabled = false;
+        assert!(state.known_tools(&next).is_some());
+        next.server.url = Some("https://example.org/mcp".into());
+        assert!(state.known_tools(&next).is_none());
     });
     draw(cx);
-    assert!(cx.debug_bounds(list).is_some());
-    view.update(cx, |view, cx| {
-        view.gateway.settings.servers[0].version += 1;
-        cx.notify();
-    });
-    draw(cx);
-    assert!(cx.debug_bounds(list).is_none());
+    assert!(cx.debug_bounds("mcp-tool-t0-row").is_none());
+    assert!(cx.debug_bounds("mcp-tools-read").is_none());
 }
 
 #[gpui::test]
-fn installed_rows_expand_and_edit_in_place(cx: &mut TestAppContext) {
+fn a_server_opens_on_its_own_page_and_edits_there(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(skill_fixture);
     let record = Record::new(Server {
         name: "linear".into(),
@@ -239,34 +266,64 @@ fn installed_rows_expand_and_edit_in_place(cx: &mut TestAppContext) {
     });
     let id = record.id;
     let named = |prefix: &str| -> &'static str { format!("{prefix}-{id}").leak() };
-    open_page(&view, vec![record], cx);
+    open_page(&view, vec![record.clone()], cx);
     assert!(cx.debug_bounds(named("mcp-sign-in")).is_some());
     assert!(cx.debug_bounds(named("mcp-enable")).is_some());
     assert!(cx.debug_bounds(named("mcp-remove")).is_none());
+    assert!(cx.debug_bounds("settings-breadcrumb-parent").is_none());
 
-    click(cx, named("mcp-expand"));
+    click(cx, named("mcp-open"));
+    assert!(cx.debug_bounds(named("mcp-page")).is_some());
     assert!(cx.debug_bounds(named("mcp-remove")).is_some());
-    assert!(cx.debug_bounds(named("mcp-tool-list")).is_none());
-    let tools = vec!["linear__search".to_owned(), "other__search".to_owned()];
+    assert!(cx.debug_bounds("mcp-servers").is_none());
+    assert!(cx.debug_bounds("settings-pane-hero").is_none());
+    assert!(cx.debug_bounds("mcp-tools-read").is_none());
     view.update(cx, |view, cx| {
+        let tools = vec![tool("search", Some(true)), tool("save", None)];
         view.gateway
-            .connections
-            .inventory
-            .push(sheprd_mcp::gateway::Inventory {
-                revision: String::new(),
-                folder: None,
-                agent: String::new(),
-                tools,
-                partial: false,
-            });
+            .tools
+            .insert(id, (record.server.clone(), tools));
         cx.notify();
     });
     draw(cx);
-    assert!(cx.debug_bounds(named("mcp-tool-list")).is_some());
+    let read = cx.debug_bounds("mcp-tools-read").unwrap();
+    let write = cx.debug_bounds("mcp-tools-write").unwrap();
+    assert!(read.bottom() <= write.top());
 
-    // Editing replaces the details in the row and leaves the catalog.
+    // The form takes the place of the actions.
     click(cx, named("mcp-edit"));
+    assert!(cx.debug_bounds("mcp-form").is_some());
+    assert!(cx.debug_bounds(named("mcp-remove")).is_none());
+    click(cx, "mcp-reset");
+
+    // Back and the breadcrumb both lead to the list.
+    for way in ["settings-nav-back", "settings-breadcrumb-parent"] {
+        click(cx, way);
+        assert!(cx.debug_bounds("mcp-servers").is_some(), "{way}");
+        view.read_with(cx, |view, _| assert_eq!(view.section, Section::Mcp));
+        click(cx, named("mcp-open"));
+    }
+
+    // A server removed elsewhere takes its page with it.
+    view.update(cx, |view, cx| {
+        view.gateway.settings.servers.clear();
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("mcp-servers").is_some());
+}
+
+#[gpui::test]
+fn a_row_is_edited_in_place(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    let record = Record::new(Server {
+        name: "linear".into(),
+        url: Some("https://mcp.linear.app/mcp".into()),
+        ..Server::default()
+    });
+    let edit: &'static str = format!("mcp-edit-{}", record.id).leak();
+    open_page(&view, vec![record], cx);
+    click(cx, edit);
     let form = cx.debug_bounds("mcp-form").unwrap();
     assert!(form.bottom() <= cx.debug_bounds("mcp-add").unwrap().top());
-    assert!(cx.debug_bounds(named("mcp-remove")).is_none());
 }
