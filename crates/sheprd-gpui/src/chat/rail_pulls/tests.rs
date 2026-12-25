@@ -92,12 +92,17 @@ fn a_merged_or_closed_pull_request_is_read_again_less_often() {
 }
 
 #[test]
-fn a_found_pull_request_the_store_dropped_is_read_again_at_once() {
+fn a_found_pull_request_the_store_dropped_is_read_again_soon() {
     let mut pulls = RailPulls::default();
     let now = Instant::now();
-    pulls.finish(URL, Some(&fixture().unwrap()), now);
-    assert!(!pulls.due(URL, true, now));
-    assert!(pulls.due(URL, false, now), "signed out or evicted");
+    let mut merged = fixture().unwrap();
+    merged.state = State::Merged;
+    pulls.finish(URL, Some(&merged), now);
+    assert!(!pulls.due(URL, true, now + DROPPED));
+    // Signed out or evicted: back well before its settled wait, but never
+    // straight away, so windows cannot evict each other in a loop.
+    assert!(!pulls.due(URL, false, now));
+    assert!(pulls.due(URL, false, now + DROPPED));
     let gone = "https://github.com/example/project/pull/9";
     pulls.finish(gone, None, now);
     assert!(!pulls.due(gone, false, now), "never found: waits to retry");

@@ -30,6 +30,10 @@ mod tests;
 const EVERY: Duration = Duration::from_secs(60);
 /// How often a merged or closed one, which rarely changes again, is read.
 const SETTLED: Duration = Duration::from_secs(15 * 60);
+/// How soon one the shared store dropped is read again: soon enough to
+/// show its details back, slow enough that windows showing more pull
+/// requests than the store keeps do not take turns evicting each other's.
+const DROPPED: Duration = Duration::from_secs(15);
 /// How long one that could not be read waits before it is tried again.
 const RETRY: Duration = Duration::from_secs(120);
 /// Reads at once, across every chat.
@@ -57,7 +61,7 @@ struct Read {
 impl RailPulls {
     /// Whether `url` should be read at `now`. One a read found but the
     /// shared store no longer `answered` for, as after a sign-out or an
-    /// eviction, is read again at once rather than on its timer.
+    /// eviction, is read again after [`DROPPED`] rather than its timer.
     fn due(&self, url: &str, answered: bool, now: Instant) -> bool {
         let key = key(url);
         if self.in_flight.contains(&key) || self.in_flight.len() >= MAX_IN_FLIGHT {
@@ -65,7 +69,7 @@ impl RailPulls {
         }
         self.read.get(&key).is_none_or(|read| {
             let wait = match read.found {
-                Some(_) if !answered => Duration::ZERO,
+                Some(_) if !answered => DROPPED,
                 None => RETRY,
                 Some(true) => SETTLED,
                 Some(false) => EVERY,
