@@ -29,8 +29,8 @@ their labels, so a job may wait a few seconds for one to wake. Lightweight metad
 GitHub-hosted `ubuntu-24.04` runners: they take seconds to a few minutes, need no warm `target/`
 directory, and previously queued for 6–16 minutes behind 14-minute Rust builds
 on the small self-hosted Linux VM pool (stalling every downstream job on
-`commits` and delaying mergeability on `checks-passed`). Both runner variables
-follow one rule, members' code only:
+`commits` and delaying mergeability on `checks-passed`). All three runner
+variables follow one rule, members' code only:
 
 | Run | macOS runner |
 |---|---|
@@ -46,7 +46,7 @@ build scripts. A member whose organization membership is private may be
 listed otherwise, and then runs hosted. The iOS workflow's Swift tests and
 simulator build run here too, on the macOS 27 VMs with Xcode 27; its
 TestFlight upload stays hosted, since it imports signing keys. Windows, Nix,
-and the release workflow stay hosted, as does x86_64 Linux.
+and the release workflow, its x86_64 Linux builds included, stay hosted.
 
 Android's JVM tests and debug APK builds share one macOS slot under the
 same `CI_MACOS_RUNNER` rule. The first build on each guest installs the
@@ -83,8 +83,8 @@ runs on `main`, in the merge queue, and on a member's pull request labeled
 `full-ci`; a fork's never runs it, as its jobs use the account's few hosted
 macOS runners.
 
-Unset or empty, every job uses hosted runners, so deleting the variable is
-the way back.
+With a variable unset or empty, the jobs it moves use hosted runners, so
+deleting it is the way back.
 
 ## Trust
 
