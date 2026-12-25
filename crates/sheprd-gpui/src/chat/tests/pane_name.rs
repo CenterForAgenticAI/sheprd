@@ -8,6 +8,67 @@ use sheprd_client::{ConnectTarget, protocol::ClientShellPane};
 use std::sync::Arc;
 
 #[gpui::test]
+fn parent_chat_title_only_compacts_beside_top_tabs(cx: &mut TestAppContext) {
+    use crate::chat::{Error, Route, Surface, Target};
+    use crate::config::HeaderLayout;
+    use gpui::{px, size};
+    use sheprd_chat_protocol::{EndpointId, ServerMessage};
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, cx| {
+        let target = |id: &str| Target {
+            endpoint: EndpointId::random(),
+            existing: None,
+            pane_id: id.into(),
+            route: Route::Local,
+            surface: Surface::Herdr,
+        };
+        let parent = target("w1:p1");
+        let creator = parent.endpoint.chat_target();
+        view.chats.reconcile(
+            vec![parent, target("child")],
+            std::time::Instant::now(),
+            &mut |_, _, _| Err(Error::Closed),
+        );
+        let mut message = snapshot(cursor(1, 0), Vec::new());
+        if let ServerMessage::Snapshot { transcript, .. } = &mut message {
+            transcript.creator = Some(creator);
+        }
+        let child = view.chats.pane_mut("child").unwrap();
+        child.session.receive(super::welcome()).unwrap();
+        child.session.receive(message).unwrap();
+        let live = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        live.agents[0].title = Some("Parent task".into());
+        live.focused_pane_id = Some("child".into());
+        cx.notify();
+    });
+    cx.simulate_resize(size(px(1200.), px(600.)));
+    for (position, layout, title) in [
+        ("top", HeaderLayout::OneRow, false),
+        ("bottom", HeaderLayout::OneRow, true),
+        ("top", HeaderLayout::TwoRows, true),
+    ] {
+        view.update(cx, |view, cx| {
+            view.settings.shared = Some(
+                crate::herdr_settings::Settings::parse_text(&format!(
+                    "[ui]\ntab_bar_position = '{position}'"
+                ))
+                .unwrap(),
+            );
+            view.config.header_layout = layout;
+            cx.notify();
+        });
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+        assert!(cx.debug_bounds("titlebar-origin-id").is_some());
+        assert_eq!(
+            cx.debug_bounds("titlebar-origin-title").is_some(),
+            title,
+            "{position} {layout:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn chat_header_tracks_pane_renames_and_clearing(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();

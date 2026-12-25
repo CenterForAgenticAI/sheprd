@@ -58,11 +58,15 @@ impl SheprdWindow {
         let hover_fill = mix(theme.surface, accent, 24);
         let foreground = theme.foreground;
         let surface = theme.surface;
-        // A creator's prompt can consume an entire tab. Keep the jump back
-        // to the parent, with the full title in its existing tooltip.
-        let show_title = f32::from(window.viewport_size().width) >= ORIGIN_TITLE_MIN_WIDTH
-            && !(origin.kind == crate::space_origin::OriginKind::Chat
-                && self.config.header_layout == crate::config::HeaderLayout::OneRow);
+        // Only abbreviate a creator's prompt when it competes with tabs.
+        // Bottom and hidden strips leave the full header available.
+        let beside_tabs = origin.kind == crate::space_origin::OriginKind::Chat
+            && self
+                .drawn_group_slots()
+                .first()
+                .is_some_and(|first| self.tabs_in_titlebar(first.id, cx));
+        let show_title =
+            !beside_tabs && f32::from(window.viewport_size().width) >= ORIGIN_TITLE_MIN_WIDTH;
         let tooltip_text = match &origin.title {
             Some(title) => fl!(
                 "titlebar-origin-tooltip",
