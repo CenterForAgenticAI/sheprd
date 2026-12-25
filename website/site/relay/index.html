@@ -41,7 +41,7 @@
     <h1 id="rd-h">Connect two peers.</h1>
     <p class="dek">Let a phone reach a desktop or a dashboard reach a device behind NAT. Run your own relay without a database, user accounts or the Sheprd app.</p>
     <p class="cta"><a class="btn" href="#deploy">Deploy a relay</a> <a class="btn btn-ghost" href="#clients">Build an application</a></p>
-    <p class="tf-phone"><a href="#security">Security and design</a> · <a href="#sessions">Sessions</a> · <a href="#settings">Storage and limits</a> · <a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/PROTOCOL.md">Protocol</a> · <a href="/docs/relays/">Use with Sheprd</a></p>
+    <p class="tf-phone"><a href="#security">Security and design</a> · <a href="#sessions">Sessions</a> · <a href="#settings">Storage and limits</a> · <a href="#webhooks">Webhooks</a> ·<a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/PROTOCOL.md">Protocol</a> · <a href="/docs/relays/">Use with Sheprd</a></p>
   </section>
 
   <section id="security" class="rd-design" aria-labelledby="rd-security-title">
@@ -218,6 +218,97 @@
       <p>By default, <code>RELAY_SESSION_BANDWIDTH</code> allows 4 MiB/s per session and <code>RELAY_TOTAL_BANDWIDTH</code> allows 64 MiB/s across all sessions, in each direction. Set either to <code>0</code> to remove that throttle.</p>
     </details>
     <p>Set these variables in the relay’s <code>.env</code> file when using Docker Compose. See the <a href="https://github.com/sheprd-labs/sheprd/tree/main/deploy/relay#limits">operator guide</a> for defaults and examples.</p>
+  </section>
+
+  <section id="webhooks" class="rd-design" aria-labelledby="rd-webhooks-title">
+    <p class="kicker">Planned · not available yet</p>
+    <h2 id="rd-webhooks-title">Webhooks the relay can’t read</h2>
+    <p>Imagine CI failing on <code>main</code> and an agent on your computer starting to look for the cause within seconds. GitHub needs a public HTTPS address to call. We plan to use the relay for that without letting it read or store a delivery.</p>
+    <p><strong>TLS runs from the sender to your computer.</strong> The relay reads only the host name at the start of the connection and forwards the encrypted bytes. Your computer holds the certificate and its key, so the relay never sees the path, headers or body.</p>
+    <figure class="rd-tunnel rd-webhook" aria-labelledby="rd-webhook-title">
+      <div class="rd-tunnel-title" id="rd-webhook-title">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>
+        </svg>
+        TLS from sender to computer
+      </div>
+      <div class="rd-path">
+        <div class="rd-peer">
+          <svg aria-hidden="true" viewBox="0 0 64 52">
+            <rect x="8" y="6" width="48" height="36" rx="4"/><path d="M8 15h48"/>
+            <path class="signal" d="M20 27a6 6 0 1 1 6 6m6-12 6 6-6 6m8 0h4"/>
+          </svg>
+          <strong>Sender</strong>GitHub, signed
+        </div>
+        <div class="rd-hop">HTTPS POST</div>
+        <div class="rd-peer">
+          <svg aria-hidden="true" viewBox="0 0 64 52"><use href="#rd-server"/></svg>
+          <strong>Relay</strong>Reads the host name only
+        </div>
+        <div class="rd-hop">QUIC</div>
+        <div class="rd-peer">
+          <svg aria-hidden="true" viewBox="0 0 64 52"><use href="#rd-desktop"/></svg>
+          <strong>Computer</strong>Holds the key, checks each delivery
+        </div>
+      </div>
+      <figcaption>Each delivery’s TLS session ends on your computer. The relay passes ciphertext, as it does for paired devices.</figcaption>
+    </figure>
+
+    <h3 id="webhook-checks">Seven checks before an agent sees it</h3>
+    <p>Your computer runs these in order. The first one that fails stops the delivery, so a forged or flooded request costs a lookup, not an agent run.</p>
+    <ol class="rd-checks" aria-labelledby="webhook-checks">
+      <li><strong>Address</strong>A random host label, then a 256-bit token in the path. Any other name, path or method gets nothing.</li>
+      <li><strong>Limits</strong>Body up to 1 MiB, read within 5 s, 60 deliveries a minute per hook.</li>
+      <li><strong>Signature</strong>HMAC-SHA-256 over the exact body, compared in constant time. On by default.</li>
+      <li><strong>Freshness</strong>Each delivery ID runs once. Old deliveries are skipped.</li>
+      <li><strong>Filters</strong>Event, branch or status rules from the script you approved. Pull requests from forks never trigger a run.</li>
+      <li><strong>Untrusted text</strong>Payload values reach an agent only as data. They never reach a shell.</li>
+      <li><strong>Caps</strong>The script’s token budget, agent count and time limit, with one run at a time.</li>
+    </ol>
+
+    <h3 id="webhook-threats">What an attacker could do</h3>
+    <ol class="rd-primitives rd-threats" aria-labelledby="webhook-threats">
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 80 48">
+          <rect x="22" y="8" width="36" height="32" rx="4"/><path d="M22 17h36"/>
+          <path class="signal" d="M33 26l14 8m0-8-14 8"/>
+        </svg>
+        <h4>Steal the URL</h4>
+        <p>With signatures on, the default, a delivery without the secret starts nothing. Rotating the token replaces the URL at once.</p>
+      </li>
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 64 52"><use href="#rd-server"/></svg>
+        <h4>Run the relay</h4>
+        <p>The operator sees addresses, sizes and timing, and can block deliveries. Without the secret, it can’t forge one or read the payload.</p>
+      </li>
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 80 48">
+          <path d="M14 10h30l10 10v18H14z"/><path d="M44 10v10h10"/>
+          <path class="signal" d="M22 26h20m-20 6h12m30-14v10m0 6v1"/>
+        </svg>
+        <h4>Hide orders in a PR</h4>
+        <p>Titles and commit messages reach the agent as quoted data, and slash commands in them are neutralized. The agent runs in the permission mode your script names.</p>
+      </li>
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 80 48">
+          <path d="M10 34h60"/><path class="signal" d="M16 28l6-14 6 14m8 0l6-14 6 14m8 0l6-14 6 14"/>
+        </svg>
+        <h4>Flood the hook</h4>
+        <p>The relay’s connection caps act first, then each hook’s rate limit. Duplicate and filtered deliveries stop before any agent starts.</p>
+      </li>
+    </ol>
+    <details>
+      <summary>Why not let the relay hold deliveries while the computer is off?</summary>
+      <p>Holding them would mean ending TLS on the relay, so the relay could read and keep every delivery. We chose not to. When your computer reconnects, it asks GitHub to send again the deliveries that failed in the last 24 hours, each signed as before. Senders without a redelivery API lose what they send while your computer is off.</p>
+    </details>
+    <details>
+      <summary>Could the relay get a certificate for my address?</summary>
+      <p>The relay answers DNS for its zone, so a dishonest operator could request a certificate for your host label and pretend to be your computer. It could then read deliveries, though it still couldn’t sign one. Your computer watches Certificate Transparency logs and warns about any certificate it didn’t request. A CAA record limits the zone to Let’s Encrypt using DNS validation.</p>
+    </details>
+    <details>
+      <summary>Public or private relay?</summary>
+      <p>Either. Webhooks use the relays you already chose. A private relay needs a web zone delegated to it. Sheprd’s public relays will offer web zones once <code>sheprd-relay.dev</code> is on the Public Suffix List. See the <a href="https://github.com/sheprd-labs/sheprd/blob/main/docs/webhooks-plan.md">webhooks plan</a> for the details.</p>
+    </details>
   </section>
 
   <section class="rd-manual" id="deploy">
