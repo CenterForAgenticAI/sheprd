@@ -69,7 +69,12 @@ fn local_only_keeps_usage_and_republishes_changed_sessions_once_on_opt_in() {
     }
     assert_eq!(peer.sessions(None, 10).unwrap(), sessions);
     drop(store);
-    assert_eq!(journal(&Store::open(&path).unwrap()), count);
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(
+        crate::sync::storage::journal_end(&reopened.connection).unwrap(),
+        count
+    );
+    assert_eq!(journal(&reopened), 0);
 }
 
 #[test]

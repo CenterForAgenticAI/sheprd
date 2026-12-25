@@ -6,7 +6,10 @@
 //! in the transaction that imports its reply. No network or background runtime
 //! is owned here: the app supplies its existing authenticated host transport.
 mod error;
+pub(crate) mod journal;
 mod protocol;
+pub(crate) mod retention;
+mod snapshot;
 pub(crate) mod storage;
 pub(crate) mod tags;
 
