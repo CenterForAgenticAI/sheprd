@@ -120,3 +120,38 @@ fn ambiguous_and_excessive_name_only_candidates_are_refused() {
         .collect();
     assert!(observed_processes(Agent::Claude, &info).is_none());
 }
+
+#[test]
+fn the_npm_binary_name_is_the_agent_with_or_without_arguments() {
+    let info = process_info(serde_json::json!([{"pid": 20, "name": "claude.exe"}]));
+    assert_eq!(agent_pid(Agent::Claude, &info, identity), Some(20));
+    let info = process_info(serde_json::json!([
+        {"pid": 20, "argv": ["node", "/bin/claude"]},
+        {"pid": 30, "argv": ["/opt/claude-code/bin/claude.exe", "--model", "example"]}
+    ]));
+    assert_eq!(agent_pid(Agent::Claude, &info, identity), Some(30));
+    assert_eq!(
+        agent_args(Agent::Claude, &info.foreground_processes[1].argv).unwrap(),
+        ["--model", "example"]
+    );
+    for name in ["claude.exe.exe", "claude.js", "claude-helper.exe", ".exe"] {
+        let info = process_info(serde_json::json!([{"pid": 20, "name": name}]));
+        assert_eq!(agent_pid(Agent::Claude, &info, identity), None, "{name}");
+    }
+}
+
+#[test]
+fn arguments_are_withheld_only_when_the_agent_is_named_without_them() {
+    for (process, withheld) in [
+        (serde_json::json!({"pid": 20, "name": "codex"}), true),
+        (serde_json::json!({"pid": 20, "name": "claude"}), false),
+        (serde_json::json!({"pid": 20}), false),
+        (
+            serde_json::json!({"pid": 20, "name": "codex", "argv": ["codex"]}),
+            false,
+        ),
+    ] {
+        let info = process_info(serde_json::json!([process]));
+        assert_eq!(arguments_withheld(Agent::Codex, &info), withheld);
+    }
+}
