@@ -16,6 +16,7 @@ mod rates;
 pub mod snapshots;
 pub(crate) mod tally;
 mod web;
+mod web_blocks;
 
 pub use access::Access;
 pub(crate) use guards::Removal;
@@ -23,6 +24,7 @@ pub use guards::{Buffer, Permit, Registration, Session, Slot, Unclaimed, Waiting
 #[cfg(test)]
 pub(crate) use web::ACME_HOST_WINDOW;
 pub(crate) use web::AcmeHosts;
+pub use web_blocks::{BlockList, WebCounts};
 
 use crate::{
     Limits, RouteId, SessionId,
@@ -137,6 +139,8 @@ struct State {
     slots: usize,
     /// Distinct hosts that published a DNS-01 ACME challenge in the last week.
     acme_hosts: AcmeHosts,
+    /// Host labels the operator turned off ([`BlockList`]).
+    web_blocked: HashSet<HostLabel>,
     /// The route of each host label whose listener turned web shares on.
     web_hosts: HashMap<HostLabel, RouteId>,
     /// Browsers' dials and sessions held against each route.
@@ -816,7 +820,7 @@ impl Hub {
         let allowed = slot.pairing
             || state.listeners.get(&slot.route).is_some_and(|listener| {
                 if slot.web {
-                    listener.web
+                    listener.web && !state.web_blocked.contains(&HostLabel::of(&slot.route))
                 } else {
                     listener.dial_keys.contains(&slot.key)
                 }

@@ -71,6 +71,14 @@ impl AcmeHosts {
         self.first_seen.insert(host, (now, source));
         true
     }
+
+    /// How many hosts were first admitted less than `window` before `now`.
+    pub(crate) fn held(&self, now: Instant, window: Duration) -> usize {
+        self.first_seen
+            .values()
+            .filter(|(first, _)| now.saturating_duration_since(*first) < window)
+            .count()
+    }
 }
 
 impl Hub {
@@ -90,6 +98,10 @@ impl Hub {
         let host = HostLabel::of(&route);
         let mut guard = self.state();
         let state = &mut *guard;
+        // Turned off by the operator. `busy` is what clients retry later.
+        if on && state.web_blocked.contains(&host) {
+            return Status::Busy;
+        }
         // Two routes with one 80-bit label: never in practice, and refused
         // rather than letting one reach the other's browsers.
         if on
@@ -161,6 +173,9 @@ impl Hub {
         };
         let now = Instant::now();
         let host = HostLabel::of(&route);
+        if state.web_blocked.contains(&host) {
+            return Status::Busy;
+        }
         if !state.acme_hosts.allow(
             host,
             now,
@@ -177,6 +192,9 @@ impl Hub {
     #[must_use]
     pub fn web_route(&self, host: &HostLabel) -> Option<RouteId> {
         let state = self.state();
+        if state.web_blocked.contains(host) {
+            return None;
+        }
         let route = *state.web_hosts.get(host)?;
         state
             .listeners
@@ -225,6 +243,9 @@ impl Hub {
         let (accepted, receiver) = oneshot::channel();
         let mut guard = self.state();
         let state = &mut *guard;
+        if state.web_blocked.contains(&HostLabel::of(&route)) {
+            return Ok(Err(DialRefusal::Offline));
+        }
         let Some(listener) = state
             .listeners
             .get_mut(&route)

@@ -3,13 +3,16 @@
 
 pub(crate) mod capped;
 
-use crate::ops::{bearer, metrics::CONTENT_TYPE};
+use crate::ops::{
+    bearer,
+    metrics::{CONTENT_TYPE, single},
+};
 use crate::{
     Error, Options, Result,
     dashboard::{self, auth::Account, lockout::Lockout},
     endpoint::QuicInfo,
     guard::{Cidr, parse_list},
-    hub::{Access, Hub},
+    hub::{Access, BlockList, Hub},
     quic::{self, tls::Identity},
     secret::Secret,
     web::{self, Shared, Source},
@@ -151,7 +154,9 @@ async fn metrics(State(state): State<MetricsState>, request: axum::extract::Requ
     }
     (
         [(header::CONTENT_TYPE, CONTENT_TYPE)],
-        crate::metrics::with_neutral_names(&(hub.metrics.render() + &banned_now(&hub))),
+        crate::metrics::with_neutral_names(
+            &(hub.metrics.render() + &banned_now(&hub) + &web_now(&hub)),
+        ),
     )
         .into_response()
 }
@@ -163,6 +168,88 @@ fn banned_now(hub: &Hub) -> String {
         "# HELP sheprd_relay_banned Addresses banned automatically now.\n\
          # TYPE sheprd_relay_banned gauge\nsheprd_relay_banned {active}\n"
     )
+}
+
+/// The gauges of web shares, which only the hub knows. They count hosts
+/// and never name one.
+fn web_now(hub: &Hub) -> String {
+    let counts = hub.web_counts();
+    let mut out = String::new();
+    for (name, help, value) in [
+        (
+            "sheprd_relay_web_hosts",
+            "Listeners with web shares on.",
+            counts.hosts,
+        ),
+        (
+            "sheprd_relay_web_blocked_hosts",
+            "Hosts whose web shares the operator turned off.",
+            counts.blocked,
+        ),
+        (
+            "sheprd_relay_web_certificate_hosts",
+            "Distinct hosts that set a DNS-01 value in the last 7 days.",
+            counts.certificates,
+        ),
+    ] {
+        single(&mut out, name, "gauge", help, value);
+    }
+    out
+}
+
+/// Re-reads the web block file every [`BAN_FILE_EVERY`], so a host can be
+/// taken down without a restart. `last` is what [`reload_web_blocks`] read
+/// before the relay took its first browser.
+async fn watch_web_blocks(
+    hub: Arc<Hub>,
+    zone: Zone,
+    file: std::path::PathBuf,
+    mut last: Option<String>,
+) {
+    let mut ticks = tokio::time::interval(BAN_FILE_EVERY);
+    ticks.tick().await;
+    loop {
+        ticks.tick().await;
+        let (hub, zone, file) = (Arc::clone(&hub), zone.clone(), file.clone());
+        let reloaded = tokio::task::spawn_blocking(move || {
+            reload_web_blocks(&hub, &zone, &file, &mut last);
+            last
+        })
+        .await;
+        let Ok(reloaded) = reloaded else {
+            return;
+        };
+        last = reloaded;
+    }
+}
+
+/// One look at the web block file: when it changed since `last`, its hosts
+/// replace those blocked. A missing or unreadable file keeps the last good
+/// list, so losing it never brings a host back. Bad lines are logged by
+/// number, not text.
+pub(crate) fn reload_web_blocks(
+    hub: &Hub,
+    zone: &Zone,
+    file: &std::path::Path,
+    last: &mut Option<String>,
+) {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) => {
+            tracing::warn!(%error, "could not read the web block file; keeping its last hosts");
+            return;
+        }
+    };
+    if last.as_ref() == Some(&text) {
+        return;
+    }
+    let list = BlockList::parse(&text, zone);
+    if !list.bad_lines.is_empty() {
+        tracing::warn!(lines = ?list.bad_lines, "some web block file lines name no host in the zone");
+    }
+    tracing::info!(hosts = list.hosts.len(), "loaded the web block file");
+    hub.set_web_blocks(list.hosts);
+    *last = Some(text);
 }
 
 /// Keeps the guard's manual ranges in step with `file` (and `--ban`),
@@ -398,8 +485,8 @@ pub async fn serve(options: Options) -> Result<()> {
 
 /// Checks browser site-isolation acknowledgement before serving web shares
 /// under `zone`. Every relay with a web zone — open or token-protected —
-/// must confirm `*.ZONE` is on the Public Suffix List (`--web-zone-isolated`)
-/// so one listener cannot toss cookies onto another's share or the parent
+/// must confirm the Public Suffix List makes the zone a public suffix, and so
+/// each `HOST.ZONE` its own site (`--web-zone-isolated`), so one listener cannot toss cookies onto another's share or the parent
 /// registered domain.
 pub(crate) fn check_web_zone(options: &Options, zone: &Zone) -> Result<()> {
     if options.web_zone_isolated {
@@ -413,6 +500,14 @@ pub(crate) fn check_web_zone(options: &Options, zone: &Zone) -> Result<()> {
 /// Starts web shares under `zone`: the TCP port browsers reach, routed by
 /// TLS server name, and the zone's DNS.
 async fn serve_web(options: &Options, zone: &Zone, hub: &Arc<Hub>) -> Result<()> {
+    // Read before the first browser, so a restart never brings back a host
+    // that was taken down.
+    if let Some(file) = options.web_block_file.clone() {
+        let (shared, zone) = (Arc::clone(hub), zone.clone());
+        let mut last = None;
+        reload_web_blocks(&shared, &zone, &file, &mut last);
+        tokio::spawn(watch_web_blocks(shared, zone, file, last));
+    }
     let edge = Edge {
         hub: Arc::clone(hub),
         zone: zone.clone(),

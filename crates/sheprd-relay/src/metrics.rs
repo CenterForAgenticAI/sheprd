@@ -32,6 +32,7 @@ labels! {
     /// How a connection to the web share port went: a browser spliced to
     /// its share, passed to the relay's own HTTPS, or turned away.
     Visit {
+        Blocked => "blocked",
         Busy => "busy",
         Fallback => "fallback",
         Limited => "limited",

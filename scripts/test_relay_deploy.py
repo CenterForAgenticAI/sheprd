@@ -71,13 +71,15 @@ def chosen_domain(text: str) -> str:
 def bans_mode(text: str) -> tuple[int, int]:
     """Runs start.sh's ban list setup under the umask start.sh has by then,
     and returns the directory's and the list's permissions."""
-    block = re.search(r"\n\s*\(umask 022; mkdir -p bans.*?chmod 644 bans/list\n", text, re.S)
+    block = re.search(r"\n\s*\(umask 022; mkdir -p bans.*?chmod 644 bans/list bans/web-hosts\n", text, re.S)
     assert block, "start.sh's ban list block is missing"
     script = "umask 077\n" + "\n".join(line.strip() for line in block.group(0).splitlines())
     with tempfile.TemporaryDirectory() as directory:
         subprocess.run(["sh", "-c", script], cwd=directory, check=True)
         bans = os.path.join(directory, "bans")
-        return os.stat(bans).st_mode & 0o777, os.stat(os.path.join(bans, "list")).st_mode & 0o777
+        modes = {os.stat(os.path.join(bans, name)).st_mode & 0o777 for name in ("list", "web-hosts")}
+        assert len(modes) == 1, "the two lists' permissions differ"
+        return os.stat(bans).st_mode & 0o777, modes.pop()
 
 
 # The monorepo alone signs the image.
@@ -191,6 +193,77 @@ class StartTest(unittest.TestCase):
     def test_cosign_is_checked_against_a_pinned_hash(self) -> None:
         hashes = re.findall(r"(amd64|arm64)\) cosign_sha256=([0-9a-f]{64}) ;;", rendered(""))
         self.assertEqual({arch for arch, _ in hashes}, {"amd64", "arm64"})
+
+
+def start_with(web_files: dict[str, str], publishing: bool = False) -> tuple[int, str, list[str]]:
+    """Runs start.sh in a directory holding WEB_FILES, with a fake cosign,
+    docker, curl and jq, as if web shares already ran when PUBLISHING; its
+    status, what it says, and the docker commands it ran."""
+    block = re.search(r"path: /opt/sheprd-relay/start\.sh\n.*?content: \|\n(.*?)\nruncmd:", rendered("relay.example.org"), re.S)
+    assert block, "start.sh is missing"
+    with tempfile.TemporaryDirectory() as directory:
+        script = "\n".join(line[6:] for line in block.group(1).splitlines())
+        script = script.replace("/opt/sheprd-relay", directory).replace("/root/", directory + "/")
+        script = script.replace("/usr/local/bin/", directory + "/")
+        fakes = {
+            "chown": "exit 0",
+            "sha256sum": "exit 0",
+            "dpkg": "echo amd64",
+            "docker": f'echo "$@" >> {directory}/docker.log\n'
+            f'case "$*" in *" port relay 8444") exit {0 if publishing else 1} ;; esac',
+        }
+        for name, body in fakes.items():
+            path = os.path.join(directory, name)
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(f"#!/bin/sh\n{body}\n")
+            os.chmod(path, 0o755)
+        for name, body in web_files.items():
+            with open(os.path.join(directory, name), "w", encoding="utf-8") as file:
+                file.write(body)
+        environment = {
+            "PATH": directory + os.pathsep + os.environ["PATH"],
+            "HOME": directory,
+            "RELAY_IMAGE": f"registry.example.org/relay@{DIGEST}",
+        }
+        result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, env=environment)
+        log = os.path.join(directory, "docker.log")
+        commands = []
+        if os.path.exists(log):
+            with open(log, encoding="utf-8") as file:
+                commands = file.read().splitlines()
+        return result.returncode, result.stderr, commands
+
+
+WEB_ENV = "RELAY_WEB_ZONE=fra1.sheprd-relay.dev\nRELAY_WEB_ZONE_ISOLATED=1\nRELAY_WEB_ADDRESS=203.0.113.5\n"
+WEB_FILES = {"web.env": WEB_ENV, "compose.web.yml": "", "Caddyfile.web": ""}
+WEB_COMPOSE = "compose --env-file compose.env --env-file web.env -f compose.yml -f compose.web.yml"
+
+
+class WebShareTest(unittest.TestCase):
+    def test_a_relay_without_web_env_starts_as_before(self) -> None:
+        self.assertEqual(start_with({}), (0, "", ["compose --env-file compose.env up -d"]))
+
+    def test_caddy_gives_up_443_before_the_relay_takes_it(self) -> None:
+        status, message, commands = start_with(WEB_FILES)
+        self.assertEqual((status, message), (0, ""))
+        self.assertEqual(
+            commands,
+            [f"{WEB_COMPOSE} {step}" for step in ("config --quiet", "port relay 8444", "stop caddy", "up -d")],
+        )
+
+    def test_an_update_leaves_caddy_running(self) -> None:
+        _, _, commands = start_with(WEB_FILES, publishing=True)
+        self.assertNotIn(f"{WEB_COMPOSE} stop caddy", commands)
+
+    def test_an_unconfirmed_or_half_made_setup_touches_nothing(self) -> None:
+        unconfirmed = {**WEB_FILES, "web.env": WEB_ENV.replace("ISOLATED=1", "ISOLATED=0")}
+        missing = {name: text for name, text in WEB_FILES.items() if name != "Caddyfile.web"}
+        for files in (unconfirmed, missing):
+            with self.subTest(files=sorted(files)):
+                status, message, commands = start_with(files)
+                self.assertNotEqual(status, 0)
+                self.assertIn("the running relay is unchanged", message)
+                self.assertEqual(commands, [])
 
 
 class ListenTokenTest(unittest.TestCase):

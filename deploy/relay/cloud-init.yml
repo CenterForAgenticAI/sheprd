@@ -41,6 +41,21 @@ write_files:
       #!/bin/sh
       set -eu
       cd /opt/sheprd-relay
+      # Web shares are on when web.env is here (README.md, Web shares). They
+      # must not start before the zone is on the Public Suffix List, and a
+      # half-made setup must not take the running relay down.
+      if [ -f web.env ]; then
+        if ! grep -qx 'RELAY_WEB_ZONE_ISOLATED=1' web.env; then
+          echo "sheprd-relay: web.env does not confirm the zone is on the Public Suffix List; the running relay is unchanged" >&2
+          exit 1
+        fi
+        for file in compose.web.yml Caddyfile.web; do
+          if [ ! -f "$file" ]; then
+            echo "sheprd-relay: web.env needs $file beside it; the running relay is unchanged" >&2
+            exit 1
+          fi
+        done
+      fi
       # cosign keeps its Sigstore trust root under HOME, which cloud-init's
       # runcmd may leave unset.
       export HOME="${HOME:-/root}"
@@ -79,8 +94,10 @@ write_files:
       # readable by the relay's non-root user: the umask above keeps .env
       # private, and must not reach these.
       (umask 022; mkdir -p bans; [ -f bans/list ] || printf '# One address or range per line, e.g. 203.0.113.0/24\n' > bans/list)
+      # Hosts whose web shares are turned off by hand, re-read the same way.
+      (umask 022; [ -f bans/web-hosts ] || printf '# One host label, share name or URL per line\n' > bans/web-hosts)
       chmod 755 bans
-      chmod 644 bans/list
+      chmod 644 bans/list bans/web-hosts
       # QUIC's certificate lives here across restarts, for the relay's
       # user only (65532, distroless's nonroot).
       mkdir -p quic
@@ -140,7 +157,21 @@ write_files:
       printf 'RELAY_DOMAIN=%s\nRELAY_IMAGE=%s\n' "$domain" "$image" > compose.env
       # Set here too: a RELAY_IMAGE in the environment would otherwise win
       # over compose.env's verified digest.
-      RELAY_IMAGE="$image" docker compose --env-file compose.env up -d
+      if [ ! -f web.env ]; then
+        RELAY_IMAGE="$image" docker compose --env-file compose.env up -d
+        exit 0
+      fi
+      # Web shares: the relay takes TCP 443 from Caddy, which must let go of
+      # it first when they are being turned on.
+      web_compose() {
+        RELAY_IMAGE="$image" docker compose --env-file compose.env --env-file web.env \
+          -f compose.yml -f compose.web.yml "$@"
+      }
+      web_compose config --quiet
+      if ! web_compose port relay 8444 >/dev/null 2>&1; then
+        web_compose stop caddy
+      fi
+      web_compose up -d
 
 runcmd:
   - sysctl --system

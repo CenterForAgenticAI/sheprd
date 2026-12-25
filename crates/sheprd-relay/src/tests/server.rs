@@ -37,6 +37,7 @@ mod status_ids;
 mod through;
 mod tokens;
 mod viewer;
+mod web_blocks;
 mod web_dns;
 mod web_edge;
 mod web_hub;

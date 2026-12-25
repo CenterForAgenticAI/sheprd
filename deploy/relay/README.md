@@ -200,8 +200,8 @@ the zone, its own included, to Caddy with a PROXY protocol header
 systemd-resolved holds `127.0.0.53:53`: set `RELAY_WEB_BIND` to the
 droplet's public address, or turn its stub listener off.
 
-At the registrar of the zone's parent, delegate the zone to the relay,
-with glue:
+In the DNS of the zone's parent (`sheprd-relay.dev` here), delegate the zone
+to the relay, with glue:
 
 ```text
 fra1.sheprd-relay.dev.     NS  ns.fra1.sheprd-relay.dev.
@@ -219,6 +219,47 @@ apart from each other and from the parent domain, and an abuse contact on its
 apex. Every relay (open or token-protected) refuses to start with
 `RELAY_WEB_ZONE` until `RELAY_WEB_ZONE_ISOLATED=1` (`--web-zone-isolated`)
 confirms the PSL entry is in place.
+
+On a droplet, put `RELAY_WEB_ZONE`, `RELAY_WEB_ZONE_ISOLATED`,
+`RELAY_WEB_ADDRESS`, and `RELAY_WEB_BIND` in `/opt/sheprd-relay/web.env`,
+copy `compose.web.yml` and `Caddyfile.web` beside it, and run `start.sh`,
+which then uses both compose files. Without the confirmation or either file
+it changes nothing. Remove `web.env` and run it again to turn them off. The
+steps for Sheprd's own relays are in `docs/web-share-runbook.md`.
+
+### Turning one host off
+
+To take down one computer's web shares, without a restart and without
+touching any other, add its host label to `bans/web-hosts`:
+
+```sh
+echo 'https://k7q2m9xw.h4x8a2pfh4x8a2pf.fra1.sheprd-relay.dev/login  # report 12' \
+  >> /opt/sheprd-relay/bans/web-hosts    # takes effect within 30 s
+```
+
+Each line is a host label, or any name or URL under the zone, whose host
+label is taken; `#` starts a comment. The host's open browser connections
+end, new ones get an unknown-name TLS error, and it can set no certificate
+challenge. Its owner's paired devices still connect. Delete the line to lift
+it. The file is read before the first browser after a restart, and a missing
+file keeps the last list. `RELAY_WEB_BLOCK_FILE` (`--web-block-file`) names
+it; `compose.web.yml` and `start.sh` set it up. Check that it loaded with
+`relay_web_blocked_hosts` in `/metrics`, or in the log, which says
+`loaded the web block file` with how many hosts it holds, and warns with the
+number of any line it could not read.
+
+A computer can make a new key, and so a new host label, at will. For someone
+who keeps coming back, ban their address too (Toxic clients), if you know
+it: the relay's logs and dashboard never tie a host label to an address.
+
+Web shares have their own limits:
+
+| Variable | Default |
+| --- | --- |
+| `RELAY_MAX_WEB_HOSTS` | 32 computers with web shares on at once; a quarter of it per address |
+| `RELAY_MAX_ACME_HOSTS_PER_WEEK` | 25 computers getting certificates in 7 days; a quarter of it per address; counted from the last restart |
+| `RELAY_MAX_WEB_SESSIONS_PER_ROUTE` | 16 browser connections per computer |
+| `RELAY_WEB_VISITS_PER_MINUTE` | 240 per browser address, and per computer |
 
 ## Any host with Docker
 
@@ -494,6 +535,9 @@ read from standard input. Paired phones learn the relay from the computer.
 - `https://DOMAIN/dashboard` shows sessions, listeners, throughput, and
   refusals, live and read-only, when `RELAY_DASHBOARD_TOKEN` is set. Sign in
   with the token; three wrong tries block that address for 15 minutes.
+- Web shares show as `relay_web_visits_total{outcome}`, `relay_web_hosts`,
+  `relay_web_blocked_hosts`, and `relay_web_certificate_hosts`. None names a
+  host, a share, or a visitor, and the relay cannot see paths.
 - `https://DOMAIN/healthz` answers `ok` for an uptime check.
 - Which build runs: `sheprd_relay_build_info` in `/metrics` names the commit
   the image was built from (`curl -s 127.0.0.1:9090/metrics | grep
