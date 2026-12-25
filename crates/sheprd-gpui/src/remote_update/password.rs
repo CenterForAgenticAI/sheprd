@@ -122,7 +122,7 @@ impl SheprdWindow {
     /// Closes the prompt and wipes what was typed.
     pub(crate) fn close_remote_password(&mut self, cx: &mut App) {
         if let Some(prompt) = self.remote_updates.password.take() {
-            prompt.input.update(cx, |input, cx| input.clear(cx));
+            prompt.input.update(cx, |input, cx| input.clear_secret(cx));
         }
         if matches!(self.remote_updates.dialog, Some(Dialog::Password(_))) {
             self.remote_updates.dialog = None;

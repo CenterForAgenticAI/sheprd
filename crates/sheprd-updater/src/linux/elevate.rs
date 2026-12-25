@@ -31,6 +31,8 @@ const FIRST_PASSWORD: Duration = Duration::from_millis(250);
 /// without a password.
 pub(super) const REMEMBER: &str = "remember";
 const PKEXEC: &str = "/usr/bin/pkexec";
+/// `pkexec`'s exit when its authentication dialog was dismissed.
+const DISMISSED: i32 = 126;
 const SUDO: &str = "/usr/bin/sudo";
 
 /// Credentials the app writes on this helper's stdin, as they come.
@@ -58,8 +60,12 @@ pub(super) fn elevate(
     let mut prompted = false;
     loop {
         if let Some(sent) = credential.take() {
+            // Only the attempt that asks for it may leave the marker: an
+            // earlier rejected one that asked must not grant it now.
             if sent.remember {
                 remember(stage)?;
+            } else {
+                forget(stage)?;
             }
             progress(Progress::Approve);
             match watch(sudo(stage), Some(&sent.password), None, None, progress)? {
@@ -83,10 +89,12 @@ pub(super) fn elevate(
             }
         } else if !prompted {
             prompted = true;
-            if !Path::new(PKEXEC).is_file() {
-                return Err(Error::MissingPolicyKit);
-            }
             progress(Progress::Approve);
+            // Without PolicyKit, or a desktop agent to ask (exit 127), a
+            // headless machine still takes a password sent to it.
+            if !Path::new(PKEXEC).is_file() {
+                continue;
+            }
             match watch(
                 pkexec(stage),
                 None,
@@ -94,8 +102,15 @@ pub(super) fn elevate(
                 Some(deadline),
                 progress,
             )? {
-                Ended::Exited { status, detail, .. } => {
-                    return super::transaction_result(status, detail);
+                Ended::Exited {
+                    status,
+                    detail,
+                    authorized,
+                } => {
+                    // 126: the person at this screen dismissed the prompt.
+                    if authorized || status.success() || status.code() == Some(DISMISSED) {
+                        return super::transaction_result(status, detail);
+                    }
                 }
                 Ended::Interrupted(sent) => credential = Some(sent),
                 Ended::TimedOut => return Err(Error::AuthorizationTimeout),
@@ -134,6 +149,34 @@ pub(super) fn sudo(stage: &Path) -> Command {
 /// `LC_ALL=C` keeps its words English.
 fn rejected(detail: &str) -> bool {
     detail.contains("password") || detail.starts_with("Sorry")
+}
+
+/// Takes back [`remember`].
+fn forget(stage: &Path) -> Result<()> {
+    match std::fs::remove_file(stage.join(REMEMBER)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Stops `child` while it is still the authentication prompt, never once
+/// it became the root helper. Frozen first, so it cannot become that
+/// between the look and the kill. Whether it was stopped.
+fn stop_prompt(child: &mut std::process::Child, prompt: &str) -> bool {
+    use rustix::process::{Pid, Signal, kill_process};
+    let pid = Pid::from_child(child);
+    if kill_process(pid, Signal::STOP).is_err() {
+        return false;
+    }
+    let name =
+        std::fs::read_to_string(format!("/proc/{}/comm", pid.as_raw_nonzero())).unwrap_or_default();
+    if name.trim_end() == prompt {
+        let _ = kill_process(pid, Signal::KILL);
+        true
+    } else {
+        let _ = kill_process(pid, Signal::CONT);
+        false
+    }
 }
 
 /// Asks the root helper to allow later updates without a password.
@@ -175,6 +218,11 @@ fn watch(
     progress: &mut impl FnMut(Progress),
 ) -> Result<Ended> {
     let program = PathBuf::from(command.get_program());
+    // What the prompt's process is called until it runs the root helper.
+    let prompt: String = program
+        .file_name()
+        .map(|name| name.to_string_lossy().chars().take(15).collect())
+        .unwrap_or_default();
     let mut child = command
         .stdin(if password.is_some() {
             Stdio::piped()
@@ -231,8 +279,8 @@ fn watch(
         if exited.is_none() && !authorized && killable {
             let sent = interrupt.and_then(|receiver| receiver.try_recv().ok());
             if sent.is_some() || deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                // Fails only once the prompt runs as root: then it goes on.
-                if child.kill().is_ok() {
+                // Never once the prompt became the root helper: then it goes on.
+                if stop_prompt(&mut child, &prompt) {
                     let status = child.wait()?;
                     if status.success() {
                         return Ok(Ended::Exited {

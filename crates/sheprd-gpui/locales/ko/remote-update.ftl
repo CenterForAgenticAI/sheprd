@@ -50,5 +50,5 @@ remote-update-password-placeholder = 암호
 remote-update-password-label = 업데이트용 암호
 remote-update-password-rejected = 그 암호는 받아들여지지 않았습니다. 다시 시도하세요.
 remote-update-password-remember = { $host }에서 Sheprd 업데이트에 다시 묻지 않기
-remote-update-password-remember-note = 이 계정이 서명된 Sheprd 업데이트를 암호 없이 설치하도록 그곳에 시스템 규칙을 추가합니다. 되돌리려면 /etc/polkit-1/rules.d/49-sheprd-updates.rules를 지우세요.
+remote-update-password-remember-note = 이 계정이 서명된 Sheprd 업데이트를 암호 없이 설치하도록 그곳에 시스템 규칙을 추가합니다. 되돌리려면 /etc/polkit-1/rules.d의 49-sheprd-updates 규칙을 지우세요.
 remote-update-password-send = 설치

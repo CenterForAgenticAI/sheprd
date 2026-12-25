@@ -497,6 +497,7 @@ impl Updater {
     }
 
     pub fn poll(&mut self) -> bool {
+        self.authorizer.expire();
         // Scheduling shares the UI-side generation/cancellation path with manual checks.
         let scheduled = if self.commands.is_some() && Instant::now() >= self.next_check {
             let before = self.state.clone();
@@ -775,8 +776,17 @@ fn worker(
         if stopped.load(Ordering::Acquire) {
             break;
         }
+        // A password waits only for an install still on its way: none after
+        // a failure, or when there is nothing to install.
+        if !matches!(
+            result,
+            Ok(State::Available { .. } | State::Ready { .. } | State::Restart { .. })
+        ) {
+            authorizer.clear();
+        }
         let state = if cancelled.load(Ordering::Acquire) {
             prepared = None;
+            authorizer.clear();
             State::Idle
         } else {
             // Display text never carries remote diagnostics, so it is safe to log.

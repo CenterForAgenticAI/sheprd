@@ -17,7 +17,7 @@ fn marker() -> String {
 fn a_prompt_no_one_answers_is_stopped_at_the_deadline() {
     let started = Instant::now();
     let ended = watch(
-        shell("sleep 30"),
+        shell("sleep 30; true"),
         None,
         None,
         Some(Instant::now() + Duration::from_millis(200)),
@@ -34,7 +34,14 @@ fn a_password_sent_while_the_prompt_waits_replaces_it() {
     sender
         .send(Credential::new(Zeroizing::new("pw".into()), true).unwrap())
         .unwrap();
-    let ended = watch(shell("sleep 30"), None, Some(&receiver), None, &mut |_| ()).unwrap();
+    let ended = watch(
+        shell("sleep 30; true"),
+        None,
+        Some(&receiver),
+        None,
+        &mut |_| (),
+    )
+    .unwrap();
     let Ended::Interrupted(sent) = ended else {
         panic!("{ended:?}");
     };
@@ -140,4 +147,31 @@ fn remembering_marks_the_stage_once() {
     remember(stage.path()).unwrap();
     let meta = std::fs::metadata(stage.path().join(REMEMBER)).unwrap();
     assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn a_prompt_that_already_became_another_program_is_never_stopped() {
+    // `exec` stands for pkexec handing over to the root helper before its
+    // first line could be read.
+    let ended = watch(
+        shell("exec sleep 1"),
+        None,
+        None,
+        Some(Instant::now() + Duration::from_millis(300)),
+        &mut |_| (),
+    )
+    .unwrap();
+    let Ended::Exited { status, .. } = ended else {
+        panic!("{ended:?}");
+    };
+    assert!(status.success());
+}
+
+#[test]
+fn a_later_attempt_without_remember_takes_the_marker_back() {
+    let stage = tempfile::tempdir().unwrap();
+    remember(stage.path()).unwrap();
+    forget(stage.path()).unwrap();
+    forget(stage.path()).unwrap();
+    assert!(!stage.path().join(REMEMBER).exists());
 }

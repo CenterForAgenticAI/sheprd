@@ -62,5 +62,5 @@ remote-update-password-placeholder = Password
 remote-update-password-label = Password for the update
 remote-update-password-rejected = That password was not accepted. Try again.
 remote-update-password-remember = Don't ask again for Sheprd updates on { $host }
-remote-update-password-remember-note = Adds a system rule there that lets this account install signed Sheprd updates without a password. Delete /etc/polkit-1/rules.d/49-sheprd-updates.rules to undo it.
+remote-update-password-remember-note = Adds a system rule there that lets this account install signed Sheprd updates without a password. Delete its 49-sheprd-updates rule in /etc/polkit-1/rules.d to undo it.
 remote-update-password-send = Install

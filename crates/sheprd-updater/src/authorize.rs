@@ -131,6 +131,18 @@ impl Authorizer {
         slot.helper = Some(helper);
     }
 
+    /// Drops a password no install took in [`KEEP`].
+    pub(crate) fn expire(&self) {
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot
+            .pending
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() >= KEEP)
+        {
+            slot.pending = None;
+        }
+    }
+
     /// The install ended, or never will: nothing sent for it is kept.
     pub(crate) fn clear(&self) {
         let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);

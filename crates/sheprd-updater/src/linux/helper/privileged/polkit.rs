@@ -16,8 +16,11 @@ use std::{
 };
 
 const RULES: &str = "/etc/polkit-1/rules.d";
-/// Before distribution rules (50-) so a stricter one cannot shadow it.
-pub(super) const FILE: &str = "49-sheprd-updates.rules";
+/// Before distribution rules (50-) so a stricter one cannot shadow it; one
+/// per account, so one account's choice never replaces another's.
+fn file(user: &str) -> String {
+    format!("49-sheprd-updates-{user}.rules")
+}
 
 /// Writes the rule for the user with `uid`.
 pub(super) fn allow(uid: u32) -> io::Result<()> {
@@ -31,7 +34,8 @@ pub(super) fn allow(uid: u32) -> io::Result<()> {
             "No-password Sheprd updates need PolicyKit 0.106 or newer with a root-owned /etc/polkit-1/rules.d",
         )
     })?;
-    let temporary = Path::new(RULES).join(format!(".{FILE}.tmp"));
+    let name = file(user);
+    let temporary = Path::new(RULES).join(format!(".{name}.tmp"));
     let _ = fs::remove_file(&temporary);
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -42,7 +46,7 @@ pub(super) fn allow(uid: u32) -> io::Result<()> {
     file.sync_all()?;
     drop(file);
     fs::set_permissions(&temporary, fs::Permissions::from_mode(0o644))?;
-    fs::rename(&temporary, Path::new(RULES).join(FILE))
+    fs::rename(&temporary, Path::new(RULES).join(name))
 }
 
 /// The name of `uid` in `passwd`, when it is a plain one that is safe to
@@ -97,6 +101,12 @@ mod tests {
         assert_eq!(user_name(PASSWD, 1001), None);
         assert_eq!(user_name(PASSWD, 1002), None);
         assert_eq!(user_name(PASSWD, 4242), None);
+    }
+
+    #[test]
+    fn each_account_has_its_own_rule_file() {
+        assert_eq!(file("penso"), "49-sheprd-updates-penso.rules");
+        assert_ne!(file("penso"), file("other"));
     }
 
     #[test]

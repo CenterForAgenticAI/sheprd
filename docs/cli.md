@@ -1532,7 +1532,7 @@ shows **Password needed**. An update started from this window opens a
 password prompt by itself the first time. The password goes over the
 connection to `sheprd update install --confirmed --password-stdin` there, on
 stdin, is handed to `sudo`, and is never saved. **Don't ask again** adds
-`/etc/polkit-1/rules.d/49-sheprd-updates.rules` there, which lets that
+`/etc/polkit-1/rules.d/49-sheprd-updates-USER.rules` there (one per account), which lets that
 account run only the installed update verifier without a password. The
 verifier still installs only a newer release signed with the key its build
 embeds. Delete the file to be asked again; PolicyKit before 0.106 reads no
