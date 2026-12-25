@@ -256,6 +256,8 @@ impl SheprdWindow {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_1()
+                            .min_w_0()
                             .child(fl!("remote-update-password-remember", host = label))
                             .child(
                                 div()
