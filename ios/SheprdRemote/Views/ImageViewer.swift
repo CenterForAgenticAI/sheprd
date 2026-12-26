@@ -71,7 +71,7 @@ struct ImageViewer: View {
                 ForEach(pictures) { picture in
                     Group {
                         if let shown = decoded[picture.id] {
-                            ZoomableImage(picture: shown, tapped: { chromeHidden.toggle() }, closed: { dismiss() })
+                            ZoomableImage(picture: shown, onScreen: picture.id == selection, tapped: { chromeHidden.toggle() }, closed: { dismiss() })
                         } else {
                             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
@@ -256,6 +256,9 @@ private struct PictureCaption: View {
 /// drag moves around the picture instead.
 struct ZoomableImage: UIViewRepresentable {
     let picture: DecodedPicture
+    /// Whether this is the page shown: one swiped past stays in the window,
+    /// and must not go on playing there.
+    var onScreen = true
     let tapped: () -> Void
     let closed: () -> Void
     @Environment(\.accessibilityPlayAnimatedImages) private var plays
@@ -271,7 +274,7 @@ struct ZoomableImage: UIViewRepresentable {
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.backgroundColor = .clear
         let view = LoopingImageView(frame: .zero)
-        view.show(picture, plays: plays)
+        view.show(picture, plays: plays && onScreen)
         view.contentMode = .scaleAspectFit
         view.isUserInteractionEnabled = true
         scroll.addSubview(view)
@@ -290,7 +293,7 @@ struct ZoomableImage: UIViewRepresentable {
         let coordinator = context.coordinator
         let resized = coordinator.parent.picture.image.size != picture.image.size
         coordinator.parent = self
-        coordinator.imageView?.show(picture, plays: plays)
+        coordinator.imageView?.show(picture, plays: plays && onScreen)
         if resized { coordinator.fit(scroll) }
     }
 

@@ -122,7 +122,7 @@ private struct LibraryPictures: View {
     @ViewBuilder
     private func page(_ entry: LibraryEntry) -> some View {
         if let shown = decoded[entry.id] {
-            ZoomableImage(picture: shown, tapped: { chromeHidden.toggle() }, closed: { dismiss() })
+            ZoomableImage(picture: shown, onScreen: entry.id == selection, tapped: { chromeHidden.toggle() }, closed: { dismiss() })
         } else if undrawable.contains(entry.id) {
             ContentUnavailableView("Preview Unavailable", systemImage: "photo",
                                    description: Text("Use Share to save or open this file."))

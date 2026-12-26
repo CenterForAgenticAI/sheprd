@@ -73,6 +73,15 @@ struct AnimatedPictureTests {
         #expect(view.image === picture.image)
         view.show(picture, plays: true)
         #expect(view.isPlaying)
+        // As when the viewer's page is swiped past.
+        view.show(picture, plays: false)
+        #expect(!view.isPlaying)
+    }
+
+    @Test func itsMemoryCountsThePixelsItDraws() throws {
+        let data = try gif()
+        let picture = try #require(DecodedPicture(data: data))
+        #expect(picture.memory == data.count + 8 * 4 * 4)
     }
 }
 

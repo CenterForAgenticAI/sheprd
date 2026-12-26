@@ -28,6 +28,13 @@ struct DecodedPicture: Sendable {
         Self(image: image.preparingForDisplay() ?? image, animation: animation)
     }
 
+    /// The bytes it holds once drawn: its file, and four a pixel, which a
+    /// small, highly compressed file says nothing of.
+    var memory: Int {
+        let pixels = image.size.width * image.scale * image.size.height * image.scale
+        return (animation?.count ?? 0) + Int(pixels) * 4
+    }
+
     private static func moves(_ data: Data) -> Bool {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let name = CGImageSourceGetType(source) as String?, let type = UTType(name),
@@ -46,7 +53,7 @@ struct DecodedPicture: Sendable {
     /// one decoded saves the work and leaves its animation running.
     @MainActor private static let rows: NSCache<NSString, Box> = {
         let cache = NSCache<NSString, Box>()
-        cache.totalCostLimit = 48 * 1024 * 1024
+        cache.totalCostLimit = 96 * 1024 * 1024
         return cache
     }()
 
@@ -56,7 +63,7 @@ struct DecodedPicture: Sendable {
         let key = image.data as NSString
         if let known = rows.object(forKey: key) { return known.picture }
         guard let data = Data(base64Encoded: image.data), let picture = DecodedPicture(data: data) else { return nil }
-        rows.setObject(Box(picture), forKey: key, cost: image.data.utf8.count + (picture.animation?.count ?? 0))
+        rows.setObject(Box(picture), forKey: key, cost: image.data.utf8.count + picture.memory)
         return picture
     }
 }
@@ -133,10 +140,13 @@ class LoopingImageView: UIImageView {
         let same = still === picture.image
         guard !same || self.plays != plays else { return }
         self.plays = plays
-        still = picture.image
-        animation = picture.animation
         stop()
-        image = picture.image
+        // Paused, the same picture holds the frame it is on.
+        if !same {
+            still = picture.image
+            animation = picture.animation
+            image = picture.image
+        }
         startIfShown()
     }
 
