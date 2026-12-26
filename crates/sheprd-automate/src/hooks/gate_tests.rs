@@ -84,7 +84,7 @@ fn a_signed_delivery_the_trigger_takes_fires_once() {
     // GitHub redelivers with the same id: taken, not run again.
     assert_eq!(gate.decide(&signed, COMPLETED), Outcome::Answer(200));
     // Unless the daemon could not take it the first time.
-    gate.forget("d1");
+    gate.forget("/s/ci.luau", "main-ci", "d1");
     assert!(matches!(gate.decide(&signed, COMPLETED), Outcome::Fire(_)));
 }
 
@@ -145,8 +145,17 @@ fn a_form_encoded_github_payload_is_read() {
     let mut gate = gate(Verify::Github);
     let body = b"payload=%7B%22action%22%3A%22completed%22%7D";
     let mut one = delivery("workflow_run", "f", Some(sign(body)));
-    one.headers[0].1 = "application/x-www-form-urlencoded".into();
-    assert!(matches!(gate.decide(&one, body), Outcome::Fire(_)));
+    for (id, kind) in [
+        ("f", "application/x-www-form-urlencoded"),
+        ("g", "Application/X-WWW-Form-Urlencoded; charset=utf-8"),
+    ] {
+        one.headers[0].1 = kind.into();
+        one.headers[2].1 = id.into();
+        assert!(
+            matches!(gate.decide(&one, body), Outcome::Fire(_)),
+            "{kind}"
+        );
+    }
 }
 
 fn gate_with(change: impl FnOnce(&mut Webhook)) -> Gate {
@@ -480,4 +489,27 @@ fn a_delivery_the_daemon_has_no_place_for_is_refused_and_may_come_again() {
     // One runs: its place is free, and the redelivery is no duplicate.
     held.pop();
     assert!(matches!(gate.decide(&late, b"{}"), Outcome::Fire(_)));
+}
+
+#[test]
+fn two_hooks_each_run_the_same_delivery_id_once() {
+    let mut gate = gate(Verify::Github);
+    let other = "u".repeat(43);
+    let first = gate.registry.get(TOKEN).unwrap();
+    gate.registry.replace(HashMap::from([
+        (TOKEN.to_owned(), first.clone()),
+        (
+            other.clone(),
+            Arc::new(Entry {
+                name: "other".into(),
+                ..Entry::clone(&first)
+            }),
+        ),
+    ]));
+    for token in [TOKEN, &other] {
+        let mut sent = delivery("workflow_run", "same", Some(sign(COMPLETED)));
+        sent.token = token.to_owned();
+        assert!(matches!(gate.decide(&sent, COMPLETED), Outcome::Fire(_)));
+        assert_eq!(gate.decide(&sent, COMPLETED), Outcome::Answer(200));
+    }
 }

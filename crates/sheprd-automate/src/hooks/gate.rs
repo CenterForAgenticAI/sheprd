@@ -146,6 +146,9 @@ impl Sent {
     }
 }
 
+/// A hook's script and name, and a delivery's id.
+type Seen = (String, String, String);
+
 /// The listener's state across deliveries.
 pub struct Gate {
     registry: Arc<Registry>,
@@ -159,8 +162,10 @@ pub struct Gate {
     ranges: super::ranges::Shared,
     /// Per token: the minute counted, and deliveries in it.
     windows: HashMap<String, (u64, u32)>,
-    seen: HashSet<String>,
-    seen_order: VecDeque<String>,
+    /// Deliveries that ran, each for its hook: senders may give several
+    /// hooks the same id.
+    seen: HashSet<Seen>,
+    seen_order: VecDeque<Seen>,
 }
 
 impl Gate {
@@ -287,7 +292,7 @@ impl Gate {
     pub fn fired(&mut self, sent: Sent, status: u16) {
         let taken = status == 202;
         if !taken {
-            self.forget(&sent.row.delivery);
+            self.forget(&sent.path, &sent.name, &sent.row.delivery);
         }
         let row = DeliveryRow {
             status,
@@ -351,7 +356,7 @@ impl Gate {
             return Err((200, "stale"));
         }
         let id = header(delivery, "x-github-delivery").unwrap_or_default();
-        if !id.is_empty() && (!self.remember(id) || self.ran_before(entry, id)) {
+        if !id.is_empty() && (!self.remember(entry, id) || self.ran_before(entry, id)) {
             return Err((200, "duplicate"));
         }
         let window = entry.webhook.coalesce.as_ref().map(|coalesce| {
@@ -359,7 +364,7 @@ impl Gate {
             (entry.path.clone(), entry.trigger, key.unwrap_or_default())
         });
         let Some(slot) = self.admission.admit(window) else {
-            self.forget(id);
+            self.forget(&entry.path, &entry.name, id);
             return Err((429, "queue_full"));
         };
         Ok(Fired {
@@ -422,9 +427,10 @@ impl Gate {
     }
 
     /// Forgets a delivery the daemon could not take, so a redelivery may run.
-    pub fn forget(&mut self, id: &str) {
-        if self.seen.remove(id) {
-            self.seen_order.retain(|known| known != id);
+    fn forget(&mut self, path: &str, name: &str, id: &str) {
+        let key = seen(path, name, id);
+        if self.seen.remove(&key) {
+            self.seen_order.retain(|known| *known != key);
         }
     }
 
@@ -437,12 +443,13 @@ impl Gate {
         *count <= most
     }
 
-    /// Whether `id` is new, remembering it.
-    fn remember(&mut self, id: &str) -> bool {
-        if !self.seen.insert(id.to_owned()) {
+    /// Whether `id` is new to `entry`'s hook, remembering it.
+    fn remember(&mut self, entry: &Entry, id: &str) -> bool {
+        let key = seen(&entry.path, &entry.name, id);
+        if !self.seen.insert(key.clone()) {
             return false;
         }
-        self.seen_order.push_back(id.to_owned());
+        self.seen_order.push_back(key);
         if self.seen_order.len() > SEEN
             && let Some(oldest) = self.seen_order.pop_front()
         {
@@ -450,6 +457,16 @@ impl Gate {
         }
         true
     }
+}
+
+/// The key of a delivery that ran. Its id is cut as the log cuts it, which is
+/// what [`Gate::fired`] has of it.
+fn seen(path: &str, name: &str, id: &str) -> Seen {
+    (
+        path.to_owned(),
+        name.to_owned(),
+        id.chars().take(64).collect(),
+    )
 }
 
 /// Whether what `data` reports happened over `max_age` seconds before
@@ -501,8 +518,14 @@ fn decode_hex(hex: &str) -> Option<Vec<u8>> {
 /// The JSON body, or GitHub's form encoding of it (`payload=…`); `None`
 /// when it is neither.
 fn decode_body(delivery: &Delivery, body: &[u8]) -> Option<serde_json::Value> {
-    let form = header(delivery, "content-type")
-        .is_some_and(|kind| kind.starts_with("application/x-www-form-urlencoded"));
+    // Media types ignore case, as the listener that let this one in does.
+    let form = header(delivery, "content-type").is_some_and(|kind| {
+        kind.split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+    });
     if !form {
         return serde_json::from_slice(body).ok();
     }

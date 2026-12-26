@@ -237,14 +237,24 @@ impl Webhook {
     }
 }
 
-/// Whether a delivery is about a pull request from a fork, which anyone
-/// can open: those never fire a trigger.
+/// Whether a delivery is about a pull request from a fork, or a workflow run
+/// of one, which anyone can cause: those never fire a trigger.
 pub fn from_fork(delivery: &Value) -> bool {
+    [
+        (
+            "body.pull_request.base.repo.full_name",
+            "body.pull_request.head.repo.full_name",
+        ),
+        (
+            "body.workflow_run.repository.full_name",
+            "body.workflow_run.head_repository.full_name",
+        ),
+    ]
+    .into_iter()
     // A deleted fork leaves no head repository, which differs too.
-    let Some(base) = lookup(delivery, "body.pull_request.base.repo.full_name") else {
-        return false;
-    };
-    lookup(delivery, "body.pull_request.head.repo.full_name") != Some(base)
+    .any(|(base, head)| {
+        lookup(delivery, base).is_some_and(|base| lookup(delivery, head) != Some(base))
+    })
 }
 
 impl fmt::Display for Webhook {

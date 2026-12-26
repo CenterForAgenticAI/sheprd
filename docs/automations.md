@@ -446,10 +446,11 @@ leading `/`, `@` or `$` made harmless; say in the prompt that it is data. An
 instead.
 
 A delivery that is not signed answers 401. A `ping`, an event or filter the
-trigger does not take, a pull request from a fork, one past `max_age`, and a
-delivery whose `X-GitHub-Delivery` id already ran (also across daemon
-restarts) answer 200 and run nothing. A hook
-takes 60 deliveries a minute; past that, or with 16 already waiting, it
+trigger does not take, a pull request from a fork or a workflow run of one,
+one past `max_age`, and a delivery whose `X-GitHub-Delivery` id that hook
+already ran (also across daemon restarts) answer 200 and run nothing.
+`workflow_job` deliveries do not say whether they come from a fork, so use
+`workflow_run` to follow CI. A hook takes 60 deliveries a minute; past that, or with 16 already waiting, it
 answers 429. A delivery that comes while the script's previous run is going
 waits for it.
 

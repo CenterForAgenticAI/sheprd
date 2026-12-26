@@ -126,7 +126,7 @@ end)
 - **`github`:** optional. With it, the trigger also checks
   `X-GitHub-Event` against `events`, can register the webhook on the
   repository for you, and catches up on missed deliveries (GitHub).
-  Events from forks (`pull_request` whose head repository differs from the
+  Events from forks (`pull_request` or `workflow_run` whose head repository differs from the
   base) never fire it, as with `sheprd.on_pr`.
 - **`filter`:** a list of `{ path, op, value }`, all of which must match.
   Ops: `equals`, `not_equals`, `in`, `starts_with`, `exists`. Paths are

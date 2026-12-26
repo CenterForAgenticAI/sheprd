@@ -97,6 +97,23 @@ fn events_and_forks_decide_before_filters() {
         "",
     );
     assert!(from_fork(&deleted_fork));
+    // A fork's branch may be called main too.
+    let run = |head: Value| {
+        let run = json!({
+            "head_branch": "main",
+            "repository": {"full_name": "org/app"},
+            "head_repository": head,
+        });
+        let body = json!({"action": "completed", "workflow_run": run});
+        delivery_data(Some(body), &[], "")
+    };
+    let own = run(json!({"full_name": "org/app"}));
+    assert!(hook.takes(Some("workflow_run"), &own));
+    for head in [json!({"full_name": "someone/app"}), json!(null)] {
+        let fork = run(head);
+        assert!(from_fork(&fork));
+        assert!(!hook.takes(Some("workflow_run"), &fork));
+    }
     assert!(!from_fork(&d));
 }
 
