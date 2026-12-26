@@ -327,8 +327,7 @@ impl SheprdWindow {
             if use_cli && !self.rail_merge.offers_cli(&pr) {
                 return Err(pr_actions::Error::MergeChanged.into());
             }
-            self.rail_pulls
-                .finish(url, Some(pr.clone()), Instant::now());
+            self.finish_rail_read(url, Some(pr.clone()));
             if !(ready(&pr) && !head.is_empty() && pr.head_ref_oid == head) {
                 return Err(pr_actions::Error::MergeChanged.into());
             }

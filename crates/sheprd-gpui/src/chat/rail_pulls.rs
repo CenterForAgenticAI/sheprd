@@ -4,8 +4,9 @@
 //! state, and the Pull requests section colors each number by it. Read
 //! from a window tick for on-screen chats only: at most [`MAX_IN_FLIGHT`] at
 //! once, each again every [`EVERY`] while shown, or [`SETTLED`] once merged
-//! or closed, and [`MAX_KEPT`] kept. A checkout's own lookup, which refreshes on its own,
-//! wins over these.
+//! or closed. What a read finds goes to the shared pull request store, so
+//! the sidebar badge and the rail always show one status; this only
+//! schedules the reads.
 
 use crate::{
     SheprdWindow,
@@ -18,7 +19,6 @@ use sheprd_chat_protocol::{RailAction, RailComponent, RailPanel};
 use std::{
     cell::Ref,
     collections::{HashMap, HashSet},
-    ops::Deref,
     time::{Duration, Instant},
 };
 
@@ -30,11 +30,15 @@ mod tests;
 const EVERY: Duration = Duration::from_secs(60);
 /// How often a merged or closed one, which rarely changes again, is read.
 const SETTLED: Duration = Duration::from_secs(15 * 60);
+/// How soon one the shared store dropped is read again: soon enough to
+/// show its details back, slow enough that windows showing more pull
+/// requests than the store keeps do not take turns evicting each other's.
+const DROPPED: Duration = Duration::from_secs(15);
 /// How long one that could not be read waits before it is tried again.
 const RETRY: Duration = Duration::from_secs(120);
 /// Reads at once, across every chat.
 const MAX_IN_FLIGHT: usize = 2;
-/// Pull requests kept; the oldest read goes first.
+/// Addresses whose last read is remembered; the oldest read goes first.
 const MAX_KEPT: usize = 64;
 /// Addresses one chat has read, newest pull requests first.
 const MAX_PER_CHAT: usize = 16;
@@ -48,28 +52,27 @@ pub(crate) struct RailPulls {
 }
 
 struct Read {
-    /// `None` when it could not be read or GitHub has no such pull request.
-    pr: Option<PullRequest>,
+    /// Whether the last read found the pull request (`None` when it failed),
+    /// and whether that one had merged or closed.
+    found: Option<bool>,
     at: Instant,
 }
 
 impl RailPulls {
-    /// The pull request at `url` as last read.
-    pub(crate) fn get(&self, url: &str) -> Option<&PullRequest> {
-        self.read.get(&key(url))?.pr.as_ref()
-    }
-
-    /// Whether `url` should be read at `now`.
-    fn due(&self, url: &str, now: Instant) -> bool {
+    /// Whether `url` should be read at `now`. One a read found but the
+    /// shared store no longer `answered` for, as after a sign-out or an
+    /// eviction, is read again after [`DROPPED`] rather than its timer.
+    fn due(&self, url: &str, answered: bool, now: Instant) -> bool {
         let key = key(url);
         if self.in_flight.contains(&key) || self.in_flight.len() >= MAX_IN_FLIGHT {
             return false;
         }
         self.read.get(&key).is_none_or(|read| {
-            let wait = match &read.pr {
+            let wait = match read.found {
+                Some(_) if !answered => DROPPED,
                 None => RETRY,
-                Some(pr) if matches!(pr.state, State::Merged | State::Closed) => SETTLED,
-                Some(_) => EVERY,
+                Some(true) => SETTLED,
+                Some(false) => EVERY,
             };
             now.saturating_duration_since(read.at) >= wait
         })
@@ -79,9 +82,11 @@ impl RailPulls {
         self.in_flight.insert(key(url));
     }
 
-    /// Keeps what a read of `url` found. A failed read keeps the pull
-    /// request an earlier one found, so it does not blink out.
-    pub(crate) fn finish(&mut self, url: &str, found: Option<PullRequest>, now: Instant) {
+    /// Notes that a read of `url` ended and what it `found`, which the
+    /// caller keeps in the shared store. A failed read leaves what an
+    /// earlier one found there, so it does not blink out.
+    fn finish(&mut self, url: &str, found: Option<&PullRequest>, now: Instant) {
+        let found = found.map(|pr| matches!(pr.state, State::Merged | State::Closed));
         let key = key(url);
         self.in_flight.remove(&key);
         if !self.read.contains_key(&key)
@@ -94,35 +99,17 @@ impl RailPulls {
         {
             self.read.remove(&oldest);
         }
-        let read = self.read.entry(key).or_insert(Read { pr: None, at: now });
+        let read = self.read.entry(key).or_insert(Read { found, at: now });
         read.at = now;
-        if found.is_some() {
-            read.pr = found;
-        }
+        // A failed read waits to retry, so a dropped answer it cannot
+        // restore is not asked for on every tick.
+        read.found = found;
     }
 }
 
 /// The address a pull request is kept under.
 fn key(url: &str) -> String {
     url.to_ascii_lowercase()
-}
-
-/// A pull request as the rail reads it: from a checkout's lookup, or from
-/// [`RailPulls`].
-pub(crate) enum RailPr<'a> {
-    Cached(Ref<'a, PullRequest>),
-    Read(&'a PullRequest),
-}
-
-impl Deref for RailPr<'_> {
-    type Target = PullRequest;
-
-    fn deref(&self) -> &PullRequest {
-        match self {
-            Self::Cached(pr) => pr,
-            Self::Read(pr) => pr,
-        }
-    }
 }
 
 /// The owner, repository, and number `url` names, when it is a GitHub pull
@@ -201,17 +188,21 @@ pub(crate) fn chat_urls(chat: &ChatPane) -> Vec<String> {
 }
 
 impl SheprdWindow {
-    /// The pull request at `url` as the rail shows it: a checkout's live
-    /// lookup, else the rail's own read, else what the lookups remember of
-    /// a dropped one.
-    pub(crate) fn rail_pull_request(&self, url: &str) -> Option<RailPr<'_>> {
-        let cache = &self.menu.pr_cache;
-        if !cache.has_live(url)
-            && let Some(pr) = self.rail_pulls.get(url)
-        {
-            return Some(RailPr::Read(pr));
+    /// The pull request at `url` as the rail shows it: the shared store's
+    /// one answer, which the sidebar's badge for the same pull request
+    /// gives too.
+    pub(crate) fn rail_pull_request(&self, url: &str) -> Option<Ref<'_, PullRequest>> {
+        self.menu.pr_cache.by_url(url)
+    }
+
+    /// Ends the rail's read of `url`, keeping what it found in the shared
+    /// store.
+    pub(crate) fn finish_rail_read(&mut self, url: &str, found: Option<PullRequest>) {
+        let now = Instant::now();
+        self.rail_pulls.finish(url, found.as_ref(), now);
+        if let Some(pr) = found {
+            self.menu.pr_cache.record_read(pr, now);
         }
-        cache.by_url(url).map(RailPr::Cached)
     }
 
     /// The token that reads pull requests of `owner` on GitHub.
@@ -227,7 +218,8 @@ impl SheprdWindow {
         };
         let now = Instant::now();
         for url in chat_urls(chat) {
-            if self.menu.pr_cache.has_live(&url) || !self.rail_pulls.due(&url, now) {
+            let answered = self.menu.pr_cache.by_url(&url).is_some();
+            if self.menu.pr_cache.has_live(&url) || !self.rail_pulls.due(&url, answered, now) {
                 continue;
             }
             let Some(token) = parts(&url).and_then(|(owner, ..)| self.rail_token(&owner)) else {
@@ -245,7 +237,7 @@ impl SheprdWindow {
                     .ok()
                     .flatten();
                 let _ = this.update(cx, |this, cx| {
-                    this.rail_pulls.finish(&url, found, Instant::now());
+                    this.finish_rail_read(&url, found);
                     cx.notify();
                 });
             })

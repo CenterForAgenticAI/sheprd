@@ -9,7 +9,7 @@ use gpui::{prelude::*, *};
 impl SheprdWindow {
     // Resolve the displayed pane, not keyboard focus: opening a menu or moving
     // focus to the sidebar must not reflow the transcript or change the target.
-    fn header_chat(&self, cx: &App) -> Option<(&ChatPane, Bounds<Pixels>)> {
+    pub(crate) fn header_chat(&self, cx: &App) -> Option<(&ChatPane, Bounds<Pixels>)> {
         if self.chats.panes().next().is_none()
             || self.is_split()
             || self.activity_section().is_some()

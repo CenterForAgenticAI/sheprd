@@ -220,6 +220,7 @@ mod toggles;
 mod tour;
 mod traces;
 mod truncate;
+mod uncommitted;
 mod update_panel;
 mod upload_chips;
 mod usage;
