@@ -24,7 +24,8 @@ When it is set, `.github/workflows/ci.yml` sends the `checks` macOS legs,
 `["self-hosted", "Linux", "X64", "mf-linux"]`: Ubuntu 24.04 libvirt VMs with
 8 vCPU and 16 GB each, on two Linux hosts, shared with moonframehq/moonframe.
 Each host suspends its idle VMs to disk and resumes them when a job asks for
-their labels, so a job may wait a few seconds for one to wake. Lightweight metadata and gate jobs
+their labels, so a job may wait a few seconds for one to wake (see
+[Sharing the x86_64 VMs](#sharing-the-x86_64-vms)). Lightweight metadata and gate jobs
 (`zizmor`, `commits`, `source-checks`, `website`, and `checks-passed`) stay on
 GitHub-hosted `ubuntu-24.04` runners: they take seconds to a few minutes, need no warm `target/`
 directory, and previously queued for 6–16 minutes behind 14-minute Rust builds
@@ -186,6 +187,33 @@ scripts/ci-runners/runners.sh status m4-pro-1.local
 Actions skip a VM whose warm build is still running, and restart a VM whose
 Tart guest agent does not answer within a minute, as `tart exec` needs it. Run `setup` and `warm`
 again after recreating a VM from its base image.
+
+## Sharing the x86_64 VMs
+
+Every libvirt VM has a runner for Moonframe and one for Sheprd, and none is
+reserved for either. `scripts/ci-runners/libvirt/` holds what runs them:
+
+- `mf-runner-scaler`, on each host, wakes VMs for queued jobs, suspends idle
+  ones, and tells the awake ones which repositories have jobs waiting.
+- `mf-runner-exclusive`, in each VM, lets one job run at a time. When a job
+  ends, a repository with jobs waiting goes next, the other one first, so
+  neither waits behind the other's whole backlog. With nothing waiting, both
+  runners listen.
+- `mf-runner-once`, in each VM, runs a runner for a single job. GitHub's own
+  service would ask for the next job at once.
+
+GitHub shows a runner as offline while the other has a job or the VM sleeps:
+that alone is no fault. A job cancelled with "The job was not acquired by
+Runner of type self-hosted" was assigned to a runner that had just stopped;
+rerun it. This can still happen when a job is queued in the seconds after an
+idle VM takes one for the other repository.
+
+Install or update them with `scripts/ci-runners/libvirt/install.sh HOST...`.
+It leaves the host's `~/.config/mf-runner-scaler/` (`config.json`, and a
+`token` that can read Actions) as it is. Running jobs go on: a VM gets its
+files at the scaler's next round, or when it wakes, and a runner uses them
+from its next start. The previous scaler is kept as
+`~/.local/share/mf-runners/mf-runner-scaler.previous`.
 
 ## The build directory
 

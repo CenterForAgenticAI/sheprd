@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""One job at a time on this VM, its repositories taking turns.
+
+The VM has a runner per repository. While one runs a job the others are
+stopped, so GitHub hands their jobs to other VMs. Runners take a single job
+and exit (mf-runner-once), so nothing listens when a job ends, and this
+starts the next one: a repository with jobs waiting, preferably another than
+the last. With nothing waiting, or when the turn finds no job, all listen.
+
+A runner stopped just after it came online is still online to GitHub for a
+few seconds, and a job assigned to it then fails ("not acquired by Runner").
+So a runner is only started for a job that waits, or when the VM is idle,
+and only stopped when another has a job.
+
+The host writes the repositories with jobs waiting to /run/mf-waiting
+(mf-runner-scaler). Paused while the host suspends the VM
+(/run/mf-suspending). Runs as root (mf-runner-exclusive.service).
+"""
+
+import json
+import subprocess
+import time
+from pathlib import Path
+
+HOME = Path("/home/ghrunner")
+SUSPENDING = Path("/run/mf-suspending")
+WAITING = Path("/run/mf-waiting")
+WAITING_SECONDS = 300  # an older list is ignored: the host stopped writing it
+TURN_SECONDS = 30  # how long a turn's runner listens alone
+
+
+class Turns:
+    """Decides which repositories' runners to start and stop."""
+
+    def __init__(self):
+        self.last = None
+        self.idle_since = None
+        self.turn = None
+
+    def step(self, now, repos, busy, waiting):
+        """(start, stop) for `repos`, of which `busy` run a job and `waiting`
+        have jobs queued."""
+        if busy:
+            self.last = next(repo for repo in repos if repo in busy)
+            self.idle_since = None
+            return [], [repo for repo in repos if repo not in busy]
+        if self.idle_since is None:
+            self.idle_since = now
+            wanted = [repo for repo in repos if repo in waiting]
+            others = [repo for repo in wanted if repo != self.last]
+            self.turn = (others or wanted or [None])[0]
+        if self.turn in repos and now - self.idle_since < TURN_SECONDS:
+            return [self.turn], []
+        # Never stop one here: it may be reporting the job it just ended.
+        return list(repos), []
+
+    def pause(self):
+        self.idle_since = None
+
+
+def runners():
+    """Each repository's runner directory and systemd unit."""
+    found = {}
+    for directory in sorted(HOME.glob("actions-runner-*")):
+        try:
+            url = json.loads((directory / ".runner").read_text(encoding="utf-8-sig"))["gitHubUrl"]
+            unit = (directory / ".service").read_text().strip()
+        except (OSError, ValueError, KeyError):
+            continue
+        found["/".join(url.rstrip("/").split("/")[-2:])] = (directory, unit)
+    return found
+
+
+def busy_directories():
+    """The directories of the runners with a job."""
+    found = set()
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            if (process / "comm").read_text().strip() == "Runner.Worker":
+                found.add((process / "exe").resolve(strict=True).parent.parent)
+        except OSError:  # it ended meanwhile
+            continue
+    return found
+
+
+def waiting_repositories():
+    try:
+        if time.time() - WAITING.stat().st_mtime > WAITING_SECONDS:
+            return set()
+        return set(WAITING.read_text().split())
+    except OSError:
+        return set()
+
+
+def active(unit):
+    return subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0
+
+
+def main():
+    turns = Turns()
+    while True:
+        time.sleep(1)
+        if SUSPENDING.exists():
+            turns.pause()
+            continue
+        known = runners()
+        directories = busy_directories()
+        busy = {repo for repo, (directory, _) in known.items()
+                if directory.resolve() in directories}
+        start, stop = turns.step(time.monotonic(), list(known), busy, waiting_repositories())
+        for repo in stop:
+            if active(known[repo][1]):
+                subprocess.run(["systemctl", "stop", known[repo][1]])
+        for repo in start:
+            if not active(known[repo][1]):
+                print("start", repo, flush=True)
+                subprocess.run(["systemctl", "start", known[repo][1]])
+
+
+if __name__ == "__main__":
+    main()

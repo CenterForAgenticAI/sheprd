@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Wake runner VMs when GitHub queues jobs for them; suspend them when idle.
+
+Runs on a libvirt host as its user (in the libvirt group). Each tick it:
+- counts queued jobs in the configured repositories whose labels this
+  host's runners all carry;
+- resumes suspended VMs (`virsh start` restores a managedsave) for that
+  demand, within max_awake and while the host keeps reserve_gb free;
+- suspends to disk (`virsh managedsave`) a VM whose runners have run no
+  job for idle_minutes, after stopping its runner services, so its RAM and
+  CPU go back to the host and its disk (and warm target/) stays;
+- tells each awake VM which repositories have jobs waiting, so its runners
+  take turns (mf-runner-exclusive), and keeps the VM's copy of the files in
+  ~/.local/share/mf-runners current.
+
+Config: ~/.config/mf-runner-scaler/config.json; token: .../token (a GitHub
+token that can read Actions on the repositories). Conditional requests
+(ETag) keep polling inside the API's rate limit.
+"""
+
+import base64
+import http.client
+import json
+import math
+import shlex
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+CONF_DIR = HOME / ".config/mf-runner-scaler"
+CONFIG = json.loads((CONF_DIR / "config.json").read_text())
+TOKEN = (CONF_DIR / "token").read_text().strip()
+STATE_FILE = HOME / ".local/state/mf-runner-scaler.json"
+VIRSH = ["virsh", "-c", "qemu:///system"]
+LABELS = {label.lower() for label in CONFIG["labels"]}
+GUEST_FILES = HOME / ".local/share/mf-runners"
+etags: dict[str, tuple[str, object]] = {}
+synced: set[str] = set()
+
+
+def log(*parts):
+    print(time.strftime("%H:%M:%S"), *parts, flush=True)
+
+
+def api(path):
+    """GET a GitHub API path, answering from cache on 304 (free of the limit)."""
+    url = f"https://api.github.com/{path}"
+    request = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {TOKEN}", "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "runner-scaler"})
+    cached = etags.get(url)
+    if cached:
+        request.add_header("If-None-Match", cached[0])
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                body = json.load(response)
+                if response.headers.get("ETag"):
+                    etags[url] = (response.headers["ETag"], body)
+                return body
+        except urllib.error.HTTPError as error:
+            if error.code == 304 and cached:
+                return cached[1]
+            if error.code < 500 or attempt == 2:
+                raise RuntimeError(f"{error.code} on {path}") from error
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
+            if attempt == 2:
+                raise RuntimeError(f"{error} on {path}") from error
+        time.sleep(3 * (attempt + 1))
+
+
+def queued_jobs():
+    """How many queued jobs this host's runners could take, by repository."""
+    counts = {}
+    asked = set()
+    for repo in CONFIG["repos"]:
+        runs = []
+        for status in ("queued", "in_progress"):
+            path = f"repos/{repo}/actions/runs?status={status}&per_page=50"
+            asked.add(path)
+            runs += api(path)["workflow_runs"]
+        for run in runs:
+            path = f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100"
+            asked.add(path)
+            try:
+                jobs = api(path)["jobs"]
+            except RuntimeError as error:  # one big run's 502 must not blind the rest
+                log("skip:", error)
+                jobs = etags.get(f"https://api.github.com/{path}", (None, {"jobs": []}))[1]["jobs"]
+            for job in jobs:
+                labels = {label.lower() for label in job.get("labels", [])}
+                if job["status"] == "queued" and "self-hosted" in labels and labels <= LABELS:
+                    counts[repo] = counts.get(repo, 0) + 1
+    # Forget finished runs' answers, so the cache stays small.
+    for url in [url for url in etags if url.removeprefix("https://api.github.com/") not in asked]:
+        del etags[url]
+    return counts
+
+
+def virsh(*args, check=True):
+    return subprocess.run(VIRSH + list(args), capture_output=True, text=True, check=check).stdout.strip()
+
+
+def agent(vm, command, timeout=20):
+    result = subprocess.run(VIRSH + ["qemu-agent-command", vm, "--timeout", "10", json.dumps(command)],
+                            capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        raise OSError(result.stderr.strip())
+    return json.loads(result.stdout)["return"]
+
+
+def guest(vm, script, timeout=60):
+    """Run `script` as root in the VM through the QEMU guest agent (no SSH,
+    which a freshly restored guest can be slow to answer): its output, or
+    None when it fails or the agent is not there."""
+    try:
+        pid = agent(vm, {"execute": "guest-exec", "arguments": {
+            "path": "/bin/bash", "arg": ["-c", script], "capture-output": True}})["pid"]
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            status = agent(vm, {"execute": "guest-exec-status", "arguments": {"pid": pid}})
+            if status.get("exited"):
+                if status.get("exitcode", 1) != 0:
+                    return None
+                return base64.b64decode(status.get("out-data", "")).decode().strip()
+            time.sleep(0.5)
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+# The VM's runner services. mf-runner-exclusive, in the VM, starts and stops
+# them by turns; it leaves them be while /run/mf-suspending exists.
+UNITS = "units=$(cd /etc/systemd/system && ls -d actions.runner.*.service)"
+PROBE = (f"{UNITS}; pgrep -x Runner.Worker >/dev/null && echo busy || "
+         "{ systemctl is-active --quiet $units && echo ready || echo stopped; }")
+
+
+def mem_available_gb():
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) / 1024 / 1024
+    return 0
+
+
+def load_state():
+    try:
+        return json.loads(STATE_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(state))
+
+
+def tell(waiting):
+    """A script that writes the repositories with jobs `waiting` in the VM."""
+    return (f"printf '%s\\n' {shlex.join(sorted(waiting))} > /run/mf-waiting.new "
+            "&& mv /run/mf-waiting.new /run/mf-waiting")
+
+
+def sync_script():
+    """A script that installs the VM's files where they differ. It restarts
+    only mf-runner-exclusive: a runner picks its files up at its next start,
+    so no job is touched."""
+    script = ["set -e", "changed=", "put() { base64 -d > /run/mf-new; "
+              "cmp -s /run/mf-new \"$2\" || { mkdir -p \"${2%/*}\"; "
+              "install -m \"$1\" /run/mf-new \"$2.new\"; mv \"$2.new\" \"$2\"; changed=1; }; }", UNITS]
+
+    def put(name, mode, path):
+        data = base64.b64encode((GUEST_FILES / name).read_bytes()).decode()
+        return f'put {mode} "{path}" <<< {data}'
+
+    script += [
+        put("mf-runner-once", 755, "/usr/local/sbin/mf-runner-once"),
+        put("mf-runner-exclusive", 755, "/usr/local/sbin/mf-runner-exclusive"),
+        put("mf-runner-exclusive.service", 644, "/etc/systemd/system/mf-runner-exclusive.service"),
+        "for unit in $units; do",
+        put("mf-runner-once.conf", 644, "/etc/systemd/system/$unit.d/once.conf"),
+        "done",
+        'if [ -n "$changed" ]; then systemctl daemon-reload; '
+        "systemctl enable -q mf-runner-exclusive; systemctl restart mf-runner-exclusive; "
+        "echo updated; else echo current; fi",
+    ]
+    return "\n".join(script)
+
+
+def sync(vm):
+    """Bring the VM's files up to date, once per resume and scaler start."""
+    if vm in synced:
+        return
+    out = guest(vm, sync_script())
+    if out:
+        synced.add(vm)
+    log("files", vm, out or "not updated; retrying next tick")
+
+
+def wake(vm, state, waiting):
+    log("resume", vm)
+    if virsh("domstate", vm, check=False) != "running":
+        virsh("start", vm, check=False)
+    state[vm] = time.time()
+    synced.discard(vm)
+    for _ in range(10):
+        # A restored guest's clock is where it was suspended.
+        if guest(vm, f"date -s @{int(time.time())} >/dev/null; {tell(waiting)}; "
+                     "rm -f /run/mf-suspending; echo ok", timeout=10) == "ok":
+            sync(vm)
+            return
+        time.sleep(2)
+    log("resumed", vm, "but its guest agent does not answer; retrying next tick")
+
+
+def suspend(vm):
+    # Stop the runners first: a runner GitHub still counts as online would be
+    # handed a job it never answers. Back off if one took a job meanwhile.
+    out = guest(vm, f"touch /run/mf-suspending; {UNITS}; systemctl stop $units; "
+                    "if pgrep -x Runner.Worker >/dev/null; then rm -f /run/mf-suspending; "
+                    "systemctl start $units; echo busy; "
+                    "else sync; echo 3 > /proc/sys/vm/drop_caches; echo ok; fi",
+                timeout=120)
+    if out != "ok":
+        log("keep", vm, "(a job started)" if out == "busy" else "(unreachable)")
+        return
+    log("suspend", vm)
+    virsh("managedsave", vm, "--bypass-cache", check=False)
+
+
+def tick(state):
+    vms = CONFIG["vms"]
+    running = [vm for vm in vms if virsh("domstate", vm, check=False) == "running"]
+    status = {vm: guest(vm, PROBE, timeout=15) for vm in running}
+    now = time.time()
+    for vm, s in status.items():
+        if s == "busy":
+            state[vm] = now
+    waiting = queued_jobs()
+    queued = sum(waiting.values())
+    for vm in running:
+        if status[vm] is not None:
+            sync(vm)
+            guest(vm, tell(waiting), timeout=10)
+    ready = [vm for vm in running if status[vm] == "ready"]
+    # Unanswered counts as stopped: waking it again starts its runners.
+    stopped = [vm for vm in running if status[vm] in ("stopped", None)]
+    asleep = [vm for vm in vms if vm not in running]
+    want = math.ceil(queued * CONFIG.get("share", 1.0)) - len(ready)
+    for vm in stopped + asleep:
+        if want <= 0:
+            break
+        if vm in asleep:
+            awake = len(running)
+            if awake >= CONFIG["max_awake"] or mem_available_gb() - CONFIG["vm_gb"] < CONFIG["reserve_gb"]:
+                log("demand", queued, "but no room to resume", vm)
+                break
+            running.append(vm)
+        wake(vm, state, waiting)
+        want -= 1
+    idle = CONFIG["idle_minutes"] * 60
+    if queued == 0:
+        for vm in ready + stopped:
+            if now - state.setdefault(vm, now) > idle:
+                suspend(vm)
+    log(f"queued={queued} ready={len(ready)} busy={sum(s == 'busy' for s in status.values())} "
+        f"asleep={len([vm for vm in vms if vm not in running])}")
+
+
+def main():
+    state = load_state()
+    while True:
+        try:
+            tick(state)
+            save_state(state)
+        except Exception as error:  # keep polling through network blips
+            log("error:", error)
+        time.sleep(CONFIG.get("interval", 60))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
