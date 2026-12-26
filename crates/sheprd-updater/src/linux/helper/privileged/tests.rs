@@ -176,3 +176,24 @@ fn privileged_entry_refuses_an_unprivileged_process_before_reading() {
         ));
     }
 }
+
+#[test]
+fn only_a_password_sent_to_sudo_may_allow_later_updates() {
+    let caller = |vars: &[(&str, &str)]| {
+        Caller::from_env(|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        })
+    };
+    let found = |uid, may_remember| Some(Caller { uid, may_remember });
+    assert_eq!(caller(&[("SUDO_UID", "1000")]), found(1000, true));
+    assert_eq!(caller(&[("PKEXEC_UID", "1000")]), found(1000, false));
+    assert_eq!(
+        caller(&[("PKEXEC_UID", "1000"), ("SUDO_UID", "1001")]),
+        found(1000, false)
+    );
+    assert_eq!(caller(&[("PKEXEC_UID", "x"), ("SUDO_UID", "1001")]), None);
+    assert_eq!(caller(&[("SUDO_UID", "0")]), None);
+    assert_eq!(caller(&[]), None);
+}
