@@ -17,7 +17,7 @@ pub use error::Error;
 
 use super::{
     AgentKind,
-    processes::agent_processes,
+    processes::{agent_processes, arguments_withheld},
     snapshot::{Pane, PaneStatus, ProcessInfo, SessionKind},
 };
 use crate::protocol::{AgentStatus, ClientShellAgent, ClientShellSnapshot};
@@ -235,7 +235,11 @@ pub fn resume(
     let Some(process) = processes.first() else {
         // As before: no session is the reason given first.
         reported?;
-        return Err(Error::NotRunning(agent));
+        return Err(if arguments_withheld(agent, info) {
+            Error::NoArguments(agent)
+        } else {
+            Error::NotRunning(agent)
+        });
     };
     let session = reported.or_else(|error| recorded(process.pid).ok_or(error))?;
     let cwd = process

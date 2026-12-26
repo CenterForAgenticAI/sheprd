@@ -208,7 +208,8 @@ mirrored. Bearer auth as today (`Authorization: Bearer TOKEN`).
   and no terminal is attached, so the pane keeps its size. At most eight
   observers run; past that the oldest no phone follows ends. Where it
   cannot be read (a Windows host, a session Herdr does not name, a Codex
-  launched to resume another session, a `CLAUDE_CONFIG_DIR` or
+  launched to resume another session, a Codex whose launch arguments
+  Herdr does not report, as on WSL, a `CLAUDE_CONFIG_DIR` or
   `CODEX_HOME` on macOS) the subscription answers `error`, and the
   phone offers the terminal. Replies go to the terminal through
   `/api/term/{pane}/paste` and Enter. Absent (false) from older daemons.

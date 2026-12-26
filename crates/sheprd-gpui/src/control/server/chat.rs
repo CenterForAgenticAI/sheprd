@@ -710,6 +710,7 @@ fn convert_code(error: &crate::chat::ConvertError) -> ErrorCode {
         ConvertError::Program(error) => start_code(error),
         ConvertError::Convert(
             convert::Error::Line
+            | convert::Error::NoArguments(_)
             | convert::Error::NoCoreSession(_)
             | convert::Error::NoSession(_)
             | convert::Error::NoShell(_)
