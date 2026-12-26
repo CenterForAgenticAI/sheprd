@@ -789,12 +789,13 @@ return mod {
 		} else false
 		-- The switcher ends the header's top row, its width measured so the
 		-- native title bar and tab strip leave that much room for it.
-		local switcher_box = if switcher_btn then ui.row {
+		-- It stays mounted when the button is hidden, to report no width.
+		local switcher_box = ui.row {
 			height = state.header, shrink = false, align = "center",
 			scroll = "x", scrollbar = false,
 			measure = { measured = "switcher" },
 			switcher_btn,
-		} else false
+		}
 		-- With one header row the tabs are the title bar, so the switcher
 		-- goes after the floated title bar end; otherwise it floats over the
 		-- window's top right.
@@ -1035,7 +1036,7 @@ return mod {
 				ui.column { grow = true, height = state.header, gap = "none", region "full_header" },
 			} else false,
 			workspace_row,
-			if switcher_box and not in_strip then ui.row {
+			if not in_strip then ui.row {
 				float = { top = state.menu_bar, right = 6 },
 				switcher_box,
 			} else false,

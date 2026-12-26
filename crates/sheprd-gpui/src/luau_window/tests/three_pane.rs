@@ -660,6 +660,21 @@ fn collect_mounts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
     }
 }
 
+/// How many children the row measuring the layout switcher holds.
+fn switcher_box_children(node: &Node) -> Option<usize> {
+    match node {
+        Node::Stack(stack) => match &stack.measure {
+            Some(moonframe::moonframe_core::Action::Send { msg, .. })
+                if msg.get("measured").and_then(Data::as_str) == Some("switcher") =>
+            {
+                Some(stack.children.len())
+            }
+            _ => stack.children.iter().find_map(switcher_box_children),
+        },
+        _ => None,
+    }
+}
+
 #[test]
 fn moonframe_layouts_defaults_off_to_classic_shell_and_enables_live() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
@@ -705,6 +720,8 @@ fn moonframe_layouts_defaults_off_to_classic_shell_and_enables_live() {
         !off_regions.contains(&"host"),
         "expected zero-size host anchor to stay omitted while moonframe_layouts is off, got: {off_regions:?}"
     );
+    // Still mounted, so that it reports no width and the header gets its room back.
+    assert_eq!(switcher_box_children(off_view), Some(0));
 
     // Flipping `moonframe_layouts = true` enables the layout switcher and selected layout live.
     workspace.set_host(

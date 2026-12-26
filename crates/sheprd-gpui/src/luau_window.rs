@@ -315,9 +315,9 @@ fn action(message: &Data) -> Option<Action> {
 /// The room the layout switcher needs: `header_trailing = pixels`.
 fn header_trailing(message: &Data) -> Option<Action> {
     let width = message.get("header_trailing").and_then(Data::as_f64)?;
-    (0.0..=400.0)
-        .contains(&width)
-        .then_some(Action::HeaderTrailing(width as f32))
+    // A long layout name or large text makes a wide switcher, which must
+    // still be given its room: cap the width rather than drop it.
+    (width.is_finite() && width >= 0.0).then_some(Action::HeaderTrailing(width.min(2000.0) as f32))
 }
 
 /// A click in the Details pane's CI block: `open_main_ci = true` opens the
