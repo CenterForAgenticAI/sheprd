@@ -583,3 +583,33 @@ fn sending_while_a_draft_is_open_keeps_the_prompt() {
         .collect::<Vec<_>>();
     assert_eq!(prompts, ["Fix the rail", "Fix the rail", ""]);
 }
+
+#[test]
+fn the_right_click_menu_shows_tiles_over_favorites_and_actions() {
+    let mut workspace = settled_stream(false);
+    // The fixture's `p4` alone is a favorite.
+    for (pane, favorites) in [("p1", "Add to Favorites"), ("p4", "Remove from Favorites")] {
+        workspace.send(
+            "settled_agents",
+            "settled_agents",
+            Data::map([(
+                "open_menu",
+                Data::map([
+                    ("key", format!("ssh:m4max/{pane}").into()),
+                    ("pane", pane.into()),
+                ]),
+            )]),
+        );
+        workspace.flush();
+        let problems = workspace
+            .problems()
+            .into_iter()
+            .filter(|(name, _)| *name == "settled_agents")
+            .collect::<Vec<_>>();
+        assert!(problems.is_empty(), "{problems:?}");
+        let texts = slot_texts(&workspace, "settled_agents");
+        for label in ["Settle", "Spaces", "Open", favorites, "Agent Actions…"] {
+            assert!(texts.iter().any(|text| text == label), "{label}: {texts:?}");
+        }
+    }
+}

@@ -410,6 +410,7 @@ impl SheprdWindow {
             theme_light: crate::app::light_appearance(cx),
             title: WINDOW_TITLE.to_owned(),
             titlebar_width: 0.,
+            switcher_room: 0.,
             toast_motion: Default::default(),
             toasts_hidden: false,
             tour: crate::tour::Tour::new(cx.focus_handle()),

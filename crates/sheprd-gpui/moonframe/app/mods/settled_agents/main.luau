@@ -11,7 +11,7 @@
 --   • Each agent's `row` is what its daemon tells phones, so both say the same
 --   • Priority lists what needs you, starred or not, then Favorites, then the rest, as Android's `AgentSort` does;
 --     Recent and Workspace list Favorites first
---   • Sections fold; the edge has a letter for each and a dot for each agent, which jump to them
+--   • Sections fold, and rows ease to their new places as agents change the order
 --   • A composer under the list opens the New worktree window filled in (sheprd-stream-composer)
 
 local SHEPRD = "provider:sheprd"
@@ -354,8 +354,8 @@ local function line_count(text: string?, size: number, width: number, most: numb
 end
 
 -- What a row has beside its text: the card's margins, the rail, the gap
--- before the chevron, the chevron, and the edge strip.
-local ROW_CHROME = 74
+-- before the chevron, and the chevron.
+local ROW_CHROME = 58
 
 -- A row's entry with its height, from the sizes and gaps `sheprd-stream-row` pins.
 local function row_entry(item, pos: string, grouped: boolean, width: number)
@@ -374,31 +374,6 @@ local function row_entry(item, pos: string, grouped: boolean, width: number)
 	return { kind = "row", item = item, pos = pos, grouped = grouped, title_lines = title_lines, preview_lines = preview_lines, height = math.ceil(height) }
 end
 
--- The edge's marks: each section's letter, then a dot for each row it
--- shows, thinned evenly past `capacity`, as `EdgeIndex.swift` keeps them.
-local function edge_marks(entries, capacity: number)
-	local parts, rows = {}, 0
-	for i, entry in ipairs(entries) do
-		if entry.kind == "section" then
-			table.insert(parts, { at = i, title = entry.sec.title, rows = {} })
-		elseif entry.kind == "row" and #parts > 0 then
-			table.insert(parts[#parts].rows, i)
-			rows += 1
-		end
-	end
-	local room = math.max(capacity - #parts, 0)
-	local marks = {}
-	for _, part in ipairs(parts) do
-		table.insert(marks, { at = part.at, letter = string.upper(utf8.char(utf8.codepoint(part.title, 1))) })
-		local count = #part.rows
-		local share = if rows > room then math.min(count, math.max(1, room * count // math.max(rows, 1))) else count
-		for i = 0, share - 1 do
-			table.insert(marks, { at = part.rows[i * count // share + 1] })
-		end
-	end
-	return marks
-end
-
 return mod {
 	init = function(previous)
 		return {
@@ -410,10 +385,8 @@ return mod {
 			settled = previous and previous.settled or {},
 			settled_folded = previous and previous.settled_folded or false,
 			folded = previous and previous.folded or {},
-			-- The list's size, once it is drawn: how its rows wrap, and how many
-			-- marks fit on its edge.
+			-- The list's width, once it is drawn: how its rows wrap.
 			width = previous and previous.width or 340,
-			height = previous and previous.height or 600,
 			unread_only = previous and previous.unread_only or false,
 			three_pane = previous and previous.three_pane or false,
 			scope = previous and previous.scope or nil,
@@ -424,8 +397,6 @@ return mod {
 			new_project = previous and previous.new_project or nil,
 			new_host = previous and previous.new_host or nil,
 			composer_menu = nil,
-			jump = nil,
-			jump_seq = previous and previous.jump_seq or 0,
 			menu_key = nil,
 			menu_target = nil,
 		}
@@ -469,9 +440,6 @@ return mod {
 			state.new_project, state.new_host, state.composer_menu = msg.pick_project, nil, nil
 		elseif msg.pick_host then
 			state.new_host, state.composer_menu = msg.pick_host, nil
-		elseif msg.jump then
-			state.jump_seq += 1
-			state.jump = { row = msg.jump, seq = state.jump_seq }
 		elseif msg.start_new then
 			local target = msg.start_new
 			local prompt = state.prompt or ""
@@ -501,8 +469,6 @@ return mod {
 			state.filter_menu = false
 		elseif msg.measured == "width" then
 			if type(msg.width) == "number" and msg.width > 0 then state.width = msg.width end
-		elseif msg.measured == "height" then
-			if type(msg.height) == "number" and msg.height > 0 then state.height = msg.height end
 		elseif msg.fold then
 			state.folded[msg.fold] = if state.folded[msg.fold] then nil else true
 		elseif msg.toggle_settled_fold then
@@ -526,6 +492,10 @@ return mod {
 				state.settled[target.key] = true
 			elseif pick == "wake" then
 				state.settled[target.key] = nil
+			elseif pick == "favorite" then
+				return state, {
+					{ to = SHEPRD, msg = { toggle_favorite = target.pane, endpoint = target.endpoint } },
+				}
 			elseif pick == "reveal" then
 				return state, {
 					{ to = SHEPRD, msg = { reveal_workspace = target.workspace, endpoint = target.endpoint } },
@@ -846,7 +816,8 @@ return mod {
 					agent_menu {
 						open = state.menu_key == item.key,
 						settled = false,
-						context = { open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = false } },
+						favorite = a.favorite == true,
+						context = { open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = false, favorite = a.favorite == true } },
 						theme = theme,
 						card,
 					},
@@ -880,7 +851,8 @@ return mod {
 					agent_menu {
 						open = state.menu_key == item.key,
 						settled = false,
-						context = { open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = false } },
+						favorite = a.favorite == true,
+						context = { open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = false, favorite = a.favorite == true } },
 						theme = theme,
 						row_el,
 					},
@@ -952,7 +924,8 @@ return mod {
 					if is_3p_row then agent_menu {
 						open = state.menu_key == item.key,
 						settled = true,
-						context = { open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = true } },
+						favorite = a.favorite == true,
+						context = { open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = true, favorite = a.favorite == true } },
 						theme = theme,
 						row_el,
 					} else row_el,
@@ -960,22 +933,10 @@ return mod {
 			end
 		end
 
-		-- The edge's letters and dots, each jumping to its heading or row.
-		local edge, focused_project = {}, nil
-		if not is_3p then
-			for _, entry in ipairs(entries) do
-				if entry.kind == "row" and entry.item.agent.focused then focused_project = entry.item.proj_id end
-			end
-			local colors = theme.status or {}
-			for _, mark in ipairs(edge_marks(entries, math.max((state.height - 16) // 10, 1))) do
-				local item = entries[mark.at].item
-				table.insert(edge, if mark.letter
-					then ui.row { shrink = false, cursor = "pointer", msg = { jump = mark.at }, tooltip = entries[mark.at].sec.title, ui.text { mark.letter, size = 10, weight = "semibold", style = { color = theme.accent } } }
-					else ui.row {
-						width = 6, height = 6, shrink = false, cursor = "pointer", msg = { jump = mark.at }, tooltip = item.row.title,
-						style = { radius = 3, background = colors[item.row.status] or colors.idle or theme.muted },
-					})
-			end
+		-- The composer starts in the shown agent's project.
+		local focused_project = nil
+		for _, entry in ipairs(entries) do
+			if entry.kind == "row" and entry.item.agent.focused then focused_project = entry.item.proj_id end
 		end
 		local function cycler(text: string, msg, to: string?, tip: string)
 			return ui.row {
@@ -1045,30 +1006,13 @@ return mod {
 			-- Told how wide the list is, which rows wrap by.
 			if is_3p then false else ui.row { height = 1, shrink = false, scroll = "x", scrollbar = false, measure = { measured = "width" } },
 			-- Virtualized scrollable cards + Settled history
-			ui.row {
+			ui.list {
+				id = if is_3p then "settled-3p" else "settled-2p",
 				grow = true,
-				align = "stretch",
-				gap = "none",
-				ui.list {
-					id = if is_3p then "settled-3p" else "settled-2p",
-					grow = true,
-					count = #entries,
-					row_height = function(i) return entries[i].height end,
-					row = function(i) return render_entry(entries[i]) end,
-					scroll_to = if is_3p then nil else state.jump,
-					style = { padding = { y = 4 } },
-				},
-				if #edge > 0 then ui.column {
-					shrink = false,
-					width = 16,
-					align = "center",
-					justify = "center",
-					scroll = "y",
-					scrollbar = false,
-					measure = { measured = "height" },
-					style = { gap = 4 },
-					table.unpack(edge),
-				} else false,
+				count = #entries,
+				row_height = function(i) return entries[i].height end,
+				row = function(i) return render_entry(entries[i]) end,
+				style = { padding = { y = 4 } },
 			},
 			if is_3p then false else stream_composer {
 				prompt = state.prompt,

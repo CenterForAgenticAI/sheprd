@@ -40,6 +40,10 @@ merged cross-host spaces (`moonframe_layouts = true` under `[features]`; off by
 default). The Developer menu and Inspect Element are available in Moonframe
 with either setting.
 
+The layout switcher ends the header's top row with one header row or two. The
+shell measures it and sends `{ header_trailing = width }` to the Sheprd
+provider, so the native title bar or tab strip leaves that room free.
+
 `just run-moonframe` uses your settings and daemon, so quit Sheprd first.
 
 The window layout is defined in `crates/sheprd-gpui/moonframe/app`:

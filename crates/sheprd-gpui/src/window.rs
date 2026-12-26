@@ -566,6 +566,8 @@ pub(crate) struct SheprdWindow {
     /// The width of the title bar's end (`titlebar_end`) as a host's
     /// `titlebar` region last drew it, which the rightmost strip leaves free.
     pub(crate) titlebar_width: f32,
+    /// Room a host's layout switcher takes at the header's end.
+    pub(crate) switcher_room: f32,
     /// Toasts sliding in and out of their corners.
     pub(crate) toast_motion: toasts::motion::ToastMotion,
     pub(crate) toasts_hidden: bool,

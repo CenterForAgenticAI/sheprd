@@ -97,8 +97,8 @@ return mod {
 			assert(type(tree) == "table", `layout {id} failed to render`)
 		end
 
-		-- Classic keeps its switcher inside the sidebar or full header, not
-		-- floating over the account controls or taking a row above the tabs.
+		-- The switcher ends the header's top row: after the title bar end when
+		-- the tabs are that row, else floating over the window's top right.
 		local function trigger(node)
 			if type(node) ~= "table" then return nil end
 			if node.class == "mf-layout-trigger" then return node end
@@ -110,18 +110,27 @@ return mod {
 		end
 		local classic = shell.init(nil)
 		shell.update(classic, { set_window_layout = "classic" })
+		local _, actions = shell.update(classic, { measured = "switcher", width = 90 })
+		assert(classic.header_room == 90, "the title bar is told the switcher's width")
+		assert(actions and actions[#actions].msg.header_trailing == 90)
 		for _, full in ipairs({ false, true }) do
 			classic.full_header = full
 			for _, width in ipairs({ 324, 260, 0 }) do
 				classic.left = width
 				local tree = shell.view(classic, sample_app)
 				local button = assert(trigger(tree), "the switcher must remain accessible")
-				assert(has_text(button, "Classic") == (full or width >= 300))
+				assert(has_text(button, "Classic"), "the switcher keeps its name")
+				local floats = false
 				for _, child in ipairs(tree) do
-					assert(not (type(child) == "table" and child.float and trigger(child)))
+					if type(child) == "table" and child.float and trigger(child) then floats = true end
 				end
+				assert(floats == full, "one header row places it after the title bar end")
 			end
 		end
+		shell.update(classic, { set_window_layout = "settled_stream" })
+		classic.full_header = false
+		local _, released = shell.update(classic, {})
+		assert(classic.header_room == 0, "other layouts keep the tab strip's room")
 
 		-- Verify user-created custom layouts appear in the select, render cleanly, and can be created/deleted
 		sample_app.sheprd_layouts = {

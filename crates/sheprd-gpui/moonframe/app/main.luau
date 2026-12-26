@@ -360,6 +360,27 @@ local function effective_layout_id(state, app): string
 	return "settled_stream"
 end
 
+-- The room the header's end keeps for the layout switcher: only where the
+-- native title bar or tab strip reaches the window's top right.
+local function header_room(state: any): number
+	local classic = state.window_layout == "classic" and not (state.trees and state.trees.classic)
+	if state.zen or not (state.full_header or classic) then return 0 end
+	return state.switcher_width or 0
+end
+
+-- `update`, telling Sheprd each time that room changes.
+local function with_header_room(update)
+	return function(state, msg)
+		local result, actions = update(state, msg)
+		local room = header_room(state)
+		if room == (state.header_room or 0) then return result, actions end
+		state.header_room = room
+		actions = actions or {}
+		table.insert(actions, { to = "provider:sheprd", msg = { header_trailing = room } })
+		return state, actions
+	end
+end
+
 local function lists_height(state: any): number
 	return math.max(state.height - (state.menu_bar or 0) - (state.build or 0) - state.header - state.sidebar_title - state.devices - 6, 0)
 end
@@ -468,13 +489,19 @@ return mod {
 			sidebar_title = 32,
 			status_bar = 24,
 			titlebar = 0,
+			switcher_width = 0,
+			header_room = 0,
 			trees = previous and previous.trees or {},
 			window_layout = previous and previous.window_layout or "settled_stream",
 		}
 	end,
 
-	update = function(state, msg)
+	update = with_header_room(function(state, msg)
 		if type(msg) ~= "table" then return end
+		if msg.measured == "switcher" then
+			state.switcher_width = math.ceil(msg.width or 0)
+			return
+		end
 		if msg.dashboard ~= nil then
 			state.dashboard = msg.dashboard == true
 			return state, { { to = "dashboard", msg = { visible = state.dashboard } } }
@@ -727,7 +754,7 @@ return mod {
 				state.dragging = nil
 			end
 		end
-	end,
+	end),
 
 	view = function(state, app)
 		local theme = app.sheprd_theme or {}
@@ -745,12 +772,6 @@ return mod {
 			then split_node("s-classic", "row", leaf("classic_stack"), leaf("body"))
 			else (state.trees and state.trees[layout_id]) or default_tree_for(layout_id, meta)
 
-		-- Classic fits the switcher beside Back and Forward. A collapsed
-		-- sidebar leaves it in the status bar rather than costing a whole row.
-		local classic = layout_id == "classic" and not rearranged
-		local in_sidebar = classic and not state.full_header and state.left >= 252
-		local in_status = classic and not state.full_header and not in_sidebar and state.status_bar > 0
-		local inline_switcher = state.full_header or in_sidebar or in_status
 		local switcher_items = if state.layout_customize then all_layouts(app) else enabled_list(state, app)
 		local switcher_btn = if layouts_enabled and not state.zen then layout_switcher {
 			state = state,
@@ -763,12 +784,21 @@ return mod {
 			overview_split_open = overview_split_open,
 			rearranged = rearranged,
 			current_root = current_root,
-			inline = inline_switcher,
-			compact = in_status or (in_sidebar and state.left < 300),
-			footer = in_status,
-			header_height = if in_status then state.status_bar else state.header,
+			header_height = state.header,
 			merge_hosts = sheprd.merge_hosts ~= false,
 		} else false
+		-- The switcher ends the header's top row, its width measured so the
+		-- native title bar and tab strip leave that much room for it.
+		local switcher_box = if switcher_btn then ui.row {
+			height = state.header, shrink = false, align = "center",
+			scroll = "x", scrollbar = false,
+			measure = { measured = "switcher" },
+			switcher_btn,
+		} else false
+		-- With one header row the tabs are the title bar, so the switcher
+		-- goes after the floated title bar end; otherwise it floats over the
+		-- window's top right.
+		local in_strip = layout_id == "classic" and not rearranged and not state.full_header
 
 		local terminals = ui.column {
 			grow = true,
@@ -783,10 +813,10 @@ return mod {
 			} else false,
 			if not state.full_header and not state.zen then ui.row {
 				float = { top = state.header_top, right = state.header_right },
-				width = math.max(state.titlebar, 1),
 				height = state.header,
 				gap = "none",
-				region "titlebar",
+				ui.column { width = math.max(state.titlebar, 1), height = state.header, gap = "none", region "titlebar" },
+				if in_strip then switcher_box else false,
 			} else false,
 		}
 
@@ -823,7 +853,6 @@ return mod {
 			height = state.status_bar, shrink = false, gap = "none",
 			style = { background = theme.surface },
 			ui.column { grow = true, gap = "none", ui.mount "status" },
-			if in_status then switcher_btn else false,
 			if moondata then ui.button {
 				label = "Dashboard", icon = "layout-grid", small = true, variant = "ghost",
 				tooltip = "Worktrees and GitHub health", msg = { dashboard = not state.dashboard },
@@ -836,11 +865,10 @@ return mod {
 			local left_content = if state.sidebar_region and not sheprd.section then region "sidebar"
 				elseif not lists then false
 				else classic_sidebar(state, sheprd, theme)
-			local sidebar_header = if (not layouts_enabled or inline_switcher) and not state.full_header and not state.zen then ui.row {
+			local sidebar_header = if not state.full_header and not state.zen then ui.row {
 				height = state.header, shrink = false, gap = "none", align = "center",
 				style = { background = theme.sidebar },
 				ui.column { grow = true, height = state.header, gap = "none", ui.mount "header" },
-				if in_sidebar then switcher_btn else false,
 			} else false
 			local classic_row = ui.row {
 				grow = true,
@@ -879,16 +907,7 @@ return mod {
 				} else false,
 				ui.column { grow = true, gap = "none", body_with_details, status_row },
 			}
-			workspace_row = if layouts_enabled and not inline_switcher then ui.column {
-				grow = true,
-				gap = "none",
-				if not state.full_header and not state.zen then ui.row {
-					height = state.header, shrink = false, gap = "none",
-					style = { background = theme.sidebar, border = "bottom", border_color = theme.active },
-					ui.column { grow = true, gap = "none", ui.mount "header" },
-				} else false,
-				classic_row,
-			} else classic_row
+			workspace_row = classic_row
 		else
 			-- All modern & custom layouts run on Moonframe 1.10's `split-tree`:
 			-- resizable splits, Ctrl+Option-drag pane swap & re-split, and Full-Canvas zoom!
@@ -1012,12 +1031,14 @@ return mod {
 			ui.row { height = state.menu_bar, shrink = false, gap = "none", region "menu_bar" },
 			if layouts_enabled then ui.row { width = 0, height = 0, shrink = false, region "host" } else false,
 			if state.full_header then ui.row {
-				height = state.header, shrink = false, gap = "none", align = "center",
+				height = state.header, shrink = false, gap = "none",
 				ui.column { grow = true, height = state.header, gap = "none", region "full_header" },
-				switcher_btn,
 			} else false,
 			workspace_row,
-			if not inline_switcher then switcher_btn else false,
+			if switcher_box and not in_strip then ui.row {
+				float = { top = state.menu_bar, right = 6 },
+				switcher_box,
+			} else false,
 			if layouts_enabled and not state.zen then ui.mount "move_cue" else false,
 			if not state.zen then ui.mount "build" else false,
 		}

@@ -173,6 +173,18 @@ fn a_dropped_row_and_a_dragged_edge_become_their_actions() {
         })
     );
     assert_eq!(edge("hover", 1.0), None);
+    assert_eq!(
+        action(&Data::map([("toggle_favorite", "w1:p1".into())])),
+        Some(Action::ToggleFavorite {
+            endpoint: None,
+            pane: "w1:p1".into()
+        })
+    );
+    let trailing = |width: f64| action(&Data::map([("header_trailing", width.into())]));
+    assert_eq!(trailing(96.0), Some(Action::HeaderTrailing(96.0)));
+    assert_eq!(trailing(0.0), Some(Action::HeaderTrailing(0.0)));
+    assert_eq!(trailing(-1.0), None);
+    assert_eq!(trailing(f64::NAN), None);
 }
 
 #[test]
