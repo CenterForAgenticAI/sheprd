@@ -19,14 +19,18 @@ When it is set, `.github/workflows/ci.yml` sends the `checks` macOS legs,
 `relay-agent` on macOS, and `build-macos` to runners with every label in it.
 `CI_LINUX_ARM_RUNNER` does the same for the `checks` and `relay-agent` legs on
 `ubuntu-24.04-arm`, for example with
-`["self-hosted", "Linux", "ARM64", "tart-linux"]`, on Ubuntu 24.04 VMs. The
-x86_64 `ubuntu-24.04` legs stay hosted. Lightweight metadata and gate jobs
+`["self-hosted", "Linux", "ARM64", "tart-linux"]`, on Ubuntu 24.04 VMs, and
+`CI_LINUX_RUNNER` for the x86_64 `ubuntu-24.04` legs, for example with
+`["self-hosted", "Linux", "X64", "mf-linux"]`: Ubuntu 24.04 libvirt VMs with
+8 vCPU and 16 GB each, on two Linux hosts, shared with moonframehq/moonframe.
+Each host suspends its idle VMs to disk and resumes them when a job asks for
+their labels, so a job may wait a few seconds for one to wake. Lightweight metadata and gate jobs
 (`zizmor`, `commits`, `source-checks`, `website`, and `checks-passed`) stay on
 GitHub-hosted `ubuntu-24.04` runners: they take seconds to a few minutes, need no warm `target/`
 directory, and previously queued for 6–16 minutes behind 14-minute Rust builds
 on the small self-hosted Linux VM pool (stalling every downstream job on
-`commits` and delaying mergeability on `checks-passed`). Both runner variables
-follow one rule, members' code only:
+`commits` and delaying mergeability on `checks-passed`). All three runner
+variables follow one rule, members' code only:
 
 | Run | macOS runner |
 |---|---|
@@ -43,8 +47,8 @@ listed otherwise, and then runs hosted. The iOS workflow's Swift tests and
 simulator build run here only when `CI_IOS_RUNNER` names the labels of Macs
 with Xcode 27, as not every Mac `CI_MACOS_RUNNER` names has it; without it
 they run on GitHub's `xcode-27` image. Its TestFlight upload stays hosted,
-since it imports signing keys. Windows, Nix,
-and the release workflow stay hosted, as does x86_64 Linux.
+since it imports signing keys. Windows, Nix, and the release workflow, its
+x86_64 Linux builds included, stay hosted.
 
 Android's JVM tests and debug APK builds share one macOS slot under the
 same `CI_MACOS_RUNNER` rule. The first build on each guest installs the
@@ -81,8 +85,8 @@ runs on `main`, in the merge queue, and on a member's pull request labeled
 `full-ci`; a fork's never runs it, as its jobs use the account's few hosted
 macOS runners.
 
-Unset or empty, every job uses hosted runners, so deleting the variable is
-the way back.
+With a variable unset or empty, the jobs it moves use hosted runners, so
+deleting it is the way back.
 
 ## Trust
 
