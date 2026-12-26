@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import org.sheprd.remote.data.restoredPictures
 import org.sheprd.remote.system.prepareSharedImage
 
 /** The most pictures one message takes. */
@@ -131,9 +132,9 @@ internal object ClipboardPictures {
         }.map { Uri.fromFile(it) }
     }
 
-    /** Deletes clipboard and camera cache files only; photos picked from the library are left alone. */
+    /** Deletes clipboard, camera and restored draft cache files only; photos picked from the library are left alone. */
     fun discard(context: Context, pictures: List<Uri>) {
-        val directories = setOf(directory(context), File(context.cacheDir, "camera"))
+        val directories = setOf(directory(context), File(context.cacheDir, "camera"), restoredPictures(context))
         delete(pictures.filter { it.scheme == "file" }.mapNotNull { it.path }.map(::File).filter { it.parentFile?.let(directories::contains) == true })
     }
 
@@ -149,7 +150,7 @@ internal object ClipboardPictures {
         val resolver = context.contentResolver
         val directory = directory(context)
         mutex.withLock {
-            // Drafts last as long as the process, so files from an earlier one are unused.
+            // Saved drafts have copies of their own, so files from an earlier process are unused.
             if (!cleared) directory.deleteRecursively()
             cleared = true
             directory.mkdirs()

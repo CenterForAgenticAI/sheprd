@@ -106,6 +106,7 @@ import org.sheprd.remote.net.UnauthorizedDeviceException
 import org.sheprd.remote.push.PushCoordinator
 import org.sheprd.remote.system.NeedsYouWidget
 import org.sheprd.remote.system.SheprdNotifications
+import org.sheprd.remote.ui.chat.ChatDrafts
 import org.sheprd.voice.VoiceCatalog
 import java.util.concurrent.ConcurrentHashMap
 
@@ -635,6 +636,8 @@ class FleetController(
         }
         paneCommands.keys.removeAll { it.device == device }
         chatCache.forget(device)
+        // Composers read the drafts on the main thread, and links end on others.
+        scope.launch(Dispatchers.Main.immediate) { ChatDrafts.forget(device) }
     }
 
     private fun rememberCommands(key: PaneKey, transcript: Transcript?) {
