@@ -154,6 +154,10 @@ pub const BRIEF_WAIT_SECONDS: u64 = 90;
 /// command before timing out.
 pub const SWITCH_WAIT_SECONDS: u64 = 5;
 
+/// How long `chat convert` waits for the agent to move: its checks may ask an
+/// SSH host, and the agent then has 30 seconds to stop.
+pub const CONVERT_WAIT_SECONDS: u64 = 90;
+
 /// Time allowed to approve a push change in the host window.
 pub const PUSH_APPROVAL_SECONDS: u64 = 60;
 
@@ -176,6 +180,7 @@ impl ChatOp {
                         0
                     }
             }
+            Self::Convert { .. } => CONVERT_WAIT_SECONDS,
             Self::Switch { agent: Some(_), .. } | Self::Switch { model: Some(_), .. } => {
                 SWITCH_WAIT_SECONDS
             }
@@ -279,8 +284,8 @@ pub enum Reply {
     Space {
         space: Box<super::work::SpaceInfo>,
     },
-    /// The agent is moving into a chat, which attaches once it has stopped
-    /// and the program reports.
+    /// The agent has stopped and is continuing in a chat, which attaches once
+    /// the program reports.
     Converting {
         agent: String,
         pane_id: String,

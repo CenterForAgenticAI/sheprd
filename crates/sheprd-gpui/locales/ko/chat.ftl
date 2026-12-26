@@ -360,3 +360,8 @@ chat-push-approval-detail = 모든 페어링된 기기에서 { $pane } 창의 { 
 chat-push-cancel = 취소
 chat-settings-mute-push = 푸시 알림 끄기
 chat-settings-unmute-push = 푸시 알림 켜기
+
+# Under a queued message opened above the composer: when the agent gets it.
+chat-queue-steering-note = 에이전트가 다음 단계에서 읽습니다
+chat-queue-waiting-note = 이 턴이 끝난 후 전송됩니다
+chat-queue-held-note = 보낼 때까지 보류됩니다

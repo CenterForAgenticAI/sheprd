@@ -485,3 +485,8 @@ chat-push-approval-detail = This affects { $agent } in pane { $pane } on every p
 chat-push-cancel = Cancel
 chat-settings-mute-push = Mute push notifications
 chat-settings-unmute-push = Unmute push notifications
+
+# Under a queued message opened above the composer: when the agent gets it.
+chat-queue-steering-note = the agent reads it at its next step
+chat-queue-waiting-note = sent after this turn
+chat-queue-held-note = held until you send it

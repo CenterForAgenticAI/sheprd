@@ -586,7 +586,7 @@ fun ChatScreen(
                             }
                             items(flatItems, key = { it.key }, contentType = { it.contentType }) { row ->
                                 when (row) {
-                                    is ChatListItem.Prompt -> ChatPrompt(row.text)
+                                    is ChatListItem.Prompt -> ChatPrompt(row.text, row.guest)
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 

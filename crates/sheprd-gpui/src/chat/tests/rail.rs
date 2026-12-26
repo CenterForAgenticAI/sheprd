@@ -14,6 +14,7 @@ fn activity(call: &str, kind: ActivityKind, stoppable: bool) -> Activity {
         call_id: call.into(),
         detail: Some("Compiling".into()),
         finished_ms: None,
+        hidden_steps: Vec::new(),
         kind,
         label: "npm run dev".into(),
         started_ms: now_ms().saturating_sub(65_000),

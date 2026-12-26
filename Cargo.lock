@@ -12677,6 +12677,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sheprd-announcements",
+ "sheprd-chat-protocol",
  "sheprd-credentials",
  "sheprd-relay-directory",
  "sheprd-remote-control",

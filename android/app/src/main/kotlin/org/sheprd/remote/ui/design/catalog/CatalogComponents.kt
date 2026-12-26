@@ -442,6 +442,19 @@ internal fun ControlsPage() {
             editing = org.sheprd.remote.ui.chat.MessageEdit(row.text, emptyList(), row)
         })
         editing?.let { org.sheprd.remote.ui.chat.MessageEditor(it, { editing = null }) { null } }
+        org.sheprd.remote.ui.chat.QueuedPromptRow(
+            org.sheprd.model.Queued("update", "The whole text the agent gets.", steered = true), {}, {},
+            update = org.sheprd.model.AutomaticUpdate(
+                "pull_requests",
+                "#7: A check failed · Conflicts with main",
+                listOf(
+                    org.sheprd.model.AutomaticUpdate.News(
+                        "acme/trails#7", "https://github.com/acme/trails/pull/7",
+                        listOf("A check failed", "Conflicts with main"),
+                    ),
+                ),
+            ),
+        )
         org.sheprd.remote.ui.design.QuestionFileRow("survey.csv", false, true, true) {}
         org.sheprd.remote.ui.design.QuestionFileRow("map.csv", true, false, false) {}
         org.sheprd.remote.ui.design.QuestionFileRow("notes.txt", false, false, true) {}

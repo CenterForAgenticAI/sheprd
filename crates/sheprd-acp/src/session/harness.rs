@@ -345,6 +345,7 @@ impl<R: FnMut(Update)> Session<R> {
         } else if let Some(replay) = replay {
             // The session it was loading replays again from the start.
             self.transcript.entries.retain(|entry| !replay.holds(entry));
+            self.totals = super::totals::Totals::of(&self.transcript.entries);
         }
         // Nothing the old agent opened or asked carries over; its answers
         // still on their way are told apart by the new id.

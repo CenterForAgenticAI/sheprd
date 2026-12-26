@@ -176,10 +176,14 @@ scripts/ci-runners/runners.sh status m4-pro-1.local
   Python on macOS, with `just`, XcodeGen and SwiftLint, build tools and an
   8 GB swap file on Ubuntu, the runner's `.path` and `.env`, and the job-started hook (see Trust). A
   runner busy with a job is not restarted, so it picks the hook up only at
-  the next `setup`. On macOS it also selects Xcode 27 or later, accepts its
-  license and downloads its iOS platform where these are missing, and fails
-  for a VM without such an Xcode: that needs an image that has it, or a copy
-  from another Mac. The Ubuntu image has no swap, and one
+  the next `setup`. On a busy Mac, setup reports that Xcode preparation
+  was deferred. Rerun it when idle. After verifying the hook, setup stops
+  the Mac runner, keeps a selected Xcode 27 or later or finds one in
+  `/Applications`, accepts its license and downloads the iOS platform if
+  missing. If preparation fails, the runner stays disabled. Install Xcode
+  if necessary and rerun `setup`. A failed setup skips subsequent changes
+  to that VM and returns a nonzero status.
+  The Ubuntu image has no swap, and one
   compiler process of the app takes over 5 GB: without swap the kernel kills
   compilers, and the Tart guest agent with them.
 - `warm` builds `main` once in the runner's own checkout with the commands
@@ -187,6 +191,7 @@ scripts/ci-runners/runners.sh status m4-pro-1.local
   only what changed. The runner stays stopped until the build ends, and the
   build refuses to start if it cannot stop it. Keep those commands in step
   with `ci.yml`. The build runs detached inside the VM, logging to `~/sheprd-ci-warm.log` there, and skips a runner that is running a job.
+  On macOS, it also skips offline runners.
 - `status` prints each VM's size, whether its runner runs, and how its last
   warm build ended; `wait` waits for warm builds to end first.
 
@@ -222,9 +227,35 @@ job was not acquired by Runner of type self-hosted" and does not try again.
 and reruns the run's failed jobs once the run has ended, up to three
 attempts in all, unless a newer run replaced it or its pull request closed.
 
+The scaler asks GitHub for queued jobs every 20 seconds or so, and an account's
+API limit (5,000 requests an hour) is shared by every tool that uses its
+tokens. With the limit spent, the scaler sees no jobs, and after five
+minutes the VMs start no more of them. So it reads each organization as a
+GitHub App, whose installation has a limit of its own. Once per organization:
+
+1. Create the App at
+   `https://github.com/organizations/ORG/settings/apps/new`: no webhook, the
+   repository permission **Actions: Read-only**, and installable only on
+   that account (so each organization needs its own).
+2. Generate a private key, and install the App on the organization for the
+   repository alone.
+3. On each host, save the key as `~/.config/mf-runner-scaler/app-ID.pem`
+   (mode 600), ID being the App's, and name the App in `config.json`:
+   `"apps": {"moonframehq": 123, "sheprd-labs": 456}`.
+4. Restart it: `systemctl --user restart mf-runner-scaler`.
+
+The scaler refuses keys with any group or other permissions. Set the
+key's mode to 600 before restarting the scaler.
+
+For organizations missing from `apps`, the scaler uses `token`, a user's
+token that can read Actions. If signing or token creation fails, or GitHub
+denies or rate-limits an App read, the scaler logs the failure and retries
+with `token` for that organization for five minutes. Without a user token,
+the scaler reports the error and tries the App again on the next poll.
+
 Install or update them with `scripts/ci-runners/libvirt/install.sh HOST...`.
-It leaves the host's `~/.config/mf-runner-scaler/` (`config.json`, and a
-`token` that can read Actions) as it is. Running jobs go on: a VM gets its
+It leaves the host's `~/.config/mf-runner-scaler/` (`config.json`, the Apps'
+keys and `token`) as it is. Running jobs go on: a VM gets its
 files at the scaler's next round, or when it wakes, and a runner uses them
 from its next start. The previous scaler is kept as
 `~/.local/share/mf-runners/mf-runner-scaler.previous`.

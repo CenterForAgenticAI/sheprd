@@ -3,12 +3,16 @@
 use super::start::local_window;
 use crate::{
     SheprdWindow,
-    chat::{convert::Job, existing::Scope},
+    chat::{
+        ConvertError,
+        convert::{CoreJob, Job},
+        existing::Scope,
+    },
     sidebar::layout_tests::fixture_window,
     window::MockPeer,
 };
-use sheprd_client::protocol::ClientMessage as DaemonMessage;
-use std::sync::atomic::Ordering;
+use sheprd_client::{herdr::convert, protocol::ClientMessage as DaemonMessage};
+use std::sync::{atomic::Ordering, mpsc::TryRecvError};
 
 /// The scope of the window's current daemon.
 fn scope(view: &SheprdWindow) -> Scope {
@@ -30,9 +34,11 @@ fn a_move_keeps_waiting_while_the_window_stays_on_its_host(cx: &mut gpui::TestAp
             local_window(view, &peer, cx);
             let (job, _worker, cancelled) = Job::waiting("w1:p1", scope(view));
             view.chats.converting = Some(job);
+            let ended = view.report_convert();
             view.poll_chat_convert(cx);
             assert!(view.chats.converting.is_some());
             assert!(!cancelled.load(Ordering::Acquire));
+            assert!(matches!(ended.try_recv(), Err(TryRecvError::Empty)));
         })
     });
 }
@@ -121,9 +127,11 @@ fn a_stopped_agents_line_is_typed_into_its_pane(cx: &mut gpui::TestAppContext) {
             let (job, worker, _cancelled) = Job::waiting("w1:p1", scope(view));
             worker.send(Ok("the line".to_owned())).unwrap();
             view.chats.converting = Some(job);
+            let ended = view.report_convert();
             view.poll_chat_convert(cx);
             assert!(view.chats.converting.is_none());
             assert!(view.flash.is_none(), "{:?}", view.flash);
+            assert!(matches!(ended.try_recv(), Ok(Ok(()))));
         })
     });
     let typed = std::iter::repeat_with(|| peer.receive())
@@ -140,13 +148,30 @@ fn a_finished_worker_failure_is_reported_once(cx: &mut gpui::TestAppContext) {
         view.update(cx, |view, cx| {
             local_window(view, &peer, cx);
             let (job, worker, _cancelled) = Job::waiting("w1:p1", scope(view));
-            worker
-                .send(Err(sheprd_client::herdr::convert::Error::Moved.into()))
-                .unwrap();
+            worker.send(Err(convert::Error::Moved.into())).unwrap();
             view.chats.converting = Some(job);
+            let ended = view.report_convert();
             view.poll_chat_convert(cx);
             assert!(view.chats.converting.is_none());
             assert!(view.flash.is_some());
+            assert!(matches!(
+                ended.try_recv(),
+                Ok(Err(ConvertError::Convert(convert::Error::Moved)))
+            ));
+        })
+    });
+}
+
+#[gpui::test]
+fn a_core_moves_end_is_reported_too(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.chats.converting_core = Some(CoreJob::waiting_for_test().0);
+            let ended = view.report_convert();
+            view.config.features.acp_chats = false;
+            view.poll_chat_convert(cx);
+            assert!(matches!(ended.try_recv(), Ok(Err(ConvertError::Disabled))));
         })
     });
 }

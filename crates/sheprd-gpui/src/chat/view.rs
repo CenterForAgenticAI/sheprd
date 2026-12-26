@@ -42,6 +42,8 @@ mod pane_menu;
 mod panels;
 mod pinned;
 mod poll;
+mod queue;
+pub(crate) use queue::QueueOpen;
 pub(crate) mod rail;
 mod resume;
 mod rich;

@@ -18,6 +18,7 @@ mod reroute;
 mod retry;
 mod room;
 mod schedule;
+mod selected_route;
 mod tab_source;
 mod view_sync;
 
@@ -47,6 +48,8 @@ use std::{
 };
 
 /// Messages applied per pane per poll, so a burst cannot stall a frame.
+use selected_route::SelectedRoute;
+
 const POLL_BUDGET: usize = 512;
 /// How far past the viewport the entry list lays rows out.
 const OVERDRAW: f32 = 400.;
@@ -104,6 +107,8 @@ pub(crate) struct ChatPane {
     pub(crate) error: Option<String>,
     /// Thoughts shown in full.
     pub(crate) expanded: HashSet<EntryId>,
+    /// The queued prompt opened above the composer.
+    pub(crate) queue_open: Option<super::view::QueueOpen>,
     failures: u32,
     /// Prompts sent from this window, for Up and Down to recall.
     pub(crate) history: sheprd_chat_protocol::assist::History,
@@ -308,6 +313,7 @@ impl ChatPane {
             effects: Default::default(),
             error: None,
             expanded: HashSet::new(),
+            queue_open: None,
             failures: 0,
             thumb: Default::default(),
             generation: 0,
@@ -591,18 +597,6 @@ impl ChatPane {
     }
 }
 
-/// Which endpoint route owns `Surface::Herdr` lookups in [`Chats`].
-#[derive(Default)]
-enum SelectedRoute {
-    /// No window route filter set (unit tests exercising `Chats` directly).
-    #[default]
-    Any,
-    /// Only the selected endpoint's route is foreground; other hosts'
-    /// `Surface::Herdr` chats sync in the background without colliding on
-    /// `pane_id`.
-    Only(Option<super::Route>),
-}
-
 /// Every chat pane of the window's daemon, in its snapshot's order.
 #[derive(Default)]
 pub(crate) struct Chats {
@@ -646,6 +640,8 @@ pub(crate) struct Chats {
     pub(crate) extra_args: Vec<String>,
     /// The herdr-core agent moving into a chat, one at a time with the above.
     pub(crate) converting_core: Option<super::convert::CoreJob>,
+    /// Who asked for the move above and waits to hear how it ended.
+    pub(crate) convert_report: Option<super::convert::Report>,
     /// Last attachment decision logged for the daemon's focused pane.
     diagnostic: Option<diagnostics::Decision>,
     /// Exact CLI sessions already running in this connected daemon's panes.
