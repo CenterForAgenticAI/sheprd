@@ -670,6 +670,8 @@ pub(crate) struct Chats {
     pub(crate) extra_args: Vec<String>,
     /// The herdr-core agent moving into a chat, one at a time with the above.
     pub(crate) converting_core: Option<super::convert::CoreJob>,
+    /// Who asked for the move above and waits to hear how it ended.
+    pub(crate) convert_report: Option<super::convert::Report>,
     /// Last attachment decision logged for the daemon's focused pane.
     diagnostic: Option<diagnostics::Decision>,
     /// Exact CLI sessions already running in this connected daemon's panes.
