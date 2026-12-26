@@ -35,6 +35,7 @@ import org.sheprd.github.ComputerWorkspaces
 import org.sheprd.github.ConfirmedMerges
 import org.sheprd.github.HostedReview
 import org.sheprd.github.MergeMethod
+import org.sheprd.github.keeping
 import org.sheprd.github.methodKey
 import org.sheprd.github.GitHubClient
 import org.sheprd.github.GitHubPullSummary
@@ -1501,8 +1502,7 @@ class FleetController(
             // update: a sign-out counts itself first, then clears the state.
             _state.update { state ->
                 if (epoch != githubAuth.signOuts.value) return
-                val kept = if (state.mentionedPulls.size + found.size > MENTIONED_PULLS_KEPT) emptyMap() else state.mentionedPulls
-                state.copy(mentionedPulls = kept + found.associate { it.id.lowercase() to state.merges.apply(it) })
+                state.copy(mentionedPulls = state.mentionedPulls.keeping(found.map(state.merges::apply), shown = pulls))
             }
         }
     }
@@ -2160,9 +2160,6 @@ class FleetController(
     internal companion object {
         /** How often a chat's pull requests are read again while its Activity sheet shows. */
         const val MENTIONED_PULLS_REFRESH_MS = 60_000L
-
-        /** Pull requests kept that were read by address; past it only the latest chat's stay. */
-        private const val MENTIONED_PULLS_KEPT = 256
     }
 }
 

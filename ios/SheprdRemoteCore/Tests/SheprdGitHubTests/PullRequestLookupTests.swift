@@ -84,4 +84,29 @@ struct PullRequestLookupTests {
         #expect(found.isEmpty)
         #expect(transport.requests.isEmpty)
     }
+
+    private func pull(_ number: UInt64, state: GitHubPullRequest.State = .open) -> GitHubSearchPull {
+        GitHubSearchPull(host: GitHubFixtures.host, owner: "acme", repo: "app", number: number, title: "t", state: state, headRefName: "b")
+    }
+
+    /// A merged one is not read again, so making room must not drop it
+    /// while its chat shows.
+    @Test func makingRoomKeepsTheShownChatsMergedOnes() {
+        var kept = MentionedPulls()
+        let limit = UInt64(MentionedPulls.limit)
+        kept.keep([pull(1, state: .merged)] + (2...limit).map { pull($0) }, shown: [])
+        #expect(kept[target(2)] != nil)
+        kept.keep([pull(limit + 1)], shown: [target(1, owner: "Acme"), target(limit + 1)])
+        #expect(kept[target(1)]?.state == .merged)
+        #expect(kept[target(limit + 1)] != nil)
+        #expect(kept[target(2)] == nil)
+    }
+
+    @Test func aListReadReplacesAMentionedOne() {
+        var kept = MentionedPulls()
+        kept.keep([pull(1), pull(2)], shown: [])
+        kept.drop(in: PullRequestLists(mine: [pull(1)]))
+        #expect(kept[target(1)] == nil)
+        #expect(kept[target(2)] != nil)
+    }
 }

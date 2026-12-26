@@ -8,7 +8,8 @@ extension PullRequestTarget {
         return "merge-method/\(login.lowercased())/\(repositoryKey)"
     }
 
-    fileprivate var mergeKey: String { "\(repositoryKey)#\(number)" }
+    /// Its `GitHubSearchPull.id`.
+    var pullID: String { "\(repositoryKey)#\(number)" }
 }
 
 /// A short history of confirmed writes, independent of refresh order.
@@ -20,10 +21,10 @@ public struct ConfirmedMerges: Sendable {
     public mutating func record(_ target: PullRequestTarget) {
         guard !contains(target) else { return }
         if keys.count == 128 { keys.removeFirst() }
-        keys.append(target.mergeKey)
+        keys.append(target.pullID)
     }
 
-    public func contains(_ target: PullRequestTarget) -> Bool { keys.contains(target.mergeKey) }
+    public func contains(_ target: PullRequestTarget) -> Bool { keys.contains(target.pullID) }
 
     public func applying(to lists: PullRequestLists) -> PullRequestLists {
         guard !keys.isEmpty else { return lists }

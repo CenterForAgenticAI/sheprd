@@ -74,4 +74,17 @@ class GitHubListsTests {
         assertTrue(query.contains("\$repo: String!, \$p0: Int!, \$p1: Int!"))
         assertTrue(query.contains("p1: pullRequest(number: \$p1)"))
     }
+
+    @Test
+    fun makingRoomKeepsTheShownChatsMergedPulls() {
+        fun pull(number: Int, state: String = "OPEN", owner: String = "o") =
+            GitHubPullSummary(owner = owner, repo = "r", number = number.toLong(), title = "t", url = "u", state = state)
+        val full = emptyMap<String, GitHubPullSummary>()
+            .keeping(listOf(pull(1, "MERGED")) + (2..MENTIONED_PULLS_KEPT).map { pull(it) }, shown = emptyList())
+        assertEquals(MENTIONED_PULLS_KEPT, full.size)
+        val next = MENTIONED_PULLS_KEPT + 1
+        val kept = full.keeping(listOf(pull(next)), shown = listOf(pull(1, owner = "O"), pull(next)))
+        assertEquals(setOf(1L, next.toLong()), kept.values.mapTo(HashSet()) { it.number })
+        assertEquals("MERGED", kept.values.first { it.number == 1L }.state)
+    }
 }

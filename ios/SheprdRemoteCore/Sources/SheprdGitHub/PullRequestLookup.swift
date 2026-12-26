@@ -123,3 +123,33 @@ extension PullRequestReader {
         return found
     }
 }
+
+/// Pull requests read by address, by id, at most `limit`.
+public struct MentionedPulls: Sendable, Equatable {
+    static let limit = 256
+
+    private var pulls: [String: GitHubSearchPull] = [:]
+
+    public init() {}
+
+    public subscript(target: PullRequestTarget) -> GitHubSearchPull? { pulls[target.pullID] }
+
+    /// Keeps `found`. Past the limit only those in `shown` stay, the chat's
+    /// on screen: its merged ones are not read again, so dropping them
+    /// would lose their title and color.
+    public mutating func keep(_ found: [GitHubSearchPull], shown: [PullRequestTarget]) {
+        for pull in found { pulls[pull.id] = pull }
+        guard pulls.count > Self.limit else { return }
+        let ids = Set(shown.map(\.pullID))
+        pulls = pulls.filter { ids.contains($0.key) }
+    }
+
+    /// Drops those a fresher read of `lists` holds.
+    public mutating func drop(in lists: PullRequestLists) {
+        for pull in lists.mine + lists.reviewRequested { pulls[pull.id] = nil }
+    }
+
+    public mutating func apply(_ merges: ConfirmedMerges) {
+        pulls = pulls.mapValues(merges.applying(to:))
+    }
+}
