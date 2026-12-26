@@ -13,6 +13,7 @@ mod fixtures;
 mod overlap;
 mod pi;
 mod profile_roots;
+mod replaced;
 mod resume;
 mod scan_links;
 mod search;

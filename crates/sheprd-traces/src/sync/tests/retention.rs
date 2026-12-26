@@ -25,10 +25,7 @@ fn replace(a: &mut Store, dir: &tempfile::TempDir, host: &Host, root: &Root, tex
         ),
     )
     .unwrap();
-    let session = dir.path().join("session.jsonl");
-    fs::rename(tmp, &session).unwrap();
-    #[cfg(windows)]
-    renew_creation_time(&session);
+    fs::rename(tmp, dir.path().join("session.jsonl")).unwrap();
     index(
         a,
         host,
@@ -37,17 +34,6 @@ fn replace(a: &mut Store, dir: &tempfile::TempDir, host: &Host, root: &Root, tex
         NOW,
     )
     .unwrap();
-}
-
-/// NTFS gives a file that takes over a name within 15 seconds the creation
-/// time of the one it replaced, which is all the scanner knows a file by on
-/// Windows, so a longer replacement would read as an append.
-#[cfg(windows)]
-fn renew_creation_time(path: &std::path::Path) {
-    use std::os::windows::fs::FileTimesExt;
-    let times = fs::FileTimes::new().set_created(std::time::SystemTime::now());
-    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
-    file.set_times(times).unwrap();
 }
 
 fn first(store: &Store) -> String {
@@ -314,8 +300,10 @@ fn recovery_forwards_usage_and_handles_an_empty_replacement() {
 fn legacy_clock_and_sequence_checks_hold_across_snapshot_and_tail() {
     let mut a = Store::in_memory().unwrap();
     let (dir, host, root) = source(&mut a, "A", 1);
+    // Windows notices a replacement of the very same length only later.
+    let revision = |i: usize| format!("revision-{i:0width$}", width = 8 + i % 2);
     for i in 0..MAX_RECORDS + 2 {
-        replace(&mut a, &dir, &host, &root, &format!("revision-{i}"));
+        replace(&mut a, &dir, &host, &root, &revision(i));
     }
     expire(&mut a, 0, 0);
     let tx = a.connection.transaction().unwrap();
@@ -350,7 +338,7 @@ fn legacy_clock_and_sequence_checks_hold_across_snapshot_and_tail() {
             break;
         }
     }
-    assert_eq!(texts, [format!("revision-{}", MAX_RECORDS + 1)]);
+    assert_eq!(texts, [revision(MAX_RECORDS + 1)]);
     assert_eq!(first(&downstream), texts[0]);
     tx.commit().unwrap();
     replace(&mut a, &dir, &host, &root, "tail");

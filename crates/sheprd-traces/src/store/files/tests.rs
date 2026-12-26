@@ -43,6 +43,7 @@ fn seed_session(store: &mut Store, seed: Seed<'_>) {
     let cursor = Cursor {
         session_id: format!("{}:{}", seed.host.id, seed.id),
         ident: format!("ident-{}", seed.id),
+        file_id: None,
         offset: 1,
         parser,
         counted: true,
@@ -375,6 +376,7 @@ fn real_parser_preserves_home_redacted_and_large_write_paths_and_skips_failed_ed
             cursor: &Cursor {
                 session_id: "h1:claude-1".into(),
                 ident: "c1".into(),
+                file_id: None,
                 offset: 4,
                 parser: claude_parser,
                 counted: true,
@@ -393,6 +395,7 @@ fn real_parser_preserves_home_redacted_and_large_write_paths_and_skips_failed_ed
             cursor: &Cursor {
                 session_id: "h1:codex-1".into(),
                 ident: "x1".into(),
+                file_id: None,
                 offset: 3,
                 parser: codex_parser,
                 counted: true,

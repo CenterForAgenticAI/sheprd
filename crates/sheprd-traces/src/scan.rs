@@ -23,7 +23,10 @@ use std::{
 use uuid::Uuid;
 
 mod backfill;
+mod identity;
 mod open;
+
+use identity::{file_id, ident, replaced};
 
 /// The most bytes read from one file in one scan; the rest waits.
 const CHUNK: u64 = 32 * 1024 * 1024;
@@ -194,6 +197,7 @@ fn prepare_file(
         return Ok(None);
     }
     let ident = ident(&metadata);
+    let file_id = file_id(&handle);
     let saved = match pending {
         Some(cursor) => Some(cursor.clone()),
         None => reader.cursor(&host.id, &key)?,
@@ -204,12 +208,16 @@ fn prepare_file(
         .map(|cursor| (cursor.ident.clone(), cursor.offset));
     let restart = saved
         .as_ref()
-        .is_some_and(|cursor| cursor.ident != ident || cursor.offset > metadata.len());
+        .is_some_and(|c| replaced(c, &ident, file_id.as_deref()) || c.offset > metadata.len());
     let mut cursor = match saved {
-        Some(cursor) if !restart => cursor,
+        Some(cursor) if !restart => Cursor {
+            file_id: file_id.or(cursor.file_id),
+            ..cursor
+        },
         _ => Cursor {
             session_id: session_id(&host.id, agent, path),
             ident,
+            file_id,
             offset: 0,
             parser: Parser::new(),
             counted: true,
@@ -469,22 +477,6 @@ fn session_id(host_id: &str, agent: AgentKind, path: &Path) -> String {
     )
     .hyphenated()
     .to_string()
-}
-
-#[cfg(unix)]
-fn ident(metadata: &Metadata) -> String {
-    use std::os::unix::fs::MetadataExt;
-    format!("{}:{}", metadata.dev(), metadata.ino())
-}
-
-#[cfg(not(unix))]
-fn ident(metadata: &Metadata) -> String {
-    // Without inodes, a file is known by when it was created.
-    metadata
-        .created()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or_else(String::new, |time| time.as_nanos().to_string())
 }
 
 /// Collects `*.jsonl` files under `dir`, `depth` levels down, never

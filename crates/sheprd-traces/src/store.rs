@@ -1,5 +1,6 @@
 //! The index, open: the schema, writes from a scan, and the reads the CLI
 //! and the app need (sessions, events, activity).
+mod file_ids;
 mod files;
 mod habits;
 mod overlap;
@@ -126,6 +127,8 @@ pub(crate) struct Cursor {
     /// The file's identity (device and inode where known); a new one means
     /// the file was replaced and is read again from the start.
     pub ident: String,
+    /// The file's lasting number, on systems where `ident` can repeat.
+    pub file_id: Option<String>,
     pub offset: u64,
     pub parser: Parser,
     /// Whether the file's usage was counted from its start; a cursor kept
@@ -452,6 +455,7 @@ impl Store {
         row.map(|(session_id, ident, offset, parser, counted)| {
             Ok(Cursor {
                 session_id,
+                file_id: file_ids::read(&self.connection, host_id, path, &ident)?,
                 ident,
                 offset: u64::try_from(offset).unwrap_or_default(),
                 parser: serde_json::from_str(&parser).map_err(Error::State)?,
@@ -757,6 +761,10 @@ fn apply_one(transaction: &Transaction<'_>, update: &Update<'_>, replicate: bool
             serde_json::to_string(&update.cursor.parser).map_err(Error::State)?,
         ],
     )?;
+    if let Some(file_id) = &update.cursor.file_id {
+        let ident = &update.cursor.ident;
+        file_ids::save(transaction, &update.host.id, update.path, ident, file_id)?;
+    }
     Ok(added)
 }
 
