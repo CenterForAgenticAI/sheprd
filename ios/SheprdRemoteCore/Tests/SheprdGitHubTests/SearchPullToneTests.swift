@@ -16,7 +16,14 @@ struct SearchPullToneTests {
     @Test func lifecycleComesFirst() throws {
         #expect(try Self.pull(state: .merged, checks: .init(failing: 1)).tone == .merged)
         #expect(try Self.pull(state: .closed).tone == .attention)
-        #expect(try Self.pull(draft: true, checks: .init(failing: 1)).tone == .other)
+        #expect(try Self.pull(state: .unknown).tone == .other)
+    }
+
+    /// As on the desktop: gray only means an unknown state.
+    @Test func aDraftIsTonedByItsChecksAndReview() throws {
+        #expect(try Self.pull(draft: true, checks: .init(failing: 1)).tone == .attention)
+        #expect(try Self.pull(draft: true, checks: .init(pending: 1)).tone == .waiting)
+        #expect(try Self.pull(draft: true, checks: .init(passed: 1)).tone == .ready)
     }
 
     @Test func failingChecksOrRequestedChangesNeedAttention() throws {
