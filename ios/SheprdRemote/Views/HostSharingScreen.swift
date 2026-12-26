@@ -151,7 +151,7 @@ struct HostSharingScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let image, imageID == watching, visible {
-                ZoomableImage(image: image, tapped: {}, closed: { expanded = false }).privacySensitive()
+                ZoomableImage(picture: DecodedPicture(image: image), tapped: {}, closed: { expanded = false }).privacySensitive()
             } else {
                 picture.foregroundStyle(.white)
             }

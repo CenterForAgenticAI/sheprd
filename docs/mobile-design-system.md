@@ -144,6 +144,10 @@ animations follow it, and custom loops must check it. Under Reduce Motion:
 - The working orbit holds still and shows its static arc.
 - Nothing animates into or out of a blur.
 - Message effects play as their static end state.
+- A GIF or other animated picture holds its first frame on Android. iOS has
+  its own setting for these, Auto-Play Animated Images, and follows that
+  (`accessibilityPlayAnimatedImages`). Otherwise animated pictures loop
+  without end in the chat, its full-screen viewer, and the Library.
 
 
 ## Type roles
