@@ -78,6 +78,13 @@ jobs:
       - name: Clean the self-hosted checkout but keep Cargo's target directory
         if: runner.environment == 'self-hosted'
         run: bash scripts/ci-clean-self-hosted.sh
+      # A runner registered again looks in the system's folders first, where
+      # python3 is Apple's 3.9: the steps below need 3.11 or later.
+      - name: Look for tools in Homebrew first
+        if: runner.environment == 'self-hosted' && runner.os == 'macOS'
+        run: |
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          /opt/homebrew/bin/python3 -c 'import sys, tomllib; print(sys.version)'
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
