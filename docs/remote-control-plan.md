@@ -524,6 +524,11 @@ phone never disturbs the desktop's layout.
     (`Request::Read`) every five seconds and a connected machine's by
     running `sheprd-remote-control read [--offer]` over SSH every 30, a
     change going at once. Without a daemon nothing is unread there.
+- **Agent rows on the desktop.** Sheprd's Mobile Agent View draws the rows a
+  phone's Home does. The daemon answers `Request::AgentRows` from the home it
+  sends phones; a connected machine is asked by running
+  `sheprd-remote-control rows` over SSH. Both are read as often as read marks
+  are, and a second after an agent there changes state.
 - **WSL distributions.** A distribution saved as a device on a Windows
   computer is part of that computer, not another machine: it sleeps with it,
   and a phone usually cannot reach its network. So the Windows daemon follows

@@ -1,4 +1,4 @@
--- The Settled Stream's composer, pinned under the list: what to ask a new
+-- The Mobile Agent View's composer, pinned under the list: what to ask a new
 -- agent, and in which project and on which host. Sending opens the New
 -- worktree window filled in, where the agent and the rest are chosen.
 
@@ -147,7 +147,7 @@ return component {
 	category = "Sheprd",
 	icon = "message-square-plus",
 	description = "Asks a new agent from under the agent list: a prompt, the project and the host; sending opens the New worktree window filled in.",
-	when = "At the bottom of the Settled Stream.",
+	when = "At the bottom of the Mobile Agent View.",
 	props = {
 		["prompt"] = "what was typed",
 		["sheprd"] = "`app.sheprd`, for its projects and hosts",
@@ -192,7 +192,7 @@ return component {
 			ui.input {
 				id = "settled-composer",
 				value = props.prompt or "",
-				placeholder = if project then `Ask a new agent in {project}…` else "Open a project to start agents here",
+				placeholder = if project then "Ask anything…" else "Open a project to start agents here",
 				multiline = true,
 				rows = 1,
 				max_rows = 6,

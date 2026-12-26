@@ -642,7 +642,9 @@ data class AgentMessage(
                 .filter { NextStep.fromLine(it) == null }
                 .map { ActionButton.fromLine(it)?.label ?: it }
             val tokens = ActionButton.labelsIn(kept.joinToString(" ")).split(Regex("\\s+"))
-            val flattenedNext = tokens.indexOf(NextStep.DIRECTIVE)
+            val flattenedNext = tokens.indexOfFirst {
+                it == NextStep.DIRECTIVE || it.startsWith("${NextStep.DIRECTIVE}[")
+            }
             val words = (if (flattenedNext >= 0) tokens.take(flattenedNext) else tokens).filter { token ->
                 token.isNotEmpty() &&
                     token != ":::" &&

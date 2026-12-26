@@ -11,9 +11,9 @@ use crate::{
     SheprdWindow,
     control::protocol::{
         Caller, ErrorCode, Response,
-        settings::{CliUpdateAgentInfo, IntegrationInfo, Reply},
+        settings::{CliUpdateAgentInfo, IntegrationInfo, Reply, UpdatePassword},
     },
-    updater::{State, Updater},
+    updater::{Progress, State, Updater},
 };
 use gpui::App;
 use std::time::Duration;
@@ -31,6 +31,13 @@ pub(super) fn describe(state: &State) -> (&'static str, Option<String>, Option<&
         State::Ready { version } => ("ready", None, Some(version)),
         State::Installing => ("installing", None, None),
         State::Homebrew { version, .. } => ("homebrew", None, Some(version)),
+        // Another Sheprd asks for this computer's password on these.
+        State::Upgrading {
+            detail: Progress::Approve,
+        } => ("authorizing", Some(Progress::Approve.to_string()), None),
+        State::Upgrading {
+            detail: Progress::Rejected,
+        } => ("rejected", Some(Progress::Rejected.to_string()), None),
         State::Upgrading { detail } => ("upgrading", Some(detail.to_string()), None),
         State::Restart { version } => ("restart", None, Some(version)),
         State::Restarting => ("restarting", None, None),
@@ -87,7 +94,13 @@ pub(super) fn update(cx: &mut App) -> Response {
 /// that reached this machine over SSH, and the updater is stepped through
 /// download, install, and restart. A caller in one of this app's panes or
 /// terminals is an agent here, which must not approve the update itself.
-pub(super) fn install_update(caller: &Caller, confirmed: bool, cx: &mut App) -> Response {
+pub(super) fn install_update(
+    caller: &Caller,
+    confirmed: bool,
+    password: Option<UpdatePassword>,
+    remember: bool,
+    cx: &mut App,
+) -> Response {
     let Some(handle) = updater_window(cx) else {
         return no_window();
     };
@@ -122,6 +135,21 @@ pub(super) fn install_update(caller: &Caller, confirmed: bool, cx: &mut App) -> 
             "Only the Sheprd that connects to this machine can confirm its update; \
              run `sheprd update install` to ask here",
         );
+    }
+    if let Some(password) = password {
+        let credential = crate::updater::Credential::new(
+            zeroize::Zeroizing::new(password.expose().to_owned()),
+            remember,
+        );
+        let Some(credential) = credential else {
+            return Response::error(
+                ErrorCode::InvalidRequest,
+                "The password is empty or spans lines",
+            );
+        };
+        // The install running now takes it at once; one about to start
+        // takes it when it asks.
+        let _ = handle.read_with(cx, |view, _| view.updater.authorize(credential));
     }
     if !crate::remote::Supervisor::request_update(cx) {
         return Response::error(

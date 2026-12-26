@@ -37,6 +37,18 @@ import Testing
         #expect(next("Done.\n   ::next\tRun it  ") == "Run it")
     }
 
+    @Test func aBracketedSuggestionReadsTheSame() {
+        let text = "Ready.\n\n::next[Merge the plan]\n::next[ Fix [a] and [b] ]"
+        #expect(nexts(text) == ["Merge the plan", "Fix [a] and [b]"])
+        #expect(!shown(text).contains("::next"))
+        for line in ["::next[", "::next[]", "::next[Merge the", "::next[Merge] it"] {
+            #expect(nexts(line) == [], "\(line)")
+            #expect(!shown(line).contains("::next"), "\(line)")
+        }
+        #expect(next("::next [WIP] Push") == "[WIP] Push")
+        #expect(AgentMessage.rowLine("Ready. ::next[Merge the plan] ::next[Wait]") == "Ready.")
+    }
+
     @Test func upToThreeAreOfferedInTheOrderWritten() {
         let text = "Tests pass.\n::next Commit and open a PR\n::next Run it 50 times to confirm\n::next Apply the fix to iOS too"
         #expect(nexts(text) == ["Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"])

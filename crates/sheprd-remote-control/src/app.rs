@@ -3,6 +3,7 @@
 //! QR code. Nothing here needs Tokio or GPUI; the app runs the blocking
 //! parts off its UI thread and draws the rest.
 
+pub mod agent_rows;
 pub mod config;
 pub mod edited;
 pub mod enroll;

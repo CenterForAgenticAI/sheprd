@@ -7,6 +7,7 @@ use crate::{
 use sheprd_client::ConnectTarget;
 
 mod batch;
+mod password;
 
 fn seed(view: &mut SheprdWindow, start: Instant) -> Machine {
     let target = ConnectTarget::Ssh {

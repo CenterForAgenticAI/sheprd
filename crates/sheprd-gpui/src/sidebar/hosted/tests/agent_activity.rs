@@ -200,3 +200,50 @@ fn hosted_agents_surface_live_chat_title_and_activity_and_invalidate_stamp_selec
         assert_eq!(p0["title"], "Details panel polish");
     });
 }
+
+/// A transcript kept after its connection dropped may be older than what the
+/// daemon says of the same chat, so only an attached one is drawn over it.
+#[gpui::test]
+fn a_chat_that_lost_its_connection_leaves_its_daemons_row(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    view.update(cx, |view, cx| {
+        view.config.features.moonframe_layouts = true;
+        view.live.snapshot = Some(Arc::new(crate::sidebar::layout_tests::snapshot(2)));
+        let row = serde_json::from_value(serde_json::json!({
+            "pane": "p0", "title": "Fix it", "preview": "From the daemon",
+            "state": "idle", "status": "idle",
+        }))
+        .unwrap();
+        crate::agent_rows::AgentRowSets::answer_for_tests(
+            cx,
+            crate::endpoint::LOCAL,
+            sheprd_remote_control::control::agent_rows::AgentRows {
+                computer: "framework".into(),
+                rows: vec![row],
+            },
+        );
+        let mut transcript = Transcript::new("Claude");
+        transcript.status = Status::Idle;
+        transcript.entries.push(Entry {
+            id: EntryId(1),
+            kind: EntryKind::Agent {
+                text: "From the chat".into(),
+            },
+        });
+        attach_chat(view, "p0", transcript);
+        let preview = |view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>| {
+            let state = view.hosted_state(cx);
+            let agents = state.main["agents"].as_array().unwrap();
+            let agent = agents.iter().find(|agent| agent["pane"] == "p0").unwrap();
+            agent["row"]["preview"].clone()
+        };
+        assert_eq!(preview(view, cx), "From the chat");
+
+        let attached = view.hosted_stamp(cx);
+        let chat = view.chats.pane_mut("p0").unwrap();
+        chat.session.lost(&crate::chat::Error::NotAttached);
+        assert!(chat.session.synced(), "its transcript is kept");
+        assert!(view.hosted_stamp(cx) != attached, "the loss is drawn");
+        assert_eq!(preview(view, cx), "From the daemon");
+    });
+}

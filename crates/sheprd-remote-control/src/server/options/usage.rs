@@ -20,6 +20,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control shortcuts [--offer] [--state-dir DIR] [< SHORTCUTS.json]
        sheprd-remote-control favorites [--offer] [--state-dir DIR] [< CHANGE.json]
        sheprd-remote-control read [--offer] [--state-dir DIR] [< CHANGE.json]
+       sheprd-remote-control rows [--state-dir DIR]
        sheprd-remote-control relays [--offer] [--state-dir DIR] [< RELAYS.json]
        sheprd-remote-control fleet apply [--state-dir DIR] < APPLY.json
        sheprd-remote-control fleet bundle --fleet ID [--auto] [--state-dir DIR]

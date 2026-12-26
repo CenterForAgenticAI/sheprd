@@ -302,7 +302,7 @@ fn the_worktrees_header_switches_views_and_keeps_sidebar_toggle() {
 }
 
 /// Switching Moonframe window layout from Classic / Three-Pane to a layout that
-/// does not use the Workspaces sidebar (such as Settled Stream) unmounts
+/// does not use the Workspaces sidebar (such as Mobile Agent View) unmounts
 /// `worktrees` so its view/grouping switcher disappears cleanly.
 #[test]
 fn switching_to_settled_stream_hides_worktrees_view_switcher() {
@@ -337,7 +337,7 @@ fn switching_to_settled_stream_hides_worktrees_view_switcher() {
     let settled_shell = format!("{:?}", workspace.shell().view());
     assert!(
         !settled_shell.contains("Mount(\"worktrees\")"),
-        "Settled Stream should hide the worktrees view switcher"
+        "Mobile Agent View should hide the worktrees view switcher"
     );
 }
 

@@ -1,6 +1,9 @@
 //! Command-line options, parsed from OS strings before any runtime starts.
 
+mod edited;
+
 use crate::{app::config::ActivityDetail, push::Privacy, relay_label::RelayLabel};
+use edited::parse_edited;
 use std::{
     ffi::OsString,
     net::{IpAddr, Ipv6Addr},
@@ -212,6 +215,11 @@ pub enum Invocation {
         state_dir: Option<PathBuf>,
         offer: bool,
     },
+    /// Prints this computer's agents as phones list them
+    /// (`control::agent_rows`); nothing when no daemon runs.
+    Rows {
+        state_dir: Option<PathBuf>,
+    },
     /// Reads this computer's text shortcuts, offering any given on standard
     /// input.
     Shortcuts {
@@ -400,6 +408,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
             return parse_edited(args, |state_dir, offer| Invocation::Read {
                 state_dir,
                 offer,
+            });
+        }
+        Some("rows") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::Rows { state_dir },
+                other => other,
             });
         }
         Some("relays") => {
@@ -820,28 +834,6 @@ fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, P
         _ => return Err(ParseError::Unknown(verb)),
     };
     Ok(Invocation::Fleet { state_dir, action })
-}
-
-/// `tags`, `shortcuts`, `favorites`, `read`, or `relays`, then `[--offer] [--state-dir DIR]`, as `made`.
-fn parse_edited(
-    mut args: impl Iterator<Item = OsString>,
-    made: fn(Option<PathBuf>, bool) -> Invocation,
-) -> Result<Invocation, ParseError> {
-    let (mut state_dir, mut offer) = (None, false);
-    while let Some(arg) = args.next() {
-        let name = arg.to_str().unwrap_or_default().to_owned();
-        match name.as_str() {
-            "--state-dir" => {
-                state_dir = Some(PathBuf::from(
-                    args.next().ok_or(ParseError::Missing("--state-dir"))?,
-                ));
-            }
-            "--offer" => offer = true,
-            "-h" | "--help" => return Ok(Invocation::Help),
-            _ => return Err(ParseError::Unknown(name)),
-        }
-    }
-    Ok(made(state_dir, offer))
 }
 
 /// The computer's name as its owner knows it.

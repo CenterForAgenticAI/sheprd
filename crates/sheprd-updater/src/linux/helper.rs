@@ -7,17 +7,18 @@ use std::{
 };
 
 pub(super) const FLAG: &str = "--herdr-install-package";
-const ROOT_FLAG: &str = "--herdr-install-package-root";
+pub(super) const ROOT_FLAG: &str = "--herdr-install-package-root";
 const LIMIT: u64 = 128 * 1024;
 
 mod privileged;
 
-pub(super) fn elevated_command(stage: &Path) -> Result<Command> {
-    privileged::trusted_executable()?;
-    Ok(authorization_command(stage))
+/// Whether the installed executable root would run is the package's own.
+pub(super) fn trusted_executable() -> Result<()> {
+    privileged::trusted_executable()
 }
 
-fn authorization_command(stage: &Path) -> Command {
+/// The system authentication prompt, then the fixed installed verifier as root.
+pub(super) fn authorization_command(stage: &Path) -> Command {
     let mut command = sheprd_client::new_command("/usr/bin/pkexec");
     command
         .args([SYSTEM_EXECUTABLE, ROOT_FLAG])
@@ -119,12 +120,14 @@ fn apply_request(stage: &Path, key: &str) -> Result<()> {
         signature: request.signature,
         notes: String::new(),
     };
+    let credentials = elevate::credentials();
     let result = apply(
         &package,
         &offer,
         stage,
         key,
         &AtomicBool::new(false),
+        &credentials,
         |detail| {
             // A closed GUI must never turn progress output into a panic/SIGPIPE.
             let _ = writeln!(std::io::stdout(), "{detail}");
@@ -133,6 +136,7 @@ fn apply_request(stage: &Path, key: &str) -> Result<()> {
     // Remove only our known files, never recursively erase an argument path.
     let _ = fs::remove_file(stage.join(&offer.asset.name));
     let _ = fs::remove_file(stage.join("request.json"));
+    let _ = fs::remove_file(stage.join(elevate::REMEMBER));
     let _ = fs::remove_dir(stage);
     result
 }

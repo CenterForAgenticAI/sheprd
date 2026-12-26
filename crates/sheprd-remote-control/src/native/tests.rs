@@ -5,6 +5,7 @@ use sheprd_client::protocol::AgentStatus;
 
 mod activity_fixture;
 mod agent_name;
+mod agent_rows;
 mod changed_homes;
 mod chat_backend;
 mod chat_title;

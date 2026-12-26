@@ -121,6 +121,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) _agent_favorites: Subscription,
     pub(crate) _agent_guidance: Subscription,
     pub(crate) _agent_read: Subscription,
+    pub(crate) _agent_rows: Subscription,
     pub(crate) _appearance: Subscription,
     pub(crate) _browser_tabs: Subscription,
     /// Another window may keep or send a draft this one marks.

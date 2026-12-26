@@ -274,6 +274,18 @@ fn favorites_read_or_take_a_change() {
 }
 
 #[test]
+fn rows_only_reads() {
+    assert_eq!(
+        parse(args(&["rows", "--state-dir", "/s"])).unwrap(),
+        Invocation::Rows {
+            state_dir: Some("/s".into()),
+        }
+    );
+    assert!(parse(args(&["rows", "--offer"])).is_err());
+    assert!(USAGE.contains("rows [--state-dir DIR]"));
+}
+
+#[test]
 fn read_reads_or_takes_a_change() {
     assert_eq!(
         parse(args(&["read"])).unwrap(),

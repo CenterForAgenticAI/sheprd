@@ -205,7 +205,11 @@ pub enum Error {
         "Package installation was not authorized. Retry and approve the system authentication prompt"
     )]
     PackageAuthorization,
-    #[error("The package helper must be authorized through PolicyKit for a non-root user")]
+    #[error(
+        "No one approved the package installation in time. Retry, then approve the system authentication prompt on this computer or send its password from the Sheprd that asked"
+    )]
+    AuthorizationTimeout,
+    #[error("The package helper must be authorized through PolicyKit or sudo for a non-root user")]
     PackageElevation,
     #[error(
         "Package updates require a trusted root-owned /usr/bin/herdr-gpui and root-owned installer storage"

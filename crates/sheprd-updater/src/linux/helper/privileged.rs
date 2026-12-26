@@ -7,6 +7,8 @@ use std::{fs::File, os::unix::fs::MetadataExt, path::Component};
 
 const STORAGE: &str = "/var/cache";
 
+mod polkit;
+
 /// Traverse without following any links, holding each directory open while
 /// opening its child. Checking paths with lstat then reopening would race.
 fn directory(path: &Path, trusted: bool) -> Result<File> {
@@ -115,16 +117,29 @@ pub(super) fn apply_request(stage: &Path, key: &str) -> Result<()> {
     if !rustix::process::geteuid().is_root() {
         return Err(Error::PackageElevation);
     }
-    let uid = env::var("PKEXEC_UID")
-        .ok()
+    // pkexec names the user it authenticated; sudo, which clears the
+    // environment it was given, names its own.
+    let uid = ["PKEXEC_UID", "SUDO_UID"]
+        .into_iter()
+        .find_map(|name| env::var(name).ok())
         .and_then(|uid| uid.parse::<u32>().ok())
         .filter(|uid| *uid != 0)
         .ok_or(Error::PackageElevation)?;
     if env::current_exe()? != Path::new(SYSTEM_EXECUTABLE) {
         return Err(Error::UnsafePackageHelper);
     }
+    // The authentication is over: the helper that started this may no
+    // longer stop it.
+    let _ = writeln!(std::io::stdout(), "{}", Progress::Authorized);
     trusted_executable()?;
     let source_stage = open_stage(stage, uid)?;
+    if regular_file(&source_stage, elevate::REMEMBER, uid).is_ok() {
+        // Updates still install when the rule cannot be written; the
+        // prompt then simply comes back next time.
+        if let Err(error) = polkit::allow(uid) {
+            let _ = writeln!(std::io::stdout(), "{error}");
+        }
+    }
     // Read and authenticate again AFTER authorization. The unprivileged
     // process's earlier checks cannot vouch for bytes it can still replace.
     let (request, manifest) = decode_request(

@@ -1,6 +1,6 @@
 -- The shared Spaces list and a local project-group view, owned by layouts that
 -- mount the `worktrees` sidebar (Classic, Three-Pane, and custom layouts using
--- Worktrees). Switching to a layout without `worktrees` (such as Settled Stream
+-- Worktrees). Switching to a layout without `worktrees` (such as Mobile Agent View
 -- or Project Dock) hides this header and switcher automatically.
 local SHEPRD = "provider:sheprd"
 

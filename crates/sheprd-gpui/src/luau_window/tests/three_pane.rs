@@ -696,7 +696,7 @@ fn moonframe_layouts_defaults_off_to_classic_shell_and_enables_live() {
     let mut off_texts = Vec::new();
     texts(off_view, &mut off_texts);
     assert!(
-        !off_texts.contains(&"Three-Pane") && !off_texts.contains(&"Settled Stream"),
+        !off_texts.contains(&"Three-Pane") && !off_texts.contains(&"Mobile Agent View"),
         "expected layout switcher to stay hidden while moonframe_layouts is off, got: {off_texts:?}"
     );
     let mut off_regions = Vec::new();
