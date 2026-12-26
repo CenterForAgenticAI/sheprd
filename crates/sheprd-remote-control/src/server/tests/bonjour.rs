@@ -1,7 +1,7 @@
 //! What the daemon advertises over Bonjour, and turning it off.
 
 use super::*;
-use crate::server::bonjour::{SERVICE, host_name, is_routable, is_virtual, txt};
+use crate::server::bonjour::{SERVICE, host_name, is_lan, is_routable, is_virtual, txt};
 
 const FP: &str = "9E:92:A0:DF:1C:E0:96:7E:C3:4C:0C:01:46:00:5F:BC:51:65:43:30:E7:D2:6E:C9:B5:80:50:55:75:5E:24:F6";
 
@@ -79,6 +79,28 @@ fn virtual_interfaces_are_not_advertised_on() {
         "wlp5s0",
     ] {
         assert!(!is_virtual(name), "{name}");
+    }
+}
+
+#[test]
+fn a_bridge_with_a_physical_port_is_the_lan_whatever_its_name() {
+    let sysfs = tempfile::tempdir().unwrap();
+    let port = |bridge: &str, port: &str, physical: bool| {
+        let port = sysfs.path().join(bridge).join("brif").join(port);
+        std::fs::create_dir_all(&port).unwrap();
+        if physical {
+            std::fs::write(port.join("device"), "").unwrap();
+        }
+    };
+    port("bridge0", "enp6s0", true);
+    port("bridge0", "vnet1", false);
+    port("br-lan", "eth0", true);
+    port("br-3f2a91c07d1e", "veth12ab34c", false);
+    for name in ["bridge0", "br-lan", "eth0"] {
+        assert!(is_lan(name, sysfs.path()), "{name}");
+    }
+    for name in ["br-3f2a91c07d1e", "virbr0", "vnet1"] {
+        assert!(!is_lan(name, sysfs.path()), "{name}");
     }
 }
 

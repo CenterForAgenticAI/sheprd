@@ -5,9 +5,9 @@
 //! only then. Advertising is a convenience: a failure is logged and the
 //! daemon carries on.
 
-use crate::{auth::nearby::fingerprint_bytes, web::State};
+use crate::{app::firewalld::bridge_reaches_outside, auth::nearby::fingerprint_bytes, web::State};
 use mdns_sd::{IfKind, IfPredicate, ServiceDaemon, ServiceInfo};
-use std::{net::IpAddr, sync::Arc, time::Duration};
+use std::{net::IpAddr, path::Path, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
 pub(super) const SERVICE: &str = "_herdr-remote._tcp.local.";
@@ -42,7 +42,7 @@ const MAX_LABEL: usize = 63;
 
 /// How the names of interfaces that lead to no LAN begin, in lowercase:
 /// virtual machines, containers, VPNs, and Apple's device-to-device links.
-/// `br0` is not here: a host that bridges its LAN has its address there.
+/// A bridge named like these may still join the LAN ([`is_lan`]).
 const VIRTUAL_INTERFACES: &[&str] = &[
     // keep-sorted start
     "anpi",
@@ -97,8 +97,17 @@ pub(super) fn host_name(computer: &str) -> String {
     format!("{label}{HOST_SUFFIX}.local.")
 }
 
-/// Whether the interface called `name` is virtual, so nothing on the LAN
-/// reaches this computer through it.
+/// Where Linux describes its network interfaces.
+const SYSFS: &str = "/sys/class/net";
+
+/// Whether the LAN reaches this computer through the interface called `name`:
+/// one not named as virtual, or a bridge that Linux, at `sysfs`, says has a
+/// physical port, whatever its name (`bridge0`, `br-lan`).
+pub(super) fn is_lan(name: &str, sysfs: &Path) -> bool {
+    !is_virtual(name) || bridge_reaches_outside(&sysfs.join(name))
+}
+
+/// Whether `name` is one virtual interfaces are given.
 pub(super) fn is_virtual(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     // Hyper-V names the host's side of every switch `vEthernet (SWITCH)`. An
@@ -129,7 +138,7 @@ pub(super) fn is_routable(ip: IpAddr) -> bool {
 fn responder() -> mdns_sd::Result<ServiceDaemon> {
     let daemon = ServiceDaemon::new()?;
     daemon.disable_interface(IfKind::Predicate(IfPredicate::new(|interface| {
-        is_virtual(&interface.name)
+        !is_lan(&interface.name, Path::new(SYSFS))
     })))?;
     Ok(daemon)
 }
@@ -140,7 +149,7 @@ fn responder() -> mdns_sd::Result<ServiceDaemon> {
 fn with_lan_addresses(info: ServiceInfo) -> ServiceInfo {
     let mut info = info.enable_addr_auto();
     info.set_interfaces(vec![IfKind::Predicate(IfPredicate::new(|interface| {
-        !is_virtual(&interface.name) && is_routable(interface.ip())
+        is_lan(&interface.name, Path::new(SYSFS)) && is_routable(interface.ip())
     }))]);
     info
 }

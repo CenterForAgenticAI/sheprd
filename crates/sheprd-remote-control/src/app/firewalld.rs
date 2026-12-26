@@ -736,7 +736,7 @@ fn arrives_from_outside(name: &str) -> bool {
 /// `bridge/` entry — reaches the outside network: a port backed by real
 /// hardware has a `device` entry, a virtual port — a container's `veth`, a
 /// VM's `tap` — has none. A bridge with no readable ports reaches nothing.
-fn bridge_reaches_outside(sysfs: &Path) -> bool {
+pub(crate) fn bridge_reaches_outside(sysfs: &Path) -> bool {
     let Ok(ports) = fs::read_dir(sysfs.join("brif")) else {
         return false;
     };

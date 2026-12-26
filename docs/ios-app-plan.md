@@ -861,7 +861,8 @@ while a pairing dialog is open (`0` otherwise).
   name of its own, `HOST-sheprd.local`, so it never contends with the
   system's responder for `HOST.local`. The certificate lists both names. It
   publishes the LAN interfaces' addresses only: none of a virtual machine,
-  container, or VPN interface, and no link-local ones, which need a scope ID.
+  container, or VPN interface (a Linux bridge with a physical port counts as
+  LAN), and no link-local ones, which need a scope ID.
 - `--no-bonjour` turns the daemon's advertising off.
 
 Shared vectors (`Fixtures/nearby/*.json`) fix every key and nonce and
