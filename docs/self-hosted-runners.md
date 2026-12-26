@@ -176,10 +176,14 @@ scripts/ci-runners/runners.sh status m4-pro-1.local
   Python on macOS, with `just`, XcodeGen and SwiftLint, build tools and an
   8 GB swap file on Ubuntu, the runner's `.path` and `.env`, and the job-started hook (see Trust). A
   runner busy with a job is not restarted, so it picks the hook up only at
-  the next `setup`. On macOS it also selects Xcode 27 or later, accepts its
-  license and downloads its iOS platform where these are missing, and fails
-  for a VM without such an Xcode: that needs an image that has it, or a copy
-  from another Mac. The Ubuntu image has no swap, and one
+  the next `setup`. On a busy Mac, setup reports that Xcode preparation
+  was deferred. Rerun it when idle. After verifying the hook, setup stops
+  the Mac runner, keeps a selected Xcode 27 or later or finds one in
+  `/Applications`, accepts its license and downloads the iOS platform if
+  missing. If preparation fails, the runner stays disabled. Install Xcode
+  if necessary and rerun `setup`. A failed setup skips subsequent changes
+  to that VM and returns a nonzero status.
+  The Ubuntu image has no swap, and one
   compiler process of the app takes over 5 GB: without swap the kernel kills
   compilers, and the Tart guest agent with them.
 - `warm` builds `main` once in the runner's own checkout with the commands
@@ -187,6 +191,7 @@ scripts/ci-runners/runners.sh status m4-pro-1.local
   only what changed. The runner stays stopped until the build ends, and the
   build refuses to start if it cannot stop it. Keep those commands in step
   with `ci.yml`. The build runs detached inside the VM, logging to `~/sheprd-ci-warm.log` there, and skips a runner that is running a job.
+  On macOS, it also skips offline runners.
 - `status` prints each VM's size, whether its runner runs, and how its last
   warm build ended; `wait` waits for warm builds to end first.
 
