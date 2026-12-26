@@ -184,7 +184,7 @@ mcp = ["dep:sheprd-mcp"]
 # provides `Window::render_to_image`, so `--capture` needs no screen-recording
 # permission. GitHub's test support seeds pull requests the rich-chat fixture
 # shows.
-mockup = ["gpui_platform/test-support", "sheprd-github/test-support"]
+mockup = ["gpui_platform/test-support", "sheprd-github/test-support", "sheprd-vcs/test-support"]
 # With `moonframe_window = true` under `[features]`, a plain launch opens
 # the window Moonframe lays out from the Luau in `moonframe/app`.
 # Release builds include the compiled layout, with
