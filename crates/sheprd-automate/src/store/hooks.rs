@@ -9,7 +9,7 @@
 //! A repository's own webhook, which only sends nudges, is a row here too:
 //! its path is [`REPOSITORY`] and `owner/name`, which no script's can be.
 
-use super::{RunRow, Store};
+use super::{AgentRow, RunRow, Store};
 use crate::Result;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{OptionalExtension, params};
@@ -42,6 +42,12 @@ ALTER TABLE hook_deliveries ADD COLUMN missed TEXT;
 ALTER TABLE hook_deliveries ADD COLUMN found TEXT;
 ALTER TABLE runs ADD COLUMN hook TEXT;
 CREATE INDEX IF NOT EXISTS runs_by_webhook ON runs (id) WHERE hook IS NOT NULL;
+";
+
+/// What schema 9 adds: that an agent's pane closed or its program ended,
+/// apart from `done_at`, which an agent idle for long has too.
+pub(crate) const CLOSED: &str = "
+ALTER TABLE agents ADD COLUMN closed INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS agents_by_pane ON agents (pane, terminals);
 ";
 
@@ -138,12 +144,10 @@ fn random() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// Whether the row `opened` of `agents` opened its pane, which still holds an
-/// agent and was opened by no later run. The row itself may be done while a
-/// later prompt's row follows the same agent.
-const OPENED: &str = "NOT opened.existing AND opened.pane != ''
-     AND EXISTS (SELECT 1 FROM agents AS live WHERE live.pane = opened.pane
-         AND live.terminals = opened.terminals AND live.done_at IS NULL)
+/// Whether the row `opened` of `agents` opened its pane, which was not seen
+/// to close since and was opened by no later run. The row may be done: its
+/// agent idles, or a later prompt's row follows it.
+const OPENED: &str = "NOT opened.existing AND opened.pane != '' AND NOT opened.closed
      AND NOT EXISTS (SELECT 1 FROM agents AS later WHERE later.pane = opened.pane
          AND later.terminals = opened.terminals AND NOT later.existing
          AND later.run > opened.run)";
@@ -437,6 +441,35 @@ impl Store {
         Ok(runs)
     }
 
+    /// The agents in the newest `limit` chats webhooks opened that are done
+    /// but not seen to close, which nothing else looks at any more.
+    pub fn idle_webhook_chats(&self, limit: usize) -> Result<Vec<AgentRow>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT {} FROM runs INDEXED BY runs_by_webhook
+             CROSS JOIN agents AS opened ON opened.run = runs.id
+             WHERE runs.hook IS NOT NULL AND opened.done_at IS NOT NULL AND {OPENED}
+             ORDER BY runs.id DESC LIMIT ?1",
+            super::rows::AGENT_COLUMNS
+                .split(", ")
+                .map(|column| format!("opened.{}", column.trim()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))?;
+        let rows = statement.query_map(params![limit], AgentRow::read)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Records that the pane of the agent at `position` of `run` closed, so
+    /// its id may come to name another.
+    pub fn close_agent(&self, run: i64, position: u32) -> Result<()> {
+        self.connection.execute(
+            "UPDATE agents SET closed = 1 WHERE run = ?1 AND position = ?2",
+            params![run, position],
+        )?;
+        Ok(())
+    }
+
     /// The panes `run` opened an agent in that still hold it. Not one it only
     /// prompted (`reuse = true`, a fixed destination), which exists for
     /// something else, nor one whose agent ended: Herdr may give its id to
@@ -451,8 +484,9 @@ impl Store {
     }
 
     /// The newest runs a webhook started that opened a chat still there
-    /// ([`Self::opened_panes`]), among those before run `before`. Every status asks, so it reads only runs a
-    /// webhook started: SQLite would walk the whole history by itself.
+    /// ([`Self::opened_panes`]), among those before run `before`. Every
+    /// status asks, so it reads only runs a webhook started: SQLite would
+    /// walk the whole history by itself.
     pub fn webhook_chats(&self, before: i64, limit: usize) -> Result<Vec<RunRow>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut statement = self.connection.prepare(&format!(

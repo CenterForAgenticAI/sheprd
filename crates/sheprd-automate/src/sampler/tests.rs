@@ -256,3 +256,52 @@ fn existing_agent_counts_only_new_tokens_and_never_double_counts_overlapping_ste
         1_000
     );
 }
+
+#[test]
+fn an_idle_chat_a_webhook_opened_stays_until_its_pane_closes() {
+    use crate::store::NewRun;
+    use sheprd_automation::report::{Reason, RunHook};
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let mut runs = Vec::new();
+    for pane in ["w1p1", "gone", "flaky"] {
+        let run = store
+            .start_run(&NewRun {
+                path: "/s/ci.luau".into(),
+                name: "ci".into(),
+                trigger: 0,
+                trigger_name: None,
+                reason: Reason::Webhook,
+                scheduled: None,
+                hash: "abc".into(),
+                started_at: now(),
+                input: None,
+            })
+            .unwrap()
+            .unwrap();
+        store.set_run_hook(run, &RunHook::default()).unwrap();
+        let mut agent = AgentRow {
+            run,
+            pane: pane.into(),
+            started_at: now(),
+            ..AgentRow::default()
+        };
+        store.add_agent(&agent).unwrap();
+        // Done for being idle ten minutes, say.
+        agent.done_at = Some(now());
+        assert!(store.update_agent(&agent).unwrap());
+        runs.push(run);
+    }
+    Sampler::default()
+        .sample(
+            &store,
+            std::slice::from_ref(&fixture.drive),
+            &fixture.root(),
+        )
+        .unwrap();
+    let still = |run: i64| !store.opened_panes(run).unwrap().is_empty();
+    assert_eq!(
+        runs.into_iter().map(still).collect::<Vec<_>>(),
+        [true, false, true]
+    );
+}

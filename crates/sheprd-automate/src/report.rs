@@ -151,13 +151,14 @@ fn webhooks(store: &Store, hooks: &[HookRow]) -> Result<Vec<WebhookStatus>> {
     Ok(found)
 }
 
-/// Whether the script of `hook` no longer has its trigger, as after a rename:
-/// its URL answers 404. A script that does not load now tells nothing.
+/// Whether the script of `hook` is gone or no longer has its trigger, as after
+/// a rename: its URL answers 404. A script that does not load now tells
+/// nothing.
 pub(crate) fn unused(store: &Store, hook: &HookRow) -> Result<bool> {
     if hook.repository().is_some() {
         return Ok(false);
     }
-    Ok(store.script(&hook.path)?.is_some_and(|script| {
+    Ok(store.script(&hook.path)?.is_none_or(|script| {
         script.error.is_none()
             && script.plan.is_some()
             && !script

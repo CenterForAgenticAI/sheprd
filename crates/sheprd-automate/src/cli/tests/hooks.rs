@@ -380,6 +380,15 @@ struct Machine {
 impl Machine {
     fn new(dir: &Path, name: &'static str, label: char) -> Self {
         let store = Store::open(&dir.join(name).join("state.db")).unwrap();
+        // Its plan is not known yet, which tells nothing about its trigger.
+        store
+            .put_script(&ScriptRow {
+                path: "/s/ci.luau".into(),
+                name: "ci".into(),
+                seen_at: 1,
+                ..ScriptRow::default()
+            })
+            .unwrap();
         store.hook("/s/ci.luau", "main-ci", 1).unwrap();
         Self {
             name,

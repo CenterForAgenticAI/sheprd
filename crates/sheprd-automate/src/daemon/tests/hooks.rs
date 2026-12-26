@@ -609,9 +609,15 @@ fn only_the_run_that_opened_a_chat_still_there_is_told_as_its_source() {
         chats(i64::MAX).iter().map(|run| run.id).collect::<Vec<_>>(),
         [first]
     );
-    // Closed: Herdr may give its id to another pane.
+    // Idle for long, it no longer counts as running but is still there.
     last.done_at = Some(200);
     assert!(store.update_agent(&last).unwrap());
+    assert_eq!(panes(first), ["p1"]);
+    let idle = store.idle_webhook_chats(10).unwrap();
+    assert_eq!(idle.iter().map(|one| one.run).collect::<Vec<_>>(), [first]);
+    // Closed: Herdr may give its id to another pane.
+    store.close_agent(first, 0).unwrap();
+    assert!(store.idle_webhook_chats(10).unwrap().is_empty());
     assert!(panes(first).is_empty());
     assert!(chats(i64::MAX).is_empty());
     let (again, _) = run("p1", false);
@@ -656,4 +662,13 @@ fn a_renamed_triggers_webhook_is_unused_and_goes_once_off_github() {
     );
     daemon.store.set_hook_github(&path, "before", None).unwrap();
     assert_eq!(shown(&daemon), [("after".to_owned(), false)]);
+    // With the script deleted, nothing is left to run its webhook.
+    daemon
+        .store
+        .set_hook_github(&path, "after", Some(("o/r", 10)))
+        .unwrap();
+    std::fs::remove_file(&script).unwrap();
+    daemon.refresh(1_010).unwrap();
+    assert!(daemon.store.script(&path).unwrap().is_none());
+    assert_eq!(shown(&daemon), [("after".to_owned(), true)]);
 }
