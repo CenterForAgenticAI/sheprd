@@ -570,12 +570,14 @@ pub enum Tone {
     /// Checks are running, a review is required, or GitHub has not decided.
     Waiting,
     // keep-sorted end
-    /// Draft, unknown, or a future tone a client does not yet know.
+    /// Unknown, or a future tone a client does not yet know. A draft is
+    /// toned by its checks and review, as an open pull request is.
+    /// Reporters before that sent it for drafts too.
     #[serde(other)]
     Muted,
 }
 
-/// Where an open, non-draft pull request stands: what decides its [`Tone`],
+/// Where an open pull request, draft or not, stands: what decides its [`Tone`],
 /// whichever read it came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Standing {
@@ -611,14 +613,14 @@ impl Standing {
     }
 }
 
-/// A badge's tone: the lifecycle first, then, for an open pull request
-/// ready for review, `standing`. Shared by pull requests and stack layers.
-pub(super) fn lifecycle_tone(state: State, draft: bool, standing: impl FnOnce() -> Tone) -> Tone {
+/// A badge's tone: the lifecycle first, then, for an open pull request,
+/// draft or not, `standing`. Shared by pull requests and stack layers, so
+/// every surface colors a pull request by where it stands.
+pub(super) fn lifecycle_tone(state: State, standing: impl FnOnce() -> Tone) -> Tone {
     match state {
         State::Merged => Tone::Merged,
         State::Closed => Tone::Attention,
         State::Unknown => Tone::Muted,
-        State::Open if draft => Tone::Muted,
         State::Open => standing(),
     }
 }
@@ -627,7 +629,7 @@ impl PullRequest {
     /// Lifecycle takes precedence over the [`Standing`]. Shared by sidebar
     /// and titlebar badges and the workspace menu.
     pub fn tone(&self) -> Tone {
-        lifecycle_tone(self.state, self.is_draft, || {
+        lifecycle_tone(self.state, || {
             if self.is_in_merge_queue {
                 Tone::Queued
             } else {

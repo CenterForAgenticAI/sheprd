@@ -8,29 +8,26 @@ const URL: &str = "https://github.com/Example/Project/pull/8";
 fn a_shown_pull_request_is_read_again_only_after_a_while() {
     let mut pulls = RailPulls::default();
     let now = Instant::now();
-    assert!(pulls.due(URL, now));
+    assert!(pulls.due(URL, true, now));
     pulls.start(URL);
-    assert!(!pulls.due(URL, now), "one read at a time");
-    pulls.finish(URL, Some(fixture().unwrap()), now);
-    assert_eq!(
-        pulls
-            .get("https://github.com/example/project/pull/8")
-            .map(|pr| pr.number),
-        Some(8),
+    assert!(!pulls.due(URL, true, now), "one read at a time");
+    pulls.finish(URL, Some(&fixture().unwrap()), now);
+    assert!(
+        !pulls.due("https://github.com/example/project/pull/8", true, now),
         "kept by address, whatever its case"
     );
-    assert!(!pulls.due(URL, now + Duration::from_secs(30)));
-    assert!(pulls.due(URL, now + EVERY));
+    assert!(!pulls.due(URL, true, now + Duration::from_secs(30)));
+    assert!(pulls.due(URL, true, now + EVERY));
 
-    // A failed read keeps what an earlier one found, and waits longer when
-    // nothing was ever found.
+    // A failed read waits to retry, even when the store lost the answer,
+    // as does one never found.
     pulls.finish(URL, None, now);
-    assert!(pulls.get(URL).is_some());
+    assert!(!pulls.due(URL, false, now + EVERY));
+    assert!(pulls.due(URL, false, now + RETRY));
     let gone = "https://github.com/example/project/pull/9";
     pulls.finish(gone, None, now);
-    assert!(pulls.get(gone).is_none());
-    assert!(!pulls.due(gone, now + EVERY));
-    assert!(pulls.due(gone, now + RETRY));
+    assert!(!pulls.due(gone, true, now + EVERY));
+    assert!(pulls.due(gone, true, now + RETRY));
 }
 
 #[test]
@@ -41,7 +38,7 @@ fn reads_in_flight_and_kept_pull_requests_are_bounded() {
     for number in 1..=MAX_IN_FLIGHT {
         pulls.start(&url(number));
     }
-    assert!(!pulls.due(&url(99), now));
+    assert!(!pulls.due(&url(99), true, now));
     let mut pulls = RailPulls::default();
     for number in 1..=(MAX_KEPT + 5) {
         pulls.finish(&url(number), None, now + Duration::from_secs(number as u64));
@@ -90,23 +87,26 @@ fn a_nudge_reads_sooner_but_not_after_a_failure() {
     let now = Instant::now();
     let nudge =
         |number| Nudge::new("example/project", Kind::PullRequest, Target::Pull(number)).unwrap();
-    pulls.finish(URL, Some(fixture().unwrap()), now);
+    pulls.finish(URL, Some(&fixture().unwrap()), now);
     let soon = now + nudge::FLOOR;
     pulls.nudge(&nudge(9));
-    assert!(!pulls.due(URL, soon));
+    assert!(!pulls.due(URL, true, soon));
     pulls.nudge(&nudge(8));
-    assert!(!pulls.due(URL, now), "a little time between two reads");
-    assert!(pulls.due(URL, soon));
+    assert!(
+        !pulls.due(URL, true, now),
+        "a little time between two reads"
+    );
+    assert!(pulls.due(URL, true, soon));
 
     // One that comes during a read asks once more.
     pulls.start(URL);
     pulls.nudge(&nudge(8));
-    pulls.finish(URL, Some(fixture().unwrap()), soon);
-    assert!(pulls.due(URL, soon + nudge::FLOOR));
+    pulls.finish(URL, Some(&fixture().unwrap()), soon);
+    assert!(pulls.due(URL, true, soon + nudge::FLOOR));
     pulls.start(URL);
     pulls.finish(URL, None, soon);
     pulls.nudge(&nudge(8));
-    assert!(!pulls.due(URL, soon + nudge::FLOOR));
+    assert!(!pulls.due(URL, true, soon + nudge::FLOOR));
 }
 
 #[test]
@@ -115,7 +115,24 @@ fn a_merged_or_closed_pull_request_is_read_again_less_often() {
     let now = Instant::now();
     let mut merged = fixture().unwrap();
     merged.state = State::Merged;
-    pulls.finish(URL, Some(merged), now);
-    assert!(!pulls.due(URL, now + EVERY));
-    assert!(pulls.due(URL, now + SETTLED));
+    pulls.finish(URL, Some(&merged), now);
+    assert!(!pulls.due(URL, true, now + EVERY));
+    assert!(pulls.due(URL, true, now + SETTLED));
+}
+
+#[test]
+fn a_found_pull_request_the_store_dropped_is_read_again_soon() {
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    let mut merged = fixture().unwrap();
+    merged.state = State::Merged;
+    pulls.finish(URL, Some(&merged), now);
+    assert!(!pulls.due(URL, true, now + DROPPED));
+    // Signed out or evicted: back well before its settled wait, but never
+    // straight away, so windows cannot evict each other in a loop.
+    assert!(!pulls.due(URL, false, now));
+    assert!(pulls.due(URL, false, now + DROPPED));
+    let gone = "https://github.com/example/project/pull/9";
+    pulls.finish(gone, None, now);
+    assert!(!pulls.due(gone, false, now), "never found: waits to retry");
 }

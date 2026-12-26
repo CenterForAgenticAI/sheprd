@@ -24,14 +24,18 @@ fn a_mentioned_pull_requests_number_shows_its_state_and_its_title_stays_muted() 
         row_colors(false, Some(Tone::Attention), &theme),
         (failing, theme.muted)
     );
-    assert_eq!(row_colors(false, None, &theme), (theme.muted, theme.muted));
+    // Not known yet: the text color, never a gray that reads as a status.
+    assert_eq!(
+        row_colors(false, None, &theme),
+        (theme.foreground, theme.muted)
+    );
     assert_eq!(
         row_colors(true, Some(Tone::Merged), &theme),
         (merged, merged)
     );
     assert_eq!(
         row_colors(true, None, &theme),
-        (theme.subtext(), theme.subtext())
+        (theme.foreground, theme.foreground)
     );
 }
 

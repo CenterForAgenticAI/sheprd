@@ -623,6 +623,15 @@ impl Cache {
         Ref::filter_map(store, |store| store.by_url(url)).ok()
     }
 
+    /// Keeps `pr`, read from GitHub by its address because no lookup here
+    /// refreshes it, as the one answer [`Self::by_url`] and every checkout
+    /// at that address give until something fresher comes.
+    pub fn record_read(&self, pr: PullRequest, now: Instant) {
+        if let Ok(mut store) = self.store.try_borrow_mut() {
+            store.record_read(pr, now);
+        }
+    }
+
     /// Whether a checkout's lookup here, which refreshes on its own, holds
     /// the pull request at `url`, rather than [`Self::by_url`] answering only
     /// from what it remembers of a dropped one or what another device
