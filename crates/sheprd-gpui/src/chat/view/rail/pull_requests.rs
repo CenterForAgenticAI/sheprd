@@ -125,8 +125,9 @@ impl SheprdWindow {
         }
     }
 
-    /// Marks the checkout of the Herdr 1 workspace holding `pane` as having
-    /// uncommitted changes.
+    /// Makes the checkout of the Herdr 1 workspace holding `pane` the
+    /// focused, tracked one, with uncommitted changes, so the top bar shows
+    /// its pull request and pencil as the sidebar and rail do.
     #[cfg(feature = "mockup")]
     pub(crate) fn seed_chat_uncommitted(&mut self, pane: &str) {
         let sessions = self.sessions(self.selected_endpoint);
@@ -139,7 +140,12 @@ impl SheprdWindow {
             )
         });
         if let Some(input) = input {
-            self.git.seed_probe(input, true, std::time::Instant::now());
+            let status = crate::git::Status {
+                additions: 3,
+                deletions: 0,
+                untracked: 0,
+            };
+            self.git = crate::git::Git::fixture(input, status);
         }
     }
 
