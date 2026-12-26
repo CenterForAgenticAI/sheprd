@@ -1,5 +1,6 @@
 #if DEBUG
 import SheprdGitHub
+import SheprdFleetLog
 import SheprdRemoteCore
 import SwiftUI
 
@@ -15,6 +16,12 @@ struct CatalogControls: View {
     @State private var hideTests = false
     @State private var draft = ""
     @State private var editing: QueueEdit?
+    @State private var queueOpening = MessageOpening.closed
+    @State private var updateOpening = MessageOpening.closed
+    private static let sampleUpdate = AutomaticUpdate(
+        kind: .pullRequests, headline: "#7: A check failed · Conflicts with main",
+        news: [.init(subject: "acme/trails#7", url: "https://github.com/acme/trails/pull/7",
+                     items: ["A check failed", "Conflicts with main"])])
     @State private var focused = false
 
     var body: some View {
@@ -151,8 +158,10 @@ struct CatalogControls: View {
             }
             CatalogSection(title: "Queue edits and question files", note: "Only for supported chats.") {
                 let row = Queued(text: "Label both trailheads.", editToken: UUID())
-                QueuedRow(queued: row, sendNow: {}, remove: {}, edit: { editing = QueueEdit(queued: row) })
+                QueuedRow(queued: row, sendNow: {}, remove: {}, edit: { editing = QueueEdit(queued: row) }, opening: $queueOpening)
                     .sheet(item: $editing) { MessageEditor(sample: $0) }
+                AutomaticUpdateCard(update: Self.sampleUpdate, text: "The whole text the agent gets.", opening: $updateOpening)
+                    .background(.tint.opacity(0.18), in: .rect(cornerRadius: 18))
                 QuestionFileRow(name: "survey.csv", status: "Ready on computer") {}
                 QuestionFileRow(name: "map.csv", status: "Uploading…") {}
                 QuestionFileRow(name: "notes.txt", status: "Not uploaded") {}

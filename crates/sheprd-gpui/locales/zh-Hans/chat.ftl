@@ -252,3 +252,8 @@ chat-message-lines = { $count } 行
 chat-message-show-more = 显示更多
 chat-message-show-less = 收起
 chat-message-more-lines = 文件中还有 { $count } 行
+
+# Under a queued message opened above the composer: when the agent gets it.
+chat-queue-steering-note = 智能体将在下一步读取
+chat-queue-waiting-note = 本轮结束后发送
+chat-queue-held-note = 保留到你发送为止

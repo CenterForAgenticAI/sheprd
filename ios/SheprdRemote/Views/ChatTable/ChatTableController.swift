@@ -64,7 +64,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     var actions = Actions()
 
     let table = UITableView(frame: .zero, style: .plain)
-    private let follower = ModelFollower()
+    let follower = ModelFollower()
     private var dataSource: UITableViewDiffableDataSource<Int, String>?
     private var config = Config(shownTurns: 5, filter: TurnFilterState(), problem: nil)
     private var currentStyle: ChatRowStyle?
@@ -82,9 +82,12 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
 
     private var expandedSteps: Set<EntryId> = []
     private var expandedChanges: Set<EntryId> = []
+    var openings: [String: MessageOpening] = [:]
+    /// Rows of prompts a guest wrote, never read as Sheprd's own.
+    var guestPromptRows: Set<String> = []
 
-    private var cachedHeights: [String: CGFloat] = [:]
-    private var hostedHeights: [String: CGFloat] = [:]
+    var cachedHeights: [String: CGFloat] = [:]
+    var hostedHeights: [String: CGFloat] = [:]
     private var heightCacheWidth: CGFloat = 0
 
     /// Whether the app is in use, as leaving it does not make the chat disappear.
@@ -292,14 +295,23 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         interactionStates = snapshot.interactionStates(queued: transcript.queued)
         chatPictures = transcript.pictures.map(GalleryPicture.init)
 
+        guestPromptRows = Set((store.history.olderPrompts + store.history.entries + transcript.entries)
+            .filter { $0.guest != nil }
+            .flatMap { ["prompt/\($0.id)", "archive/\($0.id)"] })
+
         var activePromptKeys: Set<PromptTextCache.Key> = []
-        func cachedPrompt(_ text: String, brief: Bool) -> (pinned: String, full: String) {
+        func cachedPrompt(_ text: String, brief: Bool, guest: Bool) -> (pinned: String, full: String) {
             activePromptKeys.insert(PromptTextCache.Key(text: text, isBrief: brief))
-            return promptTextCache.resolve(text, brief: brief)
+            let resolved = promptTextCache.resolve(text, brief: brief)
+            guard !guest, let headline = AutomaticUpdate.of(text)?.headline else { return resolved }
+            return (pinned: headline, full: resolved.full)
         }
 
         let latest: (pinned: String, full: String)? = if case let .user(text, _) = snapshot.turns.last?.first?.kind {
-            cachedPrompt(text, brief: snapshot.latestTurnId.flatMap(transcript.brief) != nil)
+            cachedPrompt(
+                text, brief: snapshot.latestTurnId.flatMap(transcript.brief) != nil,
+                guest: snapshot.turns.last?.first?.guest != nil
+            )
         } else {
             nil
         }
@@ -353,13 +365,14 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let id = "prompt/\(turnId)"
                 let brief = transcript.brief(turnId)
                 if !config.filter.promptsOnly {
-                    let pinned = cachedPrompt(text, brief: brief != nil).pinned
+                    let pinned = cachedPrompt(text, brief: brief != nil, guest: guestPromptRows.contains(id)).pinned
                     nextPromptAnchors.append((rowID: id, turnId: turnId, text: pinned))
                 }
                 let peeked = config.filter.isPeeked(turnId)
                 var h = Hasher()
                 h.combine(text); h.combine(isLatest); h.combine(collapsedMeta); h.combine(spoken)
                 h.combine(config.filter.promptsOnly); h.combine(peeked); h.combine(brief != nil)
+                h.combine(openings[id])
                 append(id, .prompt(turnId: turnId, text: text, isLatest: isLatest, collapsedMeta: collapsedMeta, spoken: spoken, brief: brief, peeked: peeked), signature: h.finalize())
             case let .steps(tools):
                 let turnId = Self.entryID(from: row.id)
@@ -440,6 +453,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         for queued in transcript.queued {
             var h = Hasher()
             h.combine(queued)
+            h.combine(openings["queued/\(queued.id)"])
             append("queued/\(queued.id)", .queued(queued), signature: h.finalize())
         }
         for out in outgoing {
@@ -562,6 +576,12 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             if let brief {
                 return hostedCell(table, indexPath, id: id) {
                     BriefCard(text: text, brief: brief)
+                }
+            }
+            if let update = automaticUpdate(id, text) {
+                let opening = opening(id)
+                return hostedCell(table, indexPath, id: id) {
+                    AutomaticPromptCard(update: update, text: text, opening: opening)
                 }
             }
             let cell = table.dequeueReusableCell(withIdentifier: ChatPromptCell.reuseID, for: indexPath)
@@ -726,8 +746,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             let sendNow = actions.sendNow
             let edit = actions.editQueued
             let unqueue = actions.unqueue
+            let opening = opening(id)
             return hostedCell(table, indexPath, id: id) {
-                QueuedRow(queued: queued, sendNow: { sendNow(queued) }, remove: { unqueue(queued) }, edit: { edit(queued) })
+                QueuedRow(queued: queued, sendNow: { sendNow(queued) }, remove: { unqueue(queued) }, edit: { edit(queued) }, opening: opening)
             }
 
         case let .outgoing(out, computer, agent):
@@ -802,7 +823,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         case .divider:
             computed = config.filter.promptsOnly ? 5 : 13
         case let .prompt(_, text, _, collapsedMeta, spoken, brief, _):
-            if brief != nil {
+            if brief != nil || automaticUpdate(id, text) != nil {
                 computed = nil
             } else {
                 computed = ChatPromptCell.height(
