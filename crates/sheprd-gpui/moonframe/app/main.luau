@@ -788,7 +788,6 @@ return mod {
 			compact = in_status or (in_sidebar and state.left < 300),
 			footer = in_status,
 			header_height = if in_status then state.status_bar else state.header,
-			merge_hosts = sheprd.merge_hosts ~= false,
 		} else false
 
 		local terminals = ui.column {

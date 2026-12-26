@@ -37,8 +37,8 @@ to the Moonframe window (`moonframe_tools = true` under `[features]`).
 **Settings > Labs > Moonframe layouts** shows the top-right layout switcher and
 allows custom split-tree layouts and merged cross-host spaces
 (`moonframe_layouts` under `[features]`; it follows `moonframe_window` unless
-set). Hosts stay separate until `[sidebar] merge_hosts` or the switcher's
-**Merge all hosts** joins them. The Developer menu and Inspect Element are available in Moonframe
+set). Hosts stay separate until `[sidebar] merge_hosts` or **Host grouping**, in
+the menu under the left pane's **Workspaces** title, joins them. The Developer menu and Inspect Element are available in Moonframe
 with either setting.
 
 `just run-moonframe` uses your settings and daemon, so quit Sheprd first.

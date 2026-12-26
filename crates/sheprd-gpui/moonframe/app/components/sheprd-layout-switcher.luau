@@ -279,7 +279,6 @@ local function popover_content(props)
 			})
 		end
 
-		local merge_on = props.merge_hosts ~= false
 		body = ui.column {
 			gap = "small",
 			if state.layout_customize then ui.row {
@@ -303,43 +302,9 @@ local function popover_content(props)
 			if #rows > 10 then ui.column { height = 490, scroll = true, gap = "none", table.unpack(rows) }
 				else ui.column { shrink = false, gap = "none", table.unpack(rows) },
 			ui.row {
-				class = "mf-layout-item",
 				align = "center",
 				gap = "small",
-				shrink = false,
-				cursor = "pointer",
-				msg = { toggle_merge_hosts = true },
-				to = "provider:sheprd",
-				tooltip = "Combine all visible hosts and backends (Herdr 1, Herdr 2, tmux) under unique projects across all layouts",
-				style = {
-					padding = { x = 8, y = 5 },
-					radius = 8,
-					border = "top",
-					border_color = theme.active,
-					background = if merge_on then theme.sidebar else nil,
-				},
-				ui.icon {
-					if merge_on then "circle-check" else "circle",
-					size = "small",
-					style = { color = if merge_on then theme.accent else theme.subtext },
-				},
-				ui.column {
-					grow = true,
-					gap = "none",
-					ui.text { "Merge all hosts", size = "small", weight = "semibold" },
-					ui.text { "Unique projects · all hosts & Herdr 1/2/tmux", size = "small", tone = "muted", truncate = true },
-				},
-				ui.text {
-					if merge_on then "On" else "Off",
-					size = "small",
-					weight = "bold",
-					style = { color = if merge_on then theme.accent else theme.muted },
-				},
-			},
-			ui.row {
-				align = "center",
-				gap = "small",
-				style = { padding = { x = 6, top = 2 } },
+				style = { padding = { x = 6, top = 6 }, border = "top", border_color = theme.active },
 				ui.text { "Tip: Hold ⌃⌥ and drag any pane to swap or re-split", size = "small", tone = "muted", truncate = true },
 			},
 		}
@@ -410,7 +375,6 @@ return component {
 		["compact"] = "omit the layout name in narrow sidebars",
 		["footer"] = "open upward from the status bar",
 		["header_height"] = "window header height in pixels",
-		["merge_hosts"] = "true when [sidebar] merge_hosts unifies projects across all hosts",
 	},
 	example = {
 		state = { layout_menu = false, enabled_layouts = {} },
