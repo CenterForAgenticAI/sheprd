@@ -406,7 +406,8 @@ NAME` prints the URL and the secret to paste into the repository's webhook
 settings (content type `application/json`). Or let the host's signed-in `gh`
 do it: `hooks github add SCRIPT --trigger NAME` says what it would create on
 the trigger's `github.repo` (else `--repo`, else the script's repository),
-and creates it with `--yes`; the secret reaches `gh` on stdin, never on its
+and creates it with `--yes`, which needs the script approved as it is now; the
+secret reaches `gh` on stdin, never on its
 command line. Run it again after changing the trigger's events, or when the
 webhook was changed or deleted on GitHub: it says what differs, and with
 `--yes` sets the URL, secret and events again, or makes a new one. `hooks
@@ -473,7 +474,11 @@ the event and delivery id, the size, the answer, and why (`fired`,
 `queue_full`).
 Of the body it keeps only a few short values, so the log can say why nothing
 ran: the conclusion or action, the branch, and the filter that did not match
-with what came there. It keeps no headers. `hooks show` prints the last ten.
+with what came there. With `verify = "none"` anyone may have sent it, so it
+keeps only which filter did not match. It keeps no headers. Refused deliveries
+(`unsigned`, `not_github`) are counted apart, 100 of their own, so nobody with
+the URL alone can push the real ones out. `hooks show` prints the last ten,
+at most three of them refused.
 
 In Sheprd, **Settings > Remote control > Receive webhooks** turns the public
 address on and says whether GitHub can reach this computer. The activity

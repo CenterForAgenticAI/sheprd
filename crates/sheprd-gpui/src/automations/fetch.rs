@@ -15,7 +15,7 @@ use crate::teleport::Host;
 use serde::de::DeserializeOwned;
 use sheprd_automation::report::{
     Done, LogText, PROTOCOL, RepoConnections, RepoWebhooks, RunDetail, RunSummary, Status,
-    WebhookSecrets,
+    WebhookAdding, WebhookSecrets,
 };
 use sheprd_client::{ScriptLimits, shell_quote};
 use std::{io::Read, path::PathBuf, sync::atomic::AtomicBool, time::Duration};
@@ -215,7 +215,7 @@ pub(crate) fn repo_connections(
     host: &Host,
     cancelled: &AtomicBool,
 ) -> Result<RepoConnections, Error> {
-    query(host, &["hooks", "github", "status"], cancelled)
+    query(host, &["hooks", "github", "status"], cancelled).map(super::webhooks::cleaned_connections)
 }
 
 /// Every webhook GitHub has for `repo`, by the computer it reaches.
@@ -226,6 +226,19 @@ pub(crate) fn repo_webhooks(
 ) -> Result<RepoWebhooks, Error> {
     let args = ["hooks", "github", "list", "--repo", repo];
     query_within(host, &args, super::webhooks::GITHUB_IDLE, cancelled).map(super::webhooks::cleaned)
+}
+
+/// Which repository and events connecting a trigger would use; asks GitHub
+/// what is there, and changes nothing.
+pub(crate) fn webhook_adding(
+    host: &Host,
+    script: &str,
+    trigger: &str,
+    cancelled: &AtomicBool,
+) -> Result<WebhookAdding, Error> {
+    let args = ["hooks", "github", "add", script, "--trigger", trigger];
+    let would = query_within(host, &args, super::webhooks::GITHUB_IDLE, cancelled)?;
+    super::webhooks::cleaned_adding(would).ok_or(Error::Failed)
 }
 
 /// The URL and secret of a trigger's webhook, for the clipboard only.

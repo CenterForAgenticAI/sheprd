@@ -3,20 +3,13 @@
 //! nothing the phone could change.
 
 use super::clean;
-use crate::{control::WebShareState, web::Shared};
 use serde_json::{Value, json};
 use sheprd_automation::report::{ScriptStatus, Status, WebhookDelivery};
 
 /// Deliveries the phone lists.
 const SHOWN: usize = 10;
 
-/// Whether GitHub reaches this computer now.
-pub(super) fn reachable(state: &Shared) -> bool {
-    crate::web_share::hooks_status(state)
-        .is_some_and(|status| matches!(status, WebShareState::Ready { .. }))
-}
-
-pub(super) fn rows(status: &Status, script: &ScriptStatus, reachable: bool) -> Vec<Value> {
+pub(super) fn rows(status: &Status, script: &ScriptStatus) -> Vec<Value> {
     status
         .webhooks
         .iter()
@@ -24,7 +17,7 @@ pub(super) fn rows(status: &Status, script: &ScriptStatus, reachable: bool) -> V
         .map(|hook| {
             let state = match &hook.repo {
                 None => "not_connected",
-                Some(_) if reachable && !hook.out_of_date => "connected",
+                Some(_) if status.receiving && !hook.out_of_date && !hook.unused => "connected",
                 Some(_) => "unreachable",
             };
             let deliveries: Vec<_> = hook.deliveries.iter().take(SHOWN).map(delivery).collect();
@@ -148,10 +141,11 @@ mod tests {
             ..hook.clone()
         };
         let mut status = Status {
+            receiving: true,
             webhooks: vec![hook, other],
             ..Status::default()
         };
-        let rows = rows(&status, &script, true);
+        let rows = rows(&status, &script);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["state"], "connected");
         let said: Vec<_> = rows[0]["deliveries"]
@@ -167,14 +161,14 @@ mod tests {
         assert_eq!(said[3], ("Refused: wrong signature", "blocked"));
         assert_eq!(rows[0]["deliveries"][2]["event"], "workflow_run · failure");
 
-        assert_eq!(
-            super::rows(&status, &script, false)[0]["state"],
-            "unreachable"
-        );
+        let state = |status: &Status| super::rows(status, &script)[0]["state"].clone();
+        // As while the automation daemon is stopped, whatever the relay says.
+        status.receiving = false;
+        assert_eq!(state(&status), "unreachable");
+        status.receiving = true;
+        status.webhooks[0].unused = true;
+        assert_eq!(state(&status), "unreachable");
         status.webhooks[0].repo = None;
-        assert_eq!(
-            super::rows(&status, &script, true)[0]["state"],
-            "not_connected"
-        );
+        assert_eq!(state(&status), "not_connected");
     }
 }

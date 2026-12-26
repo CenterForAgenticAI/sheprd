@@ -11,7 +11,7 @@ use crate::{
     settings::Settings,
     store::{
         RunRow, ScriptRow, Store,
-        hooks::{HookRow, KEEP, REQUESTED},
+        hooks::{HookRow, KEEP, REQUESTED, SHOW_REFUSED},
     },
 };
 use sheprd_automation::report::{
@@ -97,8 +97,12 @@ fn webhooks(store: &Store, hooks: &[HookRow]) -> Result<Vec<WebhookStatus>> {
         if hook.repository().is_some() && hook.github.is_none() {
             continue;
         }
+        let unused = unused(store, hook)?;
+        if unused && hook.github.is_none() {
+            continue;
+        }
         let runs = store.runs_by_delivery(&hook.path, &hook.name)?;
-        let rows = store.deliveries(&hook.path, &hook.name, KEEP)?;
+        let rows = store.deliveries(&hook.path, &hook.name, KEEP + SHOW_REFUSED)?;
         let asked = rows
             .iter()
             .filter(|row| row.outcome == REQUESTED)
@@ -136,6 +140,7 @@ fn webhooks(store: &Store, hooks: &[HookRow]) -> Result<Vec<WebhookStatus>> {
             },
             repo: hook.github.as_ref().map(|(repo, _)| repo.clone()),
             out_of_date: hook.github_pending,
+            unused,
             last_delivery: store
                 .last_accepted(&hook.path, &hook.name)?
                 .map(|(at, _)| at),
@@ -144,6 +149,22 @@ fn webhooks(store: &Store, hooks: &[HookRow]) -> Result<Vec<WebhookStatus>> {
     }
     found.sort_by_key(|hook| hook.script.is_none());
     Ok(found)
+}
+
+/// Whether the script of `hook` no longer has its trigger, as after a rename:
+/// its URL answers 404. A script that does not load now tells nothing.
+pub(crate) fn unused(store: &Store, hook: &HookRow) -> Result<bool> {
+    if hook.repository().is_some() {
+        return Ok(false);
+    }
+    Ok(store.script(&hook.path)?.is_some_and(|script| {
+        script.error.is_none()
+            && script.plan.is_some()
+            && !script
+                .triggers
+                .iter()
+                .any(|trigger| trigger.name.as_deref() == Some(&hook.name))
+    }))
 }
 
 fn script_status(store: &Store, row: ScriptRow, today: i64) -> Result<ScriptStatus> {
@@ -212,6 +233,10 @@ pub fn summary(store: &Store, run: &RunRow) -> Result<RunSummary> {
     } else {
         None
     };
+    let panes = match run.hook {
+        Some(_) => store.opened_panes(run.id)?,
+        None => Vec::new(),
+    };
     Ok(RunSummary {
         id: run.id,
         script: run.path.clone(),
@@ -229,12 +254,10 @@ pub fn summary(store: &Store, run: &RunRow) -> Result<RunSummary> {
         agents: u32::try_from(agents.len()).unwrap_or(u32::MAX),
         tokens,
         input: run.input.clone(),
-        hook: run.hook.clone().map(|hook| {
-            Box::new(RunHook {
-                panes: agents.iter().map(|agent| agent.pane.clone()).collect(),
-                ..hook
-            })
-        }),
+        hook: run
+            .hook
+            .clone()
+            .map(|hook| Box::new(RunHook { panes, ..hook })),
     })
 }
 

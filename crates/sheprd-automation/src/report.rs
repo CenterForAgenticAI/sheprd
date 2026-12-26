@@ -9,8 +9,8 @@ mod hooks;
 
 pub use hooks::{
     DeliveryAbout, RECENT_DELIVERIES, REPOSITORY_WEBHOOK, RepoConnection, RepoConnections,
-    RepoWebhook, RepoWebhooks, RunHook, WebhookDelivery, WebhookOwner, WebhookSecrets,
-    WebhookStatus,
+    RepoWebhook, RepoWebhooks, RunHook, WebhookAdding, WebhookDelivery, WebhookOwner,
+    WebhookSecrets, WebhookStatus,
 };
 
 /// Bumped when a client could misread a report.

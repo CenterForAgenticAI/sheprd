@@ -249,6 +249,28 @@ impl Webhook {
             .find(|filter| !filter.matches(delivery))
             .map(|filter| filter.path.as_str())
     }
+
+    /// The repository a delivery GitHub signed is about, or empty.
+    pub fn repository(&self, delivery: &Value) -> String {
+        match self.verify {
+            Verify::Github => first_kept(delivery, &["body.repository.full_name"]),
+            Verify::None => String::new(),
+        }
+    }
+
+    /// What the log keeps of a delivery to this trigger ([`about`]). Without
+    /// a signature anyone may have sent it, and nothing says its fields are
+    /// GitHub's rather than a credential, so then only which condition it
+    /// missed is kept.
+    pub fn about(&self, delivery: &Value, missed: Option<&str>) -> DeliveryAbout {
+        match self.verify {
+            Verify::Github => about(delivery, missed),
+            Verify::None => DeliveryAbout {
+                missed: missed.map(str::to_owned),
+                ..DeliveryAbout::default()
+            },
+        }
+    }
 }
 
 /// The longest value of a delivery's body a log keeps.
@@ -302,7 +324,8 @@ fn first_kept(delivery: &Value, paths: &[&str]) -> String {
 }
 
 /// What a GitHub delivery was about, and with `missed` ([`Webhook::misses`])
-/// what it had there, where that cannot be a credential.
+/// what it had there, where that cannot be a credential. Only for a delivery
+/// GitHub signed: see [`Webhook::about`].
 pub fn about(delivery: &Value, missed: Option<&str>) -> DeliveryAbout {
     let branch = first_kept(delivery, &BRANCHES);
     DeliveryAbout {
@@ -319,11 +342,6 @@ pub fn about(delivery: &Value, missed: Option<&str>) -> DeliveryAbout {
             .and_then(|path| lookup(delivery, path))
             .and_then(kept),
     }
-}
-
-/// The repository a GitHub delivery is about, or empty.
-pub fn repository(delivery: &Value) -> String {
-    first_kept(delivery, &["body.repository.full_name"])
 }
 
 /// Whether a delivery is about a pull request from a fork, or a workflow run

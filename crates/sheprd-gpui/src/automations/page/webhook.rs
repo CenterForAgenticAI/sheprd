@@ -61,6 +61,7 @@ impl SheprdWindow {
         let small = self.automation_small();
         let now = format::now();
         let (state, look) = match &hook.repo {
+            _ if hook.unused => (fl!("automations-webhook-no-trigger"), Look::Waiting),
             None => (fl!("automations-webhook-not-on-github"), Look::Paused),
             Some(_) if hook.out_of_date => (fl!("automations-webhook-old-url"), Look::Waiting),
             Some(_) if !self.host_receives(host) => {
@@ -87,29 +88,19 @@ impl SheprdWindow {
                 this.copy_webhook(&machine, &path, &trigger, what, cx);
             }))
         };
-        let connect = (hook.repo.is_none() || hook.out_of_date).then(|| {
-            self.automation_action_button(
-                format!("automations-webhook-add-{index}"),
-                "icons/plus.svg",
-                if hook.out_of_date {
-                    fl!("automations-webhook-update")
-                } else {
-                    fl!("automations-webhook-connect")
-                },
-                host,
-                Action::HookAdd {
-                    script: script.path.clone(),
-                    trigger: hook.trigger.clone(),
-                },
-                cx,
-            )
-        });
-        let remove = hook.repo.is_some().then(|| {
+        let connect = (!hook.unused && (hook.repo.is_none() || hook.out_of_date))
+            .then(|| self.webhook_add_button(index, host, &script.path, hook, cx));
+        let question = self.webhook_add_question(index, host, &script.path, hook, cx);
+        let remove = hook.repo.as_ref().map(|repo| {
             self.automation_sure_button(
                 format!("automations-webhook-remove-{index}"),
                 "icons/close.svg",
                 fl!("automations-webhook-remove"),
-                fl!("automations-webhook-remove-sure"),
+                fl!(
+                    "automations-webhook-remove-sure",
+                    repo = repo.as_str(),
+                    computer = host.label.as_str()
+                ),
                 host,
                 Action::HookDrop {
                     script: script.path.clone(),
@@ -169,21 +160,25 @@ impl SheprdWindow {
                     ),
             )
             .children(connect)
-            .child(copy(What::Url, "url", cx))
-            .child(copy(What::Secret, "secret", cx))
-            .child(self.automation_sure_button(
-                format!("automations-webhook-rotate-{index}"),
-                "icons/refresh.svg",
-                fl!("automations-webhook-rotate"),
-                fl!("automations-webhook-rotate-sure"),
-                host,
-                Action::HookRotate {
-                    script: script.path.clone(),
-                    trigger: hook.trigger.clone(),
-                },
-                cx,
-            ))
+            // Nothing takes what comes to it: it can only go.
+            .when(!hook.unused, |card| {
+                card.child(copy(What::Url, "url", cx))
+                    .child(copy(What::Secret, "secret", cx))
+                    .child(self.automation_sure_button(
+                        format!("automations-webhook-rotate-{index}"),
+                        "icons/refresh.svg",
+                        fl!("automations-webhook-rotate"),
+                        fl!("automations-webhook-rotate-sure"),
+                        host,
+                        Action::HookRotate {
+                            script: script.path.clone(),
+                            trigger: hook.trigger.clone(),
+                        },
+                        cx,
+                    ))
+            })
             .children(remove)
+            .children(question)
     }
 
     fn automation_deliveries(

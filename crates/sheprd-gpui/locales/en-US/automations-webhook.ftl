@@ -33,7 +33,8 @@ automations-webhook-not-sheprd = Not from Sheprd
 automations-webhook-fleet-unknown = Remote control did not say which computers you have, so an unknown one may be yours.
 automations-webhook-maybe = An unknown computer may be { $names }: not heard from yet, or on an older Sheprd.
 automations-webhook-remove = Remove…
-automations-webhook-remove-sure = Remove from GitHub?
+# $repo is a GitHub repository, $computer the computer it tells.
+automations-webhook-remove-sure = Remove from { $repo }? It tells { $computer }
 automations-webhook-rotate = Rotate…
 automations-webhook-rotate-sure = Replace URL and secret?
 # A script's page.
@@ -42,6 +43,12 @@ automations-webhook-title-named = Webhook { $trigger }
 automations-webhook-not-on-github = Not on GitHub yet
 automations-webhook-last-delivery = Last delivery { $ago }
 automations-webhook-no-delivery = No delivery yet
+automations-webhook-add-asking = Asking…
+automations-webhook-add-confirm = Connect GitHub
+automations-webhook-add-cancel = Cancel
+automations-webhook-add-every-event = every event
+# $repo is a GitHub repository; $events lists GitHub event names, or says every event.
+automations-webhook-add-sure = Change webhooks on { $repo }? It will send { $events } to this automation.
 automations-webhook-copy-url = Copy URL
 automations-webhook-copy-secret = Copy secret
 automations-webhook-copying = Copying…

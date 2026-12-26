@@ -10,6 +10,7 @@ error-automations-no-build = This app has no sheprd-automate build for { $platfo
 error-automations-no-script = { $host } has no automation script { $path }
 error-automations-no-webhook-address = This computer has no webhooks address yet: turn on Receive webhooks in Settings, Remote control
 error-automations-not-read = { $host } has not been read yet; try again in a moment
+error-automations-odd-webhook = Nothing copied: the host answered with something that is not a Sheprd webhook URL or secret
 error-automations-off = Automations are turned off in Sheprd: Settings, Sidebar, Show automations
 # $found and $expected are report protocol version numbers.
 error-automations-protocol = sheprd-automate on this host speaks report protocol { $found }; this app reads { $expected }. Update this app.

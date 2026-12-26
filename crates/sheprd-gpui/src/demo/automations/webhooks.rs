@@ -234,8 +234,19 @@ pub(super) fn list(hooks: &[WebhookStatus], repo: &str) -> RepoWebhooks {
 /// `hooks show`: made-up values, so the copy buttons have something to copy.
 pub(super) fn show() -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({
-        "url": "https://hooks.example.org/h/demo",
-        "secret": "demo-secret",
+        "url": format!("https://hooks.example.org/h/{}", "demo".repeat(11).get(1..).unwrap_or_default()),
+        "secret": "demo-secret-".repeat(4).get(5..).unwrap_or_default(),
+    }))
+    .unwrap_or_default()
+}
+
+/// `hooks github add` without `--yes`: what it would connect.
+pub(super) fn adding() -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "ok": true,
+        "message": "",
+        "repo": API,
+        "events": ["workflow_run"],
     }))
     .unwrap_or_default()
 }

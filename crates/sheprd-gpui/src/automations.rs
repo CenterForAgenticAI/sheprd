@@ -281,7 +281,7 @@ pub(crate) struct Automations {
     pub(crate) dialog: Option<Dialog>,
     /// What each chat's automations button chose and started.
     pub(crate) chats: chat_runs::ChatRuns,
-    /// What the Webhooks tab read, and clicks on a webhook.
+    /// What the Webhooks section read, and clicks on a webhook.
     webhooks: webhooks::Webhooks,
     /// Active drag state for the Activity-Bar Pop-Out Droplet Drawer.
     pub(crate) droplet_drag: Option<DropletDrag>,

@@ -23,6 +23,10 @@ pub enum Error {
         "This computer has no webhooks address yet: turn on Receive webhooks in Settings, Remote control"
     )]
     NoWebhookAddress,
+    #[error(
+        "Nothing copied: the host answered with something that is not a Sheprd webhook URL or secret"
+    )]
+    OddWebhook,
     #[error("Automations are turned off in Sheprd: Settings, Sidebar, Show automations")]
     Off,
     #[error(

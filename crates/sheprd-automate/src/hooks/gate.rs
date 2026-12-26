@@ -53,6 +53,8 @@ pub struct Fired {
     pub approved: String,
     pub trigger: usize,
     pub hook: HookValues,
+    /// What the log and the run keep of it.
+    pub about: DeliveryAbout,
     /// Its place among those the daemon holds.
     pub slot: Slot,
 }
@@ -161,7 +163,7 @@ impl Sent {
             path: fired.path.clone(),
             name: fired.hook.name.clone(),
             row: DeliveryRow {
-                about: about(&fired.hook.data, None),
+                about: fired.about.clone(),
                 delivery: fired.hook.delivery.chars().take(64).collect(),
                 event: fired.hook.event.chars().take(64).collect(),
                 size: size as u64,
@@ -365,17 +367,29 @@ impl Gate {
         );
         if let Some(missed) = entry.webhook.misses(event, &data) {
             self.unclaimed(entry, event, &data);
-            return Err(Refusal::about(200, "filtered", about(&data, Some(missed))));
+            return Err(Refusal::about(
+                200,
+                "filtered",
+                entry.webhook.about(&data, Some(missed)),
+            ));
         }
         if let Some(max_age) = entry.webhook.max_age
             && too_old(&data, delivery.received_at, max_age)
         {
             self.unclaimed(entry, event, &data);
-            return Err(Refusal::about(200, "stale", about(&data, None)));
+            return Err(Refusal::about(
+                200,
+                "stale",
+                entry.webhook.about(&data, None),
+            ));
         }
         let id = header(delivery, "x-github-delivery").unwrap_or_default();
         if !id.is_empty() && (!self.remember(entry, id) || self.ran_before(entry, id)) {
-            return Err(Refusal::about(200, "duplicate", about(&data, None)));
+            return Err(Refusal::about(
+                200,
+                "duplicate",
+                entry.webhook.about(&data, None),
+            ));
         }
         let window = entry.webhook.coalesce.as_ref().map(|coalesce| {
             let key = lookup(&data, &coalesce.key).and_then(as_text);
@@ -383,13 +397,18 @@ impl Gate {
         });
         let Some(slot) = self.admission.admit(window) else {
             self.forget(&entry.path, &entry.name, id);
-            return Err(Refusal::about(429, "queue_full", about(&data, None)));
+            return Err(Refusal::about(
+                429,
+                "queue_full",
+                entry.webhook.about(&data, None),
+            ));
         };
         Ok(Fired {
             slot,
             path: entry.path.clone(),
             approved: entry.approved.clone(),
             trigger: entry.trigger,
+            about: entry.webhook.about(&data, None),
             hook: HookValues {
                 name: entry.name.clone(),
                 event: event.unwrap_or_default().to_owned(),

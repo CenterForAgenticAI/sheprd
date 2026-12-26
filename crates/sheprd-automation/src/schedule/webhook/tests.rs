@@ -233,3 +233,31 @@ fn a_value_that_may_be_a_credential_is_never_kept() {
         Some("opened")
     );
 }
+
+#[test]
+fn nothing_of_the_body_is_kept_without_a_signature() {
+    let mut hook = Webhook {
+        verify: Verify::None,
+        repo: None,
+        events: Vec::new(),
+        from_github: false,
+        filters: vec![filter("body.action", FilterOp::Equals, &["closed"])],
+        max_age: None,
+        coalesce: None,
+    };
+    let d = delivery_data(
+        Some(json!({"action": "s3cret", "ref": "refs/heads/s3cret"})),
+        &[],
+        "",
+    );
+    let missed = hook.misses(None, &d);
+    assert_eq!(
+        hook.about(&d, missed),
+        DeliveryAbout {
+            missed: Some("body.action".into()),
+            ..DeliveryAbout::default()
+        }
+    );
+    hook.verify = Verify::Github;
+    assert_eq!(hook.about(&d, None).branch, "s3cret");
+}

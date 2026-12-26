@@ -2,10 +2,11 @@
 //! holds up the daemon: when remote control's hooks address comes up, and
 //! hourly while it stays up, each active hook with a repository webhook
 //! asks GitHub to deliver again what never reached this computer in the
-//! last day; and while a trigger takes only GitHub's addresses, their
+//! last day; hourly, a webhook someone deleted on GitHub is forgotten, so
+//! nothing says it is connected; and while a trigger takes only GitHub's addresses, their
 //! ranges are fetched, then refreshed daily.
 
-use super::{Registry, address, ranges};
+use super::{Registry, address, forget_deleted, ranges};
 use crate::{
     github::webhooks,
     logbook::Logbook,
@@ -15,7 +16,7 @@ use crate::{
 use sheprd_core_client::agent::Until;
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc,
@@ -102,6 +103,7 @@ impl Keeper {
     fn run(&self) {
         let mut catch_ups = CatchUps::default();
         let mut fetches = Fetches::default();
+        let mut checked = 0;
         while !self.stop.load(Ordering::Relaxed) {
             let now = crate::runner::now();
             // The daemon reads the scripts first; until then none is known.
@@ -118,7 +120,48 @@ impl Keeper {
             if !due.is_empty() {
                 self.catch_up(&due, now);
             }
+            if now.saturating_sub(checked) >= CATCH_UP_EVERY {
+                checked = now;
+                self.forget_deleted();
+            }
             self.sleep(LOOK_EVERY);
+        }
+    }
+
+    /// Forgets each recorded webhook its repository no longer has. A
+    /// repository that cannot be read keeps its own.
+    fn forget_deleted(&self) {
+        let recorded = Store::open(&self.paths.database())
+            .and_then(|store| store.hooks().map(|hooks| (store, hooks)));
+        let (store, hooks) = match recorded {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                self.log.warn(format!("webhooks: {error}"));
+                return;
+            }
+        };
+        let slugs = hooks
+            .iter()
+            .filter_map(|hook| hook.github.as_ref())
+            .map(|(slug, _)| slug.to_ascii_lowercase())
+            .collect::<BTreeSet<_>>();
+        for slug in slugs {
+            if self.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            // Read again: one may have been made since the last repository.
+            let forgotten = store.hooks().and_then(|recorded| {
+                let listed = webhooks::list(self.gh.as_deref(), &slug, self.until())?;
+                forget_deleted(&store, &slug, &recorded, &listed)
+            });
+            match forgotten {
+                Ok(names) if names.is_empty() => {}
+                Ok(names) => self.log.info(format!(
+                    "webhooks: {slug} no longer has the webhook of {}",
+                    names.join(", ")
+                )),
+                Err(error) => self.log.warn(format!("webhooks: {slug}: {error}")),
+            }
         }
     }
 

@@ -244,6 +244,7 @@ pub(crate) fn run(args: &[&str]) -> Vec<u8> {
         ["hooks", "github", "list", "--repo", repo] => {
             serde_json::to_vec(&webhooks::list(&state().webhooks, repo)).unwrap_or_default()
         }
+        ["hooks", "github", "add", rest @ ..] if !rest.contains(&"--yes") => webhooks::adding(),
         ["hooks", "show", ..] => webhooks::show(),
         ["runs", "show", id] => {
             let id: i64 = id.parse().unwrap_or(41);

@@ -34,6 +34,22 @@ pub mod ranges;
 #[cfg(unix)]
 pub use gate::{Entry, Fired, Gate, Registry};
 
+/// Forgets those of `recorded` GitHub no longer has among all it `listed`
+/// for `repo`, and returns their names.
+pub(crate) fn forget_deleted(
+    store: &crate::store::Store,
+    repo: &str,
+    recorded: &[crate::store::hooks::HookRow],
+    listed: &[crate::github::webhooks::RepoHook],
+) -> crate::Result<Vec<String>> {
+    // A full page may not be all of them.
+    if listed.len() >= crate::github::webhooks::LISTED {
+        return Ok(Vec::new());
+    }
+    let ids = listed.iter().map(|hook| hook.id).collect::<Vec<_>>();
+    store.forget_deleted_hooks(repo, recorded, &ids)
+}
+
 /// Deliveries the daemon holds; past it they are answered 429.
 #[cfg(unix)]
 pub const QUEUE: usize = 16;

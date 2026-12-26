@@ -182,7 +182,7 @@ pub(crate) fn detail(script: &ScriptStatus, status: &Status, now: i64) -> String
                 None if status
                     .webhooks
                     .iter()
-                    .any(|hook| hook.script.as_ref() == Some(&script.path)) =>
+                    .any(|hook| !hook.unused && hook.script.as_ref() == Some(&script.path)) =>
                 {
                     fl!("automations-runs-on-webhook")
                 }

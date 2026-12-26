@@ -111,10 +111,6 @@ pub(in crate::cli) fn parse(parsed: &mut Arguments) -> std::result::Result<Actio
     })
 }
 
-pub(super) fn writes(action: &Action) -> bool {
-    !matches!(action, Action::List { .. })
-}
-
 /// Whose `row` is, in words.
 fn who(row: &RepoWebhook) -> String {
     match row.owner {
@@ -172,7 +168,7 @@ pub(super) fn answer(
         } => {
             let path = known(script)?;
             let row = hook_row(store, &path, trigger, script)?;
-            let (from_script, events) = trigger_github(&path, trigger)?;
+            let (from_script, events) = trigger_github(store, &path, trigger, *yes)?;
             let slug = match repo.clone().or(from_script) {
                 Some(slug) => slug,
                 None => {
@@ -229,9 +225,33 @@ pub(crate) fn list<'a>(
     until: &impl Fn() -> Until<'a>,
 ) -> Result<(String, Value)> {
     let ours = store.hooks()?;
-    let rows = webhooks::list(gh, repo, until())?
+    let listed = webhooks::list(gh, repo, until())?;
+    crate::hooks::forget_deleted(store, repo, &ours, &listed)?;
+    let mut unused = Vec::new();
+    for mine in &ours {
+        if crate::report::unused(store, mine)? {
+            unused.push(mine);
+        }
+    }
+    let rows = listed
         .into_iter()
-        .map(|hook| classify(hook, repo, known, &ours))
+        .map(|hook| {
+            let mut row = classify(hook, repo, known, &ours);
+            // Its script no longer has the trigger the record names.
+            let reaches = |mine: &&HookRow| {
+                row.url
+                    .as_ref()
+                    .is_some_and(|url| url.ends_with(&mine.token))
+                    || mine
+                        .github
+                        .as_ref()
+                        .is_some_and(|(slug, id)| *id == row.id && slug.eq_ignore_ascii_case(repo))
+            };
+            if row.owner == WebhookOwner::ThisComputer && unused.iter().any(reaches) {
+                row.trigger = None;
+            }
+            row
+        })
         .collect::<Vec<_>>();
     let mut text = format!("Webhooks of {repo}:");
     if rows.is_empty() {
@@ -534,8 +554,20 @@ fn hook_row(store: &Store, path: &str, trigger: &str, script: &Path) -> Result<H
 }
 
 /// The trigger's `github` repository and events, from the script as it is now.
-fn trigger_github(path: &str, trigger: &str) -> Result<(Option<String>, Vec<String>)> {
-    let plan = Plan::build(&Source::read(Path::new(path))?, Limits::default())?;
+/// Only the version the person approved may change (`yes`) a repository: one
+/// edited or pulled since may name another.
+fn trigger_github(
+    store: &Store,
+    path: &str,
+    trigger: &str,
+    yes: bool,
+) -> Result<(Option<String>, Vec<String>)> {
+    let source = Source::read(Path::new(path))?;
+    if yes && store.approved_hash(path)?.as_deref() != Some(source.hash.as_str()) {
+        let name = store.script(path)?.map(|script| script.name);
+        return Err(Error::NotApproved(name.unwrap_or_else(|| path.to_owned())));
+    }
+    let plan = Plan::build(&source, Limits::default())?;
     plan.triggers
         .iter()
         .find_map(|found| match &found.schedule {

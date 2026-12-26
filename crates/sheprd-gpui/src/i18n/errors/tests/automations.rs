@@ -23,6 +23,7 @@ fn every_automations_variant_has_a_message() {
         },
         Error::NoWebhookAddress,
         Error::NotRead { host: host() },
+        Error::OddWebhook,
         Error::Off,
         Error::Protocol {
             found: 3,

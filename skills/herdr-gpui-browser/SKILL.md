@@ -686,6 +686,7 @@ what Sheprd shows or keeps.
 | Ask the user to approve an automation script you wrote (the app shows its plan; the user approves) | `sheprd automation approve .herdr/automations/nightly.luau` |
 | Show personal bots, private chats and device invitations | `sheprd ui panel bots` |
 | Show the Automations section: every host's scripts and runs | `sheprd ui panel automations` |
+| Show the Webhooks section: the repositories GitHub reports to the user's computers, with Connect and Remove | `sheprd ui panel webhooks` |
 | Suggest the person a next step outside any chat, behind the status bar lightbulb (they take, hide, or dismiss it) | `sheprd suggest add "Review the deploy" --key deploy --reason "It finished" --prompt "Check the deploy logs"` or `--open usage`; `sheprd suggest` lists them |
 | Show the user one coordinator's sessions in the agents panel, or list the groups | `sheprd ui agent-group demo`, `sheprd ui agent-group` |
 | Open a dev server in a tab, forwarded when you run on an SSH host | `sheprd ports open 3000` |

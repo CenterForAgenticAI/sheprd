@@ -4,6 +4,7 @@
 //! Webhooks section is shown. A repository several hosts have is listed by the
 //! first that answers, since GitHub tells each the same.
 
+mod adding;
 mod copy;
 mod deliveries;
 mod section;
@@ -17,7 +18,9 @@ pub(crate) use section::ago;
 use super::{Action, Error, HostState, Machine, clean, fetch};
 use crate::{SheprdWindow, sidebar::ActivityPanel};
 use gpui::{prelude::*, *};
-use sheprd_automation::report::{RepoConnections, RepoWebhooks};
+use sheprd_automation::report::{
+    REPOSITORY_WEBHOOK, RepoConnections, RepoWebhooks, WebhookAdding, WebhookOwner,
+};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
@@ -39,7 +42,9 @@ pub(super) struct Listing {
     pub(super) machine: Machine,
     /// `None` until the first answer.
     pub(super) found: Option<Result<Arc<RepoWebhooks>, Arc<Error>>>,
-    /// When the host was last asked, so the ones that waited longest go first.
+    /// When a host was last asked, so the ones that waited longest go first.
+    /// `None` again once a click changed the repository's webhooks: what is
+    /// still being read is from before that.
     asked: Option<Instant>,
 }
 
@@ -59,6 +64,7 @@ pub(crate) struct Webhooks {
     /// What the last click asked and the next one confirms.
     pub(super) asking: Option<(Machine, Action)>,
     pub(super) copying: Option<Copying>,
+    adding: Option<adding::Adding>,
     scroll: ScrollHandle,
     /// The delivery whose details are open: its webhook's script and
     /// trigger, and its place in the list told by when it came.
@@ -146,6 +152,7 @@ impl Webhooks {
                 let link = match &hook.script {
                     // A trigger's own does not refresh pull requests alone.
                     Some(_) => Link::Polled,
+                    None if receiving && self.gone(&host.machine, repo) => Link::Polled,
                     None => own_link(receiving && !hook.out_of_date, hook.last_delivery),
                 };
                 links.push((repo.to_ascii_lowercase(), link));
@@ -165,6 +172,85 @@ impl Webhooks {
         links
     }
 
+    /// Whether GitHub, as `machine` listed it, has no working webhook of
+    /// `slug`'s own to that machine, whatever its record says: deleted there
+    /// or from another computer, turned off, or sending to an old address.
+    fn gone(&self, machine: &Machine, slug: &str) -> bool {
+        let Some(list) = self
+            .lists
+            .get(&slug.to_ascii_lowercase())
+            .filter(|list| list.machine == *machine)
+        else {
+            return false;
+        };
+        let Some(Ok(found)) = &list.found else {
+            return false;
+        };
+        // Until the fleet is known, one of its own may read as unknown.
+        found.fleet_known
+            && !found.hooks.iter().any(|hook| {
+                hook.owner == WebhookOwner::ThisComputer
+                    && hook.trigger.as_deref() == Some(REPOSITORY_WEBHOOK)
+                    && hook.active
+                    && !hook.out_of_date
+            })
+    }
+
+    /// Shows what `action`, which `machine` just did, changed on GitHub, and
+    /// has the repository read again before the others.
+    pub(super) fn changed(&mut self, hosts: &[HostState], machine: &Machine, action: &Action) {
+        if matches!(action, Action::HookAdd { .. }) {
+            self.adding = None;
+        }
+        let repo = match action {
+            Action::HookAdd { repo, .. }
+            | Action::HookRemove { repo, .. }
+            | Action::HookConnect { repo } => Some(repo),
+            Action::HookDrop { script, trigger } | Action::HookRotate { script, trigger } => hosts
+                .iter()
+                .find(|host| host.machine == *machine)
+                .and_then(HostState::status)
+                .into_iter()
+                .flat_map(|status| &status.webhooks)
+                .find(|hook| hook.script.as_ref() == Some(script) && hook.trigger == *trigger)
+                .and_then(|hook| hook.repo.as_ref()),
+            _ => None,
+        };
+        let Some(list) = repo.and_then(|repo| self.lists.get_mut(&repo.to_ascii_lowercase()))
+        else {
+            return;
+        };
+        list.asked = None;
+        let here = list.machine == *machine;
+        match (action, &mut list.found) {
+            // What it lacked a moment ago says nothing now.
+            (Action::HookConnect { .. }, found) => *found = None,
+            (Action::HookRemove { id, .. }, Some(Ok(found))) => {
+                Arc::make_mut(found).hooks.retain(|hook| hook.id != *id);
+            }
+            (Action::HookDrop { trigger, .. }, Some(Ok(found))) if here => {
+                Arc::make_mut(found).hooks.retain(|hook| {
+                    hook.owner != WebhookOwner::ThisComputer
+                        || hook.trigger.as_ref() != Some(trigger)
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Keeps what `machine` said GitHub has for `slug`.
+    fn answered(&mut self, machine: &Machine, slug: &str, found: Result<RepoWebhooks, Error>) {
+        let Some(list) = self.lists.get_mut(slug).filter(|list| list.asked.is_some()) else {
+            return;
+        };
+        // One host's answer outlives another's failure.
+        if found.is_err() && list.machine != *machine && matches!(list.found, Some(Ok(_))) {
+            return;
+        }
+        list.machine = machine.clone();
+        list.found = Some(found.map(Arc::new).map_err(Arc::new));
+    }
+
     /// Why `machine` could not say which repositories it has.
     pub(super) fn host_error(&self, machine: &Machine) -> Option<&Error> {
         match self.hosts.get(machine)?.found.as_ref()? {
@@ -178,41 +264,53 @@ impl Webhooks {
         self.hosts.values().any(|read| read.task.is_some())
     }
 
-    /// The repositories `machine` lists this time: its own that no other
-    /// host lists already, those asked about longest ago first.
-    fn claim(&mut self, machine: &Machine, slugs: BTreeSet<String>) -> Vec<String> {
-        let mut claimed = Vec::new();
-        let mut slugs: Vec<_> = slugs.into_iter().collect();
+    /// The repositories `machine` lists this time, those asked about longest
+    /// ago first: the ones `owned`, whose card is about it, and those of its
+    /// others that no host could list yet.
+    fn claim(
+        &mut self,
+        machine: &Machine,
+        slugs: BTreeSet<String>,
+        owned: &BTreeSet<String>,
+    ) -> Vec<String> {
+        let mut slugs: Vec<_> = slugs
+            .into_iter()
+            .filter(|slug| {
+                owned.contains(slug)
+                    || self.lists.get(slug).is_none_or(|list| {
+                        list.machine == *machine || matches!(list.found, Some(Err(_)))
+                    })
+            })
+            .collect();
         slugs.sort_by_key(|slug| self.lists.get(slug).and_then(|list| list.asked));
-        for slug in slugs {
-            let taken = self.lists.get(&slug).is_some_and(|list| {
-                list.machine != *machine && !matches!(list.found, Some(Err(_)))
-            });
-            if taken || claimed.len() >= MAX_REPOSITORIES {
-                continue;
-            }
+        slugs.truncate(MAX_REPOSITORIES);
+        for slug in &slugs {
             // What was listed stays shown while it is read again.
-            let list = self.lists.entry(slug.clone()).or_insert_with(|| Listing {
+            self.lists.entry(slug.clone()).or_insert_with(|| Listing {
                 machine: machine.clone(),
                 found: None,
                 asked: None,
             });
-            if list.machine != *machine {
-                *list = Listing {
-                    machine: machine.clone(),
-                    found: None,
-                    asked: None,
-                };
-            }
-            claimed.push(slug);
         }
-        claimed
+        slugs
     }
 
-    /// Drops what hosts no longer reached said.
-    fn keep(&mut self, hosts: &[Machine]) {
-        self.hosts.retain(|machine, _| hosts.contains(machine));
-        self.lists.retain(|_, list| hosts.contains(&list.machine));
+    /// Drops what hosts no longer reached said, and what a host said of a
+    /// repository it no longer has, so another can list it.
+    fn keep(&mut self, hosts: &[HostState]) {
+        self.hosts
+            .retain(|machine, _| hosts.iter().any(|host| host.machine == *machine));
+        let has: Vec<(&Machine, BTreeSet<String>)> = hosts
+            .iter()
+            .map(|host| {
+                let slugs = self.links(host, true).into_iter().map(|(slug, _)| slug);
+                (&host.machine, slugs.collect())
+            })
+            .collect();
+        self.lists.retain(|slug, list| {
+            has.iter()
+                .any(|(machine, slugs)| **machine == list.machine && slugs.contains(slug))
+        });
     }
 }
 
@@ -244,6 +342,7 @@ impl SheprdWindow {
         let slugs: BTreeSet<_> = status
             .webhooks
             .iter()
+            .filter(|hook| !hook.unused)
             .filter_map(|hook| hook.repo.as_ref())
             .map(|repo| repo.to_ascii_lowercase())
             .collect();
@@ -266,7 +365,12 @@ impl SheprdWindow {
                         .as_ref()
                         .is_some_and(|repo| repo.eq_ignore_ascii_case(slug))
             })
-            .map(|hook| own_link(receiving && !hook.out_of_date, hook.last_delivery))
+            .map(|hook| {
+                if receiving && self.automations.webhooks.gone(&host.machine, slug) {
+                    return Link::Polled;
+                }
+                own_link(receiving && !hook.out_of_date, hook.last_delivery)
+            })
     }
 
     /// Whether what GitHub sends reaches `host` now.
@@ -291,13 +395,7 @@ impl SheprdWindow {
             return;
         }
         let now = Instant::now();
-        let machines: Vec<Machine> = self
-            .automations
-            .hosts
-            .iter()
-            .map(|host| host.machine.clone())
-            .collect();
-        self.automations.webhooks.keep(&machines);
+        self.automations.webhooks.keep(&self.automations.hosts);
         let due: Vec<_> = self
             .automations
             .hosts
@@ -335,7 +433,8 @@ impl SheprdWindow {
                 // One at a time: each is a call of `gh` on that host.
                 let mut left = false;
                 for slug in claimed {
-                    // Nobody reads on for a section that was left.
+                    // Nobody reads on for a section that was left, and a
+                    // change is read first.
                     match this.update(cx, |this, _| this.ask_webhooks_of(&slug, &machine)) {
                         Ok(true) => {}
                         Ok(false) => {
@@ -351,15 +450,7 @@ impl SheprdWindow {
                         .spawn(async move { fetch::repo_webhooks(&asked, &repo, &stop) })
                         .await;
                     let shown = this.update(cx, |this, cx| {
-                        if let Some(list) = this
-                            .automations
-                            .webhooks
-                            .lists
-                            .get_mut(&slug)
-                            .filter(|list| list.machine == machine)
-                        {
-                            list.found = Some(found.map(Arc::new).map_err(Arc::new));
-                        }
+                        this.automations.webhooks.answered(&machine, &slug, found);
                         cx.notify();
                     });
                     if shown.is_err() {
@@ -384,18 +475,20 @@ impl SheprdWindow {
     }
 
     /// Whether `machine` should still be asked for `slug`'s webhooks, as the
-    /// section is shown; notes when it was.
+    /// section is shown and nothing asked to start over; notes when it was.
     fn ask_webhooks_of(&mut self, slug: &str, machine: &Machine) -> bool {
         if self.activity_section() != Some(ActivityPanel::Webhooks) {
             return false;
         }
-        if let Some(list) = self
-            .automations
-            .webhooks
-            .lists
-            .get_mut(slug)
-            .filter(|list| list.machine == *machine)
+        let webhooks = &mut self.automations.webhooks;
+        if webhooks
+            .hosts
+            .get(machine)
+            .is_some_and(|read| read.at.is_none())
         {
+            return false;
+        }
+        if let Some(list) = webhooks.lists.get_mut(slug) {
             list.asked = Some(Instant::now());
         }
         true
@@ -422,7 +515,13 @@ impl SheprdWindow {
         // Only their names count here.
         let slugs = webhooks.links(host, true).into_iter().map(|(slug, _)| slug);
         let slugs = slugs.collect();
-        webhooks.claim(machine, slugs)
+        let owned = webhooks
+            .repositories(&self.automations.hosts, true)
+            .into_iter()
+            .filter(|one| one.machine == *machine)
+            .map(|one| one.slug)
+            .collect();
+        webhooks.claim(machine, slugs, &owned)
     }
 
     /// A button for something that cannot be undone here: the first click
@@ -456,8 +555,12 @@ impl SheprdWindow {
             .text_color(danger)
             .when(asked && !doing, |button| button.border_color(danger))
             .when(host.busy.is_some() && !doing, |button| button.opacity(0.5))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 cx.stop_propagation();
+                // A double click asks; it does not confirm too.
+                if event.click_count() > 1 {
+                    return;
+                }
                 if asked {
                     this.automations.webhooks.asking = None;
                     this.automation_action(&machine, action.clone(), cx);
@@ -470,10 +573,50 @@ impl SheprdWindow {
     }
 }
 
+/// A host's repositories once read: only names GitHub could give one, and no
+/// more than a section can hold.
+pub(super) fn cleaned_connections(mut said: RepoConnections) -> RepoConnections {
+    const MAX: usize = 500;
+    said.repositories.retain(|one| is_slug(&one.repo));
+    said.repositories.truncate(MAX);
+    for one in &mut said.repositories {
+        one.state = clean::line(&one.state, 64);
+        one.last_event = one.last_event.as_ref().map(|event| clean::line(event, 64));
+    }
+    said.not_connected.retain(|slug| is_slug(slug));
+    said.not_connected.truncate(MAX);
+    said
+}
+
+/// What connecting would do, once read; `None` when it names no repository.
+pub(super) fn cleaned_adding(mut would: WebhookAdding) -> Option<WebhookAdding> {
+    // A script may name 16.
+    would.events.truncate(16);
+    for event in &mut would.events {
+        *event = clean::line(event, 64);
+    }
+    is_slug(&would.repo).then_some(would)
+}
+
+/// Whether `text` is shaped as GitHub's `owner/name`.
+fn is_slug(text: &str) -> bool {
+    let part = |part: &str, most: usize| {
+        (1..=most).contains(&part.len())
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+    };
+    text.split_once('/')
+        .is_some_and(|(owner, name)| part(owner, 64) && part(name, 100))
+}
+
 /// What GitHub's or another computer's strings are cut to once read.
 pub(super) fn cleaned(mut list: RepoWebhooks) -> RepoWebhooks {
     const NAME: usize = 256;
     list.repo = clean::line(&list.repo, NAME);
+    for name in &mut list.not_heard_from {
+        *name = clean::line(name, NAME);
+    }
     for hook in &mut list.hooks {
         hook.host = clean::line(&hook.host, NAME);
         for text in [

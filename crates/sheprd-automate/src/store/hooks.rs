@@ -42,6 +42,7 @@ ALTER TABLE hook_deliveries ADD COLUMN missed TEXT;
 ALTER TABLE hook_deliveries ADD COLUMN found TEXT;
 ALTER TABLE runs ADD COLUMN hook TEXT;
 CREATE INDEX IF NOT EXISTS runs_by_webhook ON runs (id) WHERE hook IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agents_by_pane ON agents (pane, terminals);
 ";
 
 /// What the path of a repository's own webhook starts with.
@@ -50,8 +51,13 @@ const REPOSITORY: &str = "repo:";
 /// The outcome of a delivery GitHub was asked for again and not made yet.
 pub const REQUESTED: &str = "requested";
 
-/// Deliveries kept per hook.
+/// Deliveries kept per hook, and as many it refused ([`REFUSED`]).
 pub const KEEP: i64 = 100;
+/// The refused deliveries shown beside the others, newest first.
+pub const SHOW_REFUSED: i64 = 3;
+/// The outcomes of deliveries nobody signed. Anyone with the URL can cause
+/// them, so they never push out what a hook did.
+const REFUSED: &str = "outcome IN ('unsigned', 'not_github')";
 /// How long GitHub is given to make a delivery it was asked for again.
 #[cfg(unix)]
 pub const REQUEST_SECONDS: i64 = 600;
@@ -131,6 +137,16 @@ fn random() -> Result<String> {
     getrandom::fill(&mut bytes).map_err(|error| crate::Error::Random(error.to_string()))?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
+
+/// Whether the row `opened` of `agents` opened its pane, which still holds an
+/// agent and was opened by no later run. The row itself may be done while a
+/// later prompt's row follows the same agent.
+const OPENED: &str = "NOT opened.existing AND opened.pane != ''
+     AND EXISTS (SELECT 1 FROM agents AS live WHERE live.pane = opened.pane
+         AND live.terminals = opened.terminals AND live.done_at IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM agents AS later WHERE later.pane = opened.pane
+         AND later.terminals = opened.terminals AND NOT later.existing
+         AND later.run > opened.run)";
 
 const COLUMNS: &str =
     "path, name, token, secret, created_at, github_repo, github_id, github_pending";
@@ -231,9 +247,15 @@ impl Store {
             ],
         )?;
         self.connection.execute(
-            "DELETE FROM hook_deliveries WHERE path = ?1 AND name = ?2 AND (received_at < ?3
-             OR id <= (SELECT id FROM hook_deliveries WHERE path = ?1 AND name = ?2
-                       ORDER BY id DESC LIMIT 1 OFFSET ?4))",
+            &format!(
+                "DELETE FROM hook_deliveries WHERE path = ?1 AND name = ?2 AND (received_at < ?3
+                 OR ({REFUSED} AND id <= (SELECT id FROM hook_deliveries
+                     WHERE path = ?1 AND name = ?2 AND {REFUSED}
+                     ORDER BY id DESC LIMIT 1 OFFSET ?4))
+                 OR (NOT {REFUSED} AND id <= (SELECT id FROM hook_deliveries
+                     WHERE path = ?1 AND name = ?2 AND NOT {REFUSED}
+                     ORDER BY id DESC LIMIT 1 OFFSET ?4)))"
+            ),
             params![path, name, row.received_at - KEEP_SECONDS, KEEP],
         )?;
         Ok(())
@@ -276,6 +298,36 @@ impl Store {
             params![path, name, repo, id],
         )?;
         Ok(())
+    }
+
+    /// Forgets the webhook of each of `recorded` on `slug` that is not among
+    /// the `listed` ids, all GitHub has there: someone deleted it, maybe from
+    /// another computer. `recorded` was read before GitHub was asked, so one
+    /// made meanwhile stays. Returns the names of those forgotten.
+    pub fn forget_deleted_hooks(
+        &self,
+        slug: &str,
+        recorded: &[HookRow],
+        listed: &[u64],
+    ) -> Result<Vec<String>> {
+        let mut forgotten = Vec::new();
+        for row in recorded {
+            let Some((repo, id)) = &row.github else {
+                continue;
+            };
+            if !repo.eq_ignore_ascii_case(slug) || listed.contains(id) {
+                continue;
+            }
+            let changed = self.connection.execute(
+                "UPDATE hooks SET github_repo = NULL, github_id = NULL, github_pending = 0
+                 WHERE path = ?1 AND name = ?2 AND github_id = ?3",
+                params![row.path, row.name, i64::try_from(*id).ok()],
+            )?;
+            if changed > 0 {
+                forgotten.push(row.name.clone());
+            }
+        }
+        Ok(forgotten)
     }
 
     /// Whether `name` has any record of delivery `id`: it came, or catching
@@ -326,14 +378,18 @@ impl Store {
         )?)
     }
 
-    /// The last `limit` deliveries of `name`, newest first.
+    /// The last `limit` deliveries of `name`, newest first, with at most
+    /// [`SHOW_REFUSED`] it refused among them.
     pub fn deliveries(&self, path: &str, name: &str, limit: i64) -> Result<Vec<DeliveryRow>> {
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare(&format!(
             "SELECT delivery, event, size, received_at, status, outcome,
                  action, branch, missed, found FROM hook_deliveries
-             WHERE path = ?1 AND name = ?2 ORDER BY id DESC LIMIT ?3",
-        )?;
-        let rows = statement.query_map(params![path, name, limit], |row| {
+             WHERE path = ?1 AND name = ?2 AND (NOT {REFUSED} OR id IN (
+                 SELECT id FROM hook_deliveries WHERE path = ?1 AND name = ?2 AND {REFUSED}
+                 ORDER BY id DESC LIMIT ?4))
+             ORDER BY id DESC LIMIT ?3"
+        ))?;
+        let rows = statement.query_map(params![path, name, limit, SHOW_REFUSED], |row| {
             Ok(DeliveryRow {
                 delivery: row.get(0)?,
                 event: row.get(1)?,
@@ -381,14 +437,27 @@ impl Store {
         Ok(runs)
     }
 
-    /// The newest runs a webhook started that opened a chat, among those
-    /// before run `before`. Every status asks, so it reads only runs a
+    /// The panes `run` opened an agent in that still hold it. Not one it only
+    /// prompted (`reuse = true`, a fixed destination), which exists for
+    /// something else, nor one whose agent ended: Herdr may give its id to
+    /// another pane.
+    pub fn opened_panes(&self, run: i64) -> Result<Vec<String>> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT DISTINCT opened.pane FROM agents AS opened
+             WHERE opened.run = ?1 AND {OPENED} ORDER BY opened.position"
+        ))?;
+        let rows = statement.query_map(params![run], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The newest runs a webhook started that opened a chat still there
+    /// ([`Self::opened_panes`]), among those before run `before`. Every status asks, so it reads only runs a
     /// webhook started: SQLite would walk the whole history by itself.
     pub fn webhook_chats(&self, before: i64, limit: usize) -> Result<Vec<RunRow>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut statement = self.connection.prepare(&format!(
             "SELECT {} FROM runs INDEXED BY runs_by_webhook WHERE hook IS NOT NULL AND id < ?1
-             AND EXISTS (SELECT 1 FROM agents WHERE agents.run = runs.id)
+             AND EXISTS (SELECT 1 FROM agents AS opened WHERE opened.run = runs.id AND {OPENED})
              ORDER BY id DESC LIMIT ?2",
             super::rows::RUN_COLUMNS
         ))?;

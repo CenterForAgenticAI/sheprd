@@ -376,6 +376,11 @@ impl SheprdWindow {
         let theme = &self.theme;
         let small = self.automation_small();
         let row = row(hook, &host.label, now);
+        let sure = fl!(
+            "automations-webhook-remove-sure",
+            repo = slug,
+            computer = row.name.as_str()
+        );
         let here = hook.owner == WebhookOwner::ThisComputer && host.machine.is_local();
         div()
             .debug_selector(move || format!("automations-webhook-{index}-{at}"))
@@ -405,7 +410,7 @@ impl SheprdWindow {
                     format!("automations-webhook-remove-{index}-{at}"),
                     "icons/close.svg",
                     fl!("automations-webhook-remove"),
-                    fl!("automations-webhook-remove-sure"),
+                    sure,
                     host,
                     Action::HookRemove {
                         repo: slug.to_owned(),

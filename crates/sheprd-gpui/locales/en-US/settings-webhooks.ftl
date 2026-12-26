@@ -3,7 +3,7 @@
 
 settings-webhooks-title = Receive webhooks
 settings-webhooks-description = Let GitHub tell this computer what changed, through your relay, to start automations and refresh pull requests.
-settings-webhooks-note = GitHub can reach this computer through your relay. The relay can't read what it sends.
+settings-webhooks-note = GitHub can reach this computer through your relay. It passes on what GitHub sends without reading it.
 # How it stands, under the switch.
 settings-webhooks-off = Off. Sheprd checks GitHub on a timer.
 settings-webhooks-not-running = Starts with remote control.

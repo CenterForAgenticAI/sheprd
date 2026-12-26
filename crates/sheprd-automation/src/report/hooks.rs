@@ -25,6 +25,9 @@ pub struct WebhookStatus {
     /// GitHub still sends to the URL before the last `rotate`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub out_of_date: bool,
+    /// The script has no such trigger any more, so what comes is refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unused: bool,
     /// When the last delivery it accepted came.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_delivery: Option<i64>,
@@ -91,8 +94,8 @@ pub struct RunHook {
     pub branch: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub late: bool,
-    /// The panes of the agents the run started, so a chat finds the
-    /// delivery it exists for. Reported, never stored.
+    /// The panes the run opened an agent in that still hold it, so a chat
+    /// finds the delivery it exists for. Reported, never stored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panes: Vec<String>,
 }
@@ -189,6 +192,17 @@ pub struct RepoConnections {
     /// their own here, `owner/name`, lowercase.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_connected: Vec<String>,
+}
+
+/// `hooks github add SCRIPT --trigger NAME --json` without `--yes`: what it
+/// would make GitHub send, for the question a click answers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct WebhookAdding {
+    /// `owner/name`.
+    pub repo: String,
+    /// Every event when empty.
+    #[serde(default)]
+    pub events: Vec<String>,
 }
 
 /// `hooks show SCRIPT --trigger NAME --json`, as far as a button that copies

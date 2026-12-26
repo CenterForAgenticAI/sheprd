@@ -293,7 +293,7 @@ fn list(state: Shared, query: Selection) -> Result<Value> {
             let runs: Vec<RunSummary> = cli(&["runs", &script.path])?;
             row["runs"] = Value::Array(runs.iter().map(summary).collect());
             row["plan"] = json!(script.plan);
-            let hooks = webhooks::rows(&status, script, webhooks::reachable(&state));
+            let hooks = webhooks::rows(&status, script);
             if !hooks.is_empty() {
                 row["webhooks"] = Value::Array(hooks);
             }

@@ -6,7 +6,7 @@ use crate::{
     hooks::{Fired, Gate},
     store::{AgentRow, Switch},
 };
-use sheprd_automation::HookValues;
+use sheprd_automation::{HookValues, webhook};
 use sheprd_remote_control::hooks::Delivery;
 
 const SCRIPT: &str = r#"sheprd.on_webhook({ name = "main-ci", verify = "none" }, function(fire)
@@ -102,6 +102,7 @@ fn a_delivery_waits_for_the_scripts_running_run() {
         approved: hash.clone(),
         trigger: 0,
         slot: Default::default(),
+        about: Default::default(),
         hook: HookValues {
             name: "main-ci".into(),
             ..HookValues::default()
@@ -141,6 +142,7 @@ end)
             approved: hash.clone(),
             trigger: 0,
             slot: Default::default(),
+            about: Default::default(),
             hook: HookValues {
                 name: "ci".into(),
                 data,
@@ -215,6 +217,7 @@ end)
                 approved: hash.clone(),
                 trigger: 0,
                 slot: Default::default(),
+                about: Default::default(),
                 hook: HookValues {
                     name: "ci".into(),
                     data,
@@ -261,6 +264,7 @@ end)
         approved: hash.clone(),
         trigger: 0,
         slot: Default::default(),
+        about: Default::default(),
         hook: HookValues {
             name: "ci".into(),
             ..HookValues::default()
@@ -296,12 +300,24 @@ end)
 #[test]
 fn the_status_tells_what_each_delivery_did_and_the_run_it_started() {
     use crate::hooks::gate::{Outcome, Sent};
+    use hmac::{Hmac, KeyInit as _, Mac as _};
+    let sign = |secret: &str, body: &str| {
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(body.as_bytes());
+        let hex = mac
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        format!("sha256={hex}")
+    };
     let fixture = Fixture::new();
     let repo = fixture.repo();
     let script = fixture.script(
         &repo,
         "ci",
-        r#"sheprd.on_webhook({ name = "main-ci", verify = "none",
+        r#"sheprd.on_webhook({ name = "main-ci",
   filter = { { "body.workflow_run.conclusion", "equals", "failure" } } }, function(fire)
   notify("ci")
 end)
@@ -316,7 +332,8 @@ end)
     let hash = Source::read(&script).unwrap().hash;
     daemon.store.approve(&path, &hash, "test", 1_001).unwrap();
     daemon.sync_hooks(false, 1_002);
-    let token = daemon.store.hooks().unwrap()[0].token.clone();
+    let row = daemon.store.hooks().unwrap().remove(0);
+    let token = row.token;
     // Catching up asked GitHub for the failed one again.
     daemon
         .store
@@ -337,23 +354,25 @@ end)
 
     let mut gate = Gate::new(daemon.hooks.registry.clone()).with_store(fixture.store());
     let deliver = |gate: &mut Gate, id: &str, conclusion: &str, at: u64| {
+        let body = serde_json::json!({
+            "action": "completed",
+            "workflow_run": { "conclusion": conclusion, "head_branch": "main" },
+            "repository": { "full_name": "o/r" },
+        })
+        .to_string();
         let delivery = Delivery {
             token: token.clone(),
             headers: vec![
                 ("Content-Type".into(), "application/json".into()),
                 ("X-GitHub-Event".into(), "workflow_run".into()),
                 ("X-GitHub-Delivery".into(), id.into()),
+                ("X-Hub-Signature-256".into(), sign(&row.secret, &body)),
             ],
             query: None,
             sender: None,
             received_at: at,
         };
-        let body = serde_json::json!({
-            "action": "completed",
-            "workflow_run": { "conclusion": conclusion, "head_branch": "main" },
-            "repository": { "full_name": "o/r" },
-        });
-        gate.decide(&delivery, body.to_string().as_bytes())
+        gate.decide(&delivery, body.as_bytes())
     };
     assert!(matches!(
         deliver(&mut gate, "d-1", "success", 1_003),
@@ -541,4 +560,100 @@ fn a_host_receives_only_with_a_webhook_a_daemon_and_an_address() {
     // Remote control is not even asked for a host without one.
     let asked = crate::report::with_receiving(host(true, 0), || unreachable!());
     assert!(!asked.receiving);
+}
+
+#[test]
+fn only_the_run_that_opened_a_chat_still_there_is_told_as_its_source() {
+    use sheprd_automation::report::RunHook;
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let run = |pane: &str, existing: bool| {
+        let run = NewRun {
+            path: "/s/ci.luau".into(),
+            name: "ci".into(),
+            trigger: 0,
+            trigger_name: Some("main-ci".into()),
+            reason: Reason::Webhook,
+            scheduled: None,
+            hash: "abc".into(),
+            started_at: 100,
+            input: None,
+        };
+        let run = store.start_run(&run).unwrap().unwrap();
+        store.set_run_hook(run, &RunHook::default()).unwrap();
+        let agent = AgentRow {
+            run,
+            pane: pane.into(),
+            existing,
+            started_at: 100,
+            ..AgentRow::default()
+        };
+        if existing {
+            store.track_existing_agent(&agent, None, 0).unwrap();
+        } else {
+            store.add_agent(&agent).unwrap();
+        }
+        (run, agent)
+    };
+    let (first, _) = run("p1", false);
+    // `reuse = true` prompts it again; the chat is still the first run's.
+    let (_, mut last) = run("p1", true);
+    let panes = |run| store.opened_panes(run).unwrap();
+    assert_eq!(panes(first), ["p1"]);
+    assert!(panes(last.run).is_empty());
+    // A person's own chat a script only prompts.
+    let (prompted, _) = run("mine", true);
+    assert!(panes(prompted).is_empty());
+    let chats = |before| store.webhook_chats(before, 10).unwrap();
+    assert_eq!(
+        chats(i64::MAX).iter().map(|run| run.id).collect::<Vec<_>>(),
+        [first]
+    );
+    // Closed: Herdr may give its id to another pane.
+    last.done_at = Some(200);
+    assert!(store.update_agent(&last).unwrap());
+    assert!(panes(first).is_empty());
+    assert!(chats(i64::MAX).is_empty());
+    let (again, _) = run("p1", false);
+    assert!(panes(first).is_empty());
+    assert_eq!(panes(again), ["p1"]);
+}
+
+#[test]
+fn a_renamed_triggers_webhook_is_unused_and_goes_once_off_github() {
+    let fixture = Fixture::new();
+    let repo = fixture.repo();
+    let source = |name: &str| {
+        format!(
+            "sheprd.on_webhook({{ name = \"{name}\", verify = \"none\" }}, function(fire)\n  notify(\"ci\")\nend)\n"
+        )
+    };
+    let script = fixture.script(&repo, "ci", &source("before"));
+    let (mut daemon, _finished) = daemon(&fixture);
+    let path = script.to_string_lossy().into_owned();
+    daemon.store.add_repo(&repo.to_string_lossy(), 1).unwrap();
+    daemon.refresh(1_000).unwrap();
+    daemon.store.hook(&path, "before", 1_000).unwrap();
+    daemon
+        .store
+        .set_hook_github(&path, "before", Some(("o/r", 9)))
+        .unwrap();
+    let shown = |daemon: &Daemon<'_>| {
+        crate::report::status(&fixture.paths, &daemon.store, &Settings::default(), 1_010)
+            .unwrap()
+            .webhooks
+            .into_iter()
+            .map(|hook| (hook.trigger, hook.unused))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&daemon), [("before".to_owned(), false)]);
+    fixture.script(&repo, "ci", &source("after"));
+    daemon.refresh(1_005).unwrap();
+    daemon.store.hook(&path, "after", 1_005).unwrap();
+    assert_eq!(
+        shown(&daemon),
+        [("after".to_owned(), false), ("before".to_owned(), true)]
+    );
+    daemon.store.set_hook_github(&path, "before", None).unwrap();
+    assert_eq!(shown(&daemon), [("after".to_owned(), false)]);
 }

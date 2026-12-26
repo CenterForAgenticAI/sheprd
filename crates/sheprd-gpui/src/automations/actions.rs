@@ -25,6 +25,8 @@ pub(crate) enum Action {
     HookAdd {
         script: String,
         trigger: String,
+        /// The repository the person was shown, `owner/name`.
+        repo: String,
     },
     /// Make the repository `owner/name` tell this host what changes.
     HookConnect {
@@ -95,7 +97,11 @@ impl Action {
             Self::Approve { path, hash } => {
                 owned.extend(["approve", path.as_str(), "--hash", hash.as_str()].map(str::to_owned))
             }
-            Self::HookAdd { script, trigger } => owned.extend(
+            Self::HookAdd {
+                script,
+                trigger,
+                repo,
+            } => owned.extend(
                 [
                     "hooks",
                     "github",
@@ -103,6 +109,8 @@ impl Action {
                     script,
                     "--trigger",
                     trigger,
+                    "--repo",
+                    repo,
                     "--yes",
                 ]
                 .map(str::to_owned),
@@ -305,15 +313,11 @@ impl SheprdWindow {
         });
         let machine = machine.clone();
         let label = host.label.clone();
-        let quiet = action.quiet();
-        let cap = match action {
-            Action::SetTokensPerDay { tokens } => Some(tokens),
-            _ => None,
-        };
+        let asked = action.clone();
         let task = cx.spawn(async move |this, cx| {
             let done = work.await;
             let _ = this.update(cx, |this, cx| {
-                this.automation_acted(&machine, &label, done, quiet, cap, cx);
+                this.automation_acted(&machine, &label, &asked, done, cx);
             });
         });
         host.busy = Some((action, task));
@@ -324,19 +328,28 @@ impl SheprdWindow {
         &mut self,
         machine: &Machine,
         label: &str,
+        action: &Action,
         done: Result<sheprd_automation::report::Done, Error>,
-        quiet: bool,
-        cap: Option<u64>,
         cx: &mut Context<Self>,
     ) {
+        let cap = match action {
+            Action::SetTokensPerDay { tokens } => Some(*tokens),
+            _ => None,
+        };
         if let Some(host) = self.automations.host_mut(machine) {
             host.busy = None;
             // What changed shows at once rather than at the next tick.
             host.last = None;
         }
+        if done.is_ok() {
+            let automations = &mut self.automations;
+            automations
+                .webhooks
+                .changed(&automations.hosts, machine, action);
+        }
         self.automations.webhooks.refresh();
         match done {
-            Ok(done) if !quiet && !done.message.trim().is_empty() => {
+            Ok(done) if !action.quiet() && !done.message.trim().is_empty() => {
                 self.show_flash(Flash::success(format!("{label}: {}", done.message)), cx);
             }
             Ok(_) => {}

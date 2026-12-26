@@ -79,7 +79,8 @@ pub(super) fn parse(parsed: &mut Arguments) -> std::result::Result<Action, Usage
 pub(super) fn writes(action: &Action) -> bool {
     match action {
         Action::List => false,
-        Action::Github(github) => github::writes(github),
+        // `list` too: it forgets a webhook GitHub no longer has.
+        Action::Github(_) => true,
         Action::Repository(repository) => repository::writes(repository),
         Action::Show { .. } | Action::Forget { .. } | Action::Rotate { .. } => true,
     }

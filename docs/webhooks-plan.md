@@ -299,7 +299,8 @@ has to be guessed from the URL.
 
 Removing asks first, naming the repository and computer, then calls
 `DELETE /repos/O/R/hooks/ID`; the row shows progress at once and goes when
-GitHub confirms. The same list is `sheprd-automate hooks github list
+GitHub confirms. The computer it reached learns of it when it next lists the
+repository, or within the hour, and offers **Connect** again. The same list is `sheprd-automate hooks github list
 --repo O/R [--json]`, and removal is `hooks github remove --repo O/R ID`.
 
 Later, if one webhook per repository matters more than simplicity: one
@@ -328,7 +329,9 @@ for those can use a sender with its own retries or keep the computer up.
   event, size, what it did, and of its body only a few short values (100
   characters each): the conclusion or action, the branch, and the filter it
   missed, with what it had there only for a few GitHub fields that cannot
-  hold a credential. No headers and no other part of the body
+  hold a credential; without a signature, only the filter it missed. Refused
+  deliveries have their own allowance of 100, so they cannot push out the
+  ones that ran, and at most three are shown. No headers and no other part of the body
   are kept. A run records the same few values, the repository and the
   delivery id of the delivery it started for. Secrets and tokens
   live in the same store (0600); the plain token is shown only by `hooks

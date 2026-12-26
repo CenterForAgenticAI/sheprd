@@ -1,6 +1,6 @@
 //! Webhooks (`[remote] webhooks`, `docs/webhooks-plan.md`): their switch, and
 //! whether GitHub can reach this computer, as the daemon reports it. Which
-//! repositories use them is in the Automations section's Webhooks tab.
+//! repositories use them is in the activity bar's Webhooks section.
 // i18n: migrated
 
 use super::{Edit, SettingsWindow, ui};
@@ -72,7 +72,8 @@ impl SettingsWindow {
             );
         let line = webhooks_line(on, health, connected(cx));
         let mut state = ui::row(theme, "remote-webhooks-state", line).last();
-        if on && !MainWindow::all(cx).is_empty() {
+        // With automations hidden there is no section to show.
+        if on && self.config.sidebar_style.automations && !MainWindow::all(cx).is_empty() {
             state = state.control(
                 ui::button(
                     theme,
