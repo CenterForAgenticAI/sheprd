@@ -305,3 +305,55 @@ fn an_idle_chat_a_webhook_opened_stays_until_its_pane_closes() {
         [true, false, true]
     );
 }
+
+#[test]
+fn idle_chats_past_one_looks_worth_have_their_turn() {
+    use crate::store::NewRun;
+    use sheprd_automation::report::{Reason, RunHook, WEBHOOK_CHATS};
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let run = store
+        .start_run(&NewRun {
+            path: "/s/ci.luau".into(),
+            name: "ci".into(),
+            trigger: 0,
+            trigger_name: None,
+            reason: Reason::Webhook,
+            scheduled: None,
+            hash: "abc".into(),
+            started_at: now(),
+            input: None,
+        })
+        .unwrap()
+        .unwrap();
+    store.set_run_hook(run, &RunHook::default()).unwrap();
+    // The one that closed is the last to be looked at, after a full look's
+    // worth whose panes cannot be read and so stay.
+    for position in 0..=u32::try_from(WEBHOOK_CHATS).unwrap() {
+        let mut agent = AgentRow {
+            run,
+            position,
+            pane: if position == 0 { "gone" } else { "flaky" }.into(),
+            started_at: now(),
+            ..AgentRow::default()
+        };
+        store.add_agent(&agent).unwrap();
+        agent.done_at = Some(now());
+        assert!(store.update_agent(&agent).unwrap());
+    }
+    let mut sampler = Sampler::default();
+    let mut look = || {
+        sampler
+            .sample(
+                &store,
+                std::slice::from_ref(&fixture.drive),
+                &fixture.root(),
+            )
+            .unwrap();
+        let mut panes = store.opened_panes(run).unwrap();
+        panes.sort();
+        panes
+    };
+    assert_eq!(look(), ["flaky", "gone"]);
+    assert_eq!(look(), ["flaky"]);
+}

@@ -441,22 +441,30 @@ impl Store {
         Ok(runs)
     }
 
-    /// The agents in the newest `limit` chats webhooks opened that are done
-    /// but not seen to close, which nothing else looks at any more.
-    pub fn idle_webhook_chats(&self, limit: usize) -> Result<Vec<AgentRow>> {
+    /// Up to `limit` agents, newest first, in chats webhooks opened that are
+    /// done but not seen to close, which nothing else looks at any more.
+    /// Those before `before`, a run and a position in it, so that a caller
+    /// reaches every one in turn.
+    pub fn idle_webhook_chats(
+        &self,
+        before: Option<(i64, u32)>,
+        limit: usize,
+    ) -> Result<Vec<AgentRow>> {
+        let (run, position) = before.unwrap_or((i64::MAX, 0));
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut statement = self.connection.prepare_cached(&format!(
             "SELECT {} FROM runs INDEXED BY runs_by_webhook
              CROSS JOIN agents AS opened ON opened.run = runs.id
              WHERE runs.hook IS NOT NULL AND opened.done_at IS NOT NULL AND {OPENED}
-             ORDER BY runs.id DESC LIMIT ?1",
+                 AND runs.id <= ?1 AND (runs.id < ?1 OR opened.position < ?2)
+             ORDER BY runs.id DESC, opened.position DESC LIMIT ?3",
             super::rows::AGENT_COLUMNS
                 .split(", ")
                 .map(|column| format!("opened.{}", column.trim()))
                 .collect::<Vec<_>>()
                 .join(", ")
         ))?;
-        let rows = statement.query_map(params![limit], AgentRow::read)?;
+        let rows = statement.query_map(params![run, position, limit], AgentRow::read)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

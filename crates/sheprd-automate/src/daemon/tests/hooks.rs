@@ -613,11 +613,11 @@ fn only_the_run_that_opened_a_chat_still_there_is_told_as_its_source() {
     last.done_at = Some(200);
     assert!(store.update_agent(&last).unwrap());
     assert_eq!(panes(first), ["p1"]);
-    let idle = store.idle_webhook_chats(10).unwrap();
+    let idle = store.idle_webhook_chats(None, 10).unwrap();
     assert_eq!(idle.iter().map(|one| one.run).collect::<Vec<_>>(), [first]);
     // Closed: Herdr may give its id to another pane.
     store.close_agent(first, 0).unwrap();
-    assert!(store.idle_webhook_chats(10).unwrap().is_empty());
+    assert!(store.idle_webhook_chats(None, 10).unwrap().is_empty());
     assert!(panes(first).is_empty());
     assert!(chats(i64::MAX).is_empty());
     let (again, _) = run("p1", false);

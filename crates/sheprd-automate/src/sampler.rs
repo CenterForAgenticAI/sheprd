@@ -69,6 +69,9 @@ pub fn run(paths: &Paths, drives: &Mutex<Vec<Drive>>, log: &Logbook, stop: &Arc<
 struct Sampler {
     meters: HashMap<(i64, u32), Meter>,
     idle_since: HashMap<(i64, u32), i64>,
+    /// Where the last look at idle webhook chats ended, by run and position;
+    /// `None` starts again from the newest.
+    idle_before: Option<(i64, u32)>,
 }
 
 /// What one look at an agent's pane found.
@@ -103,7 +106,12 @@ impl Sampler {
         let now = now();
         let day = start_of_day();
         let agents = store.agents(true)?;
-        let chats = store.idle_webhook_chats(WEBHOOK_CHATS)?;
+        // A part of the idle chats each time, going on where the last ended,
+        // so the older ones have their turn however many stay open.
+        let chats = store.idle_webhook_chats(self.idle_before, WEBHOOK_CHATS)?;
+        self.idle_before = (chats.len() == WEBHOOK_CHATS)
+            .then(|| chats.last().map(|chat| (chat.run, chat.position)))
+            .flatten();
         let has = |terminals| {
             agents
                 .iter()
