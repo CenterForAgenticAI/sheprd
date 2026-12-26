@@ -52,6 +52,9 @@ pub struct HostedState {
     /// The open new worktree dialog, for a layout that draws it; `null`
     /// otherwise. Apart from `main`, so typing in it runs only its view.
     pub new_worktree: Value,
+    /// The built-in layouts the switcher offers, by `ids`. Apart from
+    /// `main`, so the shell can hear a change without taking every row.
+    pub offered_layouts: Value,
 }
 
 /// Sheprd's theme and UI font, for a host's own widgets, so what it draws
@@ -766,9 +769,6 @@ impl SheprdWindow {
                 "hide_host": self.merge_hosts_hides_host(),
                 "merge_hosts": self.merge_hosts_active(),
                 "moonframe_layouts": self.config.features.moonframe_layouts,
-                // The built-in layouts the switcher offers.
-                "window_layouts": self.config.window_layouts.iter()
-                    .map(|layout| layout.id()).collect::<Vec<_>>(),
                 "sidebar_title_height": self.activity_title_height(),
                 "sidebar_header": {
                     "workspaces": crate::i18n::fl!("sidebar-activity-workspaces").to_string(),
@@ -851,6 +851,10 @@ impl SheprdWindow {
             load: self.hosted_load(),
             device_load: self.hosted_device_loads(),
             new_worktree: self.hosted_new_worktree(),
+            offered_layouts: json!({
+                "ids": self.config.window_layouts.iter()
+                    .map(|layout| layout.id()).collect::<Vec<_>>(),
+            }),
             palette: Palette {
                 accent: theme.primary(),
                 active: theme.active,

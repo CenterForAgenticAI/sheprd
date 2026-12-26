@@ -35,18 +35,11 @@ local RIGHT_OPTIONS = {
 
 local ICON_OPTIONS = { "sparkles", "layers", "layout-grid", "columns-2", "rows-2", "activity", "folder", "git-branch" }
 
--- The layout each panel belongs to, where their ids differ.
-local PANEL_LAYOUTS = { settled_agents = "settled_stream", classic_stack = "classic" }
-
--- Panels of layouts `window_layouts` leaves out are left out as well; those
--- that belong to no layout always show.
-local PLAIN_PANELS = { none = true, worktrees = true, agents = true, details = true }
-
-local function offered_options(options, offered)
-	if not offered then return options end
+local function offered_options(options, offers)
+	if not offers then return options end
 	local out = {}
 	for _, opt in ipairs(options) do
-		if PLAIN_PANELS[opt.id] or table.find(offered, PANEL_LAYOUTS[opt.id] or opt.id) then table.insert(out, opt) end
+		if offers(opt.id) then table.insert(out, opt) end
 	end
 	return out
 end
@@ -79,7 +72,7 @@ local function option_chips(options, selected, msg_key, theme, extra_mods)
 	return ui.row { scroll = "x", gap = "small", shrink = false, table.unpack(chips) }
 end
 
-local function creator_body(state, theme, custom_data, offered)
+local function creator_body(state, theme, custom_data, offers)
 	local user_mods = (custom_data and custom_data.user_mods) or {}
 	local icon_chips = {}
 	for _, ic in ipairs(ICON_OPTIONS) do
@@ -140,11 +133,11 @@ local function creator_body(state, theme, custom_data, offered)
 		if not state.draft_use_tree then ui.column {
 			gap = "small",
 			ui.text { "Left Panel", size = "small", weight = "semibold", tone = "muted" },
-			option_chips(offered_options(LEFT_OPTIONS, offered), state.draft_left, "set_draft_left", theme, user_mods),
+			option_chips(offered_options(LEFT_OPTIONS, offers), state.draft_left, "set_draft_left", theme, user_mods),
 			ui.text { "Top Deck (above chat)", size = "small", weight = "semibold", tone = "muted" },
-			option_chips(offered_options(TOP_OPTIONS, offered), state.draft_top, "set_draft_top", theme, user_mods),
+			option_chips(offered_options(TOP_OPTIONS, offers), state.draft_top, "set_draft_top", theme, user_mods),
 			ui.text { "Right Panel", size = "small", weight = "semibold", tone = "muted" },
-			option_chips(offered_options(RIGHT_OPTIONS, offered), state.draft_right, "set_draft_right", theme, user_mods),
+			option_chips(offered_options(RIGHT_OPTIONS, offers), state.draft_right, "set_draft_right", theme, user_mods),
 		} else false,
 		ui.row {
 			gap = "small",
@@ -220,7 +213,7 @@ local function popover_content(props)
 
 	local body
 	if state.layout_create then
-		body = creator_body(state, theme, custom_data, props.offered)
+		body = creator_body(state, theme, custom_data, props.offers)
 	else
 		local items = props.items or {}
 		local rows = {}
@@ -245,7 +238,7 @@ local function popover_content(props)
 				gap = "small",
 				shrink = false,
 				cursor = "pointer",
-				msg = if state.layout_customize then { toggle_enabled_layout = item.id, created_seq = created_seq, offered = props.offered } else { set_window_layout = item.id, created_seq = created_seq },
+				msg = if state.layout_customize then { toggle_enabled_layout = item.id, created_seq = created_seq } else { set_window_layout = item.id, created_seq = created_seq },
 				style = {
 					padding = { x = 8, y = 4 },
 					radius = 8,
@@ -284,7 +277,7 @@ local function popover_content(props)
 			if state.layout_customize then ui.row {
 				gap = "small",
 				style = { padding = { x = 4 } },
-				if not props.offered or table.find(props.offered, "three_pane") then ui.row {
+				if not props.offers or props.offers("three_pane") then ui.row {
 					class = "mf-chip",
 					cursor = "pointer",
 					msg = { preset_layouts = "top3", created_seq = created_seq },
@@ -364,7 +357,7 @@ return component {
 		["meta"] = "active layout metadata",
 		["active_id"] = "active layout id",
 		["items"] = "listed layouts for current switcher/customize mode",
-		["offered"] = "built-in layout ids the config offers, or nil for all",
+		["offers"] = "whether the config offers the built-in panel or layout with an id, or nil for all",
 		["custom_data"] = "`app.sheprd_layouts`",
 		["overview"] = "true while a full-canvas command center is active",
 		["overview_split_open"] = "true while the command center's agent pane is open",
