@@ -18,7 +18,7 @@ pub(super) struct Link {
     /// Whether its base and size are known: a device's report may not say.
     details: bool,
     /// The chat's right pane already shows it, so the link leaves out its
-    /// counts, and a one-row header leaves the link out.
+    /// counts and keeps only the number.
     pub(super) in_rail: bool,
 }
 
@@ -132,11 +132,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         let font = &self.config.ui;
         let background = rgb(theme.surface).blend(rgba(0xffffff1a));
-        let one_row = self.config.header_layout == crate::config::HeaderLayout::OneRow
-            && self.tab_bar_position() == crate::herdr_settings::TabBarPosition::Top;
-        let link = pr
-            .map(|pr| Link::of(&pr, theme, self.chat_displays_pull_request(&pr.url, cx)))
-            .filter(|link| !(link.in_rail && one_row));
+        let link = pr.map(|pr| Link::of(&pr, theme, self.chat_displays_pull_request(&pr.url, cx)));
         Some(
             div()
                 .debug_selector(|| "titlebar-remote-pr".into())

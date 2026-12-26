@@ -92,4 +92,12 @@ fn a_remote_checkout_shows_its_pull_request_and_pencil_in_the_top_bar(cx: &mut T
     assert!(cx.debug_bounds("titlebar-remote-dirty").is_some());
     // No Git control: its actions run only on this computer's checkouts.
     assert!(cx.debug_bounds("titlebar-git").is_none());
+
+    // One header row keeps the number too, even beside the right pane.
+    view.update(cx, |view, cx| {
+        view.config.header_layout = HeaderLayout::OneRow;
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("titlebar-git-pr-link").is_some());
 }

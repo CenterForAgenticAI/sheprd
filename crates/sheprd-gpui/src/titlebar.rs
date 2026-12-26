@@ -136,8 +136,6 @@ impl SheprdWindow {
         };
         let note =
             unopened.filter(|_| f32::from(window.viewport_size().width) >= UNOPENED_NOTE_MIN_WIDTH);
-        let one_row = self.config.header_layout == crate::config::HeaderLayout::OneRow
-            && self.tab_bar_position() == crate::herdr_settings::TabBarPosition::Top;
         let pr = match checkout_status {
             Some(crate::pull_request::CheckoutStatus::PullRequest(pr)) => Some(Link::of(
                 &pr,
@@ -186,10 +184,10 @@ impl SheprdWindow {
                     )
                 })
                 .map(|button| match pr {
+                    // Always the number, whatever the header layout: where the
+                    // branch stands is worth a glance even beside the rail.
                     Some(link) => button
-                        .when(!(link.in_rail && one_row), |button| {
-                            button.child(pull_request_link(theme, background, link))
-                        })
+                        .child(pull_request_link(theme, background, link))
                         // The pull request's churn is history; the badge
                         // says work is still sitting in the checkout.
                         .when(uncommitted, |button| {
