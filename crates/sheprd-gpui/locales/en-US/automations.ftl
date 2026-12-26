@@ -212,6 +212,7 @@ automations-run-started = Started { $when } { $why ->
     [late] late, after the daemon was down
     [commit] on a new commit
     [pull-request] when a pull request changed state
+    [webhook] by a webhook
    *[manual] by hand
 }
 automations-run-trigger = trigger { $name }

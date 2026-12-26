@@ -164,6 +164,7 @@ automations-run-started = { $when } 시작, { $why ->
     [late] 데몬이 꺼져 있던 뒤 늦게
     [commit] 새 커밋에 따라
     [pull-request] 풀 리퀘스트 상태가 바뀌어
+    [webhook] 웹훅으로
    *[manual] 직접 실행
 }
 automations-run-trigger = 트리거 { $name }
