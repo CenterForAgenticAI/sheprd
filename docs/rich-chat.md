@@ -1354,6 +1354,9 @@ The rule for a line
 - It sits outside a code fence, indented by three spaces at most and no tab,
   and is `::next`, then at least one space or tab, then the suggestion,
   trimmed. A bare `::next` suggests nothing but is still hidden.
+- `::next[suggestion]`, which agents write by analogy with `::button[label]`,
+  reads the same. When the line does not end with the closing `]`, it
+  suggests nothing but is still hidden.
 - Inside a bubble effect or an interaction block, the same rule holds.
 - A reply offers its suggestions in the order written, exact repeats
   dropped, three at most; the first is the main one. One longer than 200

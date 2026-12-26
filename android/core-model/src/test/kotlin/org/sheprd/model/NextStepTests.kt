@@ -112,6 +112,18 @@ class NextStepTests {
     }
 
     @Test
+    fun aBracketedSuggestionReadsTheSame() {
+        val message = AgentMessage.parse("Ready.\n\n::next[Merge the plan]\n::next[ Fix [a] and [b] ]")
+        assertEquals(listOf("Merge the plan", "Fix [a] and [b]"), message.nextSteps)
+        assertFalse(visibleText(message).contains("::next"))
+        for (line in listOf("::next[", "::next[]", "::next[Merge the", "::next[Merge] it")) {
+            assertEquals(line, "", NextStep.fromLine(line))
+        }
+        assertEquals("[WIP] Push", NextStep.fromLine("::next [WIP] Push"))
+        assertEquals("Ready.", AgentMessage.rowLine("Ready. ::next[Merge the plan] ::next[Wait]"))
+    }
+
+    @Test
     fun ignoresLinesInCodeFences() {
         val message = AgentMessage.parse("```\n::next In code\n```\n~~~~\n::next Tilde\n~~~~")
         assertNull(message.next)
