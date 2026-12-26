@@ -124,6 +124,7 @@ fn chat_new_has_a_stable_wire_form() {
 fn chat_convert_has_a_stable_wire_form() {
     let op: ChatOp = serde_json::from_str(r#"{"op":"convert"}"#).unwrap();
     assert_eq!(op, ChatOp::Convert { pane: None });
+    assert_eq!(op.wait_seconds(), CONVERT_WAIT_SECONDS);
     let reply = Reply::Converting {
         agent: "claude".into(),
         pane_id: "w1:p1".into(),

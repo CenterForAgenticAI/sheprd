@@ -171,7 +171,7 @@ no_push: false,
 fn background_convert_delivers_resume_line_through_public_api(cx: &mut gpui::TestAppContext) {
     let mut peer = MockPeer::advertising(&[]);
     let (view, cx) = cx.add_window_view(fixture_window);
-    let requests = cx.update(|_, cx| {
+    let (requests, ended) = cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             super::start::local_window(view, &peer, cx);
             let requests = mock_api_server(view, r#"{"id":"sheprd","result":{"type":"ok"}}"#);
@@ -186,12 +186,15 @@ fn background_convert_delivers_resume_line_through_public_api(cx: &mut gpui::Tes
             let (job, worker, _cancelled) = Job::waiting("w1:p9", scope);
             worker.send(Ok("resume line".to_owned())).unwrap();
             view.chats.converting = Some(job);
+            let ended = view.report_convert();
             view.poll_chat_convert(cx);
             assert!(view.chats.converting.is_none());
-            requests
+            assert!(ended.try_recv().is_err(), "the line is still on its way");
+            (requests, ended)
         })
     });
     cx.run_until_parked();
+    assert!(matches!(ended.try_recv(), Ok(Ok(()))));
     cx.update(|_, cx| {
         view.read_with(cx, |view, _| {
             assert!(view.flash.is_none(), "{:?}", view.flash);
