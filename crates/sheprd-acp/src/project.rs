@@ -21,7 +21,7 @@ const MAX_ACTIVITIES_TRACKED: usize = 2 * sheprd_chat_protocol::MAX_ACTIVITIES;
 pub(crate) const MAX_ENTRY_TEXT: usize = 256 * 1024;
 const TRUNCATED: &str = "\n… (truncated)";
 /// The most steps of one sub-agent the transcript shows; later ones only
-/// update its activity's detail.
+/// update its activity's detail and are named in its `hidden_steps`.
 pub(crate) const MAX_STEPS: usize = 64;
 /// Steps past [`MAX_STEPS`] remembered until they end, so their results do
 /// not show as calls of their own.
@@ -45,6 +45,12 @@ pub(crate) enum Stream {
     User,
     Agent,
     Thought,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ToolEvent {
+    Start,
+    Update,
 }
 
 #[derive(Debug)]
@@ -364,6 +370,7 @@ impl Projector {
         transcript: &Transcript,
         call_id: &str,
         tag: &Tag,
+        event: ToolEvent,
         now: u64,
         update: impl FnOnce(&mut Tool),
     ) -> Vec<Change> {
@@ -374,6 +381,7 @@ impl Projector {
         // its result.
         let skipped = self.skipped.contains_key(call_id);
         let mut tool = None;
+        let mut hidden = None;
         if !skipped && step.is_none_or(|parent| self.admit(transcript, parent)) {
             let change = self.tool(transcript, call_id, |tool| {
                 update(tool);
@@ -408,6 +416,9 @@ impl Projector {
             } else if let Some(parent) = step {
                 self.skip(transcript, call_id, parent);
             }
+            // A tagged update can arrive after both eviction and completion.
+            // Only a new start advances the list of recent calls.
+            hidden = (event == ToolEvent::Start && !skipped).then_some(call_id);
             tool = Some(found);
         }
         let Some(tool) = tool else {
@@ -423,7 +434,7 @@ impl Projector {
             ));
         }
         if let Some(parent) = &tag.parent {
-            changes.extend(activity::step(transcript, parent, &tool.title));
+            changes.extend(activity::step(transcript, parent, &tool.title, hidden));
         }
         changes
     }
@@ -550,8 +561,12 @@ impl Projector {
             U::UserMessageChunk(chunk) => self.chunk(transcript, Stream::User, chunk),
             U::AgentMessageChunk(chunk) => self.chunk(transcript, Stream::Agent, chunk),
             U::AgentThoughtChunk(chunk) => self.chunk(transcript, Stream::Thought, chunk),
-            U::ToolCall(call) => return self.project_tool(transcript, call.into(), now),
-            U::ToolCallUpdate(update) => return self.project_tool(transcript, update, now),
+            U::ToolCall(call) => {
+                return self.project_tool(transcript, call.into(), ToolEvent::Start, now);
+            }
+            U::ToolCallUpdate(update) => {
+                return self.project_tool(transcript, update, ToolEvent::Update, now);
+            }
             U::Plan(plan) => {
                 self.planned = true;
                 Some(plan_change(plan))

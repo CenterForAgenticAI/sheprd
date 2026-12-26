@@ -7,6 +7,7 @@ fn activity(call: &str, kind: ActivityKind, state: ActivityState, started: u64) 
         call_id: call.into(),
         detail: None,
         finished_ms: (state != ActivityState::Running).then_some(started + 41_000),
+        hidden_steps: Vec::new(),
         kind,
         label: format!("{call} label"),
         started_ms: started,
