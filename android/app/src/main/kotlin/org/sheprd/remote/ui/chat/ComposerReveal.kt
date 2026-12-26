@@ -20,6 +20,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import org.sheprd.model.NextStep
 import org.sheprd.model.NextSuggestion
 import org.sheprd.remote.ui.design.Tokens
@@ -35,7 +36,8 @@ internal data class NextCard(
 
 /**
  * Unfolds [content] around the composer while there is a [value], and folds it toward the
- * message field when there is none, still showing the last one but taking no touches.
+ * message field when there is none, still showing the last one but taking no touches
+ * and offering nothing to TalkBack.
  */
 @Composable
 internal fun <T : Any> ComposerReveal(value: T?, content: @Composable (T) -> Unit) {
@@ -50,7 +52,8 @@ internal fun <T : Any> ComposerReveal(value: T?, content: @Composable (T) -> Uni
         enter = if (still) fadeIn(arriving) else fadeIn(arriving) + expandVertically(tween(Tokens.Motion.quickMillis, easing = Tokens.Easing.enter)),
         exit = if (still) fadeOut(leaving) else fadeOut(leaving) + shrinkVertically(tween(Tokens.Motion.quickMillis, easing = Tokens.Easing.standard)),
     ) {
-        Box(Modifier.ignoresTouches { folding }) { shown?.let { content(it) } }
+        val gone = if (folding) Modifier.clearAndSetSemantics {} else Modifier
+        Box(Modifier.ignoresTouches { folding }.then(gone)) { shown?.let { content(it) } }
     }
 }
 

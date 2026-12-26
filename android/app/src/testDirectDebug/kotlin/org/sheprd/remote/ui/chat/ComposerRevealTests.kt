@@ -7,12 +7,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -32,24 +38,39 @@ class ComposerRevealTests {
     private val compose = composeRule()
     @get:Rule val rules = compose.declared()
 
-    @Test fun foldsAwayWithItsLastWordsAndTakesNoTouches() {
+    @Test fun takesNoTouchesOrAccessibilityActionsWhileFoldingAway() {
         var value by mutableStateOf<String?>("Open a PR")
         var taps = 0
-        compose.setContent { ComposerReveal(value) { Text(it, Modifier.clickable { taps++ }) } }
+        var shown = false
+        compose.setContent {
+            ComposerReveal(value) {
+                shown = true
+                DisposableEffect(Unit) { onDispose { shown = false } }
+                Text(it, Modifier.height(200.dp).clickable { taps++ })
+            }
+        }
         compose.onNodeWithText("Open a PR").performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, taps) }
 
         compose.mainClock.autoAdvance = false
         compose.runOnUiThread { value = null }
-        repeat(4) { compose.mainClock.advanceTimeByFrame() }
-        compose.onNodeWithText("Open a PR").assertExists().performTouchInput { click() }
+        repeat(4) {
+            // The change reaches the composition through the main thread.
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        assertTrue(shown)
+        compose.onNodeWithText("Open a PR").assertDoesNotExist()
+        compose.onAllNodes(hasClickAction()).assertCountEquals(0)
+        compose.onRoot().performTouchInput { click(Offset(5f, 5f)) }
         assertEquals(1, taps)
 
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
-        compose.onNodeWithText("Open a PR").assertDoesNotExist()
+        assertFalse(shown)
         value = "Commit"
-        compose.onNodeWithText("Commit").assertExists()
+        compose.onNodeWithText("Commit").performClick()
+        compose.runOnIdle { assertEquals(2, taps) }
     }
 
     private fun list(start: Int): Pair<LazyListState, (Int) -> Unit> {
