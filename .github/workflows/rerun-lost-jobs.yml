@@ -3,8 +3,13 @@ name: Rerun lost jobs
 on:
   # A self-hosted runner that goes offline as GitHub assigns it a job loses
   # the job: GitHub cancels it before its first step and does not try again.
-  # A run can only be rerun once it has ended, hence a schedule. Trusted
-  # code from main, with no checkout.
+  # A run can only be rerun once it has ended, so this follows the end of
+  # each workflow that uses those runners. Trusted code from main, with no
+  # checkout, which reads nothing of the run but what GitHub's API says.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Android, CI, iOS]
+    types: [completed]
+  # For what that missed. GitHub starts it hours apart, whatever this says.
   schedule:
     - cron: "4-59/10 * * * *"
   workflow_dispatch:
@@ -12,12 +17,16 @@ on:
 permissions: {}
 
 concurrency:
-  group: rerun-lost-jobs
+  # One for each run that ended, or a later one would replace it waiting.
+  group: rerun-lost-jobs-${{ github.event.workflow_run.id || 'all' }}
   cancel-in-progress: false
 
 jobs:
   rerun:
-    if: github.repository == 'sheprd-labs/sheprd' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'sheprd-labs/sheprd' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       contains(fromJSON('["cancelled", "failure"]'), github.event.workflow_run.conclusion))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -28,6 +37,8 @@ jobs:
       - name: Rerun jobs no runner took
         env:
           GH_TOKEN: ${{ github.token }}
+          # The run that ended. Empty, every one of the last hours.
+          ENDED: ${{ github.event.workflow_run.id }}
         run: |
           python3 - <<'PY'
           from datetime import datetime, timedelta, timezone
@@ -73,7 +84,10 @@ jobs:
           runs = [run for page in pages(f"actions/runs?created=%3E{since}&per_page=100")
                   for run in page["workflow_runs"]]
           failed = False
+          ended = os.environ.get("ENDED")
           for run in runs:
+              if ended and run["id"] != int(ended):
+                  continue
               if (run["status"] != "completed" or run["conclusion"] not in ("cancelled", "failure")
                       or run["run_attempt"] >= ATTEMPTS):
                   continue

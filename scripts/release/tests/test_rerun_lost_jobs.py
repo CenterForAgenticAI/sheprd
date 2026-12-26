@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import textwrap
 import unittest
 from unittest import mock
@@ -27,7 +28,7 @@ def job(**changes):
 
 
 class RerunLostJobsTest(unittest.TestCase):
-    def reruns(self, runs, jobs, message=LOST, state="open"):
+    def reruns(self, runs, jobs, message=LOST, state="open", ended=""):
         done = []
 
         def gh(command, text):
@@ -45,7 +46,7 @@ class RerunLostJobsTest(unittest.TestCase):
             return json.dumps([{"state": state, "head": {"sha": sha}}])
 
         with mock.patch("subprocess.check_output", gh), \
-                mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}), \
+                mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "ENDED": ended}), \
                 contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as end:
             exec(compile(SCRIPT, str(WORKFLOW), "exec"), {})
         self.assertFalse(end.exception.code)
@@ -69,6 +70,19 @@ class RerunLostJobsTest(unittest.TestCase):
     def test_only_the_newest_run_of_an_open_pull_request_is_rerun(self):
         self.assertEqual(self.reruns([run(2), run(1)], [job()]), [2])
         self.assertEqual(self.reruns([run()], [job()], state="closed"), [])
+
+    def test_after_a_run_only_that_one_is_rerun(self):
+        runs = [run(1), run(2, head_branch="other")]
+        self.assertEqual(self.reruns(runs, [job()]), [1, 2])
+        self.assertEqual(self.reruns(runs, [job()], ended="2"), [2])
+        # The others still say whether a newer one replaced it.
+        self.assertEqual(self.reruns([run(2), run(1)], [job()], ended="1"), [])
+
+    def test_it_follows_every_workflow_on_our_own_runners(self):
+        followed = re.search(r"workflows: \[(.*)\]", WORKFLOW.read_text(encoding="utf-8"))[1].split(", ")
+        ours = [path.read_text(encoding="utf-8") for path in WORKFLOW.parent.glob("*.yml")]
+        self.assertEqual(sorted(followed), sorted(
+            re.match(r"name: (.*)", text)[1] for text in ours if re.search(r"runs-on: .*vars\.CI_", text)))
 
     def test_a_fork_with_the_same_branch_name_does_not_replace_a_run(self):
         for fork in ({"id": 2}, None):
