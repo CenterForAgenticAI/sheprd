@@ -84,18 +84,43 @@ pub struct App {
     pub token_endpoint: Option<String>,
     /// Defaults to [`CALLBACK_URL`] with a `client_id`, else a free port.
     pub callback_url: Option<String>,
-    /// Where the secret was accepted before. Discovery is the MCP server's
-    /// word, so it may not send the secret anywhere else afterwards.
+    /// The discovered token endpoint the person confirmed for the secret.
+    /// Discovery is the MCP server's word, so it cannot choose one alone.
     pub secret_endpoint: Option<String>,
 }
 impl App {
     fn check_secret_endpoint(&self, token_endpoint: &str) -> Result<()> {
-        match filled(&self.secret_endpoint) {
-            Some(known) if self.client_secret.is_some() && known != token_endpoint => {
-                Err(Error::SignInMoved)
-            }
-            _ => Ok(()),
+        let sent = self.client_secret.is_some() && self.client_auth != ClientAuth::None;
+        // A typed endpoint is the person's own choice.
+        if !sent || filled(&self.token_endpoint).is_some() {
+            return Ok(());
         }
+        match filled(&self.secret_endpoint) {
+            Some(known) if known == token_endpoint => Ok(()),
+            Some(_) => Err(Error::SignInMoved),
+            None => Err(Error::SecretUnconfirmed),
+        }
+    }
+}
+
+/// Where discovery would send a client secret, for the person to confirm.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecretAddress {
+    pub token_endpoint: String,
+    /// What the browser opens, if the sign-in uses one.
+    pub authorization_endpoint: Option<String>,
+}
+impl SecretAddress {
+    /// Asks the MCP server at `endpoint`. Sends no client ID or secret.
+    pub fn find(endpoint: &str, browser: bool) -> Result<Self> {
+        let found = discovery::find(endpoint)?;
+        Ok(Self {
+            token_endpoint: found.token_endpoint()?,
+            authorization_endpoint: browser
+                .then(|| found.metadata())
+                .transpose()?
+                .map(|metadata| metadata.authorization_endpoint),
+        })
     }
 }
 

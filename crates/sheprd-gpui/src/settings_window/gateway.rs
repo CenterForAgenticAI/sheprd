@@ -1,4 +1,5 @@
 //! MCP gateway preferences. All store, process and network work runs off the UI thread.
+mod address;
 pub(super) mod auth;
 pub(super) mod callback;
 pub(super) mod form;
@@ -12,6 +13,7 @@ use crate::{
     cli::control::McpClient, control::protocol::app::McpAction, i18n::fl, search_input::SearchInput,
 };
 use gpui::{prelude::*, *};
+use sheprd_mcp::client::{Error as ClientError, oauth::SecretAddress};
 use sheprd_mcp::gateway::review::{Review, Stage};
 use sheprd_mcp::gateway::{
     Auth, Config, Error, Preset, Probe, Record, Server, Settings, ToolDetail,
@@ -42,6 +44,10 @@ pub(super) struct Page {
     pub(super) needs_client: BTreeSet<uuid::Uuid>,
     /// Servers that asked for more access than their sign-in has.
     pub(super) needs_access: BTreeSet<uuid::Uuid>,
+    /// Servers that would choose where their client secret goes.
+    pub(super) needs_address: BTreeSet<uuid::Uuid>,
+    /// The address one of them named, waiting for the person's answer.
+    pub(super) address: Option<(Record, SecretAddress)>,
     /// The server whose last sign-in found its callback port in use.
     pub(super) busy_port: Option<uuid::Uuid>,
     pub(super) connections: sheprd_mcp::gateway::Connections,
@@ -93,6 +99,10 @@ pub(super) enum Task {
     Probe(Record),
     Forget(Record),
     Login(Record),
+    /// Finds where the client secret would go, to ask about it.
+    Address(Record),
+    /// The secret may go to this token endpoint. Connects afterwards.
+    Confirm(Record, String),
     Copy(McpClient),
 }
 
@@ -102,6 +112,9 @@ struct Loaded {
     signed: Vec<String>,
     needs_client: BTreeSet<uuid::Uuid>,
     needs_access: BTreeSet<uuid::Uuid>,
+    needs_address: BTreeSet<uuid::Uuid>,
+    address: Option<(Record, SecretAddress)>,
+    confirmed: Option<Record>,
     connections: sheprd_mcp::gateway::Connections,
     tools: BTreeMap<uuid::Uuid, Vec<ToolDetail>>,
     npx_available: bool,
@@ -125,6 +138,8 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
     let mut probe = None;
     let mut copy = None;
     let mut saved = None;
+    let mut address = None;
+    let mut confirmed = None;
     match task {
         Task::Load => {}
         Task::Accept(_) => return Err(Error::Invalid),
@@ -159,19 +174,33 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
                 connect,
             });
         }
+        Task::Address(r) => {
+            let found = c.find_secret_address(&r)?;
+            address = Some((r, found));
+        }
+        Task::Confirm(r, endpoint) => {
+            c.confirm_secret_address(&r, &endpoint)?;
+            confirmed = Some(r);
+        }
         Task::Login(_) => return Err(Error::Invalid),
     }
     let settings = c.read()?;
     let mut signed = vec![];
     let mut needs_client = BTreeSet::new();
     let mut needs_access = BTreeSet::new();
+    let mut needs_address = BTreeSet::new();
     let mut store_error = None;
     for r in settings.active().filter(|r| r.server.requires_secret()) {
-        let state = c
-            .signed_in(r)
-            .and_then(|signed| Ok((signed, c.needs_client_secret(r)?, c.needs_access(r)?)));
+        let state = c.signed_in(r).and_then(|signed| {
+            Ok((
+                signed,
+                c.needs_client_secret(r)?,
+                c.needs_access(r)?,
+                c.needs_secret_address(r)?,
+            ))
+        });
         match state {
-            Ok((is_signed, needs, access)) => {
+            Ok((is_signed, needs, access, address)) => {
                 if is_signed {
                     signed.push(r.server.name.clone());
                 }
@@ -180,6 +209,9 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
                 }
                 if access {
                     needs_access.insert(r.id);
+                }
+                if address {
+                    needs_address.insert(r.id);
                 }
             }
             Err(e) => {
@@ -209,6 +241,9 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
         signed,
         needs_client,
         needs_access,
+        needs_address,
+        address,
+        confirmed,
         imports,
         probe,
         copy,
@@ -340,9 +375,12 @@ impl SettingsWindow {
 
     pub(super) fn gateway_task(&mut self, task: Task, cx: &mut Context<Self>) {
         let place = match &task {
-            Task::Put(Some(r), _) | Task::Probe(r) | Task::Forget(r) | Task::Login(r) => {
-                Place::Row(r.id)
-            }
+            Task::Put(Some(r), _)
+            | Task::Probe(r)
+            | Task::Forget(r)
+            | Task::Login(r)
+            | Task::Address(r)
+            | Task::Confirm(r, _) => Place::Row(r.id),
             _ => Place::Page,
         };
         self.gateway_task_at(place, task, cx);
@@ -352,6 +390,8 @@ impl SettingsWindow {
         if self.gateway.busy || !self.reads_provider_credentials(cx) {
             return;
         }
+        let task = self.gateway.ask_first(task);
+        self.gateway.address = None;
         // A finished sign-in is worth little until the server answers.
         let login = match &task {
             Task::Login(r) => Some(r.id),
@@ -365,7 +405,7 @@ impl SettingsWindow {
         self.gateway.status = Some(match task {
             Task::Load | Task::Import => fl!("settings-mcp-loading"),
             Task::Probe(_) => fl!("settings-mcp-testing"),
-            Task::Login(_) => fl!("settings-mcp-authorizing"),
+            Task::Login(_) | Task::Address(_) => fl!("settings-mcp-authorizing"),
             _ => fl!("settings-mcp-saving"),
         });
         let cancel = Arc::new(AtomicBool::new(false));
@@ -376,6 +416,8 @@ impl SettingsWindow {
         cx.spawn(async move |this, cx| {
             let mut browser_review = None;
             let mut in_browser = false;
+            // Set when a sign-in stopped before sending the client secret.
+            let mut unconfirmed = None;
             let result = async {
                 let task = if let Task::Accept(item) = task {
                     let proposal = item.clone();
@@ -399,7 +441,7 @@ impl SettingsWindow {
                     let phone = browser_review.clone();
                     let page = callback::return_page(&r);
                     let record = r.clone();
-                    let (config, pending) = cx
+                    let started = cx
                         .background_executor()
                         .spawn(async move {
                             let config = Config::local()?;
@@ -409,7 +451,11 @@ impl SettingsWindow {
                             }
                             Ok::<_, Error>((config, pending))
                         })
-                        .await?;
+                        .await;
+                    if matches!(started, Err(Error::Client(ClientError::SecretUnconfirmed))) {
+                        unconfirmed = Some(r.clone());
+                    }
+                    let (config, pending) = started?;
                     if cancel.load(Ordering::Relaxed) {
                         return Err(Error::Invalid);
                     }
@@ -487,6 +533,9 @@ impl SettingsWindow {
                         state.signed = data.signed;
                         state.needs_client = data.needs_client;
                         state.needs_access = data.needs_access;
+                        state.needs_address = data.needs_address;
+                        state.address = data.address;
+                        next = data.confirmed.map(Self::gateway_connect_task);
                         state.connections = data.connections;
                         if let Some(imports) = data.imports {
                             if imports.is_empty() {
@@ -511,11 +560,7 @@ impl SettingsWindow {
                                 close = true;
                                 state.place = Place::Row(saved.record.id);
                                 if saved.connect && state.settings.trusted(&saved.record) {
-                                    next = Some(if saved.record.server.auth == Auth::Oauth {
-                                        Task::Login(saved.record)
-                                    } else {
-                                        Task::Probe(saved.record)
-                                    });
+                                    next = Some(Self::gateway_connect_task(saved.record));
                                 }
                             }
                         } else {
@@ -531,13 +576,16 @@ impl SettingsWindow {
                                 .map(Task::Probe);
                         }
                     }
+                    Err(_) if unconfirmed.is_some() => {
+                        next = unconfirmed.map(Task::Address);
+                    }
                     Err(e) => {
                         if let Place::Row(id) = state.place {
                             match &e {
                                 Error::MoreAccess => {
                                     state.needs_access.insert(id);
                                 }
-                                Error::Client(sheprd_mcp::client::Error::CallbackBusy(_)) => {
+                                Error::Client(ClientError::CallbackBusy(_)) => {
                                     state.busy_port = Some(id)
                                 }
                                 _ => {}

@@ -30,12 +30,15 @@ pub enum Error {
     InvalidCallback,
     #[error("port {0} is in use, so the sign-in cannot return to Sheprd; free it and retry")]
     CallbackBusy(u16),
-    /// Discovery now names another token endpoint than the one that accepted
-    /// the client secret.
+    /// Discovery now names another token endpoint than the one the person
+    /// confirmed for the client secret.
     #[error(
         "this server now signs in at another address; check it, then enter the client secret again"
     )]
     SignInMoved,
+    /// Discovery chose where the client secret goes, and nobody agreed yet.
+    #[error("confirm in Settings > MCP where this server may send the client secret")]
+    SecretUnconfirmed,
     #[error("token rejected (HTTP {0})")]
     TokenRejected(u16),
     #[error("OAuth sign-in timed out")]

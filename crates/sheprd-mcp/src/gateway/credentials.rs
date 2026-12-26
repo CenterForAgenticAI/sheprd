@@ -164,7 +164,6 @@ impl Config {
         let prefix = format!("{}-", r.id);
         let client_key = app::client_key(r)?;
         vault.retain(|key, _| !key.starts_with(&prefix) || *key == client_key);
-        app::bind_secret(&mut vault, r, &credential)?;
         vault.insert(r.key()?, credential);
         self.persist(store, vault)?;
         if let Err(error) = sheprd_client::settings_files::replace(&self.path(), &text) {
@@ -186,7 +185,6 @@ impl Config {
         if !r.server.secret_env.is_empty() {
             self.stop_processes(r.id)?;
         }
-        app::bind_secret(&mut vault, r, &credential)?;
         vault.insert(r.key()?, credential);
         self.persist(store, vault)
     }
@@ -306,7 +304,7 @@ impl Config {
             );
         }
         if r.server.auth == Auth::ClientCredentials {
-            return Ok(app::client_secret(&vault, r)?.is_some());
+            return Ok(app::client_secret(&vault, r)?.is_some() && !app::unconfirmed(&vault, r)?);
         }
         Ok(vault
             .get(&r.key()?)
@@ -387,7 +385,6 @@ impl Config {
                 client.secret = latest;
             }
         }
-        app::bind_secret(&mut vault, r, &fresh)?;
         vault.insert(key, fresh.clone());
         self.persist(store, vault)?;
         // Never release the result to a caller whose approval changed.

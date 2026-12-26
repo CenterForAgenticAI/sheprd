@@ -4,10 +4,11 @@ use super::{
     Auth, Config, Error, Record, Result, Server,
     credentials::{Vault, check},
 };
-use crate::client::{self, Client, ClientAuth, SavedCredential, oauth};
+use crate::client::{self, Client, ClientAuth, SavedCredential, oauth, oauth::SecretAddress};
 use secrecy::{ExposeSecret, SecretString};
 
 const MAX_SCOPE: usize = 4096;
+const MAX_ADDRESS: usize = 2048;
 
 /// Under the record's own prefix, so whatever erases its sign-in finds it.
 pub(super) fn client_key(r: &Record) -> Result<String> {
@@ -35,25 +36,21 @@ pub(super) fn client_secret(vault: &Vault, r: &Record) -> Result<Option<SecretSt
         .filter(|saved| saved.api_url() == r.server.url.as_deref())
         .map(|saved| saved.bearer().clone()))
 }
-/// The token endpoint that accepted the saved secret, kept as its label.
+/// The token endpoint the person confirmed for the saved secret, kept as its
+/// label. Typing the secret again clears it.
 fn secret_endpoint(vault: &Vault, r: &Record) -> Result<Option<String>> {
     Ok(match vault.get(&client_key(r)?) {
         Some(SavedCredential::ApiKey { label, .. }) => label.clone(),
         _ => None,
     })
 }
-/// Binds the saved secret to the endpoint that just accepted it. Typing the
-/// secret again is what allows another one.
-pub(super) fn bind_secret(vault: &mut Vault, r: &Record, accepted: &SavedCredential) -> Result<()> {
-    if let SavedCredential::OAuth {
-        token_endpoint: Some(endpoint),
-        ..
-    } = accepted
-        && let Some(SavedCredential::ApiKey { label, .. }) = vault.get_mut(&client_key(r)?)
-    {
-        label.get_or_insert_with(|| endpoint.clone());
-    }
-    Ok(())
+/// Whether discovery would choose where the saved secret goes, and the person
+/// has not agreed to an address yet.
+pub(super) fn unconfirmed(vault: &Vault, r: &Record) -> Result<bool> {
+    let typed = r.server.app.token_endpoint.as_deref();
+    Ok(typed.is_none_or(|url| url.trim().is_empty())
+        && client_secret(vault, r)?.is_some()
+        && secret_endpoint(vault, r)?.is_none())
 }
 pub(super) fn oauth_app(vault: &Vault, r: &Record) -> Result<oauth::App> {
     let server = &r.server;
@@ -151,6 +148,39 @@ impl Config {
     /// Whether `r` still needs its client secret before it can sign in.
     pub fn needs_client_secret(&self, r: &Record) -> Result<bool> {
         Ok(uses_secret(&r.server) && client_secret(&self.vault()?.1, r)?.is_none())
+    }
+    /// Whether the person must confirm where the client secret of `r` goes.
+    pub fn needs_secret_address(&self, r: &Record) -> Result<bool> {
+        unconfirmed(&self.vault()?.1, r)
+    }
+    /// Asks the server where it would send the client secret. Sends neither
+    /// the secret nor the client ID.
+    pub fn find_secret_address(&self, r: &Record) -> Result<SecretAddress> {
+        self.require_current(r)?;
+        let url = r.server.url.as_deref().ok_or(Error::Invalid)?;
+        let found = SecretAddress::find(url, r.server.auth == Auth::Oauth)?;
+        // The person has to be able to read it.
+        let long = |url: &str| url.len() > MAX_ADDRESS;
+        if long(&found.token_endpoint) || found.authorization_endpoint.as_deref().is_some_and(long)
+        {
+            return Err(Error::Limit);
+        }
+        Ok(found)
+    }
+    /// Allows the client secret of `r` to go to `token_endpoint`, as shown to
+    /// the person. A sign-in that then finds another one sends nothing.
+    pub fn confirm_secret_address(&self, r: &Record, token_endpoint: &str) -> Result<()> {
+        let _lock = self.lock("mcp.lock")?;
+        self.require_current(r)?;
+        let (store, mut vault) = self.vault()?;
+        if !unconfirmed(&vault, r)? {
+            return Err(Error::Changed);
+        }
+        let Some(SavedCredential::ApiKey { label, .. }) = vault.get_mut(&client_key(r)?) else {
+            return Err(Error::NeedsClientSecret);
+        };
+        *label = Some(token_endpoint.to_owned());
+        self.persist(store, vault)
     }
     /// Whether a server refused a call for lack of access, so that `r` needs a
     /// new sign-in although it has one.

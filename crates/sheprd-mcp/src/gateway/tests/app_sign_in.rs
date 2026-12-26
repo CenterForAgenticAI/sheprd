@@ -165,10 +165,10 @@ fn an_app_signs_in_as_itself_and_replaces_a_rejected_token_once_per_request() {
     assert!(cfg.vault().unwrap().1.is_empty());
 }
 
-/// Discovery is the MCP server's word, so once a secret was accepted somewhere
-/// it goes nowhere else until the person types it again.
+/// Discovery is the MCP server's word, so a secret goes only where the person
+/// agreed, and nowhere else until they type it again.
 #[test]
-fn a_client_secret_stays_with_the_endpoint_that_accepted_it() {
+fn a_client_secret_goes_only_to_the_endpoint_the_person_confirmed() {
     for auth in [Auth::ClientCredentials, Auth::Oauth] {
         let moved = Arc::new(AtomicBool::new(false));
         let elsewhere = moved.clone();
@@ -211,7 +211,27 @@ fn a_client_secret_stays_with_the_endpoint_that_accepted_it() {
                 cfg.credential(&r, None).map(|_| ())
             }
         };
+        let unconfirmed = || {
+            assert!(cfg.needs_secret_address(&r).unwrap() && !cfg.signed_in(&r).unwrap());
+            assert!(matches!(
+                connect(),
+                Err(Error::Client(crate::client::Error::SecretUnconfirmed))
+            ));
+        };
         cfg.save_client_secret(&r, secret("my-secret")).unwrap();
+        unconfirmed();
+        let found = cfg.find_secret_address(&r).unwrap();
+        assert_eq!(found.token_endpoint, http.url("/token"));
+        assert_eq!(
+            found.authorization_endpoint,
+            (auth == Auth::Oauth).then(|| http.url("/auth"))
+        );
+        assert!(http.seen("/token").is_empty());
+        cfg.confirm_secret_address(&r, &found.token_endpoint)
+            .unwrap();
+        assert!(!cfg.needs_secret_address(&r).unwrap());
+        // Another address cannot replace the confirmed one.
+        assert!(cfg.confirm_secret_address(&r, &http.url("/other")).is_err());
         connect().unwrap();
         connect().unwrap();
         assert_eq!(http.seen("/token").len(), 2);
@@ -224,6 +244,12 @@ fn a_client_secret_stays_with_the_endpoint_that_accepted_it() {
         assert!(http.seen("/other").is_empty());
 
         cfg.save_client_secret(&r, secret("my-secret")).unwrap();
+        if auth == Auth::ClientCredentials {
+            unconfirmed();
+        }
+        assert!(cfg.needs_secret_address(&r).unwrap());
+        assert!(http.seen("/other").is_empty());
+        cfg.confirm_secret_address(&r, &http.url("/other")).unwrap();
         connect().unwrap();
         assert_eq!(http.seen("/other").len(), 1);
     }
