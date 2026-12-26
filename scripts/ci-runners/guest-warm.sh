@@ -15,7 +15,14 @@ if [[ "$(uname -s)" == Darwin ]]; then
   export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
   service() { (cd "$runner" && ./svc.sh "$1" >/dev/null 2>&1); }
   # svc.sh unloads the launchd agent, so a stopped runner is no longer listed.
-  running() { launchctl list | grep -q 'actions\.runner\.'; }
+  plist="$(cat "$runner/.service")" || exit 1
+  label="$(plutil -extract Label raw "$plist")" || exit 1
+  running() { launchctl list "$label" >/dev/null 2>&1; }
+  # Never bring a Mac back online after setup left it offline.
+  if ! running; then
+    echo "the runner is offline; run setup before warming" >&2
+    exit 1
+  fi
 else
   export PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   service() { (cd "$runner" && sudo ./svc.sh "$1" >/dev/null 2>&1); }

@@ -2,6 +2,24 @@
 # Runs inside a CI VM as its runner user, copied there by host.sh: what
 # ci.yml's jobs need that the Cirrus Labs base images lack, and the PATH the
 # runner service starts jobs with. Safe to run again.
+
+# Prefer the selected developer directory, then check each installed copy.
+# Read the bundle version even when the license has not been accepted yet.
+find_xcode() {
+  local developer version
+  for developer in "$@"; do
+    [[ -n "$developer" && -x "$developer/usr/bin/xcodebuild" ]] || continue
+    version="$(plutil -extract CFBundleShortVersionString raw "$developer/../Info.plist" 2>/dev/null)" || continue
+    if [[ "$version" =~ ^[0-9]+([.][0-9]+)*$ ]] && (( 10#${version%%.*} >= 27 )); then
+      echo "$developer"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Allow the discovery test to source the function without provisioning a VM.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 set -euo pipefail
 
 if [[ "$(uname -s)" == Darwin ]]; then
@@ -48,26 +66,30 @@ if [[ ! -x "$HOME/.cargo/bin/rustup" ]]; then
     sh -s -- -y --no-modify-path --default-toolchain none --profile minimal >/dev/null 2>&1
 fi
 
-# Any Mac may take an iOS or Swift job, so each needs Xcode 27 or later, ready
-# to build for the simulator. Downloading Xcode takes an Apple account, so a
-# VM without it is reported; what an installed one lacks is set up here. An
-# Xcode already selected and new enough stays: a job may be building with it.
-xcode_major() { DEVELOPER_DIR="${1:-}" xcodebuild -version 2>/dev/null | sed -n 's/^Xcode \([0-9]*\).*/\1/p'; }
+has_runtime() {
+  xcrun simctl list runtimes | awk -v sdk="$1" '
+    $1 == "iOS" && $2 == sdk && !/unavailable/ { found = 1 }
+    END { exit !found }'
+}
+
 prepare_xcode() {
-  local app major
-  major="$(xcode_major "$(xcode-select -p 2>/dev/null)")"
-  if (( ${major:-0} < 27 )); then
-    app="$(printf '%s\n' /Applications/Xcode*.app | sort -V | tail -1)"
-    major="$(xcode_major "$app/Contents/Developer")"
-    (( ${major:-0} >= 27 )) || { echo "no Xcode 27 or later in /Applications: use an image that has it, or copy it from another Mac" >&2; return 1; }
-    sudo -n xcode-select -s "$app/Contents/Developer" || return 1
+  local selected developer sdk
+  unset DEVELOPER_DIR
+  selected="$(xcode-select -p 2>/dev/null || true)"
+  developer="$(find_xcode "$selected" /Applications/Xcode*.app/Contents/Developer)" || {
+    echo "no Xcode 27 or later: install it in /Applications and rerun setup" >&2
+    return 1
+  }
+  if [[ "$developer" != "$selected" ]]; then
+    sudo -n xcode-select -s "$developer" || return 1
   fi
   xcodebuild -license check >/dev/null 2>&1 || sudo -n xcodebuild -license accept || return 1
   xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1 || sudo -n xcodebuild -runFirstLaunch >/dev/null || return 1
-  # The runtime of this Xcode's own SDK: it builds for no older one.
-  # Not grep -q: it would end simctl early, which pipefail takes for a failure.
-  xcrun simctl list runtimes | grep "^iOS $(xcrun --sdk iphonesimulator --show-sdk-version) " >/dev/null ||
+  sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)" || return 1
+  if ! has_runtime "$sdk"; then
     xcodebuild -downloadPlatform iOS >/dev/null || return 1
+    has_runtime "$sdk" || return 1
+  fi
 }
 
 cd "$HOME/actions-runner"
@@ -125,22 +147,55 @@ started_after_env() {
     (( started >= $(stat -c %Y .env) ))
   fi
 }
+# Keep a failed Mac offline across logins too. svc.sh records its LaunchAgent
+# plist path in .service. Unloading can return before the listener exits.
+stop_mac_runner() {
+  local target="$1" services
+  launchctl disable "$target"
+  services="$(launchctl list | awk '{print $3}')"
+  if grep -Fxq "${target##*/}" <<<"$services"; then
+    if pgrep -f '[b]in/Runner[.]Worker' >/dev/null; then
+      launchctl enable "$target"
+      echo "runner became busy, run setup again when idle" >&2
+      return 1
+    fi
+    service stop >/dev/null
+  fi
+  for _ in 1 2 3 4 5; do
+    services="$(launchctl list | awk '{print $3}')"
+    if ! grep -Fxq "${target##*/}" <<<"$services" && ! pgrep -f '[b]in/Runner[.](Listener|Worker)' >/dev/null; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "runner did not stop, skipping Xcode setup" >&2
+  return 1
+}
+
+xcode_state=
 if pgrep -f '[b]in/Runner\.Worker' >/dev/null; then
   if started_after_env; then
     hook_state="job hook on (runner busy, not restarted)"
   else
     hook_state="job hook NOT on yet: runner busy, run setup again"
   fi
+  if [[ "$(uname -s)" == Darwin ]]; then
+    echo "$hook_state; Xcode setup deferred, run setup again when idle" >&2
+    exit 1
+  fi
 else
-  service stop >/dev/null 2>&1 || true
+  if [[ "$(uname -s)" == Darwin ]]; then
+    plist="$(cat .service)"
+    label="$(plutil -extract Label raw "$plist")"
+    target="gui/$(id -u)/$label"
+    stop_mac_runner "$target"
+    prepare_xcode || { echo "Xcode setup failed, runner left disabled. Install Xcode 27 or later and rerun setup" >&2; exit 1; }
+    xcode_state="$(xcodebuild -version | sed -n '1p'), "
+    launchctl enable "$target"
+  else
+    service stop >/dev/null 2>&1 || true
+  fi
   service start >/dev/null
   hook_state="job hook on"
-fi
-# Last, so that a Mac without Xcode still has its hook; host.sh shows only the
-# last line, so that line says what is missing.
-xcode_state=
-if [[ "$(uname -s)" == Darwin ]]; then
-  prepare_xcode || { echo "Xcode is NOT ready, so iOS and Swift jobs will fail here; $hook_state" >&2; exit 1; }
-  xcode_state="$(xcodebuild -version | head -1), "
 fi
 echo "$xcode_state$("$HOME/.cargo/bin/rustup" --version 2>/dev/null | head -1), $(PATH="$job_path" python3 --version), $(df -h / | tail -1 | awk '{print $4}') free, $hook_state"
