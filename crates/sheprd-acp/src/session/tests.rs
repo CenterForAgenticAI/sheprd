@@ -18,6 +18,7 @@ mod bounds;
 mod briefs;
 mod carry;
 mod checkpoint;
+mod chunk_cost;
 mod commands;
 mod component;
 mod continued;
