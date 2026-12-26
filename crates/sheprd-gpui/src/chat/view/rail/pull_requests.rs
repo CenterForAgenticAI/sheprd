@@ -2,8 +2,8 @@
 //! chat's checkout has out, its icon colored as its badge is, with where it
 //! stands (see `status`) when known. Every other one the agent worked on or
 //! read follows under Mentioned, newest first, without it: its title muted,
-//! its icon and number colored by its state once known, so a merged one
-//! reads apart from one still open.
+//! its icon and number colored by where it stands, as its sidebar badge
+//! is, and in the text color, never gray, until that is known.
 
 use super::{Heading, LINE, ROWS, chat_rail_badge, chat_section_rows};
 use crate::{
@@ -26,16 +26,14 @@ pub(crate) struct Known {
 
 /// The colors of a row's icon and number, and of its title: the branch's
 /// own one's title takes the default text color, a mentioned one's is muted.
+/// A number whose standing is not known yet takes the text color: gray
+/// would read as a status.
 pub(super) fn row_colors(
     own: bool,
     tone: Option<Tone>,
     theme: &crate::config::Theme,
 ) -> (u32, u32) {
-    let state = match tone {
-        Some(tone) => tone_color(tone, theme),
-        None if own => theme.subtext(),
-        None => theme.muted,
-    };
+    let state = tone.map_or(theme.foreground, |tone| tone_color(tone, theme));
     (state, if own { state } else { theme.muted })
 }
 
@@ -58,6 +56,23 @@ impl SheprdWindow {
         let sessions = self.sessions(index);
         let workspace = sessions.each().find_map(|session| session.workspace(&id))?;
         PullRequest::parse(&self.cached_workspace_pr(&view, workspace)?.url)
+    }
+
+    /// Whether the chat's checkout has uncommitted changes, as its sidebar
+    /// row's pencil says: a commit is still waiting.
+    pub(crate) fn chat_uncommitted(&self, chat: &ChatPane, cx: &App) -> bool {
+        let Some((index, id)) = self.chat_workspace_id(chat) else {
+            return false;
+        };
+        let Some(source) = self.uncommitted_source(index, cx) else {
+            return false;
+        };
+        let sessions = self.sessions(index);
+        sessions
+            .each()
+            .find_map(|session| session.workspace(&id))
+            .and_then(|workspace| source.of(workspace))
+            .unwrap_or(false)
     }
 
     pub(crate) fn chat_workspace_id(&self, chat: &ChatPane) -> Option<(usize, String)> {
@@ -110,6 +125,30 @@ impl SheprdWindow {
         }
     }
 
+    /// Makes the checkout of the Herdr 1 workspace holding `pane` the
+    /// focused, tracked one, with uncommitted changes, so the top bar shows
+    /// its pull request and pencil as the sidebar and rail do.
+    #[cfg(feature = "mockup")]
+    pub(crate) fn seed_chat_uncommitted(&mut self, pane: &str) {
+        let sessions = self.sessions(self.selected_endpoint);
+        let input = self.live.snapshot.as_deref().and_then(|snapshot| {
+            let pane = snapshot.panes.iter().find(|shown| shown.pane_id == pane)?;
+            let workspace = sessions.herdr_1.as_ref()?.workspace(&pane.workspace_id)?;
+            crate::pull_request::session_workspace_input(
+                workspace,
+                &crate::pull_request::Origin::Local,
+            )
+        });
+        if let Some(input) = input {
+            let status = crate::git::Status {
+                additions: 3,
+                deletions: 0,
+                untracked: 0,
+            };
+            self.git = crate::git::Git::fixture(input, status);
+        }
+    }
+
     /// What the app's pull request lookups, or else the Pull requests
     /// section, know of `pull`.
     pub(crate) fn chat_pull_request_known(&self, pull: &PullRequest, cx: &App) -> Known {
@@ -137,6 +176,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let own = self.chat_own_pull_request(chat);
+        let uncommitted = own.is_some() && self.chat_uncommitted(chat, cx);
         let mentioned: Vec<&PullRequest> = chat
             .session
             .transcript()
@@ -173,6 +213,7 @@ impl SheprdWindow {
                 let cached = own.then(|| self.rail_pull_request(&pull.url)).flatten();
                 let known = self.chat_pull_request_known(pull, cx);
                 let (color, title_color) = row_colors(own, known.tone, theme);
+                let standing = known.tone.is_some();
                 let url = pull.url.clone();
                 let label = known.title.unwrap_or_else(|| pull.repo.clone());
                 let title_row = div()
@@ -211,11 +252,22 @@ impl SheprdWindow {
                             })
                             .child(safe_text(&label, 200)),
                     )
-                    .child(chat_rail_badge(
-                        format!("#{}", pull.number),
-                        rgb(color),
-                        small,
-                    ))
+                    // Only a known standing gets the tinted chip: a tint of
+                    // the text color would read as a gray status.
+                    // The branch's own one says when work still waits for a
+                    // commit, with the sidebar row's pencil.
+                    .when(own && uncommitted, |row| {
+                        row.child(
+                            div().mt(px(1.)).child(
+                                crate::icons::uncommitted(theme, f32::from(small) * 1.1)
+                                    .debug_selector(|| "chat-rail-pull-request-dirty".into()),
+                            ),
+                        )
+                    })
+                    .child(
+                        chat_rail_badge(format!("#{}", pull.number), rgb(color), small)
+                            .when(!standing, |badge| badge.bg(transparent_black())),
+                    )
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_: &ClickEvent, _, cx| {
                         cx.stop_propagation();

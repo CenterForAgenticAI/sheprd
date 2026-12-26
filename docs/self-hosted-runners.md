@@ -19,14 +19,19 @@ When it is set, `.github/workflows/ci.yml` sends the `checks` macOS legs,
 `relay-agent` on macOS, and `build-macos` to runners with every label in it.
 `CI_LINUX_ARM_RUNNER` does the same for the `checks` and `relay-agent` legs on
 `ubuntu-24.04-arm`, for example with
-`["self-hosted", "Linux", "ARM64", "tart-linux"]`, on Ubuntu 24.04 VMs. The
-x86_64 `ubuntu-24.04` legs stay hosted. Lightweight metadata and gate jobs
+`["self-hosted", "Linux", "ARM64", "tart-linux"]`, on Ubuntu 24.04 VMs, and
+`CI_LINUX_RUNNER` for the x86_64 `ubuntu-24.04` legs, for example with
+`["self-hosted", "Linux", "X64", "mf-linux"]`: Ubuntu 24.04 libvirt VMs with
+8 vCPU and 16 GB each, on two Linux hosts, shared with moonframehq/moonframe.
+Each host suspends its idle VMs to disk and resumes them when a job asks for
+their labels, so a job may wait a few seconds for one to wake (see
+[Sharing the x86_64 VMs](#sharing-the-x86_64-vms)). Lightweight metadata and gate jobs
 (`zizmor`, `commits`, `source-checks`, `website`, and `checks-passed`) stay on
 GitHub-hosted `ubuntu-24.04` runners: they take seconds to a few minutes, need no warm `target/`
 directory, and previously queued for 6–16 minutes behind 14-minute Rust builds
 on the small self-hosted Linux VM pool (stalling every downstream job on
-`commits` and delaying mergeability on `checks-passed`). Both runner variables
-follow one rule, members' code only:
+`commits` and delaying mergeability on `checks-passed`). All three runner
+variables follow one rule, members' code only:
 
 | Run | macOS runner |
 |---|---|
@@ -42,7 +47,7 @@ build scripts. A member whose organization membership is private may be
 listed otherwise, and then runs hosted. The iOS workflow's Swift tests and
 simulator build run here too, on the macOS 27 VMs with Xcode 27; its
 TestFlight upload stays hosted, since it imports signing keys. Windows, Nix,
-and the release workflow stay hosted, as does x86_64 Linux.
+and the release workflow, its x86_64 Linux builds included, stay hosted.
 
 Android's JVM tests and debug APK builds share one macOS slot under the
 same `CI_MACOS_RUNNER` rule. The first build on each guest installs the
@@ -79,8 +84,8 @@ runs on `main`, in the merge queue, and on a member's pull request labeled
 `full-ci`; a fork's never runs it, as its jobs use the account's few hosted
 macOS runners.
 
-Unset or empty, every job uses hosted runners, so deleting the variable is
-the way back.
+With a variable unset or empty, the jobs it moves use hosted runners, so
+deleting it is the way back.
 
 ## Trust
 
@@ -182,6 +187,41 @@ scripts/ci-runners/runners.sh status m4-pro-1.local
 Actions skip a VM whose warm build is still running, and restart a VM whose
 Tart guest agent does not answer within a minute, as `tart exec` needs it. Run `setup` and `warm`
 again after recreating a VM from its base image.
+
+## Sharing the x86_64 VMs
+
+Every libvirt VM has a runner for Moonframe and one for Sheprd, and none is
+reserved for either. `scripts/ci-runners/libvirt/` holds what runs them:
+
+- `mf-runner-scaler`, on each host, wakes VMs for queued jobs, suspends idle
+  ones, and tells each awake one which repositories to serve.
+- `mf-runner-exclusive`, in each VM, puts one runner online at a time, and
+  only for a repository with jobs waiting. When a job ends, the other
+  repository goes first if it has jobs, so neither waits behind the other's
+  whole backlog. A job starts once the scaler has seen it, within its
+  `interval` and the time its GitHub requests take.
+- `mf-runner-once`, in each VM, runs a runner for a single job. GitHub's own
+  service would ask for the next job at once.
+
+A runner with a job is never stopped, so a job a runner accepted runs to its
+end. One stops only without a job: when its repository
+has had none waiting for 90 seconds and the other has, or before its idle VM
+is suspended. GitHub shows runners as offline the rest of the time: that
+alone is no fault.
+
+GitHub can still assign a job to a runner in the moment it goes offline, or
+to one whose host crashed. It cancels the job after a few minutes with "The
+job was not acquired by Runner of type self-hosted" and does not try again.
+`.github/workflows/rerun-lost-jobs.yml` looks for those every ten minutes
+and reruns the run's failed jobs once the run has ended, up to three
+attempts in all, unless a newer run replaced it or its pull request closed.
+
+Install or update them with `scripts/ci-runners/libvirt/install.sh HOST...`.
+It leaves the host's `~/.config/mf-runner-scaler/` (`config.json`, and a
+`token` that can read Actions) as it is. Running jobs go on: a VM gets its
+files at the scaler's next round, or when it wakes, and a runner uses them
+from its next start. The previous scaler is kept as
+`~/.local/share/mf-runners/mf-runner-scaler.previous`.
 
 ## The build directory
 

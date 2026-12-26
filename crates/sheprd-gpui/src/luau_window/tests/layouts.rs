@@ -352,7 +352,7 @@ fn preset_top3_from_war_room_activates_fallback_sidebar_and_sidebar_controls_wor
     let mut settled_texts = Vec::new();
     texts(settled_view, &mut settled_texts);
     assert!(
-        settled_texts.contains(&"Settled"),
+        settled_texts.contains(&"All clear — zero active agents match filter"),
         "expected settled_agents to activate after top3 fallback, got: {settled_texts:?}"
     );
 

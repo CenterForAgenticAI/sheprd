@@ -64,12 +64,11 @@ fn the_viewed_workspace_asks_sooner_unless_its_pull_request_is_settled() {
     let open = input("open");
     let merged = input("merged");
     next_ask(&mut peer, &open, now, Ok(Some(with(State::Open, false))));
-    next_ask(
-        &mut peer,
-        &merged,
-        now,
-        Ok(Some(with(State::Merged, false))),
-    );
+    // Another pull request: one address has one status, whoever asks.
+    let mut other = with(State::Merged, false);
+    other.number += 1;
+    other.url = format!("{}0", other.url);
+    next_ask(&mut peer, &merged, now, Ok(Some(other)));
     let viewed = now + REFRESH;
     for input in [&open, &merged] {
         peer.cache.expire_viewed(input, viewed);

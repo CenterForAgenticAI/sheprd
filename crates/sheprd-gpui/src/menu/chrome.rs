@@ -74,6 +74,8 @@ impl SheprdWindow {
         if self.menu.page == Some(Page::AppRename) {
             crate::app_rename::AppRename::choose(crate::app_rename::Choice::Declined, cx).detach();
         }
+        // A password typed for another machine is never kept.
+        self.close_remote_password(cx);
         let application = self.menu.application.as_ref();
         let return_focus = (application.and_then(|menu| menu.return_focus.clone()))
             .or_else(|| self.core_menu_return_focus(cx));

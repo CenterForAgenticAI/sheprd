@@ -397,7 +397,7 @@ return component {
 	example = {
 		state = { layout_menu = false, enabled_layouts = {} },
 		theme = {},
-		meta = { name = "Settled Stream", icon = "layers" },
+		meta = { name = "Mobile Agent View", icon = "smartphone" },
 		active_id = "settled_stream",
 		items = {},
 		right = 12,

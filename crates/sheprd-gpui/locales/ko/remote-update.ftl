@@ -41,3 +41,14 @@ remote-update-all-confirm = { $count ->
     [1] 컴퓨터 1대 업데이트
    *[other] { $count }대 모두 업데이트
 }
+remote-update-pill-password = 암호 필요
+remote-update-pill-tooltip-password = { $host }에서 Sheprd 업데이트를 설치하려면 암호가 필요합니다. 클릭해서 입력하세요.
+remote-update-pill-tooltip-rejected = { $host }에서 Sheprd 업데이트용으로 보낸 암호를 받아들이지 않았습니다. 클릭해서 다시 시도하세요.
+remote-update-password-title = { $host }의 암호가 필요합니다
+remote-update-password-body = { $host }의 Sheprd가 업데이트를 설치할 준비가 되었으며, 그곳에 시스템 패키지를 설치하려면 그 계정의 암호가 필요합니다. 암호는 이 연결로 { $host }에만 보내지고 저장되지 않습니다. { $host } 앞에 아무도 없어도 됩니다.
+remote-update-password-placeholder = 암호
+remote-update-password-label = 업데이트용 암호
+remote-update-password-rejected = 그 암호는 받아들여지지 않았습니다. 다시 시도하세요.
+remote-update-password-remember = { $host }에서 Sheprd 업데이트에 다시 묻지 않기
+remote-update-password-remember-note = 이 계정이 서명된 Sheprd 업데이트를 암호 없이 설치하도록 그곳에 시스템 규칙을 추가합니다. 되돌리려면 /etc/polkit-1/rules.d의 49-sheprd-updates 규칙을 지우세요.
+remote-update-password-send = 설치

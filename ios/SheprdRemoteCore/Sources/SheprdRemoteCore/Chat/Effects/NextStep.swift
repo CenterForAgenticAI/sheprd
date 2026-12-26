@@ -19,16 +19,24 @@ public struct NextDirective: Hashable, Sendable {
         offered.append(text)
     }
 
-    /// What it suggests: `nil` for a `::next` with no text, or one too long.
+    /// What it suggests: `nil` for a `::next` with no text, one too long, or
+    /// a bracket the line does not end by closing.
     public var text: String?
 
     /// The directive `line` is: `::next`, then at least one space or tab
-    /// and the suggestion, indented by three spaces at most.
+    /// and the suggestion, indented by three spaces at most. Agents also
+    /// write `::next[suggestion]`, as they do `::button[label]`.
     public init?(line: String) {
         guard let trimmed = directive(line), trimmed.hasPrefix("::next") else { return nil }
         let rest = trimmed.dropFirst("::next".count)
-        guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { return nil }
-        let words = rest.trimmingCharacters(in: .whitespaces)
+        let words: String
+        if rest.first == "[" {
+            words = rest.count > 1 && rest.last == "]"
+                ? rest.dropFirst().dropLast().trimmingCharacters(in: .whitespaces) : ""
+        } else {
+            guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { return nil }
+            words = rest.trimmingCharacters(in: .whitespaces)
+        }
         text = words.isEmpty || words.unicodeScalars.count > Self.maxLength ? nil : words
     }
 }

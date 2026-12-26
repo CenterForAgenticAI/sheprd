@@ -28,8 +28,10 @@ pub const MAX_NEXT_CHARS: usize = 200;
 
 /// What `line` of an agent's reply suggests when it is a `::next` line:
 /// indented by three spaces at most and no tab, `::next`, and either
-/// nothing or at least one space or tab and the suggestion. The text is
-/// trimmed, and empty for a bare `::next`, which suggests nothing but is
+/// nothing or at least one space or tab and the suggestion. Agents also
+/// write `::next[suggestion]`, as they do `::button[label]`, so that reads
+/// the same. The text is trimmed, and empty for a bare `::next` or a
+/// bracket the line does not end by closing, which suggest nothing but are
 /// still hidden. `None` when the line is anything else.
 pub fn next_line(line: &str) -> Option<&str> {
     let trimmed = line.trim_start_matches(' ');
@@ -37,6 +39,9 @@ pub fn next_line(line: &str) -> Option<&str> {
         return None;
     }
     let rest = trimmed.trim_end().strip_prefix("::next")?;
+    if let Some(bracketed) = rest.strip_prefix('[') {
+        return Some(bracketed.strip_suffix(']').unwrap_or_default().trim());
+    }
     (rest.is_empty() || rest.starts_with([' ', '\t'])).then(|| rest.trim())
 }
 

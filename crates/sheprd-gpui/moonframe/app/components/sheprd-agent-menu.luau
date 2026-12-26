@@ -1,4 +1,4 @@
--- An agent row with the Settled Stream's right-click menu: Settle (or Move
+-- An agent row with the Mobile Agent View's right-click menu: Settle (or Move
 -- to Active for a settled one), Show in Spaces, Open Agent, Agent Actions.
 -- Each pick goes to the drawing mod as `{ menu_pick = id }`.
 
@@ -69,7 +69,7 @@ return component {
 	category = "Sheprd",
 	icon = "ellipsis",
 	description = "Wraps an agent row with its right-click menu: Settle or Move to Active, Show in Spaces, Open Agent, Agent Actions.",
-	when = "Around each agent row of the Settled Stream and the 3-Pane agent list.",
+	when = "Around each agent row of the Mobile Agent View and the 3-Pane agent list.",
 	props = {
 		["open"] = "whether the menu shows",
 		["settled"] = "whether the agent is settled, which offers Move to Active",

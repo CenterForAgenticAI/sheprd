@@ -18,7 +18,7 @@ return component {
 	category = "Sheprd",
 	icon = "check",
 	description = "A settled agent's line: a dot or repository tile, the title, and the host or agent.",
-	when = "Under the Settled header of the Settled Stream and the 3-Pane agent list.",
+	when = "Under the Settled header of the Mobile Agent View and the 3-Pane agent list.",
 	props = {
 		["title"] = "the agent's title",
 		["focused"] = "whether it is the agent shown",

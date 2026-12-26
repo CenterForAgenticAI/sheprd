@@ -52,6 +52,7 @@ The window layout is defined in `crates/sheprd-gpui/moonframe/app`:
 | `mods/worktrees/main.luau` | Places the shared `sidebar_title` and `worktrees` regions, including the search field, tags, pinned hosts, context menus, and row reordering |
 | `mods/actions/main.luau` | Hosts the classic New and Menu controls and their click handlers |
 | `mods/agents/main.luau` | Hosts the shared agents list, including favorites, sort, groups and the empty state |
+| `mods/settled_agents/main.luau` | The Mobile Agent View layout (`settled_stream`), the phone apps' Home list, by priority (Needs you, starred or not, then Favorites, then the rest), recency, or workspace (both after Favorites). It draws each agent's `row` from `app.sheprd.agents`, which the agent's own daemon sends phones too (`sheprd-remote-control rows`), so both say the same of an agent the window has not opened. A host whose daemon is older falls back to what the window knows. In Three-Pane it is the middle column |
 | `mods/devices/main.luau` | The device picker at the left pane's foot, and the sheet it opens: the agents' activity, every device and the unfolded one's sessions, and Add Device |
 | `mods/details/main.luau` | The optional worktree details pane, opened from the title bar with Moonframe tools enabled |
 | `mods/turns/main.luau` | The optional chat turn timeline in the left gutter, with Moonframe tools enabled, always shown once a prompt is sent (smaller ticks when the gutter is narrow): a tight stack of ticks in the gutter's middle, one per prompt, the prompt and the start of its reply on the card under the pointer, the turn being read marked, and a click back to a prompt. The shell floats it where Sheprd laid the gutter out |
@@ -183,7 +184,7 @@ Luau mod in `~/.config/sheprd/mods/`), or drop a JSON file directly into
 ```json
 {
   "name": "Deep Review",
-  "description": "Top pipeline over chat with settled stream",
+  "description": "Top pipeline over chat with the mobile agent view",
   "icon": "sparkles",
   "tree": {
     "id": "root",

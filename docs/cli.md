@@ -432,7 +432,7 @@ not take it either.
 | `config set inbox.undo_ms 3000` | How long an answer given from the Overview or the floating inbox can be [taken back](../website/docs/notifications.md#taking-an-answer-back) before it is sent: 1500 by default, at most 10000, 0 to send at once |
 | `ui settings sound`, `config set sound.enabled false`, `config set sound.theme orc`, `config set sound.volume 30` | Open Sound settings, mute automatic notifications and chat cues, choose `classic`, `orc`, `duck` or `arcade`, or set volume (0–100) |
 | `update [status]`, `update check` | Never downloads or installs. `--json` adds the running app's `current` version |
-| `update install [--confirmed]` | Open the App Updates window for the user to approve installation. Returns busy (exit 6) if App Updates is already open or opening. `--confirmed` is how another Sheprd that reaches this machine over SSH hands over an update its user approved there: the app downloads, verifies, installs, and restarts as for a paired phone. It is refused from this app's own panes and terminals |
+| `update install [--confirmed [--password-stdin [--remember-password]]]` | Open the App Updates window for the user to approve installation. Returns busy (exit 6) if App Updates is already open or opening. `--confirmed` is how another Sheprd that reaches this machine over SSH hands over an update its user approved there: the app downloads, verifies, installs, and restarts as for a paired phone. It is refused from this app's own panes and terminals. On Linux, `--password-stdin` passes the account password piped in (never a terminal) to the package install, in place of the system authentication prompt; one already waiting is stopped. `--remember-password` also has the install add a PolicyKit rule so this account installs signed Sheprd updates without a password from then on |
 | `update clis [status]`, `update clis run [AGENT]` | Report local coding agent CLI auto-update status, or start an immediate update for all installed CLIs (or one named agent such as `codex`, `claude`, or `antigravity`). `run` is refused from this app's own panes, terminals, and MCP relays. Background updates are controlled by `[updates] auto_update_clis` (default `true`) |
 | `integrations [list]` | What Herdr offers the selected host |
 | `integrations install-skill` | Install the agent skill (no app needed) |
@@ -1547,6 +1547,21 @@ minutes. Temporary terminal disconnects preserve the confirmed update and its
 deadline; removing or disabling the machine stops tracking it. If a later read
 shows the new running version, an earlier failure clears automatically. A machine
 whose Sheprd predates `update install` says so; update it there once.
+
+A Linux machine installs the release as a system package, which needs its
+account's password. Sheprd there shows the system authentication prompt on
+its own screen, and `update status` reports the state `authorizing` (or
+`rejected` after a password that was not accepted). The host's pill then
+shows **Password needed**. An update started from this window opens a
+password prompt by itself the first time. The password goes over the
+connection to `sheprd update install --confirmed --password-stdin` there, on
+stdin, is handed to `sudo`, and is never saved. **Don't ask again** adds
+`/etc/polkit-1/rules.d/49-sheprd-updates-USER.rules` there (one per account), which lets that
+account run only the installed update verifier without a password. The
+verifier still installs only a newer release signed with the key its build
+embeds. Delete the file to be asked again; PolicyKit before 0.106 reads no
+such rules. When no one answers within 10 minutes, the install stops and
+the update can be retried.
 
 ## Setting up every host
 

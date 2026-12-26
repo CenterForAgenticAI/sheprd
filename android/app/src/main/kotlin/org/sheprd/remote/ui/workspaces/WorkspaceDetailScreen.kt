@@ -910,7 +910,7 @@ fun ComputerDetailScreen(
             }
             item {
                 Button(
-                    onClick = { org.sheprd.remote.ui.chat.ChatDrafts.forgetContext(pc.device); fleet.forgetComputer(pc); onBack() },
+                    onClick = { fleet.forgetComputer(pc); onBack() },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Forget ${pc.name}") }

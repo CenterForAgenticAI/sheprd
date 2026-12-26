@@ -149,6 +149,10 @@ pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str) {
                 view.rail_reviewers.seed_fixture(&pr.url);
             }
             view.seed_chat_own_pull_request(pane, pr);
+            // Work still waiting for a commit, as the sidebar's pencil says.
+            if case == "pull-requests" {
+                view.seed_chat_uncommitted(pane);
+            }
             continue;
         }
         let input = Input {

@@ -45,3 +45,21 @@ async fn home_sends_a_terminal_agents_preview_when_it_is_read() {
     let wire = serde_json::to_value(agent(&home)).unwrap();
     assert_eq!(wire["preview"], "Fixed the build.\nPushed it.");
 }
+
+#[test]
+fn the_desktop_gets_no_preview_read_for_a_phone_that_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = offline(dir.path(), layout(EndpointId::random()));
+    state
+        .previews
+        .set_for_tests(HashMap::from([("p2".into(), "Pushed it.".into())]));
+    let preview = || {
+        let rows = agent_rows(&state).rows;
+        let row = rows.into_iter().find(|row| row.pane == "p2").unwrap();
+        assert!(row.terminal);
+        row.preview
+    };
+    assert_eq!(preview(), None, "no phone has the screens read");
+    state.connected().insert(DeviceId("phone".into()), 1);
+    assert_eq!(preview().as_deref(), Some("Pushed it."));
+}

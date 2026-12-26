@@ -25,7 +25,10 @@ fn replace(a: &mut Store, dir: &tempfile::TempDir, host: &Host, root: &Root, tex
         ),
     )
     .unwrap();
-    fs::rename(tmp, dir.path().join("session.jsonl")).unwrap();
+    let session = dir.path().join("session.jsonl");
+    fs::rename(tmp, &session).unwrap();
+    #[cfg(windows)]
+    renew_creation_time(&session);
     index(
         a,
         host,
@@ -34,6 +37,17 @@ fn replace(a: &mut Store, dir: &tempfile::TempDir, host: &Host, root: &Root, tex
         NOW,
     )
     .unwrap();
+}
+
+/// NTFS gives a file that takes over a name within 15 seconds the creation
+/// time of the one it replaced, which is all the scanner knows a file by on
+/// Windows, so a longer replacement would read as an append.
+#[cfg(windows)]
+fn renew_creation_time(path: &std::path::Path) {
+    use std::os::windows::fs::FileTimesExt;
+    let times = fs::FileTimes::new().set_created(std::time::SystemTime::now());
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_times(times).unwrap();
 }
 
 fn first(store: &Store) -> String {

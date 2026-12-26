@@ -21,6 +21,7 @@ use std::{
 };
 use tempfile::TempDir;
 
+mod elevate;
 mod helper;
 mod restart;
 pub(super) use restart::{RestartGuard, relaunch};
@@ -243,13 +244,25 @@ fn install_command(format: Format, path: &Path) -> Command {
 
 /// A transaction is never killed or cancelled, including when the GUI closes.
 /// Fixed-size reads and a bounded channel keep arbitrary package output bounded.
-fn transact(mut command: Command, mut progress: impl FnMut(String)) -> Result<()> {
+fn transact(command: Command, progress: impl FnMut(String)) -> Result<()> {
+    transact_with(command, |_| (), progress)
+}
+
+/// [`transact`], handing the started child's stdin, when piped, to `input`.
+fn transact_with(
+    mut command: Command,
+    input: impl FnOnce(std::process::ChildStdin),
+    mut progress: impl FnMut(String),
+) -> Result<()> {
     let program = PathBuf::from(command.get_program());
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|source| Error::PackageCommand { program, source })?;
+    if let Some(stdin) = child.stdin.take() {
+        input(stdin);
+    }
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         // Do not kill an installer even on this unreachable pipe setup failure.
         let _ = child.wait();
@@ -341,6 +354,7 @@ fn installed_version(format: Format, cancel: &AtomicBool) -> Result<String> {
 pub(super) fn install(
     mut prepared: Prepared,
     cancel: &AtomicBool,
+    authorizer: &crate::authorize::Authorizer,
     mut progress: impl FnMut(Progress),
 ) -> Result<PathBuf> {
     if cancel.load(Ordering::Acquire) {
@@ -358,9 +372,14 @@ pub(super) fn install(
     command
         .arg(helper::FLAG)
         .arg(prepared.stage.path())
-        .stdin(Stdio::null());
+        // A password sent from another Sheprd reaches the helper here.
+        .stdin(Stdio::piped());
     // The helper prints its progress, so its own steps come back as lines.
-    if let Err(error) = transact(command, |line| progress(Progress::from_helper(line))) {
+    if let Err(error) = transact_with(
+        command,
+        |stdin| authorizer.attach(stdin),
+        |line| progress(Progress::from_helper(line)),
+    ) {
         if matches!(error, Error::PackageCommand { .. }) {
             prepared.stage.disable_cleanup(false);
         }
@@ -375,6 +394,7 @@ fn apply(
     stage: &Path,
     key: &str,
     cancel: &AtomicBool,
+    credentials: &mpsc::Receiver<crate::Credential>,
     mut progress: impl FnMut(Progress),
 ) -> Result<()> {
     if locate(&package.executable, |command| {
@@ -394,13 +414,8 @@ fn apply(
     }
     let path = stage.join(&offer.asset.name);
     release::verify_archive(&path, &offer.asset, cancel)?;
-    if !Path::new("/usr/bin/pkexec").is_file() {
-        return Err(Error::MissingPolicyKit);
-    }
-    progress(Progress::Approve);
-    transact(helper::elevated_command(stage)?, |line| {
-        progress(Progress::Package(line));
-    })?;
+    helper::trusted_executable()?;
+    elevate::elevate(stage, credentials, &mut progress)?;
     // Ignore cancellation after the transaction starts, including GUI teardown.
     let uncancelled = AtomicBool::new(false);
     let version = installed_version(package.format, &uncancelled)?;

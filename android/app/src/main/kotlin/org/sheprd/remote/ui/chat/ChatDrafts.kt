@@ -19,30 +19,54 @@ internal data class ChatDraft(
 }
 
 /**
- * Unsent composer drafts, one per pane, kept for the life of the app process so
- * leaving a chat, rotating, or changing appearance does not lose a message.
+ * Unsent composer drafts, one per pane, so leaving a chat, rotating, or changing
+ * appearance does not lose a message. `ChatDraftStore` keeps them across restarts.
  *
  * Screens read and write through [text] and [images] on every access rather than
  * holding a draft object, so two screens of one pane (during a push, pop, or
  * cancelled back swipe) always share the same value. An emptied draft is removed.
  */
-internal object ChatDrafts {
+internal object ChatDrafts : ChatDraftMap()
+
+/** What [ChatDrafts] is, apart so a test can stand for a new process. */
+internal open class ChatDraftMap {
     private val drafts = mutableStateMapOf<PaneKey, ChatDraft>()
+
+    /** Called after a pane's draft changed, and after a computer's drafts were dropped. */
+    var onChange: ((PaneKey) -> Unit)? = null
+    var onForget: ((String) -> Unit)? = null
+
+    /** What changed before [restore], which the saved drafts must not undo. Null once restored. */
+    private var changed: MutableSet<PaneKey>? = mutableSetOf()
+    private val forgotten = mutableSetOf<String>()
 
     operator fun get(key: PaneKey): ChatDraft = drafts[key] ?: ChatDraft()
 
     fun update(key: PaneKey, transform: (ChatDraft) -> ChatDraft) {
-        val next = transform(get(key))
+        val before = get(key)
+        val next = transform(before)
+        if (next == before) return
         if (next.isEmpty) drafts.remove(key) else drafts[key] = next
+        changed?.add(key)
+        onChange?.invoke(key)
     }
 
-    fun forgetContext(device: String) {
-        drafts.keys.filter { it.device == device }.forEach { key -> update(key) { it.copy(context = emptyList()) } }
+    /** Adds the drafts [saved] by an earlier process, except where the person was faster. */
+    fun restore(saved: Map<PaneKey, ChatDraft>) {
+        val newer = changed.orEmpty()
+        saved.forEach { (key, draft) -> if (key !in newer && key.device !in forgotten) drafts[key] = draft }
+        changed = null
+        forgotten.clear()
     }
 
-    fun clear(key: PaneKey) {
-        drafts.remove(key)
+    /** Drops every draft for [device], which is no longer paired. */
+    fun forget(device: String) {
+        drafts.keys.filter { it.device == device }.forEach(drafts::remove)
+        if (changed != null) forgotten += device
+        onForget?.invoke(device)
     }
+
+    fun clear(key: PaneKey) = update(key) { ChatDraft() }
 
     /** [key]'s draft text, as a delegated property. */
     fun text(key: PaneKey): ReadWriteProperty<Any?, String> = field(key, ChatDraft::text) { draft, value -> draft.copy(text = value) }
