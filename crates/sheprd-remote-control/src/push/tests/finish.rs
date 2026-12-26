@@ -5,9 +5,18 @@ use sheprd_chat_protocol::naming::generated_workspace as generated;
 use sheprd_client::protocol::AgentStatus;
 
 fn finish(workspace: &'static str, tab: &'static str, privacy: Privacy) -> Notification {
+    finish_as("Antigravity", workspace, tab, privacy)
+}
+
+fn finish_as(
+    name: &'static str,
+    workspace: &'static str,
+    tab: &'static str,
+    privacy: Privacy,
+) -> Notification {
     let agent = SeenAgent {
         chat: Chat {
-            agent: "Antigravity",
+            agent: name,
             pane: "w1-p3",
             title: tab,
             workspace,
@@ -71,6 +80,18 @@ fn generic_privacy_names_the_agent_when_the_workspace_is_generated() {
         let finished = finish(workspace, "fix-tabs", Privacy::Generic);
         assert_eq!(finished.title, "Antigravity");
         assert_eq!(finished.body, "Done");
+    }
+}
+
+#[test]
+fn generic_privacy_never_shows_a_name_a_program_made_up() {
+    let workspace = "worktree-green-forest-0c5b";
+    let made_up = finish_as("Your-code-is-1234", workspace, "", Privacy::Generic);
+    assert_eq!(made_up.title, "The agent");
+    assert_eq!(made_up.body, "Done");
+    for name in ["Claude", "Opencode", "OpenCode", "Kimi Code"] {
+        let known = finish_as(name, workspace, "", Privacy::Generic);
+        assert_eq!(known.title, name);
     }
 }
 
