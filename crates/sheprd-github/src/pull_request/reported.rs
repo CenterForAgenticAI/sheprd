@@ -57,7 +57,9 @@ impl PullRequest {
         report.head_oid.clone_into(&mut pr.head_ref_oid);
         if state == State::Open {
             match report.tone {
-                Tone::Muted => pr.is_draft = true,
+                // Unknown here too, whether the reporter could not tell or,
+                // before drafts took their standing's tone, it was a draft.
+                Tone::Muted => pr.state = State::Unknown,
                 Tone::Queued => pr.is_in_merge_queue = true,
                 Tone::Ready => pr.merge_state_status = MergeState::Clean,
                 Tone::Held => pr.merge_state_status = MergeState::Blocked,
