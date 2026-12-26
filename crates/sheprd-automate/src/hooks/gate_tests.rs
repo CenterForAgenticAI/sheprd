@@ -268,8 +268,11 @@ fn a_from_github_trigger_takes_only_githubs_addresses() {
     let mut gate = gate_with(|hook| hook.from_github = true).with_ranges(ranges.clone());
     let mut one = delivery("push", "a", Some(sign(b"{}")));
     one.sender = Some("192.30.252.9:4242".into());
-    // Ranges not fetched yet: nothing is GitHub's.
-    assert_eq!(gate.decide(&one, b"{}"), Outcome::Answer(404));
+    // Ranges not fetched yet: a signed one is lost for now, to be asked for
+    // again, and an unsigned one learns nothing.
+    assert_eq!(gate.decide(&one, b"{}"), Outcome::Answer(503));
+    let unsigned = delivery("push", "a", None);
+    assert_eq!(gate.decide(&unsigned, b"{}"), Outcome::Answer(404));
     ranges.replace(vec![
         super::super::ranges::Cidr::parse("192.30.252.0/22").unwrap(),
     ]);
@@ -277,6 +280,40 @@ fn a_from_github_trigger_takes_only_githubs_addresses() {
     let mut stranger = delivery("push", "b", Some(sign(b"{}")));
     stranger.sender = Some("203.0.113.5:4242".into());
     assert_eq!(gate.decide(&stranger, b"{}"), Outcome::Answer(404));
+}
+
+#[test]
+fn a_delivery_before_githubs_addresses_are_known_is_caught_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("state.db");
+    let store = Store::open(&database).unwrap();
+    let ranges = Arc::new(super::super::ranges::Ranges::default());
+    let mut gate = gate_with(|hook| hook.from_github = true)
+        .with_ranges(ranges.clone())
+        .with_store(Store::open(&database).unwrap());
+    let row = store.hook("/s/ci.luau", "main-ci", 1).unwrap();
+    let mut early = Delivery {
+        token: row.token.clone(),
+        ..delivery("push", "early", Some(sign_with(&row.secret, b"{}")))
+    };
+    early.sender = Some("192.30.252.9:4242".into());
+    assert_eq!(gate.decide(&early, b"{}"), Outcome::Answer(503));
+    let sent = crate::github::webhooks::Sent {
+        id: 7,
+        guid: "early".into(),
+        delivered_at: 1_000,
+        status_code: 503,
+    };
+    let asked = crate::github::webhooks::to_redeliver(&[sent], 1_100, |guid| {
+        store
+            .delivery_known("/s/ci.luau", "main-ci", guid, 1_100)
+            .unwrap()
+    });
+    assert_eq!(asked, [(7, "early".to_owned())]);
+    ranges.replace(vec![
+        super::super::ranges::Cidr::parse("192.30.252.0/22").unwrap(),
+    ]);
+    assert!(matches!(gate.decide(&early, b"{}"), Outcome::Fire(_)));
 }
 
 #[test]

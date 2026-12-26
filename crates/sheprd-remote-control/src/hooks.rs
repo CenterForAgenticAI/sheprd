@@ -92,7 +92,7 @@ pub struct Answer {
 impl Answer {
     /// The statuses the plan allows the automation daemon to give; any
     /// other is a fault, which remote control answers 502.
-    pub const ALLOWED: [u16; 6] = [200, 202, 401, 404, 413, 429];
+    pub const ALLOWED: [u16; 7] = [200, 202, 401, 404, 413, 429, 503];
 
     pub fn is_allowed(self) -> bool {
         Self::ALLOWED.contains(&self.status)

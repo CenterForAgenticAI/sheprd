@@ -59,8 +59,9 @@ pub struct DeliveryRow {
     /// What it was answered.
     pub status: u16,
     /// Why: `fired`, `filtered`, `ping`, `duplicate`, `unsigned`, `stale`,
-    /// `nudged`, `rate`, `queue_full`, `not_github`, or `requested` (catching up asked
-    /// GitHub for it again; status 0).
+    /// `nudged`, `rate`, `queue_full`, `not_github`, `no_addresses` (GitHub's
+    /// are not known yet), or `requested` (catching up asked GitHub for it
+    /// again; status 0).
     pub outcome: String,
 }
 
@@ -259,12 +260,13 @@ impl Store {
 
     /// Whether `name` has any record of delivery `id`: it came, or catching
     /// up asked for it in the [`REQUEST_SECONDS`] before `now`. One refused as
-    /// too many, or asked for longer ago and still lost, may be asked for.
+    /// too many (429) or before GitHub's addresses were known (503), or asked
+    /// for longer ago and still lost, may be asked for.
     #[cfg(unix)]
     pub fn delivery_known(&self, path: &str, name: &str, id: &str, now: i64) -> Result<bool> {
         Ok(self.connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM hook_deliveries
-             WHERE path = ?1 AND name = ?2 AND delivery = ?3 AND status != 429
+             WHERE path = ?1 AND name = ?2 AND delivery = ?3 AND status NOT IN (429, 503)
              AND (outcome != 'requested' OR received_at > ?4))",
             params![path, name, id, now - REQUEST_SECONDS],
             |row| row.get(0),

@@ -71,6 +71,8 @@ fn answers_round_trip_and_only_planned_statuses_are_allowed() {
     let answer = decode_answer(&out[4..4 + length]).unwrap();
     assert_eq!(answer, Answer { status: 404 });
     assert!(answer.is_allowed());
+    // GitHub's addresses are not known yet: asked for again later.
+    assert!(Answer { status: 503 }.is_allowed());
     assert!(!Answer { status: 500 }.is_allowed());
     assert!(!Answer { status: 302 }.is_allowed());
     assert!(decode_answer(&[b' '; MAX_ANSWER + 1]).is_err());

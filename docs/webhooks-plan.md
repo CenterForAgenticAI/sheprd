@@ -80,7 +80,7 @@ GitHub ──TLS──▶ relay (reads SNI only) ══ relay session ══▶ 
    | 413 | Body over the limit |
    | 415 | Not `application/json` or `application/x-www-form-urlencoded` (remote control) |
    | 429 | Over the hook's or the host's rate limit |
-   | 503 | The automation daemon is not running or did not answer in time |
+   | 503 | The automation daemon is not running or did not answer in time, or a signed delivery to a `from_github` trigger came before GitHub's addresses were read; catching up asks for it again |
 
    404 for a paused hook keeps a stranger from learning whether a token
    ever existed. A script that is only paused shows its deliveries as
@@ -187,7 +187,8 @@ signed-in `gh`, as `sheprd.on_pr` uses it:
 - **Sender address:** remote control knows the sender's address from the
   relay (`incoming_web`). With `github = { …, from_github = true }`, a
   delivery from outside GitHub's published hook ranges (`GET /meta`,
-  `hooks`, refreshed daily) is refused 404. This is defense in depth, not
+  `hooks`, refreshed daily) is refused 404, or 503 until they are first read,
+  so catching up asks for it again. This is defense in depth, not
   a replacement for the signature.
 
 ## Nudges: webhooks as wake-ups

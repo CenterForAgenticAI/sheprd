@@ -305,6 +305,20 @@ impl Gate {
         delivery: &Delivery,
         body: &[u8],
     ) -> Result<Fired, (u16, &'static str)> {
+        if entry.webhook.from_github && !self.ranges.known() {
+            // Nobody can be told from GitHub yet. A signed delivery is asked
+            // for again once the addresses are read; an unsigned one learns
+            // no more than a wrong token would.
+            return Err(
+                if entry.webhook.verify == Verify::Github
+                    && !signed(&entry.secret, header(delivery, "x-hub-signature-256"), body)
+                {
+                    (404, "not_github")
+                } else {
+                    (503, "no_addresses")
+                },
+            );
+        }
         // As unknown as a wrong token, to whoever is not GitHub.
         if entry.webhook.from_github && !self.ranges.is_github(delivery.sender.as_deref()) {
             return Err((404, "not_github"));
