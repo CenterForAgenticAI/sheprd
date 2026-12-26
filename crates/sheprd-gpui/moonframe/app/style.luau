@@ -69,7 +69,7 @@ return style {
 		[".mf-spaces-inline"] = { transition = "slide-fade 180ms ease-out" },
 		[".mf-spaces-pane"] = { transition = "slide-fade 180ms ease-out" },
 		[".mf-chip:hover"] = { opacity = 0.88 },
-		-- The Mobile Agent View's rows and headings ease to their new places as
+		-- The Agent View's rows and headings ease to their new places as
 		-- the order changes, and close up as one goes.
 		[".mf-stream-item"] = { transition = "slide-fade 260ms ease-in-out" },
 		-- Code in a row's title and preview.

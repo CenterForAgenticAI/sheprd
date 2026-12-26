@@ -66,6 +66,11 @@ fn pane_drop_leaves(node: &Node, found: &mut Vec<LeafDrag>) {
 fn ctrl_alt_drag_pane_drop_rearranges_split_tree_and_exposes_save_and_reset() {
     let (mut workspace, _fixture) = open_test_workspace();
     workspace.set_host("sheprd", layouts_host(true, false));
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("set_window_layout", "settled_stream".into())]),
+    );
     workspace.flush();
     assert!(
         workspace.problems().is_empty(),

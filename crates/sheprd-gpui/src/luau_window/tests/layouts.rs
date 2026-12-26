@@ -4,6 +4,7 @@
 use super::Data;
 use moonframe::moonframe_core::{Node, Roots, Workspace};
 
+mod offered;
 mod pane_drag;
 
 fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
@@ -504,6 +505,11 @@ fn section_false_preserves_modern_sidebar_overview_and_drag_while_section_true_c
 
     // Rust always publishes `section` as a boolean (`false` in normal windows).
     workspace.set_host("sheprd", layouts_host(true, false));
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("set_window_layout", "settled_stream".into())]),
+    );
     workspace.flush();
 
     let normal_view = workspace

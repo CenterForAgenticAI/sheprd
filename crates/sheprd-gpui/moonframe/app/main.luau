@@ -19,7 +19,7 @@ local WORKTREES_LEAST = 120
 local LAYOUTS = {
 	{ id = "classic",        name = "Classic",          origin = "Sheprd default · Stacked worktrees over agents",          icon = "panel-left" },
 	{ id = "three_pane",     name = "Three-Pane",       origin = "⌃⌥-draggable worktrees, agents & body side-by-side",       icon = "columns-2" },
-	{ id = "settled_stream", name = "Mobile Agent View", origin = "The phone apps' agent list, beside the agent shown",      icon = "smartphone" },
+	{ id = "settled_stream", name = "Agent View", origin = "The phone apps' agent list, beside the agent shown",      icon = "smartphone" },
 	{ id = "project_dock",   name = "Project Dock",     origin = "Inspired by Conductor & Finder Columns (⌃⌥-draggable)",    icon = "folder" },
 	{ id = "host_dock",      name = "Host Dock",        origin = "Per-machine rail & deck · always separated by host",       icon = "panel-left" },
 	{ id = "host_matrix",    name = "Host Matrix",      origin = "Full-canvas columns per host · unmerged machine view",     icon = "columns-2" },
@@ -53,7 +53,7 @@ local PANE_TITLES = {
 	body = "Active Workspace",
 	worktrees_col = "Worktrees",
 	classic_stack = "Classic Sidebar",
-	settled_agents = "Mobile Agent View",
+	settled_agents = "Agent View",
 	project_dock = "Project Dock",
 	host_dock = "Host Dock",
 	host_matrix = "Host Matrix",
@@ -283,6 +283,7 @@ end
 local function sync_layout_id(state, msg): string
 	if type(msg.layout_id) == "string" and msg.layout_id ~= "" then
 		state.window_layout = msg.layout_id
+		state.layout_chosen = true
 	end
 	if msg.created_seq then
 		state.acked_created_seq = msg.created_seq
@@ -292,6 +293,7 @@ end
 
 local function activate_layout(state, new_id: string)
 	state.window_layout = new_id
+	state.layout_chosen = true
 	state.overview_body_open = false
 	state.drop = nil
 	local leaves = {}
@@ -308,9 +310,13 @@ local function slugify(name: string): string
 	return if cleaned == "" then "custom-layout" else string.sub(cleaned, 1, 40)
 end
 
+-- The built-in layouts `window_layouts` in the config offers, and the user's own.
 local function all_layouts(app)
+	local offered = app and app.sheprd and app.sheprd.window_layouts
 	local out = {}
-	for _, item in ipairs(LAYOUTS) do table.insert(out, item) end
+	for _, item in ipairs(LAYOUTS) do
+		if not offered or table.find(offered, item.id) then table.insert(out, item) end
+	end
 	local custom_data = app and app.sheprd_layouts
 	if custom_data and type(custom_data.layouts) == "table" then
 		for _, item in ipairs(custom_data.layouts) do table.insert(out, item) end
@@ -353,11 +359,10 @@ local function effective_layout_id(state, app): string
 			if item.id == custom_data.last_created then return item.id end
 		end
 	end
-	local candidate = state.window_layout or "settled_stream"
 	for _, item in ipairs(all_layouts(app)) do
-		if item.id == candidate then return candidate end
+		if item.id == state.window_layout then return item.id end
 	end
-	return "settled_stream"
+	return "classic"
 end
 
 local function lists_height(state: any): number
@@ -429,6 +434,14 @@ local function worktrees_col(state, theme)
 	}
 end
 
+-- Classic until another layout is picked. Earlier versions saved
+-- "settled_stream" for windows where nobody had.
+local function saved_layout(previous): string
+	local saved = previous and previous.window_layout
+	if not saved or (saved == "settled_stream" and not previous.layout_chosen) then return "classic" end
+	return saved
+end
+
 return mod {
 	window = { size = { width = 1200, height = 780 }, titlebar = "hidden", traffic_lights = { x = 9, y = 9 } },
 
@@ -456,6 +469,7 @@ return mod {
 			header_right = 0,
 			header_top = 0,
 			height = 780,
+			layout_chosen = previous and previous.layout_chosen or false,
 			layout_create = false,
 			layout_customize = false,
 			layout_menu = false,
@@ -469,7 +483,7 @@ return mod {
 			status_bar = 24,
 			titlebar = 0,
 			trees = previous and previous.trees or {},
-			window_layout = previous and previous.window_layout or "settled_stream",
+			window_layout = saved_layout(previous),
 		}
 	end,
 
@@ -691,12 +705,18 @@ return mod {
 			local id = msg.toggle_enabled_layout
 			if msg.created_seq then state.acked_created_seq = msg.created_seq end
 			local currently_on = if state.enabled_layouts[id] ~= nil then state.enabled_layouts[id] == true else string.sub(id, 1, 7) == "custom:"
+			local offered = { sheprd = { window_layouts = msg.offered } }
 			local count = 0
-			for _, v in pairs(state.enabled_layouts) do if v then count += 1 end end
+			for _, item in ipairs(all_layouts(offered)) do
+				if is_layout_enabled(state, item) then count += 1 end
+			end
+			for key, v in pairs(state.enabled_layouts) do
+				if v and string.sub(key, 1, 7) == "custom:" then count += 1 end
+			end
 			if currently_on and count <= 1 then return end
 			state.enabled_layouts[id] = not currently_on
 			if not state.enabled_layouts[state.window_layout] then
-				return activate_layout(state, enabled_list(state, nil)[1].id)
+				return activate_layout(state, enabled_list(state, offered)[1].id)
 			end
 		elseif msg.preset_layouts == "all" then
 			if msg.created_seq then state.acked_created_seq = msg.created_seq end
@@ -758,6 +778,7 @@ return mod {
 			meta = meta,
 			active_id = layout_id,
 			items = switcher_items,
+			offered = sheprd.window_layouts,
 			custom_data = app and app.sheprd_layouts,
 			overview = overview ~= nil,
 			overview_split_open = overview_split_open,

@@ -128,11 +128,11 @@ fn auto_workspace_groups_can_be_turned_off() -> anyhow::Result<()> {
 }
 
 #[test]
-fn merge_hosts_defaults_on_and_accepts_booleans_and_mode_strings() -> anyhow::Result<()> {
+fn merge_hosts_defaults_off_and_accepts_booleans_and_mode_strings() -> anyhow::Result<()> {
     use crate::config::{MergeHosts, preferences::Preference};
     assert_eq!(
         Config::default().sidebar_style.merge_hosts,
-        MergeHosts::Merged
+        MergeHosts::ByHost
     );
     for (raw, expected) in [
         ("false", MergeHosts::ByHost),
