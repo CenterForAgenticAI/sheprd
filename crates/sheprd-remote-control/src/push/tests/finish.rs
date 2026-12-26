@@ -66,6 +66,15 @@ fn generic_privacy_says_only_where_and_done() {
 }
 
 #[test]
+fn generic_privacy_names_the_agent_when_the_workspace_is_generated() {
+    for workspace in ["worktree-green-forest-0c5b", ""] {
+        let finished = finish(workspace, "fix-tabs", Privacy::Generic);
+        assert_eq!(finished.title, "Antigravity");
+        assert_eq!(finished.body, "Done");
+    }
+}
+
+#[test]
 fn a_recap_never_rewrites_a_question() {
     let mut asking = finish("herdr-gpui", "server", Privacy::Excerpt);
     asking.kind = Kind::TerminalAsking;

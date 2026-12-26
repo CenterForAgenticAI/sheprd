@@ -118,8 +118,9 @@ fn approvals_show_the_request_and_omit_the_generated_workspace() {
     assert_eq!(alert.body, "Needs approval");
     assert!(alert.subtitle.is_empty());
     let private = decide(&chat, &before, &change, Privacy::Generic).unwrap();
-    assert_eq!(private.title, "Needs approval");
-    assert!(private.body.is_empty() && private.subtitle.is_empty());
+    assert_eq!(private.title, "Claude");
+    assert_eq!(private.body, "Needs approval");
+    assert!(private.subtitle.is_empty());
 }
 
 #[test]
@@ -339,8 +340,9 @@ fn generated_names_and_elapsed_time_stay_out_of_every_turn_status() {
         assert_eq!(alert.body, status);
         assert!(alert.subtitle.is_empty());
         let private = decide(&chat, &before, &turn(end), Privacy::Generic).unwrap();
-        assert_eq!(private.title, status);
-        assert!(private.body.is_empty() && private.subtitle.is_empty());
+        assert_eq!(private.title, "Claude");
+        assert_eq!(private.body, status);
+        assert!(private.subtitle.is_empty());
     }
 }
 
