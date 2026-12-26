@@ -13,7 +13,10 @@
 use crate::step::{Call, Step};
 use std::borrow::Cow;
 
+mod hook;
 mod items;
+
+pub use hook::{HOOK_FIELDS, HOOK_PREFIX, HookValues};
 
 pub use items::{
     BATCH_FIELDS, BatchValues, FILE_FIELDS, FileValues, ISSUE_FIELDS, IssueValues, PANE_FIELDS,
@@ -57,6 +60,8 @@ pub struct Values<'a> {
     pub file: Option<&'a FileValues>,
     /// Summary tokens for a `batch = true` pass.
     pub batch: Option<&'a BatchValues>,
+    /// The delivery a webhook trigger fired on.
+    pub hook: Option<&'a HookValues>,
 }
 
 impl Values<'_> {
@@ -160,6 +165,11 @@ impl Values<'_> {
         }
         if let Some(batch) = self.batch
             && let Some(value) = batch.get(token)
+        {
+            return Some(Cow::Owned(value));
+        }
+        if let Some(hook) = self.hook
+            && let Some(value) = hook.get(token)
         {
             return Some(Cow::Owned(value));
         }

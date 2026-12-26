@@ -1,7 +1,9 @@
 //! A tool start carries a complete set of fields. Subsequent updates only
 //! replace the fields present on the wire.
 
-use super::{MAX_SKIPPED, Projector, Tag, activity, apply_fields, claude_code, subagents, todos};
+use crate::project::{
+    MAX_SKIPPED, Projector, Tag, ToolEvent, activity, apply_fields, claude_code, subagents, todos,
+};
 use acp::v1 as wire;
 use sheprd_chat_protocol::{Change, EntryKind, Transcript};
 
@@ -10,6 +12,7 @@ impl Projector {
         &mut self,
         transcript: &Transcript,
         update: wire::ToolCallUpdate,
+        event: ToolEvent,
         now: u64,
     ) -> Vec<Change> {
         let id = update.tool_call_id.0.as_ref();
@@ -68,6 +71,8 @@ impl Projector {
                 .into_iter()
                 .collect();
         }
-        self.tagged(transcript, id, &tag, now, |tool| apply_fields(tool, fields))
+        self.tagged(transcript, id, &tag, event, now, |tool| {
+            apply_fields(tool, fields)
+        })
     }
 }

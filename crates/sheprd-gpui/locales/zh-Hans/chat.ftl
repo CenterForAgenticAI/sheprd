@@ -191,6 +191,7 @@ chat-picture-web = 网络图片
 chat-picture-web-warning = 加载图片会将本机地址告知{ $host }
 chat-picture-load = 从{ $host }加载
 chat-visual-loading = 正在加载图片…
+chat-visual-loading-size = 正在加载图片… { $size }
 chat-visual-image-failed = [图片] { $error }
 chat-code = 代码
 chat-diff = 差异
@@ -251,3 +252,8 @@ chat-message-lines = { $count } 行
 chat-message-show-more = 显示更多
 chat-message-show-less = 收起
 chat-message-more-lines = 文件中还有 { $count } 行
+
+# Under a queued message opened above the composer: when the agent gets it.
+chat-queue-steering-note = 智能体将在下一步读取
+chat-queue-waiting-note = 本轮结束后发送
+chat-queue-held-note = 保留到你发送为止

@@ -37,9 +37,6 @@ impl SheprdWindow {
         let Some(page) = &self.traces.page else {
             return note(&look, fl!("traces-starting")).p_5().into_any_element();
         };
-        if self.config.features.virtual_pods && page.pods.visible {
-            return self.pods_view(&look, &page.pods, cx);
-        }
         let body = match &self.traces.status {
             Status::Starting => note(&look, fl!("traces-starting")).into_any_element(),
             Status::Failed(error) => {
@@ -70,7 +67,7 @@ impl SheprdWindow {
                             .flex()
                             .flex_col()
                             .gap_5()
-                            .child(header(&look, page, self.config.features.virtual_pods, cx))
+                            .child(header(&look, page))
                             .child(replication(&look, &self.traces.peers))
                             .child(body),
                     ),
@@ -309,7 +306,7 @@ impl SheprdWindow {
     }
 }
 
-fn header(look: &Look, page: &Page, pods: bool, cx: &mut Context<SheprdWindow>) -> Div {
+fn header(look: &Look, page: &Page) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -334,13 +331,6 @@ fn header(look: &Look, page: &Page, pods: bool, cx: &mut Context<SheprdWindow>) 
                         .child(fl!("traces-subtitle")),
                 ),
         )
-        .when(pods, |row| {
-            row.child(
-                look.button("traces-pods", fl!("traces-pods-title"), false)
-                    .debug_selector(|| "traces-pods".into())
-                    .on_click(cx.listener(|this, _, window, cx| this.open_pods(window, cx))),
-            )
-        })
         .child(
             div()
                 .flex_1()

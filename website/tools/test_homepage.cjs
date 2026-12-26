@@ -208,6 +208,19 @@ async function check(browser, [width, userAgent, platform, panel]) {
   }
   await capture("relay-settings", "#settings");
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await followRelayLink("webhooks");
+  await capture("relay-webhooks", "#webhooks");
+  // The webhook path reads sender → relay → computer, across or stacked.
+  const [sender, hookRelay, computer] = await find(".rd-webhook .rd-peer").evaluateAll(peers =>
+    peers.map(peer => peer.getBoundingClientRect().toJSON()));
+  if (width <= 816) {
+    assert(sender.bottom < hookRelay.top && hookRelay.bottom < computer.top, `stacked webhook path at ${width}`);
+  } else {
+    assert(sender.right < hookRelay.left && hookRelay.right < computer.left, `horizontal webhook path at ${width}`);
+  }
+  assert.equal(await find(".rd-checks li").count(), 7);
+  if (screenshots) await find("#webhooks").screenshot({ path: path.join(screenshots, `webhooks-${width}.png`) });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await followRelayLink("deploy");
   await followRelayLink("clients");
   assert.deepEqual(errors, []);

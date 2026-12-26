@@ -68,6 +68,7 @@ fn working() -> ServerMessage {
         call_id: "shell".into(),
         detail: None,
         finished_ms: None,
+        hidden_steps: Vec::new(),
         kind: ActivityKind::Shell,
         label: SHELL.into(),
         started_ms: now_ms().saturating_sub(65_000),

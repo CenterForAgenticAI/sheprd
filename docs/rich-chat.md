@@ -274,6 +274,16 @@ the agent. Check partial edits before asking it to continue. On a lost
 connection use **Check request status**. If the computer restarted or the
 preview expired, check open tabs before trying again.
 
+## Slow connections
+
+A chat on another machine says what it waits for until its conversation is
+here: opening a connection, waiting for room on the host's shared connection,
+trying again, waiting for the conversation, or receiving it, with a bar and how
+much has arrived. It keeps showing this between its first attempts, and names
+how long nothing has arrived after five seconds. **Use terminal** stays
+available throughout. A picture still on the other machine shows the same bar
+and sizes in its place.
+
 ## Idle chat memory
 
 On Linux, a native Claude or Codex agent can sleep after 30 idle minutes
@@ -875,7 +885,10 @@ Graphviz diagrams, attached images, and explicitly loaded remote pictures.
 A Markdown image's alt text and optional quoted title
 (`![Variant A · glass pill](/path/a.png "Matches the viewer's buttons")`) render
 as a caption over the image in the conversation and in the full-screen viewer,
-so agents do not need to bake labels into screenshots or mockups. Hovering an
+so agents do not need to bake labels into screenshots or mockups. A local
+picture on a line of its own shows at that line as soon as the agent has written
+it, up to four in a message; one linked within a line of text follows the
+message. Pictures in code fences and `:::` blocks stay text. Hovering an
 image or opening it full screen offers **Copy** (pasteboard, `Cmd/Ctrl+C` in the
 viewer) and **Download** (`Cmd/Ctrl+S` in the viewer); local file attachment
 cards offer **Download** and **Copy** alongside **Open** and **Show in
@@ -1362,19 +1375,18 @@ The rule for a line
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
 
-A reply that has no `::next` lines and ends with a question offers **Yes**,
-with a thumbs-up, so answering takes one tap. The question counts when the
-reply's last line of prose outside code ends with `?` (or `？`), perhaps
-inside emphasis, parentheses or quotes. A bubble's text counts, without its
-closing `:::`. Blank lines and directive lines such as `::wizz` after it do
-not matter, but a fenced or indented code block or an interaction block
-after it means no Yes. Yes
-comes before the computer's live suggestions, and dismissing it works like
-any other suggestion. The agent's own `::next` lines replace it, so an agent
-asking "A or B?" should offer those choices. [Auto](#auto) never sends Yes
-on its own, a finished turn's push does not offer it, and `/suggestions`
-does not list it. The rule for a line is `next_step::question`, mirrored by
-the iOS and Android apps.
+When a reply ends with a question, the agent gives its likely answers as
+`::next` lines, the one it recommends first, such as `::next Yes, start with
+step 1` and `::next No, leave it as it is`, or one line per choice. The app
+never makes up an answer: a question without `::next` lines offers none.
+Answers come before the computer's live suggestions, which otherwise lead.
+The question counts when the reply's last line of prose outside code ends
+with `?` (or `？`), perhaps inside emphasis, parentheses or quotes. A
+bubble's text counts, without its closing `:::`. Blank lines and directive
+lines such as `::wizz` after it do not matter, but a fenced or indented code
+block or an interaction block after it does. [Auto](#auto) never sends an
+answer. The rule for a line is `next_step::question`, mirrored by the iOS
+and Android apps.
 
 On desktop, type `/suggestions` and press Enter to revisit up to 100 distinct
 suggestions from this chat's loaded messages, newest replies first. They
@@ -1578,7 +1590,8 @@ A prompt from a client that shows a [suggested next
 message](#suggested-next-message) as a button carries `suggests` in its
 origin, which the remote control daemon also keeps from the phone's claimed
 origin. Its note then holds `suggest.md`, before any `spoken.md`, asking the
-agent for a `::next` line when the next message is obvious. It goes with
+agent for a `::next` line when the next message is obvious, and for the
+likely answers when it asks a question. It goes with
 every such message, since the person may switch to a client without the
 button at any message. An older client omits the field and its agent is
 never asked.
@@ -1795,6 +1808,10 @@ run on the agent's host through the existing encrypted connection. Remote helper
 installation is explicit. Observation creates no listening port or persistent
 service. Closing the GUI stops its observer children and leaves agents running.
 Unsupported hosts or unverifiable identities retain the original terminal.
+On WSL, Herdr omits the launch arguments of agents it knows by name. Claude Code
+is still observed there, by its exact process name; Codex keeps its terminal
+when its arguments are missing, because they are checked against the session.
+Moving either into a chat is refused then, so its launch options are not lost.
 Explicit historical mirrors remain available through `chat.mirrors`, but are
 ignored while `render_existing` is enabled so they cannot mask a changed or lost
 live session.

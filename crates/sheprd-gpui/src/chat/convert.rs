@@ -81,6 +81,9 @@ fn process_info(host: &Host, pane: &str, cancelled: &AtomicBool) -> Result<Proce
         .map_err(Error::Answer)
 }
 
+/// Where a move asked for through the control socket reports how it ended.
+pub(crate) type Report = mpsc::SyncSender<Result<(), Error>>;
+
 /// What the window asks of its worker.
 struct Request {
     agent: Agent,
@@ -327,6 +330,15 @@ impl SheprdWindow {
         Ok((pane, agent))
     }
 
+    /// Hears how the move [`Self::convert_to_chat`] just started ends: `Ok`
+    /// once the line that continues the agent is on its way. Only one move
+    /// runs at a time.
+    pub(crate) fn report_convert(&mut self) -> mpsc::Receiver<Result<(), Error>> {
+        let (report, ended) = mpsc::sync_channel(1);
+        self.chats.convert_report = Some(report);
+        ended
+    }
+
     /// The pane a tab's menu offers to move into a chat, if this window could
     /// move one there. What only waiting fixes is left to the refusal.
     pub(crate) fn convertible_pane(&self, workspace: &str, tab: &str) -> Option<String> {
@@ -364,6 +376,28 @@ impl SheprdWindow {
         );
     }
 
+    /// Ends a move: a failure is shown, or for one `automatic`ally started in
+    /// a pane handed back, and whoever asked for the move hears the outcome.
+    fn end_convert(
+        &mut self,
+        automatic: Option<&str>,
+        report: Option<Report>,
+        result: Result<(), Error>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = &result {
+            match automatic {
+                Some(pane) => self.auto_convert_failed(pane, error),
+                None => self.flash_convert_error(error, cx),
+            }
+        }
+        if let Some(report) = report {
+            // The caller may have hung up, which changes nothing here.
+            let _ = report.send(result);
+        }
+        cx.notify();
+    }
+
     /// Why a move asked of `scope` must not go on, if it must not.
     fn convert_fence(&self, scope: &existing::Scope) -> Option<Error> {
         if !self.config.features.acp_chats {
@@ -394,9 +428,9 @@ impl SheprdWindow {
     /// that left the host could never type the line, so the worker must
     /// stop pressing keys there rather than finish stopping the agent.
     pub(super) fn poll_chat_convert(&mut self, cx: &mut Context<Self>) {
-        if let Some(Err(error)) = self.poll_core_convert() {
-            self.flash_convert_error(&error, cx);
-            cx.notify();
+        if let Some(result) = self.poll_core_convert() {
+            let report = self.chats.convert_report.take();
+            self.end_convert(None, report, result, cx);
         }
         let Some(job) = &self.chats.converting else {
             return;
@@ -412,31 +446,22 @@ impl SheprdWindow {
         let Some(job) = self.chats.converting.take() else {
             return;
         };
+        // Taken with the job: another move may start before this one's line
+        // has reached a background pane.
+        let report = self.chats.convert_report.take();
+        let automatic = job.automatic.then(|| job.pane.clone());
         let line = match result {
             Ok(line) => line,
             Err(error) => {
-                if job.automatic {
-                    self.auto_convert_failed(&job.pane, &error);
-                } else {
-                    self.flash_convert_error(&error, cx);
-                }
-                cx.notify();
-                return;
+                return self.end_convert(automatic.as_deref(), report, Err(error), cx);
             }
         };
         if self.pane_viewed(&job.pane) {
-            if let Err(error) = self
+            let typed = self
                 .type_script_line(&job.scope.boot, &job.pane, &line)
-                .map_err(|error| Error::Type(Arc::new(error)))
-            {
-                if job.automatic {
-                    self.auto_convert_failed(&job.pane, &error);
-                } else {
-                    self.flash_convert_error(&error, cx);
-                }
-            }
-            cx.notify();
-            return;
+                .map(drop)
+                .map_err(|error| Error::Type(Arc::new(error)));
+            return self.end_convert(automatic.as_deref(), report, typed, cx);
         }
         // Herdr drops `ClientShellPaneInput` for any pane this client is not
         // viewing, so a background or auto-converted pane receives its resume
@@ -449,20 +474,14 @@ impl SheprdWindow {
             &line,
             cx,
         );
-        let pane = job.pane.clone();
-        let automatic = job.automatic;
         cx.spawn(async move |this, cx| {
-            if let Err(error) = send.await {
-                let error = Error::Type(Arc::new(error));
-                let _ = this.update(cx, |this, cx| {
-                    if automatic {
-                        this.auto_convert_failed(&pane, &error);
-                    } else {
-                        this.flash_convert_error(&error, cx);
-                    }
-                    cx.notify();
-                });
-            }
+            let sent = send
+                .await
+                .map(drop)
+                .map_err(|error| Error::Type(Arc::new(error)));
+            let _ = this.update(cx, |this, cx| {
+                this.end_convert(automatic.as_deref(), report, sent, cx);
+            });
         })
         .detach();
         cx.notify();

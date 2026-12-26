@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn name_only_claude_is_not_stopped_without_the_flags_to_continue_it() {
+fn a_name_only_agent_is_not_stopped_without_the_flags_to_continue_it() {
     let info: ProcessInfo = serde_json::from_value(serde_json::json!({
         "foreground_process_group_id": 20,
         "shell_pid": 10,
@@ -15,6 +15,6 @@ fn name_only_claude_is_not_stopped_without_the_flags_to_continue_it() {
             Agent::Claude,
             |_| panic!("must refuse before reading a fallback session")
         ),
-        Err(Error::NotRunning(Agent::Claude))
+        Err(Error::NoArguments(Agent::Claude))
     ));
 }

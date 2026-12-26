@@ -33,14 +33,8 @@ async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()
                 view.theme = view.config.theme(label == "light")?;
                 view.config.sidebar_style.activity_bar = true;
                 view.config.features.virtual_pods = true;
-                view.activity.panel = ActivityPanel::Traces;
-                view.ensure_traces_page(cx);
-                view.traces
-                    .page
-                    .as_mut()
-                    .context("missing traces page")?
-                    .pods
-                    .fixture();
+                view.activity.panel = ActivityPanel::Pods;
+                view.pod_board.fixture();
                 window.resize(size(px(width), px(940.)));
                 cx.notify();
                 Ok(())
@@ -137,7 +131,10 @@ async fn capture(handle: WindowHandle<SheprdWindow>, label: &str, cx: &mut Async
         let view = root
             .downcast::<SheprdWindow>()
             .map_err(|_| anyhow::anyhow!("unexpected root"))?;
-        ensure!(view.read(cx).activity_section() == Some(ActivityPanel::Traces));
+        ensure!(matches!(
+            view.read(cx).activity_section(),
+            Some(ActivityPanel::Traces | ActivityPanel::Pods)
+        ));
         window.draw(cx).clear(cx);
         // The explicit draw above consumes the dirty scene without presenting
         // it through X11's frame callback. Schedule that presentation too.

@@ -26,7 +26,7 @@ use std::{
 };
 
 use sheprd_chat_protocol::{
-    PullRequest, Rejection,
+    PullRequest, Rejection, nudge,
     watch::{Listed, MAX_WATCHES},
 };
 
@@ -81,6 +81,8 @@ pub(crate) struct Watches {
     pending: Vec<(String, Event)>,
     due: Option<Instant>,
     next_generation: u64,
+    /// What webhooks say changed, read while there is something to watch.
+    nudges: nudge::Reader,
 }
 
 struct Watch {
@@ -88,6 +90,10 @@ struct Watch {
     each: bool,
     tracker: track::Tracker,
     next: Instant,
+    /// When the last look ended.
+    looked: Option<Instant>,
+    /// A nudge came during a look, whose answer may be from before it.
+    again: bool,
     /// When a look under way is checked on next.
     asking: Option<Instant>,
     armed: Instant,
@@ -128,6 +134,34 @@ impl Watches {
             pending: Vec::new(),
             due: None,
             next_generation: 0,
+            nudges: nudge::Reader::default(),
+        }
+    }
+
+    /// Looks sooner at what the nudges in `dir` say changed.
+    pub(crate) fn follow_nudges(&mut self, dir: &Path) {
+        self.nudges = nudge::Reader::new(dir);
+    }
+
+    /// Makes the pull request each new nudge is about due, [`nudge::FLOOR`]
+    /// after its last look. After a failed look its own wait stands.
+    fn take_nudges(&mut self, now: Instant) {
+        if self.entries.is_empty() {
+            return;
+        }
+        for sent in self.nudges.poll(now) {
+            for watch in &mut self.entries {
+                let head = watch.tracker.last().map_or("", |last| last.head.as_str());
+                if watch.failures > 0 || !sent.nudge.about_pull(&watch.pull.url, head) {
+                    continue;
+                }
+                if watch.asking.is_some() {
+                    watch.again = true;
+                    continue;
+                }
+                let soonest = watch.looked.map_or(now, |at| now.max(at + nudge::FLOOR));
+                watch.next = watch.next.min(soonest);
+            }
         }
     }
 
@@ -218,6 +252,8 @@ impl Watches {
             each,
             tracker: track::Tracker::default(),
             next: now,
+            looked: None,
+            again: false,
             asking: None,
             armed: now,
             failures: 0,
@@ -233,7 +269,8 @@ impl Watches {
             .entries
             .iter()
             .map(|watch| watch.asking.unwrap_or(watch.next));
-        looks.chain(self.due).min()
+        let nudges = self.nudges.next_look().filter(|_| !self.entries.is_empty());
+        looks.chain(self.due).chain(nudges).min()
     }
 
     /// Takes the answers that came, starts the looks that are due from
@@ -242,6 +279,7 @@ impl Watches {
         while let Ok((url, generation, answer)) = self.answers.try_recv() {
             self.take(&url, generation, answer, now);
         }
+        self.take_nudges(now);
         self.entries
             .retain(|watch| now.saturating_duration_since(watch.armed) < LIFETIME);
         for watch in &mut self.entries {
@@ -268,6 +306,8 @@ impl Watches {
         };
         let watch = &mut self.entries[index];
         watch.asking = None;
+        watch.looked = Some(now);
+        let again = std::mem::take(&mut watch.again);
         let snapshot = match answer {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -291,7 +331,14 @@ impl Watches {
                 .tracker
                 .last()
                 .is_some_and(|last| last.checks.iter().any(|c| c.outcome == Outcome::Pending));
-        watch.next = now + if running { FAST } else { SLOW };
+        watch.next = now
+            + if again {
+                nudge::FLOOR
+            } else if running {
+                FAST
+            } else {
+                SLOW
+            };
         if ended {
             self.entries.remove(index);
         }

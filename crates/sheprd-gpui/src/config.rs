@@ -80,6 +80,7 @@ mod theme;
 mod undo_close;
 mod updates;
 pub(crate) mod watch;
+mod window_layout;
 mod worktrees;
 mod zen;
 
@@ -186,6 +187,7 @@ pub(crate) use theme::ThemeName;
 pub(crate) use theme::mix;
 pub use undo_close::UndoCloseTab;
 pub use updates::{UpdateChannel, UpdatesConfig};
+pub use window_layout::WindowLayout;
 pub use zen::{Zen, ZenWidth};
 
 const DEFAULT_CONFIG: &str = include_str!("../config-gpui.example.toml");
@@ -403,6 +405,8 @@ pub struct Config {
     pub usage: crate::usage::UsageConfig,
     /// Prefer XWayland for embedded browser tabs at Linux startup.
     pub use_xwayland: bool,
+    /// The built-in layouts the Moonframe window's switcher offers.
+    pub window_layouts: Vec<WindowLayout>,
     /// How linked worktrees are marked apart from their main checkout.
     pub worktrees: crate::worktree_identity::Worktrees,
     /// What Toggle Zen Mode does beyond hiding the chrome.
@@ -560,6 +564,7 @@ impl Default for Config {
             updates: UpdatesConfig::default(),
             usage: crate::usage::UsageConfig::default(),
             use_xwayland: false,
+            window_layouts: WindowLayout::DEFAULT.to_vec(),
             worktrees: crate::worktree_identity::Worktrees::default(),
             zen: Zen::default(),
             // keep-sorted end
@@ -719,6 +724,7 @@ impl Config {
     fn parse_layers<'a>(texts: impl IntoIterator<Item = &'a str>, base: &Daemon) -> Result<Self> {
         let mut value = Self::merged(texts)?;
         features::rename_legacy_keys(&mut value);
+        features::offer_layouts_with_moonframe(&mut value);
         let mut unknown_keys = Vec::new();
         let mut settings: Settings = serde_ignored::deserialize(value, |path| {
             unknown_keys.push(path.to_string());
@@ -922,6 +928,9 @@ impl Config {
         config.edge_rail = settings.edge_rail.unwrap_or(legacy_rail);
         config.zen = settings.zen.try_into()?;
         config.undo_close_tab = settings.undo_close_tab.try_into()?;
+        if let Some(layouts) = settings.window_layouts {
+            config.window_layouts = layouts;
+        }
         config.worktrees = settings.worktrees.resolve()?;
         settings.backdrop.validate()?;
         config.backdrop = settings.backdrop;

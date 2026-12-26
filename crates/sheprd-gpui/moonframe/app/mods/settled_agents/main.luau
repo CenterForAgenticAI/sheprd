@@ -1,4 +1,4 @@
--- Mobile Agent View (2-Pane standalone) & Scoped Agents List (3-Pane middle column).
+-- Agent View (2-Pane standalone) & Scoped Agents List (3-Pane middle column).
 --
 -- In 3-Pane mode:
 --   • Minimal editorial cards: left-aligned color status dot + 3-line title preview + muted host
@@ -7,7 +7,7 @@
 --   • Automatic settling + right-click context menu (Settle / Move to Active / Show in Spaces / Agent Actions)
 --   • Default sort: Most Recent first, with iOS-style Recent / Priority / Workspace sort options
 --
--- Standalone (the Mobile Agent View) is the phone apps' Home list (sheprd-stream-row):
+-- Standalone (the Agent View) is the phone apps' Home list (sheprd-stream-row):
 --   • Each agent's `row` is what its daemon tells phones, so both say the same
 --   • Priority lists what needs you, starred or not, then Favorites, then the rest, as Android's `AgentSort` does;
 --     Recent and Workspace list Favorites first
@@ -221,7 +221,7 @@ local function build_ios_sections(items, sort_mode: string)
 	return sections
 end
 
--- The Mobile Agent View's orders, each followed by the next a click picks.
+-- The Agent View's orders, each followed by the next a click picks.
 local STREAM_SORTS = { priority = "recent", recent = "workspace", workspace = "priority" }
 local STREAM_SORT_LABELS = { priority = "Priority", recent = "Recent", workspace = "Workspace" }
 
@@ -572,7 +572,7 @@ return mod {
 		local scope = if is_3p then (pick_scope or state.scope) else nil
 		local sort_mode = clamp_sort(state.sort)
 		local stream_sort = clamp_stream_sort(state.stream_sort)
-		-- The Mobile Agent View's host filter, offered once agents span hosts;
+		-- The Agent View's host filter, offered once agents span hosts;
 		-- a host that went away shows every host again.
 		local hosts, host_index = {}, {}
 		for _, dev in sheprd.devices or {} do
@@ -938,7 +938,7 @@ return mod {
 				local row_el = settled_row {
 					title = item.title,
 					focused = a.focused == true,
-					-- 3-Pane names the host; the Mobile Agent View the agent and its repository's tile.
+					-- 3-Pane names the host; the Agent View the agent and its repository's tile.
 					trailing = if is_3p_row then item.host else harness_name(a),
 					tile = if not is_3p_row and ws and ws.repo_tile then ws.repo_tile.background else nil,
 					msg = { focus_and_wake = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id } },
@@ -1040,7 +1040,7 @@ return mod {
 				} else cycler(STREAM_SORT_LABELS[stream_sort], { cycle_sort = true }, nil, "Sort: click for the next order"),
 			},
 			-- 3-Pane: iOS-style sort bar (Recent / Priority / Workspace) + optional scope pill
-			-- Mobile Agent View: filtered from the menu beside the search field
+			-- Agent View: filtered from the menu beside the search field
 			if is_3p then scope_bar { sort = sort_mode, scope = scope, clear_seq = pick_seq, theme = theme } else false,
 			-- Told how wide the list is, which rows wrap by.
 			if is_3p then false else ui.row { height = 1, shrink = false, scroll = "x", scrollbar = false, measure = { measured = "width" } },
@@ -1080,7 +1080,7 @@ return mod {
 				draft_open = app.sheprd_new_worktree ~= nil,
 				theme = theme,
 			},
-			-- Compact footer summary; the Mobile Agent View's headings count its agents
+			-- Compact footer summary; the Agent View's headings count its agents
 			if is_3p then ui.row {
 				align = "center",
 				justify = "between",

@@ -325,10 +325,21 @@ pub(crate) fn full_line(kind: &EntryKind) -> Option<String> {
     let line = match kind {
         EntryKind::User { text, guest, .. } => prompt_line(text, guest.as_ref()),
         EntryKind::Agent { text } => format!("Agent: {text}"),
-        EntryKind::Image { author, .. } => match author {
-            Author::User => "User: [a picture]".to_owned(),
-            Author::Agent => "Agent: [a picture]".to_owned(),
-        },
+        EntryKind::Image {
+            author, caption, ..
+        } => {
+            let author = match author {
+                Author::User => "User",
+                Author::Agent => "Agent",
+            };
+            match caption
+                .as_deref()
+                .and_then(|caption| caption.lines().next())
+            {
+                Some(title) => format!("{author}: [a picture: {title}]"),
+                None => format!("{author}: [a picture]"),
+            }
+        }
         EntryKind::Tool(tool) => tool_line(tool),
         EntryKind::Thought { .. }
         | EntryKind::Turn(_)

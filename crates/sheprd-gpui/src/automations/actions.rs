@@ -4,7 +4,7 @@
 //! once it answers, and a refusal is shown in the window's language, with
 //! what the program said kept as it worded it.
 
-use super::{Error, HostState, Machine, fetch};
+use super::{Error, HostState, Machine, fetch, webhooks};
 use crate::{
     SheprdWindow,
     i18n::{Localize, fl},
@@ -19,6 +19,33 @@ pub(crate) enum Action {
     Approve {
         path: String,
         hash: String,
+    },
+    /// Register a trigger's webhook on GitHub, or bring the one it has in
+    /// line with its URL and secret.
+    HookAdd {
+        script: String,
+        trigger: String,
+        /// The repository the person was shown, `owner/name`.
+        repo: String,
+    },
+    /// Make the repository `owner/name` tell this host what changes.
+    HookConnect {
+        repo: String,
+    },
+    /// Delete a trigger's webhook from GitHub.
+    HookDrop {
+        script: String,
+        trigger: String,
+    },
+    /// Delete one of a repository's webhooks, whichever computer it reaches.
+    HookRemove {
+        repo: String,
+        id: u64,
+    },
+    /// Give a trigger a new URL and secret, on GitHub too.
+    HookRotate {
+        script: String,
+        trigger: String,
     },
     /// Install a built-in sample as a personal script, which runs on every
     /// repository automations run on, or, with `repo`, copy it into
@@ -70,6 +97,53 @@ impl Action {
             Self::Approve { path, hash } => {
                 owned.extend(["approve", path.as_str(), "--hash", hash.as_str()].map(str::to_owned))
             }
+            Self::HookAdd {
+                script,
+                trigger,
+                repo,
+            } => owned.extend(
+                [
+                    "hooks",
+                    "github",
+                    "add",
+                    script,
+                    "--trigger",
+                    trigger,
+                    "--repo",
+                    repo,
+                    "--yes",
+                ]
+                .map(str::to_owned),
+            ),
+            Self::HookConnect { repo } => owned
+                .extend(["hooks", "github", "connect", "--repo", repo, "--yes"].map(str::to_owned)),
+            Self::HookDrop { script, trigger } => owned.extend(
+                [
+                    "hooks",
+                    "github",
+                    "remove",
+                    script,
+                    "--trigger",
+                    trigger,
+                    "--yes",
+                ]
+                .map(str::to_owned),
+            ),
+            Self::HookRemove { repo, id } => owned.extend(
+                [
+                    "hooks",
+                    "github",
+                    "remove",
+                    "--repo",
+                    repo,
+                    &id.to_string(),
+                    "--yes",
+                ]
+                .map(str::to_owned),
+            ),
+            Self::HookRotate { script, trigger } => owned.extend(
+                ["hooks", "rotate", script, "--trigger", trigger, "--secret"].map(str::to_owned),
+            ),
             Self::InstallSample { id, repo } => {
                 owned.extend(["install-sample", id.as_str()].map(str::to_owned));
                 if let Some(repo) = repo {
@@ -169,6 +243,18 @@ impl Action {
         matches!(
             self,
             Self::RepoAdd { .. } | Self::RepoRemove { .. } | Self::SetTokensPerDay { .. }
+        ) || self.asks_github()
+    }
+
+    /// Whether it changes a webhook, which waits on GitHub.
+    fn asks_github(&self) -> bool {
+        matches!(
+            self,
+            Self::HookAdd { .. }
+                | Self::HookConnect { .. }
+                | Self::HookDrop { .. }
+                | Self::HookRemove { .. }
+                | Self::HookRotate { .. }
         )
     }
 
@@ -176,6 +262,9 @@ impl Action {
     pub(crate) fn doing(&self) -> String {
         match self {
             Self::Approve { .. } => fl!("automations-doing-approve"),
+            Self::HookAdd { .. } | Self::HookConnect { .. } => fl!("automations-doing-hook-add"),
+            Self::HookDrop { .. } | Self::HookRemove { .. } => fl!("automations-doing-hook-remove"),
+            Self::HookRotate { .. } => fl!("automations-doing-hook-rotate"),
             Self::InstallSample { .. } => fl!("automations-doing-install-sample"),
             Self::Pause { .. } | Self::PauseAll => fl!("automations-doing-pause"),
             Self::RepoAdd { .. } | Self::RepoRemove { .. } | Self::SetTokensPerDay { .. } => {
@@ -213,21 +302,22 @@ impl SheprdWindow {
         }
         let script_host = host.host.clone();
         let args = action.args();
+        let idle = if action.asks_github() {
+            webhooks::GITHUB_IDLE
+        } else {
+            fetch::IDLE
+        };
         let work = cx.background_executor().spawn(async move {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            fetch::act(&script_host, &args, &cancelled)
+            fetch::act_within(&script_host, &args, idle, &cancelled)
         });
         let machine = machine.clone();
         let label = host.label.clone();
-        let quiet = action.quiet();
-        let cap = match action {
-            Action::SetTokensPerDay { tokens } => Some(tokens),
-            _ => None,
-        };
+        let asked = action.clone();
         let task = cx.spawn(async move |this, cx| {
             let done = work.await;
             let _ = this.update(cx, |this, cx| {
-                this.automation_acted(&machine, &label, done, quiet, cap, cx);
+                this.automation_acted(&machine, &label, &asked, done, cx);
             });
         });
         host.busy = Some((action, task));
@@ -238,18 +328,28 @@ impl SheprdWindow {
         &mut self,
         machine: &Machine,
         label: &str,
+        action: &Action,
         done: Result<sheprd_automation::report::Done, Error>,
-        quiet: bool,
-        cap: Option<u64>,
         cx: &mut Context<Self>,
     ) {
+        let cap = match action {
+            Action::SetTokensPerDay { tokens } => Some(*tokens),
+            _ => None,
+        };
         if let Some(host) = self.automations.host_mut(machine) {
             host.busy = None;
             // What changed shows at once rather than at the next tick.
             host.last = None;
         }
+        if done.is_ok() {
+            let automations = &mut self.automations;
+            automations
+                .webhooks
+                .changed(&automations.hosts, machine, action);
+        }
+        self.automations.webhooks.refresh();
         match done {
-            Ok(done) if !quiet && !done.message.trim().is_empty() => {
+            Ok(done) if !action.quiet() && !done.message.trim().is_empty() => {
                 self.show_flash(Flash::success(format!("{label}: {}", done.message)), cx);
             }
             Ok(_) => {}

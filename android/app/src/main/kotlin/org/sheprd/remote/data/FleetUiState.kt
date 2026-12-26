@@ -6,6 +6,7 @@ import org.sheprd.fleetlog.HostLink
 import org.sheprd.github.ComputerWorkspaces
 import org.sheprd.github.ConfirmedMerges
 import org.sheprd.github.IssueLists
+import org.sheprd.github.GitHubPullSummary
 import org.sheprd.github.PullRequestLists
 import org.sheprd.model.ChatItem
 import org.sheprd.model.ChatSnapshot
@@ -112,6 +113,8 @@ data class FleetUiState(
     val postingHosts: Set<String> = emptySet(),
     val merges: ConfirmedMerges = ConfirmedMerges(),
     val pullRequests: PullRequestLists? = null,
+    /** Pull requests read by address, by id: those a chat mentions, which the lists may not hold. */
+    val mentionedPulls: Map<String, GitHubPullSummary> = emptyMap(),
     val pullRequestsLoading: Boolean = false,
     val pullRequestsError: String? = null,
     val issues: IssueLists? = null,
@@ -119,6 +122,11 @@ data class FleetUiState(
     val issuesError: String? = null,
     val pendingFavorites: PendingFavorites<PaneKey> = PendingFavorites(),
 ) {
+    /** Every pull request known by address, the freshest read first. */
+    val knownPulls: List<GitHubPullSummary> by lazy(LazyThreadSafetyMode.NONE) {
+        mentionedPulls.values + pullRequests?.mine.orEmpty() + pullRequests?.reviewRequested.orEmpty()
+    }
+
     val hasComputers: Boolean get() = machines.isNotEmpty()
     val waitingCount: Int by lazy(LazyThreadSafetyMode.NONE) {
         machines.sumOf { it.home?.waiting ?: 0 }

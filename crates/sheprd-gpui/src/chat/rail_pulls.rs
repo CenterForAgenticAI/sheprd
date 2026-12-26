@@ -15,7 +15,10 @@ use crate::{
     pull_request::{PullRequest, State},
 };
 use gpui::Context;
-use sheprd_chat_protocol::{RailAction, RailComponent, RailPanel};
+use sheprd_chat_protocol::{
+    RailAction, RailComponent, RailPanel,
+    nudge::{self, Nudge},
+};
 use std::{
     cell::Ref,
     collections::{HashMap, HashSet},
@@ -55,7 +58,12 @@ struct Read {
     /// Whether the last read found the pull request (`None` when it failed),
     /// and whether that one had merged or closed.
     found: Option<bool>,
+    /// The commit the last read that found it saw at its head, which a nudge
+    /// may name it by.
+    head: String,
     at: Instant,
+    /// A nudge says it changed since the last read began.
+    nudged: bool,
 }
 
 impl RailPulls {
@@ -71,6 +79,7 @@ impl RailPulls {
             let wait = match read.found {
                 Some(_) if !answered => DROPPED,
                 None => RETRY,
+                Some(_) if read.nudged => nudge::FLOOR,
                 Some(true) => SETTLED,
                 Some(false) => EVERY,
             };
@@ -79,13 +88,25 @@ impl RailPulls {
     }
 
     fn start(&mut self, url: &str) {
-        self.in_flight.insert(key(url));
+        let key = key(url);
+        if let Some(read) = self.read.get_mut(&key) {
+            read.nudged = false;
+        }
+        self.in_flight.insert(key);
+    }
+
+    /// Reads the pull request `nudge` is about again soon.
+    pub(crate) fn nudge(&mut self, nudge: &Nudge) {
+        for (url, read) in &mut self.read {
+            read.nudged |= nudge.about_pull(url, &read.head);
+        }
     }
 
     /// Notes that a read of `url` ended and what it `found`, which the
     /// caller keeps in the shared store. A failed read leaves what an
     /// earlier one found there, so it does not blink out.
     fn finish(&mut self, url: &str, found: Option<&PullRequest>, now: Instant) {
+        let head = found.map(|pr| pr.head_ref_oid.clone());
         let found = found.map(|pr| matches!(pr.state, State::Merged | State::Closed));
         let key = key(url);
         self.in_flight.remove(&key);
@@ -99,11 +120,19 @@ impl RailPulls {
         {
             self.read.remove(&oldest);
         }
-        let read = self.read.entry(key).or_insert(Read { found, at: now });
+        let read = self.read.entry(key).or_insert_with(|| Read {
+            found,
+            head: String::new(),
+            at: now,
+            nudged: false,
+        });
         read.at = now;
         // A failed read waits to retry, so a dropped answer it cannot
         // restore is not asked for on every tick.
         read.found = found;
+        if let Some(head) = head {
+            read.head = head;
+        }
     }
 }
 

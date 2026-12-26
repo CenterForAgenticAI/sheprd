@@ -180,6 +180,7 @@ chat-picture-web = 웹에 있는 그림
 chat-picture-web-warning = 불러오면 { $host }에 이 컴퓨터의 주소가 알려집니다
 chat-picture-load = { $host }에서 불러오기
 chat-visual-loading = 이미지를 불러오는 중…
+chat-visual-loading-size = 이미지 불러오는 중… { $size }
 chat-diagram-show-diagram = 다이어그램
 chat-diagram-show-source = 소스
 chat-visual-image-failed = [이미지] { $error }
@@ -359,3 +360,8 @@ chat-push-approval-detail = 모든 페어링된 기기에서 { $pane } 창의 { 
 chat-push-cancel = 취소
 chat-settings-mute-push = 푸시 알림 끄기
 chat-settings-unmute-push = 푸시 알림 켜기
+
+# Under a queued message opened above the composer: when the agent gets it.
+chat-queue-steering-note = 에이전트가 다음 단계에서 읽습니다
+chat-queue-waiting-note = 이 턴이 끝난 후 전송됩니다
+chat-queue-held-note = 보낼 때까지 보류됩니다

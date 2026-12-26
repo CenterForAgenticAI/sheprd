@@ -650,6 +650,7 @@ struct ChatDocument: View {
                     Composer(
                         key: key,
                         store: store,
+                        chrome: chrome,
                         transcript: composerTranscript,
                         reviewDraft: reviewDraft,
                         destination: terminal == nil ? .chat : .terminal,
@@ -849,13 +850,13 @@ private struct ChatTopChromeOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let barsVisible = !chrome.topBarsHidden
+        let barsVisible = !chrome.topBarsHidden && !chrome.typing
         // A title cut from the latest prompt opens a panel with the whole
         // prompt; a brief's title repeats its goal, and the panel shows all of it.
         let titlePrompt = chrome.latestPrompt.flatMap { ChatTitle.repeats(title, prompt: $0) ? chrome.latestPromptFull ?? $0 : nil }
         // Keep the active turn's sticky prompt available across turns and scroll
         // directions so a single tap jumps back to the start of the current response.
-        let stickyPrompt = (!promptsOnly && !panelOpen) ? chrome.stickyPrompt : nil
+        let stickyPrompt = (!promptsOnly && !panelOpen && !chrome.typing) ? chrome.stickyPrompt : nil
         VStack(spacing: 6) {
             if barsVisible {
                 Group {

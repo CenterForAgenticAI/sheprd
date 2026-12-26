@@ -315,6 +315,8 @@ chat-picture-web = A picture on the web
 chat-picture-web-warning = Loading it tells { $host } this machine's address
 chat-picture-load = Load from { $host }
 chat-visual-loading = Loading image…
+# $size is how much has arrived, such as "340 KB of 1.1 MB".
+chat-visual-loading-size = Loading image… { $size }
 # The two halves of a Mermaid or Graphviz diagram's switch: the drawn
 # diagram, and the text it was drawn from.
 chat-diagram-show-diagram = Diagram
@@ -483,3 +485,8 @@ chat-push-approval-detail = This affects { $agent } in pane { $pane } on every p
 chat-push-cancel = Cancel
 chat-settings-mute-push = Mute push notifications
 chat-settings-unmute-push = Unmute push notifications
+
+# Under a queued message opened above the composer: when the agent gets it.
+chat-queue-steering-note = the agent reads it at its next step
+chat-queue-waiting-note = sent after this turn
+chat-queue-held-note = held until you send it

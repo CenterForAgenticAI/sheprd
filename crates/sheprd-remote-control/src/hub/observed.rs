@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use sheprd_chat_protocol::Agent;
 use sheprd_client::herdr::{
     observe,
-    processes::{agent_pid, local_identity, observed_args},
+    processes::{agent_pid, arguments_withheld, local_identity, observed_args, observed_processes},
     snapshot::{Pane, ProcessInfo, SessionKind},
 };
 use std::{
@@ -266,6 +266,13 @@ impl Hub {
             .iter()
             .filter_map(|process| Some((process.pid, local_identity(process.pid)?)))
             .collect();
+        // Not a process that cannot be told apart: one whose launch, which
+        // the session is checked against, Herdr withholds.
+        if arguments_withheld(agent, &info.process_info)
+            && observed_processes(agent, &info.process_info).is_some_and(|found| found.is_empty())
+        {
+            return Err(Error::Arguments(agent).into());
+        }
         let pid = agent_pid(agent, &info.process_info, |pid| {
             identities
                 .get(&pid)
