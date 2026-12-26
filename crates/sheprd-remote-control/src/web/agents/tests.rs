@@ -92,7 +92,7 @@ fn rejects_unknown_agent_and_non_installable_agent() {
         Err(Error::UnknownAgent)
     ));
     assert!(matches!(
-        manager.start_install(Agent::Antigravity, false),
+        manager.start_install(Agent::Muse, false),
         Err(Error::CannotInstall)
     ));
     assert!(matches!(
