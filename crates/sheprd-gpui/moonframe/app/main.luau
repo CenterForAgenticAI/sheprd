@@ -745,8 +745,12 @@ return mod {
 			then split_node("s-classic", "row", leaf("classic_stack"), leaf("body"))
 			else (state.trees and state.trees[layout_id]) or default_tree_for(layout_id, meta)
 
-		-- Top-right layout switcher NEVER moves across any layout: always pinned at right = 12.
-		local switcher_right = 12
+		-- Classic fits the switcher beside Back and Forward. A collapsed
+		-- sidebar leaves it in the status bar rather than costing a whole row.
+		local classic = layout_id == "classic" and not rearranged
+		local in_sidebar = classic and not state.full_header and state.left >= 252
+		local in_status = classic and not state.full_header and not in_sidebar and state.status_bar > 0
+		local inline_switcher = state.full_header or in_sidebar or in_status
 		local switcher_items = if state.layout_customize then all_layouts(app) else enabled_list(state, app)
 		local switcher_btn = if layouts_enabled and not state.zen then layout_switcher {
 			state = state,
@@ -759,8 +763,10 @@ return mod {
 			overview_split_open = overview_split_open,
 			rearranged = rearranged,
 			current_root = current_root,
-			right = switcher_right,
-			header_height = state.header,
+			inline = inline_switcher,
+			compact = in_status or (in_sidebar and state.left < 300),
+			footer = in_status,
+			header_height = if in_status then state.status_bar else state.header,
 			merge_hosts = sheprd.merge_hosts ~= false,
 		} else false
 
@@ -817,6 +823,7 @@ return mod {
 			height = state.status_bar, shrink = false, gap = "none",
 			style = { background = theme.surface },
 			ui.column { grow = true, gap = "none", ui.mount "status" },
+			if in_status then switcher_btn else false,
 			if moondata then ui.button {
 				label = "Dashboard", icon = "layout-grid", small = true, variant = "ghost",
 				tooltip = "Worktrees and GitHub health", msg = { dashboard = not state.dashboard },
@@ -829,10 +836,11 @@ return mod {
 			local left_content = if state.sidebar_region and not sheprd.section then region "sidebar"
 				elseif not lists then false
 				else classic_sidebar(state, sheprd, theme)
-			local sidebar_header = if not layouts_enabled and not state.full_header and not state.zen then ui.row {
-				height = state.header, shrink = false, gap = "none",
+			local sidebar_header = if (not layouts_enabled or inline_switcher) and not state.full_header and not state.zen then ui.row {
+				height = state.header, shrink = false, gap = "none", align = "center",
 				style = { background = theme.sidebar },
-				ui.column { grow = true, gap = "none", ui.mount "header" },
+				ui.column { grow = true, height = state.header, gap = "none", ui.mount "header" },
+				if in_sidebar then switcher_btn else false,
 			} else false
 			local classic_row = ui.row {
 				grow = true,
@@ -857,7 +865,7 @@ return mod {
 					style = { background = theme.active },
 					width = if lists then 1 else 0,
 					shrink = false,
-					if not layouts_enabled and not state.full_header then ui.row { height = state.header, style = { background = theme.sidebar } } else false,
+					if sidebar_header then ui.row { height = state.header, style = { background = theme.sidebar } } else false,
 					ui.row {
 						class = "sheprd-left-edge",
 						float = { top = 0, bottom = 0, left = 0, right = -6 },
@@ -871,7 +879,7 @@ return mod {
 				} else false,
 				ui.column { grow = true, gap = "none", body_with_details, status_row },
 			}
-			workspace_row = if layouts_enabled then ui.column {
+			workspace_row = if layouts_enabled and not inline_switcher then ui.column {
 				grow = true,
 				gap = "none",
 				if not state.full_header and not state.zen then ui.row {
@@ -1003,9 +1011,13 @@ return mod {
 			gap = "none",
 			ui.row { height = state.menu_bar, shrink = false, gap = "none", region "menu_bar" },
 			if layouts_enabled then ui.row { width = 0, height = 0, shrink = false, region "host" } else false,
-			if state.full_header then ui.row { height = state.header, shrink = false, region "full_header" } else false,
+			if state.full_header then ui.row {
+				height = state.header, shrink = false, gap = "none", align = "center",
+				ui.column { grow = true, height = state.header, gap = "none", region "full_header" },
+				switcher_btn,
+			} else false,
 			workspace_row,
-			switcher_btn,
+			if not inline_switcher then switcher_btn else false,
 			if layouts_enabled and not state.zen then ui.mount "move_cue" else false,
 			if not state.zen then ui.mount "build" else false,
 		}

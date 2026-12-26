@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use sheprd_chat_protocol::Agent;
 use sheprd_client::herdr::{
     observe,
-    processes::{agent_args, agent_pid, local_identity},
+    processes::{agent_pid, local_identity, observed_args},
     snapshot::{Pane, ProcessInfo, SessionKind},
 };
 use std::{
@@ -281,7 +281,7 @@ impl Hub {
             .foreground_processes
             .iter()
             .find(|process| process.pid == pid)
-            .and_then(|process| agent_args(agent, &process.argv))
+            .and_then(|process| observed_args(agent, process))
             .ok_or(Error::Process)?;
         if !observe::launch_agrees(agent, argv, &session.value) {
             return Err(Error::Session.into());

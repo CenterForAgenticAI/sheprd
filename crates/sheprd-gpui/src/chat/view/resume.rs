@@ -133,6 +133,9 @@ impl SheprdWindow {
             .map_or(0, |elapsed| {
                 i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
             });
+        if !self.config.traces.enabled {
+            return Some(fl!("traces-disabled"));
+        }
         match self.chat_resumable(chat) {
             Listed::Loading => Some(fl!("chat-resume-loading")),
             Listed::Failed(why) => Some(fl!("chat-resume-failed", error = why)),

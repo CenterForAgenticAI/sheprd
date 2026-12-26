@@ -9,7 +9,7 @@ choices alone.
 ## Connect a server
 
 1. Open **Discover**. Search the computer's recommendations or add an HTTPS
-   endpoint, an executable with a JSON array of arguments, or one server
+   endpoint (or HTTP on the local network), an executable with a JSON array of arguments, or one server
    pasted as JSON under `mcpServers` or `mcp_servers`. Paste keeps only the
    name, target and arguments. Check the authentication method again.
 2. Alternatively, **Find Claude and Codex servers** reads compatible entries

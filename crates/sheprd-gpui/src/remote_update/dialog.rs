@@ -17,6 +17,7 @@ impl SheprdWindow {
         match self.remote_updates.dialog.clone() {
             Some(Dialog::One(machine)) => self.render_remote_update_one(machine, cx),
             Some(Dialog::All(batch)) => self.render_remote_update_all(batch, cx),
+            Some(Dialog::Password(machine)) => self.render_remote_password(machine, cx),
             None => div(),
         }
     }
@@ -51,7 +52,7 @@ impl SheprdWindow {
                     (_, None) => fl!("remote-update-newer", host = label.as_str()),
                 },
             ),
-            Some(Pill::Updating) => (
+            Some(Pill::Updating | Pill::Password { .. }) => (
                 fl!("remote-update-updating-title", host = label.as_str()),
                 fl!("remote-update-updating-body"),
             ),
@@ -306,6 +307,7 @@ impl SheprdWindow {
                 }
             }
             Some(Dialog::All(batch)) if !batch.is_empty() => {}
+            Some(Dialog::Password(_)) => self.send_remote_password(window, cx),
             Some(Dialog::All(_)) | None => {
                 self.remote_updates.dialog = None;
                 self.dismiss_menu(window, cx);
@@ -314,7 +316,7 @@ impl SheprdWindow {
     }
 }
 
-fn dialog_button(
+pub(super) fn dialog_button(
     theme: &crate::config::Theme,
     id: &'static str,
     label: String,

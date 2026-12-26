@@ -19,6 +19,7 @@ SECTIONS = re.split(r"^  ([a-z0-9-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1], fl
 JOBS = dict(zip(SECTIONS[1::2], SECTIONS[2::2]))
 LABELS = '["self-hosted", "macOS", "ARM64", "tart"]'
 LINUX_LABELS = '["self-hosted", "Linux", "ARM64", "tart-linux"]'
+X86_LABELS = '["self-hosted", "Linux", "X64", "mf-linux"]'
 HOSTED = "macos-15"
 
 
@@ -60,7 +61,8 @@ def evaluate(text, context):
     return value(ast.parse(body, mode="eval").body)
 
 
-def context(event, fork=False, association="OWNER", full="true", every="false", labels=LABELS, linux=LINUX_LABELS):
+def context(event, fork=False, association="OWNER", full="true", every="false", labels=LABELS, linux=LINUX_LABELS,
+            x86=X86_LABELS):
     return {
         "github.event_name": event,
         "github.repository": "sheprd-labs/sheprd",
@@ -71,6 +73,7 @@ def context(event, fork=False, association="OWNER", full="true", every="false", 
         "needs.commits.outputs.every_leg": every if event == "pull_request" else "true",
         "vars.CI_MACOS_RUNNER": labels,
         "vars.CI_LINUX_ARM_RUNNER": linux,
+        "vars.CI_LINUX_RUNNER": x86,
     }
 
 
@@ -149,7 +152,7 @@ class MacosRunners(unittest.TestCase):
         values = context("pull_request")
         self.assertEqual(runs_on("relay-agent", values), json.loads(LABELS))
         self.assertEqual(runs_on("relay-agent", values, "ubuntu-24.04-arm"), json.loads(LINUX_LABELS))
-        self.assertEqual(runs_on("relay-agent", values, "ubuntu-24.04"), "ubuntu-24.04")
+        self.assertEqual(runs_on("relay-agent", values, "ubuntu-24.04"), json.loads(X86_LABELS))
         self.assertEqual(runs_on("relay-agent", context("pull_request", fork=True)), HOSTED)
         self.assertIn("run: bash scripts/ci-clean-self-hosted.sh", JOBS["relay-agent"])
 
@@ -185,8 +188,19 @@ class MacosRunners(unittest.TestCase):
                     self.assertEqual(runs_on(job, values), "ubuntu-24.04")
                 self.assertNotIn("ci-clean-self-hosted.sh", JOBS[job])
 
-    def test_x86_linux_never_moves(self):
-        self.assertEqual(runs_on("checks", context("push"), "ubuntu-24.04"), "ubuntu-24.04")
+    def test_x86_linux_follows_the_same_rule(self):
+        for event in ("push", "merge_group"):
+            self.assertEqual(runs_on("checks", context(event), "ubuntu-24.04"), json.loads(X86_LABELS))
+        for values in (context("pull_request", fork=True), context("pull_request", association="NONE"),
+                       context("push", x86="")):
+            with self.subTest(values=values):
+                self.assertEqual(runs_on("checks", values, "ubuntu-24.04"), "ubuntu-24.04")
+                self.assertEqual(runs_on("relay-agent", values, "ubuntu-24.04"), "ubuntu-24.04")
+        # Each variable moves only its own legs.
+        self.assertEqual(runs_on("checks", context("push", x86=""), "ubuntu-24.04-arm"),
+                         json.loads(LINUX_LABELS))
+        self.assertEqual(runs_on("checks", context("push", linux=""), "ubuntu-24.04"), json.loads(X86_LABELS))
+        self.assertEqual(runs_on("checks", context("push", x86="")), json.loads(LABELS))
 
     def test_every_pull_request_checks_macos(self):
         self.assertEqual(macos_legs(context("pull_request", full="false")), ["default"])

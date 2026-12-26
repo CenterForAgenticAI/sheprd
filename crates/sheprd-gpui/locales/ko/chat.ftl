@@ -243,6 +243,7 @@ chat-form-read-only = 읽기 전용 기록
 chat-form-range = { $min }~{ $max }
 chat-form-not-ready = 에이전트가 아직 이 양식을 받을 수 없습니다
 chat-form-busy = 이 양식을 보내기 전에 지금 쓰는 메시지를 마치세요
+chat-header-actions = 채팅 컨트롤
 chat-share = 공유
 chat-sharing = 공유 중
 chat-sharing-watching = 공유 중 · { $count }명 보는 중

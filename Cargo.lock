@@ -12556,6 +12556,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -12835,6 +12836,7 @@ dependencies = [
  "winresource",
  "x11rb",
  "zed-font-kit 0.3.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -13481,6 +13483,7 @@ dependencies = [
  "sheprd-client",
  "tempfile",
  "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
  "uuid",
  "windows-sys 0.61.2",
 ]
@@ -13523,6 +13526,7 @@ dependencies = [
  "tracing",
  "ureq",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

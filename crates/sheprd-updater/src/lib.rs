@@ -6,10 +6,12 @@
 // Tests start fixtures directly; production children use sheprd_client::new_command.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod authorize;
 mod channel;
 mod error;
 mod progress;
 mod reason;
+pub use authorize::Credential;
 pub use channel::UpdateChannel;
 pub use error::{Error, Result};
 pub use error::{quota_exhausted, rate_limit_reset, retry_hint};
@@ -236,6 +238,8 @@ pub struct Updater {
     /// The channel of the last queued check, which produced any current offer.
     checked: UpdateChannel,
     latest_version: Option<String>,
+    /// A password sent for the install, on its way to the install helper.
+    authorizer: authorize::Authorizer,
 }
 
 impl Default for Updater {
@@ -255,6 +259,7 @@ impl Default for Updater {
             channel: UpdateChannel::default(),
             checked: UpdateChannel::default(),
             latest_version: None,
+            authorizer: authorize::Authorizer::default(),
         }
     }
 }
@@ -295,9 +300,10 @@ impl Updater {
         let mailbox = updater.mailbox.clone();
         let cancelled = updater.cancelled.clone();
         let stopped = updater.stopped.clone();
+        let authorizer = updater.authorizer.clone();
         match thread::Builder::new()
             .name("herdr-updates".into())
-            .spawn(move || worker(receiver, mailbox, cancelled, stopped, key))
+            .spawn(move || worker(receiver, mailbox, cancelled, stopped, authorizer, key))
         {
             Ok(_) => {
                 updater.commands = Some(sender);
@@ -332,6 +338,14 @@ impl Updater {
     /// already running alone and stops before the next one.
     pub fn set_auto_update(&mut self, auto_update: bool) {
         self.auto_update = auto_update;
+    }
+
+    /// Authorizes the Linux package install with a password the user typed
+    /// in another Sheprd: the install running now takes it in place of the
+    /// system authentication prompt no one may be at, or the next one does.
+    /// Elsewhere nothing asks for one and it is dropped with that install.
+    pub fn authorize(&self, credential: Credential) {
+        self.authorizer.send(credential);
     }
 
     pub fn state(&self) -> &State {
@@ -483,6 +497,7 @@ impl Updater {
     }
 
     pub fn poll(&mut self) -> bool {
+        self.authorizer.expire();
         // Scheduling shares the UI-side generation/cancellation path with manual checks.
         let scheduled = if self.commands.is_some() && Instant::now() >= self.next_check {
             let before = self.state.clone();
@@ -615,6 +630,7 @@ fn worker(
     mailbox: Arc<Mutex<Option<Mailbox>>>,
     cancelled: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
+    authorizer: authorize::Authorizer,
     key: &'static str,
 ) {
     let mut offer: Option<release::Offer> = None;
@@ -707,10 +723,11 @@ fn worker(
                 }
                 #[cfg(target_os = "linux")]
                 Some(Prepared::Package(candidate)) => {
-                    linux::install(candidate, &cancelled, |detail| {
+                    let installed = linux::install(candidate, &cancelled, &authorizer, |detail| {
                         publish(&mailbox, generation, State::Upgrading { detail }, None);
-                    })
-                    .and_then(|executable| {
+                    });
+                    authorizer.clear();
+                    installed.and_then(|executable| {
                         restart = Restart::Package(executable);
                         Ok(State::Restart {
                             version: version(offer.as_ref()).ok_or(Error::MissingOffer)?.into(),
@@ -752,14 +769,24 @@ fn worker(
             },
             Operation::Cancel => {
                 prepared = None;
+                authorizer.clear();
                 Ok(State::Idle)
             }
         };
         if stopped.load(Ordering::Acquire) {
             break;
         }
+        // A password waits only for an install still on its way: none after
+        // a failure, or when there is nothing to install.
+        if !matches!(
+            result,
+            Ok(State::Available { .. } | State::Ready { .. } | State::Restart { .. })
+        ) {
+            authorizer.clear();
+        }
         let state = if cancelled.load(Ordering::Acquire) {
             prepared = None;
+            authorizer.clear();
             State::Idle
         } else {
             // Display text never carries remote diagnostics, so it is safe to log.

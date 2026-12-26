@@ -19,9 +19,9 @@ settings-general-language-system = システム（{ $language }）
 settings-general-language-unavailable = { $tag }（{ $language } で表示）
 
 settings-general-menu-bar = メニューバーを表示
-settings-general-menu-bar-description = ウインドウ上部のメニューの列です。非表示の間は、F10 でウインドウの上にメニューが開き、「Toggle Menu Bar」で列が再表示されます。
+settings-general-menu-bar-description = 1 行表示ではタブの横にメニューボタンを、それ以外ではメニューバーを表示します。非表示でも F10 でメニューを開けます。
 settings-general-window-controls = ウインドウコントロールを表示
-settings-general-window-controls-description = 最小化、最大化、閉じるボタンをメニューバーに表示します。メニューバーが非表示の間はタイトルバーに表示します。バーが二重にならないよう、ウインドウマネージャーでサーバーサイドデコレーションを無効にしてください。
+settings-general-window-controls-description = 最小化、最大化、閉じるボタンをメニューバーまたはウインドウのヘッダーに表示します。バーが二重にならないよう、ウインドウマネージャーでサーバーサイドデコレーションを無効にしてください。
 settings-general-browser-skill-missing = インストールされていません。
 settings-general-browser-skill-install = インストール
 settings-general-browser-skill-remove = 削除

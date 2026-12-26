@@ -495,6 +495,12 @@ pub(super) const CORE: &[Entry] = &[
     ),
     entry(
         Section::Tabs,
+        "tabs-header-layout",
+        "settings-tabs-header-layout",
+        "settings-tabs-header-layout-description",
+    ),
+    entry(
+        Section::Tabs,
         "tabs-layout",
         "settings-tabs-layout",
         "settings-tabs-layout-description",

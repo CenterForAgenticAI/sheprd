@@ -12,6 +12,8 @@ fn only_claude_and_codex_in_a_herdr_1_pane_are_observed() {
 mod running {
     use super::*;
 
+    mod wsl;
+
     /// A chat whose "observer" only waits, so nothing ever arrives.
     fn idle(pane: &str) -> Arc<Chat> {
         let mut command = sheprd_client::new_command("/bin/sleep");

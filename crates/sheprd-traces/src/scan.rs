@@ -6,7 +6,7 @@ use crate::{
     Error, Host, Result, Store, StoreWriterHandle,
     parse::Parser,
     redact::Redactor,
-    store::{Cursor, Update},
+    store::{Cursor, Update, cursor_head},
     usage::Usage,
 };
 use serde::Serialize;
@@ -15,6 +15,10 @@ use std::{
     fs::{self, Metadata},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use uuid::Uuid;
 
@@ -49,26 +53,6 @@ pub struct Report {
     pub sessions: Vec<String>,
 }
 
-impl Report {
-    fn add(&mut self, outcome: Result<Option<(String, usize)>>) -> Result<()> {
-        match outcome {
-            Ok(Some((session, added))) => {
-                self.changed += 1;
-                self.events += added;
-                if !self.sessions.contains(&session) {
-                    self.sessions.push(session);
-                }
-            }
-            Ok(None) => {}
-            Err(Error::Io { path, source }) => {
-                self.skipped.push(format!("{}: {source}", path.display()));
-            }
-            Err(error) => return Err(error),
-        }
-        Ok(())
-    }
-}
-
 /// Indexes every session file under `roots` into `store` as `host`'s, at
 /// `now` (Unix milliseconds).
 pub fn index(
@@ -78,18 +62,7 @@ pub fn index(
     redactor: &Redactor,
     now: i64,
 ) -> Result<Report> {
-    store.host(host, "local", now)?;
-    let mut report = Report::default();
-    for root in roots {
-        let mut files = Vec::new();
-        walk(&root.dir, DEPTH, &mut files);
-        files.sort();
-        for path in files {
-            report.files += 1;
-            report.add(file(store, host, root, &path, redactor))?;
-        }
-    }
-    Ok(report)
+    Backend::Direct(store).index(host, roots, redactor, now)
 }
 
 /// Indexes every session file under `roots` using `reader` for unchanged-file
@@ -103,21 +76,13 @@ pub fn index_with_writer(
     redactor: &Redactor,
     now: i64,
 ) -> Result<Report> {
-    let local_host = host.clone();
-    writer.write_low(move |store| store.host(&local_host, "local", now))?;
-    let mut report = Report::default();
-    for root in roots {
-        let mut files = Vec::new();
-        walk(&root.dir, DEPTH, &mut files);
-        files.sort();
-        for path in files {
-            report.files += 1;
-            report.add(file_with_writer(
-                reader, writer, host, root, &path, redactor,
-            ))?;
-        }
+    Backend::Writer {
+        reader,
+        writer,
+        stop: None,
+        cancelled: None,
     }
-    Ok(report)
+    .index(host, roots, redactor, now)
 }
 
 /// Indexes only `paths`, which a watcher reported changed. Paths outside
@@ -130,19 +95,11 @@ pub fn index_paths(
     paths: &[PathBuf],
     redactor: &Redactor,
 ) -> Result<Report> {
-    let mut report = Report::default();
-    for path in paths {
-        let Some(root) = roots.iter().find(|root| session_file(&root.dir, path)) else {
-            continue;
-        };
-        report.files += 1;
-        report.add(file(store, host, root, path, redactor))?;
-    }
-    Ok(report)
+    Backend::Direct(store).index_paths(host, roots, paths, redactor)
 }
 
 /// Indexes only `paths`, keeping file reading, parsing, and redaction on the
-/// caller thread (`reader`) and committing each changed file via `writer`'s
+/// caller thread (`reader`) and committing bounded batches via `writer`'s
 /// low-priority lane.
 pub fn index_paths_with_writer(
     reader: &Store,
@@ -152,15 +109,13 @@ pub fn index_paths_with_writer(
     paths: &[PathBuf],
     redactor: &Redactor,
 ) -> Result<Report> {
-    let mut report = Report::default();
-    for path in paths {
-        let Some(root) = roots.iter().find(|root| session_file(&root.dir, path)) else {
-            continue;
-        };
-        report.files += 1;
-        report.add(file_with_writer(reader, writer, host, root, path, redactor))?;
+    Backend::Writer {
+        reader,
+        writer,
+        stop: None,
+        cancelled: None,
     }
-    Ok(report)
+    .index_paths(host, roots, paths, redactor)
 }
 
 /// Whether `path` has a permitted session-file spelling beneath `root`.
@@ -178,9 +133,21 @@ pub(crate) fn session_file(root: &Path, path: &Path) -> bool {
             .all(|part| matches!(part, std::path::Component::Normal(name) if name != "subagents"))
 }
 
+/// Use the exact spelling a directory walk would store in SQLite. Reported
+/// paths can use mixed Windows separators or redundant components. Preserve
+/// the configured root and never resolve symlinks inside it.
+pub(crate) fn reported_file<'a>(roots: &'a [Root], path: &Path) -> Option<(&'a Root, PathBuf)> {
+    let root = roots.iter().find(|root| session_file(&root.dir, path))?;
+    let relative = path.strip_prefix(&root.dir).ok()?;
+    let mut file = root.dir.clone();
+    file.extend(relative.components());
+    Some((root, file))
+}
+
 struct PreparedUpdate {
     agent: AgentKind,
     path: String,
+    previous: Option<(String, u64)>,
     cursor: Cursor,
     events: Vec<crate::Event>,
     usage: Vec<Usage>,
@@ -195,21 +162,26 @@ fn prepare_file(
     root: &Root,
     path: &Path,
     redactor: &Redactor,
+    pending: Option<&Cursor>,
 ) -> Result<Option<PreparedUpdate>> {
     let io = |source| Error::Io {
         path: path.to_owned(),
         source,
     };
-    // Most files of a rescan did not change: a stat of the path settles that
-    // without opening each one. It only ever skips: a file that changes
-    // after it is read by the next event or rescan, and anything else, a
-    // link or a file that moved, is opened and checked as below.
+    // While a batch is open, use the parser and offset from its last
+    // complete line. The persisted cursor still guards the eventual commit.
+    let key = path.to_string_lossy();
+    let head = match pending {
+        Some(cursor) => Some((cursor.ident.clone(), cursor.offset)),
+        None => cursor_head(&reader.connection, &host.id, &key)?,
+    };
+    let unchanged = |stat: &Metadata| {
+        head.as_ref()
+            .is_some_and(|(id, offset)| *offset == stat.len() && *id == ident(stat))
+    };
     if let Ok(stat) = fs::symlink_metadata(path)
         && stat.is_file()
-        && let Some((saved_ident, saved_offset)) =
-            reader.cursor_head(&host.id, &path.to_string_lossy())?
-        && saved_ident == ident(&stat)
-        && saved_offset == stat.len()
+        && unchanged(&stat)
     {
         return Ok(None);
     }
@@ -218,16 +190,18 @@ fn prepare_file(
     };
     let agent = root.agent;
     let metadata = handle.metadata().map_err(io)?;
-    let ident = ident(&metadata);
-    let key = path.to_string_lossy();
-    // Fast skip for unchanged files without deserializing the parser state.
-    if let Some((saved_ident, saved_offset)) = reader.cursor_head(&host.id, &key)?
-        && saved_ident == ident
-        && saved_offset == metadata.len()
-    {
+    if unchanged(&metadata) {
         return Ok(None);
     }
-    let saved = reader.cursor(&host.id, &key)?;
+    let ident = ident(&metadata);
+    let saved = match pending {
+        Some(cursor) => Some(cursor.clone()),
+        None => reader.cursor(&host.id, &key)?,
+    };
+    let previous = saved
+        .as_ref()
+        .filter(|cursor| cursor.counted)
+        .map(|cursor| (cursor.ident.clone(), cursor.offset));
     let restart = saved
         .as_ref()
         .is_some_and(|cursor| cursor.ident != ident || cursor.offset > metadata.len());
@@ -265,8 +239,11 @@ fn prepare_file(
         if bytes.len() as u64 >= CHUNK {
             // One record larger than a whole chunk: skip past it.
             cursor.offset += bytes.len() as u64;
+        } else if !restart && !counting {
+            return Ok(None);
         }
         return Ok(Some(PreparedUpdate {
+            previous,
             agent,
             path: key.into_owned(),
             cursor,
@@ -292,6 +269,7 @@ fn prepare_file(
     // The split yields one empty piece after the final newline.
     cursor.offset = offset - 1;
     Ok(Some(PreparedUpdate {
+        previous,
         agent,
         path: key.into_owned(),
         cursor,
@@ -301,49 +279,184 @@ fn prepare_file(
     }))
 }
 
-fn apply_prepared(store: &mut Store, host: &Host, prepared: &PreparedUpdate) -> Result<usize> {
-    store.apply(&Update {
-        host,
-        agent: prepared.agent,
-        path: &prepared.path,
-        cursor: &prepared.cursor,
-        events: &prepared.events,
-        usage: &prepared.usage,
-        restart: prepared.restart,
-    })
+/// Only parsed, redacted updates are retained across watcher notifications.
+/// Keep the same memory and transaction limits for catch-up and live appends.
+#[derive(Default)]
+pub(crate) struct Batch {
+    report: Report,
+    updates: Vec<PreparedUpdate>,
+    rows: usize,
 }
 
-/// Indexes what `path` gained: its session and how many events were
-/// added, or `None` when it is unchanged.
-fn file(
-    store: &mut Store,
-    host: &Host,
-    root: &Root,
-    path: &Path,
-    redactor: &Redactor,
-) -> Result<Option<(String, usize)>> {
-    let Some(prepared) = prepare_file(store, host, root, path, redactor)? else {
-        return Ok(None);
-    };
-    let added = apply_prepared(store, host, &prepared)?;
-    Ok(Some((prepared.cursor.session_id, added)))
+impl Batch {
+    pub(crate) fn prepare(
+        &mut self,
+        reader: &Store,
+        host: &Host,
+        root: &Root,
+        path: &Path,
+        redactor: &Redactor,
+    ) -> Result<()> {
+        self.report.files += 1;
+        let key = path.to_string_lossy();
+        let pending = self.updates.iter_mut().find(|u| u.path == key);
+        let cursor = pending.as_deref().map(|u| &u.cursor);
+        let mut next = match prepare_file(reader, host, root, path, redactor, cursor) {
+            Ok(Some(update)) => update,
+            Ok(None) => return Ok(()),
+            Err(Error::Io { path, source }) => {
+                self.report
+                    .skipped
+                    .push(format!("{}: {source}", path.display()));
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        self.rows += next.events.len() + next.usage.len();
+        if let Some(old) = pending {
+            if next.restart {
+                // A rotation invalidates even the uncommitted part of this file.
+                self.rows -= old.events.len() + old.usage.len();
+                next.previous = old.previous.take();
+                *old = next;
+            } else {
+                old.cursor = next.cursor;
+                old.events.append(&mut next.events);
+                old.usage.append(&mut next.usage);
+            }
+        } else {
+            self.report.changed += 1;
+            if !self.report.sessions.contains(&next.cursor.session_id) {
+                self.report.sessions.push(next.cursor.session_id.clone());
+            }
+            self.updates.push(next);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn full(&self) -> bool {
+        self.updates.len() >= 32 || self.rows >= 256
+    }
+
+    pub(crate) fn commit(&mut self, backend: &mut Backend<'_>, host: &Host) -> Result<()> {
+        if !self.updates.is_empty() {
+            self.report.events += backend.flush(host, std::mem::take(&mut self.updates))?;
+            self.rows = 0;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self, backend: &mut Backend<'_>, host: &Host) -> Result<Report> {
+        self.commit(backend, host)?;
+        Ok(self.report)
+    }
 }
 
-fn file_with_writer(
-    reader: &Store,
-    writer: &StoreWriterHandle,
-    host: &Host,
-    root: &Root,
-    path: &Path,
-    redactor: &Redactor,
-) -> Result<Option<(String, usize)>> {
-    let Some(prepared) = prepare_file(reader, host, root, path, redactor)? else {
-        return Ok(None);
-    };
-    let session_id = prepared.cursor.session_id.clone();
-    let host = host.clone();
-    let added = writer.write_low(move |store| apply_prepared(store, &host, &prepared))?;
-    Ok(Some((session_id, added)))
+pub(crate) enum Backend<'a> {
+    Direct(&'a mut Store),
+    Writer {
+        reader: &'a Store,
+        writer: &'a StoreWriterHandle,
+        stop: Option<&'a AtomicBool>,
+        cancelled: Option<&'a Arc<AtomicBool>>,
+    },
+}
+
+impl Backend<'_> {
+    fn stopped(&self) -> bool {
+        matches!(self, Self::Writer { stop: Some(stop), .. } if stop.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn store(&self) -> &Store {
+        match self {
+            Self::Direct(store) => store,
+            Self::Writer { reader, .. } => reader,
+        }
+    }
+
+    pub(crate) fn index(
+        &mut self,
+        host: &Host,
+        roots: &[Root],
+        redactor: &Redactor,
+        now: i64,
+    ) -> Result<Report> {
+        match self {
+            Self::Direct(store) => store.host(host, "local", now)?,
+            Self::Writer { writer, .. } => {
+                let host = host.clone();
+                writer.write_low(move |store| store.host(&host, "local", now))?;
+            }
+        }
+        let files = roots.iter().flat_map(|root| {
+            let mut files = Vec::new();
+            walk(&root.dir, DEPTH, &mut files);
+            files.sort();
+            files.into_iter().map(move |path| (root, path))
+        });
+        self.scan(host, files, redactor)
+    }
+
+    pub(crate) fn index_paths(
+        &mut self,
+        host: &Host,
+        roots: &[Root],
+        paths: &[PathBuf],
+        redactor: &Redactor,
+    ) -> Result<Report> {
+        let files = paths.iter().filter_map(|path| reported_file(roots, path));
+        self.scan(host, files, redactor)
+    }
+
+    fn scan<'a>(
+        &mut self,
+        host: &Host,
+        files: impl Iterator<Item = (&'a Root, impl AsRef<Path>)>,
+        redactor: &Redactor,
+    ) -> Result<Report> {
+        let mut batch = Batch::default();
+        for (root, path) in files {
+            if self.stopped() {
+                break;
+            }
+            batch.prepare(self.store(), host, root, path.as_ref(), redactor)?;
+            if batch.full() {
+                batch.commit(self, host)?;
+            }
+        }
+        batch.finish(self, host)
+    }
+
+    fn flush(&mut self, host: &Host, batch: Vec<PreparedUpdate>) -> Result<usize> {
+        let host = host.clone();
+        let commit = move |store: &mut Store| {
+            store.apply_batch(batch.iter().map(|prepared| Update {
+                host: &host,
+                agent: prepared.agent,
+                path: &prepared.path,
+                previous: prepared.previous.as_ref(),
+                cursor: &prepared.cursor,
+                events: &prepared.events,
+                usage: &prepared.usage,
+                restart: prepared.restart,
+            }))
+        };
+        match self {
+            Self::Direct(store) => commit(store),
+            Self::Writer {
+                writer, cancelled, ..
+            } => {
+                // Settings may change while a scan waits behind other writes.
+                let cancelled = cancelled.cloned();
+                writer.write_low(move |store| {
+                    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                        return Ok(0);
+                    }
+                    commit(store)
+                })
+            }
+        }
+    }
 }
 
 /// A session's id: the same for the same file of the same agent on the

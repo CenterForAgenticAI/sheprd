@@ -855,9 +855,14 @@ and TXT `v=1`, `fp=` the fingerprint's first 16 hex, and `pairing=1`
 while a pairing dialog is open (`0` otherwise).
 - On macOS, `sheprd-nearby` registers it through the system's DNS-SD while
   the dialog is open. A second mDNS responder beside mDNSResponder (the
-  daemon's `mdns-sd`) is invisible to browsers on the same Mac and
-  contends for its host name, so the daemon does not advertise there.
-- On Linux and Windows, the daemon advertises with `mdns-sd`.
+  daemon's `mdns-sd`) is invisible to browsers on the same Mac, so the
+  daemon does not advertise there.
+- On Linux and Windows, the daemon advertises with `mdns-sd`, under a host
+  name of its own, `HOST-sheprd.local`, so it never contends with the
+  system's responder for `HOST.local`. The certificate lists both names. It
+  publishes the LAN interfaces' addresses only: none of a virtual machine,
+  container, or VPN interface (a Linux bridge with a physical port counts as
+  LAN), and no link-local ones, which need a scope ID.
 - `--no-bonjour` turns the daemon's advertising off.
 
 Shared vectors (`Fixtures/nearby/*.json`) fix every key and nonce and

@@ -411,7 +411,10 @@ not take it either.
 | `config list` | List settings by dotted key with descriptions, current file values, and sources (no app needed) |
 | `config search QUERY...` | Match every word in the key or description, ignoring case. An empty search result returns exit code 4 and `[]` under `--json` |
 | `config get\|set\|unset KEY [VALUE]` | Read or change `config-gpui.local.toml`, keeping its comments. Sheprd rejects unknown keys and invalid values without writing to disk. Most changes apply at once (no app needed) |
+| `config set traces.enabled false` | Stop indexing agent sessions and exchanging Traces on this computer. Keeps saved history. Defaults to true. |
+| `config set traces.replicate false` | Keep local search, usage and resume while stopping the replication journal and peer exchanges. Defaults to true. Turning it back on shares indexed history, including changes made while off. See [Traces settings](traces.md#controlling-indexing-and-sharing). |
 | `config set use_xwayland true` | Enable embedded browser tabs on a Linux Wayland desktop with XWayland. Quit and reopen Sheprd to run all its windows through XWayland. Other apps on the same X11 display may see window contents and record keystrokes, including terminal passwords. Set it to `false` and restart to return to native Wayland |
+| `config set header_layout two-rows` | Give top tabs their own row below the window controls. Use `one-row` (default) to share the title bar, or `config unset header_layout` to remove the override. Bottom tabs stay at the bottom. |
 | `config set scrollbar_width 8` | Set the resting width of vertical scrollbars in logical pixels (integer from 2 to 12). Use `config unset scrollbar_width` to restore the default of 6 |
 | `config set scrollbar_grab_width 24` | Set the hover and drag area for vertical scrollbars in chat, orchestrator, review and Settings (8–48 logical pixels, at least the expanded thumb plus 2). Use `config unset scrollbar_grab_width` to restore the default of 16 |
 | `config set sidebar.show_agent_tab_names true` | Show tab names beside agents in Spaces when `agents_placement` is `nested` |
@@ -429,7 +432,7 @@ not take it either.
 | `config set inbox.undo_ms 3000` | How long an answer given from the Overview or the floating inbox can be [taken back](../website/docs/notifications.md#taking-an-answer-back) before it is sent: 1500 by default, at most 10000, 0 to send at once |
 | `ui settings sound`, `config set sound.enabled false`, `config set sound.theme orc`, `config set sound.volume 30` | Open Sound settings, mute automatic notifications and chat cues, choose `classic`, `orc`, `duck` or `arcade`, or set volume (0–100) |
 | `update [status]`, `update check` | Never downloads or installs. `--json` adds the running app's `current` version |
-| `update install [--confirmed]` | Open the App Updates window for the user to approve installation. Returns busy (exit 6) if App Updates is already open or opening. `--confirmed` is how another Sheprd that reaches this machine over SSH hands over an update its user approved there: the app downloads, verifies, installs, and restarts as for a paired phone. It is refused from this app's own panes and terminals |
+| `update install [--confirmed [--password-stdin [--remember-password]]]` | Open the App Updates window for the user to approve installation. Returns busy (exit 6) if App Updates is already open or opening. `--confirmed` is how another Sheprd that reaches this machine over SSH hands over an update its user approved there: the app downloads, verifies, installs, and restarts as for a paired phone. It is refused from this app's own panes and terminals. On Linux, `--password-stdin` passes the account password piped in (never a terminal) to the package install, in place of the system authentication prompt; one already waiting is stopped. `--remember-password` also has the install add a PolicyKit rule so this account installs signed Sheprd updates without a password from then on |
 | `update clis [status]`, `update clis run [AGENT]` | Report local coding agent CLI auto-update status, or start an immediate update for all installed CLIs (or one named agent such as `codex`, `claude`, or `antigravity`). `run` is refused from this app's own panes, terminals, and MCP relays. Background updates are controlled by `[updates] auto_update_clis` (default `true`) |
 | `integrations [list]` | What Herdr offers the selected host |
 | `integrations install-skill` | Install the agent skill (no app needed) |
@@ -1177,15 +1180,21 @@ sheprd suggest add "Look at usage" --open usage
 | `mcp config [--client claude-code\|claude-desktop\|codex\|cursor]` | What to paste into a client, or every client's, so it starts this executable's server. Runs here; Sheprd need not run |
 | `mcp gateway` | Serve tools configured in Settings > MCP to an external stdio client |
 | `mcp servers list` or `mcp servers status [NAME]` | Read local approval and sign-in. Add `--json` for gateway availability, [folder rules and cached tools](mobile-mcp.md) |
-| `mcp servers add NAME URL` or `mcp servers add NAME EXECUTABLE [-- ARG...]` | Review a new server in Settings > MCP |
+| `mcp servers add NAME URL [--auth oauth\|bearer\|keys\|client-credentials\|none] [--header NAME]... [--param NAME]... [--client-id ID] [--scope SCOPES] [--callback-url URL]` | Review a new remote server in Settings > MCP, with [how it signs in](mcp-gateway.md#choose-the-authentication) filled in. `--header` and `--param` name secret headers and URL parameters and imply `--auth keys` |
+| `mcp servers add NAME EXECUTABLE [-- ARG...]` | Review a new local server in Settings > MCP |
 | `mcp servers enable\|disable\|remove\|sign-in\|sign-out\|share NAME` | Open the requested change for review on the computer |
 
 The [gateway](mcp-gateway.md) shares upstream tools across agents. Changes
 require the desktop app. A successful request opens the review. Confirm the
-action there and check the result with `status`. Keep secrets out of arguments.
+action there and check the result with `status`. Keep secrets out of arguments:
+no option takes one, and a URL with a secret parameter is refused. With
+`--json`, `status` also lists the names of secret `headers` and `params`, and
+`needs_client_secret` if the client secret is missing on this computer.
 
 ```sh
 sheprd mcp servers add issues https://example.org/mcp
+sheprd mcp servers add metrics https://example.org/mcp --header X-API-Key --header X-App-Key
+sheprd mcp servers add tracker https://example.org/mcp --client-id my-app --scope "read write"
 sheprd mcp servers add local /opt/example/server -- --stdio
 sheprd mcp servers sign-in issues
 sheprd mcp servers status issues --json
@@ -1539,6 +1548,21 @@ deadline; removing or disabling the machine stops tracking it. If a later read
 shows the new running version, an earlier failure clears automatically. A machine
 whose Sheprd predates `update install` says so; update it there once.
 
+A Linux machine installs the release as a system package, which needs its
+account's password. Sheprd there shows the system authentication prompt on
+its own screen, and `update status` reports the state `authorizing` (or
+`rejected` after a password that was not accepted). The host's pill then
+shows **Password needed**. An update started from this window opens a
+password prompt by itself the first time. The password goes over the
+connection to `sheprd update install --confirmed --password-stdin` there, on
+stdin, is handed to `sudo`, and is never saved. **Don't ask again** adds
+`/etc/polkit-1/rules.d/49-sheprd-updates-USER.rules` there (one per account), which lets that
+account run only the installed update verifier without a password. The
+verifier still installs only a newer release signed with the key its build
+embeds. Delete the file to be asked again; PolicyKit before 0.106 reads no
+such rules. When no one answers within 10 minutes, the install stops and
+the update can be retried.
+
 ## Setting up every host
 
 **Set Up All Hosts…** in the app menu, or `sheprd host setup`, opens a
@@ -1634,6 +1658,7 @@ browsers, and notification clicks invoke this directly.
 | `sheprd://device?id=ID` | Show the device `host list` names `ID` |
 | `sheprd://notification?tag=TAG` | Open the pane of a notification this app posted |
 | `sheprd://relay?endpoint=ENDPOINT&token=TOKEN` | Open Settings > Remote control offering the private relay `ENDPOINT` and its listen token, as sheprd.org/relay links a relay it deployed; nothing is saved until the user clicks Add |
+| `sheprd://mcp?server=ID` | Show an MCP server in Settings > MCP, or the list if `ID` is unknown, as the page a browser sign-in ends on links it. It never starts a sign-in or reports one |
 | `sheprd://share?link=SHARE_URL` | Open **Continue a shared session** for the shared session or snapshot at `SHARE_URL` (percent-encoded, with its `#` secret), as a guest page's **Continue in Sheprd** button links it: Sheprd reads the conversation through `sheprd-remote-control share-open`, and the guest picks a folder and an agent; the new chat gets the conversation as a file named in a draft, and nothing is sent until the guest sends it |
 
 A link is untrusted input, checked by the command and again by the app: only

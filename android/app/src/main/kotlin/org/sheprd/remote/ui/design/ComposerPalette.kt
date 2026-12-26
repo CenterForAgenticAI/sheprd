@@ -37,6 +37,7 @@ internal fun ComposerPalette(
     onPaste: (() -> Unit)?,
     onContext: ((Kind) -> Unit)?,
     onManage: () -> Unit,
+    sendsImmediately: (ComposerChoice) -> Boolean = { false },
 ) {
     val sheet = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
@@ -103,7 +104,7 @@ internal fun ComposerPalette(
                 if (rows.isEmpty()) Text(if (query.isBlank()) "No " + tab.name.lowercase() + " available" else "No results")
             }
             items(rows) { row ->
-                PaletteRow(row, busy) { choose { onPick(row) } }
+                PaletteRow(row, busy, sendsImmediately(row)) { choose { onPick(row) } }
                 HorizontalDivider()
             }
         }
@@ -121,7 +122,7 @@ private fun QuickAction(label: String, icon: ImageVector, enabled: Boolean = tru
 }
 
 @Composable
-private fun PaletteRow(row: ComposerChoice, busy: Boolean, onClick: () -> Unit) {
+private fun PaletteRow(row: ComposerChoice, busy: Boolean, sends: Boolean = false, onClick: () -> Unit) {
     val waiting = busy && row.tab == Tab.Commands && !row.opensSession
     val icon = when (row.tab) {
         Tab.Skills -> Icons.Outlined.Extension
@@ -145,7 +146,8 @@ private fun PaletteRow(row: ComposerChoice, busy: Boolean, onClick: () -> Unit) 
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Icon(if (row.opensSession) Icons.Outlined.ChevronRight else Icons.Outlined.NorthWest, null)
+        if (sends) Icon(Icons.Outlined.ArrowUpward, "Send immediately")
+        else Icon(if (row.opensSession) Icons.Outlined.ChevronRight else Icons.Outlined.NorthWest, null)
     }
 }
 
@@ -171,12 +173,16 @@ internal fun SlashResults(choices: List<ComposerChoice>, query: String, busy: Bo
 
 @Composable
 internal fun ComposerPaletteSample() {
-    var open by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf(Tab.Commands) }
-    TextButton(onClick = { open = true }) { Text("Browse composer actions") }
-    if (open) ComposerPalette(
+    var paletteDraft by remember { mutableStateOf<String?>(null) }
+    var tab by remember { mutableStateOf(Tab.Shortcuts) }
+    Text("Preview the send and insert arrows. Nothing is sent.", style = MaterialTheme.typography.bodySmall)
+    TextButton(onClick = { tab = Tab.Shortcuts; paletteDraft = "" }) { Text("Shortcuts in an empty composer") }
+    TextButton(onClick = { tab = Tab.Shortcuts; paletteDraft = "Check the tests first." }) { Text("Shortcuts with a draft") }
+    val draft = paletteDraft ?: return
+    ComposerPalette(
         "Codex", ComposerChoice.choices(listOf(org.sheprd.model.SlashCommand("skill:pdf", "Read PDFs")),
             listOf(org.sheprd.model.TextShortcut("a", "Commit", "Commit the changes")), true, true),
-        tab, false, false, { tab = it }, { open = false }, {}, {}, {}, {}, {}, {},
+        tab, false, false, { tab = it }, { paletteDraft = null }, {}, {}, {}, {}, {}, {},
+        sendsImmediately = { it.sendsImmediately(draft, hasAttachments = false, canSend = true) },
     )
 }
