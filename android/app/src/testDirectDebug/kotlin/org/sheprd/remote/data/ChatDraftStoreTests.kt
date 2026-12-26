@@ -176,6 +176,38 @@ class ChatDraftStoreTests {
         assertEquals(0, saved.size)
     }
 
+    @Test fun forgettingAComputerRemovesPicturesOfDraftsItCannotRead() {
+        disk().run {
+            copy(pane, photo, byteArrayOf(1))
+            save(pane, ChatDraft("words", listOf(photo)))
+        }
+        val other = disk(KeyGenerator.getInstance("AES").generateKey())
+        assertTrue(other.load().isEmpty())
+        assertEquals(2, saved.size)
+        other.forget("mac")
+        assertEquals(0, saved.size)
+    }
+
+    @Test fun aFailedPurgeIsTriedAgainOnFlush() = scope.runTest {
+        disk().save(pane, ChatDraft("words"))
+        val drafts = ChatDraftMap()
+        val store = ChatDraftStore(disk(), backgroundScope, drafts) { error("no pictures") }
+        store.start()
+        runCurrent()
+        val folder = saved.single().parentFile!!
+        assertTrue(folder.setWritable(false))
+        try {
+            drafts.forget("mac")
+            runCurrent()
+            assertEquals(1, saved.size)
+        } finally {
+            folder.setWritable(true)
+        }
+        store.flush()
+        runCurrent()
+        assertEquals(0, saved.size)
+    }
+
     @Test fun typingBeforeTheRestoreWins() = scope.runTest {
         disk().save(pane, ChatDraft("old"))
         val other = PaneKey("mac", "p2")

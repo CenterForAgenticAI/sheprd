@@ -111,20 +111,19 @@ internal class ChatDraftDisk(
 
     /** Keeps [bytes] as [uri]'s copy; the next [save] names it in the draft. */
     fun copy(key: PaneKey, uri: Uri, bytes: ByteArray) {
-        val name = UUID.randomUUID().toString() + "." + PICTURE
+        // Named for its computer, so [forget] finds it even when no draft can say so.
+        val name = "${hash(key.device)}.${UUID.randomUUID()}.$PICTURE"
         write(File(dir, name), bytes)
         copies[key] = copies[key].orEmpty() + (uri to name)
     }
 
-    /** Removes every draft of [device], readable or not. */
+    /** Removes every draft and picture of [device], readable or not. */
     fun forget(device: String) {
-        copies.keys.filter { it.device == device }.forEach { key ->
-            copies.remove(key).orEmpty().values.forEach {
-                File(dir, it).delete()
-                File(restored, it).delete()
-            }
-        }
-        dir.listFiles().orEmpty().filter { it.name.startsWith(hash(device) + ".") }.forEach { it.delete() }
+        copies.keys.removeAll { it.device == device }
+        val left = listOf(dir, restored).flatMap { it.listFiles().orEmpty().toList() }
+            .filter { it.name.startsWith(hash(device) + ".") }
+            .filterNot { it.delete() || !it.exists() }
+        if (left.isNotEmpty()) throw IOException("Cannot remove a forgotten computer's drafts")
     }
 
     /** The least recently edited drafts go first; [load] drops their pictures. */
@@ -194,6 +193,8 @@ internal class ChatDraftStore(
     private val dirty = ConcurrentHashMap.newKeySet<PaneKey>()
     /** Drafts whose last save failed, tried again with the next save of any draft. */
     private val failed = ConcurrentHashMap.newKeySet<PaneKey>()
+    /** Forgotten computers whose drafts are still to be removed. */
+    private val forgotten = ConcurrentHashMap.newKeySet<String>()
     /** Pictures being read, so typing does not read them again. */
     private val reading = ConcurrentHashMap.newKeySet<Pair<PaneKey, Uri>>()
     /** Pictures that could not be kept, tried again at the next [flush] rather than while typing. */
@@ -202,7 +203,10 @@ internal class ChatDraftStore(
     /** Reads the saved drafts back, and saves each change from now on. Call on the main thread. */
     fun start() {
         drafts.onChange = ::changed
-        drafts.onForget = { device -> scope.launch { guarded { disk.forget(device) } } }
+        drafts.onForget = { device ->
+            forgotten += device
+            scope.launch { save() }
+        }
         scope.launch {
             val saved = guarded { disk.load() }.orEmpty()
             withContext(Dispatchers.Main) { drafts.restore(saved) }
@@ -230,6 +234,10 @@ internal class ChatDraftStore(
     }
 
     private suspend fun save() {
+        for (device in forgotten.toList()) guarded {
+            disk.forget(device)
+            forgotten -= device
+        }
         for (key in dirty + failed) {
             val missing = guarded {
                 // Before the draft is read, so a change made meanwhile is saved again.
