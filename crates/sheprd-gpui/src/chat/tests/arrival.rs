@@ -147,12 +147,17 @@ fn a_slow_remote_picture_shows_how_much_of_it_is_here(cx: &mut TestAppContext) {
         ),
         cx,
     );
-    wait_until(|| {
+    // The look in the disk cache runs among the window's other background
+    // work, which on a busy machine can outlast `wait_until`: frames are
+    // counted here, not time.
+    for _ in 0..10 {
         overlay::poll(&view, &program, cx);
-        // The look in the disk cache runs in the background.
+        if cx.debug_bounds("chat-visual-arriving").is_some() {
+            break;
+        }
         cx.run_until_parked();
-        cx.debug_bounds("chat-visual-arriving").is_some()
-    });
+    }
+    assert!(cx.debug_bounds("chat-visual-arriving").is_some());
     let (id, media_id) = loop {
         if let Some(ClientMessage::Command {
             id,
