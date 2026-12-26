@@ -15,6 +15,7 @@ mod credit;
 mod daemon;
 mod display;
 mod error;
+mod fence;
 mod files;
 mod find;
 mod harness;

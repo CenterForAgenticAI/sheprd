@@ -180,6 +180,17 @@ impl Projector {
         caption: Option<String>,
     ) -> Change {
         self.close();
+        self.picture(author, image, caption)
+    }
+
+    /// [`Self::image`] put before an entry already made, which keeps
+    /// streaming.
+    pub(crate) fn picture(
+        &mut self,
+        author: Author,
+        image: Image,
+        caption: Option<String>,
+    ) -> Change {
         let id = self.next_id();
         Change::Push {
             entry: Entry {
@@ -659,6 +670,11 @@ fn media(block: &wire::ContentBlock) -> Option<Image> {
         wire::ContentBlock::Image(image) => Image::new(&image.mime_type, image.data.clone()),
         _ => None,
     }
+}
+
+/// Whether an agent's chunk is its own rather than a sub-agent's.
+pub(crate) fn is_own_chunk(chunk: &wire::ContentChunk) -> bool {
+    !subagents::from_child(chunk.meta.as_ref())
 }
 
 /// The readable form of a content block; media are named, not embedded.

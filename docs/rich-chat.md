@@ -875,7 +875,10 @@ Graphviz diagrams, attached images, and explicitly loaded remote pictures.
 A Markdown image's alt text and optional quoted title
 (`![Variant A · glass pill](/path/a.png "Matches the viewer's buttons")`) render
 as a caption over the image in the conversation and in the full-screen viewer,
-so agents do not need to bake labels into screenshots or mockups. Hovering an
+so agents do not need to bake labels into screenshots or mockups. A local
+picture on a line of its own shows at that line as soon as the agent has written
+it, up to four in a message; one linked within a line of text follows the
+message. Pictures in code fences and `:::` blocks stay text. Hovering an
 image or opening it full screen offers **Copy** (pasteboard, `Cmd/Ctrl+C` in the
 viewer) and **Download** (`Cmd/Ctrl+S` in the viewer); local file attachment
 cards offer **Download** and **Copy** alongside **Open** and **Show in
