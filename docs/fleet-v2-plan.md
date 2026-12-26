@@ -154,6 +154,12 @@ for MLS, whose commits need one orderer at a time.
   what one computer reaches, so a computer that went moves only those
   below it, to the nearest one above; each follows one ranked ahead, so no
   two ever follow each other.
+- **Webhook addresses beside the log.** Each computer signs the names it
+  takes webhooks at (`control::fleet::hook_labels`), and each passes the
+  newest of every member on over its open sessions, both ways
+  (`Message::HookLabels`), only to a side whose `Hello` said level 6. A
+  computer behind an older one in the tree is not heard until that one is
+  updated. They stay out of the log, which older builds would refuse.
 - **Presence through the tree.** Each computer tells the one it follows
   who is connected through it (`Below`), and is told everyone connected
   (`Roster`). A member that reaches this computer stops being backed off

@@ -808,3 +808,6 @@ fn confirmed_space_survives_the_cli_and_queue_without_downgrading() {
     db.execute("UPDATE requests SET input=NULL", []).unwrap();
     assert!(store.take_requests(13).unwrap().is_empty());
 }
+
+mod hooks;
+mod repository_hooks;

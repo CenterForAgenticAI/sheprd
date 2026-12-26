@@ -20,6 +20,7 @@ pub mod disk;
 mod error;
 #[cfg(feature = "server")]
 pub mod fleet;
+pub mod hooks;
 #[cfg(feature = "server")]
 mod hub;
 #[cfg(feature = "server")]

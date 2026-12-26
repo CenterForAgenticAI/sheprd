@@ -959,7 +959,14 @@ fn status(state: &State) -> Status {
             .relay
             .as_ref()
             .and_then(|relay| relay.web_share())
-            .map(|web| Box::new(web.status())),
+            .and_then(|web| web.ui_status())
+            .map(Box::new),
+        hooks: state
+            .relay
+            .as_ref()
+            .and_then(|relay| relay.web_share())
+            .and_then(|web| web.hooks_status())
+            .map(Box::new),
         relays: state
             .relay
             .as_ref()

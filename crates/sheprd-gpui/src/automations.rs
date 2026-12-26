@@ -149,15 +149,15 @@ impl HostState {
         self.task.is_some()
     }
 
-    /// Whether to start the host's daemon now: it lists scripts but none is
-    /// running, nothing else is under way, and no automatic start was tried
+    /// Whether to start the host's daemon now: it lists scripts, or
+    /// repositories whose webhooks it receives, but none is running, nothing else is under way, and no automatic start was tried
     /// in the last [`AUTOSTART_EVERY`].
     pub(crate) fn wants_daemon(&self, now: Instant) -> bool {
         let Some(status) = self.status() else {
             return false;
         };
         !status.daemon.running
-            && !status.scripts.is_empty()
+            && !(status.scripts.is_empty() && status.connected.is_empty())
             && self.busy.is_none()
             && self
                 .autostarted

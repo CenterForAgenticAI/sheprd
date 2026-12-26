@@ -50,6 +50,7 @@ fn multi_relay_status() -> Status {
         shares: Default::default(),
         relays,
         web: None,
+        hooks: None,
     }
 }
 

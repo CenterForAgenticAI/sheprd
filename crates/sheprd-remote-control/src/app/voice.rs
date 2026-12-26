@@ -87,11 +87,9 @@ impl Accounts {
 
     pub fn save(&self, account: Option<&Account>, only_if_empty: bool) -> super::Result<()> {
         let dir = &self.directory;
-        std::fs::create_dir_all(dir).map_err(|source| super::Error::Io {
-            operation: "create",
-            path: dir.to_owned(),
-            source,
-        })?;
+        // The credential store refuses a folder others may write to, which a
+        // umask such as 002 would leave.
+        super::service::private_dir(dir)?;
         super::edited::locked(&dir.join("voice-account.json"), || {
             if only_if_empty && self.load()?.is_some() {
                 return Ok(());
@@ -163,11 +161,9 @@ impl Transcriptions {
             return Err(Error::Transcription.into());
         }
         let dir = &self.directory;
-        std::fs::create_dir_all(dir).map_err(|source| super::Error::Io {
-            operation: "create",
-            path: dir.to_owned(),
-            source,
-        })?;
+        // The credential store refuses a folder others may write to, which a
+        // umask such as 002 would leave.
+        super::service::private_dir(dir)?;
         super::edited::locked(&dir.join("transcription-account.json"), || {
             let secret = account
                 .map(serde_json::to_string)

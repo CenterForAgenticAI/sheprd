@@ -651,6 +651,7 @@ fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
         caps: HostCaps::default(),
         today: Tokens::default(),
         repos: vec!["/work/sheprd".into()],
+        connected: Vec::new(),
         scripts: vec![
             ScriptStatus {
                 path: "/work/sheprd/.herdr/automations/security-check.luau".into(),

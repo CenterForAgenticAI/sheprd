@@ -2,8 +2,10 @@ use super::*;
 use crate::control::DeviceId;
 use sheprd_client::settings_files::{MANAGED_HEADER, OVERRIDES_SEED};
 
+/// Waits for the lock as the daemon does: a child another test forks may hold
+/// a copy of it until it execs.
 fn enable(path: &Path) -> crate::app::Result<RemoteConfig> {
-    enable_settings_at(path, Duration::ZERO)
+    enable_settings_at(path, SETTINGS_LOCK_WAIT)
 }
 
 #[test]

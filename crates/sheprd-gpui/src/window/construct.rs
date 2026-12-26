@@ -319,6 +319,7 @@ impl SheprdWindow {
             next_orchestrator: 0,
             notes_width: crate::panel_resize::NOTES,
             notice_overflow: Default::default(),
+            nudges: crate::nudges::reader(),
             options: ConnectOptions::default(),
             orchestrator_events: Vec::new(),
             orchestrator_live: Default::default(),

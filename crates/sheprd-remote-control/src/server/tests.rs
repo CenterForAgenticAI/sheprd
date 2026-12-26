@@ -30,6 +30,7 @@ mod shutdown;
 mod signing;
 mod test_push;
 mod watchdog;
+mod webhooks;
 
 fn args(list: &[&str]) -> Vec<OsString> {
     std::iter::once("herdr-remote-control")

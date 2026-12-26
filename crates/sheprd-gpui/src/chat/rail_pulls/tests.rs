@@ -81,6 +81,35 @@ fn a_panel_names_the_pull_requests_its_buttons_merge_or_wait_for() {
 }
 
 #[test]
+fn a_nudge_reads_sooner_but_not_after_a_failure() {
+    use sheprd_chat_protocol::nudge::{Kind, Target};
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    let nudge =
+        |number| Nudge::new("example/project", Kind::PullRequest, Target::Pull(number)).unwrap();
+    pulls.finish(URL, Some(&fixture().unwrap()), now);
+    let soon = now + nudge::FLOOR;
+    pulls.nudge(&nudge(9));
+    assert!(!pulls.due(URL, true, soon));
+    pulls.nudge(&nudge(8));
+    assert!(
+        !pulls.due(URL, true, now),
+        "a little time between two reads"
+    );
+    assert!(pulls.due(URL, true, soon));
+
+    // One that comes during a read asks once more.
+    pulls.start(URL);
+    pulls.nudge(&nudge(8));
+    pulls.finish(URL, Some(&fixture().unwrap()), soon);
+    assert!(pulls.due(URL, true, soon + nudge::FLOOR));
+    pulls.start(URL);
+    pulls.finish(URL, None, soon);
+    pulls.nudge(&nudge(8));
+    assert!(!pulls.due(URL, true, soon + nudge::FLOOR));
+}
+
+#[test]
 fn a_merged_or_closed_pull_request_is_read_again_less_often() {
     let mut pulls = RailPulls::default();
     let now = Instant::now();

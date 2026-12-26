@@ -59,6 +59,10 @@ automations-sample-pr-fix-ci-name = Fix PR CI failures
 automations-sample-pr-fix-ci-category = Pull requests
 automations-sample-pr-fix-ci-schedule = when CI fails on a PR
 automations-sample-pr-fix-ci-description = Prompts a pull request's opened agent as soon as GitHub reports that CI failed on it: once the checks of a commit have finished and at least one failed, it sends the failing check names to that agent so it can inspect the logs, fix the failure, and push. Each commit prompts once, and an agent that is busy gets the prompt after its current turn.
+automations-sample-main-ci-name = Main CI failure alert
+automations-sample-main-ci-category = Webhooks
+automations-sample-main-ci-schedule = when GitHub reports a failed run on main
+automations-sample-main-ci-description = Receives GitHub's workflow_run webhook through remote control, signed with the hook's secret. When a run on main completes as failed or timed out, it opens an agent chat in the repository to find the cause, say whether it is a flake, and propose a fix without pushing. Every value from the delivery reaches the prompt marked as untrusted data. Needs webhooks = true under [remote], and the URL and secret from `sheprd-automate hooks show` given to the repository's webhook settings.
 automations-sample-triage-issues-name = Triage issues to PRs
 automations-sample-triage-issues-category = Issues
 automations-sample-triage-issues-schedule = weekdays at 09:00
@@ -208,6 +212,7 @@ automations-run-started = Started { $when } { $why ->
     [late] late, after the daemon was down
     [commit] on a new commit
     [pull-request] when a pull request changed state
+    [webhook] by a webhook
    *[manual] by hand
 }
 automations-run-trigger = trigger { $name }

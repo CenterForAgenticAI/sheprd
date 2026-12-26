@@ -41,7 +41,7 @@ pub enum Error {
     #[error("the listen token file holds more than {max} tokens")]
     TooManyTokens { max: usize },
     #[error(
-        "web zone '{zone}' shares browser cookies across listeners and with its parent domain until '*.{zone}' is on the Public Suffix List; pass --web-zone-isolated (RELAY_WEB_ZONE_ISOLATED=1) once listed"
+        "web zone '{zone}' shares browser cookies across listeners and with its parent domain until the Public Suffix List makes '{zone}' a public suffix, by naming it or by a wildcard for its parent; pass --web-zone-isolated (RELAY_WEB_ZONE_ISOLATED=1) only once that is listed"
     )]
     UnisolatedWebZone { zone: String },
     #[error("{name} must be at least {min} characters")]

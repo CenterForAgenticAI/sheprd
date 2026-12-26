@@ -549,6 +549,7 @@ mod tests {
             caps: HostCaps::default(),
             today: Tokens::default(),
             repos: Vec::new(),
+            connected: Vec::new(),
             scripts,
             runs: Vec::new(),
         }

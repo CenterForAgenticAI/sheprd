@@ -1,7 +1,7 @@
 //! `sheprd.action`, `sheprd.at`, `sheprd.every`, `sheprd.cron`, `sheprd.manual`,
-//! `sheprd.on_commit`, `sheprd.on_pr` and `sheprd.caps`: what a script declares at its top
-//! level. Declaring is refused once the load is over, so a handler cannot add triggers while
-//! it runs.
+//! `sheprd.on_commit`, `sheprd.on_pr`, `sheprd.on_webhook` and `sheprd.caps`: what a
+//! script declares at its top level. Declaring is refused once the load is over, so a
+//! handler cannot add triggers while it runs.
 
 use crate::{
     Caps, Problem, Refusal,
@@ -11,6 +11,8 @@ use crate::{
 };
 use mlua::{Function, Lua, MultiValue, Table, UserData, Value};
 use serde::Serialize;
+
+mod webhook;
 use std::{cell::RefCell, fmt, rc::Rc, time::Duration};
 
 /// The shortest and longest interval `sheprd.every` accepts.
@@ -82,6 +84,7 @@ impl fmt::Display for Trigger {
             Schedule::Every { .. }
             | Schedule::Commit { .. }
             | Schedule::PullRequest { .. }
+            | Schedule::Webhook(_)
             | Schedule::Manual => Ok(()),
         }?;
         if let Some(for_each) = self.for_each {
@@ -214,6 +217,7 @@ pub(super) fn install(lua: &Lua, declared: &Rc<RefCell<Declared>>) -> mlua::Resu
         Declare::Manual,
         Declare::OnCommit,
         Declare::OnPr,
+        Declare::OnWebhook,
     ] {
         let declared = declared.clone();
         let function = lua.create_function(move |lua, args: MultiValue| {
@@ -240,6 +244,7 @@ enum Declare {
     Manual,
     OnCommit,
     OnPr,
+    OnWebhook,
 }
 
 impl Declare {
@@ -253,6 +258,7 @@ impl Declare {
             Self::Manual => "manual",
             Self::OnCommit => "on_commit",
             Self::OnPr => "on_pr",
+            Self::OnWebhook => "on_webhook",
         }
     }
 
@@ -267,6 +273,7 @@ impl Declare {
                 Self::Manual => "sheprd.manual",
                 Self::OnCommit => "sheprd.on_commit",
                 Self::OnPr => "sheprd.on_pr",
+                Self::OnWebhook => "sheprd.on_webhook",
             },
         }
     }
@@ -299,7 +306,7 @@ impl Declare {
         let (spec, options) = match (self, args.as_slice(), trailing_fn.is_some()) {
             (Self::Action | Self::Manual | Self::OnCommit | Self::OnPr, [], true) => (None, None),
             (
-                Self::Action | Self::Manual | Self::OnCommit | Self::OnPr,
+                Self::Action | Self::Manual | Self::OnCommit | Self::OnPr | Self::OnWebhook,
                 [Value::Table(options)],
                 true,
             ) => (None, Some(options.clone())),
@@ -330,6 +337,7 @@ impl Declare {
                         Self::OnPr => {
                             "sheprd.on_pr([options,] function) or sheprd.on_pr { action = handle }"
                         }
+                        Self::OnWebhook => "sheprd.on_webhook({ name = \"...\", ... }, function)",
                         _ => "a schedule, optional options (with `action` or a trailing function)",
                     },
                 }));
@@ -354,6 +362,9 @@ impl Declare {
             ],
             Self::OnPr => &[
                 "name", "title", "on", "prs", "accepts", "for_each", "batch", "action",
+            ],
+            Self::OnWebhook => &[
+                "name", "title", "verify", "github", "filter", "max_age", "coalesce",
             ],
             Self::Caps => &[],
         };
@@ -399,6 +410,14 @@ impl Declare {
             if !has_action {
                 for_each = Some(InputKind::Pr);
             }
+        }
+        // A webhook's URL belongs to its trigger's name, so it is required,
+        // and the delivery is the run's only input.
+        if matches!(self, Self::OnWebhook) && name.is_none() {
+            return Err(site.refuse(Problem::Range {
+                field: "name",
+                range: "required: the webhook's URL belongs to it",
+            }));
         }
         let zone = match site.optional_text(&options, Text::name("tz"))? {
             Some(tz) => Zone::named(&tz).ok_or_else(|| site.refuse(Problem::TimeZone(tz)))?,
@@ -637,6 +656,7 @@ fn parse_schedule(
             };
             Ok(Schedule::PullRequest { on, prs })
         }
+        (Declare::OnWebhook, _) => Ok(Schedule::Webhook(Box::new(webhook::parse(site, options)?))),
         _ => Ok(Schedule::Manual),
     }
 }

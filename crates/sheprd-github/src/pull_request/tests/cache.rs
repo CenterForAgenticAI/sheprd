@@ -12,6 +12,7 @@ mod batched;
 mod freshness;
 mod hidden;
 mod missing;
+mod nudge;
 mod pause;
 mod rate_indicator;
 mod reported;

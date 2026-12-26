@@ -3,6 +3,8 @@
 //!
 //! - `share.json`: the share label, chosen once at random and kept, so an
 //!   installed web app keeps its origin.
+//! - `hooks.json`: the hooks label (`docs/webhooks-plan.md`), chosen and
+//!   kept the same way, so a webhook's URL survives restarts.
 //! - `account-HASH.json`: the ACME account's credentials, one per CA
 //!   directory, so moving from staging to production makes a new one.
 //! - `certificate-HASH.pem`: the wildcard for `*.HOST.ZONE` and its key, one
@@ -53,7 +55,16 @@ impl Store {
 
     /// The kept share label, or a new random one, kept. Blocking.
     pub(crate) fn label(&self) -> Result<String> {
-        let path = self.path("share.json");
+        self.label_in("share.json")
+    }
+
+    /// The kept hooks label, or a new random one, kept. Blocking.
+    pub(crate) fn hooks_label(&self) -> Result<String> {
+        self.label_in("hooks.json")
+    }
+
+    fn label_in(&self, file: &str) -> Result<String> {
+        let path = self.path(file);
         if let Some(share) = fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Share>(&bytes).ok())

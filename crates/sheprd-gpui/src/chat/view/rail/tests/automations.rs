@@ -12,6 +12,7 @@ fn status_with(scripts: Vec<ScriptStatus>, runs: Vec<RunSummary>) -> Status {
         caps: HostCaps::default(),
         today: Tokens::default(),
         repos: Vec::new(),
+        connected: Vec::new(),
         scripts,
         runs,
     }

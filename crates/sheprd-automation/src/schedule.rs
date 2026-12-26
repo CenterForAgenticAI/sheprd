@@ -9,9 +9,11 @@ use std::{fmt, time::Duration};
 
 mod cron;
 mod next;
+pub mod webhook;
 
 pub use cron::Cron;
 pub use next::{Due, LATE_AFTER, due};
+pub use webhook::Webhook;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
@@ -36,6 +38,9 @@ pub enum Schedule {
         on: PrEvent,
         prs: PrScope,
     },
+    /// A delivery reached this computer's webhook for the trigger
+    /// (`docs/webhooks-plan.md`).
+    Webhook(Box<Webhook>),
     Manual,
 }
 
@@ -151,6 +156,7 @@ impl fmt::Display for Schedule {
                 PrEvent::CiPassed => "when CI passes on a PR",
                 PrEvent::Conflicts => "when a PR conflicts with its base",
             }),
+            Self::Webhook(hook) => write!(f, "{hook}"),
             Self::Manual => f.write_str("manual only"),
         }
     }

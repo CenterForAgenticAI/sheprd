@@ -44,6 +44,10 @@ pub struct Status {
     /// Registered repository paths on this host.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// Repositories (`owner/name`) whose own webhook GitHub sends to this
+    /// host's daemon, scripts or not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connected: Vec<String>,
     pub scripts: Vec<ScriptStatus>,
     /// Recent runs of every script, newest first, at most [`RECENT_RUNS`].
     pub runs: Vec<RunSummary>,
@@ -438,6 +442,8 @@ pub enum Reason {
     Commit,
     /// GitHub reported a pull request's new state (`sheprd.on_pr`).
     PullRequest,
+    /// A delivery reached its webhook (`sheprd.on_webhook`).
+    Webhook,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -310,6 +310,20 @@ impl Cache {
         }
     }
 
+    /// Asks sooner about the checkouts nudge number `seq` `concerns`, given
+    /// each one's repository (`owner/name`, once a lookup identified it) and
+    /// pull request as last read; see [`Store::nudge`].
+    pub fn nudge(
+        &mut self,
+        seq: u64,
+        concerns: impl Fn(&Input, Option<&str>, Option<&PullRequest>) -> bool,
+        now: Instant,
+    ) {
+        if let Ok(mut store) = self.store.try_borrow_mut() {
+            store.nudge(seq, concerns, now);
+        }
+    }
+
     /// Request fresh details without discarding the visible value or interrupting
     /// an in-flight lookup. The poll task still owns dispatch and account backoff.
     pub fn refresh(&mut self, input: Input, now: Instant) {
@@ -459,7 +473,7 @@ impl Cache {
         };
         let active = std::mem::take(&mut self.active);
         store.release(&self.view, &active);
-        let (found, failed) = match finished {
+        let (found, failed, repositories) = match finished {
             Finished::Answered(batch) => {
                 // Rate/auth failures pause the account that hit them, never
                 // the others; a bad local repo must not prevent the remaining
@@ -493,14 +507,23 @@ impl Cache {
                 }
                 // Checkouts the batch had no time to prepare stay due and are
                 // asked in a later one.
-                let Batch { found, failed, .. } = batch;
+                let Batch {
+                    found,
+                    failed,
+                    repositories,
+                    ..
+                } = batch;
                 let failed = failed
                     .into_iter()
                     .map(|(inputs, error)| (inputs, error.to_string()))
                     .collect();
-                (found, failed)
+                (found, failed, repositories)
             }
-            Finished::Failed(message) => (Vec::new(), vec![(active.clone(), message.to_owned())]),
+            Finished::Failed(message) => (
+                Vec::new(),
+                vec![(active.clone(), message.to_owned())],
+                Vec::new(),
+            ),
         };
         for (input, result) in found {
             if !active.contains(&input) {
@@ -530,6 +553,11 @@ impl Cache {
             for input in inputs.into_iter().filter(|input| active.contains(input)) {
                 let due = now + ERROR_BACKOFF;
                 store.record(&self.view, input, None, Some(message.clone()), (now, due));
+            }
+        }
+        for (input, repository) in repositories {
+            if let Some(entry) = store.entry_mut(&self.view, &input) {
+                entry.repository = Some(repository);
             }
         }
         true

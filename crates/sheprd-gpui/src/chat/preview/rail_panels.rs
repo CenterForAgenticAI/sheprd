@@ -551,6 +551,7 @@ pub(super) fn seed_automations(automations: &mut crate::automations::Automations
         caps: HostCaps::default(),
         today: Tokens::default(),
         repos: vec!["/work/sheprd".into()], // i18n: data
+        connected: Vec::new(),
         scripts: vec![
             ScriptStatus {
                 path: "/work/sheprd/.herdr/automations/security-check.luau".into(), // i18n: data

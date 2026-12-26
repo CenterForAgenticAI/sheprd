@@ -73,15 +73,15 @@ jobs:
     # Drafts run nothing until marked ready for review.
     if: github.event.pull_request.draft != true
     name: Swift tests and simulator build
-    # Our own Macs (macOS 27, Xcode 27) when CI_MACOS_RUNNER names them, for
-    # members' code only, as in CI's checks job; otherwise GitHub's Xcode 27
-    # image. macos-26 tops out at the iOS 26 SDK, which App Store Connect
-    # stops accepting in April 2027, and the next step checks the SDK
-    # whichever runner takes the job.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_MACOS_RUNNER || '"xcode-27"') }}
-    # The job takes 24 to 29 minutes, and the MoonLive audit alone 5 to 8,
-    # so 30 cancelled runs that were passing.
-    timeout-minutes: 45
+    # Our own Macs when CI_IOS_RUNNER names ones with Xcode 27, which not
+    # every Mac CI_MACOS_RUNNER names has, for members' code only, as in CI's
+    # checks job; otherwise GitHub's Xcode 27 image. macos-26 tops out at the
+    # iOS 26 SDK, which App Store Connect stops accepting in April 2027, and
+    # the next step checks the SDK whichever runner takes the job.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_IOS_RUNNER || '"xcode-27"') }}
+    # The job takes 24 to 29 minutes on our own Macs and about twice that on
+    # GitHub's, so 45 cancelled runs that were passing.
+    timeout-minutes: 80
     permissions:
       contents: read
     steps:

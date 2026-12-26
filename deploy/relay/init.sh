@@ -10,7 +10,7 @@ fi
 domain=$1
 label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
 [[ ${#domain} -le 253 && $domain =~ ^($label\.)+$label$ ]] || fail 'Use a lowercase DNS name, without scheme or port.'
-for path in .env bans bans/list quic; do
+for path in .env bans bans/list bans/web-hosts quic; do
   [[ ! -L $path ]] || fail "Refusing symlink: $path"
 done
 umask 077
@@ -36,9 +36,9 @@ if [[ ${2:-} != --open ]]; then
 fi
 chmod 600 .env
 mkdir -p bans quic
-touch bans/list
+touch bans/list bans/web-hosts
 chmod 755 bans
-chmod 644 bans/list
+chmod 644 bans/list bans/web-hosts
 chown 65532:65532 quic
 chmod 700 quic
 printf 'Prepared https://%s. Review .env privately, then run docker compose up -d.\n' "$domain"

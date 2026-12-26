@@ -101,6 +101,15 @@ struct Loaded {
     repo: Option<PathBuf>,
 }
 
+/// What a run may start with besides its trigger and input.
+#[derive(Default)]
+struct Extra<'t> {
+    /// The graph task it claims.
+    task: Option<&'t crate::store::graph::Ready>,
+    /// The webhook delivery it runs on.
+    hook: Option<sheprd_automation::HookValues>,
+}
+
 /// A run going on, by script path.
 struct Live {
     run: i64,
@@ -126,6 +135,9 @@ struct Daemon<'a> {
     next_commit_poll: i64,
     /// `on_pr`'s GitHub polls.
     pr_polls: prs::Polls,
+    /// `on_webhook`'s registry and deliveries, and nudges.
+    #[cfg(unix)]
+    hooks: hooks::Hooks,
 }
 
 pub fn serve(paths: &Paths) -> Result<()> {
@@ -161,6 +173,8 @@ pub fn serve(paths: &Paths) -> Result<()> {
         );
         thread::spawn(move || sampler::run(&paths, &drive, &log, &stop))
     };
+    #[cfg(unix)]
+    let (hooks, hook_threads) = hooks::start(paths, &log, settings.gh.clone(), &stop_sampler);
     let (done, finished) = mpsc::channel();
     let mut daemon = Daemon {
         paths,
@@ -176,6 +190,8 @@ pub fn serve(paths: &Paths) -> Result<()> {
         commit_watch: crate::commits::Watch::default(),
         next_commit_poll: 0,
         pr_polls: prs::Polls::default(),
+        #[cfg(unix)]
+        hooks,
     };
     let served = daemon.serve(started, &finished);
     // Withdraw the heartbeat before shutdown waits for running scripts.
@@ -185,6 +201,10 @@ pub fn serve(paths: &Paths) -> Result<()> {
     daemon.shut_down(&finished)?;
     stop_sampler.store(true, Ordering::Relaxed);
     let _ = sampler.join();
+    #[cfg(unix)]
+    for thread in hook_threads {
+        let _ = thread.join();
+    }
     daemon.store.clear_beat()?;
     if let Err(error) = daemon.store.wal_checkpoint_truncate_nowait() {
         daemon
@@ -263,7 +283,14 @@ impl Daemon<'_> {
                 self.schedule(&path, paused_all, now)?;
             }
             self.watch_commits(paused_all, now);
+            #[cfg(unix)]
+            self.send_nudges(now);
             self.watch_prs(paused_all, now);
+            #[cfg(unix)]
+            {
+                self.sync_hooks(paused_all, now);
+                self.take_hooks(now);
+            }
             bots.tick(paused_all, self.settings.gh.as_deref(), &self.log, now);
             while let Ok((path, run, ended)) = finished.try_recv() {
                 self.live.remove(&path);
@@ -467,7 +494,10 @@ impl Daemon<'_> {
         for (index, trigger) in script.plan.triggers.iter().enumerate() {
             if matches!(
                 trigger.schedule,
-                Schedule::Manual | Schedule::Commit { .. } | Schedule::PullRequest { .. }
+                Schedule::Manual
+                    | Schedule::Commit { .. }
+                    | Schedule::PullRequest { .. }
+                    | Schedule::Webhook(_)
             ) {
                 continue;
             }
@@ -520,7 +550,7 @@ impl Daemon<'_> {
         scheduled: Option<i64>,
         input: Option<RunInput>,
     ) {
-        self.start_with_task(path, index, reason, scheduled, input, None);
+        self.start_with_task(path, index, reason, scheduled, input, Extra::default());
     }
 
     fn start_with_task(
@@ -530,8 +560,9 @@ impl Daemon<'_> {
         reason: Reason,
         scheduled: Option<i64>,
         input: Option<RunInput>,
-        task: Option<&crate::store::graph::Ready>,
+        extra: Extra<'_>,
     ) {
+        let Extra { task, hook } = extra;
         let Some(script) = self.loaded.get(path) else {
             return;
         };
@@ -599,6 +630,7 @@ impl Daemon<'_> {
             time: local.strftime("%H:%M").to_string(),
             input,
             on_pr: reason == Reason::PullRequest,
+            hook,
             stop: stop.clone(),
         };
         self.live.insert(path.to_owned(), Live { run, stop });
@@ -702,6 +734,10 @@ pub(crate) fn input_trigger(plan: &Plan, wanted: Option<&str>, input: &RunInput)
 
 mod commits;
 mod graph;
+#[cfg(unix)]
+mod hooks;
+#[cfg(unix)]
+mod nudges;
 mod prs;
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]

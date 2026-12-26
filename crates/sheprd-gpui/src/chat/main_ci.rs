@@ -6,6 +6,7 @@
 
 use crate::{SheprdWindow, i18n::fl, notifications::safe_text};
 use gpui::Context;
+use sheprd_chat_protocol::nudge::{self, Kind, Nudge, Target};
 use sheprd_github::pull_request::{BranchChecks, Outcome};
 use sheprd_mods::{ChatMainCi, ChatMainCiCheck};
 use std::{
@@ -31,6 +32,9 @@ struct Entry {
     read: Option<Instant>,
     in_flight: bool,
     failed: bool,
+    /// A nudge says the branch or its checks changed since the last read
+    /// began.
+    nudged: bool,
     /// Until when GitHub asked the account to wait, after a rate limit.
     cooldown: Option<Instant>,
 }
@@ -45,6 +49,8 @@ impl Entry {
         };
         let wait = if self.failed {
             FAILED
+        } else if self.nudged {
+            nudge::FLOOR
         } else if self.checks.as_ref().is_some_and(BranchChecks::running) {
             RUNNING
         } else {
@@ -146,6 +152,20 @@ pub(crate) fn json_view(checks: &BranchChecks) -> serde_json::Value {
     })
 }
 
+/// Whether the GitHub address `url` is in `repo`, as `owner/name`.
+fn of_repository(url: &str, repo: &str) -> bool {
+    let mut parts = url
+        .strip_prefix("https://github.com/")
+        .unwrap_or_default()
+        .split('/');
+    let mut same = |wanted: Option<&str>| match (parts.next(), wanted) {
+        (Some(part), Some(wanted)) => part.eq_ignore_ascii_case(wanted),
+        _ => false,
+    };
+    let mut wanted = repo.split('/');
+    same(wanted.next()) && same(wanted.next())
+}
+
 impl MainCi {
     /// The default branch's checks for the checkout at `cwd`, when it has
     /// that branch out.
@@ -206,8 +226,27 @@ impl MainCi {
                 None => return false,
             }
         }
-        self.entries.entry(cwd.to_owned()).or_default().in_flight = true;
+        let entry = self.entries.entry(cwd.to_owned()).or_default();
+        entry.in_flight = true;
+        entry.nudged = false;
         true
+    }
+
+    /// Reads soon again the checkouts whose default branch `nudge` is about:
+    /// a push to it, or a check on its newest commit.
+    pub(crate) fn nudge(&mut self, nudge: &Nudge) {
+        for entry in self.entries.values_mut() {
+            entry.nudged |= entry.checks.as_ref().is_some_and(|checks| {
+                of_repository(&checks.runs_url, nudge.repo())
+                    && match nudge.target() {
+                        Target::Branch(branch) => {
+                            nudge.kind() == Kind::Base && *branch == checks.branch
+                        }
+                        Target::Head(head) => head.eq_ignore_ascii_case(&checks.oid),
+                        Target::Pull(_) => false,
+                    }
+            });
+        }
     }
 
     /// Keeps a read's answer; whether what shows changed.

@@ -30,6 +30,8 @@ use std::{
 
 /// How often GitHub is asked about each repository.
 const POLL_SECONDS: i64 = 60;
+/// The least time between two questions when nudges ask for one.
+const NUDGE_SECONDS: i64 = 15;
 /// The longest wait between two questions about a repository whose answers
 /// fail, such as one that is not on GitHub or past the rate limit.
 const BACKOFF_SECONDS: i64 = 15 * 60;
@@ -42,6 +44,13 @@ type Answer = Result<Answers, Error>;
 #[derive(Default)]
 pub(super) struct Polls {
     next: i64,
+    /// When GitHub was last asked.
+    last: i64,
+    /// The repositories (`owner/name`, lowercase) nudges say to ask about
+    /// before `next`.
+    pub(super) nudged: HashSet<String>,
+    /// What each checkout is of on GitHub, as its last answer said.
+    slugs: HashMap<PathBuf, String>,
     asking: Option<Asking>,
     /// The triggers active ever since that question was asked. One that was
     /// off meanwhile must not take what was read before it was back.
@@ -110,27 +119,38 @@ impl Daemon<'_> {
             Some(Err(TryRecvError::Disconnected)) => self.pr_polls.asking = None,
             None => {}
         }
-        if now < self.pr_polls.next {
-            return;
+        if now >= self.pr_polls.next {
+            self.pr_polls.next = now + POLL_SECONDS;
+            self.pr_polls.nudged.clear();
+            self.ask_prs(&wanted, None, now);
+        } else if !self.pr_polls.nudged.is_empty() && now >= self.pr_polls.last + NUDGE_SECONDS {
+            let nudged = std::mem::take(&mut self.pr_polls.nudged);
+            self.ask_prs(&wanted, Some(&nudged), now);
         }
-        self.pr_polls.next = now + POLL_SECONDS;
-        self.ask_prs(&wanted, now);
     }
 
-    fn ask_prs(&mut self, wanted: &[Wanted], now: i64) {
+    /// Asks about the repositories of `wanted`, or only those named in
+    /// `only`; never one that waits after an error.
+    fn ask_prs(&mut self, wanted: &[Wanted], only: Option<&HashSet<String>>, now: i64) {
         let repos = wanted
             .iter()
             .flat_map(|trigger| candidate_repos(&self.store, trigger.repo.as_deref()))
             .collect::<BTreeSet<_>>();
         let failing = &mut self.pr_polls.failing;
         failing.retain(|repo, _| repos.contains(repo));
+        let slugs = &mut self.pr_polls.slugs;
+        slugs.retain(|repo, _| repos.contains(repo));
         let repos = repos
             .into_iter()
             .filter(|repo| failing.get(repo).is_none_or(|failing| failing.until <= now))
+            .filter(|repo| {
+                only.is_none_or(|only| slugs.get(repo).is_some_and(|slug| only.contains(slug)))
+            })
             .collect::<Vec<_>>();
         if repos.is_empty() {
             return;
         }
+        self.pr_polls.last = now;
         let with_agents = wanted
             .iter()
             .any(|trigger| trigger.prs == PrScope::WithAgent);
@@ -185,6 +205,9 @@ impl Daemon<'_> {
                 Ok(found) => {
                     for repo in &repos {
                         self.pr_polls.failing.remove(repo);
+                        self.pr_polls
+                            .slugs
+                            .insert(repo.clone(), found.slug.to_ascii_lowercase());
                     }
                     looked.push((repos, found));
                 }

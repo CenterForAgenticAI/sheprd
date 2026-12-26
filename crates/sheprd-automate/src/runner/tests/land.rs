@@ -140,6 +140,7 @@ impl Host {
             .unwrap();
         let job = Job {
             on_pr: false,
+            hook: None,
             run,
             path,
             repo: Some(self.repo.clone()),

@@ -45,9 +45,11 @@ on the pull request, so a fork's code never reaches our machines, nor does a
 bot's: Dependabot's branches live here too, but bring in new dependencies'
 build scripts. A member whose organization membership is private may be
 listed otherwise, and then runs hosted. The iOS workflow's Swift tests and
-simulator build run here too, on the macOS 27 VMs with Xcode 27; its
-TestFlight upload stays hosted, since it imports signing keys. Windows, Nix,
-and the release workflow, its x86_64 Linux builds included, stay hosted.
+simulator build run here only when `CI_IOS_RUNNER` names the labels of Macs
+with Xcode 27, as not every Mac `CI_MACOS_RUNNER` names has it; without it
+they run on GitHub's `xcode-27` image. Its TestFlight upload stays hosted,
+since it imports signing keys. Windows, Nix, and the release workflow, its
+x86_64 Linux builds included, stay hosted.
 
 Android's JVM tests and debug APK builds share one macOS slot under the
 same `CI_MACOS_RUNNER` rule. The first build on each guest installs the

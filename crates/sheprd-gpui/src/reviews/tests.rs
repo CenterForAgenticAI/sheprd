@@ -510,3 +510,36 @@ fn partial_rows_do_not_claim_an_authoritative_count() {
     assert_eq!(chat.findings.len(), 1);
     assert_eq!(plain(chat.summary_label()), "Findings unavailable");
 }
+
+#[test]
+fn a_greptile_nudge_reads_its_findings_sooner() {
+    use sheprd_chat_protocol::nudge::{FLOOR, Kind, Nudge, Target};
+    let mut store = ReviewStore::default();
+    store.seed(ServiceConfig::default(), key(), insights(vec![], Some(5)));
+    let nudge = |kind, number| {
+        let Some(nudge) = Nudge::new("Acme/App", kind, Target::Pull(number)) else {
+            panic!("a valid nudge");
+        };
+        nudge
+    };
+    store.nudge(&nudge(Kind::Greptile, 18));
+    store.nudge(&nudge(Kind::Review, 17));
+    let soon = Instant::now() + FLOOR;
+    assert!(!seeded_greptile(&mut store).needs_fetch(&key(), soon));
+    store.nudge(&nudge(Kind::Greptile, 17));
+    let state = seeded_greptile(&mut store);
+    assert!(state.needs_fetch(&key(), soon));
+
+    // One that comes during a read asks once more; a failure keeps its wait.
+    state.in_flight.insert(key());
+    store.nudge(&nudge(Kind::Greptile, 17));
+    let state = seeded_greptile(&mut store);
+    let answer = (insights(vec![], Some(5)), Capabilities::assumed());
+    assert!(state.finish_fetch(key(), Ok(answer)));
+    let soon = Instant::now() + FLOOR;
+    assert!(state.needs_fetch(&key(), soon));
+    state.in_flight.insert(key());
+    assert!(state.finish_fetch(key(), Err(sheprd_review::Error::Status(503))));
+    store.nudge(&nudge(Kind::Greptile, 17));
+    assert!(!seeded_greptile(&mut store).needs_fetch(&key(), Instant::now() + FLOOR));
+}

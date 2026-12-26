@@ -181,6 +181,20 @@ impl Peers {
             .collect()
     }
 
+    /// Changes when a member comes, goes, or says what it runs.
+    pub(super) fn roster_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.roster.subscribe()
+    }
+
+    /// Whether this computer hears who is connected: a session with the
+    /// one it follows is open, or it follows none.
+    pub(super) fn attached(&self) -> bool {
+        let shared = self.shared();
+        shared
+            .parent
+            .is_none_or(|parent| shared.streams.contains_key(&parent))
+    }
+
     /// How many tunnels this computer dialed to sync.
     #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn dials(&self) -> u64 {
@@ -652,6 +666,17 @@ pub(crate) async fn follow(
         return;
     };
     follow::run(&fleet, serving, member, false, io).await;
+}
+
+/// A session `peer` dialed in for, past its proof.
+#[cfg(all(test, unix))]
+pub(crate) async fn follow_for_test(
+    fleet: &Arc<Fleet>,
+    serving: FleetId,
+    peer: MemberId,
+    io: &mut (impl AsyncRead + AsyncWrite + Unpin),
+) {
+    follow::run(fleet, serving, peer, false, io).await;
 }
 
 fn random_byte() -> u8 {

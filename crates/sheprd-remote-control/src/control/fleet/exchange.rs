@@ -18,7 +18,8 @@
 //! lacks; [`Message::Ping`] and [`Message::Pong`] to keep it open; and the
 //! side dialed in to sends [`Message::Roster`], the members it knows are
 //! connected and the [`LEVEL`] each said it runs; the side that dialed
-//! sends [`Message::Below`], those connected through it.
+//! sends [`Message::Below`], those connected through it. Both pass on
+//! [`Message::HookLabels`], where each computer takes webhooks.
 //!
 //! Builds before [`LEVEL`] 1 read the same frames but for `Roster` and
 //! `Below`: `Hello` carries the level as one more locator, which they look
@@ -29,7 +30,12 @@
 //! Each message is one frame: its length as a big-endian `u32`, then its
 //! bytes. Sans-I/O: `fleet::spread` drives it.
 
-use super::{DOMAIN, FleetId, Log, MAX_OP, MemberId, OpId, sha256, sync::MAX_LOCATORS};
+use super::{
+    DOMAIN, FleetId, Log, MAX_OP, MemberId, OpId,
+    hook_labels::{self, Signed},
+    sha256,
+    sync::MAX_LOCATORS,
+};
 
 pub use super::removal::{PURPOSE_FOLLOW, PURPOSE_SYNC};
 
@@ -47,12 +53,14 @@ const _: () = assert!(MAX_BATCHES * MAX_BATCH >= super::saved::MAX_HELD);
 /// Level 2 accepts a separate MCP session. Level 3 identifies rejected
 /// grants in renewal requests. Level 4 reads `VaultKey` operations and
 /// a state holding vault keys ([`super::VAULT_KEY_LEVEL`]). Level 5 syncs
-/// MCP servers with fields older builds reject. The fleet log stays at
-/// version 1.
-pub const LEVEL: u8 = 5;
+/// MCP servers with fields older builds reject. Level 6 reads `HookLabels`
+/// ([`hook_labels::HOOK_LABELS_LEVEL`]). The fleet log stays at version 1.
+pub const LEVEL: u8 = hook_labels::HOOK_LABELS_LEVEL;
 pub const LARGE_FLEET_LEVEL: u8 = 1;
 /// Members one `Roster` names.
 pub const MAX_ROSTER: usize = 1024;
+/// Computers one `HookLabels` frame speaks for; more go in further frames.
+pub const MAX_HOOK_LABELS: usize = 32;
 /// The largest frame: a full `Ops` batch with its lengths.
 pub const MAX_FRAME: usize = 4 + MAX_BATCH * (4 + MAX_OP);
 /// The largest `Checkpoint` frame: a snapshot as `fleet apply` carries one.
@@ -67,6 +75,7 @@ const MEMBERS: u8 = 6;
 const BELOW: u8 = 7;
 const CHECKPOINT: u8 = 8;
 const ROSTER: u8 = 9;
+const HOOK_LABELS: u8 = 10;
 const ID_LEN: usize = 32;
 const DIGEST: &[u8] = b"sync-digest";
 const ANCHOR: &[u8] = b"anchor";
@@ -104,6 +113,10 @@ pub enum Message {
     /// `fleet apply` carries it ([`super::sync::Checkpoint`], JSON), ahead
     /// of `Ops` for a side behind it.
     Checkpoint(Vec<u8>),
+    /// Where computers take webhooks, each signed by its own
+    /// ([`hook_labels`]), sent both ways and passed on, only to a side
+    /// whose `Hello` said [`hook_labels::HOOK_LABELS_LEVEL`].
+    HookLabels(Vec<Signed>),
 }
 
 impl Message {
@@ -181,11 +194,29 @@ impl Message {
                 bytes.push(CHECKPOINT);
                 bytes.extend_from_slice(json);
             }
+            Self::HookLabels(labels) => {
+                if labels.len() > MAX_HOOK_LABELS
+                    || labels
+                        .iter()
+                        .any(|one| one.payload.len() > hook_labels::MAX_PAYLOAD)
+                {
+                    return Err(super::Error::Bounds);
+                }
+                bytes.push(HOOK_LABELS);
+                bytes.push(u8::try_from(labels.len()).map_err(|_| super::Error::Bounds)?);
+                for one in labels {
+                    let length =
+                        u16::try_from(one.payload.len()).map_err(|_| super::Error::Bounds)?;
+                    bytes.extend_from_slice(&length.to_be_bytes());
+                    bytes.extend_from_slice(&one.payload);
+                    bytes.extend_from_slice(&one.signature);
+                }
+            }
         }
         Ok(bytes)
     }
 
-    /// Reads one message, checking its bounds. `Hello` and `Done` read past
+    /// Reads one message, checking its bounds. `Hello`, `Done` and `HookLabels` read past
     /// bytes after their fields, which a later build may add, so builds
     /// either side of such a change still sync; every other message must
     /// end where its fields do.
@@ -293,6 +324,36 @@ impl Message {
                 }
             }
             CHECKPOINT => Self::Checkpoint(rest.to_vec()),
+            HOOK_LABELS => {
+                let (&count, mut rest) = rest.split_first().ok_or(super::Error::Encoding)?;
+                if usize::from(count) > MAX_HOOK_LABELS {
+                    return Err(super::Error::Bounds);
+                }
+                let mut labels = Vec::with_capacity(usize::from(count));
+                for _ in 0..count {
+                    let (length, tail) = rest.split_at_checked(2).ok_or(super::Error::Encoding)?;
+                    let length = usize::from(u16::from_be_bytes(
+                        length.try_into().map_err(|_| super::Error::Encoding)?,
+                    ));
+                    if length > hook_labels::MAX_PAYLOAD {
+                        return Err(super::Error::Bounds);
+                    }
+                    let (payload, tail) = tail
+                        .split_at_checked(length)
+                        .ok_or(super::Error::Encoding)?;
+                    let (signature, tail) = tail
+                        .split_at_checked(hook_labels::SIGNATURE_LEN)
+                        .ok_or(super::Error::Encoding)?;
+                    labels.push(Signed {
+                        payload: payload.to_vec(),
+                        signature: signature.try_into().map_err(|_| super::Error::Encoding)?,
+                    });
+                    rest = tail;
+                }
+                // Bytes past them are fields a later build added.
+                let _ = rest;
+                Self::HookLabels(labels)
+            }
             _ => return Err(super::Error::Encoding),
         };
         Ok(message)

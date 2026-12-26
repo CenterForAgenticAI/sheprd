@@ -9,6 +9,8 @@
 #   RELAY_WEB_ADDRESS=203.0.113.5,2001:db8::5 \
 #   docker compose -f compose.yml -f compose.web.yml up -d
 #
+# On a droplet, put the RELAY_WEB_* settings in web.env and run start.sh.
+#
 # Port 53: systemd-resolved's stub listener holds 127.0.0.53:53 on Ubuntu,
 # which keeps Docker from publishing 0.0.0.0:53. Set RELAY_WEB_BIND to the
 # droplet's public address, or turn the stub off (DNSStubListener=no).
@@ -16,13 +18,17 @@ services:
   relay:
     environment:
       RELAY_WEB_ZONE: ${RELAY_WEB_ZONE:?set RELAY_WEB_ZONE}
-      # Set to 1 once *.RELAY_WEB_ZONE is on the Public Suffix List (required with RELAY_WEB_ZONE).
+      # 1 only once the Public Suffix List makes RELAY_WEB_ZONE a public
+      # suffix (*.sheprd-relay.dev covers fra1.sheprd-relay.dev). The relay
+      # refuses to start without it.
       RELAY_WEB_ZONE_ISOLATED: ${RELAY_WEB_ZONE_ISOLATED:-0}
       # What names in the zone resolve to: this droplet's public addresses.
       RELAY_WEB_ADDRESS: ${RELAY_WEB_ADDRESS:?set RELAY_WEB_ADDRESS}
       RELAY_WEB_LISTEN: 0.0.0.0:8444
       RELAY_WEB_DNS: 0.0.0.0:5353
       RELAY_WEB_FALLBACK: caddy:443
+      # Hosts taken down by hand, re-read every 30 s: edit ./bans/web-hosts.
+      RELAY_WEB_BLOCK_FILE: /bans/web-hosts
     ports:
       - "443:8444/tcp"
       - "${RELAY_WEB_BIND:-0.0.0.0}:53:5353/udp"

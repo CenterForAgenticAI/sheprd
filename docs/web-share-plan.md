@@ -159,8 +159,14 @@ no `--web-zone`, nothing listens and listeners asking get `unsupported`.
   A change of dial keys never ends their sessions; turning web shares off
   does.
 - **Metrics:** `relay_web_visits_total` by outcome, and the `web`
-  connection kind, never naming a label or an address. Turning off a
-  host label from the dashboard is still to do.
+  connection kind, never naming a label or an address, and gauges of hosts
+  with web shares on, hosts turned off, and hosts that set a DNS-01 value in
+  the last week.
+- **Kill switch:** `--web-block-file` names a file of host labels, share
+  names, or URLs, re-read every 30 seconds. A host in it loses its browsers'
+  sessions and its DNS-01 value at once, browsers get `unrecognized_name`,
+  and its listener hears `busy`, which clients already retry; its devices
+  and every other host are untouched. The dashboard stays read-only.
 - **Protocol:** "Web shares" in `PROTOCOL.md`, `vectors/web_share.json`,
   status 10 `unsupported`. Older relays close a listener that sends the new
   messages, counting it as malformed, so clients must read `web` in
@@ -257,7 +263,7 @@ sheprd web stop ID
 | 1. Relay (built) | SNI router, DNS, listener messages, limits, metrics, `PROTOCOL.md` and vectors, `deploy/relay` docs for the NS record, and `compose.web.yml` (relay on TCP 443, Caddy behind it). | Bit flips and cuts of the ClientHello and DNS parsers never panic. Existing QUIC and WebSocket tests pass unchanged. The QUIC `client` listener supports them (`set_web`, `set_acme`, `Pending::arrival`); `client-ws` does not yet. |
 | 2. Sheprd UI on the web | ACME, TLS, and the in-process UI target (built, behind `[remote] web_share`). The Settings toggle, `sheprd web share --sheprd`, `web list`, `web stop`. | A phone on cellular opens the UI on a self-hosted relay with a valid certificate and no profile installed. |
 | 3. Any port | Reverse proxy, link-token gate, `--port`, `--public`, and the ports UI button. | WebSocket and HMR through the share. A request without a token is refused. |
-| 4. Public relays | Zones under `sheprd-relay.dev` for Sheprd's relays, an abuse contact and takedown process, the operator kill switch, and a per-host share cap. | The PSL entry has landed and the abuse policy is written. Until then, web shares stay off on Sheprd's relays. |
+| 4. Public relays | Zones under `sheprd-relay.dev` for Sheprd's relays, an abuse contact and takedown process, the operator kill switch (built), and per-host caps (built: sessions, visits, hosts and certificates per address). The number of share labels is not capped: the relay does not know which are real, so a visitor could spend a computer's allowance with made-up names. Steps in the [runbook](web-share-runbook.md), policy [drafted](web-share-abuse-policy.md). | The PSL entry has landed and the abuse policy is written. Until then, web shares stay off on Sheprd's relays. |
 
 ## Threats and limits
 

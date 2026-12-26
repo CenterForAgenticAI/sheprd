@@ -244,6 +244,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         project_activity: Default::default(),
         rail_merge: Default::default(),
         rail_pulls: Default::default(),
+        nudges: Default::default(),
         rail_reviewers: Default::default(),
         recent_panes: Default::default(),
         regions: Vec::new(),

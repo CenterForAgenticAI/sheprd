@@ -14,6 +14,10 @@ pub enum Error {
     Json(#[source] serde_json::Error),
     #[error("the ACME CA offered no DNS-01 challenge")]
     NoDnsChallenge,
+    #[error(
+        "webhooks are on but there is no home directory to find the automation daemon's socket in; pass --hooks-socket"
+    )]
+    NoHooksSocket,
     #[error("no randomness for the share label")]
     Random(#[source] getrandom::Error),
     #[error(transparent)]

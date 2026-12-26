@@ -234,6 +234,7 @@ and 2 for a usage error.
 | `sheprd.cron("*/15 9-17 * * mon-fri", { tz?, action? }, fn?)` | On a five-field cron expression |
 | `sheprd.on_commit({ on?, debounce?, name?, title?, action? }, fn?)` | Once per open space whose new commit settled (below) |
 | `sheprd.on_pr({ on?, prs?, name?, title?, batch?, action? }, fn?)` | Once per commit of an open pull request that GitHub reports failed, passed, approved and so on (below) |
+| `sheprd.on_webhook({ name, verify?, github?, filter?, title? }, fn)` | Once per delivery to the trigger's webhook URL that it takes (below) |
 | `sheprd.manual(fn)` | Only when someone starts it |
 
 Every trigger and action can also be started by hand. Each takes an optional
@@ -362,6 +363,118 @@ a rate limit, it waits longer each time, up to 15 minutes; the daemon's log
 (`sheprd-automate log --daemon`) names the error.
 
 The built-in `pr-fix-ci` sample is the first of the two above.
+
+## When a webhook arrives (`sheprd.on_webhook`)
+
+`sheprd.on_webhook` fires when a service such as GitHub posts to the
+trigger's own URL. The delivery reaches this computer through remote
+control's relay, which forwards it still encrypted
+([plan](webhooks-plan.md)), so remote control needs `webhooks = true`
+under `[remote]`. Its `Webhooks:` line in `sheprd remote status` gives the
+address the URLs start with.
+
+```lua
+sheprd.on_webhook({
+  name = "main-ci",
+  github = { events = { "workflow_run" } },
+  filter = {
+    { "body.action", "equals", "completed" },
+    { "body.workflow_run.head_branch", "equals", "main" },
+    { "body.workflow_run.conclusion", "in", { "failure", "timed_out" } },
+  },
+}, function(fire)
+  agent {
+    harness = "claude", mode = "chat",
+    prompt = "CI failed on main at {hook.body.workflow_run.head_sha}: "
+      .. "{hook.body.workflow_run.html_url}. Find the cause; do not push.",
+  }
+end)
+```
+
+| Option | Means |
+| --- | --- |
+| `name` | Required. The URL and secret belong to it, so a renamed trigger gets new ones |
+| `verify` | `"github"` (default): only deliveries signed with the hook's secret (`X-Hub-Signature-256`) run. `"none"`: anyone with the URL can start it, which the plan says |
+| `github` | `{ repo = "owner/name", events = { "workflow_run", ... }, from_github = true }`: the events (`X-GitHub-Event`) it takes, up to 16, every one when absent; the repository `hooks github add` registers on; with `from_github`, only deliveries from GitHub's published hook addresses (`GET /meta`, fetched daily with `gh`), others answered 404 (503 until the addresses are first read, and the daemon asks GitHub for those again), as a second check beside the signature |
+| `filter` | Up to 16 `{ path, op, value }`, all of which must hold. `path` starts with `body.`, `headers.` (lowercase names) or `query.`, as in `body.workflow_run.conclusion`; `op` is `equals`, `not_equals`, `starts_with`, `in` (a list of up to 32), or `exists` (no value) |
+| `max_age` | `1m` to `7d`: a delivery about something older runs nothing, judged by the time GitHub puts in the body (a run's or check's `updated_at`, a PR's, a commit's), else by arrival. It keeps a catch-up from waking agents for stale news |
+| `coalesce` | `{ key = "body.workflow_run.head_sha", window = "2m" }` (`10s` to `1h`): deliveries with the same value at `key` within the window of the first run once, with the newest, when the window ends |
+
+Once the script is approved, the daemon gives the trigger a URL token and a
+secret; `sheprd-automate hooks` lists them, and `hooks show SCRIPT --trigger
+NAME` prints the URL and the secret to paste into the repository's webhook
+settings (content type `application/json`). Or let the host's signed-in `gh`
+do it: `hooks github add SCRIPT --trigger NAME` says what it would create on
+the trigger's `github.repo` (else `--repo`, else the script's repository),
+and creates it with `--yes`; the secret reaches `gh` on stdin, never on its
+command line. Run it again after changing the trigger's events, or when the
+webhook was changed or deleted on GitHub: it says what differs, and with
+`--yes` sets the URL, secret and events again, or makes a new one. `hooks
+github remove SCRIPT --trigger NAME --yes` deletes it.
+
+Each computer registers its own webhook. `hooks github list --repo O/R`
+names the computer behind each: this one, another of your fleet with whether
+it is connected or since when it is offline, or an unknown computer, for a
+Sheprd URL no fleet member says is its own. A computer that was off or runs
+an older Sheprd may not have said yet, which the list notes. Any other
+webhook shows its host only, and no other computer's full URL is ever
+printed. `hooks github remove --repo O/R ID --yes` deletes any Sheprd one,
+and leaves the others alone; without `--yes` it names the repository and the
+computer first.
+
+If a URL leaks, `hooks rotate SCRIPT --trigger NAME` gives the trigger a new
+one, and `--secret` a new secret too. The old one stops at once, and the
+webhook `hooks github add` made is updated in place. If GitHub cannot be
+reached then, the command fails and says so, `hooks list` marks the webhook
+as out of date, and `hooks github add SCRIPT --trigger NAME --yes` finishes
+the job; until then GitHub's deliveries are refused.
+
+GitHub does not send a failed delivery again by itself. For a webhook `hooks
+github add` made, the daemon asks GitHub, when remote control's webhooks
+address comes up and hourly after, to deliver again what never reached this
+computer in the last day (no connection, 502 to 504, or 429), at most 100 per
+hook. Those runs see `{hook.late}` as `true`; a `max_age` still applies. A paused, disabled or
+unapproved script's URL answers 404, like one that never existed.
+
+What a delivery carries reaches steps only as tokens: `fire.hook` has `name`,
+`event`, `delivery`, `received_at` and `late`, and any value of the delivery
+is `{hook.body.…}`, `{hook.headers.…}` or `{hook.query.…}`. Since strangers
+write PR titles and branch names, every value but the name and times is put
+into text as `<webhook-data name="…" untrusted>…</webhook-data>`, with a
+leading `/`, `@` or `$` made harmless; say in the prompt that it is data. An
+`sh` step may not hold a `{hook.…}` token at all; hand the value to an agent
+instead.
+
+A delivery that is not signed answers 401. A `ping`, an event or filter the
+trigger does not take, a pull request from a fork or a workflow run of one,
+one past `max_age`, and a delivery whose `X-GitHub-Delivery` id that hook
+already ran (also across daemon restarts) answer 200 and run nothing.
+`workflow_job` deliveries do not say whether they come from a fork, so use
+`workflow_run` to follow CI. A hook takes 60 deliveries a minute; past that, or with 16 already waiting, it
+answers 429. A delivery that comes while the script's previous run is going
+waits for it. Editing the script drops the deliveries it still holds, since
+the version that took them may have had other filters.
+
+A signed delivery no script takes still helps: Sheprd reads the pull request,
+branch or commit it is about again within seconds instead of at its next
+timer, for `sheprd.on_pr`, the pull request rail, CI, Greptile's findings,
+and chats watching the pull request. Nothing else of the delivery is used,
+and the timers go on, so a missed one only costs time. A repository needs no
+script for this: `hooks github connect --repo O/R` says what webhook it would
+create there, and `--yes` creates it, signed and with its own secret.
+The daemon starts with it when none runs, as only a running one hears GitHub.
+`hooks github status` lists the connected repositories and when each last
+sent something, and `hooks github disconnect --repo O/R --yes` deletes the
+webhook again.
+
+Each hook keeps a log of its last 100 deliveries, at most a week old: when,
+the event and delivery id, the size, the answer, and why (`fired`,
+`filtered`, `nudged`, `ping`, `duplicate`, `unsigned`, `stale`, `rate`,
+`queue_full`).
+It never keeps a body or a header. `hooks show` prints the last ten.
+
+The built-in `main-ci` sample is the example above, plus one run per
+commit within two minutes and no run for failures over an hour old.
 
 ## Reusable inputs (`accepts` / `for_each`) and `batch = true`
 
@@ -588,8 +701,9 @@ sheprd-automate status
 
 The daemon starts by itself once there is something to run: `approve`,
 `run-now` and `repo add` (for a repository with scripts) start it when none
-is running, and Sheprd starts it on any host that lists scripts with no
-daemon up, retrying at most every five minutes. It rescans scripts every 30
+is running, as do `hooks github connect` and `hooks github add` with `--yes`,
+and Sheprd starts it on any host that lists scripts or connected repositories
+with no daemon up, retrying at most every five minutes. It rescans scripts every 30
 seconds. A script runs only once it is
 approved on that host, and only in the exact text approved: any change,
 including one a `git pull` brings in, waits for approval again. A person
@@ -609,6 +723,10 @@ hostile agent: an agent with a shell could run commands directly.
 | `pause\|resume SCRIPT\|--all`, `disable\|enable SCRIPT` | Stop or restart scheduling |
 | `runs [SCRIPT]`, `runs show RUN`, `log RUN [--step N]` | Runs, a run's steps, a step's full output |
 | `stop RUN` | Stop a running run |
+| `hooks [list]`, `hooks show\|forget SCRIPT --trigger NAME` | The URL paths of `on_webhook` triggers; `show` adds the secret, `forget` retires a URL for good |
+| `hooks rotate SCRIPT --trigger NAME [--secret]` | A new URL (and secret) for a trigger; the old one stops at once, and its GitHub webhook is updated in place |
+| `hooks github add\|remove SCRIPT --trigger NAME [--repo O/R] [--yes]`, `hooks github list --repo O/R`, `hooks github remove --repo O/R ID [--yes]` | Make, repair or delete a trigger's repository webhook with `gh`, or list a repository's by computer; without `--yes`, only say what would change |
+| `hooks github connect\|disconnect --repo O/R [--yes]`, `hooks github status [--repo O/R]` | Give a repository its own webhook, so Sheprd follows its pull requests and CI within seconds without a script, or delete it; `status` tells `connected` from `waiting` and the time of the last delivery |
 | `usage [SCRIPT] [--since 24h\|7d\|30d\|all] [--by script\|run\|step]` | Tokens, CPU and memory |
 | `log --daemon [--lines N] [--follow]` | The daemon's own log |
 | `start`, `shutdown`, `install-service`, `uninstall-service` | The daemon itself |

@@ -100,7 +100,9 @@ sizes, never content) and where to report abuse.
   then, and before the OpenPGP subkey expires on 2030-12-25.
 - **Removing a relay** is `just relays-remove`. Users who added it keep
   it until they remove it, so keep it running for a while after.
-- **Abuse.** Ban ranges by hand in `/opt/sheprd-relay/bans/list`.
+- **Abuse.** Ban ranges by hand in `/opt/sheprd-relay/bans/list`. Web
+  shares are not on yet: the [runbook](web-share-runbook.md) turns them on
+  and takes one host down (`bans/web-hosts`).
 
 ## Later
 

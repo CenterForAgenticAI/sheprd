@@ -171,6 +171,7 @@ fn remote_edits_write_what_loading_reads() -> anyhow::Result<()> {
                 "https://eu.example.org/relay".into(),
             ]),
             web_share: false,
+            webhooks: false,
         }
     );
     // Removing the last relay leaves an empty list, not a stale one, and

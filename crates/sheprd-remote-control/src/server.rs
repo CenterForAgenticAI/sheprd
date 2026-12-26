@@ -215,8 +215,7 @@ pub async fn run(options: Options) -> Result<()> {
     let load = crate::load::start(load_history.clone());
     // Kept even with no relay set, for ones another computer shares later.
     // Only a computer told to listen on relays fails without its keys.
-    let web_share = options
-        .web_share
+    let web_share = (options.web_share || options.webhooks)
         .then(|| {
             let directory = match &options.acme_directory {
                 Some(url) => crate::web_share::Directory {
@@ -225,7 +224,21 @@ pub async fn run(options: Options) -> Result<()> {
                 },
                 None => crate::web_share::Directory::lets_encrypt(),
             };
-            crate::web_share::WebShare::load(&options.state_dir, directory)
+            let serves = crate::web_share::Serves {
+                ui: options.web_share,
+                hooks: if options.webhooks {
+                    Some(
+                        options
+                            .hooks_socket
+                            .clone()
+                            .or_else(sheprd_client::local_path::automate_hooks_socket)
+                            .ok_or(crate::web_share::Error::NoHooksSocket)?,
+                    )
+                } else {
+                    None
+                },
+            };
+            crate::web_share::WebShare::serving(&options.state_dir, directory, serves)
         })
         .transpose()?
         .map(Arc::new);
@@ -379,6 +392,7 @@ pub async fn run(options: Options) -> Result<()> {
     tokio::spawn(crate::fleet::grants::follow(state.clone()));
     if let Some(fleet) = state.fleet.clone() {
         tokio::spawn(crate::fleet::removals::flood(fleet.clone()));
+        tokio::spawn(crate::fleet::hook_labels::run(state.clone(), fleet.clone()));
         tokio::spawn(crate::fleet::spread::run(fleet));
     }
     tokio::spawn(web::follow_favorite_boot(state.clone()));
