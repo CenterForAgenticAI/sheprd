@@ -49,6 +49,14 @@ pub(crate) fn takes_finds(program: &Path) -> bool {
     sheprd_client::agent_choice::offers(program, sheprd_chat_protocol::find::FILE_OPTION)
 }
 
+mod watch;
+pub(crate) use watch::Launched;
+
+/// The most bytes a line typed into a new pane may hold with its Enter. Until
+/// the pane's shell reads keys itself, the terminal keeps the line, and macOS
+/// drops what is past 1024 bytes, so the shell would run a cut command.
+pub(crate) const MAX_TYPED_LINE: usize = 1024;
+
 /// How long a start may wait for the daemon to make its tab.
 const DEADLINE: Duration = Duration::from_secs(15);
 
@@ -271,6 +279,11 @@ pub(crate) fn tab_params(
 #[derive(Debug)]
 pub(crate) struct Starting {
     agent: Agent,
+    /// The settings the chat copies from another, and who asked for it, so a
+    /// retry starts the same chat.
+    carry: Option<Settings>,
+    creator: Option<sheprd_chat_protocol::EndpointId>,
+    task: Option<String>,
     /// The brief the chat starts with, whose file its line names.
     brief: Option<super::brief::Brief>,
     /// Return this entry to its original host if the launch line cannot be sent.
@@ -625,6 +638,9 @@ impl SheprdWindow {
         self.chats.last_started = Some(agent);
         self.chats.starting = Some(Starting {
             agent,
+            carry: carry.cloned(),
+            creator: self.chats.creator.clone(),
+            task: self.chats.home.task.clone(),
             brief: self.chats.brief.clone(),
             reopen: reopen.map(|tab| (crate::browser::scope(endpoint), tab.clone())),
             resume: self.chats.resume.clone(),
@@ -798,6 +814,12 @@ impl SheprdWindow {
                 starting.resume.as_ref(),
             )
         };
+        if line.len() >= MAX_TYPED_LINE {
+            tracing::warn!(
+                bytes = line.len(),
+                "A new chat's line may be cut before its shell reads it"
+            );
+        }
         if starting.focus {
             match self.type_script_line(&starting.boot, &pane, &line) {
                 Ok(()) => {
@@ -808,6 +830,7 @@ impl SheprdWindow {
                         "Typed a new chat's line into its tab"
                     );
                     self.navigate_endpoint(&starting.endpoint_id, NavigationTarget::Tab(&tab), cx);
+                    self.watch_chat_start(starting, pane);
                     cx.notify();
                 }
                 Err(error) => {
@@ -842,6 +865,7 @@ impl SheprdWindow {
                     remote,
                     "Typed a new chat's line into its background tab"
                 );
+                let _ = this.update(cx, |this, _| this.watch_chat_start(starting, pane));
             }
             Err(error) => {
                 tracing::warn!(
