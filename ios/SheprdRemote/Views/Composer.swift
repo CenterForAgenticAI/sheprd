@@ -220,7 +220,6 @@ struct Composer: View {
             if !chrome.typing || !draft.isEmpty, let nextStep, case let suggestions = remaining(nextStep), !suggestions.isEmpty {
                 NextStepCard(
                     suggestions: suggestions,
-                    asks: nextStep.asks && suggestions.first?.id == NextStep.yes,
                     adding: !draft.isEmpty,
                     send: { sendNext($0) },
                     edit: { editNext($0, of: nextStep) },

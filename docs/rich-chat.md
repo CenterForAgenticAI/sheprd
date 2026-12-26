@@ -1375,19 +1375,18 @@ The rule for a line
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
 
-A reply that has no `::next` lines and ends with a question offers **Yes**,
-with a thumbs-up, so answering takes one tap. The question counts when the
-reply's last line of prose outside code ends with `?` (or `？`), perhaps
-inside emphasis, parentheses or quotes. A bubble's text counts, without its
-closing `:::`. Blank lines and directive lines such as `::wizz` after it do
-not matter, but a fenced or indented code block or an interaction block
-after it means no Yes. Yes
-comes before the computer's live suggestions, and dismissing it works like
-any other suggestion. The agent's own `::next` lines replace it, so an agent
-asking "A or B?" should offer those choices. [Auto](#auto) never sends Yes
-on its own, a finished turn's push does not offer it, and `/suggestions`
-does not list it. The rule for a line is `next_step::question`, mirrored by
-the iOS and Android apps.
+When a reply ends with a question, the agent gives its likely answers as
+`::next` lines, the one it recommends first, such as `::next Yes, start with
+step 1` and `::next No, leave it as it is`, or one line per choice. The app
+never makes up an answer: a question without `::next` lines offers none.
+Answers come before the computer's live suggestions, which otherwise lead.
+The question counts when the reply's last line of prose outside code ends
+with `?` (or `？`), perhaps inside emphasis, parentheses or quotes. A
+bubble's text counts, without its closing `:::`. Blank lines and directive
+lines such as `::wizz` after it do not matter, but a fenced or indented code
+block or an interaction block after it does. [Auto](#auto) never sends an
+answer. The rule for a line is `next_step::question`, mirrored by the iOS
+and Android apps.
 
 On desktop, type `/suggestions` and press Enter to revisit up to 100 distinct
 suggestions from this chat's loaded messages, newest replies first. They
@@ -1591,7 +1590,8 @@ A prompt from a client that shows a [suggested next
 message](#suggested-next-message) as a button carries `suggests` in its
 origin, which the remote control daemon also keeps from the phone's claimed
 origin. Its note then holds `suggest.md`, before any `spoken.md`, asking the
-agent for a `::next` line when the next message is obvious. It goes with
+agent for a `::next` line when the next message is obvious, and for the
+likely answers when it asks a question. It goes with
 every such message, since the person may switch to a client without the
 button at any message. An older client omits the field and its agent is
 never asked.

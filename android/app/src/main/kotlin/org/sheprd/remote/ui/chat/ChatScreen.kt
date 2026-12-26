@@ -772,7 +772,7 @@ fun ChatScreen(
                     if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
                     // Typing hides them, except the ones left to add to a draft made of them.
                     val nextCard = nextStep?.takeIf { !sending && nextSuggestions.isNotEmpty() && (!typing || adding != null) }
-                        ?.let { NextCard(it, nextSuggestions, it.asks && nextSuggestions.first() == offered.first(), adding != null) }
+                        ?.let { NextCard(it, nextSuggestions, adding != null) }
                     ComposerReveal(nextCard) { card ->
                         val shownNext = card.offer
                         val dismiss = {
@@ -780,7 +780,6 @@ fun ChatScreen(
                         }
                         NextStepSuggestions(
                             suggestions = card.suggestions,
-                            asks = card.asks,
                             adding = card.adding,
                             onSend = { step ->
                                 if (draft.isNotBlank() || sending) return@NextStepSuggestions

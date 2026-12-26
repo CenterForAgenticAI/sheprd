@@ -30,7 +30,6 @@ import org.sheprd.remote.ui.design.rememberReduceMotion
 internal data class NextCard(
     val offer: NextStep,
     val suggestions: List<NextSuggestion>,
-    val asks: Boolean,
     val adding: Boolean,
 )
 
