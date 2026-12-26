@@ -136,9 +136,16 @@ pub async fn run(options: Options) -> Result<()> {
     // Relays may be shared with this computer while it runs, so loopback,
     // where relay sessions are served, is always certified.
     let relayed = true;
+    // On macOS a second mDNS responder beside mDNSResponder is invisible
+    // to browsers on the same Mac; there Sheprd's `herdr-nearby` helper
+    // registers the service through the system while the pairing dialog is
+    // open.
+    let advertise = options.bonjour && !cfg!(target_os = "macos");
+    let computer = options.name.clone().unwrap_or_else(options::computer_name);
+    let advertised_host = advertise.then(|| bonjour::host_name(&computer));
     let (authority, resolver, names) = match &options.certificate {
         Certificate::Own => {
-            let names = Names::current().bound_to(bind);
+            let names = current_names(bind, advertised_host.as_deref());
             let authority = Authority::load_or_create(&options.state_dir)?;
             let resolver =
                 Resolver::issue(&authority, certified(&names, relayed), SystemTime::now())?;
@@ -251,7 +258,7 @@ pub async fn run(options: Options) -> Result<()> {
         chat_moves: Default::default(),
         continuations: Default::default(),
         creations: Default::default(),
-        computer: options.name.clone().unwrap_or_else(options::computer_name),
+        computer,
         connected: Mutex::new(HashMap::new()),
         demo: options.demo,
         drivers: Default::default(),
@@ -394,14 +401,11 @@ pub async fn run(options: Options) -> Result<()> {
             resolver.clone(),
             bind,
             relayed,
+            advertised_host,
         ));
     }
     tokio::spawn(expire(state.clone(), options.device_idle));
-    // On macOS a second mDNS responder beside mDNSResponder is invisible
-    // to browsers on the same Mac and contends for its host name; there
-    // Sheprd's `herdr-nearby` helper registers the service through the
-    // system while the pairing dialog is open.
-    if options.bonjour && !cfg!(target_os = "macos") {
+    if advertise {
         tokio::spawn(bonjour::advertise(state.clone(), stopped.clone()));
     }
     let router = web::router(state.clone());
@@ -549,12 +553,33 @@ fn certified(advertised: &Names, relayed: bool) -> Names {
     }
 }
 
+/// This computer's names on `bind`. While the daemon advertises over Bonjour
+/// they include `advertised_host`, the name it answers for, so a phone still
+/// has a name to reconnect by where no system responder answers for
+/// `HOSTNAME.local`, which stays listed for phones already paired with it.
+/// Blocking but quick.
+fn current_names(bind: IpAddr, advertised_host: Option<&str>) -> Names {
+    let mut names = Names::current();
+    if let Some(host) = advertised_host {
+        names.add_dns(host);
+    }
+    names.bound_to(bind)
+}
+
 /// Adds certificates for new addresses and renews existing ones independently.
-async fn watch_addresses(state: Arc<State>, resolver: Arc<Resolver>, bind: IpAddr, relayed: bool) {
+async fn watch_addresses(
+    state: Arc<State>,
+    resolver: Arc<Resolver>,
+    bind: IpAddr,
+    relayed: bool,
+    advertised_host: Option<String>,
+) {
     let mut ticker = tokio::time::interval(ADDRESS_CHECK);
     loop {
         ticker.tick().await;
-        let Ok(names) = tokio::task::spawn_blocking(move || Names::current().bound_to(bind)).await
+        let host = advertised_host.clone();
+        let Ok(names) =
+            tokio::task::spawn_blocking(move || current_names(bind, host.as_deref())).await
         else {
             continue;
         };
