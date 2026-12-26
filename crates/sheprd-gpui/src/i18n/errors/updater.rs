@@ -74,6 +74,7 @@ impl Localize for Error {
             Self::MissingPolicyKit => fl!("error-updater-missing-policy-kit"),
             Self::PackageCommand { .. } => fl!("error-updater-package-command"),
             Self::PackageAuthorization => fl!("error-updater-package-authorization"),
+            Self::AuthorizationTimeout => fl!("error-updater-authorization-timeout"),
             Self::PackageElevation => fl!("error-updater-package-elevation"),
             Self::UnsafePackageHelper => fl!("error-updater-unsafe-package-helper"),
             Self::PackageVersion => fl!("error-updater-package-version"),

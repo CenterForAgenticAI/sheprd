@@ -61,15 +61,50 @@ pub enum SettingsOp {
     /// `confirmed` says the user approved it in another Sheprd that reaches
     /// this machine (`sheprd host update` there); a caller in a Herdr pane
     /// or terminal of this app cannot confirm it.
+    /// `password`, from that Sheprd's user, authorizes a Linux package
+    /// install in place of the system authentication prompt no one may be
+    /// at; `remember` asks this computer not to ask again for Sheprd updates.
     InstallUpdate {
         #[serde(default)]
         confirmed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password: Option<UpdatePassword>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remember: bool,
     },
     /// The integrations Herdr offers the selected host.
     Integrations,
     /// The locale the windows show, and what chose it. Changing the
     /// `language` setting is a file edit the command line makes itself.
     Language,
+}
+
+/// The account password that authorizes a Linux package update. Never
+/// shown in logs, and wiped when dropped.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct UpdatePassword(String);
+
+impl UpdatePassword {
+    pub fn new(password: String) -> Self {
+        Self(password)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for UpdatePassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UpdatePassword(..)")
+    }
+}
+
+impl Drop for UpdatePassword {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
 }
 
 impl SettingsOp {

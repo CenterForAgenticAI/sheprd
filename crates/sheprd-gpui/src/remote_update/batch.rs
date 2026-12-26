@@ -223,7 +223,7 @@ fn remote_host_status(host: &HostUpdate) -> Option<FleetHostStatus> {
     let remote = remote?;
     let state = match remote.phase {
         Phase::Offered => FleetHostUpdateState::UpdateAvailable,
-        Phase::Working => FleetHostUpdateState::Updating,
+        Phase::Working | Phase::Authorizing | Phase::Rejected => FleetHostUpdateState::Updating,
         Phase::Current => FleetHostUpdateState::UpToDate,
         Phase::Failed => FleetHostUpdateState::Failed,
         Phase::Off | Phase::Idle => FleetHostUpdateState::Unknown,
@@ -316,7 +316,9 @@ fn classify_remote(host: &HostUpdate, include_missing: bool) -> RemoteVerdict {
                 latest: None,
                 offered: false,
             }),
-            Phase::Working => RemoteVerdict::Skipped("already updating".into()), // i18n: data
+            Phase::Working | Phase::Authorizing | Phase::Rejected => {
+                RemoteVerdict::Skipped("already updating".into()) // i18n: data
+            }
             Phase::Off => RemoteVerdict::Skipped(
                 host.note()
                     .unwrap_or_else(|| "updates are off in that build".into()), // i18n: data
@@ -395,7 +397,7 @@ fn candidate_rank(host: &HostUpdate) -> u8 {
         return 6;
     }
     match &host.read {
-        Some(Ok(remote)) if remote.phase == Phase::Working => 5,
+        Some(Ok(remote)) if remote.phase.busy() => 5,
         Some(Ok(remote)) if remote.phase == Phase::Offered => 4,
         Some(Ok(remote)) if remote.phase != Phase::Off => 3,
         Some(Ok(_)) => 2,
