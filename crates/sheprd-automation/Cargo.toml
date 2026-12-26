@@ -16,6 +16,7 @@ default = ["engine"]
 # The remote host verifies scripts and destinations but delegates planning
 # to sheprd-automate. Static Linux hosts have no C++ runtime for Luau.
 client = [
+    "dep:percent-encoding",
     "dep:sheprd-chat-protocol",
     "dep:serde_json",
     "dep:sha2",
@@ -28,6 +29,7 @@ sheprd-chat-protocol = { optional = true, workspace = true }
 sheprd-luau = { optional = true, workspace = true }
 jiff      = { optional = true, workspace = true }
 mlua      = { optional = true, workspace = true }
+percent-encoding = { optional = true, workspace = true }
 serde.workspace     = true
 serde_json = { optional = true, workspace = true }
 sha2      = { optional = true, workspace = true }

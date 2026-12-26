@@ -401,6 +401,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) notes_width: crate::panel_resize::PanelWidth,
     /// Which notice cards had lines too long for their row when last laid out.
     pub(crate) notice_overflow: std::rc::Rc<config_diagnostic::Overflow>,
+    /// What GitHub webhooks say changed; see `nudges`.
+    pub(crate) nudges: sheprd_chat_protocol::nudge::Reader,
     pub(crate) options: ConnectOptions,
     /// Orchestrator views' requests, acted on at the next tick.
     pub(crate) orchestrator_events: Vec<(crate::orchestrator::ViewId, crate::orchestrator::Event)>,

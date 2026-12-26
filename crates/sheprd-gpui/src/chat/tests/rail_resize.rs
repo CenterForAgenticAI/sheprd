@@ -16,6 +16,7 @@ fn shell() -> ServerMessage {
         call_id: "shell".into(),
         detail: None,
         finished_ms: None,
+        hidden_steps: Vec::new(),
         kind: ActivityKind::Shell,
         label: "npm run dev".into(),
         started_ms: now_ms(),

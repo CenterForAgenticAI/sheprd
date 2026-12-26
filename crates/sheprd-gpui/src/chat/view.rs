@@ -42,6 +42,8 @@ mod pane_menu;
 mod panels;
 mod pinned;
 mod poll;
+mod queue;
+pub(crate) use queue::QueueOpen;
 pub(crate) mod rail;
 mod resume;
 mod rich;
@@ -59,6 +61,7 @@ mod text;
 mod tool_pane;
 mod uploads;
 pub(crate) mod viewer;
+mod webhook;
 mod widgets;
 mod working;
 

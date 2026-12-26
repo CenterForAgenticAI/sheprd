@@ -54,6 +54,7 @@ fn seed_network_state(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
                 relays,
                 shares: Default::default(),
                 web: None,
+                hooks: None,
             })),
             Some(vec![RemoteDevice {
                 id: DeviceId("phone1".into()),

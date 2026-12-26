@@ -84,6 +84,7 @@ fn remote_replies_round_trip() {
                 voice_asks: 0,
                 shares: Default::default(),
                 web: None,
+                hooks: None,
                 relays: Default::default(),
             })),
             error: None,

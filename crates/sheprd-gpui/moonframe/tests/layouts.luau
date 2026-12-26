@@ -1,5 +1,5 @@
 -- Exercises the 12 deduplicated Moonframe layouts, the top-right live Layout Switcher,
--- Customize visibility toggles, and the Mobile Agent View (T3-inspired) active/settled workflow.
+-- Customize visibility toggles, and the Agent View (T3-inspired) active/settled workflow.
 
 local sample_app = {
 	sheprd_theme = {
@@ -78,11 +78,15 @@ return mod {
 	view = function()
 		-- Verify main shell switches across all 12 layouts and customizes enabled visibility
 		local st = shell.init(nil)
-		assert(st.window_layout == "settled_stream")
+		assert(st.window_layout == "classic")
+		-- An Agent View saved before anyone picked one opens as Classic; a picked one stays.
+		assert(shell.init({ window_layout = "settled_stream" }).window_layout == "classic")
+		shell.update(st, { set_window_layout = "settled_stream" })
+		assert(shell.init(st).window_layout == "settled_stream")
 		shell.update(st, { toggle_layout_menu = true })
 		local pop = shell.view(st, sample_app)
 		assert(has_text(pop, "Window Layout"))
-		assert(has_text(pop, "Mobile Agent View"))
+		assert(has_text(pop, "Agent View"))
 
 		shell.update(st, { toggle_layout_customize = true })
 		shell.update(st, { preset_layouts = "top3" })
@@ -198,7 +202,7 @@ return mod {
 		local _, del_fx = shell.update(st, { delete_custom_layout = "deep-review", id = "custom:deep-review" })
 		assert(del_fx and del_fx[1].to == "provider:sheprd_layouts" and del_fx[1].msg.delete == "deep-review")
 
-		-- Verify Mobile Agent View settle/wake behavior
+		-- Verify Agent View settle/wake behavior
 		local ss = settled.init(nil)
 		local v1 = settled.view(ss, sample_app)
 		assert(has_text(v1, "Dim untouched sessions"))

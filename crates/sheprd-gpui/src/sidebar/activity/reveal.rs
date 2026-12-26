@@ -5,10 +5,12 @@
 //! Pull requests and Issues once a project's remote is on a forge or the
 //! list holds one, Security
 //! once a repository has an alert or report, Automations once a host has a
-//! script or a run, Ports once the user serves one, Usage once a plan shows
-//! numbers, Traces once an agent session is indexed, Pods as soon as its
-//! lab is on, and Library once anything was shared. A section the user ever opened keeps its icon, as
-//! does the one on show, so nothing they use moves away when it empties.
+//! script or a run, Webhooks once this computer receives them or a host has
+//! one on GitHub, Ports once the user serves one, Usage once a plan shows
+//! numbers, Traces once an agent session is indexed, Pods as soon as its lab
+//! is on, and Library once anything was shared. A section the user ever
+//! opened keeps its icon, as does the one on show, so nothing they use moves
+//! away when it empties.
 //!
 //! This only decides the icons. Whether a section exists at all, which the
 //! palette, links, `sheprd ui panel`, and the background reads that fill it
@@ -84,6 +86,15 @@ impl SheprdWindow {
                 .iter()
                 .filter_map(|host| host.status())
                 .any(|status| !status.scripts.is_empty() || !status.runs.is_empty()),
+            ActivityPanel::Webhooks => {
+                self.config.remote.webhooks
+                    || self
+                        .automations
+                        .hosts
+                        .iter()
+                        .filter_map(|host| host.status())
+                        .any(|status| status.webhooks.iter().any(|hook| hook.repo.is_some()))
+            }
             // With the count off nothing scans while the section is hidden,
             // so the icon cannot wait for a server; it stays.
             ActivityPanel::Ports => {

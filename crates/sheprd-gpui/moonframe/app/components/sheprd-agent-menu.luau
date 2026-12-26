@@ -1,4 +1,4 @@
--- An agent row with the Mobile Agent View's right-click menu, laid out as the
+-- An agent row with the Agent View's right-click menu, laid out as the
 -- worktree's: three large tiles (Settle, or Active for a settled one, Spaces,
 -- Open) over rows for Favorites and Agent Actions. Each pick goes to the
 -- drawing mod as `{ menu_pick = id }`.
@@ -85,7 +85,7 @@ return component {
 	category = "Sheprd",
 	icon = "ellipsis",
 	description = "Wraps an agent row with its right-click menu: Settle or Activate, Spaces and Open tiles, then Favorites and Agent Actions.",
-	when = "Around each agent row of the Mobile Agent View and the 3-Pane agent list.",
+	when = "Around each agent row of the Agent View and the 3-Pane agent list.",
 	props = {
 		["open"] = "whether the menu shows",
 		["settled"] = "whether the agent is settled, which offers Activate",

@@ -59,6 +59,15 @@ impl SheprdWindow {
                 .child(row)
                 .into_any_element();
         }
+        if let Some(source) = self.render_chat_webhook(pane_id, index, cx) {
+            row = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(source)
+                .child(row)
+                .into_any_element();
+        }
         // A device or virtual machine the chat used shows under the call that
         // used it.
         for viewer in [

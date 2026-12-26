@@ -8,6 +8,7 @@
 use super::{Heading, LINE, ROWS, chat_rail_badge, chat_section_rows};
 use crate::{
     SheprdWindow,
+    automations::{WebhookLink, ago, unix_now},
     chat::{Surface, chats::ChatPane, rail_folds::RailSection},
     config::corners,
     i18n::fl,
@@ -170,6 +171,23 @@ impl SheprdWindow {
             .unwrap_or_default()
     }
 
+    /// That the pull request follows GitHub within seconds, when its
+    /// repository tells this computer; nothing when it is read on a timer.
+    fn render_rail_pull_freshness(&self, repo: &str) -> Option<Div> {
+        let said = match self.repository_link(repo)? {
+            WebhookLink::Live(at) => fl!("chat-rail-pull-live", ago = ago(at, unix_now())),
+            WebhookLink::Waiting => fl!("chat-rail-pull-live-waiting"),
+            WebhookLink::Stopped | WebhookLink::Polled => return None,
+        };
+        Some(
+            div()
+                .debug_selector(|| "chat-rail-pull-live".into())
+                .text_size(self.chat_small_text() * 0.92)
+                .text_color(rgb(self.theme.muted))
+                .child(said),
+        )
+    }
+
     pub(super) fn render_chat_rail_pull_requests(
         &self,
         chat: &ChatPane,
@@ -284,6 +302,10 @@ impl SheprdWindow {
                     .gap(px(6.))
                     .child(title_row)
                     .children(details)
+                    .children(
+                        own.then(|| self.render_rail_pull_freshness(&pull.repo))
+                            .flatten(),
+                    )
                     .into_any_element()
             })
             .collect::<Vec<_>>();

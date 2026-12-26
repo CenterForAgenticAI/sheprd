@@ -14,8 +14,8 @@
 //! not it offers the button. Each reader of a reply skips code fences
 //! itself; this is the rule for one line outside them.
 //!
-//! A reply that suggests nothing and ends with a question offers [`YES`]
-//! instead, so a yes-or-no answer is one tap away ([`Question`]).
+//! When a reply ends with a question ([`Question`]), its suggestions are
+//! the answers the agent offers, and come before a client's own.
 
 use crate::directive::{self, Directive};
 
@@ -69,10 +69,6 @@ pub fn collect<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     }
     steps
 }
-
-/// What a reply offers when it suggests nothing itself and ends with a
-/// question ([`Question`]).
-pub const YES: &str = "Yes";
 
 /// Closing marks that may follow a question's mark at a line's end:
 /// emphasis, a closing parenthesis, and closing quotes.

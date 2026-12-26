@@ -2,9 +2,7 @@
 //! composer: a click sends one, a hold or Alt-click starts a draft,
 //! subsequent clicks add to it, and ✕ puts them all away until the next reply. The
 //! one chip to continue with has no ✕: typing puts it away. A suggestion
-//! naming a text shortcut shows its title and sends its text. A reply
-//! that suggests nothing and ends with a question offers Yes, with a
-//! thumbs-up, ahead of the rest.
+//! naming a text shortcut shows its title and sends its text.
 
 mod hover;
 
@@ -150,7 +148,7 @@ impl SheprdWindow {
             return None;
         }
         let live = self.chat_recommendations(chat, cx);
-        let (mut offer, mut chips) = current(
+        let (offer, mut chips) = current(
             chat.session.transcript(),
             chat.next.dismissed,
             &chat.next.hidden_hints,
@@ -161,7 +159,6 @@ impl SheprdWindow {
             if draft.entry != offer.entry {
                 return None;
             }
-            offer.asks &= chips.first().is_some_and(|chip| draft.remaining(chip));
             chips.retain(|chip| draft.remaining(chip));
         }
         let keys = live.hints.into_iter().map(|hint| hint.key).collect();
@@ -191,7 +188,6 @@ impl SheprdWindow {
         let dismissed_in = pane_id.clone();
         let entry = offer.entry;
         let continues = offer.continues;
-        let asks = offer.asks;
         let switch =
             (!adding && auto == Phase::Off).then(|| self.render_chat_autopilot_switch(chat, cx));
         let all = (chips.len() > 1).then(|| {
@@ -239,17 +235,6 @@ impl SheprdWindow {
                 .text_size(small)
                 .text_color(rgb(ink))
                 .cursor_pointer()
-                // The answer to the reply's question, Yes, wears a thumbs-up.
-                .when(asks && main, |button| {
-                    button.child(
-                        svg()
-                            .path("icons/thumbs-up.svg")
-                            .debug_selector(|| "chat-next-yes".into())
-                            .flex_none()
-                            .size(small)
-                            .text_color(rgb(ink)),
-                    )
-                })
                 .when(chip.shortcut.is_some(), |button| {
                     button.child(
                         svg()
@@ -326,19 +311,16 @@ impl SheprdWindow {
         }
         Some(
             row.children(switch)
-                // Yes answers the reply's question and needs no "Next".
-                .when(adding || !asks, |row| {
-                    row.child(
-                        div()
-                            .text_size(small)
-                            .text_color(rgb(theme.subtext()))
-                            .child(if adding {
-                                fl!("chat-next-add")
-                            } else {
-                                fl!("chat-next-label")
-                            }),
-                    )
-                })
+                .child(
+                    div()
+                        .text_size(small)
+                        .text_color(rgb(theme.subtext()))
+                        .child(if adding {
+                            fl!("chat-next-add")
+                        } else {
+                            fl!("chat-next-label")
+                        }),
+                )
                 .children(chips)
                 .children(all)
                 .child(dismiss)

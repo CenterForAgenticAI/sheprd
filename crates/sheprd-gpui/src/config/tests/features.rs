@@ -17,7 +17,9 @@ fn every_listed_feature_reads_its_own_key() -> anyhow::Result<()> {
         let value = !defaults.enabled(feature);
         let config = Config::parse(&format!("[features]\n{} = {value}", feature.key()))?;
         for &other in Feature::ALL {
-            let expected = if other == feature {
+            // The Moonframe window brings its layout switcher along.
+            let follows = feature == Feature::MoonframeWindow && other == Feature::MoonframeLayouts;
+            let expected = if other == feature || follows {
                 value
             } else {
                 defaults.enabled(other)
@@ -48,7 +50,10 @@ fn the_moonframe_window_requires_opt_in() -> anyhow::Result<()> {
     assert!(!Config::parse("[features]")?.features.moonframe_window);
     let config = Config::parse("[features]\nmoonframe_window = true")?;
     assert!(config.features.moonframe_window);
-    assert!(!config.features.moonframe_layouts);
+    assert!(config.features.moonframe_layouts);
+    let without = Config::parse("[features]\nmoonframe_window = true\nmoonframe_layouts = false")?;
+    assert!(!without.features.moonframe_layouts);
+    assert!(!Config::parse("")?.features.moonframe_layouts);
     assert!(!config.features.moonframe_tools);
     let layouts = Config::parse("[features]\nmoonframe_layouts = true")?;
     assert!(layouts.features.moonframe_layouts);

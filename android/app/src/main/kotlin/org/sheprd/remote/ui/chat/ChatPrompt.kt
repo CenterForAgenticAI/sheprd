@@ -23,11 +23,16 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import org.sheprd.model.AutomaticUpdate
 import org.sheprd.remote.ui.components.copyText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ChatPrompt(text: String) {
+internal fun ChatPrompt(
+    text: String,
+    guest: Boolean = false,
+    update: AutomaticUpdate? = if (guest) null else AutomaticUpdates.of(text),
+) {
     val context = LocalContext.current
     var actions by remember(text) { mutableStateOf(false) }
     val hold = if (text.isBlank()) Modifier else Modifier
@@ -43,11 +48,15 @@ internal fun ChatPrompt(text: String) {
         shape = MaterialTheme.shapes.large,
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            modifier = Modifier.fillMaxWidth().then(hold).padding(14.dp),
-        )
+        if (update != null) {
+            AutomaticUpdateContent(update, text, Modifier.padding(14.dp), onLongClick = { actions = true })
+        } else {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.fillMaxWidth().then(hold).padding(14.dp),
+            )
+        }
     }
     if (actions) {
         ModalBottomSheet(onDismissRequest = { actions = false }) {

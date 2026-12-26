@@ -155,6 +155,7 @@ fn only_subagents_from_the_delegating_turn_count() {
         call_id: "tool-1".into(),
         detail: None,
         finished_ms: None,
+        hidden_steps: Vec::new(),
         kind: ActivityKind::Subagent,
         label: "Parser".into(),
         started_ms: 90,

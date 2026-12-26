@@ -52,8 +52,10 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  own HTTPS at SHARE.HOST.ZONE, which this relay
                                  answers DNS for. Delegate ZONE here with an NS
                                  record. Off without it.
-  --web-zone-isolated            Confirm that *.ZONE is on the Public Suffix
-                                 List so browsers keep shares' cookies apart.
+  --web-zone-isolated            Confirm that the Public Suffix List makes each
+                                 HOST.ZONE its own site, so browsers keep shares'
+                                 cookies apart: ZONE matches a rule there, such as
+                                 *.PARENT, and the change has reached browsers.
                                  Required with --web-zone.
   --web-listen ADDRESS           TCP for web shares, routed by TLS server name
                                  (default 127.0.0.1:8444; clients reach it on 443)
@@ -64,6 +66,9 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  clients reach it on 53)
   --web-address IPS              The addresses names in the zone resolve to,
                                  comma-separated: this relay's public IPv4 and IPv6
+  --web-block-file FILE          Turn off the web shares of the hosts in this file:
+                                 one host label, share name or URL per line, #
+                                 comments allowed; re-read every 30 s
   --max-web-hosts N              Listeners with web shares enabled at once
                                  (default 32)
   --max-acme-hosts-per-week N    Distinct hosts allowed to publish a DNS-01
@@ -203,6 +208,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("share-viewer", Kind::Text),
     ("total-bandwidth", Kind::Bytes),
     ("web-address", Kind::Text),
+    ("web-block-file", Kind::File),
     ("web-dns", Kind::Address),
     ("web-fallback", Kind::Text),
     ("web-listen", Kind::Address),
@@ -262,6 +268,9 @@ pub struct Options {
     pub quic_port: Option<u16>,
     /// The addresses names in the web zone resolve to.
     pub web_addresses: Vec<std::net::IpAddr>,
+    /// A file of hosts whose web shares are turned off, re-read every 30
+    /// seconds.
+    pub web_block_file: Option<PathBuf>,
     /// Where the web zone's DNS answers, or `None` when it is off.
     pub web_dns: Option<SocketAddr>,
     /// Where TLS for names outside the web zone goes: `HOST:PORT`,
@@ -271,8 +280,9 @@ pub struct Options {
     pub web_listen: SocketAddr,
     /// The zone web shares are reached under; without it, they are off.
     pub web_zone: Option<crate::web_share::Zone>,
-    /// Operator confirms `*.ZONE` is on the Public Suffix List so browsers
-    /// keep shares' cookies apart; required with `web_zone`.
+    /// Operator confirms the zone is a public suffix (a `*.PARENT` rule, for
+    /// Sheprd's relays) so browsers keep hosts' cookies apart; required with
+    /// `web_zone`.
     pub web_zone_isolated: bool,
 }
 
@@ -298,6 +308,7 @@ impl Default for Options {
             quic_identity: None,
             quic_port: None,
             web_addresses: Vec::new(),
+            web_block_file: None,
             web_dns: Some(SocketAddr::from(([127, 0, 0, 1], 5353))),
             web_fallback: None,
             web_listen: SocketAddr::from(([127, 0, 0, 1], 8444)),
@@ -529,6 +540,7 @@ impl Options {
                     .collect::<std::result::Result<_, _>>()
                     .map_err(|_| invalid())?;
             }
+            "web-block-file" => self.web_block_file = Some(PathBuf::from(text)),
             "web-dns" if text == "off" => self.web_dns = None,
             "web-dns" => self.web_dns = Some(text.parse().map_err(|_| invalid())?),
             "web-fallback" => {

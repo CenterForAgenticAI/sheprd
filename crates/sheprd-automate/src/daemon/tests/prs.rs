@@ -433,3 +433,36 @@ fn a_run_that_never_starts_keeps_its_pull_request_for_later() {
     assert!(daemon.live.contains_key(&host.path), "lost the failure");
     settle(&mut daemon, &finished);
 }
+
+#[test]
+fn a_nudge_asks_before_the_minute_is_over_but_never_while_backing_off() {
+    use sheprd_chat_protocol::nudge::{Kind, Nudge, Target};
+    let host = Host::new(NOTIFY);
+    let (mut daemon, _finished) = host.daemon();
+    host.prs(&[(1, "aaa1", "PENDING")]);
+    let nudge = |repo: &str, kind| Nudge::new(repo, kind, Target::Pull(1)).unwrap();
+    poll(&mut daemon, 1_000);
+    let asks = |daemon: &mut Daemon<'_>, now| {
+        daemon.watch_prs(false, now);
+        daemon.pr_polls.is_asking()
+    };
+    // A comment, another repository, or one just asked about: not yet.
+    daemon.pr_polls.nudge(&[nudge("org/app", Kind::Comment)]);
+    assert!(!asks(&mut daemon, 1_020));
+    daemon.pr_polls.nudge(&[nudge("org/other", Kind::Checks)]);
+    assert!(!asks(&mut daemon, 1_020));
+    daemon.pr_polls.nudge(&[nudge("org/app", Kind::Checks)]);
+    assert!(!asks(&mut daemon, 1_014));
+    host.prs(&[(1, "aaa1", "FAILURE")]);
+    poll(&mut daemon, 1_015);
+    assert!(
+        daemon.live.contains_key(&host.path),
+        "the nudge woke nothing"
+    );
+
+    // GitHub refuses: the wait after an error stands.
+    std::fs::write(host.fixture.root().join("prs.json"), "nonsense").unwrap();
+    poll(&mut daemon, 1_060);
+    daemon.pr_polls.nudge(&[nudge("org/app", Kind::Checks)]);
+    assert!(!asks(&mut daemon, 1_080));
+}

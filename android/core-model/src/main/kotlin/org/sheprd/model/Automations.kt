@@ -29,6 +29,7 @@ data class AutomationScript(
     val template: AutomationDraft? = null, val verified: Boolean = false,
     val running: Long? = null, val tokens: Long? = null, val caps: Caps? = null,
     val triggers: List<Trigger>, val last: AutomationRun? = null, val runs: List<AutomationRun> = emptyList(),
+    val webhooks: List<AutomationWebhook> = emptyList(),
 ) {
     @Serializable
     data class Caps(
@@ -57,6 +58,25 @@ data class AutomationScript(
     }
     val next get() = triggers.mapNotNull { it.next }.minOrNull()
     val canRun get() = state == "active" && running == null && plan != null && verified
+}
+
+/** A GitHub webhook that starts one of the script's triggers, shown and never changed from the phone. */
+@Serializable
+data class AutomationWebhook(
+    val trigger: String, val state: String, val repo: String? = null, val last: Long? = null,
+    val deliveries: List<Delivery> = emptyList(),
+) {
+    /** [tone] is `done`, `working`, `blocked` or `unknown`, as the computer chose. */
+    @Serializable
+    data class Delivery(val at: Long, val event: String, val text: String, val tone: String, val run: Long? = null)
+
+    val title get() = repo ?: trigger
+    /** The pill's words and tone. */
+    val status get() = when (state) {
+        "connected" -> "Connected" to "done"
+        "unreachable" -> "Unreachable" to "working"
+        else -> "Not on GitHub" to "unknown"
+    }
 }
 
 @Serializable

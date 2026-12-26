@@ -68,22 +68,9 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             ErrorCode::Failed,
             "A resume is answered by the parked server",
         ),
-        ChatOp::Convert { pane } => {
-            let pane = pane.or_else(|| callers_pane(&caller));
-            in_window(&caller, cx, move |view, _, cx| {
-                match view.convert_to_chat(pane.as_deref()) {
-                    Ok((pane_id, agent)) => {
-                        cx.notify();
-                        Response::Chat {
-                            reply: Reply::Converting {
-                                agent: agent.name().into(),
-                                pane_id,
-                            },
-                        }
-                    }
-                    Err(error) => Response::error(convert_code(&error), error.to_string()),
-                }
-            })
+        // Parked by `serve_parked` until the agent has moved or stayed.
+        ChatOp::Convert { .. } => {
+            Response::error(ErrorCode::Failed, "A move is answered by the parked server")
         }
         ChatOp::Commands { pane } => in_window(&caller, cx, |view, window, cx| {
             let Some(pane_id) = target_pane(&caller, pane, view, window, cx) else {
@@ -568,6 +555,9 @@ pub(super) fn serve_parked(
     if let ChatOp::Switch { agent, model, pane } = op {
         return switch::serve_parked(caller, agent, model, pane, incoming, watches, cx);
     }
+    if let ChatOp::Convert { pane } = op {
+        return convert::serve_parked(&caller, pane, incoming, watches, cx);
+    }
     let timeout = Duration::from_secs(op.wait_seconds());
     let (agent, destination, prompt, no_push) = match op {
         ChatOp::New {
@@ -702,51 +692,8 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
     }
 }
 
-/// How an agent that did not move is reported to the caller.
-fn convert_code(error: &crate::chat::ConvertError) -> ErrorCode {
-    use crate::chat::ConvertError;
-    use sheprd_client::herdr::convert;
-    match error {
-        ConvertError::Program(error) => start_code(error),
-        ConvertError::Convert(
-            convert::Error::Line
-            | convert::Error::NoArguments(_)
-            | convert::Error::NoCoreSession(_)
-            | convert::Error::NoSession(_)
-            | convert::Error::NoShell(_)
-            | convert::Error::Unknown(_)
-            | convert::Error::Unsupported(_),
-        )
-        | ConvertError::Disabled
-        | ConvertError::HostProgram(_)
-        | ConvertError::NoHome
-        | ConvertError::NotReachable => ErrorCode::Unsupported,
-        ConvertError::Convert(
-            convert::Error::AlreadyChat
-            | convert::Error::FolderGone(_)
-            | convert::Error::NoAgent
-            | convert::Error::NotRunning(_),
-        ) => ErrorCode::NotFound,
-        ConvertError::AlreadyConverting
-        | ConvertError::Claimed
-        | ConvertError::Convert(convert::Error::Busy(_)) => ErrorCode::Busy,
-        ConvertError::Convert(
-            convert::Error::Moved | convert::Error::StillRunning(_) | convert::Error::Stopped,
-        )
-        | ConvertError::Answer(_)
-        | ConvertError::Core(_)
-        | ConvertError::Existing(_)
-        | ConvertError::NotConnected
-        | ConvertError::Remote(_)
-        | ConvertError::Stale
-        | ConvertError::Type(_)
-        | ConvertError::Worker(_) => ErrorCode::Failed,
-        #[cfg(feature = "tmux")]
-        ConvertError::Tmux(_) => ErrorCode::Failed,
-    }
-}
-
 mod brief_copy;
+mod convert;
 mod inbox;
 mod resume;
 mod switch;

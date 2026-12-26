@@ -1,4 +1,4 @@
-//! The Mobile Agent View draws its agents as the phone apps' Home does, from
+//! The Agent View draws its agents as the phone apps' Home does, from
 //! the rows their daemons tell phones: Favorites first, then the rest in an
 //! order a button rotates. Its composer opens the New worktree window filled
 //! in.
@@ -99,7 +99,7 @@ fn settled_stream_texts_with(hide_host: bool) -> Vec<String> {
     slot_texts(&settled_stream(hide_host), "settled_agents")
 }
 
-/// The Mobile Agent View over four agents of one linked worktree on m4max.
+/// The Agent View over four agents of one linked worktree on m4max.
 fn settled_stream(hide_host: bool) -> Workspace {
     settled_stream_of(agents(), hide_host)
 }
@@ -326,12 +326,12 @@ fn stacks<'a>(node: &'a Node, class: &str, found: &mut Vec<&'a Stack>) {
     }
 }
 
-/// The parts of the Mobile Agent View drawn with `class`.
+/// The parts of the Agent View drawn with `class`.
 fn parts<'a>(workspace: &'a Workspace, class: &str) -> Vec<&'a Stack> {
     let view = workspace
         .slot("settled_agents")
         .and_then(|slot| slot.view())
-        .unwrap_or_else(|| panic!("missing the Mobile Agent View's view"));
+        .unwrap_or_else(|| panic!("missing the Agent View's view"));
     let mut found = Vec::new();
     stacks(view, class, &mut found);
     found
@@ -412,7 +412,7 @@ fn every_row_has_a_transition_to_move_with() {
         .unwrap_or_else(|| panic!("missing the settled_agents slot"));
     let view = slot
         .view()
-        .unwrap_or_else(|| panic!("missing the Mobile Agent View's view"));
+        .unwrap_or_else(|| panic!("missing the Agent View's view"));
     let mut rows = Vec::new();
     list_rows(view, &mut rows);
     // Four agents under their headings.

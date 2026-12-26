@@ -111,7 +111,7 @@ fn settings_held_by_sheprd_are_left_until_its_save_is_done() {
     let lock = fs::File::create(dir.path().join("config-gpui.lock")).unwrap();
     lock.lock().unwrap();
     assert!(matches!(
-        enable(&path),
+        enable_settings_at(&path, Duration::ZERO),
         Err(crate::app::Error::Enroll(Error::SettingsLocked { .. }))
     ));
     assert!(!local.exists());

@@ -139,6 +139,7 @@ struct Feeds {
     load: Feed,
     main: Feed,
     new_worktree: Feed,
+    offered_layouts: Feed,
     theme: Feed,
 }
 
@@ -149,6 +150,7 @@ struct Published {
     load: Option<Value>,
     main: Option<Value>,
     new_worktree: Option<Value>,
+    offered_layouts: Option<Value>,
     theme: Option<Value>,
 }
 
@@ -174,8 +176,11 @@ impl Feeds {
         let new_worktree = self
             .new_worktree
             .offer(&mut last.new_worktree, state.new_worktree);
+        let offered_layouts = self
+            .offered_layouts
+            .offer(&mut last.offered_layouts, state.offered_layouts);
         let theme = self.theme.offer(&mut last.theme, state.theme);
-        device_load && load && main && new_worktree && theme
+        device_load && load && main && new_worktree && offered_layouts && theme
     }
 }
 
@@ -477,16 +482,18 @@ pub(crate) fn run() -> ExitCode {
         load: Feed::new(wake.clone()),
         main: Feed::new(wake.clone()),
         new_worktree: Feed::new(wake.clone()),
+        offered_layouts: Feed::new(wake.clone()),
         theme: Feed::new(wake.clone()),
     };
     let bridge = Bridge {
         actions,
         feed: feeds.main.clone(),
     };
-    let (device_load, load, new_worktree, theme) = (
+    let (device_load, load, new_worktree, offered_layouts, theme) = (
         feeds.device_load.clone(),
         feeds.load.clone(),
         feeds.new_worktree.clone(),
+        feeds.offered_layouts.clone(),
         feeds.theme.clone(),
     );
     let shared = Rc::new(RefCell::new(Shared {
@@ -537,6 +544,7 @@ pub(crate) fn run() -> ExitCode {
         .native("sheprd_layouts", move || layouts.clone())
         .native("sheprd_load", move || load.clone())
         .native("sheprd_new_worktree", move || new_worktree.clone())
+        .native("sheprd_offered_layouts", move || offered_layouts.clone())
         .native("sheprd_theme", move || theme.clone())
         .view("worktree_window", move |init, _, _| {
             new_worktree::Lifecycle::new(init, worktree_host.borrow().host.clone())

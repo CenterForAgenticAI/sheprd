@@ -9,15 +9,18 @@ public struct Entry: Codable, Hashable, Sendable, Identifiable {
     /// The person said this message aloud, and its answer was read aloud:
     /// the note Sheprd sent ahead of it says `spoken="yes"`.
     public var spoken: Bool
+    /// Who wrote a prompt, when the person allowed a guest's.
+    public var guest: Guest?
 
-    public init(id: EntryId, kind: EntryKind, spoken: Bool = false) {
+    public init(id: EntryId, kind: EntryKind, spoken: Bool = false, guest: Guest? = nil) {
+        self.guest = guest
         self.id = id
         self.kind = kind
         self.spoken = spoken
     }
 
     enum CodingKeys: String, CodingKey { case id, kind, spoken }
-    enum NoteKeys: String, CodingKey { case note }
+    enum NoteKeys: String, CodingKey { case note, guest }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -33,12 +36,26 @@ public struct Entry: Codable, Hashable, Sendable, Identifiable {
         } else {
             spoken = false
         }
+        // The chat program's entries carry the sender beside their text, and
+        // this app's cache keeps it the same way.
+        if case .user = kind {
+            let user = try c.nestedContainer(keyedBy: NoteKeys.self, forKey: .kind)
+            guest = try user.decodeIfPresent(Guest.self, forKey: .guest)
+        } else {
+            guest = nil
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
-        try c.encode(kind, forKey: .kind)
+        // One encoder for the kind, so the sender lands beside its text.
+        let user = c.superEncoder(forKey: .kind)
+        try kind.encode(to: user)
+        if let guest {
+            var sender = user.container(keyedBy: NoteKeys.self)
+            try sender.encode(guest, forKey: .guest)
+        }
         if spoken { try c.encode(true, forKey: .spoken) }
     }
 
@@ -46,6 +63,17 @@ public struct Entry: Codable, Hashable, Sendable, Identifiable {
     static func spoken(note: String) -> Bool {
         guard note.hasPrefix("<sheprd "), let end = note.firstIndex(of: ">") else { return false }
         return note[..<end].contains(" spoken=\"yes\"")
+    }
+}
+
+/// Someone else whose prompt the person allowed, and the tool that relayed it.
+public struct Guest: Codable, Hashable, Sendable {
+    public var name: String
+    public var tool: String
+
+    public init(name: String, tool: String) {
+        self.name = name
+        self.tool = tool
     }
 }
 

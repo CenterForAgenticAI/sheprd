@@ -35,6 +35,15 @@ local RIGHT_OPTIONS = {
 
 local ICON_OPTIONS = { "sparkles", "layers", "layout-grid", "columns-2", "rows-2", "activity", "folder", "git-branch" }
 
+local function offered_options(options, offers)
+	if not offers then return options end
+	local out = {}
+	for _, opt in ipairs(options) do
+		if offers(opt.id) then table.insert(out, opt) end
+	end
+	return out
+end
+
 local function option_chips(options, selected, msg_key, theme, extra_mods)
 	local chips = {}
 	local function add_chip(id: string, label: string)
@@ -63,7 +72,7 @@ local function option_chips(options, selected, msg_key, theme, extra_mods)
 	return ui.row { scroll = "x", gap = "small", shrink = false, table.unpack(chips) }
 end
 
-local function creator_body(state, theme, custom_data)
+local function creator_body(state, theme, custom_data, offers)
 	local user_mods = (custom_data and custom_data.user_mods) or {}
 	local icon_chips = {}
 	for _, ic in ipairs(ICON_OPTIONS) do
@@ -124,11 +133,11 @@ local function creator_body(state, theme, custom_data)
 		if not state.draft_use_tree then ui.column {
 			gap = "small",
 			ui.text { "Left Panel", size = "small", weight = "semibold", tone = "muted" },
-			option_chips(LEFT_OPTIONS, state.draft_left, "set_draft_left", theme, user_mods),
+			option_chips(offered_options(LEFT_OPTIONS, offers), state.draft_left, "set_draft_left", theme, user_mods),
 			ui.text { "Top Deck (above chat)", size = "small", weight = "semibold", tone = "muted" },
-			option_chips(TOP_OPTIONS, state.draft_top, "set_draft_top", theme, user_mods),
+			option_chips(offered_options(TOP_OPTIONS, offers), state.draft_top, "set_draft_top", theme, user_mods),
 			ui.text { "Right Panel", size = "small", weight = "semibold", tone = "muted" },
-			option_chips(RIGHT_OPTIONS, state.draft_right, "set_draft_right", theme, user_mods),
+			option_chips(offered_options(RIGHT_OPTIONS, offers), state.draft_right, "set_draft_right", theme, user_mods),
 		} else false,
 		ui.row {
 			gap = "small",
@@ -204,7 +213,7 @@ local function popover_content(props)
 
 	local body
 	if state.layout_create then
-		body = creator_body(state, theme, custom_data)
+		body = creator_body(state, theme, custom_data, props.offers)
 	else
 		local items = props.items or {}
 		local rows = {}
@@ -263,19 +272,18 @@ local function popover_content(props)
 			})
 		end
 
-		local merge_on = props.merge_hosts ~= false
 		body = ui.column {
 			gap = "small",
 			if state.layout_customize then ui.row {
 				gap = "small",
 				style = { padding = { x = 4 } },
-				ui.row {
+				if not props.offers or props.offers("three_pane") then ui.row {
 					class = "mf-chip",
 					cursor = "pointer",
 					msg = { preset_layouts = "top3", created_seq = created_seq },
 					style = { padding = { x = 7, y = 3 }, radius = 6, border = "all", border_color = theme.active, background = theme.sidebar },
 					ui.text { "Top 3 only", size = "small" },
-				},
+				} else false,
 				ui.row {
 					class = "mf-chip",
 					cursor = "pointer",
@@ -284,45 +292,12 @@ local function popover_content(props)
 					ui.text { "Show all", size = "small" },
 				},
 			} else false,
-			ui.column { height = 490, scroll = true, gap = "none", table.unpack(rows) },
-			ui.row {
-				class = "mf-layout-item",
-				align = "center",
-				gap = "small",
-				shrink = false,
-				cursor = "pointer",
-				msg = { toggle_merge_hosts = true },
-				to = "provider:sheprd",
-				tooltip = "Combine all visible hosts and backends (Herdr 1, Herdr 2, tmux) under unique projects across all layouts",
-				style = {
-					padding = { x = 8, y = 5 },
-					radius = 8,
-					border = "top",
-					border_color = theme.active,
-					background = if merge_on then theme.sidebar else nil,
-				},
-				ui.icon {
-					if merge_on then "circle-check" else "circle",
-					size = "small",
-					style = { color = if merge_on then theme.accent else theme.subtext },
-				},
-				ui.column {
-					grow = true,
-					gap = "none",
-					ui.text { "Merge all hosts", size = "small", weight = "semibold" },
-					ui.text { "Unique projects · all hosts & Herdr 1/2/tmux", size = "small", tone = "muted", truncate = true },
-				},
-				ui.text {
-					if merge_on then "On" else "Off",
-					size = "small",
-					weight = "bold",
-					style = { color = if merge_on then theme.accent else theme.muted },
-				},
-			},
+			if #rows > 10 then ui.column { height = 490, scroll = true, gap = "none", table.unpack(rows) }
+				else ui.column { shrink = false, gap = "none", table.unpack(rows) },
 			ui.row {
 				align = "center",
 				gap = "small",
-				style = { padding = { x = 6, top = 2 } },
+				style = { padding = { x = 6, top = 6 }, border = "top", border_color = theme.active },
 				ui.text { "Tip: Hold ⌃⌥ and drag any pane to swap or re-split", size = "small", tone = "muted", truncate = true },
 			},
 		}
@@ -382,18 +357,18 @@ return component {
 		["meta"] = "active layout metadata",
 		["active_id"] = "active layout id",
 		["items"] = "listed layouts for current switcher/customize mode",
+		["offers"] = "whether the config offers the built-in panel or layout with an id, or nil for all",
 		["custom_data"] = "`app.sheprd_layouts`",
 		["overview"] = "true while a full-canvas command center is active",
 		["overview_split_open"] = "true while the command center's agent pane is open",
 		["rearranged"] = "true when the current layout has unsaved Ctrl+Option-dragged pane moves",
 		["current_root"] = "active split-tree root node for saving custom arrangements",
 		["header_height"] = "window header height in pixels",
-		["merge_hosts"] = "true when [sidebar] merge_hosts unifies projects across all hosts",
 	},
 	example = {
 		state = { layout_menu = false, enabled_layouts = {} },
 		theme = {},
-		meta = { name = "Mobile Agent View", icon = "smartphone" },
+		meta = { name = "Agent View", icon = "smartphone" },
 		active_id = "settled_stream",
 		items = {},
 		header_height = 34,

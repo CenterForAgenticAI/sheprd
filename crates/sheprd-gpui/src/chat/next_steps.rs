@@ -9,7 +9,7 @@ use crate::i18n::fl;
 use sheprd_chat_protocol::{
     Author, EntryId, EntryKind, Status, Transcript, TurnEnd,
     directive::{self, Directive},
-    next_step::{Question, YES, collect, next_line},
+    next_step::{MAX_NEXT_STEPS, Question, collect, next_line},
 };
 use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
 use sheprd_remote_control::control::shortcuts::TextShortcuts;
@@ -74,10 +74,9 @@ pub(crate) struct Offer {
     /// The offer is the one chip to continue with, drawn over the send
     /// button rather than as the agent's suggestions.
     pub(crate) continues: bool,
-    /// The reply suggests nothing and ends with a question, so the offer
-    /// is the answer [`YES`], drawn with a thumbs-up and ahead of the live
-    /// suggestions.
-    pub(crate) asks: bool,
+    /// The reply ends with a question, so its suggestions are the answers
+    /// to it and come ahead of the live ones.
+    pub(crate) answers: bool,
     pub(crate) entry: EntryId,
     pub(crate) steps: Vec<String>,
 }
@@ -187,8 +186,7 @@ pub(crate) fn asks(text: &str) -> bool {
 /// person, and it is not the one `dismissed`. An agent that took over
 /// and has not had a prompt since offers one to continue with, as it is
 /// handed the conversation only with a prompt, and so does a turn the
-/// person stopped, in case they did not mean to. A reply that suggests
-/// nothing and ends with a question offers [`YES`].
+/// person stopped, in case they did not mean to.
 #[cfg(test)]
 pub(crate) fn offer(transcript: &Transcript, dismissed: Option<EntryId>) -> Option<Offer> {
     eligible(transcript, dismissed, false)
@@ -211,18 +209,14 @@ fn eligible(transcript: &Transcript, dismissed: Option<EntryId>, live: bool) -> 
                 ..
             } => return None,
             EntryKind::Agent { text } => {
-                let mut steps = if Some(entry.id) == dismissed {
+                let steps = if Some(entry.id) == dismissed {
                     Vec::new()
                 } else {
                     steps(text)
                 };
-                let asks = steps.is_empty() && Some(entry.id) != dismissed && asks(text);
-                if asks {
-                    steps.push(YES.to_owned());
-                }
                 return (live || !steps.is_empty()).then_some(Offer {
                     continues: false,
-                    asks,
+                    answers: !steps.is_empty() && asks(text),
                     entry: entry.id,
                     steps,
                 });
@@ -251,7 +245,7 @@ fn eligible(transcript: &Transcript, dismissed: Option<EntryId>, live: bool) -> 
 fn continuing(entry: EntryId, dismissed: Option<EntryId>) -> Option<Offer> {
     (Some(entry) != dismissed).then(|| Offer {
         continues: true,
-        asks: false,
+        answers: false,
         entry,
         steps: vec![fl!("chat-next-continue")],
     })
@@ -323,44 +317,43 @@ pub(crate) fn current(
     if offer.continues {
         return Some((offer, agent));
     }
-    // The answer to the reply's question comes first: the agent waits on it.
-    let mut result = Vec::new();
-    let mut agent = agent.into_iter();
-    if offer.asks {
-        result.extend(agent.next());
-    }
-    result.extend(live_chips(live, hidden, shortcuts));
-    result.truncate(sheprd_chat_protocol::next_step::MAX_NEXT_STEPS);
-    for chip in agent {
-        if result.len() == sheprd_chat_protocol::next_step::MAX_NEXT_STEPS {
-            break;
-        }
+    let same = |hint: &Hint, chip: &Chip| {
+        hint.label.eq_ignore_ascii_case(&chip.label)
+            || hint
+                .shortcut
+                .as_ref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&chip.label))
+    };
+    let agent = agent
+        .into_iter()
         // i18n: data
-        if live.passed && chip.label.eq_ignore_ascii_case("Fix CI") {
-            continue;
-        }
-        if live.hints.iter().any(|hint| {
-            hint.label.eq_ignore_ascii_case(&chip.label)
-                || hint
-                    .shortcut
-                    .as_ref()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(&chip.label))
-        }) {
-            continue;
+        .filter(|chip| !(live.passed && chip.label.eq_ignore_ascii_case("Fix CI")));
+    let hints = live.hints.iter().filter(|hint| !hidden.contains(&hint.key));
+    // The answers to the reply's question come first: the agent waits on
+    // one. Otherwise the live suggestions do. The later repeat goes.
+    let ranked: Vec<Chip> = if offer.answers {
+        let agent: Vec<Chip> = agent.collect();
+        let hints: Vec<Chip> = hints
+            .filter(|hint| !agent.iter().any(|chip| same(hint, chip)))
+            .map(|hint| hint_chip(hint, shortcuts))
+            .collect();
+        agent.into_iter().chain(hints).collect()
+    } else {
+        hints
+            .map(|hint| hint_chip(hint, shortcuts))
+            .chain(agent.filter(|chip| !live.hints.iter().any(|hint| same(hint, chip))))
+            .collect()
+    };
+    let mut result: Vec<Chip> = Vec::new();
+    for chip in ranked {
+        if result.len() == MAX_NEXT_STEPS {
+            break;
         }
         if !result.iter().any(|item| item.text == chip.text) {
             result.push(chip);
         }
     }
     (!result.is_empty()).then_some((offer, result))
-}
-
-fn live_chips(live: &Recommendations, hidden: &[String], shortcuts: &TextShortcuts) -> Vec<Chip> {
-    live.hints
-        .iter()
-        .filter(|hint| !hidden.contains(&hint.key))
-        .map(|hint| hint_chip(hint, shortcuts))
-        .collect()
 }
 
 /// `hint` as its chip: a text shortcut it names shows its title and sends
@@ -384,7 +377,8 @@ pub(crate) fn with_history(
     live: &Recommendations,
 ) -> Vec<Suggestion> {
     let mut rows = history(transcript, shortcuts);
-    for chip in live_chips(live, &[], shortcuts).into_iter().rev() {
+    for hint in live.hints.iter().rev() {
+        let chip = hint_chip(hint, shortcuts);
         rows.retain(|row| row.chip != chip);
         rows.insert(0, Suggestion { chip, sent: false });
     }

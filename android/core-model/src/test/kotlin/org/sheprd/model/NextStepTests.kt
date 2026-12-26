@@ -387,7 +387,7 @@ class NextStepTests {
     }
 
     @Test
-    fun aReplyEndingWithAQuestionOffersYes() {
+    fun aReplyEndingWithAQuestionOffersOnlyItsOwnAnswers() {
         assertTrue(NextStep.asks("Plan ready.\n\nWant me to start on step 1 + 2?"))
         assertTrue(NextStep.asks("**Ship it?**\n\n::wizz"))
         assertFalse(NextStep.asks("Is that right? It is.\n"))
@@ -402,14 +402,28 @@ class NextStepTests {
         assertTrue(NextStep.asks(":::modal Deploy\nWhich host\n:::\nGo ahead?"))
         assertFalse(NextStep.asks(":::slam ```text\nwhy?\n```\n:::"))
 
-        val question = idle(user(1, "Plan it"), agent(4, "Plan ready.\nWant me to start?"))
-        assertEquals(NextStep(4, listOf("Yes"), asks = true), NextStep.shown(question, true))
-        assertNull(NextStep.shown(question, true, dismissedEntry = 4))
-        // The agent's own suggestions win over Yes.
-        val own = idle(agent(5, "Which one?\n::next The first"))
-        assertEquals(NextStep(5, listOf("The first")), NextStep.shown(own, true))
-        // Yes comes before the computer's live suggestions.
-        val live = Recommendations(listOf(Recommendations.Hint("commit", "Commit")), false)
-        assertEquals(listOf("Yes", "Commit"), NextStep.shown(question, true, live = live)?.suggestions)
+        // No answer is made up for a question that comes with none.
+        assertNull(NextStep.shown(idle(user(1, "Plan it"), agent(4, "Plan ready.\nWant me to start?")), true))
+        // The agent's answers come before the computer's live suggestions.
+        val live = Recommendations(listOf("Commit", "B", "C").map { Recommendations.Hint(it, it) }, false)
+        fun steps(reply: String) = NextStep.shown(idle(agent(5, reply)), true, live = live)?.suggestions
+        assertEquals(
+            listOf("Yes, push it", "No, wait", "Commit"),
+            steps("Push it too?\n::next Yes, push it\n::next No, wait"),
+        )
+        assertEquals(listOf("Test it", "commit", "B"), steps("What now?\n::next Test it\n::next commit"))
+        assertEquals(listOf("Commit", "B", "C"), steps("Push it too?"))
+        assertEquals(listOf("Commit", "B", "C"), steps("Done.\n::next Test it"))
+        // A live shortcut that sends an answer's words leaves its place to another.
+        val ship = TextShortcuts(listOf(TextShortcut("ship", "Commit", "Commit and open a PR")))
+        val named = Recommendations(
+            listOf(Recommendations.Hint("a", "Commit", "Commit"), Recommendations.Hint("b", "B")),
+            false,
+        )
+        val reply = idle(agent(6, "Ship it?\n::next Commit and open a PR\n::next No, wait"))
+        assertEquals(
+            listOf("Commit and open a PR", "No, wait", "B"),
+            NextStep.shown(reply, true, live = named, shortcuts = ship)?.suggestions,
+        )
     }
 }

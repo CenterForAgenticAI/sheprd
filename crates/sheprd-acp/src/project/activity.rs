@@ -11,8 +11,8 @@
 use acp::v1 as wire;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
-    Activity, ActivityKind, ActivityState, Change, MAX_ACTIVITIES, MAX_ACTIVITY_TEXT, Tool,
-    ToolKind, Transcript,
+    Activity, ActivityKind, ActivityState, Change, MAX_ACTIVITIES, MAX_ACTIVITY_TEXT,
+    MAX_HIDDEN_STEPS, Tool, ToolKind, Transcript,
 };
 
 /// The `_meta` key the bridges' tags live under.
@@ -153,6 +153,10 @@ pub(crate) fn record(
             .map(clip)
             .or_else(|| known.and_then(|known| known.detail.clone())),
         finished_ms: (!running).then_some(now),
+        hidden_steps: known
+            .filter(|_| running)
+            .map(|known| known.hidden_steps.clone())
+            .unwrap_or_default(),
         kind: report.kind,
         label: report.label.as_deref().map_or_else(
             || known.map_or_else(|| clip(title), |known| known.label.clone()),
@@ -165,18 +169,35 @@ pub(crate) fn record(
     (Some(&activity) != known).then_some(Change::Activity { activity })
 }
 
-/// The change that shows a running sub-agent's latest step.
-pub(crate) fn step(transcript: &Transcript, parent: &str, title: &str) -> Option<Change> {
+/// The change that shows a running sub-agent's latest step. `hidden` is its
+/// call id only when a new step starts past the display cap.
+pub(crate) fn step(
+    transcript: &Transcript,
+    parent: &str,
+    title: &str,
+    hidden: Option<&str>,
+) -> Option<Change> {
     let known = transcript
         .activity(parent)
         .filter(|known| known.is_running())?;
     let detail = clip(title);
-    if known.detail.as_ref() == Some(&detail) {
+    let hidden = hidden.filter(|call| {
+        call.len() <= MAX_ACTIVITY_TEXT && !known.hidden_steps.iter().any(|step| step == call)
+    });
+    if known.detail.as_ref() == Some(&detail) && hidden.is_none() {
         return None;
+    }
+    let mut hidden_steps = known.hidden_steps.clone();
+    if let Some(call) = hidden {
+        if hidden_steps.len() >= MAX_HIDDEN_STEPS {
+            hidden_steps.remove(0);
+        }
+        hidden_steps.push(call.to_owned());
     }
     Some(Change::Activity {
         activity: Activity {
             detail: Some(detail),
+            hidden_steps,
             ..known.clone()
         },
     })
@@ -192,6 +213,7 @@ pub(crate) fn kill_all(transcript: &Transcript, now: u64) -> Vec<Change> {
         .map(|activity| Change::Activity {
             activity: Activity {
                 finished_ms: Some(now),
+                hidden_steps: Vec::new(),
                 state: ActivityState::Killed,
                 stoppable: false,
                 ..activity.clone()

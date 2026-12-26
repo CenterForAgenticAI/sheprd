@@ -44,6 +44,7 @@ fn running_status(relays: BTreeMap<String, RelayStatus>) -> Health {
         relays,
         shares: Default::default(),
         web: None,
+        hooks: None,
     }))
 }
 

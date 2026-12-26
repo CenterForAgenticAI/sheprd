@@ -110,6 +110,9 @@ impl Plan {
         if config.web_share {
             args.push("--web-share".into());
         }
+        if config.webhooks {
+            args.push("--webhooks".into());
+        }
         if config.github_cli {
             args.push("--github-cli".into());
         }
@@ -658,7 +661,7 @@ fn run_once(step: &Step) -> Result<()> {
 }
 
 /// The daemon's state directory, private to this user.
-fn private_dir(path: &Path) -> Result<()> {
+pub(super) fn private_dir(path: &Path) -> Result<()> {
     let failed = |source| Error::Io {
         operation: "create",
         path: path.to_owned(),

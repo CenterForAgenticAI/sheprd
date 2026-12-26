@@ -7,12 +7,14 @@
 //! Security the Dependabot alerts of every repository (`crate::security`),
 //! Automations the
 //! `herdr-automate` scripts and runs of every host (`crate::automations`),
+//! Webhooks the repositories GitHub reports to those hosts
+//! (`crate::automations::webhooks`),
 //! Ports every TCP port this computer's user listens on
 //! (`crate::local_ports`), and Usage the plan limits of every host
 //! (`crate::usage::section`). A section's icon joins the bar once it has
 //! something to show or was opened (`reveal`).
 //! `[sidebar] activity_bar = false` turns the bar off, and `[sidebar]
-//! automations = false` leaves Automations off it. With the bar on, the
+//! automations = false` leaves Automations and Webhooks off it. With the bar on, the
 //! sidebar toggle sits at the end of the Workspaces title, and collapsing the
 //! sidebar keeps the bar, with the compact rail and the toggle beside it.
 
@@ -58,6 +60,7 @@ pub(crate) fn label(panel: ActivityPanel) -> SharedString {
         ActivityPanel::Tasks => fl!("sidebar-activity-tasks"),
         ActivityPanel::Security => fl!("sidebar-activity-security"),
         ActivityPanel::Automations => fl!("sidebar-activity-automations"),
+        ActivityPanel::Webhooks => fl!("sidebar-activity-webhooks"),
         ActivityPanel::Bots => fl!("sidebar-activity-bots"),
         ActivityPanel::Ports => fl!("sidebar-activity-ports"),
         ActivityPanel::Usage => fl!("sidebar-activity-usage"),
@@ -78,6 +81,7 @@ pub(crate) fn icon(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Tasks => "icons/beads.svg",
         ActivityPanel::Security => "icons/shield.svg",
         ActivityPanel::Automations => "icons/automations.svg",
+        ActivityPanel::Webhooks => "icons/webhook.svg",
         ActivityPanel::Bots => "icons/agent-generic.svg",
         ActivityPanel::Ports => "icons/plug.svg",
         ActivityPanel::Usage => "icons/chart.svg",
@@ -231,7 +235,10 @@ impl SheprdWindow {
     /// listed while a project uses Beads.
     pub(crate) fn activity_panel_listed(&self, panel: ActivityPanel) -> bool {
         match panel {
-            ActivityPanel::Automations => self.config.sidebar_style.automations,
+            // The daemon that runs automations takes the webhooks too.
+            ActivityPanel::Automations | ActivityPanel::Webhooks => {
+                self.config.sidebar_style.automations
+            }
             ActivityPanel::Tasks => self.activity.tasks_listed,
             ActivityPanel::Pods => self.config.features.virtual_pods,
             _ => true,
@@ -339,11 +346,15 @@ impl SheprdWindow {
             self.save_chrome();
         }
         self.sync_activity_section(cx);
+        if self.activity_section() == Some(ActivityPanel::Webhooks) {
+            self.webhooks_section_opened(cx);
+        }
         match self.activity_section() {
             Some(
                 ActivityPanel::Overview
                 | ActivityPanel::Security
                 | ActivityPanel::Automations
+                | ActivityPanel::Webhooks
                 | ActivityPanel::Bots
                 | ActivityPanel::Ports
                 | ActivityPanel::Usage
@@ -379,6 +390,7 @@ impl SheprdWindow {
             ActivityPanel::Overview => self.render_overview(window, cx),
             ActivityPanel::Security => self.render_security_section(window, cx),
             ActivityPanel::Automations => self.render_automations_section(cx),
+            ActivityPanel::Webhooks => self.render_webhooks_section(cx),
             ActivityPanel::Bots => self.render_bots(cx),
             ActivityPanel::Ports => self.render_local_ports_section(window, cx),
             ActivityPanel::Usage => self.render_usage_section(cx),
@@ -807,6 +819,7 @@ fn panel_selector(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Tasks => "activity-tasks",
         ActivityPanel::Security => "activity-security",
         ActivityPanel::Automations => "activity-automations",
+        ActivityPanel::Webhooks => "activity-webhooks",
         ActivityPanel::Bots => "activity-bots",
         ActivityPanel::Ports => "activity-ports",
         ActivityPanel::Usage => "activity-usage",

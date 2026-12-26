@@ -5,6 +5,7 @@ fn activity(call: &str, kind: ActivityKind, state: ActivityState) -> Activity {
         call_id: call.to_owned(),
         detail: None,
         finished_ms: (state != ActivityState::Running).then_some(2_000),
+        hidden_steps: Vec::new(),
         kind,
         label: format!("{call} label"),
         started_ms: 1_000,
@@ -226,4 +227,21 @@ fn work_still_running_counts_only_while_the_agent_can_report_its_end() {
     )
     .unwrap();
     assert_eq!(transcript.still_running(), 0);
+}
+
+#[test]
+fn hidden_steps_are_optional_and_bounded() {
+    let mut task = activity("task", ActivityKind::Subagent, ActivityState::Running);
+    let older = serde_json::to_value(&task).unwrap();
+    assert!(older.get("hidden_steps").is_none(), "{older}");
+    assert_eq!(serde_json::from_value::<Activity>(older).unwrap(), task);
+    task.hidden_steps = (0..MAX_HIDDEN_STEPS).map(|n| format!("c{n}")).collect();
+    let value = serde_json::to_value(&task).unwrap();
+    assert_eq!(serde_json::from_value::<Activity>(value).unwrap(), task);
+    assert!(task.fits());
+    task.hidden_steps[0] = "c".repeat(MAX_ACTIVITY_TEXT + 1);
+    assert!(!task.fits());
+    task.hidden_steps[0] = "c0".to_owned();
+    task.hidden_steps.push("one-too-many".to_owned());
+    assert!(!task.fits());
 }
