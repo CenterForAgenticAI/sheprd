@@ -10,7 +10,8 @@
 //! updates a Live Activity's step and alerts nobody.
 
 use crate::push::{Chat, Kind, Notification, Privacy};
-use sheprd_client::protocol::AgentStatus;
+use sheprd_chat_protocol::Agent;
+use sheprd_client::{herdr::AgentKind, protocol::AgentStatus};
 use std::collections::HashMap;
 
 /// How long a status holds before it counts.
@@ -162,8 +163,27 @@ pub(crate) fn decide(agent: &Seen<'_>, moved: &Moved, privacy: Privacy) -> Optio
     let mut alert = if kind == Kind::TerminalDone && privacy == Privacy::Excerpt {
         Notification::finished(&agent.chat, kind, task, "")
     } else {
-        Notification::outcome(&agent.chat, kind, task, status)
+        let chat = Chat {
+            agent: match privacy {
+                Privacy::Generic => known_agent(agent.chat.agent),
+                Privacy::Excerpt => agent.chat.agent,
+            },
+            ..agent.chat
+        };
+        Notification::outcome(&chat, kind, task, status)
     };
     alert.transcript = agent.observable;
     Some(alert)
+}
+
+/// `name` when it is an agent Sheprd knows. A program can report any name
+/// for itself (OSC 7501), so any other is terminal output, which a generic
+/// alert may not show.
+fn known_agent(name: &str) -> &str {
+    let known = AgentKind::ALL
+        .iter()
+        .map(|kind| kind.name())
+        .chain(Agent::ALL.iter().map(|agent| agent.display_name()))
+        .any(|known| known.eq_ignore_ascii_case(name));
+    if known { name } else { "The agent" }
 }
