@@ -216,9 +216,30 @@ job was not acquired by Runner of type self-hosted" and does not try again.
 and reruns the run's failed jobs once the run has ended, up to three
 attempts in all, unless a newer run replaced it or its pull request closed.
 
+The scaler asks GitHub for queued jobs every 20 seconds or so, and an account's
+API limit (5,000 requests an hour) is shared by every tool that uses its
+tokens. With the limit spent, the scaler sees no jobs, and after five
+minutes the VMs start no more of them. So it reads each organization as a
+GitHub App, whose installation has a limit of its own. Once per organization:
+
+1. Create the App at
+   `https://github.com/organizations/ORG/settings/apps/new`: no webhook, the
+   repository permission **Actions: Read-only**, and installable only on
+   that account (so each organization needs its own).
+2. Generate a private key, and install the App on the organization for the
+   repository alone.
+3. On each host, save the key as `~/.config/mf-runner-scaler/app-ID.pem`
+   (mode 600), ID being the App's, and name the App in `config.json`:
+   `"apps": {"moonframehq": 123, "sheprd-labs": 456}`.
+4. Restart it: `systemctl --user restart mf-runner-scaler`.
+
+An organization missing from `apps`, or whose App fails, is read with
+`token`, a user's token that can read Actions; the log says when an App
+failed.
+
 Install or update them with `scripts/ci-runners/libvirt/install.sh HOST...`.
-It leaves the host's `~/.config/mf-runner-scaler/` (`config.json`, and a
-`token` that can read Actions) as it is. Running jobs go on: a VM gets its
+It leaves the host's `~/.config/mf-runner-scaler/` (`config.json`, the Apps'
+keys and `token`) as it is. Running jobs go on: a VM gets its
 files at the scaler's next round, or when it wakes, and a runner uses them
 from its next start. The previous scaler is kept as
 `~/.local/share/mf-runners/mf-runner-scaler.previous`.

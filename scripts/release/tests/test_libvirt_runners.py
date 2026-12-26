@@ -2,6 +2,9 @@
 
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
+import base64
+import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +15,7 @@ import tempfile
 import time
 import unittest
 from unittest import mock
+import urllib.error
 
 LIBVIRT = Path(__file__).resolve().parents[2] / "ci-runners/libvirt"
 MOON, SHEPRD = "moonframehq/moonframe", "sheprd-labs/sheprd"
@@ -140,6 +144,80 @@ class ScalerTest(unittest.TestCase):
         (self.vm / "etc/systemd/system/actions.runner.a-b.vm.service").touch()
         with mock.patch.dict(os.environ, {"HOME": str(home)}):
             self.scaler = load("mf-runner-scaler")
+
+    def answer(self, *failing, error=404):
+        """Stands in for GitHub: records each request's method, path and
+        token, and fails the paths that end with one of `failing`."""
+        asked = []
+
+        def urlopen(request, timeout):
+            path = request.full_url.removeprefix("https://api.github.com/")
+            asked.append((request.get_method(), path, request.get_header("Authorization")))
+            if path.endswith(failing):
+                raise urllib.error.HTTPError(request.full_url, error, "no", {}, None)
+            response = io.BytesIO(json.dumps({"id": 7, "token": f"app-{len(asked)}"}).encode())
+            response.headers = {}
+            return response
+
+        for patch in (mock.patch.object(self.scaler.urllib.request, "urlopen", urlopen),
+                      mock.patch.object(self.scaler, "app_jwt", lambda app, now: f"jwt-{app}"),
+                      mock.patch.object(self.scaler, "log"),
+                      mock.patch.dict(self.scaler.CONFIG, {"apps": {"moonframehq": 12}})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return asked
+
+    def test_an_owner_with_an_app_is_read_with_its_token_until_it_nears_its_end(self):
+        asked = self.answer()
+        runs = f"repos/{MOON}/actions/runs"
+        self.scaler.api(runs)
+        self.scaler.api(runs)
+        mint = [("GET", f"repos/{MOON}/installation", "Bearer jwt-12"),
+                ("POST", "app/installations/7/access_tokens", "Bearer jwt-12")]
+        self.assertEqual(asked, [*mint, ("GET", runs, "Bearer app-2"), ("GET", runs, "Bearer app-2")])
+        later = time.time() + 56 * 60
+        with mock.patch.object(self.scaler.time, "time", lambda: later):
+            self.scaler.api(runs)
+        self.assertEqual(asked[4:], [*mint, ("GET", runs, "Bearer app-6")])
+
+    def test_an_owner_without_an_app_is_read_with_the_users_token(self):
+        asked = self.answer()
+        self.scaler.api(f"repos/{SHEPRD}/actions/runs")
+        self.assertEqual(asked, [("GET", f"repos/{SHEPRD}/actions/runs", "Bearer none")])
+
+    def test_an_app_that_fails_leaves_the_users_token_for_a_while(self):
+        asked = self.answer("installation")
+        for _ in range(2):
+            self.scaler.api(f"repos/{MOON}/actions/runs")
+        self.assertEqual([token for _, _, token in asked], ["Bearer jwt-12", "Bearer none", "Bearer none"])
+        self.scaler.log.assert_called_once()
+        self.scaler.tokens.clear()
+        with mock.patch.object(self.scaler, "TOKEN", ""), self.assertRaisesRegex(RuntimeError, "App 12"):
+            self.scaler.api(f"repos/{MOON}/actions/runs")
+
+    def test_a_refused_app_token_is_replaced(self):
+        self.answer("runs", error=401)
+        with self.assertRaisesRegex(RuntimeError, "401"):
+            self.scaler.api(f"repos/{MOON}/actions/runs")
+        self.assertEqual(self.scaler.tokens, {})
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+    def test_the_app_signs_with_its_key(self):
+        key = self.scaler.CONF_DIR / "app-12.pem"
+        public = key.with_suffix(".pub")
+        subprocess.run(["openssl", "genrsa", "-out", key, "2048"], check=True, capture_output=True)
+        subprocess.run(["openssl", "rsa", "-in", key, "-pubout", "-out", public], check=True, capture_output=True)
+        header, claims, signature = self.scaler.app_jwt(12, 1000).split(".")
+
+        def decode(part):
+            return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+
+        self.assertEqual(json.loads(decode(header))["alg"], "RS256")
+        self.assertEqual(json.loads(decode(claims)), {"iat": 940, "exp": 1540, "iss": "12"})
+        signed = key.with_suffix(".sig")
+        signed.write_bytes(decode(signature))
+        subprocess.run(["openssl", "dgst", "-sha256", "-verify", public, "-signature", signed],
+                       input=f"{header}.{claims}".encode(), check=True, capture_output=True)
 
     def assign(self, waiting, status, share=1.0):
         with mock.patch.dict(self.scaler.CONFIG, {"share": share}):
