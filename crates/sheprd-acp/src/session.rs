@@ -711,6 +711,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.temporary.deadline())
             .chain(self.briefs.worker_deadline())
             .chain(self.watches.deadline())
+            .chain(self.pictures.deadline())
             .min()
     }
 
@@ -730,6 +731,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.emit(Change::WorktreeRailPanels { panels });
         }
         self.poll_watches(now);
+        self.poll_pictures(now);
         self.poll_watchdog(now);
     }
 

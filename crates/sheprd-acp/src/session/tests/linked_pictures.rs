@@ -78,3 +78,51 @@ fn a_finished_tool_call_shows_the_picture_it_wrote() {
     );
     assert_eq!(images(&harness), 1, "read once");
 }
+
+#[test]
+fn a_message_nobody_prompted_shows_its_pictures_once_quiet() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.png"), PNG).unwrap();
+    let mut harness = ready();
+    harness.session.config.cwd = dir.path().to_owned();
+    let id = prompt(&mut harness, 0, "build it");
+    harness.respond(id, json!({"stopReason": "end_turn"}));
+    let quiet = pictures::QUIET;
+
+    // A background task woke the agent: no turn entry follows its message.
+    harness.agent_says("Drawing");
+    harness.session.tick(std::time::Instant::now() + quiet);
+    harness.agent_says(" done: ![A](a.png)");
+    harness.session.tick(std::time::Instant::now());
+    assert_eq!(
+        kinds(&harness),
+        ["user", "turn", "agent"],
+        "still streaming"
+    );
+    assert!(harness.session.next_tick().is_some());
+
+    harness.session.tick(std::time::Instant::now() + quiet);
+    assert_eq!(kinds(&harness), ["user", "turn", "agent", "image"]);
+
+    // Neither a later tick nor the next prompt shows it again.
+    harness.session.tick(std::time::Instant::now() + quiet * 2);
+    prompt(&mut harness, 1, "thanks");
+    assert_eq!(kinds(&harness), ["user", "turn", "agent", "image", "user"]);
+}
+
+#[test]
+fn a_quiet_message_in_a_turn_stays_open() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.png"), PNG).unwrap();
+    let mut harness = ready();
+    harness.session.config.cwd = dir.path().to_owned();
+    let id = prompt(&mut harness, 0, "draw it");
+    harness.agent_says("![A](a.png)");
+    harness
+        .session
+        .tick(std::time::Instant::now() + pictures::QUIET);
+    harness.agent_says(" and more");
+    assert_eq!(kinds(&harness), ["user", "agent"]);
+    harness.respond(id, json!({"stopReason": "end_turn"}));
+    assert_eq!(kinds(&harness), ["user", "agent", "image", "turn"]);
+}
