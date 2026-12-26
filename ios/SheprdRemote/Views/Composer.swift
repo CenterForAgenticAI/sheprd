@@ -20,8 +20,10 @@ struct Composer: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let key: PaneKey
     let store: ChatStore
+    let chrome: ChatChromeState
     let transcript: Transcript
     @Bindable var reviewDraft: TurnReviewDraft
     var destination = Destination.chat
@@ -214,7 +216,8 @@ struct Composer: View {
                 CreditSuggestionLine(suggestion: suggestion) { use(suggestion) }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if let nextStep, case let suggestions = remaining(nextStep), !suggestions.isEmpty {
+            // Typing hides them, except the ones left to add to a draft made of them.
+            if !chrome.typing || !draft.isEmpty, let nextStep, case let suggestions = remaining(nextStep), !suggestions.isEmpty {
                 NextStepCard(
                     suggestions: suggestions,
                     asks: nextStep.asks && suggestions.first?.id == NextStep.yes,
@@ -223,7 +226,7 @@ struct Composer: View {
                     edit: { editNext($0, of: nextStep) },
                     dismiss: { dismissNext(nextStep) }
                 )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
             contextPanel
             if focused, !composing, !readOnly, !dictation.active, let query = ComposerChoice.slashQuery(draft) {
@@ -249,11 +252,12 @@ struct Composer: View {
             }
             .padding(2)
             .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
-            if let shownCredit { CreditLine(credit: shownCredit) }
+            if let shownCredit, !chrome.typing { CreditLine(credit: shownCredit).transition(.opacity) }
         }
         .padding(.horizontal, 16).padding(.bottom, 6)
         .animation(.snappy, value: nextStep)
         .animation(.snappy, value: suggestion)
+        .modifier(ComposerTyping(focused: focused, chrome: chrome))
         .haptic(.selection, trigger: credit?.spent)
         .sheet(item: $picker, onDismiss: { if restoreFocus { focused = true } }) { selected in
             if let scope = contextScope, scope.epoch == selected.epoch, scope.key == selected.workspace {

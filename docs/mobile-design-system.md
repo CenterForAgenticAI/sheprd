@@ -129,6 +129,7 @@ not use a system transition. `arrive` is a spring: on iOS
 | Toast or banner | Arrives from the bottom edge with the `arrive` spring and leaves with a fade over `motion.leave`. | The same. |
 | Needs-you card answered | The card collapses over `motion.quick` once the answer is acknowledged. A spinner or step shows within 50 ms before that. | The same. |
 | Open or close the prompt panel | The ribbon unfolds over `motion.quick` with `easing.enter` and folds over `motion.leave` with `easing.exit`, the scrim fading with it. | The same, under the top bar. |
+| Type in a chat | While the on-screen keyboard is up for the composer, the title ribbon and pinned prompt slide up, and the suggestions and credit line fold into the composer, all over `motion.quick`. Suggestions left to add to a draft stay. A hardware keyboard hides nothing. | The same, and the end of the chat stays in view above the keyboard. |
 | Press a control | System button styles. | Material's ripple, plus the pressed state over `motion.press`. |
 | Message effects (confetti, slam, …) | Their own timings, outside these tokens. | The same. |
 
