@@ -139,11 +139,11 @@ return component {
 		root = {
 			id = "s1",
 			kind = "row",
-			a = { id = "a", kind = "leaf", title = "Settled Stream", size = 160 },
+			a = { id = "a", kind = "leaf", title = "Mobile Agent View", size = 160 },
 			b = { id = "b", kind = "leaf", title = "Active Workspace" },
 		},
 		panes = {
-			a = ui.column { grow = true, padding = "normal", surface = "secondary", ui.text { "Settled Stream", weight = "medium" } },
+			a = ui.column { grow = true, padding = "normal", surface = "secondary", ui.text { "Mobile Agent View", weight = "medium" } },
 			b = ui.column { grow = true, padding = "normal", surface = "secondary", ui.text { "Active Workspace", weight = "medium" } },
 		},
 	},

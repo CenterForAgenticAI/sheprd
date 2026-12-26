@@ -1,4 +1,4 @@
-//! Agent lists narrowed to one host: the Settled Stream's filter menu, and a
+//! Agent lists narrowed to one host: the Mobile Agent View's filter menu, and a
 //! 3-Pane project picked under one host in the native sidebar, which shows
 //! that host's agents and not the same project's on another host.
 

@@ -72,7 +72,7 @@ pub enum Action {
     /// An edit to the open new worktree dialog a layout draws itself.
     NewWorktree(NewWorktreeEdit),
     /// Opens the new worktree dialog from this workspace, its first prompt
-    /// written and its host chosen, as the Settled Stream's composer asks.
+    /// written and its host chosen, as the Mobile Agent View's composer asks.
     NewWorktreeFor {
         endpoint: Option<String>,
         workspace: String,

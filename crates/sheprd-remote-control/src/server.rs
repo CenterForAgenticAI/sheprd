@@ -53,7 +53,7 @@ const DUPLICATE_ATTEMPTS: u32 = 12;
 /// The control endpoint's answer, for other modules' tests.
 #[cfg(test)]
 pub(crate) fn answer_for_tests(
-    state: &State,
+    state: &web::Shared,
     stop: &watch::Sender<bool>,
     request: crate::control::Request,
 ) -> crate::control::Response {

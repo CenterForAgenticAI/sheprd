@@ -12,6 +12,7 @@ mod agent_guidance;
 mod agent_interactions;
 mod agent_notes;
 mod agent_read;
+mod agent_rows;
 mod agent_skill;
 mod ago;
 mod announcements;

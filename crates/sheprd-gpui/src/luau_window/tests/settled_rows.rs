@@ -1,15 +1,32 @@
-//! The Settled Stream draws its agents as the phone apps draw their agent
-//! rows: the title, the latest reply as a preview, and a line of
-//! project › space · host · status with the pull request. Text buttons
-//! rotate its order and the host grouping, and its composer opens the New
-//! worktree window filled in.
+//! The Mobile Agent View draws its agents as the phone apps' Home does, from
+//! the rows their daemons tell phones: Favorites first, then the rest in an
+//! order a button rotates. Its composer opens the New worktree window filled
+//! in.
 
 use super::Data;
 use super::three_pane::slot_texts;
 use crate::luau_window::{Action, action};
 use moonframe::moonframe_core::{Node, Part, Roots, Stack, TransitionKind, Workspace};
 
-fn agent(pane: &str, title: &str, status: &str, preview: &str, time: &str) -> Data {
+/// An agent whose window reads (`title`, `status`) differ from the `row` its
+/// daemon tells phones, which is what the view must say.
+fn agent(pane: &str, title: &str, preview: &str, date: f64, row: Vec<(&str, Data)>) -> Data {
+    let mut fields = vec![
+        ("title", title.into()),
+        ("preview", preview.into()),
+        ("computer", "m4max".into()),
+        ("place", "v2 moonframe".into()),
+        ("date", date.into()),
+        (
+            "pr",
+            Data::map([
+                ("number", 440.0.into()),
+                ("tone", "ready".into()),
+                ("color", "#1a7f37".into()),
+            ]),
+        ),
+    ];
+    fields.extend(row);
     Data::map([
         ("pane", pane.into()),
         ("endpoint", "ssh:m4max".into()),
@@ -18,34 +35,79 @@ fn agent(pane: &str, title: &str, status: &str, preview: &str, time: &str) -> Da
         ("project_id", "repo:sheprd".into()),
         ("project_name", "sheprd".into()),
         ("name", "claude".into()),
-        ("title", title.into()),
-        ("status", status.into()),
-        ("preview", preview.into()),
-        ("time_label", time.into()),
+        ("title", "Read off the screen".into()),
+        ("status", "idle".into()),
+        ("preview", "❯ Ask Claude…".into()),
         ("unread", true.into()),
-        // A working agent is the newest, so Recent and Priority differ.
-        (
-            "recency",
-            if status == "working" { 20.0 } else { 10.0 }.into(),
-        ),
+        ("favorite", pane.starts_with("p4").into()),
+        ("row", Data::map(fields)),
     ])
+}
+
+fn agents() -> Vec<Data> {
+    let state =
+        |state: &str, status: &str| vec![("state", state.into()), ("status", status.into())];
+    let with = |mut fields: Vec<(&'static str, Data)>, more: Vec<(&'static str, Data)>| {
+        fields.extend(more);
+        fields
+    };
+    vec![
+        agent(
+            "p1",
+            "Continue all three tracks",
+            "All three tracks completed.",
+            10.,
+            with(
+                state("idle", "done"),
+                vec![("finished", true.into()), ("clock", "3m ago".into())],
+            ),
+        ),
+        // A working agent is the newest, so Recent and Priority differ.
+        agent(
+            "p2",
+            "Look at the Android listing",
+            "Reading the rows",
+            20.,
+            with(state("working", "working"), vec![("clock", "4m".into())]),
+        ),
+        agent(
+            "p3",
+            "Approve the push",
+            "May I push?",
+            5.,
+            with(state("asking", "blocked"), vec![("time", "5m".into())]),
+        ),
+        agent(
+            "p4",
+            "The starred one",
+            "Two suites left.",
+            1.,
+            with(
+                state("idle", "idle"),
+                vec![("running", 2.0.into()), ("time", "26m".into())],
+            ),
+        ),
+    ]
 }
 
 fn settled_stream_texts() -> Vec<String> {
     settled_stream_texts_with(false)
 }
 
-/// The Settled Stream's texts, its workspace's host hidden by the Hide host
-/// setting when `hide_host`.
+/// The view's texts, hosts hidden by the Hide host setting when `hide_host`.
 fn settled_stream_texts_with(hide_host: bool) -> Vec<String> {
     slot_texts(&settled_stream(hide_host), "settled_agents")
 }
 
-/// The Settled Stream over three agents of one linked worktree on m4max.
+/// The Mobile Agent View over four agents of one linked worktree on m4max.
 fn settled_stream(hide_host: bool) -> Workspace {
+    settled_stream_of(agents(), hide_host)
+}
+
+fn settled_stream_of(agents: Vec<Data>, hide_host: bool) -> Workspace {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([root]), true);
-    let mut fields = vec![
+    let fields = vec![
         ("id", "w-moon".into()),
         ("endpoint", "ssh:m4max".into()),
         ("host", "m4max".into()),
@@ -57,9 +119,6 @@ fn settled_stream(hide_host: bool) -> Workspace {
         ("linked", true.into()),
         ("pr", "#440".into()),
     ];
-    if hide_host {
-        fields.push(("show_host", false.into()));
-    }
     // The host lists the same checkout again, without the merged list's
     // project id, as a device's own rows do.
     let own = fields
@@ -75,6 +134,7 @@ fn settled_stream(hide_host: bool) -> Workspace {
             ("section", false.into()),
             ("sidebar_visible", true.into()),
             ("multi", true.into()),
+            ("hide_host", hide_host.into()),
             (
                 "devices",
                 Data::List(vec![Data::map([
@@ -84,26 +144,7 @@ fn settled_stream(hide_host: bool) -> Workspace {
                 ])]),
             ),
             ("workspaces", Data::List(vec![ws])),
-            (
-                "agents",
-                Data::List(vec![
-                    agent(
-                        "p1",
-                        "Continue all three tracks",
-                        "done",
-                        "All three tracks completed.",
-                        "3m",
-                    ),
-                    agent(
-                        "p2",
-                        "Look at the Android listing",
-                        "working",
-                        "Reading the rows",
-                        "0:10",
-                    ),
-                    agent("p3", "Approve the push", "blocked", "May I push?", "5m"),
-                ]),
-            ),
+            ("agents", Data::List(agents)),
         ]),
     );
     workspace.send(
@@ -116,40 +157,155 @@ fn settled_stream(hide_host: bool) -> Workspace {
 }
 
 #[test]
-fn settled_stream_rows_show_preview_place_and_status_like_the_phones() {
+fn rows_say_what_the_phones_say() {
     let texts = settled_stream_texts();
     for expected in [
         "Continue all three tracks",
         "All three tracks completed.",
-        // project › space · host and the pull request, then the status.
-        "sheprd",
-        "›",
         "v2 moonframe",
-        "· m4max",
-        "Done",
+        "m4max",
         "#440",
-        "3m",
+        "Finished 3m ago",
         "Reading the rows",
-        "Working",
-        "0:10",
-        "Needs you",
+        "Working · 4m",
         "May I push?",
+        "Question · needs an answer",
         "5m",
+        "Idle · 2 still running",
+        "26m",
     ] {
         assert!(
             texts.iter().any(|text| text == expected),
             "missing `{expected}` in {texts:?}"
         );
     }
-    // No inline Settle button: settling lives in the right-click menu.
-    assert!(!texts.iter().any(|text| text == "Settle ✓"), "{texts:?}");
-    // The phone's order by default: who needs you, then done, then working.
-    let at = |title: &str| texts.iter().position(|text| text == title);
-    assert!(
-        at("Approve the push") < at("Continue all three tracks")
-            && at("Continue all three tracks") < at("Look at the Android listing"),
-        "{texts:?}"
+    // Not the window's own reading of the agent's screen.
+    for scraped in ["Read off the screen", "❯ Ask Claude…"] {
+        assert!(!texts.iter().any(|text| text == scraped), "{texts:?}");
+    }
+}
+
+/// The view's headings and titles, in order.
+fn outline(workspace: &Workspace) -> Vec<String> {
+    let shown = [
+        "Favorites",
+        "The starred one",
+        "Needs you",
+        "Approve the push",
+        "Done",
+        "Continue all three tracks",
+        "Working",
+        "Look at the Android listing",
+        "Recent",
+        "v2 moonframe · m4max",
+    ];
+    slot_texts(workspace, "settled_agents")
+        .into_iter()
+        .filter(|text| shown.contains(&text.as_str()))
+        .collect()
+}
+
+fn tell(workspace: &mut Workspace, message: Data) {
+    workspace.send("settled_agents", "settled_agents", message);
+    workspace.flush();
+}
+
+#[test]
+fn only_what_needs_you_comes_before_favorites() {
+    let mut workspace = settled_stream(false);
+    let orders: [&[&str]; 3] = [
+        &[
+            "Needs you",
+            "Approve the push",
+            "Favorites",
+            "The starred one",
+            "Done",
+            "Continue all three tracks",
+            "Working",
+            "Look at the Android listing",
+        ],
+        // The sort button's own label comes before the list.
+        &[
+            "Favorites",
+            "The starred one",
+            "Recent",
+            "Look at the Android listing",
+            "Continue all three tracks",
+            "Approve the push",
+        ],
+        &[
+            "Favorites",
+            "The starred one",
+            "v2 moonframe · m4max",
+            "Look at the Android listing",
+            "Continue all three tracks",
+            "Approve the push",
+        ],
+    ];
+    for order in orders {
+        let seen = outline(&workspace);
+        let listed = seen
+            .iter()
+            .skip_while(|text| *text != order[0])
+            .collect::<Vec<_>>();
+        assert_eq!(listed, order.iter().collect::<Vec<_>>());
+        tell(&mut workspace, Data::map([("cycle_sort", true.into())]));
+    }
+}
+
+#[test]
+fn a_starred_agent_that_needs_you_lists_there() {
+    let mut agents = agents();
+    agents.push(agent(
+        "p4-asks",
+        "Pick a name",
+        "Which one?",
+        9.,
+        vec![("state", "asking".into()), ("status", "blocked".into())],
+    ));
+    let texts = slot_texts(&settled_stream_of(agents, false), "settled_agents");
+    let at = |wanted: &str| texts.iter().position(|text| text == wanted);
+    assert!(at("Needs you") < at("Pick a name"), "{texts:?}");
+    assert!(at("Pick a name") < at("Approve the push"), "{texts:?}");
+    assert!(at("Approve the push") < at("Favorites"), "{texts:?}");
+    assert!(at("Favorites") < at("The starred one"), "{texts:?}");
+}
+
+#[test]
+fn a_section_folds_and_keeps_its_count() {
+    let mut workspace = settled_stream(false);
+    tell(&mut workspace, Data::map([("fold", "favorites".into())]));
+    let texts = slot_texts(&workspace, "settled_agents");
+    let count = texts.iter().skip_while(|text| *text != "Favorites").nth(1);
+    assert_eq!(count.map(String::as_str), Some("1"), "{texts:?}");
+    assert!(!texts.iter().any(|text| text == "The starred one"));
+    tell(&mut workspace, Data::map([("fold", "favorites".into())]));
+    assert!(outline(&workspace).contains(&"The starred one".to_owned()));
+}
+
+/// The daemon knows of a question before the pane, still idle, reports it.
+#[test]
+fn an_agent_whose_row_asks_is_never_filtered_out_or_settled() {
+    let mut agents = agents();
+    // Read already, so only its question keeps it listed.
+    let Data::Map(asking) = &mut agents[2] else {
+        panic!("an agent is a map");
+    };
+    asking.insert("unread".into(), false.into());
+    let mut workspace = settled_stream_of(agents, false);
+    let listed = |workspace: &Workspace| {
+        let seen = outline(workspace);
+        let at = seen.iter().position(|text| text == "Needs you");
+        at.and_then(|at| seen.get(at + 1).cloned())
+    };
+    assert_eq!(listed(&workspace).as_deref(), Some("Approve the push"));
+    tell(
+        &mut workspace,
+        Data::map([("settle", "ssh:m4max/p3".into())]),
     );
+    assert_eq!(listed(&workspace).as_deref(), Some("Approve the push"));
+    tell(&mut workspace, Data::map([("toggle_unread", true.into())]));
+    assert_eq!(listed(&workspace).as_deref(), Some("Approve the push"));
 }
 
 /// The stacks of `class` in `node`, top to bottom.
@@ -170,12 +326,12 @@ fn stacks<'a>(node: &'a Node, class: &str, found: &mut Vec<&'a Stack>) {
     }
 }
 
-/// The parts of the Settled Stream drawn with `class`.
+/// The parts of the Mobile Agent View drawn with `class`.
 fn parts<'a>(workspace: &'a Workspace, class: &str) -> Vec<&'a Stack> {
     let view = workspace
         .slot("settled_agents")
         .and_then(|slot| slot.view())
-        .unwrap_or_else(|| panic!("missing the Settled Stream's view"));
+        .unwrap_or_else(|| panic!("missing the Mobile Agent View's view"));
     let mut found = Vec::new();
     stacks(view, class, &mut found);
     found
@@ -192,8 +348,17 @@ fn the_status_ends_the_row_with_the_phone_s_mark() {
             other => panic!("a mark, then the word: {other:?}"),
         })
         .collect::<Vec<_>>();
-    // Needs you and done have a dot; the working agent the turning orbit.
-    assert_eq!(marks, [None, None, Some(("app-status-orbit", true))]);
+    // Needs you and done have a dot; something the starred agent between them
+    // started still runs, and the working agent has the turning orbit.
+    assert_eq!(
+        marks,
+        [
+            None,
+            Some(("app-status-background", false)),
+            None,
+            Some(("app-status-orbit", true))
+        ]
+    );
 }
 
 #[test]
@@ -207,7 +372,7 @@ fn rows_keep_their_key_as_the_order_changes_so_they_can_move() {
             .collect::<Vec<_>>()
     };
     let before = keys(&workspace);
-    assert_eq!(before.len(), 3);
+    assert_eq!(before.len(), 4);
     workspace.send(
         "settled_agents",
         "settled_agents",
@@ -240,18 +405,18 @@ fn list_rows<'a>(node: &'a Node, found: &mut Vec<&'a Node>) {
 /// Its tests cover the motion (`e2e/list_leaving.rs`, `render/list/moving`);
 /// this one, that the app's stylesheet asks for it.
 #[test]
-fn every_settled_stream_row_has_a_transition_to_move_with() {
+fn every_row_has_a_transition_to_move_with() {
     let workspace = settled_stream(false);
     let slot = workspace
         .slot("settled_agents")
         .unwrap_or_else(|| panic!("missing the settled_agents slot"));
     let view = slot
         .view()
-        .unwrap_or_else(|| panic!("missing the Settled Stream's view"));
+        .unwrap_or_else(|| panic!("missing the Mobile Agent View's view"));
     let mut rows = Vec::new();
     list_rows(view, &mut rows);
-    // Three agents under their headings, and the Settled heading.
-    assert!(rows.len() > 3, "{} rows", rows.len());
+    // Four agents under their headings.
+    assert!(rows.len() > 4, "{} rows", rows.len());
     for row in rows {
         let Node::Stack(stack) = row else {
             panic!("a row that cannot move: {row:?}");
@@ -274,22 +439,23 @@ fn every_settled_stream_row_has_a_transition_to_move_with() {
 }
 
 #[test]
-fn settled_stream_rows_honor_the_hide_host_setting() {
+fn rows_honor_the_hide_host_setting() {
     let texts = settled_stream_texts_with(true);
     assert!(
         texts.iter().any(|text| text == "v2 moonframe")
-            && !texts.iter().any(|text| text == "· m4max"),
+            // The composer's host chip alone still names it.
+            && texts.iter().filter(|text| *text == "m4max").count() == 1,
         "the host hidden: {texts:?}"
     );
 }
 
 #[test]
-fn the_sort_button_rotates_priority_recent_and_project() {
+fn the_sort_button_rotates_priority_recent_and_workspace() {
     let mut workspace = settled_stream(false);
     let mut seen = Vec::new();
     for _ in 0..4 {
         let texts = slot_texts(&workspace, "settled_agents");
-        let label = ["Priority", "Recent", "Project"]
+        let label = ["Priority", "Recent", "Workspace"]
             .into_iter()
             .find(|label| texts.iter().any(|text| text == label));
         seen.push(label);
@@ -305,21 +471,9 @@ fn the_sort_button_rotates_priority_recent_and_project() {
         [
             Some("Priority"),
             Some("Recent"),
-            Some("Project"),
+            Some("Workspace"),
             Some("Priority")
         ]
-    );
-}
-
-#[test]
-fn the_host_button_shows_the_merge_hosts_mode_and_sets_the_next() {
-    let workspace = settled_stream(false);
-    let texts = slot_texts(&workspace, "settled_agents");
-    assert!(texts.iter().any(|text| text == "Merged"), "{texts:?}");
-    // The button sends the next mode to the window, which keeps the setting.
-    assert_eq!(
-        action(&Data::map([("set_merge_hosts", "hide_host".into())])),
-        Some(Action::SetMergeHosts(crate::config::MergeHosts::HideHost))
     );
 }
 

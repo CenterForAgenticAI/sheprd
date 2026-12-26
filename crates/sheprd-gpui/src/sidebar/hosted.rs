@@ -7,6 +7,7 @@ mod actions;
 mod agent_summary;
 mod devices;
 pub(super) mod group_actions;
+mod mobile_row;
 pub(crate) use group_actions::for_endpoint as groups_for;
 pub(crate) mod project_groups;
 
@@ -135,6 +136,8 @@ pub struct Stamp {
     agent_activity: u64,
     /// The unread agents, which each answer from a daemon replaces whole.
     agent_read: Arc<crate::agent_read::Sets>,
+    /// Which rows the daemons tell phones of are drawn, and at which minute.
+    agent_rows: (u64, u64),
     agent_sort: AgentSort,
     agents_list: bool,
     /// What the attached chats show of their agents; see
@@ -195,6 +198,7 @@ impl PartialEq for Stamp {
         same_snapshot
             && self.agent_activity == other.agent_activity
             && Arc::ptr_eq(&self.agent_read, &other.agent_read)
+            && self.agent_rows == other.agent_rows
             && self.agent_sort == other.agent_sort
             && self.agents_list == other.agents_list
             && self.chat_marks == other.chat_marks
@@ -299,6 +303,8 @@ struct AgentRowMeta<'a> {
     host: Option<&'a str>,
     hide_host: bool,
     project: Option<&'a MergedProjectMeta>,
+    /// Its row in the Mobile Agent View; see `mobile_row`.
+    row: Option<Value>,
 }
 
 /// An agent as the window's agents list and Details panel label it: the place
@@ -362,6 +368,9 @@ fn agent_state(agent: &Listed<'_>, meta: AgentRowMeta<'_>) -> Value {
         }
         if let Some(text) = meta.preview.and_then(|p| p.text.as_deref()) {
             map.insert("preview".into(), json!(text));
+        }
+        if let Some(mobile) = meta.row {
+            map.insert("row".into(), mobile);
         }
         if let Some(label) = time_label {
             map.insert("time_label".into(), json!(label));
@@ -457,6 +466,7 @@ impl SheprdWindow {
         Stamp {
             agent_activity: self.hosted_agent_activity_stamp(cx),
             agent_read: self.agent_read.clone(),
+            agent_rows: self.agent_rows_stamp(cx),
             agent_sort: self.agent_sort,
             agents_list: self.hosted_agents_list(),
             chat_drafts: self.chat_drafts.clone(),
@@ -533,6 +543,7 @@ impl SheprdWindow {
             (
                 pane.target.pane_id.as_str(),
                 pane.session.synced(),
+                pane.session.live(),
                 pane.session.summary_revision(),
             )
                 .hash(&mut hasher);
@@ -549,6 +560,7 @@ impl SheprdWindow {
         project_meta: &HashMap<(String, String), MergedProjectMeta>,
     ) -> Vec<Value> {
         let multi = self.endpoints.len() > 1;
+        let rows = self.agent_rows(cx);
         self.panel_agents()
             .into_iter()
             .filter_map(|(index, agent)| {
@@ -594,6 +606,23 @@ impl SheprdWindow {
                     .map(|pane| pane.session.transcript());
                 let summary =
                     agent_summary::summarize(&agent, core_label.as_deref(), transcript, status);
+                // One kept from an earlier connection may be older than what
+                // the daemon says.
+                let attached = self
+                    .listed_chat_pane(index, &agent)
+                    .filter(|pane| pane.session.live())
+                    .map(|pane| pane.session.transcript());
+                let row = rows.as_ref().map(|rows| {
+                    rows.row(mobile_row::Known {
+                        agent: &agent,
+                        attached,
+                        endpoint,
+                        preview: preview.as_ref(),
+                        status,
+                        title: summary.title.as_deref(),
+                        unread,
+                    })
+                });
                 Some(agent_state(
                     &agent,
                     AgentRowMeta {
@@ -610,6 +639,7 @@ impl SheprdWindow {
                         host,
                         hide_host: self.merge_hosts_hides_host(),
                         project,
+                        row,
                     },
                 ))
             })
@@ -844,8 +874,6 @@ impl SheprdWindow {
                 "dirty": hex(self.theme.palette[3]),
                 "dirty_ink": hex(self.theme.ink(self.theme.palette[3])),
                 "foreground": hex(self.theme.foreground),
-                // The Settled Stream's lanes, hues apart from the statuses'.
-                "lanes": ([4, 5, 6].map(|slot| hex(self.theme.ink(self.theme.palette[slot])))),
                 "muted": hex(self.theme.muted),
                 "on_accent": hex(self.theme.text_on(self.theme.primary())),
                 "on_muted": hex(self.theme.text_on(self.theme.muted)),

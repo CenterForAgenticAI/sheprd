@@ -95,6 +95,7 @@ pub(crate) use auto_convert::Typed;
 pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
 #[cfg(feature = "diagram")]
 pub(crate) use diagram::Chart;
+pub(crate) use discovery::holds_chat;
 pub(crate) use text::duration as format_duration;
 pub(crate) use view::autopilot::status as autopilot_status;
 #[cfg(feature = "diagram")]

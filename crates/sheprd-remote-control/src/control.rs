@@ -9,6 +9,7 @@
 
 pub use sheprd_chat_protocol::{SlashCommand, inbox};
 use sheprd_chat_protocol::{read_frame, write_frame};
+pub mod agent_rows;
 pub mod app_update;
 pub mod autopilot;
 pub mod browser_live;
@@ -378,6 +379,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         change: Option<read::Change>,
     },
+    /// This computer's agents as phones list them (`agent_rows`).
+    AgentRows,
     /// This computer's text shortcuts: offers Sheprd's copy, if any, and
     /// answers with the ones that stand (`shortcuts`).
     Shortcuts {
@@ -623,6 +626,7 @@ pub enum Response {
     },
     Favorites(favorites::Favorites),
     Read(read::Unread),
+    AgentRows(agent_rows::AgentRows),
     Shortcuts(shortcuts::TextShortcuts),
     /// The relays the daemon listens on, its own and those shared with it.
     Relays {

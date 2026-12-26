@@ -25,6 +25,7 @@ pub(crate) mod machines;
 mod model;
 pub(crate) mod previews;
 pub(crate) mod project;
+mod rows;
 mod search;
 mod secrets;
 mod summarize;
@@ -137,6 +138,17 @@ fn home(state: &Shared, device: &DeviceId) -> Home {
     home.host_request = state.host_sharing.pending(device);
     home.signatures = crate::signing::waiting(state, device);
     home
+}
+
+/// This computer's agents as its home lists them, for the desktop.
+pub(crate) fn agent_rows(state: &Shared) -> crate::control::agent_rows::AgentRows {
+    let mut home = home(state, &DeviceId(String::new()));
+    if state.connected().is_empty() {
+        // No screen is read now, so what was last read may be long gone; the
+        // desktop reads its own.
+        home.preview_terminals(&HashMap::new());
+    }
+    home.agent_rows()
 }
 
 /// Apply one conditional edit on the owning chat and wait for its acknowledgement.
