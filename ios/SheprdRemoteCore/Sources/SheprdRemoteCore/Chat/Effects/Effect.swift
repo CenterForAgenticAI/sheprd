@@ -192,7 +192,7 @@ public struct AgentMessage: Hashable, Sendable {
     /// ends a reply, goes with its `::next`.
     public static func rowLine(_ line: String) -> String {
         let words = ActionButton.labels(in: line).split(separator: " ", omittingEmptySubsequences: true)
-            .prefix { $0 != "::next" }
+            .prefix { $0 != "::next" && !$0.hasPrefix("::next[") }
             .filter { word in
                 let token = String(word)
                 return token != ":::"
