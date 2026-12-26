@@ -48,6 +48,7 @@ impl ChatPane {
             .take()
             .map(|(at, _)| super::super::millis_since(at));
         diagnostics::ended(self, error, before_live_ms);
+        self.arrival.failed(error);
         if self
             .live_since
             .take()

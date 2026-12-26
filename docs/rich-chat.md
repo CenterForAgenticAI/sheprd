@@ -274,6 +274,16 @@ the agent. Check partial edits before asking it to continue. On a lost
 connection use **Check request status**. If the computer restarted or the
 preview expired, check open tabs before trying again.
 
+## Slow connections
+
+A chat on another machine says what it waits for until its conversation is
+here: opening a connection, waiting for room on the host's shared connection,
+trying again, waiting for the conversation, or receiving it, with a bar and how
+much has arrived. It keeps showing this between its first attempts, and names
+how long nothing has arrived after five seconds. **Use terminal** stays
+available throughout. A picture still on the other machine shows the same bar
+and sizes in its place.
+
 ## Idle chat memory
 
 On Linux, a native Claude or Codex agent can sleep after 30 idle minutes

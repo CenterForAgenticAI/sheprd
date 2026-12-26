@@ -205,7 +205,7 @@ fn lazy_image_pipeline_caches_deduplicates_and_prioritizes_visible() {
         session.request_media(&id_b).is_none(),
         "duplicate in-flight LoadMedia must be deduplicated"
     );
-    assert_eq!(session.in_flight_media_count(), 1);
+    assert_eq!(session.media_in_flight(), 1);
 
     // Delivering mismatched bytes for B fails with MediaMismatch without poisoning cache.
     assert!(prepared.visuals.deliver_remote_media(&id_b, full_a.clone()));
@@ -273,7 +273,7 @@ fn lazy_image_pipeline_caches_deduplicates_and_prioritizes_visible() {
             rejected: Some(Rejection::Unsupported),
         })
         .unwrap();
-    assert_eq!(session.in_flight_media_count(), 0);
+    assert_eq!(session.media_in_flight(), 0);
     let rejected = session.take_received_media();
     assert_eq!(rejected, vec![(id_b, None)]);
 

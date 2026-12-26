@@ -516,6 +516,14 @@ impl Visuals {
         on_screen
     }
 
+    /// Whether the picture `id` has to come from the chat's host.
+    pub(crate) fn awaits_remote(&self, id: VisualId) -> bool {
+        self.needs_remote
+            .values()
+            .flatten()
+            .any(|(waiter, _)| *waiter == id)
+    }
+
     /// Delivers a remote `ServerMessage::Media` payload for `media_id`, queuing
     /// all waiting visuals for off-UI-thread digest verification, disk caching,
     /// and raster decoding.
