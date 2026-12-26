@@ -76,6 +76,7 @@ impl SheprdWindow {
             );
         }
         page = page
+            .children(self.automation_script_webhooks(host, script, cx))
             .child(self.automation_title(fl!("automations-recent-runs")))
             .child(self.automation_script_runs(host, script, &runs, cx));
         let days = daily_tokens(&runs, format::now(), &chrono::Local);

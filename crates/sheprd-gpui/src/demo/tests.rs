@@ -158,3 +158,43 @@ fn explicit_profiles_resolve_relative_paths_and_appear_in_profiles_list() {
         "external profile must be discovered by demo::profiles()"
     );
 }
+
+#[test]
+fn demo_webhooks_change_in_memory() {
+    use sheprd_automation::report::{RepoConnections, RepoWebhooks, WebhookOwner};
+    let status = || -> RepoConnections {
+        serde_json::from_slice(&automations::run(&["hooks", "github", "status", "--json"])).unwrap()
+    };
+    let list = |repo: &str| -> RepoWebhooks {
+        let args = ["hooks", "github", "list", "--repo", repo, "--json"];
+        serde_json::from_slice(&automations::run(&args)).unwrap()
+    };
+    assert_eq!(status().not_connected, ["acme/acme-web"]);
+    assert_eq!(list("acme/acme-api").hooks.len(), 4);
+
+    automations::run(&[
+        "hooks",
+        "github",
+        "connect",
+        "--repo",
+        "acme/acme-web",
+        "--yes",
+        "--json",
+    ]);
+    assert!(status().not_connected.is_empty());
+    let hook = list("acme/acme-web").hooks.remove(0);
+    assert_eq!(hook.owner, WebhookOwner::ThisComputer);
+    let id = hook.id.to_string();
+    automations::run(&[
+        "hooks",
+        "github",
+        "remove",
+        "--repo",
+        "acme/acme-web",
+        &id,
+        "--yes",
+        "--json",
+    ]);
+    assert_eq!(status().not_connected, ["acme/acme-web"]);
+    assert!(list("acme/acme-web").hooks.is_empty());
+}

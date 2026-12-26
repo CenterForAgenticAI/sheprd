@@ -2,7 +2,7 @@
 
 use super::{graph, hooks};
 
-pub(crate) const SCHEMA_VERSION: i64 = 7;
+pub(crate) const SCHEMA_VERSION: i64 = 9;
 /// What each older schema needs to become the next one.
 pub(super) const MIGRATIONS: &[(i64, &str)] = &[
     (
@@ -30,6 +30,8 @@ pub(super) const MIGRATIONS: &[(i64, &str)] = &[
     (4, graph::SCHEMA),
     (5, hooks::SCHEMA),
     (6, hooks::PENDING),
+    (7, hooks::ABOUT),
+    (8, hooks::CLOSED),
 ];
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

@@ -380,6 +380,7 @@ embedded_icons! {
     "user.svg",
     "vscode.svg",
     "waveform.svg",
+    "webhook.svg",
     "whitespace.svg",
     "window-maximize.svg",
     "window-minimize.svg",

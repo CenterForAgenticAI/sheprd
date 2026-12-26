@@ -14,10 +14,11 @@ use crate::{
     settings::Settings,
     store::{Store, hooks::HookRow},
 };
-use serde::Serialize;
 use serde_json::{Value, json};
+use sheprd_automation::report::{RepoConnection, RepoConnections};
 use sheprd_core_client::agent::Until;
 use std::{
+    collections::BTreeSet,
     fmt::Write as _,
     path::Path,
     sync::atomic::AtomicBool,
@@ -189,20 +190,6 @@ fn rows(store: &Store) -> Result<Vec<HookRow>> {
     Ok(rows)
 }
 
-/// One repository's own webhook, as `status` tells it.
-#[derive(Serialize)]
-struct Connection {
-    /// `owner/name`, lowercase.
-    repo: String,
-    /// `waiting` until the first signed delivery, then `connected`.
-    state: &'static str,
-    /// GitHub's id for the webhook.
-    id: u64,
-    /// When the last signed delivery came, in Unix seconds, and its event.
-    last_delivery_at: Option<i64>,
-    last_event: Option<String>,
-}
-
 pub(in crate::cli) fn status(store: &Store, repo: Option<&str>) -> Result<(String, Value)> {
     let only = repo.map(slug).transpose()?;
     let mut found = Vec::new();
@@ -214,13 +201,14 @@ pub(in crate::cli) fn status(store: &Store, repo: Option<&str>) -> Result<(Strin
             continue;
         }
         let last = store.last_accepted(&row.path, &row.name)?;
-        found.push(Connection {
+        found.push(RepoConnection {
             repo: repo.to_owned(),
             state: if last.is_some() {
                 "connected"
             } else {
                 "waiting"
-            },
+            }
+            .to_owned(),
             id: *id,
             last_delivery_at: last.as_ref().map(|(at, _)| *at),
             last_event: last.map(|(_, event)| event),
@@ -243,6 +231,32 @@ pub(in crate::cli) fn status(store: &Store, repo: Option<&str>) -> Result<(Strin
             "Not connected: Sheprd reads GitHub on its timers. `hooks github connect --repo OWNER/NAME` makes it follow changes at once.",
         );
     }
-    let json = json!({ "repositories": found });
+    let not_connected = match &only {
+        Some(_) => Vec::new(),
+        None => not_connected(store, &found)?,
+    };
+    if !not_connected.is_empty() {
+        let _ = write!(
+            text,
+            "\nNot connected yet: {}",
+            sheprd_automation::visible(&not_connected.join(", "))
+        );
+    }
+    let json = serde_json::to_value(RepoConnections {
+        repositories: found,
+        not_connected,
+    })?;
     Ok((text.trim_end().to_owned(), json))
+}
+
+/// The GitHub repositories automations run on that `found` has none of.
+fn not_connected(store: &Store, found: &[RepoConnection]) -> Result<Vec<String>> {
+    let slugs = store
+        .repos()?
+        .iter()
+        .filter_map(|repo| crate::github::repo_slug(Path::new(repo)).ok())
+        .map(|(owner, name)| format!("{owner}/{name}").to_ascii_lowercase())
+        .filter(|slug| found.iter().all(|one| one.repo != *slug))
+        .collect::<BTreeSet<_>>();
+    Ok(slugs.into_iter().collect())
 }

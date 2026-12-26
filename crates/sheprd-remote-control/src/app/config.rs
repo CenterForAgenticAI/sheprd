@@ -453,6 +453,8 @@ pub enum Edit {
     /// Whether the web app is served through the first relay as a web
     /// share.
     WebShare(bool),
+    /// Whether GitHub's webhooks reach this computer through the first relay.
+    Webhooks(bool),
 }
 
 impl Edit {
@@ -488,6 +490,7 @@ impl Edit {
             Self::Presence(on) => ("presence", on.into()),
             Self::PushRelay(on) => ("push_relay", on.into()),
             Self::WebShare(on) => ("web_share", on.into()),
+            Self::Webhooks(on) => ("webhooks", on.into()),
             Self::Relays(relays) => {
                 // Written as the daemon names them, each once, so the
                 // list matches the relays its status reports.

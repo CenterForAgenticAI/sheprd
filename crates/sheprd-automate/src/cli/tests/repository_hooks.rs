@@ -88,11 +88,37 @@ fn a_repository_connects_only_with_yes_and_says_when_github_last_sent() {
     assert_eq!(row.repository(), Some("o/r"));
     let (_, json) = status(&store, Some("O/R")).unwrap();
     assert_eq!(json["repositories"][0]["state"], "waiting");
+    // A repository automations run on, but without a webhook of its own.
+    let checkout = dir.path().join("other");
+    for args in [
+        &["init", "-q", checkout.to_str().unwrap()][..],
+        &[
+            "-C",
+            checkout.to_str().unwrap(),
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/O/Other.git",
+        ],
+    ] {
+        assert!(
+            sheprd_client::new_command("git")
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    store.add_repo(checkout.to_str().unwrap(), 1).unwrap();
+    let (text, json) = status(&store, None).unwrap();
+    assert_eq!(json["not_connected"], serde_json::json!(["o/other"]));
+    assert!(text.contains("Not connected yet: o/other"), "{text}");
     // What makes the app start a daemon for it, without any script.
     let paths = Paths::under(dir.path());
     let report = crate::report::status(&paths, &store, &Default::default(), 0).unwrap();
     assert_eq!(report.connected, ["o/r"]);
     let delivery = |status, event: &str, at| DeliveryRow {
+        about: Default::default(),
         delivery: "d".into(),
         event: event.into(),
         size: 2,

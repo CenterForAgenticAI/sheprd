@@ -12,7 +12,9 @@ use crate::{
     settings_window::{
         controls::preferences::PreferenceIo,
         inputs::NumberField,
-        pages::remote_control::{bind_choices, device_line, health_line, web_share_line},
+        pages::remote_control::{
+            bind_choices, device_line, health_line, web_share_line, webhooks_line,
+        },
         ui::NumberChange,
     },
 };
@@ -362,4 +364,45 @@ fn the_web_share_row_says_where_it_stands() {
         error: "the ACME CA refused or failed".into(),
     }));
     assert!(failed.contains("the ACME CA refused or failed"));
+}
+
+#[test]
+fn the_webhooks_row_says_whether_github_can_reach_this_computer() {
+    use sheprd_remote_control::control::WebShareState;
+    let with = |hooks: Option<WebShareState>, repositories| {
+        let mut status = status();
+        status.hooks = hooks.map(Box::new);
+        webhooks_line(true, &Health::Running(Box::new(status)), repositories)
+            .replace(['\u{2068}', '\u{2069}'], "")
+    };
+    assert_eq!(
+        webhooks_line(false, &Health::Off, None),
+        "Off. Sheprd checks GitHub on a timer."
+    );
+    assert_eq!(
+        webhooks_line(true, &Health::Off, None),
+        "Starts with remote control."
+    );
+    assert_eq!(with(None, None), "Waiting for the relay…");
+    let no_zone = with(
+        Some(WebShareState::NoZone {
+            relay: "fra1.example.org".into(),
+        }),
+        None,
+    );
+    assert!(no_zone.starts_with("Relay fra1.example.org has no web zone"));
+    let ready = || WebShareState::Ready {
+        url: "https://hooks.example.org/".into(),
+        expires: 1,
+        warning: None,
+    };
+    assert_eq!(
+        with(Some(ready()), Some(2)),
+        "Ready. 2 repositories connected."
+    );
+    assert_eq!(
+        with(Some(ready()), Some(0)),
+        "Ready. No repository connected yet."
+    );
+    assert_eq!(with(Some(ready()), None), "Ready.");
 }

@@ -61,6 +61,7 @@ mod text;
 mod tool_pane;
 mod uploads;
 pub(crate) mod viewer;
+mod webhook;
 mod widgets;
 mod working;
 

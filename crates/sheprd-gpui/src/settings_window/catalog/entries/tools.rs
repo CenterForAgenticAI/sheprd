@@ -475,6 +475,12 @@ pub(super) const TOOLS: &[Entry] = &[
     ),
     entry(
         Section::RemoteControl,
+        "remote-webhooks",
+        "settings-webhooks-title",
+        "settings-webhooks-description",
+    ),
+    entry(
+        Section::RemoteControl,
         "remote-idle",
         "settings-remote-idle",
         "settings-remote-idle-description",

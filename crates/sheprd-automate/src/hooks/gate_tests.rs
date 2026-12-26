@@ -251,6 +251,7 @@ fn the_log_keeps_the_last_hundred_deliveries_of_a_hook() {
     let store = Store::open(&dir.path().join("state.db")).unwrap();
     for n in 0..120 {
         let row = DeliveryRow {
+            about: Default::default(),
             delivery: n.to_string(),
             event: "push".into(),
             size: 2,
@@ -265,6 +266,7 @@ fn the_log_keeps_the_last_hundred_deliveries_of_a_hook() {
     assert_eq!(rows[0].delivery, "119");
     // A week later, older ones go too.
     let late = DeliveryRow {
+        about: Default::default(),
         received_at: 1_000 + 7 * 86_400 + 110,
         ..rows[0].clone()
     };
@@ -333,6 +335,7 @@ fn a_delivery_catching_up_asked_for_comes_late() {
     let database = dir.path().join("state.db");
     let store = Store::open(&database).unwrap();
     let requested = DeliveryRow {
+        about: Default::default(),
         delivery: "lost".into(),
         event: String::new(),
         size: 0,
@@ -514,4 +517,53 @@ fn two_hooks_each_run_the_same_delivery_id_once() {
         assert!(matches!(gate.decide(&sent, COMPLETED), Outcome::Fire(_)));
         assert_eq!(gate.decide(&sent, COMPLETED), Outcome::Answer(200));
     }
+}
+
+#[test]
+fn refused_deliveries_do_not_push_out_the_ones_that_ran() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let registry = |gate: Gate| gate.with_store(Store::open(&path).unwrap());
+    let store = Store::open(&path).unwrap();
+    let hook = store.hook("/s/ci.luau", "main-ci", 1).unwrap();
+    let body = br#"{"action":"completed"}"#;
+    let mut first = registry(gate(Verify::Github));
+    let mut signed = delivery("workflow_run", "d1", Some(sign_with(&hook.secret, body)));
+    signed.token = hook.token.clone();
+    let Outcome::Fire(fired) = first.decide(&signed, body) else {
+        panic!("not fired");
+    };
+    first.fired(Sent::of(&fired, body.len()), 202);
+    for n in 0..250 {
+        let mut unsigned = delivery("workflow_run", &format!("bad{n}"), None);
+        unsigned.token = hook.token.clone();
+        assert_eq!(first.decide(&unsigned, body), Outcome::Answer(401));
+    }
+    let shown = store.deliveries("/s/ci.luau", "main-ci", 10).unwrap();
+    let ids: Vec<_> = shown.iter().map(|row| row.delivery.as_str()).collect();
+    assert_eq!(ids, ["bad249", "bad248", "bad247", "d1"]);
+    let kept = |id: &str| {
+        store
+            .delivery_known("/s/ci.luau", "main-ci", id, 1_000)
+            .unwrap()
+    };
+    assert!(kept("bad150") && !kept("bad149"));
+    assert_eq!(
+        store.last_accepted("/s/ci.luau", "main-ci").unwrap(),
+        Some((1_000, "workflow_run".into()))
+    );
+    // After a restart it still does not run twice.
+    let mut again = registry(gate(Verify::Github));
+    assert_eq!(again.decide(&signed, body), Outcome::Answer(200));
+}
+
+#[test]
+fn an_unsigned_triggers_log_and_run_keep_nothing_of_the_body() {
+    let mut gate = gate(Verify::None);
+    let body = br#"{"action":"completed","ref":"s3cret"}"#;
+    let Outcome::Fire(fired) = gate.decide(&delivery("workflow_run", "d", None), body) else {
+        panic!("not fired");
+    };
+    assert_eq!(fired.about, DeliveryAbout::default());
+    assert_eq!(Sent::of(&fired, body.len()).row.about, fired.about);
 }

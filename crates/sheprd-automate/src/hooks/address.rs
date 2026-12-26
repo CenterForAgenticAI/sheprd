@@ -27,9 +27,14 @@ pub enum Unready {
 pub fn base() -> Result<String, Unready> {
     let dir = sheprd_client::local_path::state_dir().ok_or(Unready::NotRunning)?;
     let address = control::address(&dir.join("remote"));
-    match control::request(&address, &Request::Status) {
-        Ok(Response::Status(status)) => ready(status.hooks.as_deref()),
-        _ => Err(Unready::NotRunning),
+    match control::request(&address, &Request::HooksAddress) {
+        Ok(Response::HooksAddress { state }) => ready(state.as_ref()),
+        Err(control::Error::Connect(_)) => Err(Unready::NotRunning),
+        // One from before that request, still running after an update.
+        _ => match control::request(&address, &Request::Status) {
+            Ok(Response::Status(status)) => ready(status.hooks.as_deref()),
+            _ => Err(Unready::NotRunning),
+        },
     }
 }
 

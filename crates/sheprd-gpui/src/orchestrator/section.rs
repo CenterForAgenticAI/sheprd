@@ -200,6 +200,7 @@ pub(crate) fn list_of(section: ActivityPanel) -> Option<List> {
         ActivityPanel::Overview
         | ActivityPanel::Security
         | ActivityPanel::Automations
+        | ActivityPanel::Webhooks
         | ActivityPanel::Ports
         | ActivityPanel::Workspaces
         | ActivityPanel::Usage

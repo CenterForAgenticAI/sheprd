@@ -31,7 +31,7 @@ Running them on this host:
   hooks github connect|disconnect --repo O/R [--yes] | hooks github status [--repo O/R]
                              Follow a repository's pull requests and CI within seconds
                              through its own webhook, or stop; status shows the last
-                             delivery
+                             delivery, and the repositories not connected
   graph check FILE           Validate JSON with id and tasks (name, script, after)
   graph submit FILE          Confirm once on a terminal. Each approved manual script
                              must have one bound chat_task. Direct dependents receive

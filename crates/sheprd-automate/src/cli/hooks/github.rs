@@ -11,9 +11,11 @@ use crate::{
     settings::Settings,
     store::{Store, hooks::HookRow},
 };
-use serde::Serialize;
 use serde_json::{Value, json};
-use sheprd_automation::{Limits, Plan, Schedule, Source};
+use sheprd_automation::{
+    Limits, Plan, Schedule, Source,
+    report::{RepoWebhook, RepoWebhooks, WebhookOwner},
+};
 use sheprd_core_client::agent::Until;
 use sheprd_remote_control::hooks::PATH_PREFIX;
 use std::{
@@ -109,80 +111,38 @@ pub(in crate::cli) fn parse(parsed: &mut Arguments) -> std::result::Result<Actio
     })
 }
 
-pub(super) fn writes(action: &Action) -> bool {
-    !matches!(action, Action::List { .. })
-}
-
-/// One webhook of a repository, as `list` tells it: never another
-/// computer's full URL, whose token may be all it takes to start a script.
-#[derive(Serialize)]
-struct Row {
-    id: u64,
-    /// `this_computer`, `fleet` (another of its computers), `unknown` (a
-    /// Sheprd computer this fleet does not know) or `other`.
-    owner: &'static str,
-    /// The fleet computer's name.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    computer: Option<String>,
-    /// Whether that computer is connected to the fleet now.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    connected: Option<bool>,
-    /// When it was seen to go, in seconds since the Unix epoch.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    offline_since: Option<u64>,
-    /// Several fleet computers that say an unknown one is theirs.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    claimed_by: Vec<String>,
-    /// The trigger it reaches, for this computer's.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    trigger: Option<String>,
-    /// It sends to a URL this computer no longer answers.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    out_of_date: bool,
-    host: String,
-    /// The full URL, for this computer's only.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    events: Vec<String>,
-    active: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    last_response: Option<String>,
-}
-
-impl Row {
-    /// Whose it is, in words.
-    fn who(&self) -> String {
-        match self.owner {
-            "this_computer" => {
-                let trigger = self.trigger.as_deref().unwrap_or("no trigger now");
-                let stale = if self.out_of_date { ", old URL" } else { "" };
-                format!(
-                    "this computer ({}{stale})",
-                    sheprd_automation::visible(trigger)
-                )
-            }
-            "fleet" => {
-                let state = match (self.connected, self.offline_since) {
-                    (Some(true), _) => "connected".to_owned(),
-                    (_, Some(since)) => i64::try_from(since)
-                        .ok()
-                        .and_then(|since| jiff::Timestamp::from_second(since).ok())
-                        .map_or_else(
-                            || "offline".to_owned(),
-                            |since| format!("offline since {since}"),
-                        ),
-                    _ => "offline".to_owned(),
-                };
-                let name = self.computer.as_deref().unwrap_or_default();
-                format!("{} ({state})", sheprd_automation::visible(name))
-            }
-            "unknown" if self.claimed_by.is_empty() => "unknown computer".to_owned(),
-            "unknown" => format!(
-                "unknown computer (claimed by {})",
-                sheprd_automation::visible(&self.claimed_by.join(" and "))
-            ),
-            _ => "not Sheprd's".to_owned(),
+/// Whose `row` is, in words.
+fn who(row: &RepoWebhook) -> String {
+    match row.owner {
+        WebhookOwner::ThisComputer => {
+            let trigger = row.trigger.as_deref().unwrap_or("no trigger now");
+            let stale = if row.out_of_date { ", old URL" } else { "" };
+            format!(
+                "this computer ({}{stale})",
+                sheprd_automation::visible(trigger)
+            )
         }
+        WebhookOwner::Fleet => {
+            let state = match (row.connected, row.offline_since) {
+                (Some(true), _) => "connected".to_owned(),
+                (_, Some(since)) => i64::try_from(since)
+                    .ok()
+                    .and_then(|since| jiff::Timestamp::from_second(since).ok())
+                    .map_or_else(
+                        || "offline".to_owned(),
+                        |since| format!("offline since {since}"),
+                    ),
+                _ => "offline".to_owned(),
+            };
+            let name = row.computer.as_deref().unwrap_or_default();
+            format!("{} ({state})", sheprd_automation::visible(name))
+        }
+        WebhookOwner::Unknown if row.claimed_by.is_empty() => "unknown computer".to_owned(),
+        WebhookOwner::Unknown => format!(
+            "unknown computer (claimed by {})",
+            sheprd_automation::visible(&row.claimed_by.join(" and "))
+        ),
+        WebhookOwner::Other => "not Sheprd's".to_owned(),
     }
 }
 
@@ -208,7 +168,7 @@ pub(super) fn answer(
         } => {
             let path = known(script)?;
             let row = hook_row(store, &path, trigger, script)?;
-            let (from_script, events) = trigger_github(&path, trigger)?;
+            let (from_script, events) = trigger_github(store, &path, trigger, *yes)?;
             let slug = match repo.clone().or(from_script) {
                 Some(slug) => slug,
                 None => {
@@ -265,9 +225,33 @@ pub(crate) fn list<'a>(
     until: &impl Fn() -> Until<'a>,
 ) -> Result<(String, Value)> {
     let ours = store.hooks()?;
-    let rows = webhooks::list(gh, repo, until())?
+    let listed = webhooks::list(gh, repo, until())?;
+    crate::hooks::forget_deleted(store, repo, &ours, &listed)?;
+    let mut unused = Vec::new();
+    for mine in &ours {
+        if crate::report::unused(store, mine)? {
+            unused.push(mine);
+        }
+    }
+    let rows = listed
         .into_iter()
-        .map(|hook| classify(hook, repo, known, &ours))
+        .map(|hook| {
+            let mut row = classify(hook, repo, known, &ours);
+            // Its script no longer has the trigger the record names.
+            let reaches = |mine: &&HookRow| {
+                row.url
+                    .as_ref()
+                    .is_some_and(|url| url.ends_with(&mine.token))
+                    || mine
+                        .github
+                        .as_ref()
+                        .is_some_and(|(slug, id)| *id == row.id && slug.eq_ignore_ascii_case(repo))
+            };
+            if row.owner == WebhookOwner::ThisComputer && unused.iter().any(reaches) {
+                row.trigger = None;
+            }
+            row
+        })
         .collect::<Vec<_>>();
     let mut text = format!("Webhooks of {repo}:");
     if rows.is_empty() {
@@ -278,7 +262,7 @@ pub(crate) fn list<'a>(
             text,
             "\n  {}  {}  {}",
             row.id,
-            row.who(),
+            who(row),
             sheprd_automation::visible(row.url.as_deref().unwrap_or(&row.host)),
         );
         if !row.active {
@@ -289,7 +273,7 @@ pub(crate) fn list<'a>(
         }
     }
     let silent = known.silent();
-    if rows.iter().any(|row| row.owner == "unknown") {
+    if rows.iter().any(|row| row.owner == WebhookOwner::Unknown) {
         if known.computers.is_none() {
             text.push_str(
                 "\nRemote control did not say which computers the fleet has, so an unknown one may be yours.",
@@ -307,12 +291,12 @@ pub(crate) fn list<'a>(
             "\nThis computer's webhooks address is unknown: remote control is off or not ready.",
         );
     }
-    let json = json!({
-        "repo": repo,
-        "hooks": rows,
-        "fleet_known": known.computers.is_some(),
-        "not_heard_from": silent,
-    });
+    let json = serde_json::to_value(RepoWebhooks {
+        repo: repo.to_owned(),
+        hooks: rows,
+        fleet_known: known.computers.is_some(),
+        not_heard_from: silent.into_iter().map(Into::into).collect(),
+    })?;
     Ok((text, json))
 }
 
@@ -331,12 +315,12 @@ pub(crate) fn remove_id<'a>(
         .find(|hook| hook.id == id)
         .ok_or_else(|| Error::Webhooks(format!("{repo} has no webhook {id}")))?;
     let row = classify(hook, repo, known, &store.hooks()?);
-    if row.owner == "other" {
+    if row.owner == WebhookOwner::Other {
         return Err(Error::Webhooks(format!(
             "webhook {id} of {repo} is not a Sheprd webhook; remove it on GitHub"
         )));
     }
-    remove(store, gh, repo, id, &row.who(), yes, until)
+    remove(store, gh, repo, id, &who(&row), yes, until)
 }
 
 /// Gives a trigger's webhook a new token, and with `secret` a new secret,
@@ -570,8 +554,20 @@ fn hook_row(store: &Store, path: &str, trigger: &str, script: &Path) -> Result<H
 }
 
 /// The trigger's `github` repository and events, from the script as it is now.
-fn trigger_github(path: &str, trigger: &str) -> Result<(Option<String>, Vec<String>)> {
-    let plan = Plan::build(&Source::read(Path::new(path))?, Limits::default())?;
+/// Only the version the person approved may change (`yes`) a repository: one
+/// edited or pulled since may name another.
+fn trigger_github(
+    store: &Store,
+    path: &str,
+    trigger: &str,
+    yes: bool,
+) -> Result<(Option<String>, Vec<String>)> {
+    let source = Source::read(Path::new(path))?;
+    if yes && store.approved_hash(path)?.as_deref() != Some(source.hash.as_str()) {
+        let name = store.script(path)?.map(|script| script.name);
+        return Err(Error::NotApproved(name.unwrap_or_else(|| path.to_owned())));
+    }
+    let plan = Plan::build(&source, Limits::default())?;
     plan.triggers
         .iter()
         .find_map(|found| match &found.schedule {
@@ -583,21 +579,14 @@ fn trigger_github(path: &str, trigger: &str) -> Result<(Option<String>, Vec<Stri
         .ok_or_else(|| Error::Webhooks(format!("the script has no on_webhook trigger {trigger}")))
 }
 
-fn classify(hook: webhooks::RepoHook, repo: &str, known: &Known, ours: &[HookRow]) -> Row {
-    let mut row = Row {
+fn classify(hook: webhooks::RepoHook, repo: &str, known: &Known, ours: &[HookRow]) -> RepoWebhook {
+    let mut row = RepoWebhook {
         id: hook.id,
-        owner: "other",
-        computer: None,
-        connected: None,
-        offline_since: None,
-        claimed_by: Vec::new(),
-        trigger: None,
-        out_of_date: false,
         host: host_of(&hook.url),
-        url: None,
         events: hook.events,
         active: hook.active,
         last_response: hook.last_response,
+        ..RepoWebhook::default()
     };
     match known.owner(&hook.url) {
         Owner::ThisComputer => {
@@ -610,19 +599,19 @@ fn classify(hook: webhooks::RepoHook, repo: &str, known: &Known, ours: &[HookRow
                         .is_some_and(|(slug, id)| *id == hook.id && slug.eq_ignore_ascii_case(repo))
                 })
             });
-            row.owner = "this_computer";
+            row.owner = WebhookOwner::ThisComputer;
             row.trigger = found.map(|mine| mine.name.clone());
             row.out_of_date = current.is_none();
             row.url = Some(hook.url);
         }
         Owner::Fleet(computer) => {
-            row.owner = "fleet";
+            row.owner = WebhookOwner::Fleet;
             row.computer = Some(computer.name.clone());
             row.connected = Some(computer.connected);
             row.offline_since = computer.offline_since_ms.map(|at| at / 1000);
         }
         Owner::Unknown(claims) => {
-            row.owner = "unknown";
+            row.owner = WebhookOwner::Unknown;
             row.claimed_by = claims.iter().map(|one| one.name.clone()).collect();
         }
         Owner::Other => {}

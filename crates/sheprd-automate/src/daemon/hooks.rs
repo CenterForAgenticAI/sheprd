@@ -260,6 +260,7 @@ impl Daemon<'_> {
             approved: _,
             trigger,
             hook,
+            about: _,
             slot: _,
         } = fired;
         let extra = super::Extra {

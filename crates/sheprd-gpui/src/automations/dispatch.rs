@@ -543,6 +543,8 @@ mod tests {
 
     fn status(scripts: Vec<ScriptStatus>) -> Status {
         Status {
+            webhook_chats: Vec::new(),
+            receiving: false,
             protocol: 1,
             version: "0.1.0".to_owned(),
             daemon: Daemon::default(),
@@ -550,6 +552,7 @@ mod tests {
             today: Tokens::default(),
             repos: Vec::new(),
             connected: Vec::new(),
+            webhooks: Vec::new(),
             scripts,
             runs: Vec::new(),
         }

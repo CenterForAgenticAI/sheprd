@@ -4,6 +4,7 @@
 //! approves. Matching and the untrusted-text wrapping are here too, so the
 //! daemon and the plan agree on what a filter means.
 
+use crate::report::DeliveryAbout;
 use serde::Serialize;
 use serde_json::Value;
 use std::fmt;
@@ -229,11 +230,117 @@ pub struct Webhook {
 impl Webhook {
     /// Whether a delivery for GitHub event `event` matches every condition.
     pub fn takes(&self, event: Option<&str>, delivery: &Value) -> bool {
+        self.misses(event, delivery).is_none()
+    }
+
+    /// The first condition a delivery for `event` does not meet: `event`,
+    /// `fork`, or the path of a filter.
+    pub fn misses(&self, event: Option<&str>, delivery: &Value) -> Option<&str> {
         let event_taken = self.events.is_empty()
             || event.is_some_and(|event| self.events.iter().any(|wanted| wanted == event));
-        event_taken
-            && !from_fork(delivery)
-            && self.filters.iter().all(|filter| filter.matches(delivery))
+        if !event_taken {
+            return Some("event");
+        }
+        if from_fork(delivery) {
+            return Some("fork");
+        }
+        self.filters
+            .iter()
+            .find(|filter| !filter.matches(delivery))
+            .map(|filter| filter.path.as_str())
+    }
+
+    /// The repository a delivery GitHub signed is about, or empty.
+    pub fn repository(&self, delivery: &Value) -> String {
+        match self.verify {
+            Verify::Github => first_kept(delivery, &["body.repository.full_name"]),
+            Verify::None => String::new(),
+        }
+    }
+
+    /// What the log keeps of a delivery to this trigger ([`about`]). Without
+    /// a signature anyone may have sent it, and nothing says its fields are
+    /// GitHub's rather than a credential, so then only which condition it
+    /// missed is kept.
+    pub fn about(&self, delivery: &Value, missed: Option<&str>) -> DeliveryAbout {
+        match self.verify {
+            Verify::Github => about(delivery, missed),
+            Verify::None => DeliveryAbout {
+                missed: missed.map(str::to_owned),
+                ..DeliveryAbout::default()
+            },
+        }
+    }
+}
+
+/// The longest value of a delivery's body a log keeps.
+const KEPT_VALUE: usize = 100;
+
+/// Where GitHub names the branch a delivery is about.
+const BRANCHES: [&str; 5] = [
+    "body.workflow_run.head_branch",
+    "body.check_suite.head_branch",
+    "body.check_run.check_suite.head_branch",
+    "body.pull_request.head.ref",
+    "body.ref",
+];
+/// Where GitHub says what happened.
+const ACTIONS: [&str; 4] = [
+    "body.workflow_run.conclusion",
+    "body.check_suite.conclusion",
+    "body.check_run.conclusion",
+    "body.action",
+];
+/// The other values a log may keep of a filter that missed. A filter reads
+/// any header, query value or body field, and any of those may hold a
+/// credential, so only these known ones are kept.
+const HARMLESS: [&str; 9] = [
+    "body.workflow_run.name",
+    "body.workflow_run.event",
+    "body.workflow_run.status",
+    "body.check_run.name",
+    "body.check_run.status",
+    "body.check_suite.status",
+    "body.pull_request.base.ref",
+    "body.repository.full_name",
+    "body.sender.login",
+];
+
+/// `value` when it is a single one, cut to what a log keeps.
+fn kept(value: &Value) -> Option<String> {
+    match value {
+        Value::String(_) | Value::Bool(_) | Value::Number(_) => {
+            as_text(value).map(|text| text.chars().take(KEPT_VALUE).collect())
+        }
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
+fn first_kept(delivery: &Value, paths: &[&str]) -> String {
+    paths
+        .iter()
+        .find_map(|path| lookup(delivery, path).and_then(kept))
+        .unwrap_or_default()
+}
+
+/// What a GitHub delivery was about, and with `missed` ([`Webhook::misses`])
+/// what it had there, where that cannot be a credential. Only for a delivery
+/// GitHub signed: see [`Webhook::about`].
+pub fn about(delivery: &Value, missed: Option<&str>) -> DeliveryAbout {
+    let branch = first_kept(delivery, &BRANCHES);
+    DeliveryAbout {
+        action: first_kept(delivery, &ACTIONS),
+        branch: branch
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&branch)
+            .to_owned(),
+        missed: missed.map(str::to_owned),
+        found: missed
+            .filter(|path| {
+                BRANCHES.contains(path) || ACTIONS.contains(path) || HARMLESS.contains(path)
+            })
+            .and_then(|path| lookup(delivery, path))
+            .and_then(kept),
     }
 }
 

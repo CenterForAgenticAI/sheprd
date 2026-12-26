@@ -18,7 +18,7 @@ use crate::{
 use jiff::Timestamp;
 use sheprd_automation::{
     Plan, Schedule, Source, due,
-    report::{InputKind, Reason, RunInput, RunState},
+    report::{InputKind, Reason, RunHook, RunInput, RunState},
 };
 use std::{
     collections::HashMap,
@@ -614,6 +614,22 @@ impl Daemon<'_> {
                 return;
             }
         };
+        if let (Some(hook), Schedule::Webhook(webhook)) = (&hook, &trigger.schedule) {
+            let about = webhook.about(&hook.data, None);
+            let started_for = RunHook {
+                event: hook.event.chars().take(64).collect(),
+                delivery: hook.delivery.chars().take(64).collect(),
+                repo: webhook.repository(&hook.data),
+                action: about.action,
+                branch: about.branch,
+                late: hook.late,
+                panes: Vec::new(),
+            };
+            if let Err(error) = self.store.set_run_hook(run, &started_for) {
+                self.log
+                    .warn(format!("{name}: could not record its webhook: {error}"));
+            }
+        }
         self.log.info(format!(
             "{name}: run {run} started ({})",
             crate::store::reason_label(reason)

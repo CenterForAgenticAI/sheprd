@@ -138,6 +138,10 @@ pub(crate) fn answer(state: &Shared, stop: &watch::Sender<bool>, request: Reques
             state.changes.seen();
             return Response::Status(status(state));
         }
+        Request::HooksAddress => {
+            let state = crate::web_share::hooks_status(state);
+            return Response::HooksAddress { state };
+        }
         Request::DelegatedLaunch {
             owner,
             child,
@@ -961,12 +965,7 @@ fn status(state: &State) -> Status {
             .and_then(|relay| relay.web_share())
             .and_then(|web| web.ui_status())
             .map(Box::new),
-        hooks: state
-            .relay
-            .as_ref()
-            .and_then(|relay| relay.web_share())
-            .and_then(|web| web.hooks_status())
-            .map(Box::new),
+        hooks: crate::web_share::hooks_status(state).map(Box::new),
         relays: state
             .relay
             .as_ref()

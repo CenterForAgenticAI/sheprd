@@ -160,11 +160,14 @@ pub fn parse_hooks(body: &Value) -> Vec<RepoHook> {
         .collect()
 }
 
+/// The most webhooks one [`list`] reads. GitHub allows 20 per event.
+pub const LISTED: usize = 100;
+
 pub fn list(gh: Option<&Path>, slug: &str, until: Until<'_>) -> Result<Vec<RepoHook>> {
     let body = api(
         gh,
         "GET",
-        &format!("repos/{slug}/hooks?per_page=100"),
+        &format!("repos/{slug}/hooks?per_page={LISTED}"),
         None,
         until,
     )?;

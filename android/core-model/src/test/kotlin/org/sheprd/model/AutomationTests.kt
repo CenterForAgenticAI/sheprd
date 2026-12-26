@@ -28,6 +28,18 @@ class AutomationTests {
     }
 
     @Test
+    fun webhooksSayWhetherTheyWorkAndWhatEachDeliveryDid() {
+        val path = "ios/SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/v2/automations.json"
+        val json = listOf(File("../../$path"), File("../$path"), File(path)).first { it.exists() }.readText()
+        val inventory = SheprdJson.decodeFromString<AutomationInventory>(json)
+        val hooks = inventory.scripts.first().webhooks
+        assertEquals(listOf("lumen/desktop", "docs"), hooks.map { it.title })
+        assertEquals(listOf("Unreachable" to "working", "Not on GitHub" to "unknown"), hooks.map { it.status })
+        assertEquals(listOf(42L, null), hooks[0].deliveries.map { it.run })
+        assertTrue(inventory.scripts[1].webhooks.isEmpty())
+    }
+
+    @Test
     fun watchRequiresTheExactChatAndSerializesEveryEvent() {
         val chat = AutomationConversation("1234567890abcdef99", "p2", "codex", "Sync")
         val space = AutomationTarget("one", "s1", "/repo", "Fix", "/repo/wt", "feature", listOf(chat))

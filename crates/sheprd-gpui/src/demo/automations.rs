@@ -2,10 +2,12 @@
 //! `automations/fetch.rs` without spawning `sheprd-automate` or touching real
 //! schedules. Mutations update in-memory state and record to the demo journal.
 
+mod webhooks;
+
 use sheprd_automation::report::{
     Daemon, Done, HostCaps, LogText, PROTOCOL, Reason, RunDetail, RunState, RunSummary, ScriptCaps,
     ScriptState, ScriptStatus, Status, StepRecord, StepState, Terminals, Tokens, TriggerStatus,
-    Usage,
+    Usage, WebhookStatus,
 };
 use std::{
     sync::{Mutex, OnceLock, PoisonError},
@@ -18,6 +20,7 @@ struct State {
     scripts: Vec<ScriptStatus>,
     runs: Vec<RunSummary>,
     next_run_id: i64,
+    webhooks: Vec<WebhookStatus>,
 }
 
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -64,6 +67,7 @@ fn initial_state() -> State {
         agents: 1,
         tokens: Some(48_200),
         input: None,
+        hook: None,
     };
     let run2 = RunSummary {
         id: 40,
@@ -83,9 +87,13 @@ fn initial_state() -> State {
         agents: 1,
         tokens: Some(29_400),
         input: None,
+        hook: None,
     };
 
+    let hooked = webhooks::run(&repo_api, now);
+
     let scripts = vec![
+        webhooks::script(&repo_api, &hooked),
         ScriptStatus {
             path: run1.script.clone(),
             name: "nightly-triage".to_owned(),
@@ -181,8 +189,9 @@ fn initial_state() -> State {
         paused_all: false,
         running: true,
         scripts,
-        runs: vec![run1, run2],
-        next_run_id: 42,
+        webhooks: webhooks::taken(&hooked, now),
+        runs: vec![hooked, run1, run2],
+        next_run_id: 43,
     }
 }
 
@@ -201,6 +210,8 @@ pub(crate) fn run(args: &[&str]) -> Vec<u8> {
             let now = now_secs();
             let repos: Vec<String> = st.scripts.iter().filter_map(|s| s.repo.clone()).collect();
             let status = Status {
+                webhook_chats: Vec::new(),
+                receiving: true,
                 protocol: PROTOCOL,
                 version: crate::APP_VERSION.to_owned(),
                 daemon: Daemon {
@@ -221,11 +232,20 @@ pub(crate) fn run(args: &[&str]) -> Vec<u8> {
                 },
                 repos,
                 connected: Vec::new(),
+                webhooks: st.webhooks.clone(),
                 scripts: st.scripts.clone(),
                 runs: st.runs.clone(),
             };
             serde_json::to_vec(&status).unwrap_or_default()
         }
+        ["hooks", "github", "status"] => {
+            serde_json::to_vec(&webhooks::status(&state().webhooks)).unwrap_or_default()
+        }
+        ["hooks", "github", "list", "--repo", repo] => {
+            serde_json::to_vec(&webhooks::list(&state().webhooks, repo)).unwrap_or_default()
+        }
+        ["hooks", "github", "add", rest @ ..] if !rest.contains(&"--yes") => webhooks::adding(),
+        ["hooks", "show", ..] => webhooks::show(),
         ["runs", "show", id] => {
             let id: i64 = id.parse().unwrap_or(41);
             let st = state();
@@ -252,6 +272,7 @@ pub(crate) fn run(args: &[&str]) -> Vec<u8> {
                     agents: 1,
                     tokens: Some(12_000),
                     input: None,
+                    hook: None,
                 });
             let detail = RunDetail {
                 steps: vec![
@@ -421,6 +442,7 @@ fn handle_mutation(args: &[&str]) -> Vec<u8> {
                 script.reason = None;
             }
         }
+        ["hooks", "github", change @ ..] => webhooks::change(&mut st.webhooks, change),
         ["start", ..] => st.running = true,
         ["stop" | "shutdown", ..] => st.running = false,
         ["run-now", target, ..] => {
@@ -450,6 +472,7 @@ fn handle_mutation(args: &[&str]) -> Vec<u8> {
                 agents: 1,
                 tokens: Some(4_200),
                 input: None,
+                hook: None,
             };
             if let Some(script) = st
                 .scripts

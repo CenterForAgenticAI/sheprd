@@ -448,6 +448,7 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
         }
         Command::Status { .. } => {
             let status = report::status(paths, &store, &settings, now())?;
+            let status = report::with_receiving(status, || crate::hooks::address::base().is_ok());
             Answer::of(watch::render(&status), &status)
         }
         Command::Runs { script, .. } => {

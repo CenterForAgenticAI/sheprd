@@ -646,6 +646,8 @@ fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
     prompted_detail.run.input = Some(sheprd_automation::report::RunInput::pr_pane("w1:p1"));
     let prompted_summary = prompted_detail.run.clone();
     let status = AutoStatus {
+        webhook_chats: Vec::new(),
+        receiving: false,
         protocol: PROTOCOL,
         version: "0.1.0".into(),
         daemon: Daemon::default(),
@@ -653,6 +655,7 @@ fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
         today: Tokens::default(),
         repos: vec!["/work/sheprd".into()],
         connected: Vec::new(),
+        webhooks: Vec::new(),
         scripts: vec![
             ScriptStatus {
                 path: "/work/sheprd/.herdr/automations/security-check.luau".into(),

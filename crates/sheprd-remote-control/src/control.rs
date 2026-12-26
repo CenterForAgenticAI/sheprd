@@ -176,6 +176,8 @@ pub enum Request {
     HostSharing(Box<host_sharing::Poll>),
     /// Whether the daemon runs, where it listens, and who is connected.
     Status,
+    /// Where webhooks stand. Not [`Self::Status`], which says Sheprd is open.
+    HooksAddress,
     /// Recheck one phone-selected workspace immediately before a queued run.
     VerifyAutomationSpace {
         space: Box<sheprd_automation::report::ConfirmedSpace>,
@@ -575,6 +577,10 @@ pub enum Response {
         ask: Option<host_sharing::Ask>,
     },
     Status(Status),
+    /// `None` while webhooks are off.
+    HooksAddress {
+        state: Option<WebShareState>,
+    },
     /// An install link opened for a shared app.
     InstallLink(InstallLink),
     Offer(Offer),

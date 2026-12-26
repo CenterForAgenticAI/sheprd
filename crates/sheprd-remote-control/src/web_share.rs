@@ -666,5 +666,10 @@ fn chain(error: &dyn std::error::Error) -> String {
     text
 }
 
+/// Where this computer's webhooks stand; `None` while they are off.
+pub(crate) fn hooks_status(state: &crate::web::State) -> Option<WebShareState> {
+    state.relay.as_ref()?.web_share()?.hooks_status()
+}
+
 #[cfg(test)]
 mod tests;

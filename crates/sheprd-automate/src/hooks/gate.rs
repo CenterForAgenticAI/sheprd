@@ -15,7 +15,8 @@ use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
 use sheprd_automation::{
     HookValues, Webhook,
-    webhook::{Verify, as_text, delivery_data, event_time, lookup},
+    report::DeliveryAbout,
+    webhook::{Verify, about, as_text, delivery_data, event_time, lookup},
 };
 use sheprd_remote_control::hooks::Delivery;
 use std::{
@@ -52,6 +53,8 @@ pub struct Fired {
     pub approved: String,
     pub trigger: usize,
     pub hook: HookValues,
+    /// What the log and the run keep of it.
+    pub about: DeliveryAbout,
     /// Its place among those the daemon holds.
     pub slot: Slot,
 }
@@ -118,6 +121,26 @@ enum Found {
     Repository(Box<HookRow>),
 }
 
+/// A delivery answered without a run: the status, why, as the log keeps it,
+/// and what it was about once it was known to be the sender's.
+struct Refusal {
+    status: u16,
+    why: &'static str,
+    about: DeliveryAbout,
+}
+
+impl Refusal {
+    fn about(status: u16, why: &'static str, about: DeliveryAbout) -> Self {
+        Self { status, why, about }
+    }
+}
+
+impl From<(u16, &'static str)> for Refusal {
+    fn from((status, why): (u16, &'static str)) -> Self {
+        Self::about(status, why, DeliveryAbout::default())
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     /// Answered as is: 200 for one taken and let go, else a refusal.
@@ -140,6 +163,7 @@ impl Sent {
             path: fired.path.clone(),
             name: fired.hook.name.clone(),
             row: DeliveryRow {
+                about: fired.about.clone(),
                 delivery: fired.hook.delivery.chars().take(64).collect(),
                 event: fired.hook.event.chars().take(64).collect(),
                 size: size as u64,
@@ -213,15 +237,17 @@ impl Gate {
             Found::Nothing => return Outcome::Answer(404),
             Found::Trigger(entry) => entry,
             Found::Repository(row) => {
-                let (status, why) = self.judge_repository(&row, delivery, body);
-                self.record(&row.path, &row.name, delivery, body.len(), status, why);
+                let refusal = self.judge_repository(&row, delivery, body);
+                let status = refusal.status;
+                self.record(&row.path, &row.name, delivery, body.len(), refusal);
                 return Outcome::Answer(status);
             }
         };
         match self.judge(&entry, delivery, body) {
             Ok(fired) => Outcome::Fire(Box::new(fired)),
-            Err((status, why)) => {
-                self.record(&entry.path, &entry.name, delivery, body.len(), status, why);
+            Err(refusal) => {
+                let status = refusal.status;
+                self.record(&entry.path, &entry.name, delivery, body.len(), refusal);
                 Outcome::Answer(status)
             }
         }
@@ -251,37 +277,32 @@ impl Gate {
 
     /// What becomes of a delivery to a repository's own hook: always
     /// signed, and only ever a nudge.
-    fn judge_repository(
-        &mut self,
-        row: &HookRow,
-        delivery: &Delivery,
-        body: &[u8],
-    ) -> (u16, &'static str) {
+    fn judge_repository(&mut self, row: &HookRow, delivery: &Delivery, body: &[u8]) -> Refusal {
         // Beside the signature, so its first ping need not wait for them.
         if self.ranges.known() && !self.ranges.is_github(delivery.sender.as_deref()) {
-            return (404, "not_github");
+            return (404, "not_github").into();
         }
         if !signed(&row.secret, header(delivery, "x-hub-signature-256"), body) {
-            return (401, "unsigned");
+            return (401, "unsigned").into();
         }
         if !self.within_rate(
             &delivery.token,
             delivery.received_at,
             PER_REPOSITORY_PER_MINUTE,
         ) {
-            return (429, "rate");
+            return (429, "rate").into();
         }
         let event = header(delivery, "x-github-event");
         if event == Some("ping") {
-            return (200, "ping");
+            return (200, "ping").into();
         }
         let data = delivery_data(decode_body(delivery, body), &[], "");
         let nudges = nudges::of(event, &data, row.repository());
         if nudges.is_empty() {
-            return (200, "filtered");
+            return Refusal::about(200, "filtered", about(&data, None));
         }
         self.nudges.push(nudges);
-        (202, "nudged")
+        Refusal::about(202, "nudged", about(&data, None))
     }
 
     /// Nudges for a signed delivery its trigger lets go.
@@ -309,60 +330,66 @@ impl Gate {
         }
     }
 
-    fn judge(
-        &mut self,
-        entry: &Entry,
-        delivery: &Delivery,
-        body: &[u8],
-    ) -> Result<Fired, (u16, &'static str)> {
+    fn judge(&mut self, entry: &Entry, delivery: &Delivery, body: &[u8]) -> Result<Fired, Refusal> {
         if entry.webhook.from_github && !self.ranges.known() {
             // Nobody can be told from GitHub yet. A signed delivery is asked
             // for again once the addresses are read; an unsigned one learns
             // no more than a wrong token would.
-            return Err(
-                if entry.webhook.verify == Verify::Github
-                    && !signed(&entry.secret, header(delivery, "x-hub-signature-256"), body)
-                {
-                    (404, "not_github")
-                } else {
-                    (503, "no_addresses")
-                },
-            );
+            return Err(if entry.webhook.verify == Verify::Github
+                && !signed(&entry.secret, header(delivery, "x-hub-signature-256"), body)
+            {
+                (404, "not_github")
+            } else {
+                (503, "no_addresses")
+            }
+            .into());
         }
         // As unknown as a wrong token, to whoever is not GitHub.
         if entry.webhook.from_github && !self.ranges.is_github(delivery.sender.as_deref()) {
-            return Err((404, "not_github"));
+            return Err((404, "not_github").into());
         }
         if entry.webhook.verify == Verify::Github
             && !signed(&entry.secret, header(delivery, "x-hub-signature-256"), body)
         {
-            return Err((401, "unsigned"));
+            return Err((401, "unsigned").into());
         }
         if !self.within_rate(&delivery.token, delivery.received_at, PER_HOOK_PER_MINUTE) {
-            return Err((429, "rate"));
+            return Err((429, "rate").into());
         }
         let event = header(delivery, "x-github-event");
         if event == Some("ping") {
-            return Err((200, "ping"));
+            return Err((200, "ping").into());
         }
         let data = delivery_data(
             decode_body(delivery, body),
             &delivery.headers,
             delivery.query.as_deref().unwrap_or_default(),
         );
-        if !entry.webhook.takes(event, &data) {
+        if let Some(missed) = entry.webhook.misses(event, &data) {
             self.unclaimed(entry, event, &data);
-            return Err((200, "filtered"));
+            return Err(Refusal::about(
+                200,
+                "filtered",
+                entry.webhook.about(&data, Some(missed)),
+            ));
         }
         if let Some(max_age) = entry.webhook.max_age
             && too_old(&data, delivery.received_at, max_age)
         {
             self.unclaimed(entry, event, &data);
-            return Err((200, "stale"));
+            return Err(Refusal::about(
+                200,
+                "stale",
+                entry.webhook.about(&data, None),
+            ));
         }
         let id = header(delivery, "x-github-delivery").unwrap_or_default();
         if !id.is_empty() && (!self.remember(entry, id) || self.ran_before(entry, id)) {
-            return Err((200, "duplicate"));
+            return Err(Refusal::about(
+                200,
+                "duplicate",
+                entry.webhook.about(&data, None),
+            ));
         }
         let window = entry.webhook.coalesce.as_ref().map(|coalesce| {
             let key = lookup(&data, &coalesce.key).and_then(as_text);
@@ -370,13 +397,18 @@ impl Gate {
         });
         let Some(slot) = self.admission.admit(window) else {
             self.forget(&entry.path, &entry.name, id);
-            return Err((429, "queue_full"));
+            return Err(Refusal::about(
+                429,
+                "queue_full",
+                entry.webhook.about(&data, None),
+            ));
         };
         Ok(Fired {
             slot,
             path: entry.path.clone(),
             approved: entry.approved.clone(),
             trigger: entry.trigger,
+            about: entry.webhook.about(&data, None),
             hook: HookValues {
                 name: entry.name.clone(),
                 event: event.unwrap_or_default().to_owned(),
@@ -401,15 +433,7 @@ impl Gate {
         })
     }
 
-    fn record(
-        &self,
-        path: &str,
-        name: &str,
-        delivery: &Delivery,
-        size: usize,
-        status: u16,
-        why: &str,
-    ) {
+    fn record(&self, path: &str, name: &str, delivery: &Delivery, size: usize, refusal: Refusal) {
         let Some(store) = &self.store else {
             return;
         };
@@ -426,8 +450,9 @@ impl Gate {
                 .collect(),
             size: size as u64,
             received_at: i64::try_from(delivery.received_at).unwrap_or_default(),
-            status,
-            outcome: why.to_owned(),
+            status: refusal.status,
+            outcome: refusal.why.to_owned(),
+            about: refusal.about,
         };
         let _ = store.record_delivery(path, name, &row);
     }

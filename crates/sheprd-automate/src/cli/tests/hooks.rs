@@ -102,6 +102,7 @@ fn lists_shows_and_forgets_a_hook() {
             &path,
             "main-ci",
             &crate::store::hooks::DeliveryRow {
+                about: Default::default(),
                 delivery: "d1".into(),
                 event: "workflow_run".into(),
                 size: 12,
@@ -312,6 +313,58 @@ fn github_add_says_what_it_would_make_then_makes_it_with_the_secret_on_stdin() {
     assert_eq!(log.matches(&hook.secret).count(), 1, "{log}");
 }
 
+#[cfg(unix)]
+#[test]
+fn github_add_changes_a_repository_only_for_the_approved_script() {
+    use sheprd_automation::Source;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::under(dir.path());
+    fs::create_dir_all(&paths.state).unwrap();
+    let gh = fake_gh(dir.path(), "[]");
+    fs::create_dir_all(paths.settings().parent().unwrap()).unwrap();
+    fs::write(paths.settings(), format!("gh = \"{}\"\n", gh.display())).unwrap();
+    let file = dir.path().join("ci.luau");
+    let write = |repo: &str| {
+        let source = format!(
+            r#"sheprd.on_webhook({{ name = "main-ci", github = {{ repo = "{repo}" }} }}, function(fire)
+  notify("ci")
+end)
+"#
+        );
+        fs::write(&file, source).unwrap();
+        Source::read(&file).unwrap().hash
+    };
+    let approved = write("o/r");
+    let path = fs::canonicalize(&file).unwrap();
+    let path = path.to_string_lossy();
+    let store = Store::open(&paths.database()).unwrap();
+    store
+        .put_script(&ScriptRow {
+            path: path.to_string(),
+            name: "ci".into(),
+            seen_at: 1,
+            ..ScriptRow::default()
+        })
+        .unwrap();
+    store.hook(&path, "main-ci", 1).unwrap();
+    store.approve(&path, &approved, "test", 1).unwrap();
+    // Pulled since: another repository, which nobody approved.
+    write("else/where");
+    let add = Command::Hooks {
+        action: crate::cli::hooks::Action::Github(crate::cli::hooks::github::Action::Add {
+            script: file.clone(),
+            trigger: "main-ci".into(),
+            repo: None,
+            yes: true,
+        }),
+        json: false,
+    };
+    let (code, text) = output(&add, &paths);
+    assert_eq!(code, ExitCode::FAILURE);
+    assert!(text.contains("not approved"), "{text}");
+    assert!(!dir.path().join("gh.log").exists(), "GitHub was asked");
+}
+
 /// One computer of a fleet: its own store and address, `gh` signed in to
 /// the repository both work on.
 #[cfg(unix)]
@@ -327,6 +380,15 @@ struct Machine {
 impl Machine {
     fn new(dir: &Path, name: &'static str, label: char) -> Self {
         let store = Store::open(&dir.join(name).join("state.db")).unwrap();
+        // Its plan is not known yet, which tells nothing about its trigger.
+        store
+            .put_script(&ScriptRow {
+                path: "/s/ci.luau".into(),
+                name: "ci".into(),
+                seen_at: 1,
+                ..ScriptRow::default()
+            })
+            .unwrap();
         store.hook("/s/ci.luau", "main-ci", 1).unwrap();
         Self {
             name,
@@ -527,8 +589,21 @@ fn two_computers_on_one_repository_are_named_and_removed_apart() {
         assert_eq!(json["hooks"][0]["id"], 11);
         assert_eq!(json["hooks"][0]["owner"], "this_computer");
         assert_eq!(studio.hook().github, Some(("o/r".to_owned(), 11)));
-        // Removed from afar, the laptop still records it; adding again
-        // finds it gone and makes another.
+        // Removed from afar, the laptop still records it, until it asks
+        // GitHub; one recorded after it asked stays.
+        if !remover_is_owner {
+            let before = laptop.store.hooks().unwrap();
+            assert_eq!(laptop.hook().github, Some(("o/r".to_owned(), 12)));
+            laptop.list(&gh, &[&studio]);
+            assert_eq!(laptop.hook().github, None);
+            laptop
+                .store
+                .set_hook_github(laptop.path, "main-ci", Some(("o/r", 99)))
+                .unwrap();
+            let forgotten = laptop.store.forget_deleted_hooks("O/R", &before, &[]);
+            assert!(forgotten.unwrap().is_empty());
+        }
+        // Adding again finds it gone and makes another.
         assert_eq!(laptop.add(&gh, &events, true).unwrap()["id"], 13);
         assert_eq!(laptop.hook().github, Some(("o/r".to_owned(), 13)));
     }
