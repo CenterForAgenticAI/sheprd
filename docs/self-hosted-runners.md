@@ -223,9 +223,10 @@ alone is no fault.
 GitHub can still assign a job to a runner in the moment it goes offline, or
 to one whose host crashed. It cancels the job after a few minutes with "The
 job was not acquired by Runner of type self-hosted" and does not try again.
-`.github/workflows/rerun-lost-jobs.yml` looks for those every ten minutes
-and reruns the run's failed jobs once the run has ended, up to three
-attempts in all, unless a newer run replaced it or its pull request closed.
+`.github/workflows/rerun-lost-jobs.yml` looks for those when a run ends and
+reruns the run's failed jobs, up to three attempts in all, unless a newer run
+replaced it or its pull request closed. It also looks through the last hours'
+runs on a schedule, which GitHub may start hours late.
 
 The scaler asks GitHub for queued jobs every 20 seconds or so, and an account's
 API limit (5,000 requests an hour) is shared by every tool that uses its

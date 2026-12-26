@@ -3,8 +3,13 @@ name: Rerun lost jobs
 on:
   # A self-hosted runner that goes offline as GitHub assigns it a job loses
   # the job: GitHub cancels it before its first step and does not try again.
-  # A run can only be rerun once it has ended, hence a schedule. Trusted
-  # code from main, with no checkout.
+  # A run can only be rerun once it has ended, so this follows the end of
+  # each workflow that uses those runners. Trusted code from main, with no
+  # checkout, which reads nothing of the run but what GitHub's API says.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Android, CI, iOS]
+    types: [completed]
+  # For what that missed. GitHub starts it hours apart, whatever this says.
   schedule:
     - cron: "4-59/10 * * * *"
   workflow_dispatch:
@@ -12,12 +17,16 @@ on:
 permissions: {}
 
 concurrency:
-  group: rerun-lost-jobs
+  # One for each run that ended, or a later one would replace it waiting.
+  group: rerun-lost-jobs-${{ github.event.workflow_run.id || 'all' }}
   cancel-in-progress: false
 
 jobs:
   rerun:
-    if: github.repository == 'sheprd-labs/sheprd' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'sheprd-labs/sheprd' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       contains(fromJSON('["cancelled", "failure"]'), github.event.workflow_run.conclusion))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -28,6 +37,8 @@ jobs:
       - name: Rerun jobs no runner took
         env:
           GH_TOKEN: ${{ github.token }}
+          # The run that ended. Empty, every one of the last hours.
+          ENDED: ${{ github.event.workflow_run.id }}
         run: |
           python3 - <<'PY'
           from datetime import datetime, timedelta, timezone
@@ -35,6 +46,7 @@ jobs:
           import os
           import subprocess
           import sys
+          from urllib.parse import quote
 
           LOST = "was not acquired by Runner of type self-hosted"
           ATTEMPTS = 3
@@ -69,11 +81,17 @@ jobs:
               return any(pull["state"] == "open" and pull["head"]["sha"] == run["head_sha"]
                          for pull in pulls)
 
-          since = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
-          runs = [run for page in pages(f"actions/runs?created=%3E{since}&per_page=100")
+          if ended := os.environ["ENDED"]:
+              # However long ago it was created, and its branch's runs since.
+              ended = json.loads(api(f"actions/runs/{ended}"))
+              since, branch = ended["created_at"], f"&branch={quote(ended['head_branch'], safe='')}"
+          else:
+              since = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+              branch = ""
+          runs = [run for page in pages(f"actions/runs?created=%3E%3D{since}{branch}&per_page=100")
                   for run in page["workflow_runs"]]
           failed = False
-          for run in runs:
+          for run in [ended] if ended else runs:
               if (run["status"] != "completed" or run["conclusion"] not in ("cancelled", "failure")
                       or run["run_attempt"] >= ATTEMPTS):
                   continue
