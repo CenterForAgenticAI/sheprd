@@ -133,10 +133,11 @@ without it its jobs wait for a runner forever.
 
 ## Preparing a Mac
 
-1. In the image or user the runner works as, install the Xcode command line
-   tools, Homebrew, and `brew install rustup python@3.12 jq openssl@3`,
-   then `rustup-init -y`. The jobs need Python 3.11 or later first on
-   `PATH`, `jq`, and `brew --prefix openssl@3`.
+1. In the image or user the runner works as, install Xcode 27 or later with
+   its iOS platform (`xcodebuild -downloadPlatform iOS`), which the iOS
+   workflow needs, Homebrew, and `brew install rustup python@3.12 jq
+   openssl@3 just xcodegen swiftlint`, then `rustup-init -y`. The jobs need
+   Python 3.11 or later first on `PATH`, `jq`, and `brew --prefix openssl@3`.
 2. Install Rosetta (`softwareupdate --install-rosetta --agree-to-license`):
    the x86_64 release build runs its CLI tests under it.
 3. Register the runner with the labels `CI_MACOS_RUNNER` names, and run it
@@ -170,10 +171,13 @@ scripts/ci-runners/runners.sh status m4-pro-1.local
   the hosts compressing memory.
 - `setup` installs what the Cirrus Labs base images lack
   (`guest-setup.sh`): Rust through `rustup`, `openssl@3` and a recent
-  Python on macOS, build tools and an 8 GB swap file on Ubuntu, the
-  runner's `.path` and `.env`, and the job-started hook (see Trust). A
+  Python on macOS, with `just`, XcodeGen and SwiftLint, build tools and an
+  8 GB swap file on Ubuntu, the runner's `.path` and `.env`, and the job-started hook (see Trust). A
   runner busy with a job is not restarted, so it picks the hook up only at
-  the next `setup`. The Ubuntu image has no swap, and one
+  the next `setup`. On macOS it also selects Xcode 27 or later, accepts its
+  license and downloads its iOS platform where these are missing, and fails
+  for a VM without such an Xcode: that needs an image that has it, or a copy
+  from another Mac. The Ubuntu image has no swap, and one
   compiler process of the app takes over 5 GB: without swap the kernel kills
   compilers, and the Tart guest agent with them.
 - `warm` builds `main` once in the runner's own checkout with the commands

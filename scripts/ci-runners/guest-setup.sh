@@ -12,6 +12,10 @@ if [[ "$(uname -s)" == Darwin ]]; then
   brew list openssl@3 >/dev/null 2>&1 || brew install --quiet openssl@3 </dev/null
   python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || brew install --quiet python </dev/null
   command -v jq >/dev/null || brew install --quiet jq </dev/null
+  # What the iOS build and Moonframe's `swift` job run beside Xcode.
+  for tool in just xcodegen swiftlint; do
+    command -v "$tool" >/dev/null || brew install --quiet "$tool" </dev/null
+  done
   job_path="$HOME/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   limit=100
   service() { ./svc.sh "$1"; }
@@ -43,6 +47,28 @@ if [[ ! -x "$HOME/.cargo/bin/rustup" ]]; then
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
     sh -s -- -y --no-modify-path --default-toolchain none --profile minimal >/dev/null 2>&1
 fi
+
+# Any Mac may take an iOS or Swift job, so each needs Xcode 27 or later, ready
+# to build for the simulator. Downloading Xcode takes an Apple account, so a
+# VM without it is reported; what an installed one lacks is set up here. An
+# Xcode already selected and new enough stays: a job may be building with it.
+xcode_major() { DEVELOPER_DIR="${1:-}" xcodebuild -version 2>/dev/null | sed -n 's/^Xcode \([0-9]*\).*/\1/p'; }
+prepare_xcode() {
+  local app major
+  major="$(xcode_major "$(xcode-select -p 2>/dev/null)")"
+  if (( ${major:-0} < 27 )); then
+    app="$(printf '%s\n' /Applications/Xcode*.app | sort -V | tail -1)"
+    major="$(xcode_major "$app/Contents/Developer")"
+    (( ${major:-0} >= 27 )) || { echo "no Xcode 27 or later in /Applications: use an image that has it, or copy it from another Mac" >&2; return 1; }
+    sudo -n xcode-select -s "$app/Contents/Developer" || return 1
+  fi
+  xcodebuild -license check >/dev/null 2>&1 || sudo -n xcodebuild -license accept || return 1
+  xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1 || sudo -n xcodebuild -runFirstLaunch >/dev/null || return 1
+  # The runtime of this Xcode's own SDK: it builds for no older one.
+  # Not grep -q: it would end simctl early, which pipefail takes for a failure.
+  xcrun simctl list runtimes | grep "^iOS $(xcrun --sdk iphonesimulator --show-sdk-version) " >/dev/null ||
+    xcodebuild -downloadPlatform iOS >/dev/null || return 1
+}
 
 cd "$HOME/actions-runner"
 printf '%s\n' "$job_path" >.path
@@ -110,4 +136,11 @@ else
   service start >/dev/null
   hook_state="job hook on"
 fi
-echo "$("$HOME/.cargo/bin/rustup" --version 2>/dev/null | head -1), $(PATH="$job_path" python3 --version), $(df -h / | tail -1 | awk '{print $4}') free, $hook_state"
+# Last, so that a Mac without Xcode still has its hook; host.sh shows only the
+# last line, so that line says what is missing.
+xcode_state=
+if [[ "$(uname -s)" == Darwin ]]; then
+  prepare_xcode || { echo "Xcode is NOT ready, so iOS and Swift jobs will fail here; $hook_state" >&2; exit 1; }
+  xcode_state="$(xcodebuild -version | head -1), "
+fi
+echo "$xcode_state$("$HOME/.cargo/bin/rustup" --version 2>/dev/null | head -1), $(PATH="$job_path" python3 --version), $(df -h / | tail -1 | awk '{print $4}') free, $hook_state"
