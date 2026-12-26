@@ -452,7 +452,8 @@ already ran (also across daemon restarts) answer 200 and run nothing.
 `workflow_job` deliveries do not say whether they come from a fork, so use
 `workflow_run` to follow CI. A hook takes 60 deliveries a minute; past that, or with 16 already waiting, it
 answers 429. A delivery that comes while the script's previous run is going
-waits for it.
+waits for it. Editing the script drops the deliveries it still holds, since
+the version that took them may have had other filters.
 
 A signed delivery no script takes still helps: Sheprd reads the pull request,
 branch or commit it is about again within seconds instead of at its next

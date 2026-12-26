@@ -12,6 +12,7 @@ fn gate(verify: Verify) -> Gate {
         TOKEN.to_owned(),
         Arc::new(Entry {
             path: "/s/ci.luau".into(),
+            approved: "hash".into(),
             trigger: 0,
             name: "main-ci".into(),
             secret: SECRET.into(),
@@ -161,6 +162,7 @@ fn a_form_encoded_github_payload_is_read() {
 fn gate_with(change: impl FnOnce(&mut Webhook)) -> Gate {
     let mut entry = Entry {
         path: "/s/ci.luau".into(),
+        approved: "hash".into(),
         trigger: 0,
         name: "main-ci".into(),
         secret: SECRET.into(),

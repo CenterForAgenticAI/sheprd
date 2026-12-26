@@ -89,6 +89,7 @@ fn a_delivery_waits_for_the_scripts_running_run() {
     let path = script.to_string_lossy().into_owned();
     daemon.store.add_repo(&repo.to_string_lossy(), 1).unwrap();
     daemon.refresh(1_000).unwrap();
+    let hash = Source::read(&script).unwrap().hash;
     daemon.live.insert(
         path.clone(),
         Live {
@@ -98,6 +99,7 @@ fn a_delivery_waits_for_the_scripts_running_run() {
     );
     fire.send(Fired {
         path: path.clone(),
+        approved: hash.clone(),
         trigger: 0,
         slot: Default::default(),
         hook: HookValues {
@@ -140,6 +142,7 @@ end)
         );
         fire.send(Fired {
             path: path.clone(),
+            approved: hash.clone(),
             trigger: 0,
             slot: Default::default(),
             hook: HookValues {
@@ -197,6 +200,7 @@ end)
     let path = script.to_string_lossy().into_owned();
     daemon.store.add_repo(&repo.to_string_lossy(), 1).unwrap();
     daemon.refresh(1_000).unwrap();
+    let hash = Source::read(&script).unwrap().hash;
     daemon.live.insert(
         path.clone(),
         Live {
@@ -216,6 +220,7 @@ end)
             );
             fire.send(Fired {
                 path: path.clone(),
+                approved: hash.clone(),
                 trigger: 0,
                 slot: Default::default(),
                 hook: HookValues {
@@ -261,6 +266,7 @@ end)
     daemon.store.approve(&path, &hash, "test", 1_001).unwrap();
     let held = Fired {
         path: path.clone(),
+        approved: hash.clone(),
         trigger: 0,
         slot: Default::default(),
         hook: HookValues {
@@ -293,4 +299,71 @@ end)
         daemon.take_hooks(9_001);
         assert!(daemon.live.is_empty());
     }
+}
+
+#[test]
+fn a_held_delivery_never_runs_in_an_edited_script() {
+    let source = |branch: &str| {
+        format!(
+            r#"sheprd.on_webhook({{ name = "ci", verify = "none",
+  filter = {{ {{ "body.branch", "equals", "{branch}" }} }} }}, function(fire)
+  notify("ci {{hook.body.branch}}")
+end)
+"#
+        )
+    };
+    let fixture = Fixture::new();
+    let repo = fixture.repo();
+    let script = fixture.script(&repo, "ci", &source("develop"));
+    let (mut daemon, _finished) = daemon(&fixture);
+    let (fire, fired) = mpsc::sync_channel(crate::hooks::QUEUE);
+    daemon.hooks.fired = fired;
+    let path = script.to_string_lossy().into_owned();
+    daemon.store.add_repo(&repo.to_string_lossy(), 1).unwrap();
+    daemon.refresh(1_000).unwrap();
+    let old = Source::read(&script).unwrap().hash;
+    daemon.store.approve(&path, &old, "test", 1_001).unwrap();
+    daemon.sync_hooks(false, 1_002);
+    let mut gate = Gate::new(daemon.hooks.registry.clone());
+    let delivery = Delivery {
+        token: daemon.store.hooks().unwrap()[0].token.clone(),
+        headers: vec![("Content-Type".into(), "application/json".into())],
+        query: None,
+        sender: None,
+        received_at: 1_003,
+    };
+    let mut take = |body: &[u8]| match gate.decide(&delivery, body) {
+        crate::hooks::gate::Outcome::Fire(one) => *one,
+        other => panic!("the delivery did not fire: {other:?}"),
+    };
+    let held = take(br#"{"branch":"develop"}"#);
+    let late = held.clone();
+    daemon.live.insert(
+        path.clone(),
+        Live {
+            run: 99,
+            stop: Arc::default(),
+        },
+    );
+    fire.send(held).unwrap();
+    daemon.take_hooks(1_004);
+    assert_eq!(daemon.hooks.waiting.len(), 1);
+
+    // The same trigger name now takes only `main`, and is approved.
+    fixture.script(&repo, "ci", &source("main"));
+    daemon.refresh(1_005).unwrap();
+    let new = Source::read(&script).unwrap().hash;
+    assert_ne!(old, new);
+    daemon.store.approve(&path, &new, "test", 1_006).unwrap();
+    daemon.sync_hooks(false, 1_007);
+    daemon.live.remove(&path);
+    // One the old version took but handed over late goes too.
+    fire.send(late).unwrap();
+    daemon.take_hooks(1_008);
+    assert!(daemon.live.is_empty(), "the edited script ran it");
+    assert!(daemon.hooks.waiting.is_empty());
+
+    fire.send(take(br#"{"branch":"main"}"#)).unwrap();
+    daemon.take_hooks(1_009);
+    assert!(daemon.live.contains_key(&path));
 }

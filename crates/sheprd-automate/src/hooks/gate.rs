@@ -35,6 +35,8 @@ const SEEN: usize = 1024;
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub path: String,
+    /// The fingerprint its script was approved with.
+    pub approved: String,
     pub trigger: usize,
     pub name: String,
     pub secret: String,
@@ -45,6 +47,9 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fired {
     pub path: String,
+    /// The fingerprint of the script whose trigger took it: another version
+    /// may have other conditions, so it never runs this delivery.
+    pub approved: String,
     pub trigger: usize,
     pub hook: HookValues,
     /// Its place among those the daemon holds.
@@ -370,6 +375,7 @@ impl Gate {
         Ok(Fired {
             slot,
             path: entry.path.clone(),
+            approved: entry.approved.clone(),
             trigger: entry.trigger,
             hook: HookValues {
                 name: entry.name.clone(),

@@ -343,6 +343,7 @@ mod tests {
             row.token.clone(),
             Arc::new(Entry {
                 path: "/s/ci.luau".into(),
+                approved: "hash".into(),
                 trigger: 0,
                 name: "main-ci".into(),
                 secret: row.secret.clone(),

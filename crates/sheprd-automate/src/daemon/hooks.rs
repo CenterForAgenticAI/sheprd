@@ -111,6 +111,7 @@ impl Daemon<'_> {
                             row.token,
                             Arc::new(Entry {
                                 path: path.clone(),
+                                approved: script.fingerprint.hash.clone(),
                                 trigger: index,
                                 name: name.to_owned(),
                                 secret: row.secret,
@@ -128,6 +129,10 @@ impl Daemon<'_> {
     /// Starts a run for each delivery handed over whose script is free.
     pub(super) fn take_hooks(&mut self, now: i64) {
         while let Ok(fired) = self.hooks.fired.try_recv() {
+            if !self.took(&fired) {
+                self.log_changed(&fired);
+                continue;
+            }
             if let Some((key, window)) = self.coalesce_key(&fired) {
                 let slot = (fired.path.clone(), fired.trigger, key);
                 if let Some((_, newest)) = self.hooks.coalescing.get_mut(&slot) {
@@ -176,25 +181,28 @@ impl Daemon<'_> {
                 self.hooks.waiting.push_back(fired);
                 continue;
             }
-            let same = self.loaded.get(&fired.path).is_some_and(|script| {
-                script
-                    .plan
-                    .triggers
-                    .get(fired.trigger)
-                    .is_some_and(|trigger| {
-                        trigger.name.as_deref() == Some(fired.hook.name.as_str())
-                            && matches!(trigger.schedule, Schedule::Webhook(_))
-                    })
-            });
-            if !same {
-                self.log.warn(format!(
-                    "on_webhook: {}: the trigger changed before its delivery ran",
-                    fired.path
-                ));
+            if !self.took(&fired) {
+                self.log_changed(&fired);
                 continue;
             }
             self.start_hook(fired);
         }
+    }
+
+    /// Whether the script as it is now is the one whose trigger took `fired`.
+    /// An edited one may filter or verify otherwise, even under the same
+    /// trigger name, and approving it approves nothing already held.
+    fn took(&self, fired: &Fired) -> bool {
+        self.loaded
+            .get(&fired.path)
+            .is_some_and(|script| script.fingerprint.hash == fired.approved)
+    }
+
+    fn log_changed(&self, fired: &Fired) {
+        self.log.warn(format!(
+            "on_webhook: {}: dropped a delivery; the script changed before it ran",
+            fired.path
+        ));
     }
 
     /// Lets go of held deliveries whose script was paused or turned off since,
@@ -249,6 +257,7 @@ impl Daemon<'_> {
     fn start_hook(&mut self, fired: Fired) {
         let Fired {
             path,
+            approved: _,
             trigger,
             hook,
             slot: _,
