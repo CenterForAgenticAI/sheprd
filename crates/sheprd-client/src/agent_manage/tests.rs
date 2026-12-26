@@ -8,6 +8,9 @@ use super::{
     install::{is_installable, is_installable_unix, unix_install_script},
 };
 
+#[cfg(unix)]
+mod without_node;
+
 #[test]
 fn extracts_urls_and_device_codes_through_ansi() {
     let raw = "\x1b[1mOpen https://auth.openai.com/codex/device and enter code \x1b[32mWDJB-MJHT\x1b[0m.\n";
@@ -298,22 +301,6 @@ fn install_scripts_are_pinned_and_never_pipe_remote_scripts_to_shell() {
             assert!(unix_install_script(*agent).is_none());
             assert!(!is_installable(*agent));
         }
-    }
-}
-
-/// A Mac without Node.js can install these: the script fetches Node on Linux
-/// only, so it must not ask for npm first.
-#[test]
-fn the_big_agents_install_without_node() {
-    for agent in [Agent::Antigravity, Agent::Claude, Agent::Codex] {
-        let script = unix_install_script(agent).unwrap_or_default();
-        assert!(
-            !script.lines().any(|line| line == "ensure_npm"),
-            "{} asks for npm",
-            agent.name()
-        );
-        // One pinned digest per system it is for.
-        assert!(script.matches("_SHA=\"").count() >= 5, "{}", agent.name());
     }
 }
 
