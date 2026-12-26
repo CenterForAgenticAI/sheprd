@@ -365,6 +365,9 @@ fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
                     crate::sidebar::ActivityPanel::Tasks => {
                         "No project in this window has a .beads folder".to_owned()
                     }
+                    crate::sidebar::ActivityPanel::Pods => {
+                        "Virtual pods are off: turn them on in Settings → Labs".to_owned()
+                    }
                     panel => format!(
                         "{} is turned off: [sidebar] {} = false",
                         panel.name(),

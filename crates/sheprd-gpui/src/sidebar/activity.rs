@@ -62,6 +62,7 @@ pub(crate) fn label(panel: ActivityPanel) -> SharedString {
         ActivityPanel::Ports => fl!("sidebar-activity-ports"),
         ActivityPanel::Usage => fl!("sidebar-activity-usage"),
         ActivityPanel::Traces => fl!("sidebar-activity-traces"),
+        ActivityPanel::Pods => fl!("sidebar-activity-pods"),
         ActivityPanel::Memory => fl!("sidebar-activity-memory"),
         ActivityPanel::Library => fl!("sidebar-activity-library"),
     }
@@ -81,6 +82,7 @@ pub(crate) fn icon(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Ports => "icons/plug.svg",
         ActivityPanel::Usage => "icons/chart.svg",
         ActivityPanel::Traces => "icons/sessions.svg",
+        ActivityPanel::Pods => "icons/pods.svg",
         ActivityPanel::Memory => "icons/brain.svg",
         ActivityPanel::Library => "icons/library.svg",
     }
@@ -231,6 +233,7 @@ impl SheprdWindow {
         match panel {
             ActivityPanel::Automations => self.config.sidebar_style.automations,
             ActivityPanel::Tasks => self.activity.tasks_listed,
+            ActivityPanel::Pods => self.config.features.virtual_pods,
             _ => true,
         }
     }
@@ -345,6 +348,7 @@ impl SheprdWindow {
                 | ActivityPanel::Ports
                 | ActivityPanel::Usage
                 | ActivityPanel::Traces
+                | ActivityPanel::Pods
                 | ActivityPanel::Memory
                 | ActivityPanel::Library,
             ) => {
@@ -379,6 +383,7 @@ impl SheprdWindow {
             ActivityPanel::Ports => self.render_local_ports_section(window, cx),
             ActivityPanel::Usage => self.render_usage_section(cx),
             ActivityPanel::Traces => self.render_traces_section(cx),
+            ActivityPanel::Pods => self.render_pods_section(cx),
             ActivityPanel::Memory => self.render_memory_section(window, cx),
             ActivityPanel::Library => self.render_library_section(window, cx),
             ActivityPanel::PullRequests | ActivityPanel::Issues | ActivityPanel::Tasks => {
@@ -806,6 +811,7 @@ fn panel_selector(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Ports => "activity-ports",
         ActivityPanel::Usage => "activity-usage",
         ActivityPanel::Traces => "activity-traces",
+        ActivityPanel::Pods => "activity-pods",
         ActivityPanel::Memory => "activity-memory",
         ActivityPanel::Library => "activity-library",
     }

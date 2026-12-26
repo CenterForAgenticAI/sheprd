@@ -1,5 +1,7 @@
 //! The primary desktop is the meeting point for connected machines. A
 //! discovery round has no dependency on a local checkout or an open chat UI.
+pub(crate) mod board;
+
 use crate::{teleport::Host, traces::replication};
 use sheprd_memory::pod::network::{Exchange, MAX_BYTES, Network, Snapshot};
 use std::{

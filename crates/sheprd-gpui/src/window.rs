@@ -421,6 +421,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) pending_releases: Vec<endpoint::Release>,
     pub(crate) pending_resize: Option<(ConnectOptions, std::time::Instant)>,
     pub(crate) pending_toast: Option<u64>,
+    /// The Pods section (`crate::pods::board`).
+    pub(crate) pod_board: crate::pods::board::Board,
     /// Remote ports forwarded to this machine; they end with the window.
     pub(crate) port_forwards: crate::port_forward::PortForwards,
     /// Comment, merge, and review reads for the focused branch's open PR.
@@ -950,6 +952,7 @@ impl SheprdWindow {
         self.poll_inbox_shortcut(cx);
         self.poll_security(cx);
         self.poll_traces(cx);
+        self.poll_pods(cx);
         self.poll_memory(cx);
         self.poll_library(cx);
         self.poll_automations(cx);

@@ -3,6 +3,7 @@ use super::{Board, POD_PANEL, RailComponent, RailPanel, RailTone, Row, collect};
 use crate::sidebar::layout_tests::{SidebarFixture, fixture_window, full_draw};
 use gpui::{AppContext as _, Modifiers, px, size};
 use sheprd_chat_protocol::RailBadge;
+use sheprd_control_protocol::ActivityPanel;
 use std::collections::BTreeMap;
 
 #[test]
@@ -44,7 +45,7 @@ fn reports_merge_and_never_route_to_an_unattached_peer() {
 }
 
 #[gpui::test]
-fn pods_open_filter_fold_and_return_to_traces(cx: &mut gpui::TestAppContext) {
+fn pods_have_their_own_section_listed_only_with_the_lab(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| {
             let mut view = fixture_window(window, cx);
@@ -59,17 +60,19 @@ fn pods_open_filter_fold_and_return_to_traces(cx: &mut gpui::TestAppContext) {
     cx.simulate_resize(size(px(1000.), px(1100.)));
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     assert!(cx.debug_bounds("agents-pods").is_none());
+    assert!(cx.debug_bounds("activity-pods").is_none());
     view.update(cx, |view, cx| {
         view.config.features.virtual_pods = true;
         cx.notify();
     });
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("activity-pods").is_some());
     let open = cx.debug_bounds("agents-pods").unwrap();
     cx.simulate_click(open.center(), Modifiers::default());
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     assert!(cx.debug_bounds("pods-empty").is_some());
     view.update(cx, |view, cx| {
-        view.traces.page.as_mut().unwrap().pods.fixture();
+        view.pod_board.fixture();
         cx.notify();
     });
     for width in [360., 640., 1400.] {
@@ -79,7 +82,7 @@ fn pods_open_filter_fold_and_return_to_traces(cx: &mut gpui::TestAppContext) {
         for id in [
             "pod-header-group-1",
             "pod-chat-group-1-member-1-0",
-            "pods-sessions",
+            "pods-filter-0",
             "pods-filter-2",
         ] {
             let bounds = cx.debug_bounds(id).unwrap();
@@ -95,20 +98,30 @@ fn pods_open_filter_fold_and_return_to_traces(cx: &mut gpui::TestAppContext) {
         ("pods-filter-1", "pod-header-group-3", false),
         ("pods-filter-2", "pod-header-group-1", false),
         ("pods-filter-0", "pod-header-group-1", true),
-        ("pods-sessions", "traces-pods", true),
-        ("traces-pods", "pods-section", true),
     ] {
         let button = cx.debug_bounds(id).unwrap();
         cx.simulate_click(button.center(), Modifiers::default());
         cx.update(|window, cx| full_draw(window, cx).clear(cx));
         assert_eq!(cx.debug_bounds(expected).is_some(), shown, "{id}");
     }
+    // Traces keeps its own page, with no way into pods. Its icon waits for
+    // an indexed session, so the section opens the way a link would.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.show_activity_panel(ActivityPanel::Traces, window, cx);
+        });
+        full_draw(window, cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("pods-section").is_none());
+    let pods = cx.debug_bounds("activity-pods").unwrap();
+    cx.simulate_click(pods.center(), Modifiers::default());
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("pods-section").is_some());
     view.update(cx, |view, cx| {
         view.config.features.virtual_pods = false;
-        view.poll_traces(cx);
+        cx.notify();
     });
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     assert!(cx.debug_bounds("pods-section").is_none());
-    assert!(cx.debug_bounds("traces-pods").is_none());
-    assert!(cx.debug_bounds("traces-section").is_some());
+    assert!(cx.debug_bounds("activity-pods").is_none());
 }

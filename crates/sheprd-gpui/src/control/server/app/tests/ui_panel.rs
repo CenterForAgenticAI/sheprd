@@ -80,3 +80,39 @@ fn ui_panel_shows_the_overview_automations_and_usage_across_the_window(
         });
     }
 }
+
+#[gpui::test]
+fn ui_panel_shows_pods_only_with_the_lab_and_says_why_not(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.config.sidebar_style.activity_bar = true;
+        view
+    });
+    let pods = |cx: &mut gpui::VisualTestContext| {
+        cx.cx.update(|cx| {
+            ui(
+                call(UiOp::Panel {
+                    panel: ActivityPanel::Pods,
+                }),
+                cx,
+            )
+        })
+    };
+    let refused = pods(cx);
+    assert_eq!(code(&refused), Some(ErrorCode::Unsupported));
+    assert!(
+        format!("{refused:?}").contains("Settings → Labs"),
+        "{refused:?}"
+    );
+    assert_eq!(
+        view.read_with(cx, |view, _| view.activity.panel),
+        ActivityPanel::Workspaces
+    );
+    view.update(cx, |view, _| view.config.features.virtual_pods = true);
+    let shown = pods(cx);
+    assert!(matches!(shown, Response::Done { .. }), "{shown:?}");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.activity.panel),
+        ActivityPanel::Pods
+    );
+}

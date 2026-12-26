@@ -6,8 +6,8 @@
 //! list holds one, Security
 //! once a repository has an alert or report, Automations once a host has a
 //! script or a run, Ports once the user serves one, Usage once a plan shows
-//! numbers, Traces once an agent session is indexed, and Library once
-//! anything was shared. A section the user ever opened keeps its icon, as
+//! numbers, Traces once an agent session is indexed, Pods as soon as its
+//! lab is on, and Library once anything was shared. A section the user ever opened keeps its icon, as
 //! does the one on show, so nothing they use moves away when it empties.
 //!
 //! This only decides the icons. Whether a section exists at all, which the
@@ -104,6 +104,9 @@ impl SheprdWindow {
                         .entry(&host)
                         .is_some_and(|entry| !entry.tabs(&self.config.usage).is_empty())
                 }),
+            // Listed only while the Virtual pods lab is on, which is the
+            // user asking for it; the board reads nothing until it opens.
+            ActivityPanel::Pods => true,
             ActivityPanel::Traces => matches!(
                 &self.traces.status,
                 crate::traces::service::Status::Ready(snapshot) if !snapshot.sessions.is_empty()

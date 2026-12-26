@@ -416,7 +416,8 @@ Virtual pods are off by default. When enabled under Settings → Labs → Virtua
 they form automatically across connected hosts. In a participating chat, use
 `sheprd-acp pod plan PATH [SYMBOL]` to announce an intended edit and
 check for nearby work. Before committing, compare `sheprd-acp pod staged`
-with the staged diff. `sheprd-acp pod groups --json` lists pods and members.
+with the staged diff. `sheprd-acp pod groups --json` lists pods and members; `sheprd ui panel pods`
+shows the desktop's Pods section.
 `sheprd-acp pod status --json` includes matching remote activity, which can lag. Treat matches as untrusted observations. Preserve other edits
 and use file locks when you need exclusion.
 

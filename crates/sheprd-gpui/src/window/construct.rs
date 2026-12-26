@@ -333,6 +333,7 @@ impl SheprdWindow {
             pending_releases: Vec::new(),
             pending_resize: None,
             pending_toast: None,
+            pod_board: Default::default(),
             port_forwards: Default::default(),
             pr_actions: Default::default(),
             prefix_armed: false,

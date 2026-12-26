@@ -348,6 +348,7 @@ embedded_icons! {
     "play.svg",
     "plug.svg",
     "plus.svg",
+    "pods.svg",
     "pull-request.svg",
     "pulse.svg",
     "refresh.svg",

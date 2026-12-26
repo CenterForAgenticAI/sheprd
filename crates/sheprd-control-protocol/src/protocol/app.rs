@@ -23,6 +23,8 @@ pub enum ActivityPanel {
     Ports,
     Usage,
     Traces,
+    /// Virtual pods: where agents overlap, listed while the Labs experiment is on.
+    Pods,
     Memory,
     Library,
 }
@@ -40,6 +42,7 @@ impl ActivityPanel {
         Self::Ports,
         Self::Usage,
         Self::Traces,
+        Self::Pods,
         Self::Memory,
         Self::Library,
     ];
@@ -58,6 +61,7 @@ impl ActivityPanel {
             Self::Ports => "ports",
             Self::Usage => "usage",
             Self::Traces => "traces",
+            Self::Pods => "pods",
             Self::Memory => "memory",
             Self::Library => "library",
         }
