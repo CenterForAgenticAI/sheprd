@@ -194,19 +194,27 @@ Every libvirt VM has a runner for Moonframe and one for Sheprd, and none is
 reserved for either. `scripts/ci-runners/libvirt/` holds what runs them:
 
 - `mf-runner-scaler`, on each host, wakes VMs for queued jobs, suspends idle
-  ones, and tells the awake ones which repositories have jobs waiting.
-- `mf-runner-exclusive`, in each VM, lets one job run at a time. When a job
-  ends, a repository with jobs waiting goes next, the other one first, so
-  neither waits behind the other's whole backlog. With nothing waiting, both
-  runners listen.
+  ones, and tells each awake one which repositories to serve.
+- `mf-runner-exclusive`, in each VM, puts one runner online at a time, and
+  only for a repository with jobs waiting. When a job ends, the other
+  repository goes first if it has jobs, so neither waits behind the other's
+  whole backlog. A job starts once the scaler has seen it, within its
+  `interval` and the time its GitHub requests take.
 - `mf-runner-once`, in each VM, runs a runner for a single job. GitHub's own
   service would ask for the next job at once.
 
-GitHub shows a runner as offline while the other has a job or the VM sleeps:
-that alone is no fault. A job cancelled with "The job was not acquired by
-Runner of type self-hosted" was assigned to a runner that had just stopped;
-rerun it. This can still happen when a job is queued in the seconds after an
-idle VM takes one for the other repository.
+A runner is never stopped because another got a job, so a job a runner
+accepted runs to its end. One stops only without a job: when its repository
+has had none waiting for 90 seconds and the other has, or before its idle VM
+is suspended. GitHub shows runners as offline the rest of the time: that
+alone is no fault.
+
+GitHub can still assign a job to a runner in the moment it goes offline, or
+to one whose host crashed. It cancels the job after a few minutes with "The
+job was not acquired by Runner of type self-hosted" and does not try again.
+`.github/workflows/rerun-lost-jobs.yml` looks for those every ten minutes
+and reruns the run's failed jobs once the run has ended, up to three
+attempts in all, unless a newer run replaced it or its pull request closed.
 
 Install or update them with `scripts/ci-runners/libvirt/install.sh HOST...`.
 It leaves the host's `~/.config/mf-runner-scaler/` (`config.json`, and a

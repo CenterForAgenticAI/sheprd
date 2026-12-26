@@ -1,0 +1,87 @@
+name: Rerun lost jobs
+
+on:
+  # A self-hosted runner that goes offline as GitHub assigns it a job loses
+  # the job: GitHub cancels it before its first step and does not try again.
+  # A run can only be rerun once it has ended, hence a schedule. Trusted
+  # code from main, with no checkout.
+  schedule:
+    - cron: "4-59/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rerun-lost-jobs
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    if: github.repository == 'sheprd-labs/sheprd' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # rerun
+      checks: read # why a job was cancelled
+      pull-requests: read # whether a run's pull request is still open
+    steps:
+      - name: Rerun jobs no runner took
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import json
+          import os
+          import subprocess
+          import sys
+
+          LOST = "was not acquired by Runner of type self-hosted"
+          ATTEMPTS = 3
+          repository = f"repos/{os.environ['GITHUB_REPOSITORY']}"
+
+          def api(path, *args):
+              return subprocess.check_output(["gh", "api", f"{repository}/{path}", *args], text=True)
+
+          def pages(path):
+              return json.loads(api(path, "--paginate", "--slurp"))
+
+          def lost(job):
+              # A job that ran has steps; one cancelled for a newer commit has no such annotation.
+              if job["conclusion"] != "cancelled" or job["steps"] or "self-hosted" not in job["labels"]:
+                  return False
+              notes = json.loads(api(f"check-runs/{job['id']}/annotations"))
+              return any(LOST in (note["message"] or "") for note in notes)
+
+          def current(run, runs):
+              """Whether nothing newer replaced the run, and its pull request is open."""
+              if any(other["workflow_id"] == run["workflow_id"] and other["event"] == run["event"]
+                     and other["head_branch"] == run["head_branch"]
+                     and other["run_number"] > run["run_number"] for other in runs):
+                  return False
+              if run["event"] != "pull_request":
+                  return True
+              pulls = json.loads(api(f"commits/{run['head_sha']}/pulls"))
+              return any(pull["state"] == "open" and pull["head"]["sha"] == run["head_sha"]
+                         for pull in pulls)
+
+          since = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+          runs = [run for page in pages(f"actions/runs?created=%3E{since}&per_page=100")
+                  for run in page["workflow_runs"]]
+          failed = False
+          for run in runs:
+              if (run["status"] != "completed" or run["conclusion"] not in ("cancelled", "failure")
+                      or run["run_attempt"] >= ATTEMPTS):
+                  continue
+              jobs = [job for page in pages(f"actions/runs/{run['id']}/jobs?per_page=100")
+                      for job in page["jobs"]]
+              names = [job["name"] for job in jobs if lost(job)]
+              if not names or not current(run, runs):
+                  continue
+              print(f"Rerun {run['html_url']}: no runner took {', '.join(names)}")
+              try:
+                  api(f"actions/runs/{run['id']}/rerun-failed-jobs", "--method", "POST")
+              except subprocess.CalledProcessError:  # gh printed why; others may still work
+                  failed = True
+          sys.exit(failed)
+          PY

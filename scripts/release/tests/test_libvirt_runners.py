@@ -34,33 +34,43 @@ class TurnsTest(unittest.TestCase):
         self.exclusive = load("mf-runner-exclusive")
         self.turns = self.exclusive.Turns()
 
-    def after_a_job(self, repo, waiting):
-        self.turns.step(0, REPOS, {repo}, waiting)
-        return self.turns.step(1, REPOS, set(), waiting)
+    def step(self, now=0, busy=(), online=(), waiting=()):
+        return self.turns.step(now, REPOS, set(busy), set(online), set(waiting))
 
-    def test_a_job_stops_the_other_runner_only(self):
-        self.assertEqual(self.turns.step(0, REPOS, {MOON}, set()), ([], [SHEPRD]))
-        self.assertEqual(self.turns.step(0, REPOS, set(REPOS), set()), ([], []))
+    def after_a_job(self, repo, waiting):
+        self.step(busy=[repo], online=[repo], waiting=waiting)
+        return self.step(1, waiting=waiting)
+
+    def test_a_job_never_stops_a_runner(self):
+        for online in ([MOON], REPOS):
+            for now in (0, 1000):
+                self.assertEqual(self.step(now, [MOON], online, [SHEPRD]), (None, None))
 
     def test_repositories_with_jobs_waiting_alternate(self):
-        self.assertEqual(self.after_a_job(MOON, set(REPOS)), ([SHEPRD], []))
-        self.assertEqual(self.after_a_job(SHEPRD, set(REPOS)), ([MOON], []))
+        self.assertEqual(self.after_a_job(MOON, REPOS), (SHEPRD, None))
+        self.assertEqual(self.after_a_job(SHEPRD, REPOS), (MOON, None))
 
     def test_a_backlog_of_one_repository_never_starts_the_other(self):
         for _ in range(3):
-            self.assertEqual(self.after_a_job(MOON, {MOON}), ([MOON], []))
+            self.assertEqual(self.after_a_job(MOON, [MOON]), (MOON, None))
 
-    def test_a_turn_without_a_job_ends_with_all_listening(self):
-        self.after_a_job(MOON, {SHEPRD})
-        late = 1 + self.exclusive.TURN_SECONDS
-        self.assertEqual(self.turns.step(late - 1, REPOS, set(), set()), ([SHEPRD], []))
-        self.assertEqual(self.turns.step(late, REPOS, set(), set()), (REPOS, []))
+    def test_no_runner_starts_beside_one_that_is_online(self):
+        self.assertEqual(self.step(0, online=[MOON], waiting=REPOS), (None, None))
 
-    def test_with_nothing_waiting_all_listen(self):
-        self.assertEqual(self.after_a_job(MOON, set()), (REPOS, []))
+    def test_with_nothing_waiting_none_starts(self):
+        self.assertEqual(self.after_a_job(MOON, []), (None, None))
+        self.assertEqual(self.step(waiting=["other/repo"]), (None, None))
 
-    def test_a_waiting_repository_without_a_runner_here_is_ignored(self):
-        self.assertEqual(self.after_a_job(MOON, {"other/repo"}), (REPOS, []))
+    def test_a_listening_runner_stops_only_when_quiet_and_another_waits(self):
+        quiet = self.exclusive.QUIET_SECONDS
+        self.assertEqual(self.step(0, online=[MOON]), (None, None))
+        self.assertEqual(self.step(1000, online=[MOON]), (None, None))
+        self.assertEqual(self.step(1001, online=[MOON], waiting=[SHEPRD]), (None, None))
+        # A job for its own repository starts the wait again.
+        self.assertEqual(self.step(1050, online=[MOON], waiting=REPOS), (None, None))
+        self.assertEqual(self.step(1051, online=[MOON], waiting=[SHEPRD]), (None, None))
+        self.assertEqual(self.step(1050 + quiet, online=[MOON], waiting=[SHEPRD]), (None, None))
+        self.assertEqual(self.step(1051 + quiet, online=[MOON], waiting=[SHEPRD]), (None, MOON))
 
 
 @unittest.skipIf(os.name == "nt", "the runner VMs run Linux")
@@ -73,8 +83,11 @@ class OnceTest(unittest.TestCase):
         fake = root / "bin/Runner.Listener"
         fake.write_text(f"#!{sys.executable}\nimport signal, sys, time\n{listener}")
         fake.chmod(0o755)
+        # As systemd does: the shell running the tests may ignore SIGINT.
         process = subprocess.Popen(["bash", LIBVIRT / "mf-runner-once"], cwd=root,
-                                   stdout=subprocess.PIPE, text=True)
+                                   stdout=subprocess.PIPE, text=True,
+                                   preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        self.addCleanup(process.wait)
         self.addCleanup(process.stdout.close)
         self.addCleanup(process.kill)
         return process
@@ -100,7 +113,7 @@ class OnceTest(unittest.TestCase):
 
 
 @unittest.skipIf(os.name == "nt", "the runner VMs run Linux")
-class SyncTest(unittest.TestCase):
+class ScalerTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -119,6 +132,28 @@ class SyncTest(unittest.TestCase):
         (self.vm / "etc/systemd/system/actions.runner.a-b.vm.service").touch()
         with mock.patch.dict(os.environ, {"HOME": str(home)}):
             self.scaler = load("mf-runner-scaler")
+
+    def assign(self, waiting, status, share=1.0):
+        with mock.patch.dict(self.scaler.CONFIG, {"share": share}):
+            return self.scaler.assign(waiting, status)
+
+    def test_a_job_gets_one_idle_vm(self):
+        serve, left = self.assign({SHEPRD: 1}, {"a": "idle", "b": "idle", "c": "busy"})
+        self.assertEqual(serve, {"a": [SHEPRD], "b": [], "c": [SHEPRD]})
+        self.assertEqual(left, {})
+
+    def test_a_vm_already_listening_for_a_repository_keeps_it(self):
+        status = {"a": "idle", "b": "idle actions.runner.sheprd-labs-sheprd.b.service"}
+        serve, left = self.assign({MOON: 3, SHEPRD: 1}, status)
+        self.assertEqual(serve, {"a": [MOON], "b": [SHEPRD]})
+        self.assertEqual(left, {MOON: 2})
+
+    def test_hosts_split_the_jobs_and_a_silent_vm_counts_as_idle(self):
+        serve, left = self.assign({MOON: 4}, {"a": None}, share=0.43)
+        self.assertEqual((serve, left), ({"a": [MOON]}, {MOON: 1}))
+
+    def test_no_jobs_leave_every_vm_unassigned(self):
+        self.assertEqual(self.assign({}, {"a": "idle", "b": "busy"}), ({"a": [], "b": []}, {}))
 
     def sync(self, systemctl="true"):
         script = self.scaler.sync_script()

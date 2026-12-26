@@ -9,7 +9,7 @@ Runs on a libvirt host as its user (in the libvirt group). Each tick it:
 - suspends to disk (`virsh managedsave`) a VM whose runners have run no
   job for idle_minutes, after stopping its runner services, so its RAM and
   CPU go back to the host and its disk (and warm target/) stays;
-- tells each awake VM which repositories have jobs waiting, so its runners
+- tells each awake VM which repositories to serve (`assign`), so its runners
   take turns (mf-runner-exclusive), and keeps the VM's copy of the files in
   ~/.local/share/mf-runners current.
 
@@ -136,8 +136,9 @@ def guest(vm, script, timeout=60):
 # The VM's runner services. mf-runner-exclusive, in the VM, starts and stops
 # them by turns; it leaves them be while /run/mf-suspending exists.
 UNITS = "units=$(cd /etc/systemd/system && ls -d actions.runner.*.service)"
-PROBE = (f"{UNITS}; pgrep -x Runner.Worker >/dev/null && echo busy || "
-         "{ systemctl is-active --quiet $units && echo ready || echo stopped; }")
+# "busy", or "idle" and the units that are up.
+PROBE = (f"{UNITS}; if pgrep -x Runner.Worker >/dev/null; then echo busy; else "
+         'echo idle $(for u in $units; do systemctl is-active -q $u && echo $u; done); fi')
 
 
 def mem_available_gb():
@@ -159,8 +160,39 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(state))
 
 
+def assign(waiting, status):
+    """The repositories each awake VM should serve, and how many more VMs
+    this host should wake. `waiting` counts the jobs queued by repository,
+    and `status` has each VM's PROBE.
+
+    A busy VM learns every repository with jobs, for its next turn. An idle
+    one gets a single repository, no more of them than this host's share of
+    its jobs: a runner started for a job another took would only sit there.
+    One already listening for a repository keeps it."""
+    left = {repo: math.ceil(count * CONFIG.get("share", 1.0)) for repo, count in waiting.items()}
+    serve = {vm: [] for vm in status}
+    idle = []
+    for vm, probe in status.items():
+        if probe == "busy":
+            serve[vm] = sorted(waiting)
+            continue
+        listening = next((repo for repo in left if left[repo] > 0 and
+                          f"actions.runner.{repo.replace('/', '-')}." in (probe or "")), None)
+        if listening:
+            serve[vm] = [listening]
+            left[listening] -= 1
+        else:
+            idle.append(vm)
+    for vm in idle:
+        repo = max(left, key=left.get, default=None)
+        if repo and left[repo] > 0:
+            serve[vm] = [repo]
+            left[repo] -= 1
+    return serve, {repo: count for repo, count in left.items() if count > 0}
+
+
 def tell(waiting):
-    """A script that writes the repositories with jobs `waiting` in the VM."""
+    """A script that writes the repositories the VM should serve."""
     return (f"printf '%s\\n' {shlex.join(sorted(waiting))} > /run/mf-waiting.new "
             "&& mv /run/mf-waiting.new /run/mf-waiting")
 
@@ -221,9 +253,10 @@ def wake(vm, state, waiting):
 def suspend(vm):
     # Stop the runners first: a runner GitHub still counts as online would be
     # handed a job it never answers. Back off if one took a job meanwhile.
-    out = guest(vm, f"touch /run/mf-suspending; {UNITS}; systemctl stop $units; "
+    out = guest(vm, f"touch /run/mf-suspending; sleep 2; {UNITS}; "
+                    "pgrep -x Runner.Worker >/dev/null || systemctl stop $units; "
                     "if pgrep -x Runner.Worker >/dev/null; then rm -f /run/mf-suspending; "
-                    "systemctl start $units; echo busy; "
+                    "echo busy; "
                     "else sync; echo 3 > /proc/sys/vm/drop_caches; echo ok; fi",
                 timeout=120)
     if out != "ok":
@@ -243,32 +276,32 @@ def tick(state):
             state[vm] = now
     waiting = queued_jobs()
     queued = sum(waiting.values())
-    for vm in running:
-        if status[vm] is not None:
+    serve, left = assign(waiting, status)
+    for vm in list(running):
+        if status[vm] is None:
+            wake(vm, state, serve[vm])
+        else:
             sync(vm)
-            guest(vm, tell(waiting), timeout=10)
-    ready = [vm for vm in running if status[vm] == "ready"]
-    # Unanswered counts as stopped: waking it again starts its runners.
-    stopped = [vm for vm in running if status[vm] in ("stopped", None)]
-    asleep = [vm for vm in vms if vm not in running]
-    want = math.ceil(queued * CONFIG.get("share", 1.0)) - len(ready)
-    for vm in stopped + asleep:
-        if want <= 0:
+            guest(vm, f"rm -f /run/mf-suspending; {tell(serve[vm])}", timeout=10)
+    for vm in [vm for vm in vms if vm not in running]:
+        if not left:
             break
-        if vm in asleep:
-            awake = len(running)
-            if awake >= CONFIG["max_awake"] or mem_available_gb() - CONFIG["vm_gb"] < CONFIG["reserve_gb"]:
-                log("demand", queued, "but no room to resume", vm)
-                break
-            running.append(vm)
-        wake(vm, state, waiting)
-        want -= 1
+        if (len(running) >= CONFIG["max_awake"]
+                or mem_available_gb() - CONFIG["vm_gb"] < CONFIG["reserve_gb"]):
+            log("demand", queued, "but no room to resume", vm)
+            break
+        repo = max(left, key=left.get)
+        left[repo] -= 1
+        if not left[repo]:
+            del left[repo]
+        running.append(vm)
+        wake(vm, state, [repo])
     idle = CONFIG["idle_minutes"] * 60
     if queued == 0:
-        for vm in ready + stopped:
+        for vm in [vm for vm in status if status[vm] != "busy"]:
             if now - state.setdefault(vm, now) > idle:
                 suspend(vm)
-    log(f"queued={queued} ready={len(ready)} busy={sum(s == 'busy' for s in status.values())} "
+    log(f"queued={queued} idle={sum(s != 'busy' for s in status.values())} busy={sum(s == 'busy' for s in status.values())} "
         f"asleep={len([vm for vm in vms if vm not in running])}")
 
 

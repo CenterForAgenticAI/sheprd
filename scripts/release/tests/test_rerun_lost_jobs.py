@@ -1,0 +1,75 @@
+"""Which CI runs .github/workflows/rerun-lost-jobs.yml reruns."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import textwrap
+import unittest
+from unittest import mock
+
+WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/rerun-lost-jobs.yml"
+SCRIPT = textwrap.dedent(
+    WORKFLOW.read_text(encoding="utf-8").split("python3 - <<'PY'\n", 1)[1].rsplit("          PY", 1)[0])
+LOST = "The job was not acquired by Runner of type self-hosted even after multiple attempts"
+
+
+def run(number=1, **changes):
+    return {"id": number, "run_number": number, "workflow_id": 7, "event": "pull_request",
+            "head_branch": "fix", "head_sha": f"sha{number}", "status": "completed",
+            "conclusion": "failure", "run_attempt": 1, "html_url": f"run/{number}", **changes}
+
+
+def job(**changes):
+    return {"id": 50, "name": "Relay agent", "conclusion": "cancelled", "steps": [],
+            "labels": ["self-hosted", "Linux"], **changes}
+
+
+class RerunLostJobsTest(unittest.TestCase):
+    def reruns(self, runs, jobs, message=LOST, state="open"):
+        done = []
+
+        def gh(command, text):
+            path = command[2].removeprefix("repos/o/r/")
+            if path.endswith("/rerun-failed-jobs"):
+                done.append(int(path.split("/")[2]))
+                return ""
+            if path.startswith("actions/runs?"):
+                return json.dumps([{"workflow_runs": runs}])
+            if "/jobs?" in path:
+                return json.dumps([{"jobs": jobs}])
+            if path.endswith("/annotations"):
+                return json.dumps([{"message": message}])
+            sha = path.split("/")[1]
+            return json.dumps([{"state": state, "head": {"sha": sha}}])
+
+        with mock.patch("subprocess.check_output", gh), \
+                mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as end:
+            exec(compile(SCRIPT, str(WORKFLOW), "exec"), {})
+        self.assertFalse(end.exception.code)
+        return done
+
+    def test_a_job_no_runner_took_is_rerun(self):
+        self.assertEqual(self.reruns([run()], [job()]), [1])
+        self.assertEqual(self.reruns([run(event="push", conclusion="cancelled")], [job()]), [1])
+
+    def test_other_failures_are_left_alone(self):
+        self.assertEqual(self.reruns([run()], [job(conclusion="failure")]), [])
+        self.assertEqual(self.reruns([run()], [job(steps=[{"name": "Set up job"}])]), [])
+        self.assertEqual(self.reruns([run()], [job(labels=["ubuntu-24.04"])]), [])
+        self.assertEqual(self.reruns([run()], [job()], message="Canceled for a newer run"), [])
+
+    def test_it_waits_for_the_run_to_end_and_gives_up_after_three_attempts(self):
+        self.assertEqual(self.reruns([run(status="in_progress", conclusion=None)], [job()]), [])
+        self.assertEqual(self.reruns([run(run_attempt=2)], [job()]), [1])
+        self.assertEqual(self.reruns([run(run_attempt=3)], [job()]), [])
+
+    def test_only_the_newest_run_of_an_open_pull_request_is_rerun(self):
+        self.assertEqual(self.reruns([run(2), run(1)], [job()]), [2])
+        self.assertEqual(self.reruns([run()], [job()], state="closed"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
