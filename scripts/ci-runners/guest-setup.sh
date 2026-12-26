@@ -18,7 +18,51 @@ find_xcode() {
   return 1
 }
 
-# Allow the discovery test to source the function without provisioning a VM.
+# svc.sh records the LaunchAgent plist path in .service. Disable it across
+# logins, then wait for both launchd and any remaining runner processes.
+stop_mac_runner() {
+  local target="$1" services
+  if pgrep -f '[b]in/Runner[.]Worker' >/dev/null; then
+    echo "runner busy, run setup again when idle" >&2
+    return 1
+  fi
+  launchctl disable "$target" || return 1
+  services="$(launchctl list | awk '{print $3}')" || return 1
+  if grep -Fxq "${target##*/}" <<<"$services"; then
+    if pgrep -f '[b]in/Runner[.]Worker' >/dev/null; then
+      launchctl enable "$target" || return 1
+      echo "runner became busy, run setup again when idle" >&2
+      return 1
+    fi
+    launchctl bootout "$target" || return 1
+  fi
+  for _ in 1 2 3 4 5; do
+    services="$(launchctl list | awk '{print $3}')" || return 1
+    if ! grep -Fxq "${target##*/}" <<<"$services" && ! pgrep -f '[b]in/Runner[.](Listener|Worker)' >/dev/null; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "runner did not stop, skipping Xcode setup" >&2
+  return 1
+}
+
+# Run preparation only while offline. A failed attempt can be retried with
+# the agent already unloaded.
+provision_mac_runner() {
+  local plist label domain target
+  plist="$(cat .service)" || return 1
+  label="$(plutil -extract Label raw "$plist")" || return 1
+  [[ -n "$label" && "$label" != */* ]] || { echo "invalid runner service label" >&2; return 1; }
+  domain="gui/$(id -u)"
+  target="$domain/$label"
+  stop_mac_runner "$target" || return 1
+  "$@" || { echo "Xcode setup failed, runner left disabled. Check Xcode 27 or later and rerun setup" >&2; return 1; }
+  launchctl enable "$target" || return 1
+  launchctl bootstrap "$domain" "$plist"
+}
+
+# Tests source the functions without provisioning the current machine.
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 set -euo pipefail
 
@@ -36,7 +80,6 @@ if [[ "$(uname -s)" == Darwin ]]; then
   done
   job_path="$HOME/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   limit=100
-  service() { ./svc.sh "$1"; }
 else
   # scripts/install-linux-deps.sh runs in every job and needs it. pip is
   # how zizmor-action fetches zizmor, and the docs check builds a venv.
@@ -90,6 +133,7 @@ prepare_xcode() {
     xcodebuild -downloadPlatform iOS >/dev/null || return 1
     has_runtime "$sdk" || return 1
   fi
+  xcode_state="$(xcodebuild -version | sed -n '1p'), " || return 1
 }
 
 cd "$HOME/actions-runner"
@@ -139,62 +183,21 @@ started_after_env() {
   local pid started
   pid="$(pgrep -f 'bin/Runner\.Listener' | head -1)"
   [[ -n "$pid" ]] || return 1
-  if [[ "$(uname -s)" == Darwin ]]; then
-    started="$(date -j -f '%a %b %d %T %Y' "$(ps -o lstart= -p "$pid")" +%s)"
-    (( started >= $(stat -f %m .env) ))
-  else
-    started="$(date -d "$(ps -o lstart= -p "$pid")" +%s)"
-    (( started >= $(stat -c %Y .env) ))
-  fi
+  started="$(date -d "$(ps -o lstart= -p "$pid")" +%s)"
+  (( started >= $(stat -c %Y .env) ))
 }
-# Keep a failed Mac offline across logins too. svc.sh records its LaunchAgent
-# plist path in .service. Unloading can return before the listener exits.
-stop_mac_runner() {
-  local target="$1" services
-  launchctl disable "$target"
-  services="$(launchctl list | awk '{print $3}')"
-  if grep -Fxq "${target##*/}" <<<"$services"; then
-    if pgrep -f '[b]in/Runner[.]Worker' >/dev/null; then
-      launchctl enable "$target"
-      echo "runner became busy, run setup again when idle" >&2
-      return 1
-    fi
-    service stop >/dev/null
-  fi
-  for _ in 1 2 3 4 5; do
-    services="$(launchctl list | awk '{print $3}')"
-    if ! grep -Fxq "${target##*/}" <<<"$services" && ! pgrep -f '[b]in/Runner[.](Listener|Worker)' >/dev/null; then
-      return 0
-    fi
-    sleep 1
-  done
-  echo "runner did not stop, skipping Xcode setup" >&2
-  return 1
-}
-
 xcode_state=
-if pgrep -f '[b]in/Runner\.Worker' >/dev/null; then
+if [[ "$(uname -s)" == Darwin ]]; then
+  provision_mac_runner prepare_xcode
+  hook_state="job hook on"
+elif pgrep -f '[b]in/Runner[.]Worker' >/dev/null; then
   if started_after_env; then
     hook_state="job hook on (runner busy, not restarted)"
   else
     hook_state="job hook NOT on yet: runner busy, run setup again"
   fi
-  if [[ "$(uname -s)" == Darwin ]]; then
-    echo "$hook_state; Xcode setup deferred, run setup again when idle" >&2
-    exit 1
-  fi
 else
-  if [[ "$(uname -s)" == Darwin ]]; then
-    plist="$(cat .service)"
-    label="$(plutil -extract Label raw "$plist")"
-    target="gui/$(id -u)/$label"
-    stop_mac_runner "$target"
-    prepare_xcode || { echo "Xcode setup failed, runner left disabled. Install Xcode 27 or later and rerun setup" >&2; exit 1; }
-    xcode_state="$(xcodebuild -version | sed -n '1p'), "
-    launchctl enable "$target"
-  else
-    service stop >/dev/null 2>&1 || true
-  fi
+  service stop >/dev/null 2>&1 || true
   service start >/dev/null
   hook_state="job hook on"
 fi
