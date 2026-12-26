@@ -10,6 +10,7 @@ import org.sheprd.fleetlog.FleetLogNative
 import org.sheprd.remote.data.AnnouncementRules
 import org.sheprd.remote.data.AnnouncementsController
 import org.sheprd.remote.data.AppRepository
+import org.sheprd.remote.data.ChatDraftStore
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.HttpAnnouncementSource
 import org.sheprd.remote.data.MorningReturn
@@ -31,6 +32,8 @@ class SheprdApp : Application() {
     lateinit var repository: AppRepository
         private set
     lateinit var fleet: FleetController
+        private set
+    internal lateinit var drafts: ChatDraftStore
         private set
     lateinit var serverDeploy: ServerDeployController
         private set
@@ -57,6 +60,7 @@ class SheprdApp : Application() {
     override fun onCreate() {
         super.onCreate()
         SheprdNotifications.createChannels(this)
+        drafts = ChatDraftStore(this).apply { start() }
         repository = AppRepository(this)
         fleet = FleetController(this, repository)
         serverDeploy = ServerDeployController(this, fleet)

@@ -745,7 +745,7 @@ internal fun WorkspacesScreen(
             title = { Text("Forget ${pc.name}?") },
             text = { Text("Removes this computer and its device key from this Android phone. Running daemons and terminals stay untouched.") },
             confirmButton = {
-                TextButton(onClick = { org.sheprd.remote.ui.chat.ChatDrafts.forgetContext(pc.device); fleet.forgetComputer(pc); forgetting = null }) {
+                TextButton(onClick = { org.sheprd.remote.ui.chat.ChatDrafts.forget(pc.device); fleet.forgetComputer(pc); forgetting = null }) {
                     Text("Forget", color = MaterialTheme.colorScheme.error)
                 }
             },
