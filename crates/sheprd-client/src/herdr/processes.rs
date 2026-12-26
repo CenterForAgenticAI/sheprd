@@ -40,6 +40,30 @@ pub fn program(argv: &[String]) -> Option<&str> {
     argv.first()?.rsplit('/').next()
 }
 
+/// Whether `name`, a program without its directory, is `agent`'s own. npm
+/// ships Claude Code's binary as `claude.exe` on every platform, which a
+/// launcher can run by that name.
+fn names_agent(agent: Agent, name: &str) -> bool {
+    name.strip_suffix(".exe").unwrap_or(name) == agent.name()
+}
+
+/// Whether Herdr names `process` as `agent` without its arguments.
+fn is_name_only(agent: Agent, process: &Process) -> bool {
+    process.argv.is_empty()
+        && process
+            .name
+            .as_deref()
+            .is_some_and(|name| names_agent(agent, name))
+}
+
+/// Whether `agent` is in the foreground but Herdr reports no arguments for
+/// it, as on WSL: it runs, yet nothing that needs its flags can be decided.
+pub fn arguments_withheld(agent: Agent, info: &ProcessInfo) -> bool {
+    info.foreground_processes
+        .iter()
+        .any(|process| is_name_only(agent, process))
+}
+
 /// Whether `argv` runs `agent` itself, directly or as a Node or Bun script,
 /// rather than naming it as an argument to some other program.
 pub fn is_agent(agent: Agent, argv: &[String]) -> bool {
@@ -50,7 +74,7 @@ pub fn is_agent(agent: Agent, argv: &[String]) -> bool {
 /// one of the Node or Bun launchers [`is_agent`] knows.
 pub fn agent_args(agent: Agent, argv: &[String]) -> Option<&[String]> {
     let program = program(argv)?;
-    if program == agent.name() {
+    if names_agent(agent, program) {
         return Some(&argv[1..]);
     }
     if !matches!(program, "node" | "nodejs" | "bun") {
@@ -75,10 +99,7 @@ pub fn agent_args(agent: Agent, argv: &[String]) -> Option<&[String]> {
 /// does not inspect launch flags. Codex must retain its resume checks.
 /// Present argv always takes precedence, even when it conflicts with name.
 pub fn observed_args(agent: Agent, process: &Process) -> Option<&[String]> {
-    if process.argv.is_empty()
-        && agent == Agent::Claude
-        && process.name.as_deref() == Some(agent.name())
-    {
+    if agent == Agent::Claude && is_name_only(agent, process) {
         return Some(&[]);
     }
     agent_args(agent, &process.argv)
@@ -107,8 +128,8 @@ pub fn agent_pid(
         return Some(matching[0].pid);
     }
     let mut native = matching.iter().filter(|process| {
-        program(&process.argv) == Some(agent.name())
-            || (process.argv.is_empty() && observed_args(agent, process).is_some())
+        is_name_only(agent, process)
+            || program(&process.argv).is_some_and(|name| names_agent(agent, name))
     });
     let pid = native.next()?.pid;
     if native.next().is_some() {

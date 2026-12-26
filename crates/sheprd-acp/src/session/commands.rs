@@ -600,6 +600,7 @@ impl<R: FnMut(Update)> Session<R> {
         images: Vec<sheprd_chat_protocol::Image>,
         guest: Option<sheprd_chat_protocol::Guest>,
     ) {
+        self.end_agent_text();
         let mut prompt = self.projector.prompt(shown, files, sent);
         if let Change::Push { entry } = &mut prompt
             && let sheprd_chat_protocol::EntryKind::User { guest: by, .. } = &mut entry.kind

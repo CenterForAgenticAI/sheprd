@@ -7,6 +7,7 @@ fn activity(call: &str, state: ActivityState) -> Activity {
         call_id: call.into(),
         detail: None,
         finished_ms: (state != ActivityState::Running).then_some(2),
+        hidden_steps: Vec::new(),
         kind: ActivityKind::Shell,
         label: "npm run dev".into(),
         started_ms: 1,

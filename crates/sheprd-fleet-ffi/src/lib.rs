@@ -48,8 +48,12 @@
 //! The same interface also draws a chat's Mermaid and DOT fences
 //! ([`Call::Diagram`]) with the desktop's diagram crate, so the phone needs
 //! no second library for them.
+//!
+//! It reads Sheprd's own automatic updates too ([`Call::Automatic`]), so a
+//! phone names them as the desktop does.
 
 pub mod abi;
+mod automatic;
 mod call;
 mod diagram;
 mod error;

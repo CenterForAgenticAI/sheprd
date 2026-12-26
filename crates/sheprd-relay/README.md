@@ -134,7 +134,8 @@ Check `GET /v1/info` for the transports and optional features a relay offers.
 `static_share_max_secs` is absent when static sharing is disabled. Separate
 from the snapshot viewer, `RELAY_WEB_ZONE` enables live HTTPS web shares
 with additional DNS setup; `examples/web_share.rs` demonstrates a listener
-that terminates the browser's TLS itself.
+that terminates the browser's TLS itself. `RELAY_WEB_BLOCK_FILE` turns
+single hosts off while the relay runs.
 
 `/metrics` (its own port, `127.0.0.1:9090` by default) serves Prometheus
 text. Every family is named `relay_*`; the same families under

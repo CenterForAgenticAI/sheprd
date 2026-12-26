@@ -243,8 +243,29 @@ internal fun AutomationScreen(
                     }
                 }
                 script != null -> {
+                    item { ScriptActions(data, script, route, fresh, submission != null, push) { confirm = it } }
+                    script.webhooks.forEach { hook ->
+                        item {
+                            SectionHeader("Webhook")
+                            ListItem(headlineContent = { Text(hook.title) },
+                                supportingContent = { Text(hook.last?.let { "Last delivery · " + date(it) } ?: "No delivery yet") },
+                                trailingContent = {
+                                    val (tone, ink) = tones(hook.status.second)
+                                    Pill(hook.status.first, tone = tone, toneInk = ink)
+                                })
+                            if (hook.deliveries.isNotEmpty()) SectionHeader("Recent deliveries", count = hook.deliveries.size)
+                        }
+                        items(hook.deliveries) { delivery ->
+                            val run = delivery.run
+                            ListItem(headlineContent = {
+                                if (delivery.tone == "unknown") Text(delivery.text)
+                                else Text(delivery.text, color = tones(delivery.tone).second)
+                            },
+                                supportingContent = { Text("${delivery.event} · ${date(delivery.at)}") },
+                                modifier = if (run == null) Modifier else Modifier.clickable { push(route.copy(run = run)) })
+                        }
+                    }
                     item {
-                        ScriptActions(data, script, route, fresh, submission != null, push) { confirm = it }
                         SectionHeader("Recent runs", count = script.runs.size)
                         if (script.runs.isEmpty()) Text("No runs yet")
                     }
@@ -286,6 +307,15 @@ internal fun AutomationScreen(
             }
         }
     }
+}
+
+/** A tone the computer names, and its ink for words. */
+@Composable
+private fun tones(name: String) = when (name) {
+    "done" -> Tokens.Status.done.current to Tokens.StatusInk.done.current
+    "working" -> Tokens.Status.working.current to Tokens.StatusInk.working.current
+    "blocked" -> Tokens.Status.blocked.current to Tokens.StatusInk.blocked.current
+    else -> Tokens.Status.unknown.current to Tokens.StatusInk.unknown.current
 }
 
 @Composable

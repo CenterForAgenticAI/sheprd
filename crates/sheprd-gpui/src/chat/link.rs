@@ -11,9 +11,12 @@
 //! its cursor.
 
 mod mux;
+mod progress;
 mod stderr;
 
 pub(super) use mux::{multiplexed, prewarm as prewarm_mux};
+pub(crate) use progress::Reading;
+use progress::{CountingReader, Progress};
 
 use super::{Error, MAX_EVENTS, MAX_PENDING, Result};
 use sheprd_chat_protocol::{
@@ -250,6 +253,7 @@ struct SocketState {
 struct Socket {
     closed: AtomicBool,
     priority: AtomicU8,
+    progress: Arc<Progress>,
     state: Mutex<SocketState>,
 }
 
@@ -258,6 +262,7 @@ impl Default for Socket {
         Self {
             closed: AtomicBool::new(false),
             priority: AtomicU8::new(priority_byte(Priority::Background)),
+            progress: Arc::default(),
             state: Mutex::new(SocketState {
                 closed: false,
                 closer: None,
@@ -401,6 +406,11 @@ impl Link {
     /// Queues `message` for the writer without waiting.
     pub(crate) fn send(&self, message: ClientMessage) -> Result<()> {
         self.commands.try_send(message)
+    }
+
+    /// What the connection has read so far.
+    pub(crate) fn reading(&self) -> Reading {
+        self.socket.progress.reading()
     }
 
     /// Updates this link's multiplexed stream priority without waiting for I/O.
@@ -572,23 +582,6 @@ fn run(
     }
 }
 
-/// Counts exact bytes read from the framed stream, so logs can report wire
-/// sizes for greetings and snapshots without altering the framing decoder.
-struct CountingReader<R> {
-    inner: R,
-    bytes: u64,
-}
-
-impl<R: Read> Read for CountingReader<R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let read = self.inner.read(buf)?;
-        self.bytes = self
-            .bytes
-            .saturating_add(u64::try_from(read).unwrap_or(u64::MAX));
-        Ok(read)
-    }
-}
-
 /// Greets over `parts` through a writer thread, and reads until the
 /// connection ends, returning why.
 fn serve(
@@ -628,10 +621,7 @@ fn serve(
         closer.close();
         return Error::Spawn(error);
     }
-    let mut reader = CountingReader {
-        inner: BufReader::new(reader),
-        bytes: 0,
-    };
+    let mut reader = CountingReader::new(BufReader::new(reader), Arc::clone(&socket.progress));
     let started = Instant::now();
     let mut welcome_at: Option<Instant> = None;
     let mut first_snapshot = true;

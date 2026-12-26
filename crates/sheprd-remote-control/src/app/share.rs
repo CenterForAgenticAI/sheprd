@@ -226,6 +226,7 @@ mod tests {
             shares: Default::default(),
             relays,
             web: None,
+            hooks: None,
         }
     }
 

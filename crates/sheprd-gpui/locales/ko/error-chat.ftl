@@ -42,6 +42,7 @@ error-chat-convert-host-program = 이 호스트에서 sheprd-acp를 찾지 못�
 error-chat-convert-line = 세션의 폴더나 플래그를 안전하게 입력할 수 없습니다
 error-chat-convert-moved = 에이전트가 멈추기 전에 패인이 바뀌었습니다
 error-chat-convert-no-agent = 패인에서 실행 중인 에이전트가 없습니다
+error-chat-convert-no-arguments = WSL에서처럼 Herdr가 { $agent }의 시작 방식을 알려 주지 않아, 옮기면 실행 옵션을 잃을 수 있습니다
 error-chat-convert-no-core-session = { $agent }의 확인된 세션이 없습니다. Sheprd 세션 통합을 설치하고 에이전트를 다시 시작하세요
 error-chat-convert-no-home = 에이전트의 세션을 찾을 홈 폴더가 없습니다
 error-chat-convert-core = herdr-core: { $error }

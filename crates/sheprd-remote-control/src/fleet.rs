@@ -28,6 +28,7 @@ mod cli;
 mod error;
 mod full;
 pub(crate) mod grants;
+pub(crate) mod hook_labels;
 mod joining;
 pub(crate) mod joins;
 mod leaving;
@@ -141,6 +142,7 @@ pub(crate) struct Fleet {
     pub(crate) inbound: tokio::sync::Semaphore,
     /// The log synced with other members over the tunnel (`spread`).
     pub(crate) peers: spread::Peers,
+    hook_labels: hook_labels::HookLabels,
     /// Concurrent HTTP `/api/v2/fleet/sync` requests allowed to buffer/decode.
     sync_in_flight: std::sync::Arc<tokio::sync::Semaphore>,
     /// Per-device rate limit on checkpoint-sized or checkpoint-carrying syncs.
@@ -322,6 +324,7 @@ impl Fleet {
             scrubbed: Mutex::new(None),
             inbound: tokio::sync::Semaphore::new(removals::CONCURRENT),
             peers: spread::Peers::default(),
+            hook_labels: hook_labels::HookLabels::load(state_dir),
             sync_in_flight: std::sync::Arc::new(tokio::sync::Semaphore::new(
                 checkpoint::MAX_CONCURRENT_HTTP_SYNCS,
             )),

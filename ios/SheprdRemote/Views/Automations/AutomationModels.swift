@@ -32,6 +32,7 @@ struct AutomationScript: Decodable, Identifiable, Sendable {
     let triggers: [Trigger]
     let last: AutomationRun?
     let runs: [AutomationRun]?
+    let webhooks: [AutomationWebhook]?
 
     struct Caps: Decodable, Sendable {
         let agents_per_run, tokens_per_day, wall_time_seconds: Int
@@ -61,6 +62,43 @@ struct AutomationScript: Decodable, Identifiable, Sendable {
 
     var next: Int? { triggers.compactMap(\.next).min() }
     var canRun: Bool { state == "active" && running == nil && plan != nil && verified == true }
+}
+
+/// A GitHub webhook that starts one of the script's triggers. The computer
+/// changes it; the phone only shows whether it works.
+struct AutomationWebhook: Decodable, Identifiable, Sendable {
+    let trigger, state: String
+    let repo: String?
+    let last: Int?
+    let deliveries: [Delivery]
+    var id: String { trigger }
+
+    /// The tones of the status pill and rows (`Tokens.Status`).
+    enum Tone { case done, working, blocked, unknown }
+
+    var title: String { repo ?? trigger }
+    var status: (text: String, tone: Tone) {
+        switch state {
+        case "connected": ("Connected", .done)
+        case "unreachable": ("Unreachable", .working)
+        default: ("Not on GitHub", .unknown)
+        }
+    }
+
+    struct Delivery: Decodable, Sendable {
+        let at: Int
+        let event, text, tone: String
+        let run: Int?
+        var date: Date { Date(timeIntervalSince1970: TimeInterval(at)) }
+        var look: Tone {
+            switch tone {
+            case "done": .done
+            case "working": .working
+            case "blocked": .blocked
+            default: .unknown
+            }
+        }
+    }
 }
 
 struct AutomationRun: Decodable, Identifiable, Sendable {

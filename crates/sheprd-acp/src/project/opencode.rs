@@ -9,7 +9,7 @@ use sheprd_chat_protocol::{
     ActivityKind, ActivityState, Change, MAX_ACTIVITY_TEXT, ToolKind, ToolStatus, Transcript,
 };
 
-use super::{Projector, Report, Tag, activity, apply_call, apply_fields};
+use crate::project::{Projector, Report, Tag, ToolEvent, activity, apply_call, apply_fields};
 
 pub(crate) const CAPABILITY: &str = "opencode/child-session-updates";
 pub(crate) const METHOD: &str = "opencode/session/child_update";
@@ -155,7 +155,7 @@ impl Projector {
                         if call.tool_call_id.0.starts_with(&prefix) =>
                     {
                         let call_id = call.tool_call_id.0.to_string();
-                        self.tagged(transcript, &call_id, &tag, now, |tool| {
+                        self.tagged(transcript, &call_id, &tag, ToolEvent::Start, now, |tool| {
                             apply_call(tool, call)
                         })
                     }
@@ -163,7 +163,7 @@ impl Projector {
                         if update.tool_call_id.0.starts_with(&prefix) =>
                     {
                         let call_id = update.tool_call_id.0.to_string();
-                        self.tagged(transcript, &call_id, &tag, now, |tool| {
+                        self.tagged(transcript, &call_id, &tag, ToolEvent::Update, now, |tool| {
                             apply_fields(tool, update.fields);
                         })
                     }
