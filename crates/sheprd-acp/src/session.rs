@@ -36,12 +36,14 @@ mod sign_in;
 mod steer;
 mod temporary;
 mod thread;
+mod totals;
 mod watch;
 mod watchdog;
 mod worktree_rail;
 
 pub(crate) use compact::entry_size;
 use compact::{change_size, entry_media};
+pub(crate) use totals::keep_from;
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -375,6 +377,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     subscribers: Vec<Subscriber>,
     temporary: temporary::Temporary,
     thread: thread::Thread,
+    /// What `transcript` holds, kept as it changes.
+    totals: totals::Totals,
     transcript: Transcript,
     turn: Option<i64>,
     recovery: network::Recovery,
@@ -566,6 +570,7 @@ impl<R: FnMut(Update)> Session<R> {
             subscribers: Vec::new(),
             temporary: temporary::Temporary::default(),
             thread,
+            totals: totals::Totals::of(&transcript.entries),
             transcript,
             turn: None,
             recovery: network::Recovery::default(),
@@ -751,12 +756,14 @@ impl<R: FnMut(Update)> Session<R> {
         // Clipped output is only the transcript's copy: the kept thread
         // holds the whole entry, written before it was clipped.
         self.keep_clipping(&change, self.compacting);
+        let totals = self.totals.after(&self.transcript, &change);
         if self.transcript.apply(&change).is_err() {
             // The session only emits changes made from its own transcript, so
             // one that does not fit is a bug; dropping it keeps every client
             // consistent with the transcript.
             return;
         }
+        self.totals = totals;
         if let Change::Truncate { before } = &change {
             self.projector.forget_before(*before);
             let keep = self.keep.as_ref();
@@ -818,10 +825,12 @@ impl<R: FnMut(Update)> Session<R> {
     /// Keeps the transcript within its bounds: clips old tool output first,
     /// then drops the oldest entries if it still holds too many or too much.
     fn bound(&mut self) {
-        if self.compacting {
+        // Runs on every chunk that streams, so a chat within its bounds is
+        // told from its totals, however long it is.
+        if self.compacting || self.totals.fit(&self.transcript.entries) {
             return;
         }
-        let clipped = compact::compacted(&self.transcript.entries);
+        let clipped = compact::compacted(&self.transcript.entries, self.totals);
         if let Some(last) = clipped.last() {
             // The kept thread holds every entry whole: those still waiting
             // to be written go before their output is clipped.
@@ -832,7 +841,7 @@ impl<R: FnMut(Update)> Session<R> {
             }
             self.compacting = false;
         }
-        let drop = keep_from(&self.transcript.entries);
+        let drop = self.totals.keep_from(&self.transcript.entries);
         if drop > 0 {
             let before = self.transcript.entries[drop].id;
             self.emit(Change::Truncate { before });
@@ -947,22 +956,6 @@ pub(crate) fn now_ms() -> u64 {
         .map_or(0, |elapsed| {
             u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
         })
-}
-
-/// The index of the oldest entry a transcript keeps: at most [`MAX_ENTRIES`]
-/// and within both byte budgets, but always the newest entry. Live chats and
-/// mirrored logs share it so neither can hold more than a snapshot frame.
-pub(crate) fn keep_from(entries: &[sheprd_chat_protocol::Entry]) -> usize {
-    let mut drop = entries.len().saturating_sub(MAX_ENTRIES);
-    let kept = &entries[drop..];
-    let mut text: usize = kept.iter().map(entry_size).sum();
-    let mut media: usize = kept.iter().map(entry_media).sum();
-    while (text > MAX_TRANSCRIPT_TEXT || media > MAX_TRANSCRIPT_MEDIA) && drop + 1 < entries.len() {
-        text -= entry_size(&entries[drop]);
-        media -= entry_media(&entries[drop]);
-        drop += 1;
-    }
-    drop
 }
 
 #[cfg(test)]

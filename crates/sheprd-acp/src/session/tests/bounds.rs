@@ -1,7 +1,7 @@
 use super::*;
 use sheprd_chat_protocol::{Entry, EntryId, Tool, ToolContent, ToolKind, ToolStatus};
 
-use crate::session::compact;
+use crate::session::{compact, totals::Totals};
 
 fn diff(index: u64, size: usize) -> Entry {
     Entry {
@@ -67,7 +67,7 @@ fn old_finished_output_is_clipped_before_entries_are_dropped() {
             _ => output(index, 64 * 1024, ToolStatus::Completed),
         })
         .collect();
-    let clipped = compact::compacted(&entries);
+    let clipped = compact::compacted(&entries, Totals::of(&entries));
     assert!(!clipped.is_empty());
     for entry in &clipped {
         let EntryKind::Tool(tool) = &entry.kind else {
@@ -76,7 +76,8 @@ fn old_finished_output_is_clipped_before_entries_are_dropped() {
         assert_eq!(tool.status, ToolStatus::Completed, "{:?}", entry.id);
         assert!(entry_size(entry) <= compact::COMPACT_TOOL_TEXT + tool.title.len());
         // Clipping again finds nothing left to clip.
-        assert!(compact::compacted(std::slice::from_ref(entry)).is_empty());
+        let entry = std::slice::from_ref(entry);
+        assert!(compact::compacted(entry, Totals::of(entry)).is_empty());
     }
     let mut fitted = entries.clone();
     for entry in clipped {
@@ -111,4 +112,60 @@ fn a_prompt_outlasts_a_turn_of_bulky_command_output() {
     ));
     let text: usize = transcript.entries.iter().map(entry_size).sum();
     assert!(text <= MAX_TRANSCRIPT_TEXT, "{text}");
+}
+
+#[test]
+fn totals_follow_every_change() {
+    let mut transcript = Transcript::default();
+    let mut totals = Totals::default();
+    let entry = |id: u64, kind: EntryKind| Entry {
+        id: EntryId(id),
+        kind,
+    };
+    let image = sheprd_chat_protocol::Image {
+        byte_len: None,
+        data: "aGVsbG8=".to_owned(),
+        id: None,
+        kind: sheprd_chat_protocol::ImageType::Png,
+    };
+    let picture = EntryKind::Image {
+        author: sheprd_chat_protocol::Author::Agent,
+        caption: None,
+        image,
+    };
+    let said = EntryKind::Agent {
+        text: "Hello".to_owned(),
+    };
+    let changes = [
+        Change::Push {
+            entry: diff(1, 100),
+        },
+        Change::Push {
+            entry: entry(2, said),
+        },
+        Change::Append {
+            id: EntryId(2),
+            text: ", été".to_owned(),
+        },
+        Change::Push {
+            entry: entry(3, picture),
+        },
+        Change::Push {
+            entry: output(4, 100, ToolStatus::InProgress),
+        },
+        Change::Replace {
+            entry: output(4, 40, ToolStatus::Completed),
+        },
+        Change::Status {
+            status: Status::Working,
+        },
+        Change::Truncate { before: EntryId(3) },
+        Change::Truncate { before: EntryId(9) },
+    ];
+    for change in changes {
+        totals = totals.after(&transcript, &change);
+        transcript.apply(&change).unwrap();
+        assert_eq!(totals, Totals::of(&transcript.entries), "{change:?}");
+    }
+    assert_eq!(totals, Totals::default());
 }

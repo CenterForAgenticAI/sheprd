@@ -12,7 +12,7 @@ use sheprd_chat_protocol::{
     RailMetric, RailPanel, RailProgress, ToolContent, ToolStatus, WorktreeRailPanel,
 };
 
-use super::{MAX_ENTRIES, MAX_TRANSCRIPT_TEXT};
+use super::{MAX_ENTRIES, MAX_TRANSCRIPT_TEXT, totals::Totals};
 
 /// The most bytes of one text block a finished tool keeps once the
 /// transcript is over its text budget.
@@ -23,9 +23,10 @@ const CLIPPED: &str = "\n… (truncated)";
 /// as bring the transcript within its text budget, or every one that can be
 /// clipped. The newest entry, and entries past [`MAX_ENTRIES`] that are
 /// dropped anyway, are left alone; so are diffs, which clients total.
-pub(super) fn compacted(entries: &[Entry]) -> Vec<Entry> {
-    let window = &entries[entries.len().saturating_sub(MAX_ENTRIES)..];
-    let mut text: usize = window.iter().map(entry_size).sum();
+/// `totals` are those of `entries`.
+pub(super) fn compacted(entries: &[Entry], totals: Totals) -> Vec<Entry> {
+    let (dropped, window) = entries.split_at(entries.len().saturating_sub(MAX_ENTRIES));
+    let mut text = totals.without(dropped).text;
     let mut clipped = Vec::new();
     let Some((_, older)) = window.split_last() else {
         return clipped;
