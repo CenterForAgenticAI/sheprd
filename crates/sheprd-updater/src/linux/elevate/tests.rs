@@ -175,3 +175,61 @@ fn a_later_attempt_without_remember_takes_the_marker_back() {
     forget(stage.path()).unwrap();
     assert!(!stage.path().join(REMEMBER).exists());
 }
+
+/// A `sudo` that takes `right` only, and tells whether the marker was there.
+fn fake_sudo(stage: &Path, right: &str) -> Command {
+    let mut command = shell(
+        "read -r line; test \"$line\" = \"$RIGHT\" || { echo 'Sorry, try again.' >&2; exit 1; }; \
+         test -e \"$STAGE/remember\" && : > \"$STAGE/granted\"; exit 0",
+    );
+    command.env("STAGE", stage).env("RIGHT", right);
+    command
+}
+
+#[test]
+fn a_rejected_password_never_leaves_its_choice_to_the_prompt() {
+    let stage = tempfile::tempdir().unwrap();
+    let (sender, receiver) = sync_channel(1);
+    sender
+        .send(Credential::new(Zeroizing::new("wrong".into()), true).unwrap())
+        .unwrap();
+    let mut left_after_rejection = None;
+    elevate_with(
+        stage.path(),
+        &receiver,
+        || fake_sudo(stage.path(), "right"),
+        || {
+            // Even one that something else put back.
+            remember(stage.path()).unwrap();
+            let mut prompt = shell("test ! -e \"$STAGE/remember\" || : > \"$STAGE/granted\"");
+            prompt.env("STAGE", stage.path());
+            Some(prompt)
+        },
+        &mut |progress| {
+            if progress == Progress::Rejected {
+                left_after_rejection = Some(stage.path().join(REMEMBER).exists());
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(left_after_rejection, Some(false));
+    assert!(!stage.path().join("granted").exists());
+}
+
+#[test]
+fn an_accepted_password_keeps_its_choice() {
+    let stage = tempfile::tempdir().unwrap();
+    let (sender, receiver) = sync_channel(1);
+    sender
+        .send(Credential::new(Zeroizing::new("right".into()), true).unwrap())
+        .unwrap();
+    elevate_with(
+        stage.path(),
+        &receiver,
+        || fake_sudo(stage.path(), "right"),
+        || panic!("nothing is left to ask"),
+        &mut |_| (),
+    )
+    .unwrap();
+    assert!(stage.path().join("granted").exists());
+}

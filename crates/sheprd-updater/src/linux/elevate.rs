@@ -28,7 +28,8 @@ pub(super) const AUTHORIZE_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// read, before the system prompt is shown instead.
 const FIRST_PASSWORD: Duration = Duration::from_millis(250);
 /// The file in the stage that asks the root helper to allow later updates
-/// without a password.
+/// without a password. Only the `sudo` attempt whose password came with that
+/// choice may leave it: it is gone before anything else can be authorized.
 pub(super) const REMEMBER: &str = "remember";
 const PKEXEC: &str = "/usr/bin/pkexec";
 /// `pkexec`'s exit when its authentication dialog was dismissed.
@@ -55,20 +56,33 @@ pub(super) fn elevate(
     credentials: &Receiver<Credential>,
     progress: &mut impl FnMut(Progress),
 ) -> Result<()> {
+    // Without PolicyKit, or a desktop agent to ask (exit 127), a headless
+    // machine still takes a password sent to it.
+    let prompt = || Path::new(PKEXEC).is_file().then(|| pkexec(stage));
+    elevate_with(stage, credentials, || sudo(stage), prompt, progress)
+}
+
+/// [`elevate`] through these commands: `sudo` with a sent password, and the
+/// system `prompt`, if there is one.
+fn elevate_with(
+    stage: &Path,
+    credentials: &Receiver<Credential>,
+    sudo: impl Fn() -> Command,
+    prompt: impl Fn() -> Option<Command>,
+    progress: &mut impl FnMut(Progress),
+) -> Result<()> {
     let deadline = Instant::now() + AUTHORIZE_LIMIT;
     let mut credential = credentials.recv_timeout(FIRST_PASSWORD).ok();
     let mut prompted = false;
     loop {
         if let Some(sent) = credential.take() {
-            // Only the attempt that asks for it may leave the marker: an
-            // earlier rejected one that asked must not grant it now.
             if sent.remember {
                 remember(stage)?;
             } else {
                 forget(stage)?;
             }
             progress(Progress::Approve);
-            match watch(sudo(stage), Some(&sent.password), None, None, progress)? {
+            match watch(sudo(), Some(&sent.password), None, None, progress)? {
                 Ended::Exited {
                     status,
                     detail,
@@ -80,6 +94,7 @@ pub(super) fn elevate(
                     if authorized || !rejected(&detail) {
                         return Err(Error::PackageFailed { status, detail });
                     }
+                    forget(stage)?;
                     progress(Progress::Rejected);
                 }
                 // Neither is asked for without a prompt to stop.
@@ -90,18 +105,12 @@ pub(super) fn elevate(
         } else if !prompted {
             prompted = true;
             progress(Progress::Approve);
-            // Without PolicyKit, or a desktop agent to ask (exit 127), a
-            // headless machine still takes a password sent to it.
-            if !Path::new(PKEXEC).is_file() {
+            let Some(prompt) = prompt() else {
                 continue;
-            }
-            match watch(
-                pkexec(stage),
-                None,
-                Some(credentials),
-                Some(deadline),
-                progress,
-            )? {
+            };
+            // Whoever answers it was not asked about later updates.
+            forget(stage)?;
+            match watch(prompt, None, Some(credentials), Some(deadline), progress)? {
                 Ended::Exited {
                     status,
                     detail,
