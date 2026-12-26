@@ -4,12 +4,14 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 LIBVIRT = Path(__file__).resolve().parents[2] / "ci-runners/libvirt"
 MOON, SHEPRD = "moonframehq/moonframe", "sheprd-labs/sheprd"
@@ -95,6 +97,49 @@ class OnceTest(unittest.TestCase):
         self.assertEqual(process.wait(10), 0)
         self.assertLess(time.monotonic() - started, 5)
         self.assertEqual(process.stdout.read(), "session deleted\n")
+
+
+@unittest.skipIf(os.name == "nt", "the runner VMs run Linux")
+class SyncTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.vm = Path(directory.name) / "vm"
+        home = Path(directory.name) / "home"
+        config = home / ".config/mf-runner-scaler"
+        config.mkdir(parents=True)
+        (config / "config.json").write_text('{"repos": [], "labels": [], "vms": []}')
+        (config / "token").write_text("none")
+        files = home / ".local/share/mf-runners"
+        files.mkdir(parents=True)
+        for file in LIBVIRT.glob("mf-runner-*"):
+            shutil.copy(file, files)
+        for path in ("run", "var/tmp", "usr/local/sbin", "etc/systemd/system"):
+            (self.vm / path).mkdir(parents=True)
+        (self.vm / "etc/systemd/system/actions.runner.a-b.vm.service").touch()
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.scaler = load("mf-runner-scaler")
+
+    def sync(self, systemctl="true"):
+        script = self.scaler.sync_script()
+        for path in ("/run/", "/var/tmp/", "/usr/local/", "/etc/systemd/"):
+            script = script.replace(path, f"{self.vm}{path}")
+        result = subprocess.run(["bash", "-c", f"systemctl() {{ {systemctl}; }}\n{script}"],
+                                capture_output=True, text=True)
+        return result.returncode, result.stdout.strip()
+
+    def test_it_updates_once(self):
+        self.assertEqual(self.sync(), (0, "updated"))
+        units = self.vm / "etc/systemd/system"
+        self.assertTrue((units / "actions.runner.a-b.vm.service.d/once.conf").is_file())
+        self.assertEqual(self.sync("false"), (0, "current"))
+
+    def test_an_update_whose_restart_failed_is_tried_again(self):
+        code, out = self.sync('[ "$1" != restart ]')
+        self.assertNotEqual((code, out), (0, "updated"))
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.sync(), (0, "updated"))
+        self.assertEqual(self.sync(), (0, "current"))
 
 
 if __name__ == "__main__":

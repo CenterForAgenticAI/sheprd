@@ -168,10 +168,11 @@ def tell(waiting):
 def sync_script():
     """A script that installs the VM's files where they differ. It restarts
     only mf-runner-exclusive: a runner picks its files up at its next start,
-    so no job is touched."""
-    script = ["set -e", "changed=", "put() { base64 -d > /run/mf-new; "
-              "cmp -s /run/mf-new \"$2\" || { mkdir -p \"${2%/*}\"; "
-              "install -m \"$1\" /run/mf-new \"$2.new\"; mv \"$2.new\" \"$2\"; changed=1; }; }", UNITS]
+    so no job is touched. /var/tmp/mf-pending lasts until every step worked,
+    so a failed update is tried again although its files match."""
+    script = ["set -e", "put() { base64 -d > /run/mf-new; "
+              "cmp -s /run/mf-new \"$2\" || { touch /var/tmp/mf-pending; mkdir -p \"${2%/*}\"; "
+              "install -m \"$1\" /run/mf-new \"$2.new\"; mv \"$2.new\" \"$2\"; }; }", UNITS]
 
     def put(name, mode, path):
         data = base64.b64encode((GUEST_FILES / name).read_bytes()).decode()
@@ -184,9 +185,9 @@ def sync_script():
         "for unit in $units; do",
         put("mf-runner-once.conf", 644, "/etc/systemd/system/$unit.d/once.conf"),
         "done",
-        'if [ -n "$changed" ]; then systemctl daemon-reload; '
+        'if [ -e /var/tmp/mf-pending ]; then systemctl daemon-reload; '
         "systemctl enable -q mf-runner-exclusive; systemctl restart mf-runner-exclusive; "
-        "echo updated; else echo current; fi",
+        "rm /var/tmp/mf-pending; echo updated; else echo current; fi",
     ]
     return "\n".join(script)
 
