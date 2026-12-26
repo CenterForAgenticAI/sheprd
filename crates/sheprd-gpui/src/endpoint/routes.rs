@@ -271,6 +271,7 @@ impl HostRoutes {
         self.answered = false;
         self.switched_from = None;
         self.unanswered.clear();
+        self.local_network_refused = false;
     }
 
     /// Reconciles the saved canonical target, resolved SSH user, locally

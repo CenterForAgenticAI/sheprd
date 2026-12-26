@@ -247,7 +247,13 @@ fn run_host_probe(
             all_targets.push(route.target.clone());
         }
     }
-    let results = probe_targets_parallel(&all_targets);
+    let results = probe_targets_parallel(&all_targets)
+        .into_iter()
+        .map(|(result, outcome)| {
+            local_network.note_probe(&result.target, outcome);
+            result
+        })
+        .collect();
     HostProbeOutcome {
         endpoint_id: request.endpoint_id,
         saved_target: request.saved_target,
@@ -260,7 +266,7 @@ fn run_host_probe(
     }
 }
 
-fn probe_targets_parallel(targets: &[String]) -> Vec<ProbeResult> {
+fn probe_targets_parallel(targets: &[String]) -> Vec<(ProbeResult, RouteProbeOutcome)> {
     std::thread::scope(|scope| {
         let handles: Vec<_> = targets
             .iter()
@@ -272,21 +278,27 @@ fn probe_targets_parallel(targets: &[String]) -> Vec<ProbeResult> {
                     } else {
                         DIRECT_PROBE_TIMEOUT
                     };
-                    let probe = match sheprd_client::probe_ssh_route_rtt(target, timeout) {
+                    let outcome = sheprd_client::probe_ssh_route_rtt(target, timeout);
+                    let probe = match outcome {
                         RouteProbeOutcome::Reachable(rtt) => RouteProbe::Reachable {
                             rtt_ms: duration_to_rtt_ms(rtt),
                         },
-                        RouteProbeOutcome::Unreachable => RouteProbe::Unreachable,
+                        RouteProbeOutcome::Unreachable | RouteProbeOutcome::LocalNetworkDenied => {
+                            RouteProbe::Unreachable
+                        }
                         RouteProbeOutcome::Unsupported => RouteProbe::Unknown,
                     };
                     let detail = (kind == RouteKind::Relay)
                         .then(|| sheprd_client::relay_region(target))
                         .flatten();
-                    ProbeResult {
-                        target: target.clone(),
-                        probe,
-                        detail,
-                    }
+                    (
+                        ProbeResult {
+                            target: target.clone(),
+                            probe,
+                            detail,
+                        },
+                        outcome,
+                    )
                 })
             })
             .collect();

@@ -548,4 +548,20 @@ fn a_refused_local_network_is_noted_only_from_checks_over_it() {
     let open = LocalNetwork::default();
     assert!(open.note(direct, &HostKeyProof::Proven));
     assert_eq!(open.refused(), Some(false));
+    // A route verified before the refusal shows it in its latency check.
+    let verified = LocalNetwork::default();
+    verified.note_probe(direct, sheprd_client::RouteProbeOutcome::LocalNetworkDenied);
+    assert_eq!(verified.refused(), Some(true));
+    let proxied = LocalNetwork::default();
+    proxied.note_probe(direct, sheprd_client::RouteProbeOutcome::Unsupported);
+    assert_eq!(proxied.refused(), None);
+}
+
+/// A new saved target starts without the warning the old one earned.
+#[test]
+fn changing_the_saved_target_clears_a_refused_local_network() {
+    let mut routes = HostRoutes::new("me@host.local");
+    routes.local_network_refused = true;
+    routes.reset("me@other.local");
+    assert!(!routes.local_network_refused);
 }

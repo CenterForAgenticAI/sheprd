@@ -104,7 +104,7 @@ fn direct_tcp_probe_succeeds_for_ssh_banner_and_rejects_non_ssh() {
     });
     let rtt = probe_direct_tcp("127.0.0.1", port, Duration::from_secs(2));
     server.join().unwrap();
-    assert!(rtt.is_some());
+    assert!(matches!(rtt, RouteProbeOutcome::Reachable(_)));
 
     let bad_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let bad_port = bad_listener.local_addr().unwrap().port();
@@ -114,7 +114,7 @@ fn direct_tcp_probe_succeeds_for_ssh_banner_and_rejects_non_ssh() {
     });
     let rtt = probe_direct_tcp("127.0.0.1", bad_port, Duration::from_secs(2));
     bad_server.join().unwrap();
-    assert!(rtt.is_none());
+    assert_eq!(rtt, RouteProbeOutcome::Unreachable);
 }
 
 #[test]

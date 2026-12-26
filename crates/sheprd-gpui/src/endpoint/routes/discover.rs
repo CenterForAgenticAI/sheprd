@@ -4,7 +4,7 @@
 //! trusted SSH host keys before it is ever accepted as a route.
 
 use super::RouteSource;
-use sheprd_client::{HostKeyProof, RouteKind, SshFailure};
+use sheprd_client::{HostKeyProof, RouteKind, RouteProbeOutcome, SshFailure};
 use std::{cell::Cell, path::Path, time::Duration};
 
 /// How long background Bonjour discovery listens for `_ssh._tcp.local.` peers.
@@ -85,14 +85,28 @@ impl LocalNetwork {
 
     /// Notes `proof`, from a check over `target`, and whether it is proven.
     pub(super) fn note(&self, target: &str, proof: &HostKeyProof) -> bool {
-        let refused = *proof == HostKeyProof::Unproven(SshFailure::LocalNetworkDenied);
+        self.observe(
+            target,
+            *proof == HostKeyProof::Unproven(SshFailure::LocalNetworkDenied),
+        );
+        *proof == HostKeyProof::Proven
+    }
+
+    /// Notes a latency check of a route the host already has, which a
+    /// refusal reaches as well once its key was proven earlier.
+    pub(super) fn note_probe(&self, target: &str, outcome: RouteProbeOutcome) {
+        if outcome != RouteProbeOutcome::Unsupported {
+            self.observe(target, outcome == RouteProbeOutcome::LocalNetworkDenied);
+        }
+    }
+
+    fn observe(&self, target: &str, refused: bool) {
         if refused || sheprd_client::classify_ssh_target(target) == RouteKind::Lan {
             self.checked.set(true);
         }
         if refused {
             self.refused.set(true);
         }
-        *proof == HostKeyProof::Proven
     }
 
     /// Whether macOS refused this app the local network: `None` when no
@@ -170,6 +184,7 @@ pub(crate) fn candidate_target(saved_user: Option<&str>, peer_target: &str) -> S
 /// Fails closed if `state_dir` or the saved SSH user is unavailable, if
 /// `candidate` would resolve to a different SSH user, or if pinning fails.
 /// Blocking: call off the UI thread.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_discovered_routes(
     label: &str,
     saved_target: &str,

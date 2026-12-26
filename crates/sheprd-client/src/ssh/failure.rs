@@ -172,7 +172,7 @@ fn refused_host(stderr: &str) -> Option<&str> {
 /// gates: private and link-local ranges, not loopback or the Internet.
 /// Tailscale's ranges are a tunnel, not the LAN: its IPv4 range (100.64/10)
 /// is not private, and its IPv6 one is carved out of unique-local below.
-fn is_local(address: IpAddr) -> bool {
+pub(super) fn is_local(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
         IpAddr::V6(v6) => (v6.is_unique_local() && !is_tailscale(v6)) || v6.is_unicast_link_local(),
