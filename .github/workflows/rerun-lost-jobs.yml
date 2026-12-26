@@ -53,10 +53,14 @@ jobs:
               notes = json.loads(api(f"check-runs/{job['id']}/annotations"))
               return any(LOST in (note["message"] or "") for note in notes)
 
+          def source(run):
+              # A fork may use the same branch name. Its repository may be gone.
+              return (run["head_repository"] or {}).get("id"), run["head_branch"]
+
           def current(run, runs):
               """Whether nothing newer replaced the run, and its pull request is open."""
               if any(other["workflow_id"] == run["workflow_id"] and other["event"] == run["event"]
-                     and other["head_branch"] == run["head_branch"]
+                     and source(other) == source(run)
                      and other["run_number"] > run["run_number"] for other in runs):
                   return False
               if run["event"] != "pull_request":

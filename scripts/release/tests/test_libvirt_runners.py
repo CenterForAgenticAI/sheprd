@@ -41,10 +41,18 @@ class TurnsTest(unittest.TestCase):
         self.step(busy=[repo], online=[repo], waiting=waiting)
         return self.step(1, waiting=waiting)
 
-    def test_a_job_never_stops_a_runner(self):
-        for online in ([MOON], REPOS):
+    def test_a_runner_with_a_job_never_stops(self):
+        for busy in ([MOON], [SHEPRD], REPOS):
             for now in (0, 1000):
-                self.assertEqual(self.step(now, [MOON], online, [SHEPRD]), (None, None))
+                self.assertEqual(self.step(now, busy, busy, REPOS), (None, None))
+
+    def test_two_online_runners_go_down_to_one_without_a_job(self):
+        # The older version left both online on an idle VM.
+        self.assertEqual(self.step(online=REPOS), (None, SHEPRD))
+        self.assertEqual(self.step(online=REPOS, waiting=[SHEPRD]), (None, MOON))
+        self.assertEqual(self.step(online=REPOS, waiting=REPOS), (None, SHEPRD))
+        self.assertEqual(self.step(busy=[SHEPRD], online=REPOS, waiting=REPOS), (None, MOON))
+        self.assertEqual(self.step(busy=REPOS, online=REPOS), (None, None))
 
     def test_repositories_with_jobs_waiting_alternate(self):
         self.assertEqual(self.after_a_job(MOON, REPOS), (SHEPRD, None))

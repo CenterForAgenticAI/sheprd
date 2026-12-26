@@ -3,8 +3,10 @@
 
 The VM has a runner per repository, and one of them at most is online. It is
 started only for a repository with jobs waiting, preferably another than the
-last, takes a single job and exits (mf-runner-once). Nothing stops a runner
-because of another's job, so a job a runner accepted runs to its end.
+last, takes a single job and exits (mf-runner-once). A runner with a job is
+never stopped, so a job a runner accepted runs to its end. Should two be
+online, as an older version of this left them, those without a job stop
+until one is left.
 
 GitHub may still assign a job to a runner that is just going offline, and
 the job then fails ("not acquired by Runner"). So a runner is stopped only
@@ -41,7 +43,10 @@ class Turns:
         if busy:
             self.last = next(repo for repo in repos if repo in busy)
             self.quiet_since = None
-            return None, None
+            return None, next((repo for repo in repos if repo in online - busy), None)
+        if len(online) > 1:
+            keep = next((repo for repo in repos if repo in online & waiting), None)
+            return None, next(repo for repo in reversed(repos) if repo in online and repo != keep)
         if online:
             if not waiting or online & waiting:
                 self.quiet_since = None
@@ -108,11 +113,11 @@ def main():
         directories = busy_directories()
         busy = {repo for repo, (directory, _) in known.items()
                 if directory.resolve() in directories}
-        if directories and not busy:
+        if directories - {directory.resolve() for directory, _ in known.values()}:
             continue  # a job that is only just starting
         up = {repo for repo, (_, unit) in known.items() if online(unit)}
         start, stop = turns.step(time.monotonic(), list(known), busy, up, waiting_repositories())
-        if stop and not busy_directories():
+        if stop and busy_directories() == directories:
             print("stop", stop, flush=True)
             subprocess.run(["systemctl", "stop", known[stop][1]])
         if start:

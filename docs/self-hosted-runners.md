@@ -203,8 +203,8 @@ reserved for either. `scripts/ci-runners/libvirt/` holds what runs them:
 - `mf-runner-once`, in each VM, runs a runner for a single job. GitHub's own
   service would ask for the next job at once.
 
-A runner is never stopped because another got a job, so a job a runner
-accepted runs to its end. One stops only without a job: when its repository
+A runner with a job is never stopped, so a job a runner accepted runs to its
+end. One stops only without a job: when its repository
 has had none waiting for 90 seconds and the other has, or before its idle VM
 is suspended. GitHub shows runners as offline the rest of the time: that
 alone is no fault.

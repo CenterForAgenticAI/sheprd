@@ -17,7 +17,7 @@ LOST = "The job was not acquired by Runner of type self-hosted even after multip
 
 def run(number=1, **changes):
     return {"id": number, "run_number": number, "workflow_id": 7, "event": "pull_request",
-            "head_branch": "fix", "head_sha": f"sha{number}", "status": "completed",
+            "head_branch": "fix", "head_repository": {"id": 1}, "head_sha": f"sha{number}", "status": "completed",
             "conclusion": "failure", "run_attempt": 1, "html_url": f"run/{number}", **changes}
 
 
@@ -69,6 +69,11 @@ class RerunLostJobsTest(unittest.TestCase):
     def test_only_the_newest_run_of_an_open_pull_request_is_rerun(self):
         self.assertEqual(self.reruns([run(2), run(1)], [job()]), [2])
         self.assertEqual(self.reruns([run()], [job()], state="closed"), [])
+
+    def test_a_fork_with_the_same_branch_name_does_not_replace_a_run(self):
+        for fork in ({"id": 2}, None):
+            newer = run(2, head_repository=fork, conclusion="success")
+            self.assertEqual(self.reruns([newer, run(1)], [job()]), [1])
 
 
 if __name__ == "__main__":
