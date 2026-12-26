@@ -3,6 +3,7 @@ package org.sheprd.remote.ui.chat
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
@@ -61,7 +62,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -81,6 +81,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.sheprd.model.ChatImage
+import org.sheprd.model.PictureType
+import org.sheprd.remote.ui.design.Tokens
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -162,15 +164,18 @@ internal fun ChatPictureRow(picture: ChatPicture, onOpen: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     ) {
         when (val state = rememberPicture(picture.image, PictureDecoding.ROW_MAX_SIDE, cache = true)) {
-            is PictureState.Ready -> Image(
-                bitmap = remember(state.bitmap) { state.bitmap.asImageBitmap() },
-                contentDescription = title ?: "Picture",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .heightIn(max = 280.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClickLabel = "Show full screen", onClick = onOpen),
-            )
+            is PictureState.Ready -> Box {
+                Image(
+                    painter = rememberPicturePainter(state.bitmap, rememberAnimation(picture.image, PictureDecoding.ROW_MAX_SIDE)),
+                    contentDescription = title ?: "Picture",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .heightIn(max = 280.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClickLabel = "Show full screen", onClick = onOpen),
+                )
+                PictureTypeBadge(picture.image.mimeType, Modifier.align(Alignment.BottomStart).padding(Tokens.Space.s))
+            }
             PictureState.Loading -> Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -268,20 +273,7 @@ private fun PictureViewerContent(pictures: List<ChatPicture>, startEntryId: Long
                 ) {
                     Icon(Icons.Default.Close, contentDescription = "Close")
                 }
-                if (pictures.size > 1) {
-                    Surface(
-                        color = Color.White.copy(alpha = 0.18f),
-                        contentColor = Color.White,
-                        shape = CircleShape,
-                        modifier = Modifier.align(Alignment.Center),
-                    ) {
-                        Text(
-                            "${pager.currentPage + 1} of ${pictures.size}",
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                }
+                PicturePosition(pager.currentPage, pictures.size, current?.image?.mimeType, Modifier.align(Alignment.Center))
             }
         }
         if (current?.title != null) {
@@ -294,6 +286,20 @@ private fun PictureViewerContent(pictures: List<ChatPicture>, startEntryId: Long
                 PictureCaption(current, Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp))
             }
         }
+    }
+}
+
+/** Which picture of the viewer's this is, when there are several, and its type, such as GIF. */
+@Composable
+internal fun PicturePosition(index: Int, count: Int, mimeType: String?, modifier: Modifier = Modifier) {
+    val said = listOfNotNull("${index + 1} of $count".takeIf { count > 1 }, mimeType?.let(PictureType::label))
+    if (said.isEmpty()) return
+    Surface(color = Color.White.copy(alpha = 0.18f), contentColor = Color.White, shape = CircleShape, modifier = modifier) {
+        Text(
+            said.joinToString(" · "),
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
     }
 }
 
@@ -355,17 +361,31 @@ private fun ZoomablePicture(picture: ChatPicture, onTap: () -> Unit, onPulledDow
         }
         return
     }
-    ZoomableBitmap(bitmap, description = picture.title ?: "Picture", key = picture.entryId, onTap = onTap, onPulledDown = onPulledDown)
+    ZoomableBitmap(
+        bitmap,
+        description = picture.title ?: "Picture",
+        key = picture.entryId,
+        onTap = onTap,
+        onPulledDown = onPulledDown,
+        animation = rememberAnimation(picture.image, PictureDecoding.VIEWER_MAX_SIDE),
+    )
 }
 
 /**
  * One picture fit to the screen. Two fingers zoom and pan; zoomed in, one
  * finger pans; at full size, a horizontal swipe goes to the pager and a
  * downward pull past a threshold closes the viewer. [key] names the picture,
- * whose bitmap may be swapped for a sharper one.
+ * whose bitmap may be swapped for a sharper one. An [animation] plays in its place.
  */
 @Composable
-internal fun ZoomableBitmap(bitmap: Bitmap, description: String, key: Any, onTap: () -> Unit, onPulledDown: () -> Unit) {
+internal fun ZoomableBitmap(
+    bitmap: Bitmap,
+    description: String,
+    key: Any,
+    onTap: () -> Unit,
+    onPulledDown: () -> Unit,
+    animation: AnimatedImageDrawable? = null,
+) {
     val scope = rememberCoroutineScope()
     val touchSlop = LocalViewConfiguration.current.touchSlop
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -385,7 +405,7 @@ internal fun ZoomableBitmap(bitmap: Bitmap, description: String, key: Any, onTap
     }
 
     Image(
-        bitmap = remember(bitmap) { bitmap.asImageBitmap() },
+        painter = rememberPicturePainter(bitmap, animation),
         contentDescription = description,
         contentScale = ContentScale.Fit,
         modifier = Modifier

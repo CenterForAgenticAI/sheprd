@@ -1,6 +1,7 @@
 import SheprdRemoteCore
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// An item of the Library full screen: a picture on black, swiping through
 /// the others of its list, a page in the sandbox chats open theirs in, or a
@@ -50,7 +51,7 @@ private struct LibraryPictures: View {
     @State private var scrolled: ScrollPosition
     @State private var chromeHidden = false
     /// The pictures decoded so far, kept only around the one shown.
-    @State private var decoded: [String: UIImage] = [:]
+    @State private var decoded: [String: DecodedPicture] = [:]
     /// Pictures that came whole but that this phone cannot draw.
     @State private var undrawable: Set<String> = []
 
@@ -120,8 +121,8 @@ private struct LibraryPictures: View {
 
     @ViewBuilder
     private func page(_ entry: LibraryEntry) -> some View {
-        if let image = decoded[entry.id] {
-            ZoomableImage(image: image, tapped: { chromeHidden.toggle() }, closed: { dismiss() })
+        if let shown = decoded[entry.id] {
+            ZoomableImage(picture: shown, tapped: { chromeHidden.toggle() }, closed: { dismiss() })
         } else if undrawable.contains(entry.id) {
             ContentUnavailableView("Preview Unavailable", systemImage: "photo",
                                    description: Text("Use Share to save or open this file."))
@@ -137,10 +138,19 @@ private struct LibraryPictures: View {
         HStack {
             IconCircleButton(systemImage: "xmark", label: String(localized: "Close")) { dismiss() }
             Spacer(minLength: Tokens.Space.l)
-            if entries.count > 1, let index = entries.firstIndex(where: { $0.id == selection }) {
-                Text("\(index + 1) of \(entries.count)").font(.subheadline.weight(.semibold)).monospacedDigit()
-                    .padding(.horizontal, Tokens.Space.l).padding(.vertical, Tokens.Space.s)
-                    .glassEffect(in: .capsule)
+            let type = entry?.item.mime.flatMap(PictureType.label)
+            if entries.count > 1 || type != nil {
+                HStack(spacing: Tokens.Space.s) {
+                    if entries.count > 1, let index = entries.firstIndex(where: { $0.id == selection }) {
+                        Text("\(index + 1) of \(entries.count)").monospacedDigit()
+                    }
+                    if let type {
+                        Text(verbatim: type).foregroundStyle(entries.count > 1 ? .secondary : .primary)
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, Tokens.Space.l).padding(.vertical, Tokens.Space.s)
+                .glassEffect(in: .capsule)
                 Spacer(minLength: Tokens.Space.l)
             }
             if let file = downloads.file(selection) {
@@ -151,11 +161,19 @@ private struct LibraryPictures: View {
                 .buttonStyle(.glass).buttonBorderShape(.circle)
                 .accessibilityLabel("Share")
             }
-            if let image = decoded[selection] {
-                LibraryCopyButton { UIPasteboard.general.image = image }.id(selection)
+            if let shown = decoded[selection] {
+                LibraryCopyButton { copy(shown) }.id(selection)
             }
         }
         .padding(.horizontal, Tokens.Space.xl)
+    }
+
+    private func copy(_ picture: DecodedPicture) {
+        if let animation = SharedAnimation(picture) {
+            UIPasteboard.general.setData(animation.data, forPasteboardType: UTType.gif.identifier)
+        } else {
+            UIPasteboard.general.image = picture.image
+        }
     }
 
     private func load(_ entry: LibraryEntry) async {
@@ -167,9 +185,9 @@ private struct LibraryPictures: View {
             downloads.keepPictures(nearbyIDs)
             return
         }
-        let read = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-            guard let data = try? Data(contentsOf: file.url), let image = UIImage(data: data) else { return nil }
-            return image.preparingForDisplay() ?? image
+        let read = await Task.detached(priority: .userInitiated) { () -> DecodedPicture? in
+            guard let data = try? Data(contentsOf: file.url) else { return nil }
+            return DecodedPicture(data: data)?.prepared()
         }.value
         guard !Task.isCancelled, nearbyIDs.contains(entry.id) else { return }
         guard let picture = read else {

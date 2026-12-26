@@ -7,23 +7,27 @@ import UIKit
 /// there goes through the chat's other pictures.
 struct ChatPicture: View {
     let picture: GalleryPicture
-    let image: UIImage
+    let decoded: DecodedPicture
     @Environment(\.chatPictures) private var pictures
     @State private var showing = false
     @Namespace private var zoom
 
     var body: some View {
         Button { showing = true } label: {
-            Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 280)
+            Image(uiImage: decoded.image).resizable().scaledToFit()
+                .overlay { if decoded.animation != nil { AnimatedPicture(picture: decoded) } }
+                .overlay(alignment: .bottomLeading) { PictureTypeBadge(mimeType: picture.image.mimeType) }
+                .frame(maxHeight: 280)
                 .clipShape(.rect(cornerRadius: 12))
         }
         .buttonStyle(.plain)
         .matchedTransitionSource(id: "picture", in: zoom)
         .accessibilityLabel(picture.about ?? String(localized: "Picture"))
+        .accessibilityValue(PictureType.label(picture.image.mimeType) ?? "")
         .accessibilityHint("Shows it full screen")
         .fullScreenCover(isPresented: $showing) {
             let all = pictures.contains { $0.id == picture.id } ? pictures : [picture]
-            ImageViewer(pictures: all, selection: picture.id, first: image)
+            ImageViewer(pictures: all, selection: picture.id, first: decoded)
                 .navigationTransition(.zoom(sourceID: "picture", in: zoom))
         }
     }
@@ -46,11 +50,11 @@ struct ImageViewer: View {
     /// The viewer's height, which bounds an opened caption.
     @State private var height: CGFloat = 0
     /// The pictures decoded so far, kept only around the one shown.
-    @State private var decoded: [String: UIImage]
+    @State private var decoded: [String: DecodedPicture]
 
     /// `first` is the picture at `selection`, already decoded where it was
     /// tapped, so it shows at once as the viewer grows out of it.
-    init(pictures: [GalleryPicture], selection: String, first: UIImage? = nil, openTab: ((GalleryPicture) -> Void)? = nil) {
+    init(pictures: [GalleryPicture], selection: String, first: DecodedPicture? = nil, openTab: ((GalleryPicture) -> Void)? = nil) {
         self.pictures = pictures
         self.openTab = openTab
         _selection = State(initialValue: selection)
@@ -66,8 +70,8 @@ struct ImageViewer: View {
             LazyHStack(spacing: 0) {
                 ForEach(pictures) { picture in
                     Group {
-                        if let image = decoded[picture.id] {
-                            ZoomableImage(image: image, tapped: { chromeHidden.toggle() }, closed: { dismiss() })
+                        if let shown = decoded[picture.id] {
+                            ZoomableImage(picture: shown, tapped: { chromeHidden.toggle() }, closed: { dismiss() })
                         } else {
                             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
@@ -128,17 +132,27 @@ struct ImageViewer: View {
             Spacer(minLength: 12)
             position
             Spacer(minLength: 12)
-            if let image = decoded[selection] {
-                ShareLink(item: Image(uiImage: image), preview: SharePreview("Picture", image: Image(uiImage: image))) {
-                    Image(systemName: "square.and.arrow.up").font(.body.bold()).frame(width: 36, height: 36)
-                }
-                .buttonStyle(.glass).buttonBorderShape(.circle)
-                .accessibilityLabel("Share")
+            if let shown = decoded[selection] {
+                share(shown)
+                    .buttonStyle(.glass).buttonBorderShape(.circle)
+                    .accessibilityLabel("Share")
             } else {
                 Color.clear.frame(width: 36, height: 36)
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    /// Shares the picture; a GIF as its file, so it still moves.
+    @ViewBuilder
+    private func share(_ picture: DecodedPicture) -> some View {
+        let still = Image(uiImage: picture.image)
+        let label = Image(systemName: "square.and.arrow.up").font(.body.bold()).frame(width: 36, height: 36)
+        if let animation = SharedAnimation(picture) {
+            ShareLink(item: animation, preview: SharePreview("GIF", image: still)) { label }
+        } else {
+            ShareLink(item: still, preview: SharePreview("Picture", image: still)) { label }
+        }
     }
 
     /// One tap back to the tab the picture came from, with its agent.
@@ -160,18 +174,25 @@ struct ImageViewer: View {
         .accessibilityLabel("Open \(picture.caption ?? String(localized: "the tab"))")
     }
 
-    /// Which picture this is, and the tab it came from, when there is more
-    /// than one to swipe through.
+    /// Which picture this is when there is more than one to swipe through,
+    /// its type, and the tab it came from.
     @ViewBuilder
     private var position: some View {
         let index = pictures.firstIndex { $0.id == selection }
         // The button below names the tab when it is there.
         let caption = index.flatMap { openTab == nil || pictures[$0].tab == nil ? pictures[$0].caption : nil }
-        if pictures.count > 1 || caption != nil {
+        let type = index.flatMap { PictureType.label(pictures[$0].image.mimeType) }
+        if pictures.count > 1 || caption != nil || type != nil {
             VStack(spacing: 1) {
-                if let index, pictures.count > 1 {
-                    Text("\(index + 1) of \(pictures.count)").font(.subheadline.weight(.semibold)).monospacedDigit()
+                HStack(spacing: Tokens.Space.s) {
+                    if let index, pictures.count > 1 {
+                        Text("\(index + 1) of \(pictures.count)").monospacedDigit()
+                    }
+                    if let type {
+                        Text(verbatim: type).foregroundStyle(pictures.count > 1 ? .secondary : .primary)
+                    }
                 }
+                .font(.subheadline.weight(.semibold))
                 if let caption {
                     Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -234,9 +255,10 @@ private struct PictureCaption: View {
 /// the whole picture down past a threshold closes the viewer; zoomed in, a
 /// drag moves around the picture instead.
 struct ZoomableImage: UIViewRepresentable {
-    let image: UIImage
+    let picture: DecodedPicture
     let tapped: () -> Void
     let closed: () -> Void
+    @Environment(\.accessibilityPlayAnimatedImages) private var plays
 
     func makeUIView(context: Context) -> FittingScrollView {
         let scroll = FittingScrollView()
@@ -248,7 +270,8 @@ struct ZoomableImage: UIViewRepresentable {
         scroll.showsVerticalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.backgroundColor = .clear
-        let view = UIImageView(image: image)
+        let view = LoopingImageView(frame: .zero)
+        view.show(picture, plays: plays)
         view.contentMode = .scaleAspectFit
         view.isUserInteractionEnabled = true
         scroll.addSubview(view)
@@ -265,12 +288,10 @@ struct ZoomableImage: UIViewRepresentable {
 
     func updateUIView(_ scroll: FittingScrollView, context: Context) {
         let coordinator = context.coordinator
-        let resized = coordinator.parent.image.size != image.size
+        let resized = coordinator.parent.picture.image.size != picture.image.size
         coordinator.parent = self
-        if coordinator.imageView?.image !== image {
-            coordinator.imageView?.image = image
-            if resized { coordinator.fit(scroll) }
-        }
+        coordinator.imageView?.show(picture, plays: plays)
+        if resized { coordinator.fit(scroll) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -278,7 +299,7 @@ struct ZoomableImage: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIScrollViewDelegate {
         var parent: ZoomableImage
-        weak var imageView: UIImageView?
+        weak var imageView: LoopingImageView?
         /// How far past the top the picture is pulled before it closes.
         private let closeDistance: CGFloat = 110
 
@@ -289,7 +310,7 @@ struct ZoomableImage: UIViewRepresentable {
         func fit(_ scroll: UIScrollView) {
             let size = scroll.bounds.size
             guard let imageView, size.width > 0, size.height > 0 else { return }
-            let picture = imageView.image?.size ?? size
+            let picture = parent.picture.image.size
             let scale = min(size.width / max(picture.width, 1), size.height / max(picture.height, 1))
             scroll.zoomScale = 1
             imageView.frame = CGRect(origin: .zero, size: CGSize(width: picture.width * scale, height: picture.height * scale))
