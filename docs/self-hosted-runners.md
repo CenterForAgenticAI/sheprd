@@ -233,9 +233,14 @@ GitHub App, whose installation has a limit of its own. Once per organization:
    `"apps": {"moonframehq": 123, "sheprd-labs": 456}`.
 4. Restart it: `systemctl --user restart mf-runner-scaler`.
 
-An organization missing from `apps`, or whose App fails, is read with
-`token`, a user's token that can read Actions; the log says when an App
-failed.
+The scaler refuses keys with any group or other permissions. Set the
+key's mode to 600 before restarting the scaler.
+
+For organizations missing from `apps`, the scaler uses `token`, a user's
+token that can read Actions. If signing or token creation fails, or GitHub
+denies or rate-limits an App read, the scaler logs the failure and retries
+with `token` for that organization for five minutes. Without a user token,
+the scaler reports the error and tries the App again on the next poll.
 
 Install or update them with `scripts/ci-runners/libvirt/install.sh HOST...`.
 It leaves the host's `~/.config/mf-runner-scaler/` (`config.json`, the Apps'

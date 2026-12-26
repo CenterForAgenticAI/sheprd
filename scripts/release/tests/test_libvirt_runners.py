@@ -195,17 +195,51 @@ class ScalerTest(unittest.TestCase):
         with mock.patch.object(self.scaler, "TOKEN", ""), self.assertRaisesRegex(RuntimeError, "App 12"):
             self.scaler.api(f"repos/{MOON}/actions/runs")
 
-    def test_a_refused_app_token_is_replaced(self):
-        self.answer("runs", error=401)
-        with self.assertRaisesRegex(RuntimeError, "401"):
-            self.scaler.api(f"repos/{MOON}/actions/runs")
-        self.assertEqual(self.scaler.tokens, {})
+    def test_a_refused_app_read_retries_once_even_if_the_user_is_also_refused(self):
+        runs = f"repos/{MOON}/actions/runs"
+        for code in (401, 403, 404, 429):
+            with self.subTest(code=code):
+                self.scaler.tokens.clear()
+                asked = self.answer("runs", error=code)
+                with self.assertRaisesRegex(RuntimeError, str(code)):
+                    self.scaler.api(runs)
+                self.assertEqual(asked[2:], [("GET", runs, "Bearer app-2"), ("GET", runs, "Bearer none")])
+                if code == 401:
+                    self.assertEqual(self.scaler.tokens, {})
+
+    def test_rate_limited_installation_falls_back_for_only_its_owner(self):
+        self.scaler.CONFIG["apps"] = {"moonframehq": 12, "sheprd-labs": 34}
+        now = time.time()
+        self.scaler.tokens.update({"moonframehq": ("first", now + 600),
+                                   "sheprd-labs": ("second", now + 600)})
+        error = urllib.error.HTTPError("https://api.github.com/", 403, "Forbidden", {}, None)
+        self.addCleanup(error.close)
+        self.assertEqual(self.scaler.fallback("moonframehq", error), self.scaler.TOKEN)
+        self.assertEqual(self.scaler.token_for("moonframehq/another"), self.scaler.TOKEN)
+        self.assertEqual(self.scaler.token_for(SHEPRD), "second")
+        until = self.scaler.tokens["moonframehq"][1]
+        self.assertLessEqual(now + 300, until)
+        self.assertLessEqual(until, time.time() + 300)
+        self.scaler.TOKEN = ""
+        with self.assertRaisesRegex(RuntimeError, "403"):
+            self.scaler.fallback("moonframehq", error)
+        self.assertNotIn("moonframehq", self.scaler.tokens)
+
+    def test_app_rejects_a_shared_private_key_before_signing(self):
+        key = self.scaler.CONF_DIR / "app-12.pem"
+        key.touch()
+        for mode in (0o640, 0o604, 0o666):
+            with self.subTest(mode=mode):
+                key.chmod(mode)
+                with self.assertRaisesRegex(PermissionError, "chmod 600"):
+                    self.scaler.app_jwt(12, 1000)
 
     @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
     def test_the_app_signs_with_its_key(self):
         key = self.scaler.CONF_DIR / "app-12.pem"
         public = key.with_suffix(".pub")
         subprocess.run(["openssl", "genrsa", "-out", key, "2048"], check=True, capture_output=True)
+        key.chmod(0o600)
         subprocess.run(["openssl", "rsa", "-in", key, "-pubout", "-out", public], check=True, capture_output=True)
         header, claims, signature = self.scaler.app_jwt(12, 1000).split(".")
 

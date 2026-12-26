@@ -25,6 +25,7 @@ import base64
 import http.client
 import json
 import math
+import os
 import shlex
 import subprocess
 import sys
@@ -66,8 +67,16 @@ def app_jwt(app, now):
     claims = {"iat": int(now) - 60, "exp": int(now) + 540, "iss": str(app)}
     body = b".".join(encode(json.dumps(part).encode())
                      for part in ({"alg": "RS256", "typ": "JWT"}, claims))
-    signature = subprocess.run(["openssl", "dgst", "-sha256", "-sign", CONF_DIR / f"app-{app}.pem"],
-                               input=body, capture_output=True, check=True).stdout
+    key = CONF_DIR / f"app-{app}.pem"
+    # Give OpenSSL the same file we checked, even if the key rotates meanwhile.
+    with key.open("rb") as private:
+        fd = private.fileno()
+        if os.fstat(fd).st_mode & 0o077:
+            raise PermissionError(f"App key must be private: chmod 600 {key}")
+        signature = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", f"/dev/fd/{fd}"],
+            pass_fds=(fd,), input=body, capture_output=True, check=True,
+        ).stdout
     return (body + b"." + encode(signature)).decode()
 
 
@@ -83,6 +92,16 @@ def app_token(app, repo):
         return json.load(response)["token"]
 
 
+def fallback(owner, error):
+    app = CONFIG["apps"][owner]
+    tokens.pop(owner, None)
+    if not TOKEN:
+        raise RuntimeError(f"App {app} for {owner}: {error}") from error
+    log("App", app, "for", owner, "failed, using the user's token for five minutes:", error)
+    tokens[owner] = TOKEN, time.time() + 5 * 60
+    return TOKEN
+
+
 def token_for(repo):
     """The token to read `repo` with: its owner's App's, else the user's."""
     owner = repo.split("/")[0]
@@ -92,22 +111,35 @@ def token_for(repo):
     token, until = tokens.get(owner, ("", 0))
     if time.time() >= until:
         try:
-            token, until = app_token(app, repo), time.time() + 55 * 60
+            token = app_token(app, repo)
         except (OSError, http.client.HTTPException, ValueError, KeyError,
                 subprocess.CalledProcessError) as error:
-            if not TOKEN:
-                raise RuntimeError(f"App {app} for {owner}: {error}") from error
-            log("App", app, "for", owner, "failed, using the user's token:", error)
-            token, until = TOKEN, time.time() + 5 * 60
-        tokens[owner] = token, until
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            return fallback(owner, error)
+        tokens[owner] = token, time.time() + 55 * 60
     return token
 
 
 def api(path):
+    """Retry a refused App read once with the owner's fallback."""
+    _, owner, name, _ = path.split("/", 3)
+    token = token_for(f"{owner}/{name}")
+    while True:
+        try:
+            return read_actions(path, token)
+        except urllib.error.HTTPError as error:
+            if token == TOKEN and error.code == 401:
+                tokens.pop(owner, None)
+            if token == TOKEN or error.code not in (401, 403, 404, 429):
+                raise RuntimeError(f"{error.code} on {path}") from error
+            token = fallback(owner, error)
+
+
+def read_actions(path, token):
     """GET a repos/OWNER/NAME/... path, answering from cache on 304 (free of
     the limit)."""
-    repo = "/".join(path.split("/")[1:3])
-    request = github(path, token_for(repo))
+    request = github(path, token)
     url = request.full_url
     cached = etags.get(url)
     if cached:
@@ -120,12 +152,11 @@ def api(path):
                     etags[url] = (response.headers["ETag"], body)
                 return body
         except urllib.error.HTTPError as error:
+            error.close()
             if error.code == 304 and cached:
                 return cached[1]
-            if error.code == 401:  # revoked early: ask for another next time
-                tokens.pop(repo.split("/")[0], None)
             if error.code < 500 or attempt == 2:
-                raise RuntimeError(f"{error.code} on {path}") from error
+                raise
         except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
             if attempt == 2:
                 raise RuntimeError(f"{error} on {path}") from error
