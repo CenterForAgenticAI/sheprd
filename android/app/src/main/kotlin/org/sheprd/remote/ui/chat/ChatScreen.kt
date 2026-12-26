@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -157,6 +160,8 @@ fun ChatScreen(
 
     var promptsOnly by remember(key) { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
+    var composerFocused by remember(key) { mutableStateOf(false) }
+    val typing = composerFocused && WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
     var continuation by rememberContinuation(key)
     fun fork(request: org.sheprd.model.ContinueRequest) {
         workspace?.let { continuation = ContinuationDestination(WorkspaceKey(key.device, it.id), key.pane, request) }
@@ -465,7 +470,7 @@ fun ChatScreen(
                 onBack = onBack.takeIf { showBack },
                 modifier = Modifier.onSizeChanged { topBarHeight = it.height },
                 subtitle = ribbonLine.orEmpty(),
-                showTitleRibbon = !hideSessionRibbon,
+                showTitleRibbon = !hideSessionRibbon && !typing,
                 onOpenSession = { showSessionSheet = true }.takeIf { transcript != null && terminal == null },
                 isFavorite = isFavorite,
                 onToggleFavorite = ::toggleFavorite.takeIf { favoriteKey != null },
@@ -563,7 +568,7 @@ fun ChatScreen(
                     else -> {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize().nestedScroll(ribbonScrollConnection),
+                            modifier = Modifier.fillMaxSize().keepsEnd(listState).nestedScroll(ribbonScrollConnection),
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -693,7 +698,7 @@ fun ChatScreen(
                 }
                 PinnedPromptBanner(
                     prompt = stickyPrompt,
-                    visible = !promptsOnly && !showPromptPanel,
+                    visible = !promptsOnly && !showPromptPanel && !typing,
                     onReveal = { revealPrompt(it.index) },
                     modifier = Modifier.align(Alignment.TopCenter),
                     resetKey = key,
@@ -765,15 +770,18 @@ fun ChatScreen(
                         }
                     }
                     if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
-                    val shownNext = nextStep?.takeUnless { sending }
-                    if (shownNext != null && nextSuggestions.isNotEmpty()) {
+                    // Typing hides them, except the ones left to add to a draft made of them.
+                    val nextCard = nextStep?.takeIf { !sending && nextSuggestions.isNotEmpty() && (!typing || adding != null) }
+                        ?.let { NextCard(it, nextSuggestions, it.asks && nextSuggestions.first() == offered.first(), adding != null) }
+                    ComposerReveal(nextCard) { card ->
+                        val shownNext = card.offer
                         val dismiss = {
                             NextStepDismissals.dismiss(key, shownNext.entry, liveSteps?.hints.orEmpty().map { it.key }.toSet())
                         }
                         NextStepSuggestions(
-                            suggestions = nextSuggestions,
-                            asks = shownNext.asks && nextSuggestions.first() == offered.first(),
-                            adding = adding != null,
+                            suggestions = card.suggestions,
+                            asks = card.asks,
+                            adding = card.adding,
                             onSend = { step ->
                                 if (draft.isNotBlank() || sending) return@NextStepSuggestions
                                 if (settings.haptics) {
@@ -877,8 +885,9 @@ fun ChatScreen(
                             }
                         },
                         focusRequester = composerFocus,
+                        modifier = Modifier.onFocusChanged { composerFocused = it.hasFocus },
                     )
-                    credit?.let { ChatCreditLine(it, Modifier.padding(top = 4.dp)) }
+                    ComposerReveal(credit?.takeUnless { typing }) { ChatCreditLine(it, Modifier.padding(top = 4.dp)) }
                 }
             }
         }
