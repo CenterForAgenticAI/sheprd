@@ -174,6 +174,12 @@ scrollbar_width = 6
 # Hover and grab area for vertical scrollbars in logical pixels (8–48).
 # Always fits the hover thumb plus its 2 px inset. Excludes terminal panes.
 scrollbar_grab_width = 16
+# Built-in layouts the Moonframe window's layout switcher offers, beside your own
+# from ~/.config/sheprd/layouts. The others are unfinished: "three-pane",
+# "project-dock", "host-dock", "host-matrix", "pipeline", "war-room",
+# "fleet-table", "chrono-river", "spaces-peek", "issue-ledger", "agent-arena",
+# and "swarm-radar". A window whose layout is not listed shows Classic. Config only.
+window_layouts = ["classic", "agent-view"]
 # Linux only: draw minimize, maximize, and close buttons at the right end of the
 # header or menu bar. Defaults to false on Omarchy, which adds its own controls to
 # floating windows, and true elsewhere on Linux.
@@ -1079,6 +1085,11 @@ usage_suggestions = true
 # classic window (the default). Read when Sheprd starts. On macOS,
 # holding Option as Sheprd starts opens the other window once.
 # moonframe_window = false
+#
+# Show the window layout switcher in the Moonframe window. Follows
+# moonframe_window unless set; false keeps the classic layout.
+# `window_layouts` chooses the layouts it lists.
+# moonframe_layouts = true
 #
 # Show the guided welcome tour on first run and add Take the Tour to the Help
 # menu and command palette. Off by default in beta; also under Settings > Labs.

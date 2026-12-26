@@ -4,6 +4,7 @@
 use super::Data;
 use moonframe::moonframe_core::{Node, Roots, Workspace};
 
+mod offered;
 mod pane_drag;
 
 fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
@@ -504,6 +505,11 @@ fn section_false_preserves_modern_sidebar_overview_and_drag_while_section_true_c
 
     // Rust always publishes `section` as a boolean (`false` in normal windows).
     workspace.set_host("sheprd", layouts_host(true, false));
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("set_window_layout", "settled_stream".into())]),
+    );
     workspace.flush();
 
     let normal_view = workspace
@@ -563,7 +569,7 @@ fn section_false_preserves_modern_sidebar_overview_and_drag_while_section_true_c
 }
 
 #[test]
-fn merged_hosts_unifies_projects_across_hosts_and_backends_in_project_dock_and_switcher() {
+fn merged_hosts_unifies_projects_across_hosts_and_backends_in_project_dock() {
     let (mut workspace, _fixture) = open_test_workspace();
     let ws1 = Data::map([
         ("id", "w1".into()),
@@ -643,7 +649,7 @@ fn merged_hosts_unifies_projects_across_hosts_and_backends_in_project_dock_and_s
         "expected Project Dock to merge both hosts and backends under `sheprd`, got: {dock_texts:?}"
     );
 
-    // Opening the top-right Layout Switcher exposes the live "Merge all hosts" toggle.
+    // The Layout Switcher leaves host grouping to the left pane's title menu.
     workspace.send(
         "shell",
         "shell",
@@ -657,8 +663,8 @@ fn merged_hosts_unifies_projects_across_hosts_and_backends_in_project_dock_and_s
     let mut switcher_texts = Vec::new();
     texts(shell_view, &mut switcher_texts);
     assert!(
-        switcher_texts.contains(&"Merge all hosts"),
-        "expected Merge all hosts toggle in Layout Switcher, got: {switcher_texts:?}"
+        switcher_texts.contains(&"Window Layout") && !switcher_texts.contains(&"Merge all hosts"),
+        "expected no Merge all hosts toggle in Layout Switcher, got: {switcher_texts:?}"
     );
 
     // Hide host mode suppresses host names, backend chips, and host filter bars

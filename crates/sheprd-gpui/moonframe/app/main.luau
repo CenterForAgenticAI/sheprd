@@ -19,7 +19,7 @@ local WORKTREES_LEAST = 120
 local LAYOUTS = {
 	{ id = "classic",        name = "Classic",          origin = "Sheprd default · Stacked worktrees over agents",          icon = "panel-left" },
 	{ id = "three_pane",     name = "Three-Pane",       origin = "⌃⌥-draggable worktrees, agents & body side-by-side",       icon = "columns-2" },
-	{ id = "settled_stream", name = "Mobile Agent View", origin = "The phone apps' agent list, beside the agent shown",      icon = "smartphone" },
+	{ id = "settled_stream", name = "Agent View", origin = "The phone apps' agent list, beside the agent shown",      icon = "smartphone" },
 	{ id = "project_dock",   name = "Project Dock",     origin = "Inspired by Conductor & Finder Columns (⌃⌥-draggable)",    icon = "folder" },
 	{ id = "host_dock",      name = "Host Dock",        origin = "Per-machine rail & deck · always separated by host",       icon = "panel-left" },
 	{ id = "host_matrix",    name = "Host Matrix",      origin = "Full-canvas columns per host · unmerged machine view",     icon = "columns-2" },
@@ -53,7 +53,7 @@ local PANE_TITLES = {
 	body = "Active Workspace",
 	worktrees_col = "Worktrees",
 	classic_stack = "Classic Sidebar",
-	settled_agents = "Mobile Agent View",
+	settled_agents = "Agent View",
 	project_dock = "Project Dock",
 	host_dock = "Host Dock",
 	host_matrix = "Host Matrix",
@@ -283,22 +283,12 @@ end
 local function sync_layout_id(state, msg): string
 	if type(msg.layout_id) == "string" and msg.layout_id ~= "" then
 		state.window_layout = msg.layout_id
+		state.layout_chosen = true
 	end
 	if msg.created_seq then
 		state.acked_created_seq = msg.created_seq
 	end
 	return state.window_layout or "settled_stream"
-end
-
-local function activate_layout(state, new_id: string)
-	state.window_layout = new_id
-	state.overview_body_open = false
-	state.drop = nil
-	local leaves = {}
-	if state.trees and state.trees[new_id] then
-		collect_leaves(state.trees[new_id], leaves)
-	end
-	return state, active_mods_for(new_id, if #leaves > 0 then leaves else nil, false)
 end
 
 local function slugify(name: string): string
@@ -308,9 +298,13 @@ local function slugify(name: string): string
 	return if cleaned == "" then "custom-layout" else string.sub(cleaned, 1, 40)
 end
 
+-- The built-in layouts `window_layouts` in the config offers, and the user's own.
 local function all_layouts(app)
+	local offered = app and app.sheprd_offered_layouts and app.sheprd_offered_layouts.ids
 	local out = {}
-	for _, item in ipairs(LAYOUTS) do table.insert(out, item) end
+	for _, item in ipairs(LAYOUTS) do
+		if not offered or table.find(offered, item.id) then table.insert(out, item) end
+	end
 	local custom_data = app and app.sheprd_layouts
 	if custom_data and type(custom_data.layouts) == "table" then
 		for _, item in ipairs(custom_data.layouts) do table.insert(out, item) end
@@ -353,11 +347,50 @@ local function effective_layout_id(state, app): string
 			if item.id == custom_data.last_created then return item.id end
 		end
 	end
-	local candidate = state.window_layout or "settled_stream"
 	for _, item in ipairs(all_layouts(app)) do
-		if item.id == candidate then return candidate end
+		if item.id == state.window_layout then return item.id end
 	end
-	return "settled_stream"
+	return "classic"
+end
+
+-- What the shell last heard of the layouts, in the shape `view` gets it.
+local function known(state)
+	return { sheprd_layouts = state.layouts, sheprd_offered_layouts = state.offered }
+end
+
+-- Wakes the mods of the layout the window draws, which is Classic while the
+-- picked one is not offered.
+local function wake_drawn(state)
+	local id = effective_layout_id(state, known(state))
+	local leaves = {}
+	if state.trees and state.trees[id] then collect_leaves(state.trees[id], leaves) end
+	return active_mods_for(id, if #leaves > 0 then leaves else nil, state.overview_body_open)
+end
+
+local function activate_layout(state, new_id: string)
+	state.window_layout = new_id
+	state.layout_chosen = true
+	state.overview_body_open = false
+	state.drop = nil
+	return state, wake_drawn(state)
+end
+
+-- The layout a panel belongs to, where their ids differ.
+local PANEL_LAYOUTS = { settled_agents = "settled_stream", classic_stack = "classic" }
+
+-- Whether `id`, a layout or the panel it is made of, is offered. Panels of no
+-- built-in layout, such as Worktrees or a mod's own, always are.
+local function offers(state, id: string): boolean
+	local ids = state.offered and state.offered.ids
+	local layout = PANEL_LAYOUTS[id] or id
+	return ids == nil or not default_enabled()[layout] or table.find(ids, layout) ~= nil
+end
+
+-- A panel the creator no longer shows must not stay picked in it.
+local function drop_hidden_drafts(state)
+	for _, slot in ipairs({ "draft_left", "draft_top", "draft_right", "draft_bottom" }) do
+		if not offers(state, state[slot] or "none") then state[slot] = "none" end
+	end
 end
 
 local function lists_height(state: any): number
@@ -429,7 +462,16 @@ local function worktrees_col(state, theme)
 	}
 end
 
+-- Classic until another layout is picked. Earlier versions saved
+-- "settled_stream" for windows where nobody had.
+local function saved_layout(previous): string
+	local saved = previous and previous.window_layout
+	if not saved or (saved == "settled_stream" and not previous.layout_chosen) then return "classic" end
+	return saved
+end
+
 return mod {
+	subscribe = { "provider/sheprd_layouts", "provider/sheprd_offered_layouts" },
 	window = { size = { width = 1200, height = 780 }, titlebar = "hidden", traffic_lights = { x = 9, y = 9 } },
 
 	init = function(previous)
@@ -456,6 +498,7 @@ return mod {
 			header_right = 0,
 			header_top = 0,
 			height = 780,
+			layout_chosen = previous and previous.layout_chosen or false,
 			layout_create = false,
 			layout_customize = false,
 			layout_menu = false,
@@ -469,12 +512,23 @@ return mod {
 			status_bar = 24,
 			titlebar = 0,
 			trees = previous and previous.trees or {},
-			window_layout = previous and previous.window_layout or "settled_stream",
+			window_layout = saved_layout(previous),
 		}
 	end,
 
 	update = function(state, msg)
 		if type(msg) ~= "table" then return end
+		if msg.topic == "provider/sheprd_layouts" or msg.topic == "provider/sheprd_offered_layouts" then
+			local before = effective_layout_id(state, known(state))
+			if msg.topic == "provider/sheprd_layouts" then
+				state.layouts = msg.value
+			else
+				state.offered = msg.value
+				drop_hidden_drafts(state)
+			end
+			if effective_layout_id(state, known(state)) == before then return state end
+			return state, wake_drawn(state)
+		end
 		if msg.dashboard ~= nil then
 			state.dashboard = msg.dashboard == true
 			return state, { { to = "dashboard", msg = { visible = state.dashboard } } }
@@ -497,10 +551,7 @@ return mod {
 			state.titlebar = msg.titlebar or 0
 			if not state.mods_synced then
 				state.mods_synced = true
-				local lid = state.window_layout or "settled_stream"
-				local leaves = {}
-				if state.trees and state.trees[lid] then collect_leaves(state.trees[lid], leaves) end
-				return state, active_mods_for(lid, if #leaves > 0 then leaves else nil, state.overview_body_open)
+				return state, wake_drawn(state)
 			end
 		elseif msg.action == "pane_drop" then
 			if msg.other_window then return end
@@ -691,12 +742,15 @@ return mod {
 			local id = msg.toggle_enabled_layout
 			if msg.created_seq then state.acked_created_seq = msg.created_seq end
 			local currently_on = if state.enabled_layouts[id] ~= nil then state.enabled_layouts[id] == true else string.sub(id, 1, 7) == "custom:"
+			local app = known(state)
 			local count = 0
-			for _, v in pairs(state.enabled_layouts) do if v then count += 1 end end
+			for _, item in ipairs(all_layouts(app)) do
+				if is_layout_enabled(state, item) then count += 1 end
+			end
 			if currently_on and count <= 1 then return end
 			state.enabled_layouts[id] = not currently_on
-			if not state.enabled_layouts[state.window_layout] then
-				return activate_layout(state, enabled_list(state, nil)[1].id)
+			if not is_layout_enabled(state, layout_meta(effective_layout_id(state, app), app)) then
+				return activate_layout(state, enabled_list(state, app)[1].id)
 			end
 		elseif msg.preset_layouts == "all" then
 			if msg.created_seq then state.acked_created_seq = msg.created_seq end
@@ -758,6 +812,7 @@ return mod {
 			meta = meta,
 			active_id = layout_id,
 			items = switcher_items,
+			offers = function(id: string) return offers(state, id) end,
 			custom_data = app and app.sheprd_layouts,
 			overview = overview ~= nil,
 			overview_split_open = overview_split_open,
@@ -767,7 +822,6 @@ return mod {
 			compact = in_status or (in_sidebar and state.left < 300),
 			footer = in_status,
 			header_height = if in_status then state.status_bar else state.header,
-			merge_hosts = sheprd.merge_hosts ~= false,
 		} else false
 
 		local terminals = ui.column {

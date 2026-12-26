@@ -1,4 +1,4 @@
-//! This computer's home as rows for Sheprd's Mobile Agent View
+//! This computer's home as rows for Sheprd's Agent View
 //! (`control::agent_rows`), by the rules the phone apps read a home with:
 //! `RowText` and `ChatStatusLine` on iOS, `ChatRowStatus` on Android.
 

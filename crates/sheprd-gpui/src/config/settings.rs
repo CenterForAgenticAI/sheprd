@@ -106,6 +106,7 @@ pub(super) struct Settings {
     pub(super) updates: UpdatesConfig,
     pub(super) usage: crate::usage::UsageConfig,
     pub(super) use_xwayland: bool,
+    pub(super) window_layouts: Option<Vec<WindowLayout>>,
     pub(super) worktrees: worktrees::WorktreeSettings,
     pub(super) zen: zen::ZenSettings,
     // keep-sorted end

@@ -1,4 +1,4 @@
-//! An agent as the Mobile Agent View draws it: what its device's daemon
+//! An agent as the Agent View draws it: what its device's daemon
 //! tells the phones (`crate::agent_rows`), brought up to date by the chat
 //! this window is attached to, with the read mark and the clock laid over.
 //! The Luau component `sheprd-stream-row` puts it into words.
