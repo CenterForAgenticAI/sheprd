@@ -35,8 +35,8 @@ pub use check::TailscaleCheck;
 pub use error::Error;
 pub use failure::SshFailure;
 pub use host_key::{
-    HostKeyFingerprint, HostKeyScan, NewHostKey, confirm_host_key, known_host_keys, scan_host_key,
-    trust_host_key,
+    HostKeyFingerprint, HostKeyProof, HostKeyScan, NewHostKey, check_host_key, confirm_host_key,
+    known_host_keys, scan_host_key, trust_host_key,
 };
 pub use route::{
     RouteKind, RouteProbeOutcome, classify_host, classify_ssh_target, probe_ssh_route_rtt,

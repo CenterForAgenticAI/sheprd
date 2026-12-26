@@ -111,6 +111,13 @@ impl SshFailure {
                 // it, a closed connection, is only the consequence.
                 if let Some(ban) = Ban::from_stderr(&text) {
                     Self::RelayBanned(ban)
+                } else if text
+                    .lines()
+                    .any(|line| line.trim_end() == crate::relay_host::LOCAL_NETWORK_REFUSED)
+                {
+                    // `relay-connect` checked the permission itself, in the
+                    // process macOS judged, before it printed this line.
+                    Self::LocalNetworkDenied
                 } else if has(&[
                     "Host key verification failed",
                     "REMOTE HOST IDENTIFICATION HAS CHANGED",

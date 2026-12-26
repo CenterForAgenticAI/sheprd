@@ -5,7 +5,7 @@
 use super::{
     ProbeResult, RouteProbe,
     discover::{
-        DiscoverySnapshot, VerifiedRoute, discover_peers, verify_discovered_routes,
+        DiscoverySnapshot, LocalNetwork, VerifiedRoute, discover_peers, verify_discovered_routes,
         verify_fleet_targets,
     },
     duration_to_rtt_ms,
@@ -55,6 +55,9 @@ pub(crate) struct HostProbeOutcome {
     pub(crate) unverified_fleet_targets: Vec<String>,
     pub(crate) verified_routes: Vec<VerifiedRoute>,
     pub(crate) results: Vec<ProbeResult>,
+    /// Whether macOS refused this app the local network while checking a
+    /// route over it; `None` when no check went over it.
+    pub(crate) local_network_refused: Option<bool>,
 }
 
 /// Owned by `SheprdWindow` to run route discovery and per-host ping probes off
@@ -213,11 +216,13 @@ fn run_host_probe(
             .ok()
             .map(|destination| destination.user)
     });
+    let local_network = LocalNetwork::default();
     let verified_fleet_targets = verify_fleet_targets(
         &request.pending_fleet_targets,
         ssh_user.as_deref(),
         &host_keys,
         state_dir.as_deref(),
+        &local_network,
     );
     let mut unverified_fleet_targets = request.pending_fleet_targets;
     unverified_fleet_targets.retain(|target| !verified_fleet_targets.contains(target));
@@ -229,6 +234,7 @@ fn run_host_probe(
         &request.targets,
         peers,
         state_dir.as_deref(),
+        &local_network,
     );
     let mut all_targets = request.targets;
     for target in &verified_fleet_targets {
@@ -250,6 +256,7 @@ fn run_host_probe(
         unverified_fleet_targets,
         verified_routes,
         results,
+        local_network_refused: local_network.refused(),
     }
 }
 

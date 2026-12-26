@@ -409,6 +409,7 @@ fn verify_discovered_routes_requires_key_proof_pin_and_matching_user() {
             &["alice@m4-pro-1.ts.net".into()],
             &snapshot,
             None,
+            &discover::LocalNetwork::default(),
         )
         .is_empty()
     );
@@ -521,4 +522,30 @@ fn peer_matching_matches_label_or_short_hostname() {
     );
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].target, "m4-pro-1.local");
+}
+
+/// A key check over the local network that macOS refused is remembered, so
+/// the picker can say why the Local route is missing; a check that went
+/// over the local network without a refusal clears it, and one that never
+/// touched it says nothing either way.
+#[test]
+fn a_refused_local_network_is_noted_only_from_checks_over_it() {
+    use super::discover::LocalNetwork;
+    use sheprd_client::{HostKeyProof, SshFailure};
+    let direct = "me@d-0123456789abcdef.sheprd.invalid";
+    let relay = "me@r-0123456789abcdef.sheprd.invalid";
+    let refused = HostKeyProof::Unproven(SshFailure::LocalNetworkDenied);
+
+    let untouched = LocalNetwork::default();
+    assert!(!untouched.note(relay, &HostKeyProof::Unproven(SshFailure::NoRoute)));
+    assert_eq!(untouched.refused(), None);
+
+    let blocked = LocalNetwork::default();
+    assert!(!blocked.note(direct, &refused));
+    assert!(blocked.note(relay, &HostKeyProof::Proven));
+    assert_eq!(blocked.refused(), Some(true));
+
+    let open = LocalNetwork::default();
+    assert!(open.note(direct, &HostKeyProof::Proven));
+    assert_eq!(open.refused(), Some(false));
 }

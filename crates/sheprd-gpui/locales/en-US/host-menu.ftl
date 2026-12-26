@@ -117,6 +117,7 @@ host-menu-route-recheck = Re-check
 host-menu-route-probing = Probing…
 host-menu-route-offline = Offline
 host-menu-route-unknown = —
+host-menu-route-local-network-refused = macOS is blocking Sheprd from your local network, so the Local route is left out. Turn on Sheprd in Local Network settings; if it is already on, quit and reopen Sheprd.
 host-menu-route-kind-lan = Local
 host-menu-route-kind-tailscale = Tailscale
 host-menu-route-kind-ssh = SSH

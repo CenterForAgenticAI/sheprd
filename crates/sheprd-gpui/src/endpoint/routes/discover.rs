@@ -4,8 +4,8 @@
 //! trusted SSH host keys before it is ever accepted as a route.
 
 use super::RouteSource;
-use sheprd_client::RouteKind;
-use std::{path::Path, time::Duration};
+use sheprd_client::{HostKeyProof, RouteKind, SshFailure};
+use std::{cell::Cell, path::Path, time::Duration};
 
 /// How long background Bonjour discovery listens for `_ssh._tcp.local.` peers.
 const BONJOUR_WINDOW: Duration = Duration::from_secs(2);
@@ -64,6 +64,42 @@ pub(crate) struct VerifiedRoute {
     pub(crate) target: String,
     pub(crate) kind: RouteKind,
     pub(crate) source: RouteSource,
+}
+
+/// What one probe's host key checks over the local network found: whether
+/// macOS refused this app the local network, which reads as no route to
+/// the host and would otherwise leave its Local route out without a word.
+#[derive(Debug, Default)]
+pub(crate) struct LocalNetwork {
+    checked: Cell<bool>,
+    refused: Cell<bool>,
+}
+
+impl LocalNetwork {
+    /// [`sheprd_client::check_host_key`], noting what a check over the
+    /// local network found.
+    fn confirm(&self, target: &str, key: &str) -> sheprd_client::Result<bool> {
+        let proof = sheprd_client::check_host_key(target, key)?;
+        Ok(self.note(target, &proof))
+    }
+
+    /// Notes `proof`, from a check over `target`, and whether it is proven.
+    pub(super) fn note(&self, target: &str, proof: &HostKeyProof) -> bool {
+        let refused = *proof == HostKeyProof::Unproven(SshFailure::LocalNetworkDenied);
+        if refused || sheprd_client::classify_ssh_target(target) == RouteKind::Lan {
+            self.checked.set(true);
+        }
+        if refused {
+            self.refused.set(true);
+        }
+        *proof == HostKeyProof::Proven
+    }
+
+    /// Whether macOS refused this app the local network: `None` when no
+    /// check went over it, so there is nothing new to say.
+    pub(crate) fn refused(&self) -> Option<bool> {
+        self.checked.get().then(|| self.refused.get())
+    }
 }
 
 /// Normalizes a display label or host name to its short machine identifier for
@@ -142,6 +178,7 @@ pub(crate) fn verify_discovered_routes(
     existing_targets: &[String],
     snapshot: &DiscoverySnapshot,
     state_dir: Option<&Path>,
+    local_network: &LocalNetwork,
 ) -> Vec<VerifiedRoute> {
     let Some(state_dir) = state_dir else {
         return Vec::new();
@@ -166,7 +203,7 @@ pub(crate) fn verify_discovered_routes(
                 .ok()
                 .map(|destination| destination.user)
         },
-        |target, key| sheprd_client::confirm_host_key(target, key).unwrap_or(false),
+        |target, key| local_network.confirm(target, key).unwrap_or(false),
         |target, key| {
             sheprd_client::write_verified_route_known_hosts(state_dir, target, key).is_ok()
         },
@@ -236,6 +273,7 @@ pub(crate) fn verify_fleet_targets(
     saved_user: Option<&str>,
     host_keys: &[String],
     state_dir: Option<&Path>,
+    local_network: &LocalNetwork,
 ) -> Vec<String> {
     if pending_targets.is_empty() {
         return Vec::new();
@@ -258,7 +296,7 @@ pub(crate) fn verify_fleet_targets(
                 .map(|destination| destination.user)
         },
         |target, key| {
-            sheprd_client::confirm_host_key(target, key).unwrap_or_else(|error| {
+            local_network.confirm(target, key).unwrap_or_else(|error| {
                 tracing::warn!(
                     category = "host_route",
                     host = %sheprd_client::target_host_name(target),
