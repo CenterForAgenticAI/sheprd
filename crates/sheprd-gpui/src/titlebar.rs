@@ -4,6 +4,7 @@ mod decorations;
 mod details;
 mod navigation;
 mod origin;
+mod pull_request;
 mod status;
 mod tabs;
 
@@ -18,6 +19,7 @@ use crate::direction::Logical;
 use crate::i18n::fl;
 use crate::{SheprdWindow, fonts::StyledFont, menu::Page};
 use gpui::{prelude::*, *};
+use pull_request::{Link, pull_request_link};
 
 /// Avatar or signed-out GitHub icon. Smaller than the hit target, which stays a
 /// comfortable size for the pointer.
@@ -137,13 +139,9 @@ impl SheprdWindow {
         let one_row = self.config.header_layout == crate::config::HeaderLayout::OneRow
             && self.tab_bar_position() == crate::herdr_settings::TabBarPosition::Top;
         let pr = match checkout_status {
-            Some(crate::pull_request::CheckoutStatus::PullRequest(pr)) => Some((
-                format!("#{}", pr.number),
-                crate::pull_request::color(&pr, theme),
-                pr.additions,
-                pr.deletions,
-                pr.url.clone(),
-                pr.has_details(),
+            Some(crate::pull_request::CheckoutStatus::PullRequest(pr)) => Some(Link::of(
+                &pr,
+                theme,
                 self.chat_displays_pull_request(&pr.url, cx),
             )),
             _ => None,
@@ -188,77 +186,9 @@ impl SheprdWindow {
                     )
                 })
                 .map(|button| match pr {
-                    Some((number, color, additions, deletions, url, details, in_rail)) => button
-                        .when(!(in_rail && one_row), |button| {
-                            button.child(
-                                div()
-                                    .id("titlebar-git-pr-link")
-                                    .map(in_bar)
-                                    .debug_selector(|| "titlebar-git-pr-link".into())
-                                    .row()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .h(px(24.))
-                                    .px(px(6.))
-                                    .rounded(px(crate::config::corners::CONTROL))
-                                    .cursor_pointer()
-                                    .hover(|link| {
-                                        link.bg(
-                                            background.blend(rgba((theme.foreground << 8) | 0x14))
-                                        )
-                                    })
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_click(move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        cx.open_url(&url);
-                                    })
-                                    .child(
-                                        div()
-                                            .debug_selector(|| "titlebar-git-pr".into())
-                                            .text_color(rgb(color))
-                                            .child(number),
-                                    )
-                                    .when(!in_rail, |link| {
-                                        link.child(
-                                            div()
-                                                .debug_selector(|| "titlebar-git-pr-lines".into())
-                                                // A host's report may not say.
-                                                .when(!details, |lines| lines.hidden())
-                                                .row()
-                                                .child(
-                                                    div()
-                                                        .debug_selector(|| {
-                                                            "titlebar-git-pr-additions".into()
-                                                        })
-                                                        .text_color(
-                                                            rgb(theme.ink(theme.palette[2])),
-                                                        )
-                                                        .child(format!(
-                                                            "+{}",
-                                                            crate::sidebar::compact(additions)
-                                                        )),
-                                                )
-                                                .child(
-                                                    div().text_color(rgb(theme.muted)).child("/"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .debug_selector(|| {
-                                                            "titlebar-git-pr-deletions".into()
-                                                        })
-                                                        .text_color(
-                                                            rgb(theme.ink(theme.palette[1])),
-                                                        )
-                                                        .child(format!(
-                                                            "-{}",
-                                                            crate::sidebar::compact(deletions)
-                                                        )),
-                                                ),
-                                        )
-                                    }),
-                            )
+                    Some(link) => button
+                        .when(!(link.in_rail && one_row), |button| {
+                            button.child(pull_request_link(theme, background, link))
                         })
                         // The pull request's churn is history; the badge
                         // says work is still sitting in the checkout.
@@ -475,6 +405,7 @@ impl SheprdWindow {
             .children(self.render_titlebar_chat(cx).map(in_bar))
             .children(self.render_origin_button(window, cx))
             .children(self.render_git_button(window, cx))
+            .children(self.render_remote_pull_request(cx))
             .children(self.remote_indicator(cx))
             .child(
                 div()

@@ -68,10 +68,11 @@ fn reported(report: &PullRequests, workspace: &Workspace) -> Option<bool> {
 impl SheprdWindow {
     /// Where the device at `index` gets its uncommitted answers, if any.
     pub(crate) fn uncommitted_source(&self, index: usize, cx: &gpui::App) -> Option<Source<'_>> {
-        if index == 0 {
-            return Some(Source::Local(&self.git));
-        }
         let endpoint = self.endpoints.get(index)?;
+        // Only this computer's checkouts are probed here.
+        if !endpoint.connection.target.is_remote() {
+            return (index == 0).then_some(Source::Local(&self.git));
+        }
         if !matches!(endpoint.connection.target, ConnectTarget::Ssh { .. }) {
             return None;
         }

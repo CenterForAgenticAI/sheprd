@@ -125,6 +125,7 @@ mod subagents;
 mod suggestions;
 mod terminal_input;
 mod timeline;
+mod titlebar_remote;
 mod tool_glance;
 mod tool_indent;
 mod tool_pane;
