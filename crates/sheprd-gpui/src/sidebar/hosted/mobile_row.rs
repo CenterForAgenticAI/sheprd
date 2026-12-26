@@ -280,7 +280,7 @@ fn elapsed(ms: u64) -> String {
 /// How long ago it answered: "just now", "3m ago", "2h ago", "5d ago".
 fn ago(ms: u64) -> String {
     match ms {
-        0..MINUTE_MS => "just now".into(),
+        0..MINUTE_MS => crate::ago::text(0),
         MINUTE_MS..HOUR_MS => format!("{}m ago", ms / MINUTE_MS),
         HOUR_MS..DAY_MS => format!("{}h ago", ms / HOUR_MS),
         _ => format!("{}d ago", ms / DAY_MS),

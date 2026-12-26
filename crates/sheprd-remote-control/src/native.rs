@@ -142,7 +142,13 @@ fn home(state: &Shared, device: &DeviceId) -> Home {
 
 /// This computer's agents as its home lists them, for the desktop.
 pub(crate) fn agent_rows(state: &Shared) -> crate::control::agent_rows::AgentRows {
-    home(state, &DeviceId(String::new())).agent_rows()
+    let mut home = home(state, &DeviceId(String::new()));
+    if state.connected().is_empty() {
+        // No screen is read now, so what was last read may be long gone; the
+        // desktop reads its own.
+        home.preview_terminals(&HashMap::new());
+    }
+    home.agent_rows()
 }
 
 /// Apply one conditional edit on the owning chat and wait for its acknowledgement.

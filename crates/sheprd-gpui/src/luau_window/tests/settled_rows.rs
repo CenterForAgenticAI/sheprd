@@ -283,6 +283,31 @@ fn a_section_folds_and_keeps_its_count() {
     assert!(outline(&workspace).contains(&"The starred one".to_owned()));
 }
 
+/// The daemon knows of a question before the pane, still idle, reports it.
+#[test]
+fn an_agent_whose_row_asks_is_never_filtered_out_or_settled() {
+    let mut agents = agents();
+    // Read already, so only its question keeps it listed.
+    let Data::Map(asking) = &mut agents[2] else {
+        panic!("an agent is a map");
+    };
+    asking.insert("unread".into(), false.into());
+    let mut workspace = settled_stream_of(agents, false);
+    let listed = |workspace: &Workspace| {
+        let seen = outline(workspace);
+        let at = seen.iter().position(|text| text == "Needs you");
+        at.and_then(|at| seen.get(at + 1).cloned())
+    };
+    assert_eq!(listed(&workspace).as_deref(), Some("Approve the push"));
+    tell(
+        &mut workspace,
+        Data::map([("settle", "ssh:m4max/p3".into())]),
+    );
+    assert_eq!(listed(&workspace).as_deref(), Some("Approve the push"));
+    tell(&mut workspace, Data::map([("toggle_unread", true.into())]));
+    assert_eq!(listed(&workspace).as_deref(), Some("Approve the push"));
+}
+
 /// The stacks of `class` in `node`, top to bottom.
 fn stacks<'a>(node: &'a Node, class: &str, found: &mut Vec<&'a Stack>) {
     let children = match node {

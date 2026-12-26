@@ -615,6 +615,13 @@ return mod {
 				preview_text = if type(agent.state) == "string" and agent.state ~= "" then agent.state else "Working…"
 			end
 			local time_label = if type(agent.time_label) == "string" and agent.time_label ~= "" then agent.time_label else nil
+			local row = row_of(agent, title, preview_text, space, host)
+			-- As its row is drawn: the daemon may know of a question before
+			-- the pane reports one. Three-Pane draws the pane's own status.
+			local blocked, working = agent.status == "blocked", agent.status == "working"
+			if not is_3p then
+				blocked, working = row.status == "blocked", row.state == "working"
+			end
 
 			local matches_scope = true
 			if scope then
@@ -641,16 +648,15 @@ return mod {
 					table.insert(project_choices, choice)
 				end
 				choice.count += 1
-				if agent.unread == true or agent.status == "blocked" then unread_count += 1 end
+				if agent.unread == true or blocked then unread_count += 1 end
 			end
-			local row = row_of(agent, title, preview_text, space, host)
 			local hay = string.lower(`{row.title} {row.preview or ""} {row.computer or ""} {proj} {title} {preview_text or ""} {branch} {host} {agent.name or ""} {(ws and ws.pr) or ""} {(ws and ws.note) or ""}`)
 			local matches_q = q == "" or string.find(hay, q, 1, true) ~= nil
-			local matches_unread = (not state.unread_only) or agent.unread == true or agent.status == "blocked"
+			local matches_unread = (not state.unread_only) or agent.unread == true or blocked
 
 			if matches_scope and matches_q and matches_unread then
 				local is_settled = state.settled[key] == true
-				if agent.status == "blocked" or agent.status == "working" then
+				if blocked or working then
 					is_settled = false
 				end
 				local item = {

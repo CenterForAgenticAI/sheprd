@@ -543,6 +543,7 @@ impl SheprdWindow {
             (
                 pane.target.pane_id.as_str(),
                 pane.session.synced(),
+                pane.session.live(),
                 pane.session.summary_revision(),
             )
                 .hash(&mut hasher);
@@ -605,10 +606,16 @@ impl SheprdWindow {
                     .map(|pane| pane.session.transcript());
                 let summary =
                     agent_summary::summarize(&agent, core_label.as_deref(), transcript, status);
+                // One kept from an earlier connection may be older than what
+                // the daemon says.
+                let attached = self
+                    .listed_chat_pane(index, &agent)
+                    .filter(|pane| pane.session.live())
+                    .map(|pane| pane.session.transcript());
                 let row = rows.as_ref().map(|rows| {
                     rows.row(mobile_row::Known {
                         agent: &agent,
-                        attached: transcript,
+                        attached,
                         endpoint,
                         preview: preview.as_ref(),
                         status,
