@@ -19,7 +19,7 @@ LOST = "The job was not acquired by Runner of type self-hosted even after multip
 def run(number=1, **changes):
     return {"id": number, "run_number": number, "workflow_id": 7, "event": "pull_request",
             "head_branch": "fix", "head_repository": {"id": 1}, "head_sha": f"sha{number}", "status": "completed",
-            "conclusion": "failure", "run_attempt": 1, "html_url": f"run/{number}", **changes}
+            "conclusion": "failure", "run_attempt": 1, "created_at": f"2026-12-26T00:00:0{number}Z", "html_url": f"run/{number}", **changes}
 
 
 def job(**changes):
@@ -28,8 +28,8 @@ def job(**changes):
 
 
 class RerunLostJobsTest(unittest.TestCase):
-    def reruns(self, runs, jobs, message=LOST, state="open", ended=""):
-        done = []
+    def reruns(self, runs, jobs, message=LOST, state="open", ended="", listed=None, asked=None):
+        done, asked = [], [] if asked is None else asked
 
         def gh(command, text):
             path = command[2].removeprefix("repos/o/r/")
@@ -37,7 +37,10 @@ class RerunLostJobsTest(unittest.TestCase):
                 done.append(int(path.split("/")[2]))
                 return ""
             if path.startswith("actions/runs?"):
-                return json.dumps([{"workflow_runs": runs}])
+                asked.append(path)
+                return json.dumps([{"workflow_runs": listed if listed is not None else runs}])
+            if re.fullmatch(r"actions/runs/\d+", path):
+                return json.dumps(next(run for run in runs if run["id"] == int(path.split("/")[2])))
             if "/jobs?" in path:
                 return json.dumps([{"jobs": jobs}])
             if path.endswith("/annotations"):
@@ -77,6 +80,13 @@ class RerunLostJobsTest(unittest.TestCase):
         self.assertEqual(self.reruns(runs, [job()], ended="2"), [2])
         # The others still say whether a newer one replaced it.
         self.assertEqual(self.reruns([run(2), run(1)], [job()], ended="1"), [])
+
+    def test_a_run_that_ended_is_found_however_old(self):
+        asked = []
+        old = run(1, head_branch="fix/a&b")
+        self.assertEqual(self.reruns([old], [job()], ended="1", listed=[], asked=asked), [1])
+        # What may have replaced it: its branch's runs since its own creation.
+        self.assertEqual(asked, ["actions/runs?created=%3E%3D2026-12-26T00:00:01Z&branch=fix%2Fa%26b&per_page=100"])
 
     def test_it_follows_every_workflow_on_our_own_runners(self):
         followed = re.search(r"workflows: \[(.*)\]", WORKFLOW.read_text(encoding="utf-8"))[1].split(", ")

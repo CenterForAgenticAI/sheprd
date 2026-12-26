@@ -46,6 +46,7 @@ jobs:
           import os
           import subprocess
           import sys
+          from urllib.parse import quote
 
           LOST = "was not acquired by Runner of type self-hosted"
           ATTEMPTS = 3
@@ -80,14 +81,17 @@ jobs:
               return any(pull["state"] == "open" and pull["head"]["sha"] == run["head_sha"]
                          for pull in pulls)
 
-          since = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
-          runs = [run for page in pages(f"actions/runs?created=%3E{since}&per_page=100")
+          if ended := os.environ["ENDED"]:
+              # However long ago it was created, and its branch's runs since.
+              ended = json.loads(api(f"actions/runs/{ended}"))
+              since, branch = ended["created_at"], f"&branch={quote(ended['head_branch'], safe='')}"
+          else:
+              since = (datetime.now(timezone.utc) - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+              branch = ""
+          runs = [run for page in pages(f"actions/runs?created=%3E%3D{since}{branch}&per_page=100")
                   for run in page["workflow_runs"]]
           failed = False
-          ended = os.environ.get("ENDED")
-          for run in runs:
-              if ended and run["id"] != int(ended):
-                  continue
+          for run in [ended] if ended else runs:
               if (run["status"] != "completed" or run["conclusion"] not in ("cancelled", "failure")
                       or run["run_attempt"] >= ATTEMPTS):
                   continue
