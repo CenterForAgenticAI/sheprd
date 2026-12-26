@@ -100,6 +100,82 @@ class ChatDraftStoreTests {
         assertEquals(ChatDraft("words"), next[pane])
     }
 
+    @Test fun aFailedSaveOrRemovalIsTriedAgainOnFlush() = scope.runTest {
+        var locked = true
+        val drafts = ChatDraftMap()
+        val disk = ChatDraftDisk(File(folder.root, "saved"), File(folder.root, "restored")) {
+            check(!locked) { "Keystore unavailable" }
+            secret
+        }
+        val store = ChatDraftStore(disk, backgroundScope, drafts) { error("no pictures") }
+        store.start()
+        runCurrent()
+        drafts.update(pane) { ChatDraft("words") }
+        testScheduler.advanceTimeBy(501)
+        runCurrent()
+        assertEquals(0, saved.size)
+        locked = false
+        store.flush()
+        runCurrent()
+        assertEquals("words", disk().load().getValue(pane).text)
+
+        // A folder that refuses the removal of a sent draft.
+        val folder = saved.single().parentFile!!
+        assertTrue(folder.setWritable(false))
+        try {
+            drafts.clear(pane)
+            runCurrent()
+            assertEquals(1, saved.size)
+        } finally {
+            folder.setWritable(true)
+        }
+        store.flush()
+        runCurrent()
+        assertEquals(0, saved.size)
+    }
+
+    @Test fun aFailedPictureIsTriedAgainOnFlushButNotWhileTyping() = scope.runTest {
+        var reads = 0
+        var offline = true
+        val drafts = ChatDraftMap()
+        val store = ChatDraftStore(disk(), backgroundScope, drafts) {
+            reads += 1
+            check(!offline) { "provider unavailable" }
+            byteArrayOf(7)
+        }
+        store.start()
+        runCurrent()
+        for (text in listOf("a", "ab", "abc")) {
+            drafts.update(pane) { ChatDraft(text, listOf(photo)) }
+            testScheduler.advanceTimeBy(501)
+            runCurrent()
+        }
+        assertEquals(1, reads)
+        offline = false
+        store.flush()
+        runCurrent()
+        assertEquals(2, reads)
+        val next = launch()
+        runCurrent()
+        assertEquals("abc", next[pane].text)
+        assertEquals(1, next[pane].images.size)
+    }
+
+    @Test fun forgettingAComputerRemovesItsRestoredPictures() = scope.runTest {
+        disk().run {
+            copy(pane, photo, byteArrayOf(1))
+            save(pane, ChatDraft("words", listOf(photo)))
+        }
+        val drafts = launch()
+        runCurrent()
+        val restored = File(drafts[pane].images.single().path!!)
+        assertTrue(restored.exists())
+        drafts.forget("mac")
+        runCurrent()
+        assertFalse(restored.exists())
+        assertEquals(0, saved.size)
+    }
+
     @Test fun typingBeforeTheRestoreWins() = scope.runTest {
         disk().save(pane, ChatDraft("old"))
         val other = PaneKey("mac", "p2")

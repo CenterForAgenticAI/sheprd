@@ -97,6 +97,7 @@ internal class ChatDraftDisk(
         val file = File(dir, name(key))
         if (draft.isEmpty) {
             AtomicFile(file).delete()
+            if (file.exists()) throw IOException("Cannot remove a sent draft")
             copies.remove(key)
         } else {
             val saved = SavedDraft(key, draft.text.take(MAX_TEXT), draft.context, draft.images.mapNotNull(kept::get))
@@ -118,7 +119,10 @@ internal class ChatDraftDisk(
     /** Removes every draft of [device], readable or not. */
     fun forget(device: String) {
         copies.keys.filter { it.device == device }.forEach { key ->
-            copies.remove(key).orEmpty().values.forEach { File(dir, it).delete() }
+            copies.remove(key).orEmpty().values.forEach {
+                File(dir, it).delete()
+                File(restored, it).delete()
+            }
         }
         dir.listFiles().orEmpty().filter { it.name.startsWith(hash(device) + ".") }.forEach { it.delete() }
     }
@@ -188,8 +192,12 @@ internal class ChatDraftStore(
 
     private val lock = Mutex()
     private val dirty = ConcurrentHashMap.newKeySet<PaneKey>()
-    /** Pictures being read, or that could not be, so typing does not read them again. */
+    /** Drafts whose last save failed, tried again with the next save of any draft. */
+    private val failed = ConcurrentHashMap.newKeySet<PaneKey>()
+    /** Pictures being read, so typing does not read them again. */
     private val reading = ConcurrentHashMap.newKeySet<Pair<PaneKey, Uri>>()
+    /** Pictures that could not be kept, tried again at the next [flush] rather than while typing. */
+    private val unread = ConcurrentHashMap.newKeySet<Pair<PaneKey, Uri>>()
 
     /** Reads the saved drafts back, and saves each change from now on. Call on the main thread. */
     fun start() {
@@ -215,36 +223,48 @@ internal class ChatDraftStore(
 
     /** Saves what was typed in the last moment, as when the app leaves the screen. */
     fun flush() {
+        val again = unread.toList()
+        unread.removeAll(again.toSet())
+        failed += again.map { it.first }
         scope.launch { save() }
     }
 
     private suspend fun save() {
-        for (key in dirty.toList()) {
+        for (key in dirty + failed) {
             val missing = guarded {
                 // Before the draft is read, so a change made meanwhile is saved again.
-                if (dirty.remove(key)) disk.save(key, drafts[key]) else emptyList()
-            }.orEmpty()
+                val edited = dirty.remove(key)
+                if (failed.remove(key) || edited) disk.save(key, drafts[key]) else emptyList()
+            }
+            if (missing == null) failed += key
             // Apart from the lock: a cloud photo may take long, and words must not wait for it.
-            for (uri in missing) if (reading.add(key to uri)) scope.launch { copy(key, uri) }
+            for (uri in missing.orEmpty()) {
+                val picture = key to uri
+                if (picture !in unread && reading.add(picture)) scope.launch { copy(key, uri) }
+            }
         }
     }
 
     private suspend fun copy(key: PaneKey, uri: Uri) {
-        val bytes = try {
-            readPicture(uri)
+        try {
+            val bytes = readPicture(uri)
+            val kept = guarded {
+                if (uri in drafts[key].images) {
+                    disk.copy(key, uri, bytes)
+                    // Names the copy in the draft, at once or with the next save.
+                    failed += key
+                }
+            }
+            if (kept == null) unread += key to uri
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Cannot keep a draft's picture", e)
-            return
+            unread += key to uri
+        } finally {
+            reading.remove(key to uri)
         }
-        guarded {
-            if (uri in drafts[key].images) {
-                disk.copy(key, uri, bytes)
-                disk.save(key, drafts[key])
-            }
-        }
-        reading.remove(key to uri)
+        if (key in failed) save()
     }
 
     private suspend fun <T> guarded(work: () -> T): T? = lock.withLock {
