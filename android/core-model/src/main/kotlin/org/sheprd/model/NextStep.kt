@@ -10,27 +10,22 @@ data class Recommendations(val hints: List<Hint>, val passed: Boolean) {
 
     /** The live suggestions, then the [agent]'s; when those are [answers] to its question, they come first. */
     fun merge(agent: List<String>, answers: Boolean, hidden: Set<String>, shortcuts: TextShortcuts): List<String> {
-        val chips = agent.mapNotNull { step ->
-            NextSuggestion.resolve(listOf(step), shortcuts).firstOrNull()?.let { step to it }
-        }.filterNot { (_, chip) -> passed && chip.label.equals("Fix CI", ignoreCase = true) }
+        fun resolved(step: String) = NextSuggestion.resolve(listOf(step), shortcuts).firstOrNull()?.let { step to it }
+        val chips = agent.mapNotNull(::resolved).filterNot { (_, chip) -> passed && chip.label.equals("Fix CI", ignoreCase = true) }
         fun same(hint: Hint, chip: NextSuggestion) =
             hint.label.equals(chip.label, true) || hint.shortcut.equals(chip.label, true)
-        val result = mutableListOf<String>()
-        if (answers) chips.forEach { (step, _) -> NextStep.offer(result, step) }
-        for (hint in hints) {
-            if (hint.key in hidden) continue
-            if (answers && chips.any { (_, chip) -> same(hint, chip) }) continue
-            val shortcut = hint.shortcut?.let { name ->
-                shortcuts.shortcuts.firstOrNull { !it.isReserved && it.trigger.equals(name, ignoreCase = true) }
+        val live = hints
+            .filterNot { hint -> hint.key in hidden || (answers && chips.any { (_, chip) -> same(hint, chip) }) }
+            .mapNotNull { hint ->
+                val shortcut = hint.shortcut?.let { name ->
+                    shortcuts.shortcuts.firstOrNull { !it.isReserved && it.trigger.equals(name, ignoreCase = true) }
+                }
+                resolved(shortcut?.let { "shortcut:${it.id}" } ?: hint.label)
             }
-            NextStep.offer(result, shortcut?.let { "shortcut:${it.id}" } ?: hint.label)
-        }
-        if (answers) return result
-        for ((step, chip) in chips) {
-            if (hints.any { same(it, chip) }) continue
-            if (NextSuggestion.resolve(result, shortcuts).any { it.text == chip.text }) continue
-            NextStep.offer(result, step)
-        }
+        val ranked = if (answers) chips + live else live + chips.filterNot { (_, chip) -> hints.any { same(it, chip) } }
+        val result = mutableListOf<String>()
+        // Two that send the same words are one, whatever they are called.
+        ranked.distinctBy { (_, chip) -> chip.text }.forEach { (step, _) -> NextStep.offer(result, step) }
         return result
     }
 }

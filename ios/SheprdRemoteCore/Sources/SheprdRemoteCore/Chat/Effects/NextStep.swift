@@ -194,19 +194,21 @@ public enum NextStep {
                 let label = chip.label.lowercased()
                 return hint.label.lowercased() == label || hint.shortcut?.lowercased() == label
             }
-            var result: [String] = []
-            if answers {
-                for chip in chips { NextDirective.offer(chip.id, to: &result) }
-            }
-            for hint in hints where !hidden.contains(hint.key) {
-                if answers, chips.contains(where: { same(hint, $0) }) { continue }
-                let shortcut = hint.shortcut.flatMap { name in
-                    shortcuts.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
+            let live = hints
+                .filter { hint in
+                    !hidden.contains(hint.key) && !(answers && chips.contains { same(hint, $0) })
                 }
-                NextDirective.offer(shortcut.map { "shortcut:\($0.id)" } ?? hint.label, to: &result)
-            }
-            for chip in chips where !answers && !hints.contains(where: { same($0, chip) }) {
-                if result.contains(where: { Suggestion(text: $0, shortcuts: shortcuts)?.text == chip.text }) { continue }
+                .compactMap { hint in
+                    let shortcut = hint.shortcut.flatMap { name in
+                        shortcuts.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
+                    }
+                    return Suggestion(text: shortcut.map { "shortcut:\($0.id)" } ?? hint.label, shortcuts: shortcuts)
+                }
+            let ranked = answers ? chips + live : live + chips.filter { chip in !hints.contains { same($0, chip) } }
+            // Two that send the same words are one, whatever they are called.
+            var sent: Set<String> = []
+            var result: [String] = []
+            for chip in ranked where sent.insert(chip.text).inserted {
                 NextDirective.offer(chip.id, to: &result)
             }
             return result

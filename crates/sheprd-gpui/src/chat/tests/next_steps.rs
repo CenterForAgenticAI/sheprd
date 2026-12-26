@@ -670,4 +670,18 @@ fn answers_come_before_the_live_recommendations() {
     // Without answers, and without a question, the live ones lead.
     assert_eq!(labels("Push it too?"), ["Commit", "B", "C"]);
     assert_eq!(labels("Done.\n::next Test it"), ["Commit", "B", "C"]);
+
+    // A live shortcut that sends an answer's words leaves its place to another.
+    let mut shortcuts = ship();
+    shortcuts.shortcuts[0].title = "Commit".into();
+    let words = shortcuts.shortcuts[0].text.clone();
+    let mut live = live;
+    live.hints[0].shortcut = Some("Commit".into());
+    let reply = format!("Ship it?\n::next {words}\n::next No, wait");
+    let transcript = idle(vec![agent(1, &reply)]);
+    let (_, chips) = current(&transcript, None, &[], &live, &shortcuts).expect("offered");
+    assert_eq!(
+        chips.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+        [words.as_str(), "No, wait", "B"]
+    );
 }

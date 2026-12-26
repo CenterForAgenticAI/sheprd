@@ -242,5 +242,12 @@ import Testing
         #expect(texts("What now?\n::next Test it\n::next commit") == ["Test it", "commit", "B"])
         #expect(texts("Push it too?") == ["Commit", "B", "C"])
         #expect(texts("Done.\n::next Test it") == ["Commit", "B", "C"])
+        // A live shortcut that sends an answer's words leaves its place to another.
+        let ship = TextShortcut(id: "ship", title: "Commit", text: "Commit and open a PR")
+        let named = NextStep.Recommendations(
+            hints: [.init(key: "a", label: "Commit", shortcut: "Commit"), .init(key: "b", label: "B", shortcut: nil)], passed: false)
+        let reply = Entry(id: 6, kind: .agent(text: "Ship it?\n::next Commit and open a PR\n::next No, wait"))
+        #expect(NextStep.offer(in: finished([asked, reply]), live: named, shortcuts: [ship])?.texts
+            == ["Commit and open a PR", "No, wait", "B"])
     }
 }
