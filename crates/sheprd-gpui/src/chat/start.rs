@@ -416,6 +416,12 @@ impl SheprdWindow {
                 sheprd_chat_protocol::EndpointId::CREATOR_ENV.into(),
                 creator.to_string(),
             );
+            if let Some(thread) = self.chats.thread_of(creator) {
+                env.insert(
+                    sheprd_chat_protocol::EndpointId::CREATOR_THREAD_ENV.into(),
+                    thread.to_string(),
+                );
+            }
             if let Some(task) = &self.chats.home.task {
                 env.insert(
                     sheprd_chat_protocol::EndpointId::TASK_ENV.into(),

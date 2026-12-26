@@ -123,6 +123,15 @@ struct ChatScreen: View {
                         .frame(minHeight: Tokens.Size.tapTargetIOS)
                     }
                     .padding(.horizontal)
+                } else if !LockState.shared.hidesNames,
+                          let name = model.fleet.machines.first(where: { $0.id == key.device })?.home?.unlistedCreator(of: key.pane) {
+                    // Closed, so there is nothing to open.
+                    Label("Created by · \(name)", systemImage: "arrow.turn.up.left")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(minHeight: Tokens.Size.tapTargetIOS)
+                        .padding(.horizontal)
                 }
                 if let space = observer.workspacePill {
                     LinkedIssue(key: WorkspaceKey(device: key.device, workspace: space.id))

@@ -487,6 +487,7 @@ fun ChatScreen(
                             Text("$prefix · $name", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
                     }
+                    meta.unlistedCreator?.let { UnlistedCreator(it) }
                     workspace?.let {
                         org.sheprd.remote.ui.github.LinkedIssue(fleet, key.device, it, onOpenIssue)
                     }

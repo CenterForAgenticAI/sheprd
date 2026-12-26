@@ -1667,7 +1667,11 @@ title bar. Follow the links one at a time through nested launches. On phones
 an older worker may only identify the **Coordinator** of its initial turn.
 Sheprd saves the creator when the agent opens its session, so resuming a
 worker keeps the link even if it started without a prompt. The link follows
-renames and disappears if the source is no longer listed.
+renames, and finds a creator that was closed and resumed by the thread it
+holds. If no chat on the host is the creator, as when it was closed, a muted
+label names it by its first prompt and opens nothing. A link saved by an older
+version has no thread, so it cannot follow a creator resumed before the worker
+next starts.
 Sheprd never infers a parent from the brief text or the focused tab.
 
 On iOS, a chat and its delegated workers share a progress count. By default

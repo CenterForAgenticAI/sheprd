@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.chat
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FilterList
@@ -8,6 +9,10 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
@@ -15,10 +20,13 @@ import org.sheprd.model.TerminalItem
 import org.sheprd.model.displayName
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.design.Tokens
 
 internal data class ChatScreenMeta(
     val item: ChatItem? = null,
     val origin: Home.ChatRow? = null,
+    /** Names the chat's creator once it is closed; see [Home.unlistedCreatorOf]. */
+    val unlistedCreator: String? = null,
     val terminal: TerminalItem? = null,
     val workspace: Home.Workspace? = null,
     val activeMachine: Home.Machine? = null,
@@ -40,7 +48,8 @@ internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): Ch
     val machine = computer?.home?.liveTargetFor(key.pane, ws?.id)
     val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
     return ChatScreenMeta(
-        foundItem, foundItem?.let { computer?.home?.originOf(it.chat) }, foundTerm, ws, machine, resolvedTitle,
+        foundItem, foundItem?.let { computer?.home?.originOf(it.chat) },
+        foundItem?.let { computer?.home?.unlistedCreatorOf(it.chat) }, foundTerm, ws, machine, resolvedTitle,
         // The raw link, not presentedStatus: a stale "needs update" must
         // never hide that the computer went offline or unpaired.
         link = computer?.status.takeUnless { st.demoMode },
@@ -135,4 +144,17 @@ internal fun ChatScreenMeta.barActions(
             ),
         )
     }
+}
+
+/** Names a creator no listed chat is, so there is nothing to open. */
+@Composable
+internal fun UnlistedCreator(name: String) {
+    Text(
+        "Created by · $name",
+        Modifier.padding(Tokens.Space.s),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.labelLarge,
+    )
 }
