@@ -1,6 +1,7 @@
 //! Pictures in the entry list, drawn from textures the background
 //! prepared, and the agent message that holds diagrams and pictures.
 
+use super::loading::{arrival_bar, arrival_quiet, arrival_size, spinner};
 use super::{
     super::{
         prepared::{Part, Picture},
@@ -369,6 +370,44 @@ impl SheprdWindow {
                             .children(actions),
                     )
             }
+            Shown::Pending if let Some(stage) = self.picture_stage(pane_id, picture, visuals) => {
+                let width = widest.min(280.);
+                let quiet = arrival_quiet(stage);
+                let label = match arrival_size(stage) {
+                    Some(size) if quiet.is_none() => {
+                        fl!("chat-visual-loading-size", size = size)
+                    }
+                    _ => fl!("chat-visual-loading"),
+                };
+                boxed
+                    .w(px(width))
+                    .h(px(PENDING_HEIGHT))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(5.))
+                    .bg(rgb(theme.surface))
+                    .text_size(self.chat_small_text())
+                    .text_color(rgb(theme.subtext()))
+                    .child(
+                        div()
+                            .debug_selector(|| "chat-visual-arriving".into())
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(spinner(
+                                SharedString::from(format!(
+                                    "chat-visual-spin-{pane_id}-{}-{}",
+                                    picture.entry.0, picture.part
+                                )),
+                                12.,
+                                theme.subtext(),
+                            ))
+                            .child(quiet.unwrap_or(label)),
+                    )
+                    .children(arrival_bar(stage, width - 48., theme))
+            }
             Shown::Pending => boxed
                 .w(px(widest.min(240.)))
                 .h(px(PENDING_HEIGHT))
@@ -386,6 +425,20 @@ impl SheprdWindow {
                 .text_color(rgb(theme.muted))
                 .child(fl!("chat-visual-image-failed", error = error.localize())),
         }
+    }
+
+    /// How a picture still on the chat's host is coming along; `None` for
+    /// one already here, being decoded.
+    fn picture_stage(
+        &self,
+        pane_id: &str,
+        picture: Picture,
+        visuals: &Visuals,
+    ) -> Option<crate::chat::chats::Stage> {
+        visuals
+            .awaits_remote(picture.id)
+            .then(|| self.chats.pane(pane_id)?.arrival.stage())
+            .flatten()
     }
 
     fn inline_visual_action(

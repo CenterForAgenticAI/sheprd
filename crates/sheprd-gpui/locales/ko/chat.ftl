@@ -180,6 +180,7 @@ chat-picture-web = 웹에 있는 그림
 chat-picture-web-warning = 불러오면 { $host }에 이 컴퓨터의 주소가 알려집니다
 chat-picture-load = { $host }에서 불러오기
 chat-visual-loading = 이미지를 불러오는 중…
+chat-visual-loading-size = 이미지 불러오는 중… { $size }
 chat-diagram-show-diagram = 다이어그램
 chat-diagram-show-source = 소스
 chat-visual-image-failed = [이미지] { $error }

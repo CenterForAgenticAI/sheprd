@@ -11,6 +11,8 @@ use base64::Engine as _;
 use sheprd_chat_protocol::{Image, ImageType, MAX_CAPTION, Tool, ToolContent, ToolStatus};
 use sheprd_library::local_target;
 
+pub(crate) mod stream;
+
 /// Pictures read for one message or tool call; later ones stay text.
 pub(crate) const MAX_PICTURES: usize = 4;
 
@@ -95,6 +97,13 @@ pub(crate) fn linked(text: &str, cwd: &Path) -> Vec<Linked> {
         }
     }
     links
+}
+
+/// Whether `line` is one Markdown picture and nothing else.
+pub(crate) fn is_alone(line: &str) -> bool {
+    line.strip_prefix("![")
+        .and_then(|rest| rest.split_once("]("))
+        .is_some_and(|(_, rest)| link_end(rest).is_some_and(|end| end + 1 == rest.len()))
 }
 
 /// Where the `)` closing a link's target and title is in `rest`: not one

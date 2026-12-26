@@ -191,6 +191,7 @@ chat-picture-web = 网络图片
 chat-picture-web-warning = 加载图片会将本机地址告知{ $host }
 chat-picture-load = 从{ $host }加载
 chat-visual-loading = 正在加载图片…
+chat-visual-loading-size = 正在加载图片… { $size }
 chat-visual-image-failed = [图片] { $error }
 chat-code = 代码
 chat-diff = 差异

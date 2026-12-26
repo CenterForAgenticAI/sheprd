@@ -23,7 +23,7 @@ pub(crate) mod dispatch;
 pub(crate) mod droplets;
 mod error;
 mod fetch;
-mod format;
+pub(crate) mod format;
 mod hosts;
 mod install;
 mod list;

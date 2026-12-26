@@ -315,6 +315,8 @@ chat-picture-web = A picture on the web
 chat-picture-web-warning = Loading it tells { $host } this machine's address
 chat-picture-load = Load from { $host }
 chat-visual-loading = Loading image…
+# $size is how much has arrived, such as "340 KB of 1.1 MB".
+chat-visual-loading-size = Loading image… { $size }
 # The two halves of a Mermaid or Graphviz diagram's switch: the drawn
 # diagram, and the text it was drawn from.
 chat-diagram-show-diagram = Diagram

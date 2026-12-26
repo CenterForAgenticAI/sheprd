@@ -344,6 +344,11 @@ impl Session {
         })
     }
 
+    /// How many pictures were asked for and are not here yet.
+    pub(crate) fn media_in_flight(&self) -> usize {
+        self.in_flight_media.len()
+    }
+
     /// Cancels an unsent `Command::LoadMedia` slot.
     pub(crate) fn cancel_media_request(&mut self, media_id: &str) {
         self.in_flight_media.remove(media_id);
@@ -367,11 +372,6 @@ impl Session {
     /// Drains received `ServerMessage::Media` replies for the view's visual pipeline.
     pub(crate) fn take_received_media(&mut self) -> Vec<(String, Option<Image>)> {
         self.received_media.drain(..).collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn in_flight_media_count(&self) -> usize {
-        self.in_flight_media.len()
     }
 
     /// Wall-clock milliseconds when the running turn last received a live
