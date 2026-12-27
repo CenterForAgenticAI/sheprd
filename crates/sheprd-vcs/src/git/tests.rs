@@ -416,3 +416,42 @@ fn created_pull_requests_must_match_their_repository() {
         ));
     }
 }
+
+#[test]
+fn listed_inputs_preserve_order_and_prune_both_caches_between_scans() {
+    let mut git = Git::default();
+    let now = Instant::now();
+    git.set_read_ahead(true);
+    git.track(Some(input("focused")), false, now);
+    let mut other = input("same");
+    other.repo_key = Some("/other/.git".into());
+    git.track_listed([input("same"), input("same"), other.clone()], true, now);
+    assert_eq!(git.queue, [input("same"), other.clone()]);
+    assert_eq!(git.ahead.next(), Some(input("same")));
+    assert_eq!(git.ahead.next(), Some(other.clone()));
+    assert_eq!(git.ahead.next(), Some(input("focused")));
+    assert_eq!(git.ahead.next(), None);
+
+    for key in [input("same"), other.clone(), input("focused")] {
+        git.seed_probe(key.clone(), true, now);
+        git.seed_ahead(
+            key,
+            Ahead {
+                commits: 1,
+                head: "abc".into(),
+            },
+            now,
+        );
+    }
+    git.track_listed([other.clone()], false, now);
+    assert_eq!(git.queue, [other.clone()]);
+    assert_eq!(git.dirty_for_input(&input("same")), None);
+    assert!(git.ahead_for_input(&input("same")).is_none());
+    assert_eq!(git.dirty_for_input(&other), Some(true));
+    assert!(git.ahead_for_input(&other).is_some());
+    assert!(git.ahead_for_input(&input("focused")).is_some());
+    git.track(None, false, now);
+    git.track_listed([], false, now);
+    assert!(git.ahead_for_input(&input("focused")).is_none());
+    assert!(git.queue.is_empty());
+}

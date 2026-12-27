@@ -402,6 +402,10 @@ fn retained_open_pr_stays_in_regular_scan_and_syncs_when_merged(cx: &mut gpui::T
             view.update_workspace_pr_with_closed(&closed_inputs);
         });
         assert!(view.update(cx, |view, cx| view.sync_closed_project_prs(cx)));
+        assert!(
+            !view.update(cx, |view, cx| view.sync_closed_project_prs(cx)),
+            "an unchanged cached summary needs no second save"
+        );
         let scope = crate::browser::scope(&view.read(cx).endpoints[0]);
         let stored = cx
             .global::<crate::browser::Store>()
@@ -569,4 +573,32 @@ fn snapshot_metadata_is_the_lookup_key_and_leaves_checkout_to_git() {
             sheprd_github::pull_request::Error::AbsolutePath
         ))
     ));
+}
+
+#[gpui::test]
+fn snapshot_retention_matches_the_full_checkout_key(cx: &mut gpui::TestAppContext) {
+    use crate::{menu::pr::snapshot_workspace_input, sidebar::layout_tests};
+    use std::{sync::Arc, time::Instant};
+
+    let (view, cx) = cx.add_window_view(layout_tests::fixture_window);
+    view.update(cx, |view, _| {
+        let snapshot = layout_tests::snapshot(6);
+        let key =
+            snapshot_workspace_input(&snapshot, &snapshot.workspaces[4], &Origin::Local).unwrap();
+        let mut stale = key.clone();
+        stale.repo_key = Some("different-repository".into());
+        view.live.snapshot = Some(Arc::new(snapshot));
+        view.live.status = crate::state::ConnectionStatus::Connected;
+        for input in [key.clone(), stale.clone()] {
+            view.seed_pr(
+                input,
+                crate::pull_request::fixture().unwrap(),
+                Instant::now(),
+            );
+        }
+        assert!(view.menu.pr_cache.get(&stale).is_some());
+        view.update_workspace_pr();
+        assert!(view.menu.pr_cache.get(&key).is_some());
+        assert!(view.menu.pr_cache.get(&stale).is_none());
+    });
 }

@@ -63,6 +63,11 @@ impl WakeSender {
 pub(crate) struct WakeReceiver(Arc<Inner>);
 
 impl WakeReceiver {
+    /// Consume a pending signal when another source already woke the task.
+    pub(crate) fn take_pending(&self) {
+        self.0.notified.swap(false, Ordering::AcqRel);
+    }
+
     /// Waits for the next wakeup; returns `false` once the sender is dropped
     /// and no pending wakeup remains.
     pub(crate) fn recv(&self) -> impl Future<Output = bool> + '_ {
