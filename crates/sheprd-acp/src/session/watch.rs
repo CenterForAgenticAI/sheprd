@@ -40,7 +40,8 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
-    /// Watches `pull` when the agent opened it or pushed to it.
+    /// Watches `pull` when the agent opened it or pushed to it, and looks
+    /// sooner at a watched one it commented on.
     pub(super) fn arm_watch(&mut self, pull: &PullRequest) {
         let touched = pull.actions.iter().any(|action| {
             matches!(
@@ -50,6 +51,8 @@ impl<R: FnMut(Update)> Session<R> {
         });
         if touched && self.watch_panel_fits() {
             self.watches.arm(pull, Instant::now());
+        } else if pull.actions.contains(&PullRequestAction::Commented) {
+            self.watches.expect_review(pull, Instant::now());
         }
     }
 

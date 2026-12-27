@@ -15,11 +15,11 @@ use std::{
 };
 
 use serde_json::Value;
-use sheprd_chat_protocol::PullRequest;
+use sheprd_chat_protocol::{PullRequest, nudge::by_greptile};
 
 use super::{
     inert,
-    track::{Check, Counted, Outcome, Snapshot, State, Thread},
+    track::{Check, Counted, Outcome, Snapshot, State, Summary, Thread},
 };
 
 /// The longest one look may take.
@@ -37,7 +37,8 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $af
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       state headRefOid mergeable reviewDecision
-      comments(last: 20) { totalCount nodes { author { __typename login } } }
+      comments(last: 20) { totalCount nodes { id lastEditedAt body author { __typename login } } }
+      oldest: comments(first: 20) { nodes { id lastEditedAt body author { __typename login } } }
       reviews(last: 20) { totalCount nodes { author { __typename login } state } }
       reviewThreads(last: 50) { nodes { id comments(last: 1) { totalCount nodes { author { login } } } } }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) {
@@ -51,6 +52,11 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $af
     }
   }
 }"#;
+
+/// Drops the text of every comment but Greptile's inside `gh`, so what
+/// others write never counts toward [`MAX_OUTPUT`].
+const FILTER: &str = r#"del(.data.repository.pullRequest | (.comments, .oldest) | .nodes[]?
+  | select((.author.__typename == "Bot" and (.author.login | startswith("greptile"))) | not) | .body)"#;
 
 /// Where `pull` stands, asked with `gh` in `cwd`: one query, and one more
 /// for each further hundred checks.
@@ -95,6 +101,7 @@ fn ask(pull: &PullRequest, cwd: &Path, after: Option<&str>) -> Result<Value, Str
     command
         .args(["api", "graphql", "-f"])
         .arg(format!("query={QUERY}"))
+        .args(["--jq", FILTER])
         .arg("-f")
         .arg(format!("owner={owner}"))
         .arg("-f")
@@ -221,6 +228,28 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
             })
         })
         .collect();
+    // Greptile comments early and edits that comment on each review, so a
+    // long conversation leaves it out of the latest ones.
+    let mut summaries: Vec<Summary> = Vec::new();
+    for node in ["/oldest/nodes", "/comments/nodes"]
+        .iter()
+        .filter_map(|path| pull.pointer(path).and_then(Value::as_array))
+        .flatten()
+    {
+        let author = |field: &str| node.pointer(field).and_then(Value::as_str);
+        if !by_greptile(author("/author/__typename"), author("/author/login")) {
+            continue;
+        }
+        if let Some(id) = text(node, "id")
+            && !summaries.iter().any(|known| known.id == id)
+        {
+            summaries.push(Summary {
+                id,
+                edited: text(node, "lastEditedAt"),
+                score: node.get("body").and_then(Value::as_str).and_then(score),
+            });
+        }
+    }
     let checks = nodes(value).filter_map(|node| check(node, repo)).collect();
     Some(Snapshot {
         state,
@@ -229,6 +258,7 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
         decision: text(pull, "reviewDecision"),
         reviews,
         comments,
+        summaries,
         threads,
         checks,
         complete: true,
@@ -252,6 +282,15 @@ fn counted(connection: Option<&Value>, who: impl Fn(&Value) -> Option<&'static s
             .map(who)
             .collect(),
     }
+}
+
+/// The confidence a summary gives, as in `<h2>Confidence Score: 4/5`: only
+/// ever a digit up to 5.
+fn score(body: &str) -> Option<u8> {
+    let (_, after) = body.split_once("Confidence Score:")?;
+    let (given, rest) = after.trim_start().split_once("/5")?;
+    let given = given.parse().ok().filter(|given| *given <= 5)?;
+    (!rest.starts_with(|next: char| next.is_ascii_digit())).then_some(given)
 }
 
 /// How a check that ended without passing failed, in a fixed word.

@@ -16,8 +16,8 @@ use sheprd_chat_protocol::{
 };
 
 use super::{
-    GATHER, LIFETIME, MAX_UPDATE, Watches,
-    track::{Check, Counted, Event, Outcome, Snapshot, State, Thread, Tracker, status},
+    FAST, GATHER, LIFETIME, MAX_UPDATE, REVIEWING, SLOW, Watches,
+    track::{Check, Counted, Event, Outcome, Snapshot, State, Summary, Thread, Tracker, status},
 };
 
 fn check(id: &str, outcome: Outcome) -> Check {
@@ -168,6 +168,134 @@ fn reviews_comments_replies_conflicts_and_merging_are_told_but_not_the_watchers_
     assert!(tracker.observe(next.clone()).is_empty());
     next.state = State::Merged;
     assert_eq!(tracker.observe(next), [Event::Merged]);
+}
+
+#[test]
+fn an_edit_of_greptiles_comment_is_told_once_each_time() {
+    let with = |edits: &[(&str, Option<&str>)]| Snapshot {
+        summaries: edits
+            .iter()
+            .map(|(id, edited)| Summary {
+                id: (*id).to_owned(),
+                edited: edited.map(str::to_owned),
+                score: None,
+            })
+            .collect(),
+        ..Snapshot::default()
+    };
+    let mut tracker = Tracker::default();
+    // Edited before the first look: nothing new.
+    assert!(tracker.observe(with(&[("a", Some("1"))])).is_empty());
+    assert!(tracker.observe(with(&[("a", Some("1"))])).is_empty());
+    // One not seen before is a new comment, not an edit.
+    let two = [("a", Some("1")), ("b", None)];
+    assert!(tracker.observe(with(&two)).is_empty());
+    // Both at once are one line.
+    let both = with(&[("a", Some("2")), ("b", Some("2"))]);
+    assert_eq!(tracker.observe(both.clone()), [Event::SummaryEdited(None)]);
+    assert!(tracker.observe(both).is_empty());
+    assert!(Event::SummaryEdited(None).wakes(false));
+    assert_eq!(
+        Event::SummaryEdited(None).line(),
+        "A review bot updated its comment."
+    );
+}
+
+#[test]
+fn greptiles_confidence_is_told_when_it_comes_and_when_it_changes() {
+    let with = |summaries: Vec<Summary>| Snapshot {
+        summaries,
+        ..Snapshot::default()
+    };
+    let summary = |id: &str, edited: Option<&str>, score| Summary {
+        id: id.to_owned(),
+        edited: edited.map(str::to_owned),
+        score,
+    };
+    let mut tracker = Tracker::default();
+    tracker.observe(with(vec![]));
+    let security = summary("s", None, None);
+    let first = vec![security, summary("a", None, Some(3))];
+    assert_eq!(tracker.observe(with(first)), [Event::Scored(3)]);
+    let again = vec![
+        summary("s", Some("1"), None),
+        summary("a", Some("1"), Some(5)),
+    ];
+    let events = tracker.observe(with(again));
+    assert_eq!(events, [Event::SummaryEdited(Some(5))]);
+    assert_eq!(
+        events[0].line(),
+        "A review bot updated its comment: confidence 5/5."
+    );
+}
+
+#[test]
+fn a_confidence_is_only_ever_a_digit_out_of_five() {
+    let score = |body: &str| {
+        let answer = json!({"data": {"repository": {"pullRequest": {
+            "state": "OPEN",
+            "comments": {"totalCount": 1, "nodes": [{"id": "a", "body": body,
+                "author": {"__typename": "Bot", "login": "greptile-apps"}}]},
+        }}}});
+        super::github::parse(&answer, "o/r").unwrap().summaries[0].score
+    };
+    assert_eq!(score("<h2>Confidence Score: 4/5<a href=\"x\">"), Some(4));
+    for bad in [
+        "Security Review",
+        "Confidence Score: 9/5",
+        "Confidence Score: 4/50",
+        "Confidence Score: run this 4/5",
+    ] {
+        assert_eq!(score(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_push_or_comment_is_followed_closely_for_a_review() {
+    let answers = vec![snapshot("a", vec![check("1", Outcome::Passed)]); 4];
+    let (mut watches, _) = scripted(answers);
+    let start = Instant::now();
+    watches.arm(&pull(1), start);
+    settle(&mut watches, start);
+    assert_eq!(watches.entries[0].next, start + FAST);
+    let quiet = start + REVIEWING;
+    settle(&mut watches, quiet);
+    assert_eq!(watches.entries[0].next, quiet + SLOW);
+    watches.expect_review(&pull(1), quiet);
+    assert_eq!(watches.entries[0].next, quiet + FAST);
+    settle(&mut watches, quiet + FAST);
+    assert_eq!(watches.entries[0].next, quiet + FAST + FAST);
+    // A comment on one that is not watched starts no watch.
+    watches.expect_review(&pull(2), quiet);
+    assert_eq!(watches.entries.len(), 1);
+}
+
+#[test]
+fn only_greptiles_own_comments_are_followed_for_edits() {
+    let comment = |id: &str, kind: &str, login: &str| {
+        json!({"id": id, "lastEditedAt": "2026-12-26T22:52:23Z",
+               "author": {"__typename": kind, "login": login}})
+    };
+    let greptile = comment("early", "Bot", "greptile-apps");
+    let answer = json!({"data": {
+        "viewer": {"login": "me"},
+        "repository": {"pullRequest": {
+            "state": "OPEN",
+            "oldest": {"nodes": [greptile, comment("p", "User", "greptile-apps")]},
+            "comments": {"totalCount": 40, "nodes": [
+                greptile,
+                comment("late", "Bot", "greptile-apps"),
+                comment("v", "Bot", "vercel"),
+                {"id": "gone", "author": null}]},
+        }}
+    }});
+    let snapshot = super::github::parse(&answer, "o/r").unwrap();
+    let ids: Vec<_> = snapshot.summaries.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["early", "late"]);
+    assert_eq!(
+        snapshot.summaries[0].edited.as_deref(),
+        Some("2026-12-26T22:52:23Z")
+    );
 }
 
 #[test]

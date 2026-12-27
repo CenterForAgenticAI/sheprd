@@ -26,6 +26,20 @@ const MAX_BYTES: u64 = 256 * 1024;
 const MAX_BRANCH: usize = 255;
 const FILE: &str = "journal.json";
 
+/// Greptile's accounts, as GraphQL and as webhooks name a GitHub App's.
+const GREPTILE: [&str; 4] = [
+    "greptile",
+    "greptile[bot]",
+    "greptile-apps",
+    "greptile-apps[bot]",
+];
+
+/// Whether an account of GitHub's type `kind` named `login` is Greptile's:
+/// a person can take the name, but not be a bot.
+pub fn by_greptile(kind: Option<&str>, login: Option<&str>) -> bool {
+    kind == Some("Bot") && login.is_some_and(|login| GREPTILE.contains(&login))
+}
+
 /// What kind of thing changed.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
