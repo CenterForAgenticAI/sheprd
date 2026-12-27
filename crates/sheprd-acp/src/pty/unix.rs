@@ -8,7 +8,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::process::{CommandExt, ExitStatusExt},
     path::PathBuf,
-    process::{Child, ExitCode, ExitStatus, Stdio},
+    process::{Child, Command, ExitCode, ExitStatus, Stdio},
 };
 
 use rustix::{
@@ -30,6 +30,14 @@ use super::{
 
 /// Exit status when the exec shim cannot start the target program (matching POSIX shells).
 const NOT_STARTED: u8 = 127;
+
+/// Set the fallback before applying session overrides. Once the holder starts,
+/// it cannot distinguish an inherited `dumb` from an explicit request for it.
+pub(crate) fn default_holder_term(command: &mut Command) {
+    if std::env::var_os("TERM").is_some_and(|term| term == "dumb") {
+        command.env("TERM", DEFAULT_TERM);
+    }
+}
 
 /// Unix pseudo-terminal host owning the master descriptor and child handle.
 pub(crate) struct UnixPtyHost {
