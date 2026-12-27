@@ -32,13 +32,22 @@ const POLL: Duration = Duration::from_millis(50);
 /// The most pages of checks a look reads, 100 each.
 const MAX_PAGES: usize = 5;
 
-const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $after: String) {
+/// The most pages of older comments the first look goes through, 100 each.
+const MAX_COMMENT_PAGES: usize = 10;
+/// The most of Greptile's comments asked for by id, as many as GitHub takes.
+const MAX_KNOWN: usize = 100;
+
+/// `$known` takes no `!`: GitHub then refuses the query when it is left out,
+/// whatever its default.
+const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $after: String, $known: [ID!] = []) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       state headRefOid mergeable reviewDecision
-      comments(last: 20) { totalCount nodes { id lastEditedAt body author { __typename login } } }
-      oldest: comments(first: 20) { nodes { id lastEditedAt body author { __typename login } } }
+      comments(last: 20) {
+        totalCount pageInfo { hasPreviousPage startCursor }
+        nodes { id lastEditedAt body author { __typename login } }
+      }
       reviews(last: 20) { totalCount nodes { author { __typename login } state } }
       reviewThreads(last: 50) { nodes { id comments(last: 1) { totalCount nodes { author { login } } } } }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) {
@@ -51,21 +60,77 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $af
       } } } } }
     }
   }
+  known: nodes(ids: $known) {
+    ... on IssueComment { id lastEditedAt body author { __typename login } }
+  }
+}"#;
+
+/// The comments before the latest ones, to find Greptile's among them.
+const OLDER: &str = r#"query($owner: String!, $name: String!, $number: Int!, $before: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      comments(last: 100, before: $before) {
+        pageInfo { hasPreviousPage startCursor }
+        nodes { id lastEditedAt author { __typename login } }
+      }
+    }
+  }
 }"#;
 
 /// Drops the text of every comment but Greptile's inside `gh`, so what
 /// others write never counts toward [`MAX_OUTPUT`].
-const FILTER: &str = r#"del(.data.repository.pullRequest | (.comments, .oldest) | .nodes[]?
+const FILTER: &str = r#"del((.data.repository.pullRequest.comments.nodes[]?, .data.known[]?)
   | select((.author.__typename == "Bot" and (.author.login | startswith("greptile"))) | not) | .body)"#;
 
+/// A query's variables besides the pull request's, as `gh` takes them.
+type Variables<'a> = Vec<(&'a str, String)>;
+
 /// Where `pull` stands, asked with `gh` in `cwd`: one query, and one more
-/// for each further hundred checks.
-pub(crate) fn fetch(pull: &PullRequest, cwd: &Path) -> Result<Snapshot, String> {
+/// for each further hundred checks. `known` are the ids of Greptile's
+/// comments the last look saw, or `None` on the first, which goes through
+/// the older comments to find them.
+pub(crate) fn fetch(
+    pull: &PullRequest,
+    cwd: &Path,
+    known: Option<&[String]>,
+) -> Result<Snapshot, String> {
+    gather(pull, known, &|query, variables| {
+        ask(pull, cwd, query, variables)
+    })
+}
+
+/// [`fetch`], with `ask` answering the queries.
+pub(super) fn gather(
+    pull: &PullRequest,
+    known: Option<&[String]>,
+    ask: &dyn Fn(&str, Variables<'_>) -> Result<Value, String>,
+) -> Result<Snapshot, String> {
+    let known = known.map(|ids| &ids[..ids.len().min(MAX_KNOWN)]);
+    match known {
+        // GitHub fails a query that names a deleted comment: look anew.
+        Some(ids) if !ids.is_empty() => {
+            look(pull, Some(ids), ask).or_else(|_| look(pull, None, ask))
+        }
+        known => look(pull, known, ask),
+    }
+}
+
+fn look(
+    pull: &PullRequest,
+    known: Option<&[String]>,
+    ask: &dyn Fn(&str, Variables<'_>) -> Result<Value, String>,
+) -> Result<Snapshot, String> {
     let mut first: Option<Value> = None;
     let mut more = Vec::new();
     let mut after: Option<String> = None;
     for _ in 0..MAX_PAGES {
-        let page = ask(pull, cwd, after.as_deref())?;
+        let mut variables: Variables<'_> = known
+            .unwrap_or_default()
+            .iter()
+            .map(|id| ("known[]", id.clone()))
+            .collect();
+        variables.extend(after.take().map(|after| ("after", after)));
+        let page = ask(QUERY, variables)?;
         let info = contexts(&page).and_then(|contexts| contexts.get("pageInfo"));
         let next = info
             .filter(|info| info.get("hasNextPage").and_then(Value::as_bool) == Some(true))
@@ -88,11 +153,56 @@ pub(crate) fn fetch(pull: &PullRequest, cwd: &Path) -> Result<Snapshot, String> 
         .checks
         .extend(more.iter().filter_map(|node| check(node, &pull.repo)));
     snapshot.complete = after.is_none();
+    if known.is_none() {
+        let mut before = older(&first);
+        for _ in 0..MAX_COMMENT_PAGES {
+            let Some(cursor) = before else {
+                break;
+            };
+            let page = ask(OLDER, vec![("before", cursor)])?;
+            add_summaries(&mut snapshot.summaries, page.pointer(COMMENTS));
+            before = older(&page);
+        }
+    }
     Ok(snapshot)
 }
 
-/// One page of the answer, from the checks after `after`.
-fn ask(pull: &PullRequest, cwd: &Path, after: Option<&str>) -> Result<Value, String> {
+const COMMENTS: &str = "/data/repository/pullRequest/comments/nodes";
+
+/// Where the comments before `page`'s end, if there are any.
+fn older(page: &Value) -> Option<String> {
+    let info = page.pointer("/data/repository/pullRequest/comments/pageInfo")?;
+    (info.get("hasPreviousPage")?.as_bool()?)
+        .then(|| info.get("startCursor")?.as_str().map(str::to_owned))
+        .flatten()
+}
+
+/// Adds Greptile's own of the comments `nodes` that `summaries` lacks.
+fn add_summaries(summaries: &mut Vec<Summary>, nodes: Option<&Value>) {
+    for node in nodes.and_then(Value::as_array).into_iter().flatten() {
+        let text = |field: &str| node.pointer(field).and_then(Value::as_str);
+        if !by_greptile(text("/author/__typename"), text("/author/login")) {
+            continue;
+        }
+        if let Some(id) = text("/id")
+            && !summaries.iter().any(|known| known.id == id)
+        {
+            summaries.push(Summary {
+                id: id.to_owned(),
+                edited: text("/lastEditedAt").map(str::to_owned),
+                score: text("/body").and_then(score),
+            });
+        }
+    }
+}
+
+/// `gh`'s answer to `query` about `pull`.
+fn ask(
+    pull: &PullRequest,
+    cwd: &Path,
+    query: &str,
+    variables: Variables<'_>,
+) -> Result<Value, String> {
     let (owner, name) = pull
         .repo
         .split_once('/')
@@ -100,7 +210,7 @@ fn ask(pull: &PullRequest, cwd: &Path, after: Option<&str>) -> Result<Value, Str
     let mut command = sheprd_client::new_command("gh");
     command
         .args(["api", "graphql", "-f"])
-        .arg(format!("query={QUERY}"))
+        .arg(format!("query={query}"))
         .args(["--jq", FILTER])
         .arg("-f")
         .arg(format!("owner={owner}"))
@@ -108,8 +218,8 @@ fn ask(pull: &PullRequest, cwd: &Path, after: Option<&str>) -> Result<Value, Str
         .arg(format!("name={name}"))
         .arg("-F")
         .arg(format!("number={}", pull.number));
-    if let Some(after) = after {
-        command.arg("-f").arg(format!("after={after}"));
+    for (name, value) in variables {
+        command.arg("-f").arg(format!("{name}={value}"));
     }
     let mut child = command
         .current_dir(cwd)
@@ -228,28 +338,10 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
             })
         })
         .collect();
-    // Greptile comments early and edits that comment on each review, so a
-    // long conversation leaves it out of the latest ones.
-    let mut summaries: Vec<Summary> = Vec::new();
-    for node in ["/oldest/nodes", "/comments/nodes"]
-        .iter()
-        .filter_map(|path| pull.pointer(path).and_then(Value::as_array))
-        .flatten()
-    {
-        let author = |field: &str| node.pointer(field).and_then(Value::as_str);
-        if !by_greptile(author("/author/__typename"), author("/author/login")) {
-            continue;
-        }
-        if let Some(id) = text(node, "id")
-            && !summaries.iter().any(|known| known.id == id)
-        {
-            summaries.push(Summary {
-                id,
-                edited: text(node, "lastEditedAt"),
-                score: node.get("body").and_then(Value::as_str).and_then(score),
-            });
-        }
-    }
+    // Those known already come by id, however many comments follow them.
+    let mut summaries = Vec::new();
+    add_summaries(&mut summaries, data.get("known"));
+    add_summaries(&mut summaries, value.pointer(COMMENTS));
     let checks = nodes(value).filter_map(|node| check(node, repo)).collect();
     Some(Snapshot {
         state,

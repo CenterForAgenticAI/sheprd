@@ -27,9 +27,9 @@ fn checks(outcome: &CheckOutcome) -> Snapshot {
 fn watching(outcome: &Arc<Mutex<CheckOutcome>>) -> Harness {
     let mut harness = ready();
     let outcome = Arc::clone(outcome);
-    harness.session.watches = Watches::new(Arc::new(move |_: &PullRequest, _: &Path| {
-        Ok(checks(&outcome.lock().unwrap()))
-    }));
+    harness.session.watches = Watches::new(Arc::new(
+        move |_: &PullRequest, _: &Path, _: Option<&[String]>| Ok(checks(&outcome.lock().unwrap())),
+    ));
     harness
 }
 

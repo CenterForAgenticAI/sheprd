@@ -62,7 +62,8 @@ const FOOTER: &str = "Look closer with `gh pr checks` or `gh run view --log-fail
 `sheprd chat watch stop URL` stops these updates.";
 
 /// How a look is made: [`github::fetch`] outside tests.
-pub(crate) type Fetch = Arc<dyn Fn(&PullRequest, &Path) -> Result<Snapshot, String> + Send + Sync>;
+pub(crate) type Fetch =
+    Arc<dyn Fn(&PullRequest, &Path, Option<&[String]>) -> Result<Snapshot, String> + Send + Sync>;
 
 type Answer = (String, u64, Result<Snapshot, String>);
 
@@ -125,7 +126,8 @@ impl Default for Watches {
         let fetch: Fetch = Arc::new(github::fetch);
         // Tests never reach GitHub unless they say how.
         #[cfg(test)]
-        let fetch: Fetch = Arc::new(|_: &PullRequest, _: &Path| Err("offline".to_owned()));
+        let fetch: Fetch =
+            Arc::new(|_: &PullRequest, _: &Path, _: Option<&[String]>| Err("offline".to_owned()));
         Self::new(fetch)
     }
 }
@@ -457,10 +459,14 @@ fn look(fetch: &Fetch, sender: &Sender<Answer>, watch: &Watch, cwd: PathBuf) {
     let tx = sender.clone();
     let pull = watch.pull.clone();
     let generation = watch.generation;
+    let known: Option<Vec<String>> = watch.tracker.last().map(|last| {
+        let ids = last.summaries.iter().map(|summary| summary.id.clone());
+        ids.collect()
+    });
     let spawned = std::thread::Builder::new()
         .name("sheprd-watch".into())
         .spawn(move || {
-            let answer = fetch(&pull, &cwd);
+            let answer = fetch(&pull, &cwd, known.as_deref());
             // A chat that ended has nobody to tell.
             let _ = tx.send((pull.url, generation, answer));
         });

@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod cpu;
+mod discovery;
 
 use std::{
     path::Path,
@@ -281,9 +282,9 @@ fn only_greptiles_own_comments_are_followed_for_edits() {
     let greptile = comment("early", "Bot", "greptile-apps");
     let answer = json!({"data": {
         "viewer": {"login": "me"},
+        "known": [greptile, null, comment("p", "User", "greptile-apps")],
         "repository": {"pullRequest": {
             "state": "OPEN",
-            "oldest": {"nodes": [greptile, comment("p", "User", "greptile-apps")]},
             "comments": {"totalCount": 40, "nodes": [
                 greptile,
                 comment("late", "Bot", "greptile-apps"),
@@ -416,11 +417,13 @@ fn scripted(answers: Vec<Snapshot>) -> (Watches, Arc<Mutex<usize>>) {
     let answers = Arc::new(Mutex::new(answers.into_iter()));
     let asked = Arc::new(Mutex::new(0));
     let counter = Arc::clone(&asked);
-    let watches = Watches::new(Arc::new(move |_: &PullRequest, _: &Path| {
-        *counter.lock().unwrap() += 1;
-        let next = answers.lock().unwrap().next();
-        next.ok_or_else(|| "no more".to_owned())
-    }));
+    let watches = Watches::new(Arc::new(
+        move |_: &PullRequest, _: &Path, _: Option<&[String]>| {
+            *counter.lock().unwrap() += 1;
+            let next = answers.lock().unwrap().next();
+            next.ok_or_else(|| "no more".to_owned())
+        },
+    ));
     (watches, asked)
 }
 
@@ -503,21 +506,23 @@ fn a_held_update_is_sent_again_unless_its_watch_was_stopped() {
 fn a_big_wave_of_news_goes_in_updates_that_fit() {
     let failing = Arc::new(AtomicBool::new(false));
     let fail = Arc::clone(&failing);
-    let mut watches = Watches::new(Arc::new(move |_: &PullRequest, _: &Path| {
-        let outcome = if fail.load(Ordering::SeqCst) {
-            FAILED
-        } else {
-            Outcome::Pending
-        };
-        let checks = (0..100)
-            .map(|id| Check {
-                id: id.to_string(),
-                outcome: outcome.clone(),
-                url: Some(format!("https://github.com/o/r/actions/runs/{id}/job/{id}")),
-            })
-            .collect();
-        Ok(snapshot("a", checks))
-    }));
+    let mut watches = Watches::new(Arc::new(
+        move |_: &PullRequest, _: &Path, _: Option<&[String]>| {
+            let outcome = if fail.load(Ordering::SeqCst) {
+                FAILED
+            } else {
+                Outcome::Pending
+            };
+            let checks = (0..100)
+                .map(|id| Check {
+                    id: id.to_string(),
+                    outcome: outcome.clone(),
+                    url: Some(format!("https://github.com/o/r/actions/runs/{id}/job/{id}")),
+                })
+                .collect();
+            Ok(snapshot("a", checks))
+        },
+    ));
     let start = Instant::now();
     for number in 1..=16 {
         watches.arm(&pull(number), start);
@@ -574,15 +579,17 @@ fn a_merge_ends_the_watch_and_a_day_without_pushes_does_too() {
     let looks = Arc::new(Mutex::new(0));
     let counter = Arc::clone(&looks);
     // The first pull request is merged from its second look on.
-    let mut watches = Watches::new(Arc::new(move |pull: &PullRequest, _: &Path| {
-        let mut looks = counter.lock().unwrap();
-        *looks += 1;
-        let merged = pull.number == 1 && *looks > 2;
-        Ok(Snapshot {
-            state: if merged { State::Merged } else { State::Open },
-            ..Snapshot::default()
-        })
-    }));
+    let mut watches = Watches::new(Arc::new(
+        move |pull: &PullRequest, _: &Path, _: Option<&[String]>| {
+            let mut looks = counter.lock().unwrap();
+            *looks += 1;
+            let merged = pull.number == 1 && *looks > 2;
+            Ok(Snapshot {
+                state: if merged { State::Merged } else { State::Open },
+                ..Snapshot::default()
+            })
+        },
+    ));
     let now = Instant::now();
     watches.arm(&pull(1), now);
     watches.arm(&pull(2), now);
