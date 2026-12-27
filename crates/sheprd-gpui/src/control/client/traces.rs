@@ -8,7 +8,7 @@ use crate::{
 };
 use sheprd_client::herdr::AgentKind;
 use sheprd_traces::{
-    FileActivityQuery, Host, RunsQuery, Session, SessionFileActivity, SessionRuns, Store,
+    FileActivityQuery, FoundRuns, Host, RunsQuery, Session, SessionFileActivity, SessionRuns, Store,
 };
 use std::{
     fmt::Write as _,
@@ -247,7 +247,7 @@ fn run_runs(
     let agent = parse_agent(agent)?;
     let now = now_ms();
     let since = now - i64::from(days) * 86_400_000;
-    let sessions = match open_read_only()? {
+    let found = match open_read_only()? {
         Some((store, local)) => store
             .runs(&RunsQuery {
                 since,
@@ -258,17 +258,21 @@ fn run_runs(
                 remote,
             })
             .map_err(|e| rejected(ErrorCode::Failed, e.to_string()))?,
-        None => Vec::new(),
+        None => FoundRuns::default(),
     };
-    let json = serde_json::json!({ "since": since, "at": now, "sessions": sessions });
-    if sessions.is_empty() {
+    let json = serde_json::json!({ "since": since, "at": now, "truncated": found.truncated, "sessions": found.sessions });
+    if found.sessions.is_empty() {
         return Ok(Output::data("No agent sessions worked then", &json)?.nothing());
     }
-    let text = sessions
+    let mut text = found
+        .sessions
         .iter()
         .map(|session| format_runs_line(session, now))
         .collect::<Vec<_>>()
         .join("\n");
+    if found.truncated {
+        text.push_str("\nMore sessions worked than these, the latest: ask for fewer days, an agent, or a host");
+    }
     Output::data(text, &json)
 }
 

@@ -199,7 +199,8 @@ sheprd traces runs [--days N] [--agent AGENT] [--host ID] [--remote]
     When each session worked over the last N days (default 7, at most 30), on
     this computer and those it exchanges traces with, or with --remote only on
     those. --json gives each run's start and end in Unix milliseconds, the end
-    null while it goes on.
+    null while it goes on, and `truncated` when more than the 5,000
+    sessions updated last matched.
     These run here against the local traces index; Sheprd need not run.
     sheprd config set traces.enabled false stops indexing and replication.
     sheprd config set traces.replicate false keeps only local indexing.

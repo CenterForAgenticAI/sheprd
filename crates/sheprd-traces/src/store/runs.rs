@@ -15,7 +15,7 @@ const SETTLED: i64 = 60_000;
 /// Turns this close are one run.
 const CLOSE: i64 = 5_000;
 /// The most sessions one read returns, the latest first to be kept.
-const MOST: i64 = 5_000;
+pub(crate) const MOST: usize = 5_000;
 
 /// Which sessions [`Store::runs`] reads.
 #[derive(Clone, Copy, Debug, Default)]
@@ -47,6 +47,16 @@ pub struct SessionRuns {
     /// Whether it ran on this computer.
     pub local: bool,
     pub runs: Vec<Run>,
+}
+
+/// What [`Store::runs`] found.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct FoundRuns {
+    /// In order of their first run.
+    pub sessions: Vec<SessionRuns>,
+    /// Whether more sessions matched than one read returns: those updated
+    /// longest ago are missing.
+    pub truncated: bool,
 }
 
 #[derive(Default)]
@@ -95,7 +105,7 @@ impl Store {
     /// The sessions with events in the query's window and when each worked,
     /// in order of their first run. Only event times and kinds are read,
     /// which one index covers.
-    pub fn runs(&self, query: &RunsQuery<'_>) -> Result<Vec<SessionRuns>> {
+    pub fn runs(&self, query: &RunsQuery<'_>) -> Result<FoundRuns> {
         let tx = read_transaction(&self.connection)?;
         let mut statement = tx.prepare_cached(&format!(
             "SELECT {COLUMNS}, h.kind = 'local' OR s.host_id IS ?3
@@ -103,7 +113,7 @@ impl Store {
              WHERE s.updated_at >= ?1 AND (?2 IS NULL OR s.host_id = ?2)
              AND (?4 IS NULL OR s.agent = ?4)
              AND NOT (?5 AND (h.kind = 'local' OR s.host_id IS ?3))
-             ORDER BY s.updated_at DESC LIMIT {MOST}"
+             ORDER BY s.updated_at DESC LIMIT {MOST} + 1"
         ))?;
         let rows = statement.query_map(
             params![
@@ -116,17 +126,24 @@ impl Store {
             |row| Ok((session(row)?, row.get::<_, bool>(20)?)),
         )?;
         let mut sessions = HashMap::new();
-        for row in rows {
+        let mut truncated = false;
+        for (at, row) in rows.enumerate() {
+            if at >= MOST {
+                truncated = true;
+                break;
+            }
             if let (Some(session), local) = row? {
                 sessions.insert(session.id.clone(), (session, local, Runs::default()));
             }
         }
         if sessions.is_empty() {
-            return Ok(Vec::new());
+            return Ok(FoundRuns::default());
         }
+        // The blocks of one message share a time: `id` keeps them in the order
+        // they were written, and that index has it, unlike `seq`.
         let mut statement = tx.prepare_cached(
             "SELECT session_id, at, kind FROM events
-             WHERE at >= ?1 AND at <= ?2 ORDER BY at",
+             WHERE at >= ?1 AND at <= ?2 ORDER BY at, id",
         )?;
         let mut rows = statement.query(params![query.since, query.now])?;
         while let Some(row) = rows.next()? {
@@ -151,6 +168,9 @@ impl Store {
         found.sort_by(|a, b| {
             (a.runs[0].start, &a.session.id).cmp(&(b.runs[0].start, &b.session.id))
         });
-        Ok(found)
+        Ok(FoundRuns {
+            sessions: found,
+            truncated,
+        })
     }
 }

@@ -245,6 +245,8 @@ with a `start` and an `end` that is `null` while the session is at work. A run
 goes from a prompt to the last event before the next one. Twenty silent minutes
 end it, or one minute when the last event is a reply. The times come from the
 index, so a computer that has not synchronized lately shows its last known work.
+One read returns at most the 5,000 sessions updated last; `truncated` is `true`
+when more matched, and fewer days, `--agent` or `--host` then reach the others.
 Without `--json`, the commands print human-readable summaries.
 `watch --json` emits a host record, changed session records, and quiet-rescan
 heartbeats as JSON lines. It runs until stopped or its output reader closes.

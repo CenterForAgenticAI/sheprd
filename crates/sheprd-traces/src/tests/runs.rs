@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Run, RunsQuery};
+use crate::{Run, RunsQuery, store::MOST_RUNS as MOST};
 use rusqlite::params;
 
 const MINUTE: i64 = 60_000;
@@ -39,7 +39,7 @@ fn runs(store: &Store, now: i64) -> Vec<Run> {
         now,
         ..Default::default()
     };
-    store.runs(&query).unwrap().remove(0).runs
+    store.runs(&query).unwrap().sessions.remove(0).runs
 }
 
 fn run(start: i64, end: Option<i64>) -> Run {
@@ -74,6 +74,46 @@ fn a_run_goes_from_a_prompt_to_the_end_of_its_answer() {
 }
 
 #[test]
+fn blocks_of_one_time_keep_the_order_they_were_written_in() {
+    // Among kinds, `agent` sorts before `thinking`.
+    let ended = store(&[(
+        "box",
+        "peer",
+        &[(0, "user"), (MINUTE, "thinking"), (MINUTE, "agent")],
+    )]);
+    assert_eq!(runs(&ended, 3 * MINUTE), [run(0, Some(MINUTE))]);
+    let going = store(&[(
+        "box",
+        "peer",
+        &[(0, "user"), (MINUTE, "agent"), (MINUTE, "tool_call")],
+    )]);
+    assert_eq!(runs(&going, 3 * MINUTE), [run(0, None)]);
+}
+
+#[test]
+fn it_says_when_sessions_are_left_out() {
+    let ids: Vec<String> = (0..=MOST).map(|n| format!("s{n}")).collect();
+    let events: Vec<[(i64, &str); 1]> = (0..=MOST).map(|n| [(n as i64, "user")]).collect();
+    let seeds: Vec<Seed<'_>> = ids
+        .iter()
+        .zip(&events)
+        .map(|(id, events)| (id.as_str(), "peer", &events[..]))
+        .collect();
+    let found = |seeds| {
+        let query = RunsQuery {
+            now: MINUTE,
+            ..Default::default()
+        };
+        store(seeds).runs(&query).unwrap()
+    };
+    let all = found(&seeds[1..]);
+    assert_eq!((all.sessions.len(), all.truncated), (MOST, false));
+    let most = found(&seeds);
+    assert_eq!((most.sessions.len(), most.truncated), (MOST, true));
+    assert_eq!(most.sessions[0].session.id, "s1", "the oldest is left out");
+}
+
+#[test]
 fn a_long_silence_parts_two_runs() {
     let store = store(&[("box", "peer", &[(0, "user"), (90 * MINUTE, "tool_result")])]);
     assert_eq!(
@@ -96,6 +136,7 @@ fn sessions_are_picked_by_where_and_when_they_ran() {
     let ids = |query: RunsQuery<'_>| -> Vec<(String, bool)> {
         let found = store.runs(&query).unwrap();
         found
+            .sessions
             .into_iter()
             .map(|one| (one.session.id, one.local))
             .collect()
