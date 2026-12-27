@@ -12,7 +12,7 @@ the same GitHub sign-in as this script.
 """
 
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import difflib
 import json
 import os
@@ -37,6 +37,9 @@ MAX_LINES = 400
 POLL_SECONDS = 60
 # Workflows start a few seconds apart: one green read may not have them all.
 GREEN_READS = 3
+# How long a merged fix may take to show on main: one run going, then its own.
+# After that no run is coming, as when it changed nothing the workflow builds.
+FIX_SHOWS_WITHIN = timedelta(hours=4)
 
 TEST_FILE = re.compile(
     r"crates/(?:[^/]+/)+(?:(?:\w+_)?tests/(?:[^/]+/)*\w+|(?:\w+_)?tests)\.rs"
@@ -161,6 +164,25 @@ def condition(tokens, index, language):
     return joined(tokens[index:end])
 
 
+def closing_line(tokens, end, ends):
+    """The index where the statement at `end` ends, past any brackets in it."""
+    while end < len(tokens) and tokens[end] not in (";", "}") and not (tokens[end] == "\n" and "\n" in ends):
+        end = closing(tokens, end) if tokens[end] in "([{" else end + 1
+    return end
+
+
+def helper(tokens, index, ends):
+    """A whole function: its body in braces, or Kotlin's after an equals sign."""
+    end = index
+    while end < len(tokens) and tokens[end] not in ("{", "=", ";", "}"):
+        end = closing(tokens, end) if tokens[end] in "([" else end + 1
+    if tokens[end:end + 1] == ["{"]:
+        end = closing(tokens, end)
+    elif tokens[end:end + 1] == ["="]:
+        end = closing_line(tokens, end, ends)
+    return joined(tokens[index:end])
+
+
 def statement(tokens, index, ends):
     """The whole statement around the check at `index`, with what is chained to it."""
     end = index + 1
@@ -174,7 +196,8 @@ def statement(tokens, index, ends):
 
 def units(path, text):
     """What a test file promises, in order: each function with its attributes,
-    each other attribute, each condition, and each check with the function and the blocks it is in,
+    each other attribute, each condition, each helper and constant whole, as the
+    checks of any test may lean on them, and each check with the function and the blocks it is in,
     as the condition of an `if` decides whether its check runs.
 
     Raises ValueError for text it cannot read.
@@ -202,6 +225,8 @@ def units(path, text):
         if token in ("fn", "func", "fun") and following[0] not in ("(", ""):
             function = following[0]
             found.append(("function", *attributes, function))
+            if not re.match("`?test", function) and not any(re.search("test", item, re.I) for item in attributes):
+                found.append(("helper", function, helper(tokens, index, ends)))
             attributes = []
         elif token in (";", "{", "}"):
             found += [("attribute", item) for item in attributes]
@@ -214,6 +239,8 @@ def units(path, text):
             if not blocks:
                 raise ValueError("a block closes twice")
             closed = blocks.pop()
+        if token in ("const", "static") and function is None and following[0] != "fn":
+            found.append(("constant", joined(tokens[index:closing_line(tokens, index, ends)])))
         if token in BRANCHES[language] and following[0] != ":" and tokens[index - 1:index] != ["#"]:
             found.append(("condition", function, condition(tokens, index, language)))
         if CHECK.fullmatch(token) and following[0] in ("!", "(", "{", "<"):
@@ -286,11 +313,13 @@ def newest_result(runs):
     return max(ended, key=lambda item: item["createdAt"], default=None)
 
 
-def broken(runs_by_workflow, fixes, contains):
-    """The failed runs no merged fix is waiting to answer.
+def broken(runs_by_workflow, fixes, contains, now):
+    """The failed runs no recently merged fix is waiting to answer.
 
     `contains(ancestor, commit)` says whether `commit` has `ancestor`.
     """
+    recent = [fix for fix in fixes if fix.get("mergeCommit")
+              and now - datetime.fromisoformat(fix["mergedAt"].replace("Z", "+00:00")) < FIX_SHOWS_WITHIN]
     failed = []
     for name, runs in runs_by_workflow.items():
         latest = newest_result(runs)
@@ -299,7 +328,7 @@ def broken(runs_by_workflow, fixes, contains):
         pending = any(
             name in fixed_workflows(fix["body"])
             and not contains(fix["mergeCommit"]["oid"], latest["headSha"])
-            for fix in fixes if fix.get("mergeCommit")
+            for fix in recent
         )
         if not pending:
             failed.append({"workflow": name, "sha": latest["headSha"], "url": latest["url"]})
@@ -321,7 +350,7 @@ def contains(ancestor, commit):
 
 def pull_requests(state):
     return gh_json("pr", "list", "--repo", REPOSITORY, "--label", LABEL, "--state", state,
-                   "--limit", "20", "--json", "number,url,body,mergeCommit")
+                   "--limit", "20", "--json", "number,url,body,mergeCommit,mergedAt")
 
 
 def needed():
@@ -335,7 +364,7 @@ def needed():
                       "--json", "conclusion,createdAt,headSha,url")
         for name, file in WORKFLOWS.items()
     }
-    failed = broken(runs, pull_requests("merged"), contains)
+    failed = broken(runs, pull_requests("merged"), contains, datetime.now(timezone.utc))
     if not failed:
         print("Main needs no fix: its newest runs passed, or a merged fix is being checked.")
         return 1
@@ -441,10 +470,14 @@ def open_pull_request(branch, title, text):
         subprocess.run(["gh", "label", "create", name, "--repo", REPOSITORY, "--description", about],
                        capture_output=True)
     existing = gh_json("pr", "list", "--repo", REPOSITORY, "--head", branch, "--state", "open",
-                       "--json", "number")
+                       "--json", "number,isDraft")
     if existing:
         number = existing[0]["number"]
-        run("gh", "pr", "edit", str(number), "--repo", REPOSITORY, "--body", text)
+        run("gh", "pr", "edit", str(number), "--repo", REPOSITORY, "--body", text,
+            "--add-label", LABEL, "--add-label", FULL_CI)
+        # A try that failed halfway left a draft, which runs no checks.
+        if existing[0]["isDraft"]:
+            run("gh", "pr", "ready", str(number), "--repo", REPOSITORY)
         return number
     # A draft runs nothing, so checks start once, with the labels on.
     url = run("gh", "pr", "create", "--repo", REPOSITORY, "--base", "main", "--head", branch, "--draft",

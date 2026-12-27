@@ -1,5 +1,6 @@
 """What scripts/main-fix.py merges by itself, and when it starts an agent."""
 
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import os
 from pathlib import Path
@@ -221,6 +222,19 @@ class ReviewTest(unittest.TestCase):
         self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "case 3:", "case 3, 4:", says)
         self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "    default", "    case 4: break\n    default", says)
 
+    def test_a_check_wrapped_in_a_condition_waits(self):
+        text = BEFORE.replace("    assert_eq!", "    if false {\n    assert_eq!").replace("    );\n", "    );\n    }\n")
+        self.assert_held(self.reasons(text=text), "which checks run")
+
+    def test_a_changed_helper_or_constant_waits(self):
+        rust = "const WANT: u8 = 3;\nfn got() -> u8 {\n    wait(1)\n}\n" + BEFORE
+        self.held_edit(TESTS, rust, "wait(1)", "3", "a helper")
+        self.held_edit(TESTS, rust, "u8 = 3", "u8 = 4", "a constant")
+        kotlin = "class A {\n    private fun got() = wait(1)\n    @Test\n    fun waits() {\n        run(1)\n    }\n}\n"
+        self.held_edit("android/app/src/test/kotlin/org/ATest.kt", kotlin, "wait(1)", "3", "a helper")
+        swift = "private func got() -> Int {\n    wait(1)\n}\nfunc testWaits() {\n    run(1)\n}\n"
+        self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "wait(1)", "3", "a helper")
+
     def test_code_it_cannot_read_waits(self):
         self.assert_held(self.reasons(text=BEFORE + 'const A: &str = "open;\n'), "cannot read")
 
@@ -239,6 +253,9 @@ class ReviewTest(unittest.TestCase):
         self.assert_held(self.reasons(text=BEFORE + "// more\n" * 401), "401 lines")
 
 
+NOW = datetime(2026, 12, 27, 14, tzinfo=timezone.utc)
+
+
 class NeededTest(unittest.TestCase):
     def run_of(self, conclusion, created="2026-12-27T10:00:00Z", sha="bad"):
         return {"conclusion": conclusion, "createdAt": created, "headSha": sha, "url": f"https://x/{sha}"}
@@ -246,20 +263,49 @@ class NeededTest(unittest.TestCase):
     def test_only_the_newest_finished_run_counts(self):
         runs = {"CI": [self.run_of("failure"), self.run_of("success", "2026-12-27T11:00:00Z"),
                        self.run_of("cancelled", "2026-12-27T12:00:00Z"), self.run_of("", "2026-12-27T13:00:00Z")]}
-        self.assertEqual(main_fix.broken(runs, [], None), [])
+        self.assertEqual(main_fix.broken(runs, [], None, NOW), [])
         runs["CI"].append(self.run_of("timed_out", "2026-12-27T12:30:00Z", "worse"))
-        self.assertEqual([item["sha"] for item in main_fix.broken(runs, [], None)], ["worse"])
+        self.assertEqual([item["sha"] for item in main_fix.broken(runs, [], None, NOW)], ["worse"])
 
     def test_a_merged_fix_is_waited_for_until_main_ran_with_it(self):
         runs = {"CI": [self.run_of("failure")], "iOS": [self.run_of("failure")]}
-        fix = {"body": "x\n<!-- main-fix: CI -->\n", "mergeCommit": {"oid": "fix"}}
-        self.assertEqual([item["workflow"] for item in main_fix.broken(runs, [fix], lambda *_: False)], ["iOS"])
-        self.assertEqual(len(main_fix.broken(runs, [fix], lambda *_: True)), 2)
+        fix = {"body": "x\n<!-- main-fix: CI -->\n", "mergeCommit": {"oid": "fix"},
+               "mergedAt": "2026-12-27T13:00:00Z"}
+        self.assertEqual([item["workflow"] for item in main_fix.broken(runs, [fix], lambda *_: False, NOW)], ["iOS"])
+        self.assertEqual(len(main_fix.broken(runs, [fix], lambda *_: True, NOW)), 2)
+
+    def test_a_merged_fix_that_started_no_run_is_not_waited_for_forever(self):
+        fix = {"body": "<!-- main-fix: iOS -->", "mergeCommit": {"oid": "fix"}, "mergedAt": "2026-12-27T13:00:00Z"}
+        runs = {"iOS": [self.run_of("failure")]}
+        self.assertEqual(main_fix.broken(runs, [fix], lambda *_: False, NOW), [])
+        later = NOW + timedelta(hours=4)
+        self.assertEqual(len(main_fix.broken(runs, [fix], lambda *_: False, later)), 1)
 
     def test_the_body_names_the_workflows_it_fixes(self):
         failed = [{"workflow": "CI", "sha": "a" * 40, "url": "u"}, {"workflow": "iOS", "sha": "b" * 40, "url": "u"}]
         self.assertEqual(main_fix.fixed_workflows(main_fix.body(failed, [])), ["CI", "iOS"])
         self.assertIn("Needs a person", main_fix.body(failed, ["why"]))
+
+
+class OpenTest(unittest.TestCase):
+    def commands(self, existing):
+        with mock.patch.object(main_fix, "gh_json", return_value=existing), \
+                mock.patch.object(main_fix.subprocess, "run"), \
+                mock.patch.object(main_fix, "run", return_value="https://x/pull/7\n") as run:
+            self.assertEqual(main_fix.open_pull_request("branch", "title", "text"), 7)
+        return [call.args for call in run.call_args_list]
+
+    def test_a_draft_left_by_a_failed_try_is_labeled_and_made_ready(self):
+        edit, ready = self.commands([{"number": 7, "isDraft": True}])
+        self.assertEqual(edit[:3], ("gh", "pr", "edit"))
+        self.assertIn(main_fix.FULL_CI, edit)
+        self.assertEqual(ready[:3], ("gh", "pr", "ready"))
+        self.assertEqual(len(self.commands([{"number": 7, "isDraft": False}])), 1)
+
+    def test_a_new_one_starts_as_a_draft_so_its_labels_count(self):
+        create, ready = self.commands([])
+        self.assertIn("--draft", create)
+        self.assertEqual(ready[:3], ("gh", "pr", "ready"))
 
 
 class CheckoutTest(unittest.TestCase):
