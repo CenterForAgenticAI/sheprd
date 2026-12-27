@@ -83,8 +83,8 @@ class CiScopeTest(unittest.TestCase):
         self.assertEqual(outputs["cargo_scope"], "")
         self.assertEqual(outputs["gpui"], "false")
 
-    def test_main_merge_queue_and_dispatch_run_everything(self):
-        for event in ("push", "merge_group", "workflow_dispatch"):
+    def test_main_and_dispatch_run_everything(self):
+        for event in ("push", "workflow_dispatch"):
             with self.subTest(event=event):
                 self.assert_full(self.plan(["crates/relay/src/main.rs"], event=event))
 
@@ -105,7 +105,7 @@ class CiScopeTest(unittest.TestCase):
                 self.assertEqual(self.plan(path, labels=labels)["every_leg"], expected)
         # Platform code and CI selection run every platform, not every leg.
         self.assertEqual(self.plan([".github/workflows/ci.yml"])["every_leg"], "false")
-        for event in ("push", "merge_group", "workflow_dispatch"):
+        for event in ("push", "workflow_dispatch"):
             self.assertEqual(self.plan(path, event=event)["every_leg"], "true")
         self.assertEqual(self.plan(None)["every_leg"], "true")
 

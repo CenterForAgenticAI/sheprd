@@ -59,8 +59,8 @@ code=$(changed \
   ':(exclude)assets/social-preview-*' \
   ':(exclude)assets/icons/sheprd-icon-badge.*')
 # What a release builds, packages and publishes with. A merge that changes it
-# publishes a beta, which needs CI on main, so main and the merge queue run
-# the native jobs for it; a pull request runs only the script checks, which
+# publishes a beta, which needs CI on main, so main runs the native
+# jobs for it; a pull request runs only the script checks, which
 # test these without a build. The scripts run by hand or only by tests are not
 # release inputs.
 release=$(changed \
