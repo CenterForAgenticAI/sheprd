@@ -37,6 +37,7 @@ mod origin;
 pub mod outline;
 pub mod picks;
 mod private;
+pub mod proof;
 pub mod rail;
 pub mod rail_tab;
 pub mod restore;

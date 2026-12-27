@@ -36,6 +36,7 @@ fn report(label: &str, text: &str) -> WorkerReport {
         label: label.to_owned(),
         agent: Some(Agent::Codex),
         pane: Some("p_7".to_owned()),
+        proof: None,
         running: 0,
         text: text.to_owned(),
     }
@@ -408,4 +409,68 @@ fn a_worker_that_fails_with_its_turn_open_reports_once() {
     // Its turn ending afterwards is the same failure.
     end(&mut harness, turn, "cancelled");
     assert!(due(&mut harness, MUCH_LATER).is_none());
+}
+
+/// One finished call, as a bridge reports it.
+fn call(harness: &mut Harness, id: &str, kind: &str, title: &str, status: &str) {
+    harness.update(json!({
+        "sessionUpdate": "tool_call", "toolCallId": id, "kind": kind, "title": title,
+        "status": status, "locations": [{"path": "/w/relay.rs"}],
+    }));
+}
+
+/// What the parent's agent reads once a worker that ran `calls` says it is
+/// done.
+fn heard(calls: &[(&str, &str, &str)]) -> String {
+    let mut harness = worker();
+    let turn = prompt(&mut harness, 0, "Fix the relay");
+    for (index, (kind, title, status)) in calls.iter().enumerate() {
+        call(&mut harness, &format!("c{index}"), kind, title, status);
+    }
+    harness.agent_says("Fixed. Tests pass.");
+    end(&mut harness, turn, "end_turn");
+    let report = due(&mut harness, LATER).unwrap();
+    let mut parent = ready();
+    assert_eq!(hear(&mut parent, report), None);
+    let text = parent
+        .transcript()
+        .entries
+        .iter()
+        .find_map(|entry| match &entry.kind {
+            EntryKind::User { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap();
+    // Clients still know it for an update, not the person's words.
+    assert_eq!(
+        sheprd_chat_protocol::Automatic::headline(&text).unwrap(),
+        "\u{201c}Fix the relay\u{201d} finished"
+    );
+    text
+}
+
+#[test]
+fn a_finished_worker_reports_what_its_checks_prove_whatever_it_says() {
+    const EDIT: (&str, &str, &str) = ("edit", "Edit relay.rs", "completed");
+    let failed = heard(&[EDIT, ("execute", "`cargo test`", "failed")]);
+    assert!(failed.contains("tests failed. Do not count"), "{failed}");
+    let passed = heard(&[EDIT, ("execute", "`cargo test`", "completed")]);
+    assert!(passed.contains("as it stands: tests passed."), "{passed}");
+    assert!(!passed.contains("Do not count"), "{passed}");
+    let stale = heard(&[("execute", "`cargo test`", "completed"), EDIT]);
+    assert!(stale.contains("none covers the code"), "{stale}");
+    let unchecked = heard(&[EDIT]);
+    assert!(unchecked.contains("run no check since"), "{unchecked}");
+    let read_only = heard(&[("execute", "`ls`", "completed")]);
+    assert!(!read_only.contains("Sheprd saw"), "{read_only}");
+}
+
+#[test]
+fn a_worker_that_asks_or_was_stopped_reports_no_checks() {
+    let mut harness = worker();
+    let turn = prompt(&mut harness, 0, "Fix the relay");
+    call(&mut harness, "c", "edit", "Edit relay.rs", "completed");
+    harness.command(0, Command::Cancel);
+    end(&mut harness, turn, "cancelled");
+    assert_eq!(due(&mut harness, LATER).unwrap().proof, None);
 }

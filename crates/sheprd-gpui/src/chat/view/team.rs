@@ -3,13 +3,14 @@
 //! prove. The Board tab of the rail draws the same chats with these parts.
 // i18n: migrated
 
+mod send_back;
+
 use super::layout::Look;
 use crate::{
     SheprdWindow,
     agent_answers::{Answer, Outbox, Request},
     chat::{
         chats::ChatPane,
-        proof::{Check, Outcome, Proof, Verdict},
         rail_merge::{MERGE_NOW, MergeButton},
         rail_tabs::Front,
         team::{self, Member, Standing},
@@ -22,6 +23,7 @@ use crate::{
     window::Flash,
 };
 use gpui::{prelude::*, *};
+use sheprd_chat_protocol::proof::{Check, Outcome, Proof, Verdict};
 use std::time::Instant;
 
 /// Rows shown before the strip scrolls.
@@ -386,7 +388,8 @@ impl SheprdWindow {
         }
     }
 
-    /// `member`'s answers, its merge, and the way into its chat.
+    /// `member`'s answers, its merge, sending it back, and the way into its
+    /// chat.
     pub(super) fn chat_member_buttons(
         &self,
         member: &Member<'_>,
@@ -425,6 +428,7 @@ impl SheprdWindow {
                     )))
                 }),
         );
+        let row = row.children(self.chat_send_back_button(member, place, cx));
         let origin = SpaceOrigin {
             kind: OriginKind::Chat,
             identifier: member.title.clone(),
