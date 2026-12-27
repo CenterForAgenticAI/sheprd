@@ -19,6 +19,7 @@ pub(crate) fn read(text: &str) -> Value {
         "kind": match kind {
             Automatic::PullRequests => "pull_requests",
             Automatic::Workers => "workers",
+            Automatic::Cpu => "cpu",
         },
         "headline": Automatic::headline(text),
         "news": news,
@@ -48,5 +49,19 @@ mod tests {
             } })
         );
         assert_eq!(read("Fix the parser"), json!({ "update": null }));
+    }
+
+    #[test]
+    fn a_cpu_update_reads_as_its_own_kind() {
+        let news =
+            "CPU load is now 31%, averaged over 30 seconds: below the 40% this chat waited for";
+        assert_eq!(
+            read(&format!("{}\n\n{news}.", Automatic::Cpu.header())),
+            json!({ "update": {
+                "kind": "cpu",
+                "headline": news,
+                "news": [{ "subject": news, "url": null, "items": [] }],
+            } })
+        );
     }
 }

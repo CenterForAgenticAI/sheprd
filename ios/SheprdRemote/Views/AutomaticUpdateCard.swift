@@ -30,12 +30,20 @@ struct AutomaticUpdateCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var symbol: String {
+        switch update.kind {
+        case .pullRequests: "arrow.triangle.pull"
+        case .workers: "arrow.triangle.branch"
+        case .cpu: "cpu"
+        }
+    }
+
     private var header: some View {
         Button {
             opening = isOpen ? .closed : .open
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: update.kind == .pullRequests ? "arrow.triangle.pull" : "arrow.triangle.branch")
+                Image(systemName: symbol)
                     .foregroundStyle(.tint)
                     .accessibilityLabel(update.name)
                 Text((isOpen ? only?.subject : update.headline) ?? update.name)
