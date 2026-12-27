@@ -5,19 +5,23 @@ const val RECENT_FOLDER_LIMIT = 5
 
 /**
  * The projects last worked in, the latest first: by their chats' and terminals' last activity, and
- * the last workspace made here (matches iOS `Home.recentFolders`). A linked worktree counts for its
- * repository's own checkout. Only folders [options] offers are listed.
+ * the last workspace made here, which for a computer too old to tell is [made], the phone's own
+ * (matches iOS `Home.recentFolders`). A linked worktree counts for its repository's own checkout. Only folders [options] offers are listed.
  */
-fun Home.recentFolders(options: NewOptions, limit: Int = RECENT_FOLDER_LIMIT): List<String> {
+fun Home.recentFolders(
+    options: NewOptions,
+    made: RecentWorkspace? = null,
+    limit: Int = RECENT_FOLDER_LIMIT,
+): List<String> {
     val offered = options.folders
     val latest = mutableMapOf<String, Long>()
     fun note(folder: String?, ms: Long) {
         if (ms > 0 && folder != null && folder in offered) latest[folder] = maxOf(latest[folder] ?: 0, ms)
     }
     workspaces.forEach { note(projectFolder(it, offered), it.lastActivityMs) }
-    recentWorkspace?.let { made ->
-        val workspace = workspaces.firstOrNull { it.cwd == made.folder }
-        note(if (workspace == null) made.folder else projectFolder(workspace, offered), made.updatedMs)
+    listOfNotNull(recentWorkspace, made).forEach { last ->
+        val workspace = workspaces.firstOrNull { it.cwd == last.folder }
+        note(if (workspace == null) last.folder else projectFolder(workspace, offered), last.updatedMs)
     }
     return latest.entries
         .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
@@ -29,10 +33,10 @@ fun Home.recentFolders(options: NewOptions, limit: Int = RECENT_FOLDER_LIMIT): L
 private fun Home.projectFolder(workspace: Home.Workspace, offered: List<String>): String? {
     val tree = workspace.worktree?.takeIf { it.linked } ?: return workspace.cwd
     workspaces.firstOrNull { it.worktree?.key == tree.key && it.worktree.linked == false }?.let { return it.cwd }
-    // The key is the repository's Git folder.
+    // The key is the repository's Git folder. Another repository may share its name, so the name
+    // alone never matches.
     val checkout = tree.key.removeSuffix("/.git")
-    if (checkout != tree.key && checkout in offered) return checkout
-    return offered.firstOrNull { it.trimEnd('/').substringAfterLast('/') == tree.label }
+    return checkout.takeIf { it != tree.key && it in offered }
 }
 
 /** When a chat or terminal agent in it last did something; 0 when unknown. */

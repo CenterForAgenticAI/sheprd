@@ -16,9 +16,10 @@ class RecentFoldersTests {
         workspaces: List<Home.Workspace>,
         roots: List<String> = emptyList(),
         made: RecentWorkspace? = null,
+        own: RecentWorkspace? = null,
     ): List<String> = Home(
         computer = "c", fingerprint = "f", connected = true, waiting = 0, workspaces = workspaces, recentWorkspace = made,
-    ).recentFolders(NewOptions(recent = workspaces.map { it.cwd }, roots = listOf(NewOptions.Root("/code", roots))))
+    ).recentFolders(NewOptions(recent = workspaces.map { it.cwd }, roots = listOf(NewOptions.Root("/code", roots))), own)
 
     @Test
     fun theLastWorkedInComesFirstAndTheUnknownIsLeftOut() {
@@ -39,6 +40,21 @@ class RecentFoldersTests {
     @Test
     fun aWorktreeOfARepositoryNotOfferedIsLeftOut() {
         assertEquals(emptyList<String>(), recent(listOf(workspace("/wt/one", 9, "api", linked = true))))
+    }
+
+    @Test
+    fun anotherRepositoryOfTheSameNameIsNotCredited() {
+        val worktree = workspace("/wt/one", 9).copy(worktree = Home.Worktree("/old/api/.git", "api", true))
+        assertEquals(emptyList<String>(), recent(listOf(worktree), listOf("/code/api")))
+    }
+
+    @Test
+    fun thePhonesOwnLastWorkspaceCountsWhenTheComputerTellsNone() {
+        val own = RecentWorkspace("/code/api", updatedMs = 7)
+        assertEquals(
+            listOf("/code/api", "/code/web"),
+            recent(listOf(workspace("/code/web", 5)), listOf("/code/api"), own = own),
+        )
     }
 
     @Test

@@ -11,11 +11,11 @@ struct RecentFoldersTests {
         return Home.Workspace(id: cwd, label: cwd, branch: nil, cwd: cwd, worktree: tree, pullRequest: nil, chats: [chat], terminals: [])
     }
 
-    private static func recent(_ workspaces: [Home.Workspace], roots: [String] = [], made: RecentWorkspace? = nil) -> [String] {
+    private static func recent(_ workspaces: [Home.Workspace], roots: [String] = [], made: RecentWorkspace? = nil, own: RecentWorkspace? = nil) -> [String] {
         var home = Home(computer: "c", fingerprint: "f", connected: true, waiting: 0, workspaces: workspaces)
         home.recentWorkspace = made
         let options = NewOptions(agents: [], recent: workspaces.map(\.cwd), roots: [.init(path: "/code", folders: roots)])
-        return home.recentFolders(options: options)
+        return home.recentFolders(options: options, made: own)
     }
 
     @Test func theLastWorkedInComesFirstAndTheUnknownIsLeftOut() {
@@ -34,6 +34,17 @@ struct RecentFoldersTests {
 
     @Test func aWorktreeOfARepositoryNotOfferedIsLeftOut() {
         #expect(Self.recent([Self.workspace("/wt/one", at: 9, repository: "api", linked: true)]).isEmpty)
+    }
+
+    @Test func anotherRepositoryOfTheSameNameIsNotCredited() {
+        var worktree = Self.workspace("/wt/one", at: 9, repository: "api", linked: true)
+        worktree.worktree?.key = "/old/api/.git"
+        #expect(Self.recent([worktree], roots: ["/code/api"]).isEmpty)
+    }
+
+    @Test func thePhonesOwnLastWorkspaceCountsWhenTheComputerTellsNone() {
+        let own = RecentWorkspace(folder: "/code/api", project: "api", start: "folder", opens: "chat", agent: "claude", updatedMs: 7)
+        #expect(Self.recent([Self.workspace("/code/web", at: 5)], roots: ["/code/api"], own: own) == ["/code/api", "/code/web"])
     }
 
     @Test func theLastWorkspaceMadeCounts() {

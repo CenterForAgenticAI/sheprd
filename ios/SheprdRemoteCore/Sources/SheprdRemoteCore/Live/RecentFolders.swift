@@ -5,10 +5,11 @@ extension Home {
     public static let recentFolderLimit = 5
 
     /// The projects last worked in, the latest first: by their chats' and
-    /// terminals' last activity, and the last workspace made here. A linked
+    /// terminals' last activity, and the last workspace made here, which
+    /// for a computer too old to tell is `made`, the phone's own. A linked
     /// worktree counts for its repository's own checkout. Only folders
     /// `options` offers are listed.
-    public func recentFolders(options: NewOptions, limit: Int = recentFolderLimit) -> [String] {
+    public func recentFolders(options: NewOptions, made: RecentWorkspace? = nil, limit: Int = recentFolderLimit) -> [String] {
         let offered = options.folders
         var latest: [String: UInt64] = [:]
         func note(_ folder: String?, at ms: UInt64) {
@@ -18,7 +19,7 @@ extension Home {
         for workspace in workspaces {
             note(projectFolder(of: workspace, offered: offered), at: workspace.lastActivityMs)
         }
-        if let made = recentWorkspace {
+        for made in [recentWorkspace, made].compactMap(\.self) {
             let workspace = workspaces.first { $0.cwd == made.folder }
             note(workspace.map { projectFolder(of: $0, offered: offered) } ?? made.folder, at: made.updatedMs)
         }
@@ -35,12 +36,11 @@ extension Home {
         if let own = workspaces.first(where: { $0.worktree?.key == tree.key && $0.worktree?.linked == false }) {
             return own.cwd
         }
-        // The key is the repository's Git folder.
-        if tree.key.hasSuffix("/.git") {
-            let checkout = String(tree.key.dropLast("/.git".count))
-            if offered.contains(checkout) { return checkout }
-        }
-        return offered.first { URL(filePath: $0).lastPathComponent == tree.label }
+        // The key is the repository's Git folder. Another repository may
+        // share its name, so the name alone never matches.
+        guard tree.key.hasSuffix("/.git") else { return nil }
+        let checkout = String(tree.key.dropLast("/.git".count))
+        return offered.contains(checkout) ? checkout : nil
     }
 }
 

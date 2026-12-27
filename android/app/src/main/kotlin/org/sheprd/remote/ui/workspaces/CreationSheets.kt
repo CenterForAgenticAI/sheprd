@@ -206,7 +206,7 @@ fun NewWorkspaceSheet(
 
     var selectedDevice by remember { mutableStateOf(defaultComputer(initialDevice, recent, state.machines)) }
     var options by remember(selectedDevice) { mutableStateOf<NewOptions?>(null) }
-    // Read with [options], so the picker does not reorder under the person as agents work.
+    // Read once per computer, so the picker does not reorder under the person as agents work.
     var recentFolders by remember(selectedDevice) { mutableStateOf<List<String>>(emptyList()) }
     // The computer [options] came from, which has proven it answers.
     var loadedFrom by remember { mutableStateOf<String?>(null) }
@@ -300,7 +300,6 @@ fun NewWorkspaceSheet(
                     options = opt
                     loadedFrom = selectedDevice
                     val home = fleet.state.value.machines.firstOrNull { it.computer.device == selectedDevice }?.home
-                    recentFolders = home?.recentFolders(opt).orEmpty()
                     if (folder.isEmpty() || (initialFolder == null && folder !in opt.folders)) {
                         folder = recent?.folder(selectedDevice, opt, home) ?: FolderPaths.defaultFolder(opt)
                     }
@@ -311,6 +310,15 @@ fun NewWorkspaceSheet(
                 }
             loadingOptions = false
         }
+    }
+
+    // [options] can load before the computer's first home.
+    val homeArrived = state.machines.any { it.computer.device == selectedDevice && it.home != null }
+    LaunchedEffect(options, homeArrived) {
+        val loaded = options ?: return@LaunchedEffect
+        val home = fleet.state.value.machines.firstOrNull { it.computer.device == selectedDevice }?.home
+        val own = fleet.repository.recentWorkspace?.takeIf { it.device == selectedDevice }?.workspace
+        recentFolders = home?.recentFolders(loaded, own).orEmpty()
     }
 
     val ready = !busy && loadedFrom == selectedDevice && folder.isNotBlank() && !reading &&
