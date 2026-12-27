@@ -5,6 +5,7 @@ only a relay image whose signature it verified."""
 
 import json
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -31,17 +32,44 @@ def rendered(domain: str, listen_token: str = "open") -> str:
 
 
 def first_secrets(text: str) -> tuple[str, str]:
-    """Runs start.sh's first-boot secrets block for relay.example.org in an
-    empty directory, and returns the .env and the login file it writes."""
+    """The .env and the login file start.sh writes at first boot."""
+    env, login, _ = first_files(text)
+    return env, login
+
+
+def first_files(text: str) -> tuple[str, str, str]:
+    """The .env, the login file and the metrics token start.sh writes at
+    first boot, all private to their owner."""
+    with tempfile.TemporaryDirectory() as directory:
+        write_secrets(text, directory)
+        contents = []
+        for name in (".env", "login.txt", os.path.join("metrics", "token")):
+            path = os.path.join(directory, name)
+            assert os.stat(path).st_mode & 0o777 == 0o600, f"{path} is not private"
+            with open(path, encoding="utf-8") as file:
+                contents.append(file.read())
+        env, login, metrics = contents
+        return env, login, metrics
+
+
+def write_secrets(text: str, directory: str) -> None:
+    """Runs start.sh's first-boot secrets block for relay.example.org in
+    DIRECTORY, which stands for /opt/sheprd-relay and /root."""
     block = re.search(r"\n(\s*)if \[ ! -f \.env \]; then\n.*?\n\1fi\n", text, re.S)
     assert block, "start.sh's secrets block is missing"
     script = "\n".join(line.strip() for line in block.group(0).splitlines())
-    with tempfile.TemporaryDirectory() as directory:
-        login = os.path.join(directory, "login.txt")
-        script = 'domain=relay.example.org\n' + script.replace("/root/sheprd-relay-login.txt", login)
-        subprocess.run(["sh", "-c", script], cwd=directory, check=True)
-        with open(os.path.join(directory, ".env"), encoding="utf-8") as env, open(login, encoding="utf-8") as file:
-            return env.read(), file.read()
+    login = os.path.join(directory, "login.txt")
+    script = "set -eu\ndomain=relay.example.org\n" + script.replace("/root/sheprd-relay-login.txt", login)
+    subprocess.run(["sh", "-c", script], cwd=directory, check=True)
+
+
+def files_in(directory: str) -> dict[str, str]:
+    """Every file under DIRECTORY, by relative path, with its contents."""
+    return {
+        str(path.relative_to(directory)): path.read_text(encoding="utf-8")
+        for path in pathlib.Path(directory).rglob("*")
+        if path.is_file()
+    }
 
 
 def script_function(name: str) -> str:
@@ -289,11 +317,44 @@ class ListenTokenTest(unittest.TestCase):
             self.assertIn("env_file: .env", file.read())
 
     def test_the_metrics_switch_is_the_operators_to_change(self) -> None:
-        env, _ = first_secrets(rendered(""))
-        self.assertIn("\nRELAY_METRICS_UNAUTHENTICATED=1\n", env)
         # An `environment` entry would override the operator's .env.
         with open(os.path.join(ROOT, "deploy", "relay", "compose.yml"), encoding="utf-8") as file:
             self.assertNotRegex(file.read(), r"(?m)^\s*RELAY_METRICS_(UNAUTHENTICATED|TOKEN\w*):")
+
+    def test_a_new_relay_serves_metrics_only_to_its_token(self) -> None:
+        tokens = set()
+        for listen_token in ("open", LISTEN_TOKEN):
+            env, login, metrics = first_files(rendered("", listen_token))
+            self.assertIn("\nRELAY_METRICS_TOKEN_FILE=/metrics/token\n", env)
+            self.assertNotIn("UNAUTHENTICATED", env)
+            self.assertRegex(metrics, r"\A[A-Za-z0-9]{32,43}\n\Z")
+            self.assertNotIn(metrics.strip(), env + login)
+            tokens.add(metrics)
+        self.assertEqual(len(tokens), 2)
+
+    def test_running_setup_again_changes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            write_secrets(rendered("", LISTEN_TOKEN), directory)
+            before = files_in(directory)
+            self.assertEqual(set(before), {".env", "login.txt", os.path.join("metrics", "token")})
+            write_secrets(rendered("", LISTEN_TOKEN), directory)
+            self.assertEqual(files_in(directory), before)
+
+    def test_an_older_relay_keeps_its_env(self) -> None:
+        legacy = {".env": "RELAY_DASHBOARD_TOKEN=old\nRELAY_METRICS_UNAUTHENTICATED=1\n"}
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, ".env").write_text(legacy[".env"], encoding="utf-8")
+            write_secrets(rendered("", LISTEN_TOKEN), directory)
+            self.assertEqual(files_in(directory), legacy)
+
+    def test_a_token_already_there_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            token = pathlib.Path(directory, "metrics", "token")
+            token.parent.mkdir()
+            token.write_text("the operator's own token\n", encoding="utf-8")
+            write_secrets(rendered(""), directory)
+            self.assertEqual(token.read_text(encoding="utf-8"), "the operator's own token\n")
+            self.assertIn("\nRELAY_METRICS_TOKEN_FILE=/metrics/token\n", files_in(directory)[".env"])
 
     def test_create_droplet_makes_a_token_unless_open(self) -> None:
         with open(CREATE_DROPLET, encoding="utf-8") as file:
