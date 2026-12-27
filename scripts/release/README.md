@@ -738,7 +738,7 @@ and the **Source and script checks** job whenever code, a script, a workflow or
 a skill helper changed. A script no native job runs or crate test reads, or a
 workflow other than `ci.yml`, starts no native job on a pull request; release
 inputs (`scripts/release`, `release.yml`, `nix.yml`, `.github/actions`) run them
-on main and in the merge queue, since a merge changing them publishes a beta
+on main, since a merge changing them publishes a beta
 (`scripts/ci-changes.sh` decides all of these).
 
 Fork PR execution uses GitHub-hosted runners and read-only permissions. GitHub
