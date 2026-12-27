@@ -694,6 +694,11 @@ the app names the task in `SHEPRD_CHAT_TASK`, which has it report the same way.
 - When a question has waited 15 seconds for the person (at most 8 times), and
   when a turn or the agent fails. Stopping the worker is reported too.
 
+A finished worker's report also says what its checks prove
+(`sheprd_chat_protocol::proof`): which tests, lints, and builds it ran on the
+code as it stands and how they ended, or that it ran none since its last edit.
+Sheprd reads that from the commands themselves, not from what the worker says.
+
 The report quotes up to 3,000 characters of the worker's last reply and reaches
 the parent as a prompt marked as another agent's. It says that the person did
 not write it and that it approves nothing. Reports that arrive while the parent
