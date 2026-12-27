@@ -57,6 +57,24 @@ fn a_short_spike_only_waits_for_its_end() {
 }
 
 #[test]
+fn the_average_covers_the_time_asked_for_and_no_more() {
+    let (mut watch, cpu) = reading(Some(0.));
+    let mut now = Instant::now();
+    watch.watch(40, 11, now);
+    assert_eq!(run(&mut watch, &mut now, 1), None);
+    *cpu.lock().unwrap() = Some(90.);
+    assert_eq!(run(&mut watch, &mut now, 1), None);
+    // 30% over the 15 seconds read, but 41% over the last 11.
+    *cpu.lock().unwrap() = Some(0.);
+    assert_eq!(run(&mut watch, &mut now, 1), None);
+    let news = run(&mut watch, &mut now, 1);
+    let Some(CpuNews::Fell { average, .. }) = news else {
+        panic!("{news:?}");
+    };
+    assert_eq!(average, 8, "one second of 90% in 11");
+}
+
+#[test]
 fn use_that_cannot_be_read_is_not_idle() {
     let (mut watch, cpu) = reading(None);
     let mut now = Instant::now();

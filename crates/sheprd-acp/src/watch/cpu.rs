@@ -48,8 +48,10 @@ struct Waiting {
     seconds: u32,
     since: Instant,
     next: Instant,
-    /// The newest readings, as many as cover `seconds`.
-    readings: VecDeque<f32>,
+    /// When the last reading was taken, from which the next one covers.
+    read: Instant,
+    /// The newest readings that cover `seconds`, each with the time it does.
+    readings: VecDeque<(Duration, f32)>,
     /// What the rail shows, and since when.
     shown: Option<(Instant, Option<u8>)>,
 }
@@ -74,6 +76,7 @@ impl CpuWatch {
             seconds: seconds.clamp(*SECONDS.start(), *SECONDS.end()),
             since: now,
             next: now + EVERY,
+            read: now,
             readings: VecDeque::new(),
             shown: None,
         });
@@ -134,6 +137,8 @@ impl Waiting {
     /// Takes one reading; the news that ends the watch, if any.
     fn take(&mut self, reading: Option<f32>, now: Instant) -> Option<CpuNews> {
         let reading = reading.filter(|percent| percent.is_finite());
+        let span = now.saturating_duration_since(self.read);
+        self.read = now;
         if self
             .shown
             .is_none_or(|(at, _)| now.saturating_duration_since(at) >= SHOW)
@@ -147,15 +152,14 @@ impl Waiting {
             self.readings.clear();
             return busy;
         };
-        let wanted = u64::from(self.seconds).div_ceil(EVERY.as_secs()) as usize;
-        self.readings.push_back(reading);
-        while self.readings.len() > wanted {
-            self.readings.pop_front();
-        }
+        self.readings.push_back((span, reading));
         let below = f32::from(self.below);
-        let average = self.readings.iter().sum::<f32>() / self.readings.len() as f32;
+        let average = self.average();
         // A computer busy again is not free, whatever the average says.
-        if self.readings.len() == wanted && average < below && reading < below {
+        if let Some(average) = average
+            && average < below
+            && reading < below
+        {
             return Some(CpuNews::Fell {
                 // Rounded down, as 39.6% must not read as 40% under 40%.
                 average: average.clamp(0., 100.) as u8,
@@ -164,6 +168,30 @@ impl Waiting {
             });
         }
         busy
+    }
+
+    /// The average over the last `seconds`, dropping what is older; `None`
+    /// until the readings cover them. A reading that began before them
+    /// counts for its part within.
+    fn average(&mut self) -> Option<f32> {
+        let window = Duration::from_secs(self.seconds.into());
+        let mut left = window;
+        let mut sum = 0.;
+        let mut used = 0;
+        for (span, percent) in self.readings.iter().rev() {
+            let part = left.min(*span);
+            sum += percent * part.as_secs_f32();
+            left -= part;
+            used += 1;
+            if left.is_zero() {
+                break;
+            }
+        }
+        if !left.is_zero() {
+            return None;
+        }
+        self.readings.drain(..self.readings.len() - used);
+        Some(sum / window.as_secs_f32())
     }
 }
 
