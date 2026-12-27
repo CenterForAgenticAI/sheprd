@@ -234,9 +234,10 @@ fn cmd_serve(args: &[String]) -> Result<(), String> {
         None
     };
 
-    signals::wait_for_shutdown();
-    drop(http_handle);
-    handle.shutdown();
+    signals::serve_until_shutdown(move || {
+        drop(http_handle);
+        handle.shutdown();
+    });
     Ok(())
 }
 

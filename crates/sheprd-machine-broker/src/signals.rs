@@ -8,17 +8,23 @@
 
 #![allow(unsafe_code)]
 
-/// Waits until `SIGINT`, `SIGTERM`, or non-ignored `SIGHUP` arrives.
+/// Waits until `SIGINT`, `SIGTERM`, or non-ignored `SIGHUP` arrives, then runs
+/// `cleanup`.
 ///
-/// On macOS, pumps the main run loop so `sheprd-vm` XPC replies delivered on
-/// `DispatchQueue::main()` continue to run until a shutdown signal stops it.
-pub(crate) fn wait_for_shutdown() {
+/// On macOS this pumps the main run loop until `cleanup` returns, not only
+/// until the signal: releasing a disposable machine stops it through
+/// `sheprd-vm`, whose XPC replies arrive on `DispatchQueue::main()`.
+pub(crate) fn serve_until_shutdown(cleanup: impl FnOnce() + Send + 'static) {
     #[cfg(unix)]
-    unix::wait_for_shutdown();
+    unix::serve_until_shutdown(cleanup);
 
     #[cfg(not(unix))]
-    loop {
-        std::thread::park();
+    {
+        // Held, not dropped: it owns the running servers.
+        let _cleanup = cleanup;
+        loop {
+            std::thread::park();
+        }
     }
 }
 
@@ -237,7 +243,7 @@ mod unix {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn wait_for_shutdown() {
+    pub(super) fn serve_until_shutdown(cleanup: impl FnOnce() + Send + 'static) {
         use std::sync::{Arc, atomic::AtomicBool};
 
         #[link(name = "CoreFoundation", kind = "framework")]
@@ -256,12 +262,23 @@ mod unix {
         // SAFETY: Apple CoreFoundation documents `CFRunLoopStop` as thread-safe.
         unsafe impl Send for SendRunLoop {}
         impl SendRunLoop {
-            /// Takes `self` whole: a closure naming only the field would
-            /// capture the raw pointer, which is not `Send`.
-            fn stop(self) {
+            fn stop(&self) {
                 // SAFETY: the main run loop lives as long as the process, and
                 // `CFRunLoopStop` wakes it safely from any thread.
                 unsafe { CFRunLoopStop(self.0) };
+            }
+        }
+
+        /// Ends the main run loop when dropped, so a panic in the cleanup or a
+        /// thread that never started cannot leave the process pumping forever.
+        struct StopMain {
+            run_loop: SendRunLoop,
+            stopped: Arc<AtomicBool>,
+        }
+        impl Drop for StopMain {
+            fn drop(&mut self) {
+                self.stopped.store(true, Ordering::Release);
+                self.run_loop.stop();
             }
         }
 
@@ -280,12 +297,15 @@ mod unix {
         };
 
         let stopped = Arc::new(AtomicBool::new(false));
-        let stopped_bg = Arc::clone(&stopped);
-        // SAFETY: `CFRunLoopGetMain` returns the process's main CFRunLoop.
-        let main_rl = SendRunLoop(unsafe { CFRunLoopGetMain() });
-        let _ = std::thread::Builder::new()
+        let stop_main = StopMain {
+            // SAFETY: `CFRunLoopGetMain` returns the process's main CFRunLoop.
+            run_loop: SendRunLoop(unsafe { CFRunLoopGetMain() }),
+            stopped: Arc::clone(&stopped),
+        };
+        let spawned = std::thread::Builder::new()
             .name("machine-broker-signals".to_owned())
             .spawn(move || {
+                let _stop_main = stop_main;
                 let code = watcher.wait_code();
                 tracing::info!(
                     signal = signal_name(code),
@@ -293,12 +313,14 @@ mod unix {
                 );
                 // Drop watcher to restore default dispositions for a second signal.
                 drop(watcher);
-                stopped_bg.store(true, Ordering::Release);
-                main_rl.stop();
+                cleanup();
             });
+        if let Err(error) = spawned {
+            tracing::error!(%error, "Could not watch for shutdown signals; stopping");
+        }
 
         while !stopped.load(Ordering::Acquire) {
-            // SAFETY: pumps the main run loop in bounded slices while awaiting shutdown.
+            // SAFETY: pumps the main run loop in bounded slices until cleanup is done.
             unsafe {
                 CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, 0);
             }
@@ -306,7 +328,7 @@ mod unix {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub(super) fn wait_for_shutdown() {
+    pub(super) fn serve_until_shutdown(cleanup: impl FnOnce() + Send + 'static) {
         let watcher = match Watcher::install() {
             Ok(watcher) => watcher,
             Err(error) => {
@@ -322,5 +344,6 @@ mod unix {
             "Received shutdown signal; stopping machine broker"
         );
         drop(watcher);
+        cleanup();
     }
 }
