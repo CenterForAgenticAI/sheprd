@@ -327,7 +327,7 @@ fn install_signal_quit(cx: &mut App) {
         cx.spawn(async move |cx| {
             if let Ok(signal) = rx.recv().await {
                 tracing::info!(%signal, "Received shutdown signal; quitting");
-                let _ = cx.update(crate::machine::request_signal_quit);
+                cx.update(crate::machine::request_signal_quit);
             }
         })
         .detach();
