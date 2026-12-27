@@ -40,8 +40,6 @@ chat-status-exited = Завершён
 # например "12s".
 chat-status-elapsed = { $status } { $elapsed }
 chat-needs-input = Нужен ввод
-# $count — сколько окон показывает этот чат.
-chat-watching = смотрят: { $count }
 chat-reconnecting = Переподключение…
 # Показывается в заголовке, пока сохранённая или кэшированная расшифровка
 # догоняет живой поток.
