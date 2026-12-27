@@ -113,3 +113,23 @@ teleport-files-truncated = Showing the first 64 eligible files.
 teleport-files-limit = Select fewer files to stay within 8 MiB.
 teleport-choose-project = Several projects match. Choose where to create the worktree.
 teleport-change-host = Change host
+
+# Why a worktree an agent asked to move by itself stays where it is. $host is
+# a device's name.
+teleport-stay-off = Automatic moves are off. The person can allow them in Settings > General > Automatic moves.
+teleport-stay-history = The record of earlier automatic moves cannot be read or saved, so nothing moves. The person can quit Sheprd and delete automatic-moves.json from its state folder to start a new one.
+teleport-stay-cooldown = This worktree moved automatically a short time ago. It can move again in { $minutes ->
+    [one] { $minutes } minute
+   *[other] { $minutes } minutes
+}.
+teleport-stay-daily-limit = This worktree already moved automatically { $moves ->
+    [one] { $moves } time
+   *[other] { $moves } times
+} in the last 24 hours.
+teleport-stay-source-unknown = The load of this device is not known yet.
+teleport-stay-source-not-busy = This device is not busy, so the worktree stays here.
+teleport-stay-no-allowed-host = No other device that is allowed for automatic moves can take this worktree now.
+teleport-stay-target-unknown = The load of the allowed devices is not known yet.
+teleport-stay-no-clear-gain = No allowed device has clearly more room than this one.
+teleport-stay-would-return = { $host } has room, but this worktree already moved to or from it automatically in the last 24 hours.
+teleport-stay-host-taken = { $host } has room, but other worktrees just moved there. Try again in a few minutes.

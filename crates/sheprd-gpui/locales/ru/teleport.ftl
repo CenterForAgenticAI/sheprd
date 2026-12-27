@@ -113,3 +113,25 @@ teleport-files-truncated = Показаны первые 64 подходящих
 teleport-files-limit = Выберите меньше файлов, чтобы уложиться в 8 МиБ.
 teleport-choose-project = Подходят несколько проектов. Выберите, где создать рабочее дерево.
 teleport-change-host = Сменить хост
+
+# Why a worktree an agent asked to move by itself stays where it is. $host is
+# a device's name.
+teleport-stay-off = Автоматические перемещения выключены. Пользователь может разрешить их в «Настройки > Общие > Автоматические перемещения».
+teleport-stay-history = Историю автоматических перемещений не удаётся прочитать или сохранить, поэтому ничего не перемещается. Чтобы начать новую, пользователь может закрыть Sheprd и удалить automatic-moves.json из его папки состояния.
+teleport-stay-cooldown = Этот worktree недавно переместился автоматически. Снова он сможет переместиться через { $minutes ->
+    [one] { $minutes } минуту
+    [few] { $minutes } минуты
+   *[other] { $minutes } минут
+}.
+teleport-stay-daily-limit = За последние 24 часа этот worktree уже переместился автоматически { $moves ->
+    [one] { $moves } раз
+    [few] { $moves } раза
+   *[other] { $moves } раз
+}.
+teleport-stay-source-unknown = Нагрузка этого устройства пока неизвестна.
+teleport-stay-source-not-busy = Это устройство не загружено, поэтому worktree остаётся здесь.
+teleport-stay-no-allowed-host = Ни одно другое устройство, разрешённое для автоматических перемещений, сейчас не может принять этот worktree.
+teleport-stay-target-unknown = Нагрузка разрешённых устройств пока неизвестна.
+teleport-stay-no-clear-gain = Ни на одном разрешённом устройстве нет заметно большего запаса ресурсов, чем на этом.
+teleport-stay-would-return = На { $host } есть запас ресурсов, но за последние 24 часа этот worktree уже автоматически перемещался туда или оттуда.
+teleport-stay-host-taken = На { $host } есть запас ресурсов, но туда только что переместились другие worktree. Повторите попытку через несколько минут.

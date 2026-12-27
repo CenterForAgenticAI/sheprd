@@ -100,6 +100,37 @@ When `origin` is on GitHub and the destination cannot reach it by itself, the re
 
 Once the destination is ready, the source workspace's programs stop: its tabs are replaced by one idle `teleported` shell tab, its Herdr 2 and tmux terminals end and their tabs close, and the checkout stays. The row gets a teleport icon, and its menu offers **Go to teleported copy** and **Clear teleported mark**. The copy on the destination offers **Teleport back**. Before work returns, the original checkout's current state is saved to `refs/herdr-teleport/backup/...`.
 
+## Automatic moves
+
+You can allow agents to move their own worktree to a less busy device without asking. The permission and its limits are in place; the command an agent uses to move is not in Sheprd yet, so turning this on moves nothing today.
+
+It is off until you change both settings in **Settings > General > Automatic moves**:
+
+- **Allow automatic moves** turns it on.
+- **Devices worktrees may move to** lists the devices work may go to. None is allowed until you turn it on, and work comes back to this computer only when this computer is on too.
+
+In `config-gpui.local.toml` these are `auto_moves` and `auto_move_hosts` under `[teleport]`. Devices are named by the IDs `sheprd host list` prints, with `local` for this computer:
+
+```toml
+[teleport]
+auto_moves = true
+auto_move_hosts = ["ssh:0123456789abcdef0123456789abcdef", "local"]
+```
+
+Only you can grant this. `sheprd config set` and `sheprd config unset` refuse these keys whoever runs them, because a command cannot tell an agent from you. That stops an agent from allowing itself with a command; it is not a sandbox. An agent with a shell runs as you and can still edit the file directly, as it can any other file of yours.
+
+An allowed worktree still stays where it is when:
+
+- its device is not busy, with at least a quarter of the cores idle,
+- no allowed device has at least two more cores of room than its own,
+- the load of its device, or of every allowed one, is not known,
+- it moved automatically in the last hour, or three times in the last 24 hours,
+- the device with room is one it automatically moved to or from in the last 24 hours, so work does not go back and forth,
+- two worktrees automatically moved to that device in the last 10 minutes, before their work shows in its load,
+- the record of earlier automatic moves cannot be read or saved.
+
+Room is counted as in Smart Dispatch below, without the preference for the device on screen or for the ones you used before. Moves you make yourself count towards none of these limits. A worktree is recognised on every device by its repository and branch, so renaming its branch starts its limits again.
+
 ## Smart Dispatch
 
 When more than one host is connected, the **New worktree** dialog and the **New workspace** dialog for a Git checkout offer a host for the new checkout. The three hosts with the most room are tiles, best first; every other host opens from the **Other** field. The host the window shows stays chosen until you pick another, so Enter still creates where it always did.

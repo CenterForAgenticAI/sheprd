@@ -567,6 +567,14 @@ impl CoreTerminals {
         self.infos_of(host).map_or(0, Infos::working)
     }
 
+    /// Whether an attempt to reach `host`'s core is under way.
+    pub(crate) fn connecting(&self, host: &Host) -> bool {
+        matches!(
+            self.hub_of(host).map(Hub::state),
+            Some(State::Connecting(_))
+        )
+    }
+
     /// Whether `host` was found to have no herdr-core installed, so new
     /// tabs there stay with its Herdr.
     pub(crate) fn lacks_core(&self, host: &Host) -> bool {

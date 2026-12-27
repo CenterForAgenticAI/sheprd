@@ -22,6 +22,7 @@ mod display;
 mod fleet;
 mod host_calls;
 mod host_pause_tag;
+mod host_rank;
 mod language;
 mod library;
 mod links;

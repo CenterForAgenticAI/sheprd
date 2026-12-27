@@ -6,6 +6,7 @@ use super::{Page, WorkspaceMenuAction, workspace::popover::Label};
 use crate::browser::{Location, Scope, Store, TabId};
 use crate::{
     SheprdWindow,
+    control::protocol::hosts::TeleportBlock,
     teleport::{
         Follow, Host, HostRepositories, Keeping, Mark, Place, Retired, Source, Teleport, host_for,
         open_repositories,
@@ -23,14 +24,52 @@ impl SheprdWindow {
         let Some(target) = &self.menu.target else {
             return false;
         };
+        self.teleport_source_block(self.selected_endpoint, target.can_delete())
+            .is_none()
+    }
+
+    /// Why work in a checkout on the host at `source` cannot teleport to any
+    /// host, `linked` telling a worktree from a main checkout.
+    pub(crate) fn teleport_source_block(
+        &self,
+        source: usize,
+        linked: bool,
+    ) -> Option<TeleportBlock> {
         // Host scripts need a POSIX client; see `sheprd_client::run_script`.
-        cfg!(any(target_os = "linux", target_os = "macos"))
-            && target.can_delete()
-            && self
-                .teleport
-                .as_ref()
-                .is_none_or(|teleport| !teleport.moving())
-            && host_for(&self.endpoints[self.selected_endpoint].connection.target).is_ok()
+        if !cfg!(any(target_os = "linux", target_os = "macos")) {
+            Some(TeleportBlock::Unsupported)
+        } else if !linked {
+            Some(TeleportBlock::NotLinkedWorktree)
+        } else if host_for(&self.endpoints[source].connection.target).is_err() {
+            Some(TeleportBlock::SourceNotScriptable)
+        } else if self
+            .teleport
+            .as_ref()
+            .is_some_and(|teleport| teleport.moving())
+        {
+            Some(TeleportBlock::Moving)
+        } else {
+            None
+        }
+    }
+
+    /// Every enabled host work on the one at `source`, which scripts reach as
+    /// `from`, could move to, connected or not: Teleport reaches each over
+    /// its own SSH. The same machine listed twice is one host.
+    pub(crate) fn teleport_destinations(&self, source: usize, from: &Host) -> Vec<(usize, Host)> {
+        let mut hosts: Vec<(usize, Host)> = Vec::new();
+        for (index, endpoint) in self.endpoints.iter().enumerate() {
+            if index == source || !endpoint.enabled {
+                continue;
+            }
+            let Ok(host) = host_for(&endpoint.connection.target) else {
+                continue;
+            };
+            if host != *from && !hosts.iter().any(|(_, known)| *known == host) {
+                hosts.push((index, host));
+            }
+        }
+        hosts
     }
 
     /// The menu's Teleport rows: where the work went once it moved away,
@@ -194,22 +233,13 @@ impl SheprdWindow {
             core_tabs: moving.iter().map(|(_, panes)| panes.clone()).collect(),
             terminals: self.config.terminal_backend,
         };
-        // Every enabled host, connected or not: Teleport reaches each over its
-        // own SSH. A connected host's snapshot saves a round trip; the others
-        // are read through their CLI. The same machine listed twice is one host.
-        let mut hosts: Vec<HostRepositories> = Vec::new();
-        for (index, endpoint) in self.endpoints.iter().enumerate() {
-            if index == self.selected_endpoint || !endpoint.enabled {
-                continue;
-            }
-            let Ok(host) = host_for(&endpoint.connection.target) else {
-                continue;
-            };
-            if host == source.place.host || hosts.iter().any(|known| known.place.host == host) {
-                continue;
-            }
-            hosts.push(self.teleport_host(index, host));
-        }
+        // A connected host's snapshot saves a round trip; the others are read
+        // through their CLI.
+        let hosts: Vec<HostRepositories> = self
+            .teleport_destinations(self.selected_endpoint, &source.place.host)
+            .into_iter()
+            .map(|(index, host)| self.teleport_host(index, host))
+            .collect();
         let label = target.label.clone();
         self.menu.page = Some(Page::Teleport);
         self.menu.error = None;

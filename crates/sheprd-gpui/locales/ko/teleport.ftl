@@ -87,3 +87,17 @@ teleport-files-truncated = 복사 가능한 파일 중 처음 64개만 표시합
 teleport-files-limit = 8 MiB를 넘지 않도록 선택한 파일을 줄이세요.
 teleport-choose-project = 일치하는 프로젝트가 여러 개입니다. 워크트리를 만들 위치를 선택하세요.
 teleport-change-host = 호스트 변경
+
+# Why a worktree an agent asked to move by itself stays where it is. $host is
+# a device's name.
+teleport-stay-off = 자동 이동이 꺼져 있습니다. 사용자가 설정 > 일반 > 자동 이동에서 허용할 수 있습니다.
+teleport-stay-history = 이전 자동 이동 기록을 읽거나 저장할 수 없어 아무것도 옮기지 않습니다. 사용자가 Sheprd를 종료하고 상태 폴더에서 automatic-moves.json을 삭제하면 새로 시작할 수 있습니다.
+teleport-stay-cooldown = 이 워크트리는 조금 전에 자동으로 이동했습니다. { $minutes }분 후에 다시 이동할 수 있습니다.
+teleport-stay-daily-limit = 이 워크트리는 지난 24시간 동안 이미 자동으로 { $moves }번 이동했습니다.
+teleport-stay-source-unknown = 이 기기의 부하를 아직 알 수 없습니다.
+teleport-stay-source-not-busy = 이 기기는 바쁘지 않으므로 워크트리가 여기에 남습니다.
+teleport-stay-no-allowed-host = 자동 이동이 허용된 다른 기기 중 지금 이 워크트리를 받을 수 있는 것이 없습니다.
+teleport-stay-target-unknown = 허용된 기기의 부하를 아직 알 수 없습니다.
+teleport-stay-no-clear-gain = 이 기기보다 여유가 확실히 많은 허용된 기기가 없습니다.
+teleport-stay-would-return = { $host }에 여유가 있지만, 이 워크트리는 지난 24시간 안에 이미 그 기기로 또는 그 기기에서 자동으로 이동했습니다.
+teleport-stay-host-taken = { $host }에 여유가 있지만, 다른 워크트리가 방금 그곳으로 이동했습니다. 몇 분 후에 다시 시도하세요.

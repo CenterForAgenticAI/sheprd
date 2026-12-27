@@ -10,6 +10,7 @@ use crate::sidebar::hosted::project_groups::Groups;
 pub(crate) struct Stores {
     agent_skill: crate::agent_skill::AgentSkill,
     app_rename: crate::app_rename::AppRename,
+    automatic_moves: crate::teleport::auto::History,
     browser_tabs: crate::browser::Store,
     cached_checkouts: crate::core_terminals::CachedCheckouts,
     capacity: crate::capacity::Capacity,
@@ -64,6 +65,7 @@ impl Stores {
         Ok(Self {
             agent_skill: read(personal, crate::agent_skill::AgentSkill::load),
             app_rename: read(personal, crate::app_rename::AppRename::load),
+            automatic_moves: read(personal, crate::teleport::auto::History::load),
             browser_tabs,
             cached_checkouts: read(personal, crate::core_terminals::CachedCheckouts::load),
             capacity: read(personal, crate::capacity::Capacity::load),
@@ -112,6 +114,7 @@ impl Stores {
         self.palette_frecency.install(cx);
         self.project_groups.install(cx);
         self.dispatch_history.install(cx);
+        self.automatic_moves.install(cx);
         self.worktree_landing.install(cx);
         self.chat_modes.install(cx);
         self.chat_drafts.install(cx);

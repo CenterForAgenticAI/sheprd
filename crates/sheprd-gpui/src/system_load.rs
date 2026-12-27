@@ -441,6 +441,8 @@ struct Monitor {
 
 /// Every sampled host's reading, keyed by host.
 pub(crate) struct SystemLoad {
+    /// Until when a command has every host sampled, shown or not.
+    demand: Option<Instant>,
     /// Which window's wish [`GPU`] holds.
     id: u64,
     monitors: HashMap<Host, Monitor>,
@@ -454,6 +456,7 @@ impl Default for SystemLoad {
     fn default() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
+            demand: None,
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             monitors: HashMap::new(),
             pending: false,
@@ -475,6 +478,15 @@ impl SystemLoad {
         self.monitors.get(host).map(|monitor| &monitor.reading)
     }
 
+    /// Has every host sampled until `until`, for a command that ranks them.
+    pub fn demand(&mut self, until: Instant) {
+        self.demand = Some(self.demand.map_or(until, |known| known.max(until)));
+    }
+
+    pub fn demanded(&self, now: Instant) -> bool {
+        self.demand.is_some_and(|until| now < until)
+    }
+
     /// Records `sample` for `host` as if its worker had answered; no worker
     /// is started for it.
     #[cfg(any(test, feature = "integration-test"))]
@@ -484,6 +496,16 @@ impl SystemLoad {
             .or_default()
             .reading
             .apply(&Ok(sample));
+    }
+
+    /// Records that `host`'s latest sample failed, as its worker would.
+    #[cfg(test)]
+    pub fn fail(&mut self, host: Host, error: crate::Error) {
+        self.monitors
+            .entry(host)
+            .or_default()
+            .reading
+            .apply(&Err(error));
     }
 
     /// Samples exactly `hosts` (at most [`HOST_LIMIT`]): starts workers for

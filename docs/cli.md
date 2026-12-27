@@ -367,6 +367,7 @@ not take it either.
 | --- | --- |
 | `host [list]`, `host select ID` | The window's hosts, with their tags and, for an SSH or cloud host whose own Sheprd offers a newer release, that release (`update` in `--json`); show another one |
 | `host calls` | How many SSH commands each part of the app ran on each host, busiest first: in about the last minute, since Sheprd started, and how many of those got no connection (refused, timed out, or given up) or opened one of their own instead of sharing one, so whether they connected is unknown. A part is named by the source file that asked, such as `gpui/chat/link`; a host's addresses are added up. Counts are the whole app's, kept in memory only, and say nothing about what the commands did. Port forwards, host key checks, and the remote control daemon's own connections are not counted. Exits 4 when there were none |
+| `host rank` | The hosts your worktree could move to, best first, by the score Smart Dispatch uses: spare cores (from the 5 minute load average, else the CPU share), less what the agents working there, a missing repository, and tight memory cost. `>` marks the host your worktree is on, whichever host the window shows. Each host has its score, spare cores, CPU, cores, load, memory, working agents, whether it has the repository (`present`, `missing`, `unknown`), and whether Teleport could take the work there, with the reason when not (`teleport_block` in `--json`: `own_host`, `unsupported`, `not_linked_worktree`, `source_not_scriptable`, `moving`, `paused`, `not_scriptable`, `same_machine`, `offline`). Load is otherwise read only while Sheprd shows it, so the command has every host sampled and waits up to 10 seconds. A host still not sampled has `sampled: false` and no score or load, and comes after those with one: that does not mean it is idle. Offline and paused hosts have no score and come last. Only reads: nothing moves. Works from a terminal on this computer, not through the shim on an SSH host |
 | `host mute\|unmute [HOST]` | Silence a host's notifications as a whole, or let them through again, by ID or label; absent, your host. Works while it is offline |
 | `host pause\|resume HOST \| --tag TAG \| --all` | Pause a saved SSH or cloud host by ID or label, as its menu header's power switch does, every saved host carrying `TAG`, as a sidebar tag section's pause button does, or with `--all` every saved remote host while leaving Local connected, as the sidebar heading's **Pause all but local** button and Local's context menu do: each stays listed, greyed, but Sheprd disconnects from it until it is resumed; its own Herdr and terminals keep running. `host list` shows it as `disabled`. Exits 5 when no host carries `TAG`, or 8 for this computer, a WSL distribution, a tag with no pausable hosts, or `--all` when no remote host can be paused |
 | `host tag ID [TAG...]` | Replace the tags that group a host in the sidebar and on paired phones; with no tags, clear them. Each computer's daemon keeps its own tags, so a host away gets the edit once it is back |
@@ -442,6 +443,11 @@ not take it either.
 | `integrations install-skill` | Install the agent skill (no app needed) |
 | `logs [--lines N] [--path]` | The app's log (no app needed) |
 | `diagnostics bundle PATH` | A redacted report for a bug, with the newest crash reports (no app needed) |
+
+`config set` and `config unset` refuse the `[teleport]` keys (`auto_moves`,
+`auto_move_hosts`), whoever runs them: only the person lets agents [move
+worktrees by themselves](../website/docs/teleport.md#automatic-moves), in
+**Settings > General > Automatic moves**. `config get` still reads them.
 
 Find a setting by what it does, then use its dotted key with `config get` or
 `config set`. Search looks only at keys and descriptions, so a query never
@@ -1693,7 +1699,7 @@ requests keep their original flat form (`browser.open`, `browser.reload`,
 `"via": {"mcp": {"client": NAME, "session": ID}}`, in its `caller` or, for
 `browser.feedback`, beside `pane_id`; `session` (at most 64 ASCII letters,
 digits, and `-`) owns the virtual machines the client reserves. `status`
-reports the protocol version, currently 37. Requests and responses are bounded to 256 KiB, a request that
+reports the protocol version, currently 40. Requests and responses are bounded to 256 KiB, a request that
 waits says for how long (at most 600 seconds), and the app answers at most a
 few requests at a time.
 
