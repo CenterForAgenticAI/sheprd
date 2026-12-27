@@ -123,6 +123,40 @@ fn composing_past_the_edge_keeps_the_candidates_on_the_field(cx: &mut gpui::Test
 }
 
 #[gpui::test]
+fn the_candidate_window_stays_on_the_field_when_the_platform_asks_mid_composition(
+    cx: &mut gpui::TestAppContext,
+) {
+    // macOS asks for the candidate window's place right after setMarkedText,
+    // before the next frame relaid the field, so the laid-out carets are gone;
+    // the answer must still be a real rectangle on the field rather than
+    // nothing, which the platform reads as the screen's origin. The compose
+    // and the query share one update so the harness does not relay the field
+    // between them, and the query really takes the on-demand shaping path.
+    let (input, cx) = field(cx);
+    let (place, bounds) = cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "s", Some(1..1), window, cx);
+            assert!(
+                input.layout.is_none(),
+                "the field was relaid before the query"
+            );
+            let place = input
+                .bounds_for_range(0..1, Bounds::default(), window, cx)
+                .unwrap();
+            assert!(input.layout.is_some(), "the next query would shape again");
+            (place, input.bounds.unwrap())
+        })
+    });
+    assert!(place.left() >= bounds.left(), "{place:?} in {bounds:?}");
+    assert!(place.right() <= bounds.right(), "{place:?} in {bounds:?}");
+    assert!(place.right() > place.left());
+    assert_eq!(
+        (place.top(), place.bottom()),
+        (bounds.top(), bounds.bottom())
+    );
+}
+
+#[gpui::test]
 fn deletion_and_arrows_step_over_whole_grapheme_clusters(cx: &mut gpui::TestAppContext) {
     // A Hangul syllable spelled as conjoining jamo, and an accented letter.
     let (input, cx) = field(cx);
