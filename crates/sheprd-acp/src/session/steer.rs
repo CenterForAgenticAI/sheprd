@@ -217,8 +217,7 @@ impl<R: FnMut(Update)> Session<R> {
             && !(self.steers_now() && self.runs_command(&next.text))
             && self.waits_for_plan()
         {
-            self.send_after_plan(id);
-            return Ok(());
+            return self.send_after_plan(receipt, id);
         }
         next.held = false;
         // An attempted steer may retain the exact prepared bytes even when

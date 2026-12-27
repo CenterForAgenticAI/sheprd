@@ -55,9 +55,9 @@ pub(in crate::session) struct Plan {
     pub(in crate::session) last: Option<Reading>,
     /// A `/budget` command that needs the reading under way.
     pub(super) waiting: Option<(CommandId, Option<Edit>)>,
-    /// Queued prompts to send now once the plan is read. Holding the queue
-    /// forgets them.
-    pub(in crate::session) sending: Vec<CommandId>,
+    /// Queued prompts to send now once the plan is read, each after the
+    /// command that asked. Holding or recovering the queue forgets them.
+    pub(in crate::session) sending: Vec<(CommandId, CommandId)>,
 }
 
 impl Default for Plan {
@@ -222,12 +222,20 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Sends queued prompt `id` now, as asked during a turn, once the plan
-    /// is read.
-    pub(in crate::session) fn send_after_plan(&mut self, id: CommandId) {
-        if self.budget.plan.sending.contains(&id) {
-            return;
+    /// is read. The receipt is saved first: once acknowledged, the command
+    /// never releases the prompt again, even when a restart comes before the
+    /// reading and recovers it held.
+    pub(in crate::session) fn send_after_plan(
+        &mut self,
+        receipt: CommandId,
+        id: CommandId,
+    ) -> Result<(), Rejection> {
+        self.save_queue(&self.transcript.queued.clone(), Some(receipt))?;
+        let sending = &mut self.budget.plan.sending;
+        if sending.iter().any(|(_, waiting)| *waiting == id) {
+            return Ok(());
         }
-        self.budget.plan.sending.push(id);
+        sending.push((receipt, id));
         self.notice(
             NoticeLevel::Info,
             format!(
@@ -235,6 +243,7 @@ impl<R: FnMut(Update)> Session<R> {
                 self.config.agent
             ),
         );
+        Ok(())
     }
 
     pub(in crate::session) fn poll_plan(&mut self, now: Instant) {
@@ -247,10 +256,12 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some((id, edit)) = command {
             self.change_budget(id, edit);
         }
-        for id in sending {
+        // A chat handed to another computer since sends nothing here.
+        let sending = sending.into_iter().filter(|_| !self.transcript.read_only);
+        for (receipt, id) in sending.collect::<Vec<_>>() {
             // The turn's end may have sent it already, and one held at the
             // cap says so itself, for all of them.
-            if self.send_now(CommandId::random(), id) == Err(Rejection::NotReady) {
+            if self.send_now(receipt, id) == Err(Rejection::NotReady) {
                 break;
             }
         }

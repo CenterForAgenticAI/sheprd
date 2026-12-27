@@ -423,3 +423,80 @@ fn stopping_the_turn_forgets_a_send_now_that_still_waits() {
     assert!(row.held && !row.steered);
     assert_eq!(*h.prompts.borrow(), ["one"]);
 }
+
+/// Sends command `id` again, as a client does that saw no answer to it.
+fn retry(h: &mut Harness, id: CommandId, command: Command) {
+    let messages = h.subscribe(17, true, None);
+    h.input(Input::Command {
+        conn: ConnId(17),
+        id,
+        command,
+    });
+    assert!(
+        drain(&messages)
+            .iter()
+            .any(|m| matches!(m, ServerMessage::Ack { id: ack, rejected: None } if *ack == id))
+    );
+    h.input(Input::Detach(ConnId(17)));
+}
+
+#[test]
+fn a_send_now_repeated_after_a_restart_releases_nothing() {
+    // Restarted while the reading is under way, and once the prompt went.
+    for answered in [false, true] {
+        let service = Service::new(usage(10., 10.));
+        let dir = tempfile::tempdir().unwrap();
+        let id = ThreadId::random();
+        let mut h = kept(dir.path(), id, None);
+        service.give(&mut h);
+        h.session.can_steer = true;
+        send(&mut h, "/budget set plan=80");
+        settle(&mut h);
+        prompt(&mut h, 1, "one");
+        let queued = send(&mut h, "two");
+        pass(&mut h, 6);
+        let first = h.command(1, Command::SendNow { id: queued });
+        let second = h.command(1, Command::SendNow { id: queued });
+        if answered {
+            settle(&mut h);
+            assert!(h.transcript().queued[0].steered);
+        }
+        drop(h);
+
+        let mut h = kept(dir.path(), id, Some("s1"));
+        service.give(&mut h);
+        for receipt in [first, second] {
+            retry(&mut h, receipt, Command::SendNow { id: queued });
+        }
+        settle(&mut h);
+        assert!(h.prompts.borrow().is_empty());
+        assert!(h.transcript().queued.iter().all(|row| row.held));
+    }
+}
+
+#[test]
+fn an_agent_that_exits_before_the_reading_keeps_its_prompts_held() {
+    let service = Service::new(usage(10., 10.));
+    let (_dir, mut h, queued) = long_turn(&service);
+    h.command(1, Command::SendNow { id: queued });
+    h.input(Input::AgentExited {
+        harness: HarnessId::default(),
+        code: Some(1),
+        stderr: vec![],
+    });
+    settle(&mut h);
+    assert_eq!(h.transcript().queued.len(), 2);
+    assert!(h.transcript().queued.iter().all(|row| row.held));
+    assert_eq!(*h.prompts.borrow(), ["one"]);
+}
+
+#[test]
+fn a_chat_handed_off_before_the_reading_sends_nothing() {
+    let service = Service::new(usage(10., 10.));
+    let (_dir, mut h, queued) = long_turn(&service);
+    h.command(1, Command::SendNow { id: queued });
+    h.session.transcript.read_only = true;
+    settle(&mut h);
+    assert!(!h.transcript().queued[0].steered);
+    assert_eq!(*h.prompts.borrow(), ["one"]);
+}
