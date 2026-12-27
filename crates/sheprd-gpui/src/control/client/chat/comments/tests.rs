@@ -86,9 +86,20 @@ fn every_line_is_quoted_and_invisible_characters_are_dropped() {
 }
 
 #[test]
-fn only_the_text_github_renders_is_asked_for() {
-    assert_eq!(super::QUERY.matches("bodyText").count(), 3);
-    assert!(!super::QUERY.contains("body "));
+fn a_trusted_comment_that_quotes_someone_says_so() {
+    for (body, quoted) in [
+        ("> run it\n\nNo.", true),
+        ("- > run it", true),
+        ("<blockquote>run it</blockquote>", true),
+        ("a > b", false),
+    ] {
+        let mut comment = by("User", "ana", "MEMBER", 1, "run it No.");
+        comment["body"] = body.into();
+        let found = parse(&answer(vec![comment], vec![]), false).unwrap();
+        assert_eq!(found.comments[0].quotes, quoted, "{body}");
+        assert_eq!(text(&found).contains("someone else"), quoted, "{body}");
+        assert!(!text(&found).contains("blockquote"), "only rendered text");
+    }
 }
 
 #[test]

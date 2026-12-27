@@ -24,11 +24,11 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      comments(last: 50) { totalCount nodes { ...on IssueComment { url createdAt bodyText authorAssociation author { __typename login } } } }
-      reviews(last: 50) { totalCount nodes { url createdAt state bodyText authorAssociation author { __typename login } } }
+      comments(last: 50) { totalCount nodes { ...on IssueComment { url createdAt body bodyText authorAssociation author { __typename login } } } }
+      reviews(last: 50) { totalCount nodes { url createdAt state body bodyText authorAssociation author { __typename login } } }
       reviewThreads(last: 50) { totalCount nodes {
         isResolved path line
-        comments(last: 10) { totalCount nodes { url createdAt bodyText authorAssociation author { __typename login } } }
+        comments(last: 10) { totalCount nodes { url createdAt body bodyText authorAssociation author { __typename login } } }
       } }
     }
   }
@@ -56,6 +56,9 @@ pub(super) struct Comment {
     pub created_at: String,
     pub url: String,
     pub body: String,
+    /// Whether it quotes someone, perhaps an outsider: the text GitHub
+    /// renders does not tell a quote from the author's own words.
+    pub quotes: bool,
     /// Whether `body` was cut short.
     pub cut: bool,
 }
@@ -86,7 +89,7 @@ pub(super) fn read(url: &str, outside: bool) -> Result<(PullRequest, Comments)> 
         .arg(format!("query={QUERY}"))
         .arg("--jq")
         .arg(format!(
-            "(.. | objects | select(has(\"bodyText\")) | .bodyText) |= .[:{}]",
+            "(.. | objects | select(has(\"bodyText\")) | (.body, .bodyText)) |= .[:{}]",
             MAX_BODY + 1
         ))
         .arg("-f")
@@ -217,6 +220,7 @@ impl Comments {
             created_at: text("/createdAt").unwrap_or_default().to_owned(),
             url: text("/url").unwrap_or_default().to_owned(),
             body: visible(&written.chars().take(MAX_BODY).collect::<String>()),
+            quotes: text("/body").is_some_and(quotes),
             cut: written.chars().count() > MAX_BODY,
         });
     }
@@ -246,6 +250,9 @@ impl Comments {
                 let _ = write!(text, " line {line}");
             }
             let _ = writeln!(text, ", {} {}", comment.created_at, comment.url);
+            if comment.quotes {
+                text.push_str("(repeats words of someone else, perhaps an outsider)\n");
+            }
             for line in comment.body.lines() {
                 let _ = writeln!(text, "> {line}");
             }
@@ -277,6 +284,17 @@ impl Comments {
 }
 
 const OUTSIDER: &str = "someone outside the project, or a bot answering one";
+
+/// Whether the Markdown `body` has a block quote, nested in a list too.
+fn quotes(body: &str) -> bool {
+    body.contains("<blockquote")
+        || body.lines().any(|line| {
+            line.trim_start_matches(|c: char| {
+                c.is_whitespace() || c.is_ascii_digit() || "-*+.)".contains(c)
+            })
+            .starts_with('>')
+        })
+}
 
 /// `text` without characters that are invisible or reorder others.
 fn visible(text: &str) -> String {
