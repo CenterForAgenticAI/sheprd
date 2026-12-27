@@ -6,33 +6,25 @@
 //! a background process; a provider it cannot read fails the check, as
 //! unknown room is never taken for spare room. Answers are kept a few
 //! minutes, so a script firing every minute does not ask the service each
-//! time. A read runs on its own thread, so a stop or the step's timeout ends
+//! time, nor again when a chat with a plan limit just did. A read runs on its own thread, so a stop or the step's timeout ends
 //! the step at once; the read finishes on its own and still fills the cache.
 
 use crate::steps::{Error, Outcome, StepResult, note};
 use sheprd_automation::UsageWindow;
 use sheprd_core_client::agent::Until;
 use sheprd_usage::{
-    UsageConfig,
-    model::{Kind, Report, Section, Window, countdown},
-    registry,
+    model::{Account, Kind, Report, Section, Window, countdown},
+    recent, registry,
 };
 use std::{
-    collections::HashMap,
     path::Path,
-    sync::{Mutex, PoisonError, mpsc},
+    sync::mpsc,
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
-/// How long an answer is reused. The services rate limit these endpoints
-/// and the numbers move slowly.
-const FRESH: Duration = Duration::from_secs(5 * 60);
 /// How often a waiting read looks for a stop request or the deadline.
 const NAP: Duration = Duration::from_millis(250);
-
-/// The last answer for each provider, and when it came.
-static ANSWERS: Mutex<Option<HashMap<&'static str, (Instant, Report)>>> = Mutex::new(None);
 
 /// Reads `provider`'s usage, or the answer kept from a few minutes ago, and
 /// judges it.
@@ -63,14 +55,6 @@ pub fn execute(
 }
 
 fn report(provider: sheprd_usage::Provider, until: Until<'_>) -> Result<Report, Error> {
-    {
-        let answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((at, report)) = answers.as_ref().and_then(|map| map.get(provider.id()))
-            && at.elapsed() < FRESH
-        {
-            return Ok(report.clone());
-        }
-    }
     let (sender, answer) = mpsc::channel();
     thread::Builder::new()
         .name("usage-check".into())
@@ -96,23 +80,22 @@ fn report(provider: sheprd_usage::Provider, until: Until<'_>) -> Result<Report, 
     }
 }
 
-/// Asks the service, keeping a good answer for [`FRESH`].
+/// The limits every process here shares, read again once they are old.
 fn read(provider: sheprd_usage::Provider) -> Result<Report, Error> {
-    let now = Instant::now();
-    let report = sheprd_usage::read_quietly(provider, &UsageConfig::default())
-        .ok_or_else(|| Error::UsageNotSignedIn {
-            provider: provider.name().to_owned(),
-        })?
-        .map_err(|source| Error::Usage {
-            provider: provider.name().to_owned(),
+    let name = || provider.name().to_owned();
+    let reading = recent::read(provider).map_err(|error| match error {
+        recent::Error::NotSignedIn => Error::UsageNotSignedIn { provider: name() },
+        recent::Error::RecentlyFailed => Error::UsageRecentlyFailed { provider: name() },
+        recent::Error::Usage(source) => Error::Usage {
+            provider: name(),
             source,
-        })?;
-    ANSWERS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_with(HashMap::new)
-        .insert(provider.id(), (now, report.clone()));
-    Ok(report)
+        },
+    })?;
+    Ok(Report::new(
+        reading.provider,
+        Account::default(),
+        reading.windows,
+    ))
 }
 
 /// Whether every window `window` names passes, and a line for each. A

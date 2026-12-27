@@ -719,6 +719,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.briefs.worker_deadline())
             .chain(self.watches.deadline())
             .chain(self.pictures.deadline())
+            .chain(self.budget.deadline())
             .min()
     }
 
@@ -739,6 +740,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.poll_watches(now);
         self.poll_pictures(now);
+        self.poll_plan(now);
         self.poll_watchdog(now);
     }
 
