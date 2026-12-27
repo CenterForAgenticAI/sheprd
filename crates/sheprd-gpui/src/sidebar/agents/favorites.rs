@@ -2,7 +2,7 @@
 //! their own heading, with a star. Each host's daemon keeps its own
 //! (`crate::agent_favorites`).
 
-use super::listed::Listed;
+use super::listed::{Listed, listed_agents};
 use crate::direction::Logical;
 use crate::i18n::fl;
 use crate::sidebar::layout::SidebarLook;
@@ -66,6 +66,72 @@ impl SheprdWindow {
                 let endpoint = &self.endpoints[self.selected_endpoint].id;
                 self.agent_favorites.contains(endpoint, pane)
             })
+    }
+
+    /// The agent a Herdr 1 tab's menu stars, on the selected host: the
+    /// tab's focused one, else its first. `None` when the tab runs none.
+    pub(crate) fn tab_favorite(&self, workspace: &str, tab: &str) -> Option<Starred> {
+        let snapshot = self.live.snapshot.as_ref()?;
+        let agent = snapshot
+            .agents
+            .iter()
+            .filter(|agent| agent.workspace_id == workspace && agent.tab_id == tab)
+            .min_by_key(|agent| !agent.focused)?;
+        self.starred_pane(&agent.pane_id)
+    }
+
+    /// The only agent in `workspace` of the selected host, by name and as
+    /// favorites know it. `None` when it runs none or several.
+    pub(crate) fn workspace_favorite(&self, workspace: &str) -> Option<(String, Starred)> {
+        let index = self.selected_endpoint;
+        let endpoint = self.endpoints.get(index)?.id.clone();
+        let mut agents = listed_agents(
+            vec![(index, &self.live)],
+            self.listed_core_agents(index),
+            self.agent_sort,
+        )
+        .into_iter()
+        .filter(|(_, agent)| agent.workspace() == workspace);
+        let (_, agent) = agents.next()?;
+        if agents.next().is_some() {
+            return None;
+        }
+        let key = agent.favorite_key()?;
+        let favorite = self.agent_favorites.contains(&endpoint, &key);
+        Some((
+            crate::truncate::one_line(agent.name(), 64),
+            Starred {
+                endpoint,
+                key,
+                favorite,
+            },
+        ))
+    }
+
+    /// Stars or unstars the agent the agents list lists as `id` on
+    /// `endpoint`. One no longer listed, or whose core does not answer, is
+    /// left as it was.
+    pub(crate) fn set_listed_favorite(
+        &mut self,
+        endpoint: &str,
+        id: &str,
+        favorite: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let key = self
+            .panel_agents()
+            .into_iter()
+            .find(|(index, agent)| {
+                agent.id() == id
+                    && self
+                        .endpoints
+                        .get(*index)
+                        .is_some_and(|listed| listed.id == endpoint)
+            })
+            .and_then(|(_, agent)| agent.favorite_key());
+        if let Some(key) = key {
+            AgentFavorites::set(cx, endpoint, key, favorite);
+        }
     }
 
     /// The agent in `pane`, as `chat` keys panes: a Herdr 1 pane of the

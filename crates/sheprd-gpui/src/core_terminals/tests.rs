@@ -18,6 +18,7 @@ mod fall_through;
 mod fallback_bells;
 mod fallback_reuse;
 mod favorite_keys;
+mod favorite_menu;
 mod file_images;
 mod focus;
 mod folders;

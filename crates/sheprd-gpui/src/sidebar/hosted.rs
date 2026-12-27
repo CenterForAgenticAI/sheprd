@@ -291,7 +291,8 @@ struct AgentRowMeta<'a> {
     show_state: bool,
     unread: bool,
     drafted: bool,
-    favorite: bool,
+    /// `None` when no star can be kept for it: its core does not answer.
+    favorite: Option<bool>,
     recency: u64,
     preview: Option<&'a crate::chat::RowPreview>,
     endpoint: &'a str,
@@ -356,8 +357,8 @@ fn agent_state(agent: &Listed<'_>, meta: AgentRowMeta<'_>) -> Value {
         if meta.recency > 0 {
             map.insert("recency".into(), json!(meta.recency));
         }
-        if meta.favorite {
-            map.insert("favorite".into(), json!(true));
+        if let Some(favorite) = meta.favorite {
+            map.insert("favorite".into(), json!(favorite));
         }
         if let Some(text) = meta.preview.and_then(|p| p.text.as_deref()) {
             map.insert("preview".into(), json!(text));
@@ -570,7 +571,9 @@ impl SheprdWindow {
                     .favorite_key()
                     .is_some_and(|key| self.agent_read.contains(&endpoint.id, &key));
                 let drafted = self.drafted(index, &agent);
-                let favorite = self.favorite_agent(index, &agent);
+                let favorite = agent
+                    .favorite_key()
+                    .map(|key| self.agent_favorites.contains(&endpoint.id, &key));
                 let recency = match &agent {
                     Listed::Herdr1 { agent, .. } => {
                         let live = if index == self.selected_endpoint {

@@ -103,6 +103,13 @@ pub enum Action {
     /// the 3-Pane layout (which adds clickable project headers with extracted
     /// `main` rows inside the native worktree listing).
     SetThreePane(bool),
+    /// Stars or unstars the listed agent in this pane, as its pane menu's
+    /// favorite row does.
+    SetFavorite {
+        endpoint: Option<String>,
+        pane: String,
+        favorite: bool,
+    },
     /// Selects a device, as a click on its header does.
     SelectDevice(String),
     /// Resizes the sidebar as its edge is dragged: `dx` pixels from where the
@@ -338,6 +345,15 @@ impl SheprdWindow {
                         self.sidebar_link.hovered = None;
                     }
                     cx.notify();
+                }
+            }
+            Action::SetFavorite {
+                endpoint,
+                pane,
+                favorite,
+            } => {
+                if let Some(endpoint) = self.hosted_endpoint(endpoint) {
+                    self.set_listed_favorite(&endpoint, &pane, favorite, cx);
                 }
             }
             Action::SelectDevice(id) => {

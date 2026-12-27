@@ -4,7 +4,7 @@
 --   • Minimal editorial cards: left-aligned color status dot + 3-line title preview + muted host
 --   • No project filter chips, no agent harness names, no inline Settle buttons, no PR/diff clutter
 --   • Hovering or selecting an agent highlights & scrolls to its worktree in the left Spaces pane
---   • Automatic settling + right-click context menu (Settle / Move to Active / Show in Spaces / Agent Actions)
+--   • Automatic settling + right-click context menu (Settle / Move to Active / Favorites / Show in Spaces / Agent Actions)
 --   • Default sort: Most Recent first, with iOS-style Recent / Priority / Workspace sort options
 --
 -- Standalone (the Settled Stream) draws rows as the phone apps do (sheprd-stream-row):
@@ -431,6 +431,10 @@ return mod {
 				state.settled[target.key] = true
 			elseif pick == "wake" then
 				state.settled[target.key] = nil
+			elseif pick == "favorite" or pick == "unfavorite" then
+				return state, {
+					{ to = SHEPRD, msg = { favorite_pane = target.pane, endpoint = target.endpoint, favorite = pick == "favorite" } },
+				}
 			elseif pick == "reveal" then
 				return state, {
 					{ to = SHEPRD, msg = { reveal_workspace = target.workspace, endpoint = target.endpoint } },
@@ -751,6 +755,7 @@ return mod {
 					agent_menu {
 						open = state.menu_key == item.key,
 						settled = false,
+						favorite = a.favorite,
 						context = { open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = false } },
 						theme = theme,
 						card,
@@ -794,6 +799,7 @@ return mod {
 					agent_menu {
 						open = state.menu_key == item.key,
 						settled = false,
+						favorite = a.favorite,
 						context = { open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = false } },
 						theme = theme,
 						row_el,
@@ -866,6 +872,7 @@ return mod {
 					if is_3p_row then agent_menu {
 						open = state.menu_key == item.key,
 						settled = true,
+						favorite = a.favorite,
 						context = { open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = true } },
 						theme = theme,
 						row_el,

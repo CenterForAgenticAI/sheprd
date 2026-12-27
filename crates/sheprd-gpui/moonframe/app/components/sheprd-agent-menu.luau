@@ -1,10 +1,13 @@
 -- An agent row with the Settled Stream's right-click menu: Settle (or Move
--- to Active for a settled one), Show in Spaces, Open Agent, Agent Actions.
+-- to Active for a settled one), Add to or Remove from Favorites, Show in
+-- Spaces, Open Agent, Agent Actions.
 -- Each pick goes to the drawing mod as `{ menu_pick = id }`.
 
 type Props = {
 	open: boolean?,
 	settled: boolean?,
+	-- Whether the agent is a favorite; nil when no star can be kept for it.
+	favorite: boolean?,
 	-- Sent on a right-click, to open this menu.
 	context: any,
 	theme: any,
@@ -13,6 +16,7 @@ type Props = {
 
 local ACTIVE_MENU_ITEMS = {
 	{ id = "settle", label = "Settle", icon = "check" },
+	"favorite",
 	{ id = "reveal", label = "Show in Spaces", icon = "folder" },
 	{ id = "open", label = "Open Agent", icon = "external-link" },
 	"separator",
@@ -21,20 +25,29 @@ local ACTIVE_MENU_ITEMS = {
 
 local SETTLED_MENU_ITEMS = {
 	{ id = "wake", label = "Move to Active", icon = "arrow-up" },
+	"favorite",
 	{ id = "reveal", label = "Show in Spaces", icon = "folder" },
 	{ id = "open", label = "Open Agent", icon = "external-link" },
 	"separator",
 	{ id = "pane_menu", label = "Agent Actions…", icon = "ellipsis" },
 }
 
-local function card_context_menu(open: boolean, theme, ctx, items, child)
+local ADD_FAVORITE = { id = "favorite", label = "Add to Favorites", icon = "star" }
+local REMOVE_FAVORITE = { id = "unfavorite", label = "Remove from Favorites", icon = "star-off" }
+
+local function card_context_menu(open: boolean, theme, ctx, items, favorite: boolean?, child)
 	-- Fast path: skip building the popover and menu items until right-clicked
 	-- so scrolling never allocates hundreds of closed menu nodes.
 	if not open then
 		return ui.column { grow = true, gap = "none", context = ctx, child }
 	end
 	local rows = {}
-	for _, entry in ipairs(items) do
+	for _, item in ipairs(items) do
+		local entry = item
+		if item == "favorite" then
+			if favorite == nil then continue end
+			entry = if favorite then REMOVE_FAVORITE else ADD_FAVORITE
+		end
 		if entry == "separator" then
 			table.insert(rows, ui.row { height = 1, shrink = false, style = { background = theme.active, margin = { y = 3 } } })
 		else
@@ -68,11 +81,12 @@ return component {
 	title = "Sheprd Agent Menu",
 	category = "Sheprd",
 	icon = "ellipsis",
-	description = "Wraps an agent row with its right-click menu: Settle or Move to Active, Show in Spaces, Open Agent, Agent Actions.",
+	description = "Wraps an agent row with its right-click menu: Settle or Move to Active, Add to or Remove from Favorites, Show in Spaces, Open Agent, Agent Actions.",
 	when = "Around each agent row of the Settled Stream and the 3-Pane agent list.",
 	props = {
 		["open"] = "whether the menu shows",
 		["settled"] = "whether the agent is settled, which offers Move to Active",
+		["favorite"] = "whether the agent is a favorite; leave out to offer no favorite row",
 		["context"] = "the message a right-click sends",
 		["theme"] = "`app.sheprd_theme`",
 	},
@@ -80,6 +94,6 @@ return component {
 
 	build = function(props: Props)
 		local items = if props.settled then SETTLED_MENU_ITEMS else ACTIVE_MENU_ITEMS
-		return card_context_menu(props.open == true, props.theme or {}, props.context, items, props[1])
+		return card_context_menu(props.open == true, props.theme or {}, props.context, items, props.favorite, props[1])
 	end,
 }

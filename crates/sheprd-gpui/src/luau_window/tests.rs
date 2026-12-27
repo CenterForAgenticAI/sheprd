@@ -295,6 +295,7 @@ fn anchored_overlay_hugs_the_inset_frame_from_inside_a_nested_region(
 mod agent_cards;
 mod details;
 mod devices;
+mod favorite_menu;
 mod fleet_table;
 mod focus;
 mod host_scope;

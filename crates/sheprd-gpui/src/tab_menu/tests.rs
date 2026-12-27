@@ -5,6 +5,7 @@ use gpui::VisualTestContext;
 use std::sync::Arc;
 
 mod en_xa;
+mod favorite;
 // Moves run POSIX host scripts and are never offered on other clients.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod moves;

@@ -227,6 +227,8 @@ pub(crate) enum WorkspaceMenuAction {
     /// Protect the checkout from merged cleanup (`true`), or allow cleanup
     /// again. Applied at once; the mark belongs to this client.
     Protect(bool),
+    /// Star the space's one agent on its host (`true`), or unstar it.
+    Favorite(bool),
 }
 
 impl Page {
@@ -365,6 +367,8 @@ impl WorkspaceMenuAction {
             Self::Mute => crate::icons::MUTED,
             Self::Unmute => "icons/bell.svg",
             Self::Protect(_) => "icons/shield.svg",
+            Self::Favorite(true) => crate::icons::UNSTARRED,
+            Self::Favorite(false) => crate::icons::STARRED,
             Self::PullRequest => return None,
         })
     }

@@ -232,6 +232,13 @@ fn action(message: &Data) -> Option<Action> {
                 pane,
             })
         })
+        .or_else(|| {
+            Some(Action::SetFavorite {
+                endpoint: endpoint.clone(),
+                pane: text("favorite_pane")?,
+                favorite: flag("favorite")?,
+            })
+        })
         .or_else(|| text("panel").map(Action::Panel))
         .or_else(|| text("menu").and_then(|kind| menu(&kind)).map(Action::Menu))
         .or_else(|| {
