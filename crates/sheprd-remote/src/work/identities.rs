@@ -6,7 +6,13 @@ use super::inspect::describe;
 use crate::teleport::Host;
 use sheprd_client::ScriptLimits;
 use sheprd_vcs::git::Identity;
-use std::{sync::atomic::AtomicBool, time::Duration};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
 
 /// The most folders one script is asked about.
 pub const MAX_IDENTITIES: usize = 64;
@@ -38,13 +44,14 @@ fn valid(path: &str) -> bool {
 
 /// Reads the first [`MAX_IDENTITIES`] of `checkouts` with one script on
 /// `host`. Answers come one by one, so `idle` bounds each folder rather than
-/// the batch, and those before a blocked folder are kept. Blocking; use only
-/// on a background worker.
+/// the batch, and those before a blocked folder are kept. A host that keeps
+/// sending something is never idle, so the script also ends at `deadline`.
+/// Blocking; use only on a background worker.
 pub fn identities<S: AsRef<str>>(
     host: &Host,
     checkouts: &[S],
     idle: Duration,
-    cancelled: &AtomicBool,
+    deadline: Instant,
 ) -> Identities {
     let checkouts = &checkouts[..checkouts.len().min(MAX_IDENTITIES)];
     // Paths are data on stdin, never script text. An invalid one is sent as
@@ -62,43 +69,79 @@ pub fn identities<S: AsRef<str>>(
         idle,
         output: (checkouts.len() * MAX_RECORD) as u64,
     };
-    let error = host
-        .stream(READ, input.as_bytes(), &mut output, limits, cancelled)
-        .err();
+    let error = until(deadline, |stop| {
+        host.stream(READ, input.as_bytes(), &mut output, limits, stop)
+    })
+    .err();
     let mut found = parse(&output);
     found.truncate(checkouts.len());
     Identities { found, error }
 }
 
+/// Runs `script`, raising its stop flag at `deadline`.
+fn until<T>(
+    deadline: Instant,
+    script: impl FnOnce(&AtomicBool) -> sheprd_client::Result<T>,
+) -> sheprd_client::Result<T> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(sheprd_client::Error::ScriptTimeout);
+    }
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        // Dropped when the script ends, which ends the timer's one wait.
+        let (_running, ended) = mpsc::channel::<()>();
+        let stop = &stop;
+        std::thread::Builder::new()
+            .name("identities-deadline".into())
+            .spawn_scoped(scope, move || {
+                if ended.recv_timeout(remaining) == Err(mpsc::RecvTimeoutError::Timeout) {
+                    stop.store(true, Ordering::Release);
+                }
+            })
+            .map_err(sheprd_client::Error::ScriptSpawn)?;
+        script(stop).map_err(|error| match error {
+            // Only the timer raises the flag.
+            sheprd_client::Error::ScriptCancelled => sheprd_client::Error::ScriptTimeout,
+            error => error,
+        })
+    })
+}
+
 /// The complete records in `output`; one cut short, and all after anything
-/// unexpected, are left out so no answer lands on another folder.
+/// unexpected, are left out so no answer lands on another folder. A checkout
+/// whose paths or branch are not UTF-8 is unavailable, and hides no other.
 fn parse(output: &[u8]) -> Vec<Found> {
     let complete = output
         .iter()
         .rposition(|byte| *byte == b'\n')
         .map_or(&[][..], |end| &output[..end]);
-    let Ok(text) = std::str::from_utf8(complete) else {
-        return Vec::new();
-    };
-    let mut lines = text.split('\n');
+    let mut lines = complete.split(|byte| *byte == b'\n');
     let mut found = Vec::new();
     while let Some(word) = lines.next() {
         found.push(match word {
-            "outside" => Found::Outside,
-            "unavailable" => Found::Unavailable,
-            "checkout" => {
+            b"outside" => Found::Outside,
+            b"unavailable" => Found::Unavailable,
+            b"checkout" => {
                 let (Some(common), Some(own), Some(root), Some(branch)) =
                     (lines.next(), lines.next(), lines.next(), lines.next())
                 else {
                     break;
                 };
-                let branch = (!branch.is_empty()).then(|| branch.to_owned());
-                Found::Checkout(describe(common, own, root, branch))
+                checkout([common, own, root, branch]).unwrap_or(Found::Unavailable)
             }
             _ => break,
         });
     }
     found
+}
+
+fn checkout(record: [&[u8]; 4]) -> Result<Found, std::str::Utf8Error> {
+    let [common, own, root, branch] = record.map(std::str::from_utf8);
+    let branch = Some(branch?)
+        .filter(|branch| !branch.is_empty())
+        .map(str::to_owned);
+    Ok(Found::Checkout(describe(common?, own?, root?, branch)))
 }
 
 // Git reads no input, so it cannot take the folders still to come. No

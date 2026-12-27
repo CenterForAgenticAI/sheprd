@@ -1,6 +1,6 @@
 use super::*;
 use sheprd_client::ConnectTarget;
-use std::{fs, path::Path, process::Command, time::Instant};
+use std::{fs, path::Path, process::Command};
 
 const IDLE: Duration = Duration::from_secs(20);
 
@@ -25,7 +25,7 @@ fn host(home: &Path) -> Host {
 }
 
 fn read(host: &Host, folders: &[String], idle: Duration) -> Identities {
-    identities(host, folders, idle, &AtomicBool::new(false))
+    identities(host, folders, idle, Instant::now() + 3 * IDLE)
 }
 
 #[test]
@@ -161,4 +161,47 @@ fn a_record_cut_short_or_unexpected_ends_the_answers() {
         parse(b"unavailable\nhello\noutside\n"),
         [Found::Unavailable]
     );
+}
+
+#[test]
+fn a_checkout_that_is_not_utf8_hides_no_other() {
+    let found =
+        parse(b"outside\ncheckout\n/\xff/.git\n/\xff/.git\n/a\nmain\ncheckout\n/b/.git\n/b/.git\n/b\nmain\n");
+    assert_eq!(found[..2], [Found::Outside, Found::Unavailable]);
+    assert!(matches!(&found[2], Found::Checkout(identity) if identity.root == "/b"));
+    assert_eq!(found.len(), 3);
+}
+
+#[test]
+fn a_host_that_never_goes_idle_is_stopped_at_the_deadline() {
+    let temp = tempfile::tempdir().unwrap();
+    let started = Instant::now();
+    let limits = ScriptLimits {
+        idle: IDLE,
+        output: 1 << 20,
+    };
+    let error = until(started + Duration::from_secs(1), |stop| {
+        host(temp.path()).stream(
+            "while :; do echo busy >&2; sleep 0.1; done",
+            &b""[..],
+            Vec::new(),
+            limits,
+            stop,
+        )
+    })
+    .unwrap_err();
+    assert!(
+        matches!(error, sheprd_client::Error::ScriptTimeout),
+        "{error:?}"
+    );
+    assert!(started.elapsed() < IDLE);
+}
+
+#[test]
+fn a_host_is_not_asked_after_the_deadline() {
+    let error = until(Instant::now(), |_| -> sheprd_client::Result<()> {
+        panic!("asked")
+    })
+    .unwrap_err();
+    assert!(matches!(error, sheprd_client::Error::ScriptTimeout));
 }

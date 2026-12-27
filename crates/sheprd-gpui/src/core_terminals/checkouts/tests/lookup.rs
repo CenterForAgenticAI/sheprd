@@ -43,14 +43,48 @@ fn a_blocked_folder_does_not_hide_the_ones_after_it() {
 #[test]
 fn a_host_that_cannot_be_reached_is_asked_once() {
     let calls = Mutex::new(0);
-    let answers = ask(&folders(3), |_| {
+    let count = 2 * MAX_IDENTITIES + 1;
+    let answers = ask(&folders(count), |_| {
         *calls.lock().unwrap() += 1;
         Identities {
             found: Vec::new(),
             error: Some(sheprd_client::Error::ScriptUnsupported),
         }
     });
-    assert_eq!(answers.len(), 3);
+    assert_eq!(answers.len(), count);
     assert!(answers.iter().all(|a| matches!(a, Lookup::Unavailable)));
+    assert_eq!(*calls.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_host_lost_after_a_blocked_folder_is_not_asked_about_each_one() {
+    let calls = Mutex::new(0);
+    let answers = ask(&folders(MAX_IDENTITIES), |batch| {
+        *calls.lock().unwrap() += 1;
+        Identities {
+            found: Vec::new(),
+            error: Some(if batch.len() > 1 {
+                sheprd_client::Error::ScriptTimeout
+            } else {
+                sheprd_client::Error::ScriptUnsupported
+            }),
+        }
+    });
+    assert_eq!(answers.len(), MAX_IDENTITIES);
+    // Those already being asked when the first one fails still finish.
+    assert!(*calls.lock().unwrap() <= 1 + super::super::MAX_PROBE_WORKERS);
+}
+
+#[test]
+fn a_host_whose_answers_make_no_sense_is_asked_once() {
+    let calls = Mutex::new(0);
+    let answers = ask(&folders(MAX_IDENTITIES + 1), |_| {
+        *calls.lock().unwrap() += 1;
+        Identities {
+            found: Vec::new(),
+            error: None,
+        }
+    });
+    assert_eq!(answers.len(), MAX_IDENTITIES + 1);
     assert_eq!(*calls.lock().unwrap(), 1);
 }

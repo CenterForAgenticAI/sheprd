@@ -7,7 +7,14 @@ use sheprd_remote::{
     work::{Found, Identities, MAX_IDENTITIES, identities},
 };
 use sheprd_vcs::git::Identity;
-use std::{sync::atomic::AtomicBool, time::Instant};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+/// The longest one refresh may keep a host's worker, however many folders it
+/// has and whatever the host sends.
+const HOST_DEADLINE: Duration = Duration::from_secs(30);
 
 pub(super) enum Lookup {
     Ready(Option<Identity>),
@@ -36,23 +43,40 @@ pub(super) fn remote(target: &ConnectTarget, folders: &[String]) -> Vec<Lookup> 
     let Ok(host) = Host::new(target) else {
         return folders.iter().map(|_| Lookup::Unavailable).collect();
     };
+    let deadline = Instant::now() + HOST_DEADLINE;
     ask(folders, |batch| {
-        identities(&host, batch, DEADLINE, &AtomicBool::new(false))
+        identities(&host, batch, DEADLINE, deadline)
     })
 }
 
 fn ask(folders: &[String], read: impl Fn(&[String]) -> Identities + Sync) -> Vec<Lookup> {
+    // A folder that blocks, as on a dead mount, must not hide the ones after
+    // it. Any other failure is the host's: it is not asked again.
+    let failed = AtomicBool::new(false);
+    let read = |batch: &[String]| {
+        if failed.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+        let Identities { found, error } = read(batch);
+        let host_failed = match error {
+            // The script answers every folder, so a short answer is not its own.
+            None => found.len() < batch.len(),
+            Some(sheprd_client::Error::ScriptTimeout) => false,
+            Some(_) => true,
+        };
+        if host_failed {
+            failed.store(true, Ordering::Release);
+        }
+        found
+    };
     let mut answers = Vec::with_capacity(folders.len());
     for batch in folders.chunks(MAX_IDENTITIES) {
-        let Identities { found, error } = read(batch);
+        let found = read(batch);
         let rest = batch.get(found.len()..).unwrap_or_default();
         answers.extend(found.into_iter().map(Lookup::from));
-        // A folder that blocks, as on a dead mount, must not hide the ones
-        // after it: ask each alone. Any other failure is the host's.
-        if batch.len() > 1 && matches!(error, Some(sheprd_client::Error::ScriptTimeout)) {
+        if batch.len() > 1 {
             answers.extend(in_parallel(rest, |cwd| {
                 read(std::slice::from_ref(cwd))
-                    .found
                     .pop()
                     .map_or(Lookup::Unavailable, Lookup::from)
             }));
