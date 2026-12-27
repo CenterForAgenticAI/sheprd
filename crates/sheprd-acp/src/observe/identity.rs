@@ -16,7 +16,7 @@ use std::{
 };
 
 const HEADER: u64 = 512 * 1024;
-const MAX_PROJECTS: usize = 512;
+const MAX_PROJECTS: usize = 16_384;
 const MAX_DAY_ENTRIES: usize = 4096;
 
 pub(super) struct Identity {
@@ -189,7 +189,13 @@ pub(crate) fn claude_logs(base: &Path, session: &str) -> Result<Vec<PathBuf>> {
         return Ok(Vec::new());
     };
     let mut logs = Vec::new();
-    for project in projects.take(MAX_PROJECTS).flatten() {
+    for (index, project) in projects.enumerate() {
+        if index >= MAX_PROJECTS {
+            return Err(Error::TooManyProjects);
+        }
+        let Ok(project) = project else {
+            continue;
+        };
         if !project.file_type()?.is_dir() {
             continue;
         }
