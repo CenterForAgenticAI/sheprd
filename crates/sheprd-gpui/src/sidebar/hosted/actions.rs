@@ -79,8 +79,16 @@ pub enum Action {
         host: Option<String>,
         prompt: String,
     },
+    /// Starts a chat in the focused workspace with the agent its tab strip's
+    /// Agent button would pick.
+    NewChat,
     /// Opens the pull request the build's worktree is for.
     OpenBuildPullRequest,
+    /// Opens a workspace's pull request, as its row's badge names it.
+    OpenPullRequest {
+        endpoint: Option<String>,
+        workspace: String,
+    },
     /// Opens the Details pane's default-branch CI on GitHub: its runs, or
     /// the listed check at this index.
     OpenMainCi(Option<usize>),
@@ -211,6 +219,17 @@ impl SheprdWindow {
         })
     }
 
+    /// The pull request a workspace's row shows, by its address.
+    fn hosted_pull_request_url(&self, endpoint: &str, workspace: &str) -> Option<String> {
+        let index = self.endpoints.iter().position(|e| e.id == endpoint)?;
+        let sessions = self.sessions(index);
+        let workspace = sessions
+            .each()
+            .find_map(|session| session.workspace(workspace))?;
+        let view = self.endpoint_pr_view(index)?;
+        self.cached_workspace_pr(&view, workspace).map(|pr| pr.url)
+    }
+
     /// Does what a host's layout asked. An id no longer shown is ignored: it
     /// came from a state a moment old.
     pub(crate) fn hosted_action(
@@ -294,6 +313,25 @@ impl SheprdWindow {
                     && !self.is_closed_project_row(crate::endpoint::LOCAL, &target, cx)
                 {
                     self.move_workspace_to(&workspace, &target, after, cx);
+                }
+            }
+            Action::NewChat => {
+                let agents = self.chat_agents();
+                let now = std::time::SystemTime::now();
+                match self.suggested_chat_agent(&agents, now) {
+                    Some(pick) => self.start_chat_or_flash(pick.chosen, cx),
+                    None => self.command(Command::Tab, window, cx),
+                }
+            }
+            Action::OpenPullRequest {
+                endpoint,
+                workspace,
+            } => {
+                if let Some(url) = self
+                    .hosted_endpoint(endpoint)
+                    .and_then(|endpoint| self.hosted_pull_request_url(&endpoint, &workspace))
+                {
+                    cx.open_url(&url);
                 }
             }
             Action::OpenBuildPullRequest => {

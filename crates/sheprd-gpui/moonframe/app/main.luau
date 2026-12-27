@@ -393,11 +393,18 @@ local function drop_hidden_drafts(state)
 	end
 end
 
+-- Whether the header and the tabs share the window's first row: in Classic,
+-- and in the Agent View while its list shows, until its panes are rearranged.
+local function one_row(state: any, layout_id: string): boolean
+	if state.zen or state.full_header or (state.trees and state.trees[layout_id]) then return false end
+	if layout_id == "classic" then return true end
+	return layout_id == "settled_stream" and not state.sidebar_region and state.left > state.activity_bar
+end
+
 -- The room the header's end keeps for the layout switcher: only where the
 -- native title bar or tab strip reaches the window's top right.
 local function header_room(state: any): number
-	local classic = effective_layout_id(state, known(state)) == "classic" and not (state.trees and state.trees.classic)
-	if state.zen or not (state.full_header or classic) then return 0 end
+	if state.zen or not (state.full_header or one_row(state, effective_layout_id(state, known(state)))) then return 0 end
 	return state.switcher_width or 0
 end
 
@@ -516,6 +523,8 @@ return mod {
 			drop = nil,
 			enabled_layouts = previous and previous.enabled_layouts or default_enabled(),
 			header = 34,
+			header_lead = 160,
+			list_width = 344,
 			header_right = 0,
 			header_top = 0,
 			height = 780,
@@ -545,6 +554,10 @@ return mod {
 			state.switcher_width = math.ceil(msg.width or 0)
 			return
 		end
+		if msg.measured == "agent_list" then
+			state.list_width = msg.width or state.list_width
+			return
+		end
 		if msg.topic == "provider/sheprd_layouts" or msg.topic == "provider/sheprd_offered_layouts" then
 			local before = effective_layout_id(state, known(state))
 			if msg.topic == "provider/sheprd_layouts" then
@@ -564,6 +577,7 @@ return mod {
 			state.build = msg.build
 			state.devices = msg.devices or 0
 			state.header = msg.header
+			state.header_lead = msg.header_lead or state.header_lead
 			state.header_right = msg.header_right or 0
 			state.header_top = msg.header_top or 0
 			state.full_header = msg.full_header
@@ -853,7 +867,7 @@ return mod {
 		-- With one header row the tabs are the title bar, so the switcher
 		-- goes after the floated title bar end; otherwise it floats over the
 		-- window's top right.
-		local in_strip = layout_id == "classic" and not rearranged and not state.full_header
+		local in_strip = one_row(state, layout_id) or (state.zen and layout_id == "classic" and not rearranged and not state.full_header)
 
 		local terminals = ui.column {
 			grow = true,
@@ -998,9 +1012,42 @@ return mod {
 				end
 			end
 
+			-- The Agent View names the space shown beside Back and Forward.
+			-- In one row that header lies over the activity bar and the list,
+			-- as wide as both, and the tabs start beside it.
+			local single_row = one_row(state, layout_id)
+			local function header_with_crumbs(width: number?)
+				return ui.row {
+					height = state.header, shrink = false, gap = "none",
+					grow = width == nil,
+					width = width,
+					style = { background = theme.sidebar },
+					ui.column { grow = true, gap = "none", ui.mount "header" },
+					if layout_id == "settled_stream" then ui.row {
+						height = state.header,
+						width = math.clamp((width or 640) - state.header_lead, 0, 480),
+						float = { top = 0, left = state.header_lead },
+						gap = "none",
+						ui.mount "crumbs",
+					} else false,
+				}
+			end
+
 			local function render_leaf(node)
 				local id = node.id
 				if id == "body" then return body_with_details
+				elseif id == "settled_agents" and single_row then
+					return ui.column {
+						grow = true,
+						gap = "none",
+						ui.row {
+							height = state.header, shrink = false, gap = "none",
+							scroll = "x", scrollbar = false,
+							measure = { measured = "agent_list" },
+							style = { background = theme.sidebar },
+						},
+						ui.mount "settled_agents",
+					}
 				elseif id == "worktrees_col" then return worktrees_col(state, theme)
 				elseif id == "classic_stack" then return classic_sidebar(state, sheprd, theme)
 				elseif id == "three_pane" then
@@ -1048,10 +1095,10 @@ return mod {
 			workspace_row = ui.column {
 				grow = true,
 				gap = "none",
-				if not state.full_header then ui.row {
+				if not state.full_header and not single_row then ui.row {
 					height = state.header, shrink = false, gap = "none",
 					style = { background = theme.sidebar, border = "bottom", border_color = theme.active },
-					ui.column { grow = true, gap = "none", ui.mount "header" },
+					header_with_crumbs(nil),
 				} else false,
 				ui.row {
 					grow = true,
@@ -1059,6 +1106,7 @@ return mod {
 					if act_w > 0 then ui.column {
 						width = act_w, shrink = false, gap = "none",
 						style = { background = theme.sidebar, border = "right", border_color = theme.active },
+						if single_row then ui.row { height = state.header, shrink = false } else false,
 						ui.mount "activity",
 					} else false,
 					ui.column {
@@ -1069,6 +1117,11 @@ return mod {
 						status_row,
 					},
 				},
+				if single_row then ui.row {
+					float = { top = 0, left = 0 },
+					gap = "none",
+					header_with_crumbs(act_w + state.list_width),
+				} else false,
 			}
 		end
 
