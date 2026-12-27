@@ -227,20 +227,13 @@ fn classify(words: &[&str]) -> Option<Check> {
             }
             names().find_map(|word| task(word))
         }
-        "go" | "swift" | "deno" | "dotnet" | "mix" | "gradle" | "gradlew" | "mvn" => {
+        "gradle" | "gradlew" => gradle(rest),
+        "go" | "swift" | "deno" | "dotnet" | "mix" | "mvn" => {
             if rest.get(1) == Some(&"list") {
                 return None;
             }
-            // `gradlew --offline test`; the others name it first.
-            let gradle = matches!(program, "gradle" | "gradlew");
-            let task = rest.iter().find(|word| !gradle || !word.starts_with('-'))?;
-            // One of Gradle's names what it is of too: `:app:testDebugUnitTest`.
-            let short = task.rsplit(':').next().unwrap_or(task);
-            let task = ["test", "lint", "build"]
-                .into_iter()
-                .find(|kind| gradle && short.starts_with(kind))
-                .unwrap_or(task);
-            match task {
+            let task = rest.first()?;
+            match *task {
                 // `go test -c` only compiles them.
                 "test" if program == "go" && rest.contains(&"-c") => Some(Check::Build),
                 "test" => Some(Check::Tests),
@@ -266,6 +259,66 @@ fn classify(words: &[&str]) -> Option<Check> {
         }
         "tsc" | "mypy" | "pyright" => Some(Check::Build),
         _ => None,
+    }
+}
+
+/// What Gradle checks, by the first task it is given. Only tasks known to run
+/// a check count: many that open alike only compile (`testClasses`), only
+/// print (`buildEnvironment`), or change code (`lintFix`).
+fn gradle(words: &[&str]) -> Option<Check> {
+    let mut tasks = Vec::new();
+    let mut words = words.iter().map(|word| unquoted(word));
+    while let Some(word) = words.next() {
+        match word {
+            // These print what would run, or the version, and run nothing.
+            "-m" | "--dry-run" | "--test-dry-run" | "-v" => return None,
+            // Their value is no task, least of all one left out by `-x`.
+            "-I"
+            | "-b"
+            | "-c"
+            | "-g"
+            | "-p"
+            | "-x"
+            | "--build-file"
+            | "--console"
+            | "--exclude-task"
+            | "--gradle-user-home"
+            | "--include-build"
+            | "--init-script"
+            | "--max-workers"
+            | "--priority"
+            | "--project-cache-dir"
+            | "--project-dir"
+            | "--settings-file"
+            | "--tests"
+            | "--warning-mode" => {
+                words.next();
+            }
+            flag if flag.starts_with('-') => {}
+            // It names what it is of too: `:app:testDebugUnitTest`.
+            task => tasks.push(task.rsplit(':').next().unwrap_or(task)),
+        }
+    }
+    if tasks
+        .iter()
+        .any(|task| task.contains("Fix") || task.ends_with("Apply") || task.ends_with("Format"))
+    {
+        return None;
+    }
+    match *tasks.first()? {
+        "test" => Some(Check::Tests),
+        "build" | "classes" | "testClasses" => Some(Check::Build),
+        "check" => Some(Check::Checks),
+        "lint" => Some(Check::Lint),
+        // Android names one for each variant.
+        task if task.starts_with("test") && task.ends_with("UnitTest") => Some(Check::Tests),
+        task if task.starts_with("connected") && task.ends_with("AndroidTest") => {
+            Some(Check::Tests)
+        }
+        task => task
+            .strip_prefix("lint")
+            .is_some_and(|variant| variant.ends_with("Debug") || variant.ends_with("Release"))
+            .then_some(Check::Lint),
     }
 }
 

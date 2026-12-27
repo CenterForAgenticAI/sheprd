@@ -157,6 +157,11 @@ fn commands_name_what_they_check() {
         ("python3 -m unittest -v", Check::Tests),
         ("rustfmt --check src/lib.rs", Check::Lint),
         ("./gradlew --offline :app:testDebugUnitTest", Check::Tests),
+        ("gradle -p clients/kotlin test jar", Check::Tests),
+        ("./gradlew :app:connectedPlayDebugAndroidTest", Check::Tests),
+        ("./gradlew testClasses", Check::Build),
+        ("./gradlew -x test build", Check::Build),
+        ("./gradlew :app:lintPlayDebug", Check::Lint),
         (
             "/Applications/Sheprd.app/Contents/MacOS/sheprd chat rail run --name T -- just lint",
             Check::Lint,
@@ -173,6 +178,14 @@ fn commands_name_what_they_check() {
         "rustfmt src/lib.rs",
         "echo 'cargo test; just ci'",
         "git commit -m test",
+        "./gradlew --dry-run :app:testDebugUnitTest",
+        "./gradlew test -m",
+        "./gradlew test --test-dry-run",
+        "./gradlew buildEnvironment",
+        "./gradlew testFixturesJar",
+        "./gradlew lintFix",
+        "./gradlew test spotlessApply",
+        "./gradlew -x test",
     ] {
         assert!(found(command).is_empty(), "{command}");
     }
