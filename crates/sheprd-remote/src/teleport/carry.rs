@@ -12,8 +12,8 @@ use super::{
     git,
     job::{self, Destination, HostRepositories, Keeping, Place, Repository, Source, plan},
     launch::{
-        AgentKind, AgentRun, Work, command_line, handoff_path, handoff_prompt,
-        handoff_resume_prompt, remap, remap_argv,
+        AgentRun, Work, command_line, handoff_path, handoff_prompt, handoff_resume_prompt, remap,
+        remap_argv,
     },
     remote::MatchReason,
     sessions::{Route, move_session},
@@ -221,10 +221,7 @@ fn review_repository(
         }
         None => Work::classify(pane, &process),
     };
-    let mut programs: Vec<&str> = AgentKind::FALLBACKS.iter().map(|k| k.binary()).collect();
-    programs.extend(work.programs());
-    programs.sort_unstable();
-    programs.dedup();
+    let programs = plan::probe_programs([&work]);
     let installed = to.installed(Step::Review, &programs, cancelled)?;
     let action = plan::plan_action(&work, &installed, || handoff_path(0));
     Ok(RepositoryReview {

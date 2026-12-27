@@ -6,9 +6,9 @@ use crate::teleport::{
     Host,
     snapshot::{ProcessInfoResult, WorkspaceCreated},
 };
-// Only the window-test fixtures name the program type.
+// Only the window-test fixtures name these types.
 #[cfg(any(test, feature = "test-support"))]
-use crate::teleport::launch::Program;
+use crate::teleport::launch::{AgentKind, Program};
 use sheprd_client::herdr::runs_program;
 use std::{
     sync::atomic::Ordering,

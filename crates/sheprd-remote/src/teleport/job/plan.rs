@@ -194,13 +194,16 @@ pub(in crate::teleport) fn plan_action(
     }
 }
 
-/// The programs the destination must have for these works: the fallback
+/// The programs to look for on the destination for these works, whether a
+/// whole workspace or one pane moves: the fallback
 /// agents, each work's own program, and — when the pane's agent name is a
 /// known kind — the pi-family build a wrapper command (`npx pi-bolt`) hides
 /// in its argv, so the handoff gate can confirm that build too.
-fn probe_programs(works: &[(String, Work, Option<String>)]) -> Vec<&str> {
+pub(in crate::teleport) fn probe_programs<'a>(
+    works: impl IntoIterator<Item = &'a Work>,
+) -> Vec<&'a str> {
     let mut programs: Vec<&str> = AgentKind::FALLBACKS.iter().map(|k| k.binary()).collect();
-    programs.extend(works.iter().flat_map(|(_, work, _)| {
+    programs.extend(works.into_iter().flat_map(|work| {
         let mut names: Vec<&str> = Vec::new();
         names.extend(work.programs());
         if let Work::Agent { name, argv } = work
@@ -310,7 +313,7 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
         let cwd = terminal.cwd();
         works.push((id, work, cwd));
     }
-    let programs = probe_programs(&works);
+    let programs = probe_programs(works.iter().map(|(_, work, _)| work));
     let installed = destination
         .place
         .host

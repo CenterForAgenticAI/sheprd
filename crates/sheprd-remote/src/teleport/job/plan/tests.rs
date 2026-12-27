@@ -221,33 +221,43 @@ fn notes_are_numbered_only_when_handed_off() {
     assert_eq!(notes.get(), 1);
 }
 
+/// A sessionless pane behind a wrapper hides the build in its arguments.
+/// The destination is asked for it too, so the handoff keeps that build
+/// rather than falling back to the stock program or the bare wrapper.
 #[test]
-fn a_wrapped_pi_family_build_is_probed_for_the_destination() {
-    // A sessionless pane behind a wrapper hides the build in argv[1]; the
-    // destination must be asked for it too, or the handoff gate can never
-    // confirm it and falls back to the stock program.
-    let works = vec![(
-        "p".to_owned(),
-        Work::Agent {
+fn a_wrapped_pi_family_build_is_probed_and_keeps_its_handoff() {
+    for argv in [["npx", "pi-bolt"], ["node", "/x/pi-bolt.js"]] {
+        let work = Work::Agent {
             name: "pi".into(),
-            argv: vec!["npx".into(), "pi-bolt".into()],
-        },
-        None,
-    )];
-    let programs = probe_programs(&works);
-    assert!(programs.contains(&"npx"));
-    assert!(programs.contains(&"pi-bolt"));
+            argv: argv.map(str::to_owned).to_vec(),
+        };
+        let programs = probe_programs([&work]);
+        assert!(programs.contains(&argv[0]));
+        // What a destination with both the wrapper and the build answers.
+        let found: Vec<String> = programs
+            .into_iter()
+            .filter(|program| [argv[0], "pi", "pi-bolt"].contains(program))
+            .map(str::to_owned)
+            .collect();
+        assert!(
+            matches!(
+                plan_action(&work, &found, String::new),
+                Action::Handoff {
+                    to: AgentKind::Pi,
+                    program: Program::Pi(PiProgram::PiBolt),
+                    ..
+                }
+            ),
+            "{argv:?}"
+        );
+    }
 
     // A non-pi agent adds no variant beyond its own program.
-    let works = vec![(
-        "p".to_owned(),
-        Work::Agent {
-            name: "claude".into(),
-            argv: vec!["claude".into()],
-        },
-        None,
-    )];
-    let programs = probe_programs(&works);
+    let claude = Work::Agent {
+        name: "claude".into(),
+        argv: vec!["claude".into()],
+    };
+    let programs = probe_programs([&claude]);
     assert!(programs.contains(&"claude"));
     assert!(!programs.iter().any(|p| matches!(*p, "pi-bolt" | "pig")));
 }
