@@ -94,9 +94,18 @@ fn partial_lines_wait_and_stable_entries_keep_their_ids() {
     assert!(after.truncated);
 }
 
+/// A file in a folder of its own. Parallel test processes can draw the same
+/// temporary name, and Windows denies access, rather than reporting a name to
+/// retry, when a file's name is taken by another test's folder.
+fn temp_file() -> (tempfile::TempDir, tempfile::NamedTempFile) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = tempfile::NamedTempFile::new_in(folder.path()).unwrap();
+    (folder, file)
+}
+
 #[test]
 fn file_changes_and_truncation_are_observed_without_writes_to_the_source() {
-    let mut file = tempfile::NamedTempFile::new().unwrap();
+    let (_folder, mut file) = temp_file();
     let mut source = Source::new(file.path().to_owned(), TranscriptAgent::Claude);
     let first = lines(&[json!({"type":"user","message":{"content":"one"}})]);
     file.write_all(&first).unwrap();
@@ -149,7 +158,7 @@ fn oversized_and_malformed_records_do_not_hide_later_valid_messages() {
 
 #[test]
 fn a_large_files_tail_keeps_complete_records_and_absolute_entry_ids() {
-    let mut file = tempfile::NamedTempFile::new().unwrap();
+    let (_folder, mut file) = temp_file();
     // The window begins in an oversized prefix record, which is skipped.
     file.write_all(&vec![b' '; TAIL as usize + 20]).unwrap();
     file.write_all(b"\n").unwrap();
