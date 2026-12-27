@@ -237,3 +237,63 @@ fn a_slow_answer_is_waited_for_so_its_error_shows(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn the_keyboard_reaches_every_control(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, daemon);
+    let share = Uuid::from_u128(1);
+    let cursor = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            view.menu.remote_share.as_ref().unwrap().live.cursor
+        })
+    };
+    for (key, control) in [
+        ("tab", Control::Copy(share)),
+        ("tab", Control::Settings),
+        ("tab", Control::Stop(share)),
+        ("tab", Control::Copy(share)),
+        ("shift-tab", Control::Stop(share)),
+        ("up", Control::Settings),
+        ("up", Control::Copy(share)),
+    ] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(cursor(cx), Some(control), "{key}");
+    }
+    cx.simulate_keystrokes("enter");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some(LINK));
+    cx.simulate_keystrokes("shift-tab space");
+    draw(cx);
+    cx.update(|_, cx| assert!(!Supervisor::is_pane_shared("w1:p1", cx)));
+    // Only what is left can be pressed.
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.page, Some(Page::ShareLive))
+    });
+    cx.simulate_keystrokes("tab enter");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.page, Some(Page::ShareSession))
+    });
+}
+
+#[gpui::test]
+fn an_expired_share_on_another_computer_leaves_the_open_popover(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, daemon);
+    view.update(cx, |view, _| {
+        let dialog = view.menu.remote_share.as_mut().unwrap();
+        dialog.backend = ShareBackend::Delegated {
+            host_name: "host".into(),
+            connect: sheprd_client::ConnectTarget::Ssh {
+                target: "host".into(),
+                session: String::new(),
+            },
+            remote_pane: "w1:p1".into(),
+            endpoint: sheprd_chat_protocol::EndpointId::random(),
+        };
+        dialog.active[0].expires_ms = 1;
+    });
+    cx.executor().advance_clock(EVERY);
+    draw(cx);
+    assert!(cx.debug_bounds("share-live-status").is_some());
+    assert!(cx.debug_bounds("share-live-stop").is_none());
+}

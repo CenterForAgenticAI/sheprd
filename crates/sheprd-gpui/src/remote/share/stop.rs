@@ -2,7 +2,7 @@
 //! meanwhile: a popover clicked away must not leave guests reading.
 // i18n: migrated
 
-use super::{BusyState, ShareBackend, ShareDialog, ShareOwner, live};
+use super::{BusyState, ShareBackend, ShareDialog, ShareOwner, live, made};
 use crate::{
     SheprdWindow,
     i18n::fl,
@@ -29,10 +29,13 @@ struct Stops {
 impl Global for Stops {}
 
 impl ShareDialog {
-    /// Tells the title bar what the hosts just listed.
-    pub(super) fn note_active(&mut self, cx: &mut App) {
+    /// Settles what a host just listed, from when `since` shares were made,
+    /// and tells the title bar.
+    pub(super) fn note_listed(&mut self, listed: ShareOwner, since: u64, cx: &mut App) {
+        self.add_made(since, cx);
         let done = &cx.default_global::<Stops>().done;
         self.active.retain(|entry| !done.contains_key(&entry.share));
+        live::keep_listed(self, listed, cx);
         let of = |owner| -> Expiries {
             self.active
                 .iter()
@@ -134,6 +137,7 @@ impl SheprdWindow {
                     stops.done.retain(|_, expires| *expires > now);
                     stops.done.insert(share, expires_ms);
                     live::forget(share, cx);
+                    made::forget(share, cx);
                     Supervisor::share_stopped(cx, &share_key, share);
                 }
                 cx.refresh_windows();
@@ -220,4 +224,4 @@ impl SheprdWindow {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests;
+pub(super) mod tests;

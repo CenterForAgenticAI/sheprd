@@ -14,6 +14,7 @@ mod card;
 mod expiry;
 pub(crate) mod host;
 mod live;
+mod made;
 mod mode;
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
@@ -304,6 +305,7 @@ impl SheprdWindow {
             include_tools,
         };
         let executor = cx.background_executor().clone();
+        let since = made::count(cx);
         dialog._probe_task = Some(cx.spawn(async move |this, cx| {
             let answer = executor
                 .spawn(async move { host_run(&connect, &request, &cancelled) })
@@ -365,8 +367,7 @@ impl SheprdWindow {
                         }
                         dialog.preview = preview;
                         dialog.card_image = None;
-                        live::keep_listed(dialog, ShareOwner::Delegated, cx);
-                        dialog.note_active(cx);
+                        dialog.note_listed(ShareOwner::Delegated, since, cx);
                     }
                     Delegation::Fallback => match remote.fallback {
                         Some(source) => {
@@ -410,6 +411,9 @@ impl SheprdWindow {
     ) {
         cx.stop_propagation();
         window.prevent_default();
+        if self.menu.page == Some(Page::ShareLive) && self.live_share_key(event, cx) {
+            return;
+        }
         if event.keystroke.modifiers != Modifiers::default() {
             return;
         }
@@ -490,6 +494,7 @@ impl SheprdWindow {
         };
         let share_key = dialog.share_key.clone();
         dialog.live.asking = true;
+        let since = made::count(cx);
         dialog._list_task = Some(cx.spawn(async move |this, cx| {
             let result = client.request(Request::ShareList).await;
             let _ = this.update(cx, |view, cx| {
@@ -514,8 +519,7 @@ impl SheprdWindow {
                             dialog.active.push(share);
                         }
                     }
-                    live::keep_listed(dialog, ShareOwner::Local, cx);
-                    dialog.note_active(cx);
+                    dialog.note_listed(ShareOwner::Local, since, cx);
                     let need_probe = if dialog.relays.is_empty() {
                         let health = Supervisor::health(cx);
                         dialog.relays = listening_relays(&health);
@@ -743,17 +747,7 @@ impl SheprdWindow {
                         dialog.busy = BusyState::Idle;
                         match result {
                             Ok(Some(HostResponse::Created(created))) => {
-                                dialog
-                                    .active_owners
-                                    .insert(created.share.share, ShareOwner::Delegated);
-                                dialog.active.push(created.share.clone());
-                                dialog.drop_list();
-                                live::remember(&share_key, ShareOwner::Delegated, &created, cx);
-                                let (share, expires) =
-                                    (created.share.share, created.share.expires_ms);
-                                Supervisor::share_started(cx, &share_key, share, expires, false);
-                                dialog.created = Some(created);
-                                dialog.created_card = sent_card;
+                                dialog.show_created(created, ShareOwner::Delegated, sent_card, cx);
                             }
                             Ok(Some(HostResponse::Error(error))) => {
                                 dialog.error = Some(error.message);
@@ -813,16 +807,7 @@ impl SheprdWindow {
                 dialog.busy = BusyState::Idle;
                 match result {
                     Ok(Response::ShareCreated(created)) => {
-                        dialog
-                            .active_owners
-                            .insert(created.share.share, ShareOwner::Local);
-                        dialog.active.push(created.share.clone());
-                        dialog.drop_list();
-                        live::remember(&share_key, ShareOwner::Local, &created, cx);
-                        let (share, expires) = (created.share.share, created.share.expires_ms);
-                        Supervisor::share_started(cx, &share_key, share, expires, true);
-                        dialog.created = Some(created);
-                        dialog.created_card = sent_card;
+                        dialog.show_created(created, ShareOwner::Local, sent_card, cx);
                     }
                     Ok(_) => {
                         dialog.error = Some(crate::remote::Error::Unexpected.to_string());

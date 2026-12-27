@@ -127,7 +127,38 @@ pub(super) struct Live {
     pub(super) asking: bool,
     failed: Option<String>,
     copied: Option<Uuid>,
+    /// The control the keyboard is on.
+    cursor: Option<Control>,
     _follow: Option<Task<()>>,
+}
+
+/// What the keyboard moves between in the popover.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Control {
+    Copy(Uuid),
+    Stop(Uuid),
+    Settings,
+}
+
+/// The popover's controls, in the order it draws them.
+fn controls(dialog: &ShareDialog, cx: &App) -> Vec<Control> {
+    let copy = |share| link(share, cx).map(|_| Control::Copy(share));
+    if let [only] = dialog.active.as_slice() {
+        return copy(only.share)
+            .into_iter()
+            .chain([Control::Settings, Control::Stop(only.share)])
+            .collect();
+    }
+    dialog
+        .active
+        .iter()
+        .flat_map(|entry| {
+            copy(entry.share)
+                .into_iter()
+                .chain([Control::Stop(entry.share)])
+        })
+        .chain([Control::Settings])
+        .collect()
 }
 
 impl Live {
@@ -145,7 +176,72 @@ impl Live {
     }
 }
 
+impl ShareDialog {
+    fn drop_expired(&mut self) {
+        let now = crate::remote::now_ms();
+        self.active.retain(|entry| entry.expires_ms > now);
+        let active = &self.active;
+        self.active_owners
+            .retain(|share, _| active.iter().any(|entry| entry.share == *share));
+    }
+}
+
 impl SheprdWindow {
+    /// Moves between the popover's controls and presses them. Returns whether
+    /// the key was one of these.
+    pub(super) fn live_share_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let Some(dialog) = self.menu.remote_share.as_mut() else {
+            return false;
+        };
+        let controls = controls(dialog, cx);
+        let at = dialog
+            .live
+            .cursor
+            .and_then(|cursor| controls.iter().position(|control| *control == cursor));
+        let last = controls.len().saturating_sub(1);
+        let plain = event.keystroke.modifiers == Modifiers::default();
+        let next = match event.keystroke.key.as_str() {
+            "tab" | "down" | "right" if plain => at.map_or(0, |at| (at + 1) % controls.len()),
+            "tab" if event.keystroke.modifiers == Modifiers::shift() => {
+                at.and_then(|at| at.checked_sub(1)).unwrap_or(last)
+            }
+            "up" | "left" if plain => at.and_then(|at| at.checked_sub(1)).unwrap_or(last),
+            "enter" | "space" if plain => {
+                if let Some(at) = at.filter(|_| !event.is_held) {
+                    match controls[at] {
+                        Control::Copy(share) => self.copy_live_share(share, cx),
+                        Control::Stop(share) => self.stop_share(share, cx),
+                        Control::Settings => self.open_live_share_settings(cx),
+                    }
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        dialog.live.cursor = controls.get(next).copied();
+        cx.notify();
+        true
+    }
+
+    /// Rings `control` while the keyboard is on it.
+    fn live_ring(
+        &self,
+        dialog: &ShareDialog,
+        control: Control,
+        button: Stateful<Div>,
+    ) -> Stateful<Div> {
+        let ring = rgb(self.theme.primary());
+        button.when(dialog.live.cursor == Some(control), |button| {
+            button.shadow(vec![BoxShadow {
+                color: ring.into(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(2.),
+                inset: true,
+            }])
+        })
+    }
+
     /// Opens the popover for a shared chat, hanging from `anchor`. With
     /// remote control off there is nothing to manage, so the dialog says so.
     pub(crate) fn open_live_share(
@@ -170,6 +266,12 @@ impl SheprdWindow {
                 cx.background_executor().timer(EVERY).await;
                 let open = this.update(cx, |view, cx| {
                     let open = view.menu.page == Some(Page::ShareLive);
+                    if open && let Some(dialog) = view.menu.remote_share.as_mut() {
+                        // Another computer is not asked again, and the time
+                        // left passes either way.
+                        dialog.drop_expired();
+                        cx.notify();
+                    }
                     let idle = view
                         .menu
                         .remote_share
@@ -293,16 +395,20 @@ impl SheprdWindow {
                     .border_t_1()
                     .border_color(rgb(theme.active))
                     .child(
-                        button(
-                            theme,
-                            "share-live-settings",
-                            if gone {
-                                fl!("remote-share-live-again")
-                            } else {
-                                fl!("remote-share-live-settings")
-                            },
-                            Tone::Plain,
-                            true,
+                        self.live_ring(
+                            dialog,
+                            Control::Settings,
+                            button(
+                                theme,
+                                "share-live-settings",
+                                if gone {
+                                    fl!("remote-share-live-again")
+                                } else {
+                                    fl!("remote-share-live-settings")
+                                },
+                                Tone::Plain,
+                                true,
+                            ),
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
@@ -357,16 +463,20 @@ impl SheprdWindow {
                         )),
                 )
                 .child(
-                    button(
-                        theme,
-                        "share-live-copy",
-                        if dialog.live.copied == Some(share) {
-                            fl!("remote-share-copied")
-                        } else {
-                            fl!("remote-share-copy")
-                        },
-                        Tone::Primary,
-                        true,
+                    self.live_ring(
+                        dialog,
+                        Control::Copy(share),
+                        button(
+                            theme,
+                            "share-live-copy",
+                            if dialog.live.copied == Some(share) {
+                                fl!("remote-share-copied")
+                            } else {
+                                fl!("remote-share-copy")
+                            },
+                            Tone::Primary,
+                            true,
+                        ),
                     )
                     .flex_none()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -434,16 +544,20 @@ impl SheprdWindow {
     ) -> Stateful<Div> {
         let share = entry.share;
         let idle = dialog.busy == BusyState::Idle;
-        button(
-            &self.theme,
-            "share-live-stop",
-            match (dialog.busy, entry.mode) {
-                (BusyState::Stopping, _) => fl!("remote-share-stopping"),
-                (_, ShareMode::Static) => fl!("remote-share-delete"),
-                (_, ShareMode::Live) => fl!("remote-share-stop"),
-            },
-            Tone::Danger,
-            idle,
+        self.live_ring(
+            dialog,
+            Control::Stop(share),
+            button(
+                &self.theme,
+                "share-live-stop",
+                match (dialog.busy, entry.mode) {
+                    (BusyState::Stopping, _) => fl!("remote-share-stopping"),
+                    (_, ShareMode::Static) => fl!("remote-share-delete"),
+                    (_, ShareMode::Live) => fl!("remote-share-stop"),
+                },
+                Tone::Danger,
+                idle,
+            ),
         )
         .flex_none()
         .when(idle, |button| {

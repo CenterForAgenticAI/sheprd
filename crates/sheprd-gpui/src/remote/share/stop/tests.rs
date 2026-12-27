@@ -12,7 +12,7 @@ use std::{path::Path, sync::atomic::Ordering};
 
 const KEY: &str = "ssh:host/w1:p1";
 
-fn summary(pane: &str) -> ShareSummary {
+pub(in super::super) fn summary(pane: &str) -> ShareSummary {
     ShareSummary {
         share: Uuid::from_u128(7),
         pane: pane.into(),
@@ -28,7 +28,7 @@ fn summary(pane: &str) -> ShareSummary {
     }
 }
 
-fn daemon(_: &Path, request: &Request) -> Result<Response, control::Error> {
+pub(in super::super) fn daemon(_: &Path, request: &Request) -> Result<Response, control::Error> {
     Ok(match request {
         Request::ShareList => Response::Shares {
             shares: vec![summary("w1:p1")],
@@ -68,9 +68,23 @@ fn remote_host(
     }))
 }
 
+pub(in super::super) fn remote() -> RemoteTarget {
+    RemoteTarget {
+        share_key: KEY.into(),
+        host_name: "host".into(),
+        connect: ConnectTarget::Ssh {
+            target: "host".into(),
+            session: String::new(),
+        },
+        remote_pane: "w1:p1".into(),
+        endpoint: EndpointId::random(),
+        fallback: None,
+    }
+}
+
 type Daemon = fn(&Path, &Request) -> Result<Response, control::Error>;
 
-fn open(
+pub(in super::super) fn open(
     cx: &mut TestAppContext,
     daemon: Daemon,
     remote: Option<RemoteTarget>,
@@ -125,18 +139,7 @@ fn closing_the_popover_does_not_cancel_a_local_stop(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn closing_the_popover_does_not_cancel_a_stop_on_another_host(cx: &mut TestAppContext) {
-    let remote = RemoteTarget {
-        share_key: KEY.into(),
-        host_name: "host".into(),
-        connect: ConnectTarget::Ssh {
-            target: "host".into(),
-            session: String::new(),
-        },
-        remote_pane: "w1:p1".into(),
-        endpoint: EndpointId::random(),
-        fallback: None,
-    };
-    let (view, cx) = open(cx, |_, _| Ok(Response::Done), Some(remote));
+    let (view, cx) = open(cx, |_, _| Ok(Response::Done), Some(remote()));
     cx.update(|_, cx| assert!(Supervisor::is_pane_shared(KEY, cx)));
     stop_and_leave(&view, cx);
     cx.update(|_, cx| assert!(!Supervisor::is_pane_shared(KEY, cx)));
@@ -156,7 +159,10 @@ fn a_stop_that_fails_after_closing_says_so_and_stays_live(cx: &mut TestAppContex
 }
 
 /// Another window with the popover open on the same chat.
-fn open_another(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Entity<SheprdWindow> {
+pub(in super::super) fn open_another(
+    view: &Entity<SheprdWindow>,
+    cx: &mut VisualTestContext,
+) -> Entity<SheprdWindow> {
     let config = view.read_with(cx, |view, _| view.config.remote.clone());
     let (other, cx) = cx.cx.add_window_view(fixture_window);
     cx.update(|window, cx| {
@@ -169,7 +175,7 @@ fn open_another(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Enti
     other
 }
 
-fn dialog<R>(
+pub(in super::super) fn dialog<R>(
     view: &Entity<SheprdWindow>,
     cx: &mut VisualTestContext,
     read: impl FnOnce(&ShareDialog) -> R,
@@ -186,7 +192,8 @@ fn a_stop_settles_every_window_showing_the_chat(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| view.stop_share(Uuid::from_u128(7), cx));
         // The other window lists the share again while it is being stopped.
         other.update(cx, |view, cx| {
-            view.menu.remote_share.as_mut().unwrap().note_active(cx);
+            let dialog = view.menu.remote_share.as_mut().unwrap();
+            dialog.note_listed(ShareOwner::Local, 0, cx);
         });
         assert!(dialog(&other, cx, |it| it.busy == BusyState::Stopping));
         cx.run_until_parked();
