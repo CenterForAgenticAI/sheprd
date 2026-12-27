@@ -61,6 +61,11 @@ WEAKENING = re.compile(
     re.IGNORECASE,
 )
 
+# Lines that decide which checks run: conditions, loops, and match arms.
+BRANCH_LINE = re.compile(r"\b(?:if|else|match|when|switch|case|default|guard|while|for)\b|=>|->")
+# Kotlin's branches need no braces, so one can take in the check below it.
+BARE_BRANCH = re.compile(r"^(?:\}\s*)?(?:(?:else\s+)?(?:if|while|for)\b.*\)|else|.*->)$")
+
 
 class Stop(Exception):
     """Something the agent or a person has to put right."""
@@ -104,10 +109,15 @@ def code_lines(text):
     return [line for line in lines if line and not line.startswith("//")]
 
 
-def added_lines(old, new):
-    """The lines `new` adds, in place: one moved to another test is added there."""
+def changed_lines(old, new):
+    """The lines `new` removes and adds, in place: a moved line is both."""
+    removed, added = [], []
     matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
-    return [line for tag, _, _, start, end in matcher.get_opcodes() if tag != "equal" for line in new[start:end]]
+    for tag, start, end, new_start, new_end in matcher.get_opcodes():
+        if tag != "equal":
+            removed += old[start:end]
+            added += new[new_start:new_end]
+    return removed, added
 
 
 def closing(tokens, start):
@@ -210,9 +220,14 @@ def broken_promise(path, before, after):
 def file_reasons(path, before, after):
     """Why a changed test file (`before` is None for a new one) needs a person."""
     reasons = []
-    if weak := next((line for line in added_lines(code_lines(before or ""), code_lines(after))
-                     if WEAKENING.search(line)), None):
+    removed, added = changed_lines(code_lines(before or ""), code_lines(after))
+    if weak := next((line for line in added if WEAKENING.search(line)), None):
         reasons.append(f"{path} may skip or loosen a test: `{weak[:120]}`")
+    branches = [line for line in removed if BRANCH_LINE.search(line)]
+    if before is not None:
+        branches += [line for line in added if BARE_BRANCH.search(line)]
+    if branches:
+        reasons.append(f"{path} may change which checks run: `{branches[0][:120]}`")
     try:
         if broken := broken_promise(path, before or "", after):
             reasons.append(f"{path} changes, moves or removes a {broken[0]}: `{broken[-1][:120]}`")

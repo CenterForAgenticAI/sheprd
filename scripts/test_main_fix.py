@@ -200,6 +200,19 @@ class ReviewTest(unittest.TestCase):
         swift = "func testWaits() {\n    guard ready,\n          got == 3 else {\n        XCTFail()\n        return\n    }\n}\n"
         self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "guard ready", "guard true", "a check")
 
+    def test_a_branch_that_leads_to_a_check_waits_when_it_changes(self):
+        says = "which checks run"
+        rust = "#[test]\nfn waits() {\n    match wait() {\n        3 => {}\n        _ => panic!(),\n    }\n}\n"
+        self.held_edit(TESTS, rust, "3 =>", "3 | 4 =>", says)
+        path = "android/app/src/test/kotlin/org/ATest.kt"
+        kotlin = "class A {\n    @Test\n    fun waits() {\n        run()\n        if (got != 3)\n            fail()\n    }\n}\n"
+        self.held_edit(path, kotlin, "!= 3", "!= 4", says)
+        self.held_edit(path, kotlin, "        run()\n", "        run()\n        if (slow)\n", says)
+        when = "class A {\n    fun waits() {\n        when (got) {\n            3 -> {}\n            else -> fail()\n        }\n    }\n}\n"
+        self.held_edit(path, when, "3 ->", "3, 4 ->", says)
+        swift = "func testWaits() {\n    switch got {\n    case 3: break\n    default: XCTFail()\n    }\n}\n"
+        self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "case 3:", "case 3, 4:", says)
+
     def test_code_it_cannot_read_waits(self):
         self.assert_held(self.reasons(text=BEFORE + 'const A: &str = "open;\n'), "cannot read")
 
