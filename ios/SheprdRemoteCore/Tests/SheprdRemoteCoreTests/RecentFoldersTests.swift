@@ -47,6 +47,15 @@ struct RecentFoldersTests {
         #expect(Self.recent([Self.workspace("/code/web", at: 5)], roots: ["/code/api"], own: own) == ["/code/api", "/code/web"])
     }
 
+    @Test func onlyTheLaterSavedWorkspaceCounts() {
+        func saved(_ folder: String, at ms: UInt64) -> RecentWorkspace {
+            RecentWorkspace(folder: folder, project: "", start: "folder", opens: "chat", agent: "claude", updatedMs: ms)
+        }
+        let roots = ["/code/a", "/code/b"]
+        #expect(Self.recent([], roots: roots, made: saved("/code/b", at: 9), own: saved("/code/a", at: 7)) == ["/code/b"])
+        #expect(Self.recent([], roots: roots, made: saved("/code/b", at: 7), own: saved("/code/a", at: 9)) == ["/code/a"])
+    }
+
     @Test func theLastWorkspaceMadeCounts() {
         let made = RecentWorkspace(folder: "/code/api", project: "api", start: "folder", opens: "chat", agent: "claude", updatedMs: 7)
         #expect(Self.recent([Self.workspace("/code/web", at: 5)], roots: ["/code/api"], made: made) == ["/code/api", "/code/web"])

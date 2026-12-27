@@ -58,6 +58,14 @@ class RecentFoldersTests {
     }
 
     @Test
+    fun onlyTheLaterSavedWorkspaceCounts() {
+        val roots = listOf("/code/a", "/code/b")
+        fun saved(folder: String, at: Long) = RecentWorkspace(folder, updatedMs = at)
+        assertEquals(listOf("/code/b"), recent(emptyList(), roots, saved("/code/b", 9), saved("/code/a", 7)))
+        assertEquals(listOf("/code/a"), recent(emptyList(), roots, saved("/code/b", 7), saved("/code/a", 9)))
+    }
+
+    @Test
     fun theLastWorkspaceMadeCounts() {
         val made = RecentWorkspace("/code/api", updatedMs = 7)
         assertEquals(listOf("/code/api", "/code/web"), recent(listOf(workspace("/code/web", 5)), listOf("/code/api"), made))

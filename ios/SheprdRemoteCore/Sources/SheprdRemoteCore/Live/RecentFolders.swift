@@ -5,8 +5,9 @@ extension Home {
     public static let recentFolderLimit = 5
 
     /// The projects last worked in, the latest first: by their chats' and
-    /// terminals' last activity, and the last workspace made here, which
-    /// for a computer too old to tell is `made`, the phone's own. A linked
+    /// terminals' last activity, and the last workspace made here: the
+    /// later of the computer's and `made`, the phone's own, as a computer
+    /// too old tells of none. A linked
     /// worktree counts for its repository's own checkout. Only folders
     /// `options` offers are listed.
     public func recentFolders(options: NewOptions, made: RecentWorkspace? = nil, limit: Int = recentFolderLimit) -> [String] {
@@ -19,7 +20,7 @@ extension Home {
         for workspace in workspaces {
             note(projectFolder(of: workspace, offered: offered), at: workspace.lastActivityMs)
         }
-        for made in [recentWorkspace, made].compactMap(\.self) {
+        if let made = [recentWorkspace, made].compactMap(\.self).max(by: { $0.updatedMs < $1.updatedMs }) {
             let workspace = workspaces.first { $0.cwd == made.folder }
             note(workspace.map { projectFolder(of: $0, offered: offered) } ?? made.folder, at: made.updatedMs)
         }
