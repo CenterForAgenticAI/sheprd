@@ -13,3 +13,10 @@ retries        = 0
 # Name a hung test after two minutes instead of waiting for the job timeout.
 slow-timeout = { period = "60s", terminate-after = 2 }
 junit.path   = "junit.xml"
+
+# This test runs 32 daemons on eight Tokio workers. Each recovery step
+# allows five minutes, including the wait to detect a dropped session.
+[[profile.ci.overrides]]
+filter = 'test(=fleet::tests::scale::thirty_two_computers_stay_in_step_through_their_anchor)'
+threads-required = 8
+slow-timeout = { period = "60s", terminate-after = 10 }
