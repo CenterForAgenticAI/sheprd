@@ -19,9 +19,14 @@ find_xcode() {
 }
 
 # svc.sh records the LaunchAgent plist path in .service. Disable it across
-# logins, then wait for both launchd and any remaining runner processes.
+# logins, then wait for both launchd and this runner's remaining processes.
+# Runs in the runner's directory. A shared Mac keeps the other repository's
+# listener online, so only its running jobs matter here, not its listener.
 stop_mac_runner() {
-  local target="$1" services
+  local target="$1" services own
+  # Runner updates can change bin into bin.<version>.
+  # shellcheck disable=SC2001 # The replacement needs the matched character.
+  own="^$(sed 's/[][\\.*^$+?(){}|]/\\&/g' <<<"$PWD")/bin([.][^/]+)?/Runner[.](Listener|Worker)" || return 1
   if pgrep -f '[b]in/Runner[.]Worker' >/dev/null; then
     echo "runner busy, run setup again when idle" >&2
     return 1
@@ -38,7 +43,7 @@ stop_mac_runner() {
   fi
   for _ in 1 2 3 4 5; do
     services="$(launchctl list | awk '{print $3}')" || return 1
-    if ! grep -Fxq "${target##*/}" <<<"$services" && ! pgrep -f '[b]in/Runner[.](Listener|Worker)' >/dev/null; then
+    if ! grep -Fxq "${target##*/}" <<<"$services" && ! pgrep -f "$own" >/dev/null; then
       return 0
     fi
     sleep 1

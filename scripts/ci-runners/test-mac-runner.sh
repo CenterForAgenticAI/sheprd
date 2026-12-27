@@ -53,12 +53,13 @@ assert_offline() {
   launchctl print-disabled "$domain" | grep -F "\"$label\" => disabled" >/dev/null
 }
 
-# Run a finite process with the command line the runner probes look for.
+# Run a finite process with the command line the runner probes look for, in
+# this runner's directory or the one given.
 start_process() {
-  (exec -a "$PWD/bin/Runner.$1" /bin/sleep 30) &
+  (exec -a "${2:-$PWD/bin}/Runner.$1" /bin/sleep 30) &
   child=$!
   for _ in 1 2 3 4 5; do
-    if pgrep -f "[b]in/Runner[.]$1" | grep -Fx "$child" >/dev/null; then return 0; fi
+    if pgrep -f "Runner[.]$1" | grep -Fx "$child" >/dev/null; then return 0; fi
     sleep 0.1
   done
   return 1
@@ -76,8 +77,20 @@ if provision_mac_runner assert_offline 2>timeout.log; then exit 1; fi
 grep -F 'runner did not stop' timeout.log
 assert_offline
 stop_child
+
+# So does one from an updated runner's versioned directory.
+start_process Listener "$PWD/bin.2.338.2"
+if provision_mac_runner assert_offline 2>timeout.log; then exit 1; fi
+grep -F 'runner did not stop' timeout.log
+assert_offline
+stop_child
+
+# On a shared Mac the other repository's listener stays online throughout.
+start_process Listener "$PWD-moonframe/bin"
 provision_mac_runner assert_offline
+kill -0 "$child"
 launchctl print "$target" >/dev/null
+stop_child
 
 # No Xcode in the sandbox. Failed discovery must leave the service disabled.
 if provision_mac_runner find_xcode "$sandbox"/Xcode*.app/Contents/Developer 2>failed.log; then exit 1; fi

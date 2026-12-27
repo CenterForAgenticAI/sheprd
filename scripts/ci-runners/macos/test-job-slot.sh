@@ -65,21 +65,27 @@ start bin.2.338.2 previous
 await_file previous/admitted
 /usr/bin/python3 -IS .local/bin/job-slot.py --seed
 if /usr/bin/python3 -IS .local/bin/job-slot.py 2>/dev/null; then exit 1; fi
+start bin cancelled
+waiting cancelled
 start bin next
 waiting next
 start bin.2.338.2 last
 waiting last
-[[ ! -e next/admitted && ! -e last/admitted ]]
+# Cancel a job that is still waiting, while the first one owns the slot.
+kill -KILL "${pids[1]}"
+wait "${pids[1]}" 2>/dev/null || true
+[[ ! -e cancelled/admitted && ! -e next/admitted && ! -e last/admitted ]]
 touch previous/done
 await_file next/admitted
 [[ ! -e last/admitted ]]
-kill -KILL "${pids[1]}"
-wait "${pids[1]}" 2>/dev/null || true
+# Then cancel the job that owns it.
+kill -KILL "${pids[2]}"
+wait "${pids[2]}" 2>/dev/null || true
 await_file last/admitted
 touch last/done
-wait "${pids[2]}"
+wait "${pids[3]}"
 start bin fresh
 await_file fresh/admitted
 touch fresh/done
-wait "${pids[3]}"
-echo "Live handoff, FIFO, cancellation, stale owner and ancestry checks passed."
+wait "${pids[4]}"
+echo "Live handoff, FIFO, waiting and owner cancellation, stale owner and ancestry checks passed."
