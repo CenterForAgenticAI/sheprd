@@ -239,6 +239,12 @@ sheprd space close ID... [--force] [--dry-run]
     with --force. --dry-run prints what would close. One line per ID: ID,
     outcome, label. Exits 1 when any stays open. Herdr 1 workspaces close
     with `herdr workspace close`.
+sheprd space rename LABEL
+sheprd space rename --prefix TEXT | --remove-prefix TEXT
+    Rename the caller's own space in the sidebar, on any backend. --prefix
+    puts TEXT, such as 'auto: ', before its name, once however often it
+    runs; --remove-prefix takes it off again, leaving a name without it as
+    it is. Prints its ID and name. Works from SSH hosts' Herdr 2 terminals.
 sheprd space closed [list] [--repo PATH] [--gone] [--merged]
     The closed spaces the window's hosts keep: the dotted Spaces rows of
     folders whose last tab closed, kept so they can reopen. One line each:

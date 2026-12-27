@@ -671,6 +671,7 @@ what Sheprd shows or keeps.
 | Start an agent in a new worktree without a shell tab | `sheprd worktree create BRANCH --base main --agent AGENT --prompt TEXT --yes --json` |
 | Review creating, opening, or deleting an app-kept worktree | `sheprd worktree create [BRANCH]`, `sheprd worktree open`, `sheprd worktree delete` (confirm in Sheprd) |
 | Close another space Sheprd keeps (Herdr 2, tmux, worktree), ending its terminals; never your own, a busy one only with `--force` | `sheprd space list --json` for IDs (every kept space, Git or not), then `sheprd space close ID... --dry-run`, then `sheprd space close ID...` (Herdr 1: `herdr workspace close`) |
+| Rename your own space in the sidebar, or mark it while you manage it | `sheprd space rename LABEL`, `sheprd space rename --prefix "auto: "`, then `sheprd space rename --remove-prefix "auto: "` |
 | Clear dotted Spaces rows left for closed or removed worktrees (only the reopen entry goes; no folder is touched, nothing to confirm) | `sheprd space closed list --json`, then `sheprd space closed forget --gone --dry-run`, `sheprd space closed forget --gone`, `sheprd space closed forget --repo PATH --merged`, or `sheprd space closed forget ID...` |
 | Find what keeps a remote host busy: SSH commands per host and app feature, last minute and total | `sheprd host calls --json` |
 | Silence a whole host's notifications | `sheprd host mute studio` |

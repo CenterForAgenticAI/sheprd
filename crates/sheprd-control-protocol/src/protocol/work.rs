@@ -5,10 +5,12 @@
 use serde::{Deserialize, Serialize};
 
 pub mod closed;
+pub mod naming;
 pub mod progress;
 pub mod remote;
 
 pub use closed::{ClosedFilter, ClosedForget, ClosedSpaceInfo, ClosedSpacePr};
+pub use naming::{MAX_SPACE_LABEL, SpaceNaming, SpaceRenameInfo};
 pub use progress::{Progress, ProgressInfo, ProgressState};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +101,10 @@ pub enum WorkOp {
         force: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         dry_run: bool,
+    },
+    /// Rename the caller's own space, or mark its name.
+    SpaceRename {
+        naming: SpaceNaming,
     },
     /// Every worktree note, most recently edited first.
     Notes,
@@ -270,6 +276,10 @@ pub enum Reply {
         spaces: Vec<SpaceCloseInfo>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         dry_run: bool,
+    },
+    /// The caller's space after `sheprd space rename`.
+    SpaceRenamed {
+        space: SpaceRenameInfo,
     },
 }
 

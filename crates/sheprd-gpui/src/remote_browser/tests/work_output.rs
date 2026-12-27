@@ -262,3 +262,40 @@ fn remote_worktree_creations_decode_as_the_apps_own() {
     let refused = request(&["worktree", "create", "x", "--yes", "--host", "studio"]).unwrap_err();
     assert!(refused.contains("--host works only"), "{refused}");
 }
+
+/// An SSH host's agent marks and unmarks its own space as a local one does.
+#[test]
+fn remote_space_renames_decode_as_the_apps_own() {
+    use crate::control::protocol::work::{SpaceNaming, WorkOp, remote};
+    for (args, naming) in [
+        (
+            &["space", "rename", "Fix login"][..],
+            SpaceNaming::Label("Fix login".into()),
+        ),
+        (
+            &["space", "rename", "--prefix", "auto: "],
+            SpaceNaming::Prefix("auto: ".into()),
+        ),
+        (
+            &["space", "rename", "--remove-prefix=auto: "],
+            SpaceNaming::RemovePrefix("auto: ".into()),
+        ),
+    ] {
+        let decoded = remote::Request::decode(&request(args).unwrap()).unwrap();
+        assert_eq!(decoded.operation, WorkOp::SpaceRename { naming });
+    }
+    for args in [
+        &["space", "rename"][..],
+        &["space", "rename", " "],
+        &["space", "rename", "a", "b"],
+        &["space", "rename", "a", "--prefix", "b"],
+        &["space", "rename", "--prefix"],
+        &["space", "list"],
+    ] {
+        assert!(request(args).is_err(), "{args:?}");
+    }
+    let (status, text) = output(
+        r#"{"status":"work","reply":{"kind":"space_renamed","space":{"workspace":"space-1","label":"auto: fix","previous":"fix"}}}"#,
+    );
+    assert_eq!((status, text.trim()), (0, "space-1\tauto: fix"));
+}
