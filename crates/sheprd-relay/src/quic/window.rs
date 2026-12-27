@@ -14,6 +14,11 @@
 //! A window moves at most itself per round trip, so [`SESSION`] is slow to
 //! a distant peer. A session that needs more takes [`EXTRA`] of the same
 //! budget one way at a time, while it needs it (`splice::stretch`).
+//!
+//! QUIC cannot take back what it let a peer send, so a session that ends
+//! leaves its receive window behind. The next one takes that over rather
+//! than add to it. Until then a stream may only use it past its own
+//! session's share, by [`EXTRA`] at most, and only that is still charged.
 
 use crate::hub::{Buffer, Hub};
 use quinn::{Connection, VarInt};
@@ -58,24 +63,76 @@ pub enum Need {
     Room,
 }
 
+/// How many [`SESSION`]s an [`EXTRA`] is, as it is reserved.
+const EXTRA_UNITS: usize = (EXTRA / SESSION) as usize;
+
 /// What a connection's windows are sized to.
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Sizes {
     sessions: u32,
     receive_extra: u32,
     send_extra: u32,
-    /// Extra room given back that the peer may still fill.
-    owed: Vec<Owed>,
+    /// Receive window that ended sessions left, for the next to take over.
+    spare: u64,
+    /// Receive window taken back since, which the peer may use all the same
+    /// until the relay has read as much more.
+    debt: u64,
 }
 
-/// QUIC cannot take back what it let a peer send: a smaller receive window
-/// counts only once that many bytes more were read. Until then the memory
-/// is still promised, so the budget stays charged.
-#[derive(Debug)]
-struct Owed {
-    _buffer: Buffer,
-    left: u64,
-    since: Instant,
+impl Sizes {
+    fn receive(&self) -> u64 {
+        window(self.sessions, self.receive_extra) + self.spare
+    }
+
+    fn send(&self) -> u64 {
+        window(self.sessions, self.send_extra)
+    }
+
+    /// How many [`SESSION`]s of what is left over the open streams could
+    /// still fill: one that is not stretched can hold [`EXTRA`] of it. A
+    /// stream without a session is always being read.
+    fn exposed(&self) -> usize {
+        let streams = self.sessions.saturating_sub(self.receive_extra);
+        let bytes = (self.spare + self.debt).min(u64::from(streams) * u64::from(EXTRA));
+        usize::try_from(bytes.div_ceil(u64::from(SESSION))).unwrap_or(usize::MAX)
+    }
+
+    /// Takes over up to `bytes` of what is left over.
+    fn reuse(&mut self, bytes: u32) {
+        self.spare = self.spare.saturating_sub(bytes.into());
+    }
+}
+
+fn window(sessions: u32, extra: u32) -> u64 {
+    u64::from(BASE) + u64::from(sessions) * u64::from(SESSION) + u64::from(extra) * u64::from(EXTRA)
+}
+
+#[derive(Debug, Default)]
+struct State {
+    sizes: Sizes,
+    /// What pays for [`Sizes::exposed`], a [`SESSION`] each.
+    cover: Vec<Buffer>,
+    /// When `debt` was last added to.
+    since: Option<Instant>,
+}
+
+impl State {
+    /// Reserves `units` for a session, and what `next` leaves exposed.
+    /// What covered more than that before goes to the session first.
+    fn fund(
+        &mut self,
+        next: &Sizes,
+        units: usize,
+        reserve: impl Fn() -> Option<Buffer>,
+    ) -> Option<Vec<Buffer>> {
+        let exposed = next.exposed();
+        let short = (exposed + units).saturating_sub(self.cover.len());
+        let more: Option<Vec<Buffer>> = (0..short).map(|_| reserve()).collect();
+        self.cover.extend(more?);
+        let mut taken = self.cover.split_off(exposed);
+        taken.truncate(units);
+        Some(taken)
+    }
 }
 
 /// One connection's windows, sized to the sessions it carries.
@@ -84,7 +141,7 @@ pub struct Window {
     // Retry-validated identity. Quinn's current path can still be provisional.
     pub(super) address: std::net::IpAddr,
     connection: Connection,
-    sizes: Mutex<Sizes>,
+    state: Mutex<State>,
 }
 
 impl Window {
@@ -93,7 +150,7 @@ impl Window {
         Arc::new(Self {
             address,
             connection,
-            sizes: Mutex::default(),
+            state: Mutex::default(),
         })
     }
 
@@ -101,71 +158,84 @@ impl Window {
     /// `None` when the hub's budget, or this caller's share of it, cannot
     /// cover it. Counted against the connection's original address.
     pub fn widen(self: &Arc<Self>, hub: &Arc<Hub>) -> Option<Widened> {
-        let buffer = hub.reserve_buffer(self.address, 2 * u64::from(SESSION))?;
-        self.change(|sizes| sizes.sessions = sizes.sessions.saturating_add(1));
+        let reserve = || hub.reserve_buffer(self.address, SESSION.into());
+        let send = reserve()?;
+        let mut state = self.state();
+        let mut next = state.sizes;
+        next.sessions = next.sessions.saturating_add(1);
+        next.reuse(SESSION);
+        let receive = state.fund(&next, 1, reserve)?;
+        self.apply(&mut state, next);
+        drop(state);
         Some(Widened {
-            _buffer: buffer,
             hub: Arc::clone(hub),
-            receive: None,
-            send: None,
+            receive,
+            receive_extra: Vec::new(),
+            _send: send,
+            send_extra: None,
             window: Arc::clone(self),
         })
     }
 
-    fn sizes(&self) -> MutexGuard<'_, Sizes> {
-        self.sizes.lock().unwrap_or_else(PoisonError::into_inner)
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Counts `bytes` the relay read from the peer since `from` against the
-    /// room it was still owed by then, freeing what is paid off.
-    fn read(&self, mut bytes: u64, from: Instant) {
-        let mut sizes = self.sizes();
-        for owed in &mut sizes.owed {
-            if owed.since <= from {
-                let paid = owed.left.min(bytes);
-                owed.left -= paid;
-                bytes -= paid;
-            }
+    /// Counts `bytes` the relay read from the peer since `from` against
+    /// what it took back by then. Once that is settled it takes back a
+    /// little more of what no session took over, so a busy connection
+    /// comes down to what it uses.
+    fn read(&self, bytes: u64, from: Instant) {
+        let mut state = self.state();
+        let mut next = state.sizes;
+        if state.since.is_none_or(|since| since <= from) {
+            next.debt = next.debt.saturating_sub(bytes);
         }
-        sizes.owed.retain(|owed| owed.left > 0);
+        if next.debt == 0 && next.spare > 0 {
+            let back = next.spare.min(SESSION.into());
+            next.spare -= back;
+            next.debt = back;
+            state.since = Some(Instant::now());
+        }
+        self.apply(&mut state, next);
+        state.cover.truncate(next.exposed());
     }
 
-    /// Applies `change` and sizes the windows to the result, under one lock
-    /// so concurrent changes apply in order.
-    fn change(&self, change: impl FnOnce(&mut Sizes)) {
-        let mut sizes = self.sizes();
-        let before = (bytes(&sizes, Way::Receive), bytes(&sizes, Way::Send));
-        change(&mut sizes);
-        let (receive, send) = (bytes(&sizes, Way::Receive), bytes(&sizes, Way::Send));
-        if receive != before.0
-            && let Ok(window) = VarInt::from_u64(receive)
+    /// Leaves behind the receive window `held` paid for, after `change`.
+    /// `held` covers whatever that exposes; the rest is given back.
+    fn leave(&self, held: Vec<Buffer>, change: impl FnOnce(&mut Sizes)) {
+        let mut state = self.state();
+        let mut next = state.sizes;
+        change(&mut next);
+        next.spare += u64::try_from(held.len()).unwrap_or(0) * u64::from(SESSION);
+        self.apply(&mut state, next);
+        state.cover.extend(held);
+        state.cover.truncate(next.exposed());
+    }
+
+    /// Sizes the windows to `next`, under the lock so that concurrent
+    /// changes apply in order.
+    fn apply(&self, state: &mut State, next: Sizes) {
+        let before = std::mem::replace(&mut state.sizes, next);
+        if next.receive() != before.receive()
+            && let Ok(window) = VarInt::from_u64(next.receive())
         {
             self.connection.set_receive_window(window);
         }
-        if send != before.1 {
-            self.connection.set_send_window(send);
+        if next.send() != before.send() {
+            self.connection.set_send_window(next.send());
         }
     }
-}
-
-/// A connection's window one way.
-fn bytes(sizes: &Sizes, way: Way) -> u64 {
-    let extra = match way {
-        Way::Receive => sizes.receive_extra,
-        Way::Send => sizes.send_extra,
-    };
-    u64::from(BASE)
-        + u64::from(sizes.sessions) * u64::from(SESSION)
-        + u64::from(extra) * u64::from(EXTRA)
 }
 
 /// One session's share of its connection's windows.
 #[derive(Debug)]
 pub struct Widened {
-    _buffer: Buffer,
     hub: Arc<Hub>,
-    receive: Option<Buffer>,
-    send: Option<Buffer>,
+    receive: Vec<Buffer>,
+    receive_extra: Vec<Buffer>,
+    _send: Buffer,
+    send_extra: Option<Buffer>,
     window: Arc<Window>,
 }
 
@@ -179,8 +249,8 @@ impl Widened {
     #[must_use]
     pub fn is_stretched(&self, way: Way) -> bool {
         match way {
-            Way::Receive => self.receive.is_some(),
-            Way::Send => self.send.is_some(),
+            Way::Receive => !self.receive_extra.is_empty(),
+            Way::Send => self.send_extra.is_some(),
         }
     }
 
@@ -189,22 +259,31 @@ impl Widened {
         if self.is_stretched(way) {
             return true;
         }
-        let (address, extra) = (self.window.address, u64::from(EXTRA));
-        let buffer = match need {
-            Need::Speed => self.hub.reserve_spare(address, extra),
-            Need::Room => self.hub.reserve_buffer(address, extra),
+        let (hub, address) = (&self.hub, self.window.address);
+        let reserve = |bytes: u32| match need {
+            Need::Speed => hub.reserve_spare(address, bytes.into()),
+            Need::Room => hub.reserve_buffer(address, bytes.into()),
         };
-        let Some(buffer) = buffer else {
-            return false;
-        };
+        let mut state = self.window.state();
+        let mut next = state.sizes;
         match way {
-            Way::Receive => self.receive = Some(buffer),
-            Way::Send => self.send = Some(buffer),
+            Way::Receive => {
+                next.receive_extra = next.receive_extra.saturating_add(1);
+                next.reuse(EXTRA);
+                let Some(extra) = state.fund(&next, EXTRA_UNITS, || reserve(SESSION)) else {
+                    return false;
+                };
+                self.receive_extra = extra;
+            }
+            Way::Send => {
+                next.send_extra = next.send_extra.saturating_add(1);
+                let Some(extra) = reserve(EXTRA) else {
+                    return false;
+                };
+                self.send_extra = Some(extra);
+            }
         }
-        self.window.change(|sizes| {
-            let extra = extra_mut(sizes, way);
-            *extra = extra.saturating_add(1);
-        });
+        self.window.apply(&mut state, next);
         true
     }
 
@@ -213,34 +292,26 @@ impl Widened {
         self.window.read(bytes, from);
     }
 
-    /// Gives back what [`Self::stretch`] took one way. What the peer may
-    /// still send stays charged until as much was read ([`Self::read`]).
+    /// Gives back what [`Self::stretch`] took one way, but for what the
+    /// peer may still use.
     pub fn relax(&mut self, way: Way) {
-        let held = match way {
-            Way::Receive => self.receive.take(),
-            Way::Send => self.send.take(),
-        };
-        let Some(buffer) = held else {
+        if !self.is_stretched(way) {
             return;
-        };
-        self.window.change(|sizes| {
-            let extra = extra_mut(sizes, way);
-            *extra = extra.saturating_sub(1);
-            if way == Way::Receive {
-                sizes.owed.push(Owed {
-                    _buffer: buffer,
-                    left: u64::from(EXTRA),
-                    since: Instant::now(),
+        }
+        match way {
+            Way::Receive => {
+                let held = std::mem::take(&mut self.receive_extra);
+                self.window.leave(held, |sizes| {
+                    sizes.receive_extra = sizes.receive_extra.saturating_sub(1);
                 });
             }
-        });
-    }
-}
-
-fn extra_mut(sizes: &mut Sizes, way: Way) -> &mut u32 {
-    match way {
-        Way::Receive => &mut sizes.receive_extra,
-        Way::Send => &mut sizes.send_extra,
+            Way::Send => {
+                self.window.leave(Vec::new(), |sizes| {
+                    sizes.send_extra = sizes.send_extra.saturating_sub(1);
+                });
+                self.send_extra = None;
+            }
+        }
     }
 }
 
@@ -248,7 +319,9 @@ impl Drop for Widened {
     fn drop(&mut self) {
         self.relax(Way::Receive);
         self.relax(Way::Send);
-        self.window
-            .change(|sizes| sizes.sessions = sizes.sessions.saturating_sub(1));
+        let held = std::mem::take(&mut self.receive);
+        self.window.leave(held, |sizes| {
+            sizes.sessions = sizes.sessions.saturating_sub(1);
+        });
     }
 }

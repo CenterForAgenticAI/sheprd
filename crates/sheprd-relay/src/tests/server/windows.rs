@@ -2,7 +2,9 @@
 //! distant peer, and never at its connection's other sessions' expense.
 
 use super::{
-    quic::{connect_with, quic_accept, quic_dial, quic_listen, quic_message},
+    quic::{
+        connect_with, listen_request, quic_accept, quic_dial, quic_listen, quic_message, status,
+    },
     *,
 };
 use crate::{
@@ -136,6 +138,24 @@ async fn a_distant_session_outgrows_the_small_window() {
     assert!(down > 1.5, "{down:.1}");
 }
 
+/// A computer listening that takes hardly any bytes it has not read.
+async fn connect_small(
+    relay: &Relay,
+    key: &SigningKey,
+) -> (Connection, SendStream, quinn::RecvStream) {
+    let connection = small_phone(relay).await;
+    let (mut send, mut recv) = connection.open_bi().await.unwrap();
+    let request = listen_request(&connection, key, b"");
+    send.write_all(&request.encode().unwrap()).await.unwrap();
+    assert_eq!(status(&mut recv).await, Status::Ok);
+    let message = Message::DialKeys(vec![public(&phone())]);
+    assert_eq!(
+        quic_message(&mut send, &mut recv, message).await,
+        Status::Ok
+    );
+    (connection, send, recv)
+}
+
 /// A computer with one phone that stopped reading and one that did not.
 ///
 /// `trickle` has the stopped one still read a little.
@@ -231,33 +251,80 @@ async fn speed_takes_only_spare_budget_and_gives_it_back() {
     assert!(relay.hub.reserve_buffer(address, share).is_some());
 }
 
+/// What `address` holds of its share of the buffer budget.
+fn charged(relay: &Relay, address: std::net::IpAddr) -> u64 {
+    let share = Limits::default().max_buffer / 16;
+    let unit = u64::from(SESSION);
+    let free = (0..=share / unit)
+        .rev()
+        .find(|units| relay.hub.reserve_buffer(address, units * unit).is_some());
+    share - free.unwrap() * unit
+}
+
 #[tokio::test]
-async fn room_given_back_stays_charged_until_the_peer_used_it() {
+async fn window_left_behind_is_charged_while_a_session_could_use_it() {
     let relay = start_both(&options(Limits::default())).await;
     let connection = connect_with(relay.quic, relay.pin, client_transport())
         .await
         .unwrap();
     let address = "203.0.113.10".parse().unwrap();
-    let share = Limits::default().max_buffer / 16;
-    let extra = u64::from(EXTRA);
+    let (session, extra) = (2 * u64::from(SESSION), u64::from(EXTRA));
     let window = Window::new(connection, address);
+
+    // One after another takes over the same window, however many there are.
+    for _ in 0..100 {
+        drop(window.widen(&relay.hub).unwrap());
+    }
+    assert_eq!(charged(&relay, address), 0);
+    let stays = window.widen(&relay.hub).unwrap();
+    assert_eq!(charged(&relay, address), session);
+
+    // What a stretched one leaves, the other could fill with one stream.
     let mut stretched = window.widen(&relay.hub).unwrap();
     assert!(stretched.stretch(Way::Receive, Need::Speed));
+    assert_eq!(charged(&relay, address), 2 * session + extra);
     let before = std::time::Instant::now();
     drop(stretched);
-    // The session is gone, but its peer may still send what it was let.
-    assert!(relay.hub.reserve_buffer(address, share).is_none());
-    assert!(relay.hub.reserve_buffer(address, share - extra).is_some());
+    assert_eq!(charged(&relay, address), session + extra);
 
-    let session = window.widen(&relay.hub).unwrap();
-    let rest = share - 2 * u64::from(SESSION);
-    // Bytes from before it was given back pay nothing.
-    session.read(extra, before);
-    assert!(relay.hub.reserve_buffer(address, rest).is_none());
-    session.read(extra - 1, std::time::Instant::now());
-    assert!(relay.hub.reserve_buffer(address, rest).is_none());
-    session.read(1, std::time::Instant::now());
-    assert!(relay.hub.reserve_buffer(address, rest).is_some());
+    // It is taken back a little at a time, as the peer sends as much more;
+    // bytes from before settle nothing.
+    stays.read(0, before);
+    stays.read(extra, before);
+    assert_eq!(charged(&relay, address), session + extra);
+    for _ in 0..4 {
+        stays.read(SESSION.into(), std::time::Instant::now());
+    }
+    assert_eq!(charged(&relay, address), session);
+    drop(stays);
+    assert_eq!(charged(&relay, address), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dials_that_came_to_nothing_leave_a_stream_no_more_room() {
+    // Three connections and one session's two ends, and less than a stretch.
+    let relay = start_both(&options(Limits {
+        max_buffer: u64::from(2 * 2 * BASE + 2 * 2 * SESSION + EXTRA / 2),
+        ..Limits::default()
+    }))
+    .await;
+    let key = signing_key(65);
+    let route = RouteId::of(key.verifying_key());
+    let nobody = RouteId::of(signing_key(66).verifying_key());
+    let listener = connect_small(&relay, &key).await;
+    let phone = connect_with(relay.quic, relay.pin, client_transport())
+        .await
+        .unwrap();
+    for _ in 0..10 {
+        assert_eq!(quic_dial(&phone, nobody).await.0, Status::Offline);
+    }
+    let ((dialed, mut send, _recv), _unread) =
+        tokio::join!(quic_dial(&phone, route), quic_accept(&listener.0));
+    assert_eq!(dialed, Status::Ok);
+    let written = fill(&mut send).await;
+    // Its receive and send windows in the relay, and what the computer took.
+    let most = 2 * (BASE + SESSION) as usize + 128 * 1024;
+    assert!(written <= most, "{written} of {most}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

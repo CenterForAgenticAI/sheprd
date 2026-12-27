@@ -224,8 +224,9 @@ One caller must not be able to fill a pool every caller shares:
   session whose far side stops reading could then take its neighbours'
   window; it gets the same 768 KiB to make up for it, or is ended after about
   10 seconds when there is none. A browser's session takes only spare budget
-  for this too. Room given back stays charged until the peer sent as much
-  more, since QUIC cannot take back credit it granted.
+  for this too. QUIC cannot
+  take back credit it granted, so the window a session leaves behind goes to
+  the next one, and stays charged as far as an open session could use it.
 - The HTTP listener holds at most `max-connections` plus 1,024 connections,
   and, when callers connect directly, `max-connections-per-ip` plus 16 per
   public address and 16 times that per wide block. Behind a proxy every
