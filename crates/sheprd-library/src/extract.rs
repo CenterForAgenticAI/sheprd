@@ -5,7 +5,8 @@ use pulldown_cmark::{
     CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd, TextMergeStream,
 };
 
-use crate::model::{MAX_URL, line};
+use crate::model::{MAX_URL, line, mime_of};
+use std::path::Path;
 
 /// The most of each taken from one message.
 const MAX_LINKS: usize = 32;
@@ -49,6 +50,8 @@ struct State {
     /// Links in the open paragraph, and whether it holds anything else.
     paragraph: Option<(Vec<(String, String)>, bool)>,
     image: usize,
+    /// The open picture's target and alt text, when it is a video.
+    video: Option<(String, String)>,
 }
 
 impl State {
@@ -73,8 +76,21 @@ impl State {
                 }
             }
             // A picture arrives as an entry of its own.
-            Event::Start(Tag::Image { .. }) => self.image += 1,
-            Event::End(TagEnd::Image) => self.image = self.image.saturating_sub(1),
+            // A video written as one is a file, drawn as a card.
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                self.image += 1;
+                if mime_of(Path::new(&*dest_url)).starts_with("video/") {
+                    self.video = Some((dest_url.into_string(), String::new()));
+                }
+            }
+            Event::End(TagEnd::Image) => {
+                self.image = self.image.saturating_sub(1);
+                if let Some(video) = self.video.take()
+                    && let Some((links, _)) = &mut self.paragraph
+                {
+                    links.push(video);
+                }
+            }
             Event::Start(Tag::Link {
                 link_type,
                 dest_url,
@@ -106,6 +122,9 @@ impl State {
             return;
         }
         if self.image > 0 {
+            if let Some((_, label)) = &mut self.video {
+                label.push_str(text);
+            }
             return;
         }
         if !text.trim().is_empty()

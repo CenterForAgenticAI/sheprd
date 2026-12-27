@@ -66,8 +66,9 @@ final class Feedback {
     private var holders: Set<ObjectIdentifier> = []
 
     /// `owner` takes the audio session for the microphone or speech: no
-    /// effect sounds until it lets go.
+    /// effect sounds until it lets go, and a chat's video pauses.
     func holdAudio(_ owner: AnyObject) {
+        ChatVideos.shared.quiet(for: owner)
         holders.insert(ObjectIdentifier(owner))
         for player in players + screens.values.flatMap(\.players) { player.stop() }
         players.removeAll()

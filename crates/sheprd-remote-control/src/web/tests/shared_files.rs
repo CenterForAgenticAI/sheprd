@@ -26,6 +26,38 @@ async fn shared_files_are_private_snapshots_and_expire() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_LENGTH], bytes.len().to_string());
     assert_eq!(body, bytes);
+    assert_eq!(headers[header::ACCEPT_RANGES], "bytes");
+    // A phone plays a film from the middle without what comes before it,
+    // past the first chunk the stream reads.
+    let end = bytes.len() - 1;
+    for (range, from, to) in [
+        ("bytes=2-5".to_owned(), 2, 5),
+        ("bytes=70001-".to_owned(), 70_001, end),
+        ("bytes=-3".to_owned(), end - 2, end),
+    ] {
+        let mut part = request(&path);
+        part.headers_mut()
+            .insert(header::RANGE, range.parse().unwrap());
+        let (status, headers, body) = send(&state, part).await;
+        assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+        assert_eq!(body, bytes[from..=to]);
+        assert_eq!(headers[header::CONTENT_LENGTH], body.len().to_string());
+        assert_eq!(
+            headers[header::CONTENT_RANGE],
+            format!("bytes {from}-{to}/{}", bytes.len())
+        );
+    }
+    let mut past = request(&path);
+    past.headers_mut().insert(
+        header::RANGE,
+        format!("bytes={}-", bytes.len()).parse().unwrap(),
+    );
+    let (status, headers, _) = send(&state, past).await;
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(
+        headers[header::CONTENT_RANGE],
+        format!("bytes */{}", bytes.len())
+    );
     for bad in ["/api/v2/files/lock", &format!("{path}%2F..%2Flock")] {
         assert_eq!(send(&state, request(bad)).await.0, StatusCode::NOT_FOUND);
     }

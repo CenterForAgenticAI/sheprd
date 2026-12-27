@@ -80,6 +80,15 @@ async fn phones_page_search_download_and_purge() {
     // An agent's page never runs as this server's own.
     assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
     assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment");
+    assert_eq!(headers["x-library-mime"], "text/html");
+    let mut part = authorized(get(&file), &token);
+    part.headers_mut()
+        .insert(header::RANGE, "bytes=4-6".parse().unwrap());
+    let (status, _, body) = send(&state, part).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::PARTIAL_CONTENT, "old")
+    );
     let thumb = get(&format!("/api/v2/library/{old}/thumb"));
     let (status, ..) = send(&state, authorized(thumb, &token)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
