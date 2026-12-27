@@ -9,13 +9,17 @@ private actor PartServer {
     private let bytes: Data
     private(set) var sent: Int64 = 0
     private var failures: Int
+    private var refuses = false
 
     init(_ bytes: Data, failures: Int = 0) {
         self.bytes = bytes
         self.failures = failures
     }
 
+    func refuse(_ now: Bool) { refuses = now }
+
     func part(_ range: Range<Int64>) throws -> Data {
+        if refuses { throw RemoteError.status(404, "gone") }
         if failures > 0 {
             failures -= 1
             throw URLError(.networkConnectionLost)
@@ -76,7 +80,7 @@ struct VideoStreamTests {
         videos.play(key, stream)
         let playback = try #require(videos.playback(key))
         try await wait { playback.seconds > 0.3 }
-        #expect(playback.isPlaying && playback.problem == nil)
+        #expect(playback.isPlaying)
         #expect(abs(playback.length - 4) < 0.2)
         playback.pause()
         playback.scrubbing(true)
@@ -92,6 +96,74 @@ struct VideoStreamTests {
         #expect(videos.playing != nil)
         videos.leave(key.pane)
         #expect(videos.playing == nil && playback.player.currentItem == nil)
+    }
+
+    private func key() throws -> ChatVideoKey {
+        ChatVideoKey(
+            pane: PaneKey(device: "d", pane: "p"), entry: 1,
+            video: try #require(ChatVideo(.paragraph("[Clip](/tmp/clip.mp4)")))
+        )
+    }
+
+    @Test func aFailedVideoGoesBackToItsPosterAndPlaysOnFromThere() async throws {
+        let bytes = try await movie()
+        let server = PartServer(bytes)
+        func stream() throws -> VideoStream {
+            try #require(VideoStream(name: "clip.mp4", size: Int64(bytes.count)) { try await server.part($0) })
+        }
+        let key = try key()
+        let videos = ChatVideos()
+        await server.refuse(true)
+        videos.play(key, try stream())
+        try await wait { videos.failures[key] != nil }
+        #expect(videos.playing == nil)
+        await server.refuse(false)
+        videos.play(key, try stream())
+        #expect(videos.failures[key] == nil)
+        try await wait { (videos.playback(key)?.seconds ?? 0) > 0.3 }
+        videos.stop()
+        let resumed = ChatVideoPlayback(key: key, stream: try stream(), from: 2) { _, _ in }
+        resumed.play()
+        #expect(resumed.seconds == 2)
+        try await wait { resumed.player.currentTime().seconds > 2.1 }
+        resumed.close()
+    }
+
+    @Test func aVideoWaitsForDictationToFinish() async throws {
+        let bytes = try await movie()
+        let server = PartServer(bytes)
+        let stream = try #require(VideoStream(name: "clip.mp4", size: Int64(bytes.count)) { try await server.part($0) })
+        let dictation = NSObject()
+        var finished = false
+        let videos = ChatVideos()
+        var playback: ChatVideoPlayback?
+        Feedback.shared.holdAudio(dictation) {
+            #expect(playback?.player.rate == 0)
+            finished = true
+            Feedback.shared.releaseAudio(dictation)
+        }
+        videos.play(try key(), stream)
+        playback = videos.playing
+        #expect(playback?.isPlaying == true && playback?.player.rate == 0)
+        try await wait { finished && playback?.player.rate != 0 }
+        videos.stop()
+    }
+
+    @Test func pausingWithTheSystemControlsLetsGoOfTheSound() async throws {
+        let bytes = try await movie()
+        let server = PartServer(bytes)
+        let stream = try #require(VideoStream(name: "clip.mp4", size: Int64(bytes.count)) { try await server.part($0) })
+        let videos = ChatVideos()
+        videos.play(try key(), stream)
+        let playback = try #require(videos.playing)
+        try await wait { playback.seconds > 0.2 }
+        #expect(playback.ownsAudio)
+        playback.player.pause()
+        try await wait { !playback.ownsAudio && !playback.isPlaying }
+        playback.player.play()
+        try await wait { playback.ownsAudio && playback.isPlaying }
+        videos.stop()
+        #expect(!playback.ownsAudio)
     }
 
     private func wait(_ done: @MainActor () -> Bool) async throws {

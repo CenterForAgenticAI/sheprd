@@ -44,6 +44,9 @@ internal data class ChatClip(val item: LibraryItem?, val path: VideoPath, val si
 
 internal data class ChatVideoStill(val image: Bitmap, val millis: Long)
 
+/** Where a video stopped playing, and why. */
+internal data class ChatVideoFailure(val problem: String, val millis: Long)
+
 /**
  * The videos of the open chats, and the one that plays. The player lives here
  * rather than in its row, so it goes on while the row is scrolled away or the
@@ -54,6 +57,9 @@ internal object ChatVideos {
         private set
     val clips = mutableStateMapOf<ChatVideoKey, ChatClip>()
     val stills = mutableStateMapOf<ChatVideoKey, ChatVideoStill>()
+
+    /** Videos that failed while playing, back on their posters to try again. */
+    val failures = mutableStateMapOf<ChatVideoKey, ChatVideoFailure>()
 
     /**
      * Finds the video on its computer. The Library takes a reply's files in
@@ -108,10 +114,19 @@ internal object ChatVideos {
         }?.also { stills[key] = it }
     }
 
-    /** Plays from the start, in place of whatever played before. */
+    /** Plays from the start, or from where it failed, in place of whatever played before. */
     fun play(context: Context, key: ChatVideoKey, clip: ChatClip, fleet: FleetController) {
         stop()
-        playing = ChatVideoPlayback(context.applicationContext, key, stream(key.pane.device, clip, fleet))
+        val from = failures.remove(key)?.millis ?: 0
+        playing = ChatVideoPlayback(context.applicationContext, key, stream(key.pane.device, clip, fleet), from, ::failed)
+    }
+
+    /** A failed player cannot go on: the next try finds the file again. */
+    private fun failed(playback: ChatVideoPlayback, problem: String) {
+        if (playing !== playback) return
+        failures[playback.key] = ChatVideoFailure(problem, playback.millis)
+        clips.remove(playback.key)
+        stop()
     }
 
     private fun stream(device: String, clip: ChatClip, fleet: FleetController) = VideoStream(clip.size) { start, count ->
@@ -136,6 +151,7 @@ internal object ChatVideos {
         if (playing?.key?.pane == pane) stop()
         clips.keys.removeAll { it.pane == pane }
         stills.keys.removeAll { it.pane == pane }
+        failures.keys.removeAll { it.pane == pane }
     }
 
     private const val STILL = 1080
@@ -147,11 +163,17 @@ internal class VideoStream(size: Long, fetch: suspend (start: Long, count: Int) 
     private val job = Job()
     private val reader = BlockReader(size) { start, count -> patiently { fetch(start, count) } }
 
+    /** Whether the last read failed: the player may take that for the end of the video. */
+    @Volatile
+    var broken = false
+        private set
+
     override fun getSize() = reader.size
 
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
         if (!job.isActive) return -1
-        return reader.read(position, buffer, offset, size)
+        broken = true
+        return reader.read(position, buffer, offset, size).also { broken = false }
     }
 
     override fun close() = job.cancel()
@@ -182,8 +204,14 @@ internal class VideoStream(size: Long, fetch: suspend (start: Long, count: Int) 
 }
 
 /** The video that plays: what its row and the full screen show and control. */
-internal class ChatVideoPlayback(context: Context, val key: ChatVideoKey, private val stream: VideoStream) {
-    var millis by mutableStateOf(0L)
+internal class ChatVideoPlayback(
+    context: Context,
+    val key: ChatVideoKey,
+    private val stream: VideoStream,
+    from: Long = 0,
+    private val onFailure: (ChatVideoPlayback, String) -> Unit,
+) {
+    var millis by mutableStateOf(from)
         private set
     var length by mutableStateOf(0L)
         private set
@@ -191,8 +219,6 @@ internal class ChatVideoPlayback(context: Context, val key: ChatVideoKey, privat
         private set
     /** Whether it waits for more of the file. */
     var isWaiting by mutableStateOf(true)
-        private set
-    var problem by mutableStateOf<String?>(null)
         private set
     var isFullScreen by mutableStateOf(false)
 
@@ -216,6 +242,7 @@ internal class ChatVideoPlayback(context: Context, val key: ChatVideoKey, privat
             prepared = true
             isWaiting = false
             length = it.duration.toLong().coerceAtLeast(0)
+            if (from > 0) it.seekTo(from, MediaPlayer.SEEK_CLOSEST)
             if (isPlaying) play()
         }
         player.setOnInfoListener { _, what, _ ->
@@ -226,17 +253,17 @@ internal class ChatVideoPlayback(context: Context, val key: ChatVideoKey, privat
             false
         }
         player.setOnCompletionListener {
+            if (stream.broken) {
+                fail()
+                return@setOnCompletionListener
+            }
             // Back at the start, ready to play again.
             pause()
             millis = 0
             player.seekTo(0, MediaPlayer.SEEK_CLOSEST)
         }
         player.setOnErrorListener { _, _, _ ->
-            prepared = false
-            isPlaying = false
-            isWaiting = false
-            problem = "Couldn’t play this video. The computer may be offline, or its format unsupported."
-            audio.abandonAudioFocusRequest(focus)
+            fail()
             true
         }
         player.setDataSource(stream)
@@ -249,8 +276,16 @@ internal class ChatVideoPlayback(context: Context, val key: ChatVideoKey, privat
         }
     }
 
+    private fun fail() {
+        prepared = false
+        isPlaying = false
+        isWaiting = false
+        audio.abandonAudioFocusRequest(focus)
+        onFailure(this, "Couldn’t play this video. The computer may be offline, or its format unsupported.")
+    }
+
     fun play() {
-        if (closed || problem != null) return
+        if (closed) return
         isPlaying = true
         if (!prepared) return
         audio.requestAudioFocus(focus)

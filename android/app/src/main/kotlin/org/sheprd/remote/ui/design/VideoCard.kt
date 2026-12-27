@@ -144,7 +144,6 @@ fun VideoPlayerCard(
     onExpand: () -> Unit,
     modifier: Modifier = Modifier,
     waiting: Boolean = false,
-    problem: String? = null,
     picture: @Composable () -> Unit,
 ) {
     Surface(shape = RoundedCornerShape(Tokens.Radius.sm), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = modifier.fillMaxWidth()) {
@@ -158,22 +157,22 @@ fun VideoPlayerCard(
                 contentAlignment = Alignment.Center,
             ) {
                 picture()
-                if (waiting && problem == null) CircularProgressIndicator(color = Color.White)
+                if (waiting) CircularProgressIndicator(color = Color.White)
             }
             Column(Modifier.padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.s)) {
                 VideoBar(millis, lengthMillis, onScrub, onScrubbed)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
-                    VideoButton(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", problem == null, onToggle)
+                    VideoButton(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", onToggle)
                     Column(Modifier.weight(1f)) {
                         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            problem ?: if (lengthMillis > 0) "${videoTime(millis)} of ${videoTime(lengthMillis)}" else "Loading video…",
+                            if (lengthMillis > 0) "${videoTime(millis)} of ${videoTime(lengthMillis)}" else "Loading video…",
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
+                            maxLines = 1,
                         )
                     }
-                    VideoButton(Icons.Rounded.Fullscreen, "Full screen", problem == null, onExpand)
+                    VideoButton(Icons.Rounded.Fullscreen, "Full screen", onExpand)
                 }
             }
         }
@@ -197,8 +196,8 @@ fun VideoBar(millis: Long, lengthMillis: Long, onScrub: (Long) -> Unit, onScrubb
 }
 
 @Composable
-private fun VideoButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    FilledTonalIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(Tokens.Size.tapTargetAndroid)) {
+private fun VideoButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(Tokens.Size.tapTargetAndroid)) {
         Icon(icon, contentDescription = label, modifier = Modifier.size(Tokens.Icon.lg))
     }
 }

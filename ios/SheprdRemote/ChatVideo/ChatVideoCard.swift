@@ -28,7 +28,7 @@ struct ChatVideoCard: View {
             } else {
                 VideoPosterCard(
                     title: key.video.title, detail: key.video.detail, size: clip?.size, image: still?.image,
-                    length: still?.seconds, opening: opening, problem: problem
+                    length: still?.seconds, opening: opening, problem: opening ? nil : problem ?? videos.failures[key]?.problem
                 ) { opening = true }
             }
         }
@@ -83,7 +83,7 @@ private struct PlayingVideo: View {
         VideoPlayerCard(
             title: playback.key.video.title, ratio: VideoCardShape.ratio(still?.image.size),
             seconds: playback.seconds, length: playback.length > 0 ? playback.length : still?.seconds ?? 0,
-            playing: playback.isPlaying, waiting: playback.isWaiting && playback.isPlaying, problem: playback.problem,
+            playing: playback.isPlaying, waiting: playback.isWaiting && playback.isPlaying,
             toggle: { playback.toggle() }, scrub: { playback.scrub(to: $0) }, scrubbing: { playback.scrubbing($0) },
             expand: { playback.isFullScreen = true }
         ) {

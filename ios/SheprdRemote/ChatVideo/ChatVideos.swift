@@ -25,6 +25,12 @@ struct ChatVideoStill {
     let seconds: Double
 }
 
+/// Where a video stopped playing, and why.
+struct ChatVideoFailure {
+    let problem: String
+    let seconds: Double
+}
+
 /// The videos of the open chats, and the one that plays. The player lives
 /// here rather than in its row, so it goes on while the row is scrolled
 /// away. One plays at a time.
@@ -34,6 +40,8 @@ final class ChatVideos {
     static let shared = ChatVideos()
 
     private(set) var playing: ChatVideoPlayback?
+    /// Videos that failed while playing, back on their posters to try again.
+    private(set) var failures: [ChatVideoKey: ChatVideoFailure] = [:]
     @ObservationIgnored private var clips: [ChatVideoKey: ChatClip] = [:]
     @ObservationIgnored private var stills: [ChatVideoKey: ChatVideoStill] = [:]
 
@@ -104,12 +112,23 @@ final class ChatVideos {
         return still
     }
 
-    /// Plays from the start, in place of whatever played before.
+    /// Plays from the start, or from where it failed, in place of whatever
+    /// played before.
     func play(_ key: ChatVideoKey, _ stream: VideoStream) {
         stop()
-        let playback = ChatVideoPlayback(key: key, stream: stream)
+        let playback = ChatVideoPlayback(key: key, stream: stream, from: failures.removeValue(forKey: key)?.seconds ?? 0) {
+            [weak self] playback, problem in self?.failed(playback, problem)
+        }
         playing = playback
         playback.play()
+    }
+
+    /// A failed player cannot go on: the next try finds the file again.
+    private func failed(_ playback: ChatVideoPlayback, _ problem: String) {
+        guard playing === playback else { return }
+        failures[playback.key] = ChatVideoFailure(problem: problem, seconds: playback.seconds)
+        clips[playback.key] = nil
+        stop()
     }
 
     /// The microphone or a voice takes over.
@@ -127,6 +146,7 @@ final class ChatVideos {
         if playing?.key.pane == pane { stop() }
         clips = clips.filter { $0.key.pane != pane }
         stills = stills.filter { $0.key.pane != pane }
+        failures = failures.filter { $0.key.pane != pane }
     }
 }
 
@@ -149,7 +169,6 @@ final class ChatVideoPlayback {
     private(set) var isPlaying = false
     /// Whether it waits for more of the file.
     private(set) var isWaiting = true
-    private(set) var problem: String?
     /// Whether the full screen shows it, so the row lets go of the picture.
     var isFullScreen = false
 
@@ -158,12 +177,23 @@ final class ChatVideoPlayback {
     @ObservationIgnored private var clock: Any?
     @ObservationIgnored private var watches: [NSKeyValueObservation] = []
     @ObservationIgnored private var ended: Task<Void, Never>?
+    @ObservationIgnored private var broken: Task<Void, Never>?
+    /// Waits for dictation to finish, then plays.
+    @ObservationIgnored private var starting: Task<Void, Never>?
+    /// Lets go of the sound once a pause lasts.
+    @ObservationIgnored private var resting: Task<Void, Never>?
+    /// Where to start, until the file is ready to seek.
+    @ObservationIgnored private var from: Double?
+    @ObservationIgnored private let failed: (ChatVideoPlayback, String) -> Void
     @ObservationIgnored private var scrubbing = false
-    @ObservationIgnored private var ownsAudio = false
+    @ObservationIgnored private(set) var ownsAudio = false
 
-    init(key: ChatVideoKey, stream: VideoStream) {
+    init(key: ChatVideoKey, stream: VideoStream, from: Double, failed: @escaping (ChatVideoPlayback, String) -> Void) {
         self.key = key
         self.stream = stream
+        self.failed = failed
+        self.from = from > 0 ? from : nil
+        seconds = from
         let item = AVPlayerItem(asset: stream.asset)
         player = AVPlayer(playerItem: item)
         clock = player.addPeriodicTimeObserver(
@@ -181,29 +211,41 @@ final class ChatVideoPlayback {
                 self?.finished()
             }
         }
+        broken = Task { [weak self] in
+            for await problem in NotificationCenter.default.notifications(named: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+                .map({ ($0.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription }) {
+                self?.fail(problem)
+            }
+        }
     }
 
     func play() {
-        if !ownsAudio {
-            // Before taking hold: holding stops a video that plays.
-            Feedback.shared.holdAudio(self)
-            ownsAudio = true
+        guard starting == nil else { return }
+        guard Feedback.shared.mustFinish else { return start() }
+        starting = Task { [weak self] in
+            await Feedback.shared.finishOthers()
+            guard let self, !Task.isCancelled else { return }
+            starting = nil
+            start()
         }
-        // Heard with the ring switch off, as a video the person started.
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .moviePlayback)
-        try? session.setActive(true)
+        refresh()
+    }
+
+    private func start() {
+        takeAudio()
         player.play()
         refresh()
     }
 
     func pause() {
+        starting?.cancel()
+        starting = nil
         player.pause()
         releaseAudio()
         refresh()
     }
 
-    func toggle() { player.timeControlStatus == .paused ? play() : pause() }
+    func toggle() { isPlaying ? pause() : play() }
 
     /// Follows the person's finger along the bar, then lands where it lifts.
     func scrub(to target: Double) {
@@ -217,11 +259,14 @@ final class ChatVideoPlayback {
     }
 
     func close() {
+        starting?.cancel()
+        starting = nil
         player.pause()
         if let clock { player.removeTimeObserver(clock) }
         clock = nil
         watches.removeAll()
         ended?.cancel()
+        broken?.cancel()
         player.replaceCurrentItem(with: nil)
         releaseAudio()
     }
@@ -232,18 +277,37 @@ final class ChatVideoPlayback {
     }
 
     private func reached(_ now: Double) {
-        if !scrubbing, now.isFinite { seconds = now }
+        if !scrubbing, from == nil, now.isFinite { seconds = now }
     }
 
     private func refresh() {
         guard let item = player.currentItem else { return }
-        isPlaying = player.timeControlStatus != .paused
+        // The rate asked for: the system's own controls change it too.
+        let runs = player.rate != 0
+        isPlaying = runs || starting != nil
         isWaiting = item.status == .unknown || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if item.duration.seconds.isFinite { length = item.duration.seconds }
-        if item.status == .failed {
-            problem = item.error?.localizedDescription ?? String(localized: "This video may use an unsupported format.")
-            releaseAudio()
+        if item.status == .failed { return fail(item.error?.localizedDescription) }
+        if item.status == .readyToPlay, let from {
+            self.from = nil
+            seek(from, exactly: true)
         }
+        if runs {
+            resting?.cancel()
+            resting = nil
+            if !ownsAudio { takeAudio() }
+        } else if ownsAudio, resting == nil {
+            // The system's bar pauses while a finger moves along it.
+            resting = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                self?.releaseAudio()
+            }
+        }
+    }
+
+    private func fail(_ problem: String?) {
+        failed(self, problem ?? String(localized: "This video may use an unsupported format."))
     }
 
     /// Back at the start, ready to play again.
@@ -253,7 +317,20 @@ final class ChatVideoPlayback {
         seek(0, exactly: true)
     }
 
+    private func takeAudio() {
+        if !ownsAudio {
+            Feedback.shared.holdAudio(self)
+            ownsAudio = true
+        }
+        // Heard with the ring switch off, as a video the person started.
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .moviePlayback)
+        try? session.setActive(true)
+    }
+
     private func releaseAudio() {
+        resting?.cancel()
+        resting = nil
         guard ownsAudio else { return }
         ownsAudio = false
         Feedback.shared.releaseAudio(self)

@@ -92,7 +92,6 @@ internal fun PlayChatVideo(video: ChatVideo, entry: Long, fleet: FleetController
             lengthMillis = playback.length,
             playing = playback.isPlaying,
             waiting = playback.isWaiting && playback.isPlaying,
-            problem = playback.problem,
             onToggle = playback::toggle,
             onScrub = playback::scrub,
             onScrubbed = playback::scrubbed,
@@ -112,7 +111,7 @@ internal fun PlayChatVideo(video: ChatVideo, entry: Long, fleet: FleetController
         image = remember(still) { still?.image?.asImageBitmap() },
         lengthMillis = still?.millis,
         opening = opening,
-        problem = problem,
+        problem = if (opening) null else problem ?: ChatVideos.failures[key]?.problem,
         onPlay = {
             opening = true
             problem = null
@@ -214,7 +213,7 @@ private fun FullScreenVideo(playback: ChatVideoPlayback, ratio: Float, onDismiss
         ) {
             MoviePicture(playback, ratio)
             if (playback.isWaiting && playback.isPlaying) CircularProgressIndicator(color = Color.White)
-            if (controls || playback.problem != null) {
+            if (controls) {
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                     Row(Modifier.align(Alignment.TopStart).padding(Tokens.Space.m), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White) }
@@ -223,7 +222,7 @@ private fun FullScreenVideo(playback: ChatVideoPlayback, ratio: Float, onDismiss
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = Tokens.Space.xl, vertical = Tokens.Space.m)) {
                         VideoBar(playback.millis, playback.length, playback::scrub, playback::scrubbed)
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = playback::toggle, enabled = playback.problem == null) {
+                            IconButton(onClick = playback::toggle) {
                                 Icon(
                                     if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (playback.isPlaying) "Pause" else "Play",
@@ -231,7 +230,7 @@ private fun FullScreenVideo(playback: ChatVideoPlayback, ratio: Float, onDismiss
                                 )
                             }
                             Text(
-                                playback.problem ?: "${videoTime(playback.millis)} of ${videoTime(playback.length)}",
+                                "${videoTime(playback.millis)} of ${videoTime(playback.length)}",
                                 color = Color.White,
                                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                             )

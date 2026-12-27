@@ -64,12 +64,16 @@ final class Feedback {
     private var engine: CHHapticEngine?
     /// What holds the audio session for the microphone or speech now.
     private var holders: Set<ObjectIdentifier> = []
+    /// How those that can give it up for a video finish first.
+    private var finishers: [ObjectIdentifier: @MainActor () async -> Void] = [:]
 
     /// `owner` takes the audio session for the microphone or speech: no
-    /// effect sounds until it lets go, and a chat's video pauses.
-    func holdAudio(_ owner: AnyObject) {
+    /// effect sounds until it lets go, and a chat's video pauses. `finish`
+    /// ends it early and lets go, when the person starts a video.
+    func holdAudio(_ owner: AnyObject, finish: (@MainActor () async -> Void)? = nil) {
         ChatVideos.shared.quiet(for: owner)
         holders.insert(ObjectIdentifier(owner))
+        finishers[ObjectIdentifier(owner)] = finish
         for player in players + screens.values.flatMap(\.players) { player.stop() }
         players.removeAll()
         for chat in screens.keys { screens[chat]?.players.removeAll() }
@@ -77,6 +81,15 @@ final class Feedback {
 
     func releaseAudio(_ owner: AnyObject) {
         holders.remove(ObjectIdentifier(owner))
+        finishers[ObjectIdentifier(owner)] = nil
+    }
+
+    /// Whether dictation has to finish before a video may play.
+    var mustFinish: Bool { !finishers.isEmpty }
+
+    /// Finishes dictation, which keeps its words.
+    func finishOthers() async {
+        for finish in finishers.values { await finish() }
     }
 
     /// Plays the sound and taps of effects that just began in `chat`, whose

@@ -89,7 +89,6 @@ struct VideoPlayerCard<Picture: View>: View {
     let length: Double
     let playing: Bool
     var waiting = false
-    var problem: String?
     let toggle: () -> Void
     let scrub: @MainActor @Sendable (Double) -> Void
     let scrubbing: (Bool) -> Void
@@ -102,7 +101,7 @@ struct VideoPlayerCard<Picture: View>: View {
                 .aspectRatio(ratio, contentMode: .fit)
                 .overlay { picture }
                 .overlay {
-                    if waiting, problem == nil { ProgressView().controlSize(.large).tint(.white) }
+                    if waiting { ProgressView().controlSize(.large).tint(.white) }
                 }
                 .contentShape(.rect)
                 .onTapGesture(perform: toggle)
@@ -116,15 +115,12 @@ struct VideoPlayerCard<Picture: View>: View {
                     .accessibilityValue("\(VideoTime.text(seconds)) of \(VideoTime.text(length))")
                 HStack(spacing: Tokens.Space.m) {
                     circle(playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play", action: toggle)
-                        .disabled(problem != nil)
                     VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
                         Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(problem ?? position).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                            .lineLimit(problem == nil ? 1 : 3)
+                        Text(position).font(.footnote.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     circle("arrow.up.left.and.arrow.down.right", label: "Full Screen", action: expand)
-                        .disabled(problem != nil)
                 }
             }
             .padding(.horizontal, Tokens.Space.l).padding(.vertical, Tokens.Space.s)

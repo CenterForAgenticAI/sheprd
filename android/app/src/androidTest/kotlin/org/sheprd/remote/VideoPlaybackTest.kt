@@ -18,6 +18,7 @@ import org.sheprd.model.Entry
 import org.sheprd.model.EntryKind
 import org.sheprd.model.MarkdownBlock
 import org.sheprd.model.PaneKey
+import org.sheprd.remote.net.RemoteStatusException
 import org.sheprd.remote.ui.chat.ChatListItem
 import org.sheprd.remote.ui.chat.ChatVideoKey
 import org.sheprd.remote.ui.chat.ChatVideoPlayback
@@ -87,9 +88,11 @@ class VideoPlaybackTest {
         val bytes = file.readBytes()
         file.delete()
         var failures = 1
+        var limit = Int.MAX_VALUE
         val stream = {
             VideoStream(bytes.size.toLong()) { start, count ->
                 if (failures-- > 0) throw IOException("The phone changed networks")
+                if (start + count > limit) throw RemoteStatusException(404, "gone")
                 bytes.copyOfRange(start.toInt(), start.toInt() + count)
             }
         }
@@ -102,7 +105,12 @@ class VideoPlaybackTest {
 
         val video = requireNotNull(ChatVideo.from(MarkdownBlock.Paragraph("[Clip](/tmp/clip.mp4)")))
         lateinit var playback: ChatVideoPlayback
-        instrumentation.runOnMainSync { playback = ChatVideoPlayback(context, ChatVideoKey(PaneKey("d", "p"), 1, video), stream()) }
+        val key = ChatVideoKey(PaneKey("d", "p"), 1, video)
+        var problem: String? = null
+        fun start(from: Long = 0) = instrumentation.runOnMainSync {
+            playback = ChatVideoPlayback(context, key, stream(), from) { _, why -> problem = why }
+        }
+        start()
         fun await(what: String, done: () -> Boolean) {
             val deadline = SystemClock.elapsedRealtime() + 10_000
             var now = false
@@ -110,16 +118,17 @@ class VideoPlaybackTest {
                 instrumentation.runOnMainSync { now = done() }
                 if (!now) Thread.sleep(50)
             }
-            assertTrue("$what: ${playback.millis} of ${playback.length} ms, ${playback.problem}", now)
+            assertTrue("$what: ${playback.millis} of ${playback.length} ms, $problem", now)
         }
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
             // The picture's view comes after the player, as in a chat.
-            scenario.onActivity { activity ->
+            fun show() = scenario.onActivity { activity ->
                 val picture = TextureView(activity)
                 picture.surfaceTextureListener = moviePictureListener(playback)
                 activity.addContentView(picture, ViewGroup.LayoutParams(320, 320))
             }
+            show()
             await("Playback did not start") { playback.isPlaying && playback.millis > 0 && playback.length == length }
             instrumentation.runOnMainSync {
                 playback.scrub(length - 800)
@@ -127,6 +136,18 @@ class VideoPlaybackTest {
             }
             await("Did not play on from there") { playback.millis > length - 700 }
             await("Did not go back to the start") { !playback.isPlaying && playback.millis == 0L }
+            instrumentation.runOnMainSync { playback.close() }
+            // The computer goes away, and a new try plays on from there.
+            limit = 0
+            start()
+            await("Did not say it failed") { problem != null && !playback.isPlaying }
+            instrumentation.runOnMainSync { playback.close() }
+            limit = Int.MAX_VALUE
+            problem = null
+            start(from = length - 1500)
+            show()
+            await("Did not start where it failed") { playback.length == length && playback.isPlaying && playback.millis > length - 1450 }
+            assertEquals(null, problem)
         } finally {
             instrumentation.runOnMainSync { playback.close() }
             scenario.close()
