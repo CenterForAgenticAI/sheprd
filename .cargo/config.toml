@@ -1,0 +1,6 @@
+# Cargo and nextest start the runner before the test harness creates any threads.
+[target.'cfg(unix)']
+runner = "./.cargo/test-home.py"
+
+[target.'cfg(windows)']
+runner = "./.cargo/test-home.cmd"

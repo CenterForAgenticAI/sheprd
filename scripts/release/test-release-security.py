@@ -131,9 +131,14 @@ class ReleaseTargets(unittest.TestCase):
         # Each platform splits into a default-features and an all-features
         # leg that run side by side; every check runs in exactly one of them.
         legs = {"cargo clippy --locked {} --all-targets --all-features -- -D warnings": "all",
-                "cargo clippy --locked {} --all-targets --no-default-features -- -D warnings": "default",
-                "cargo test --locked {}": "default",
-                "cargo test --locked {} --all-features": "all"}
+                "cargo clippy --locked {} --all-targets --no-default-features -- -D warnings": "default"}
+        runner = (ROOT / ".cargo/ci-tests.sh").read_text()
+        for command in ('args=(--locked "${scope[@]}")',
+                        'if [[ ${FEATURES:?} == all ]]; then\n    args+=(--all-features)\nfi',
+                        'cargo nextest run --profile ci "${args[@]}"',
+                        'cargo nextest run --profile ci --no-tests=pass "${args[@]}"',
+                        'cargo test --doc "${args[@]}"'):
+            self.assertIn(command, runner)
         # The checks job lints and tests the crates ci-scope.py selected
         # (the workspace on main); Windows runs only with every platform.
         scoped = ("        if: matrix.features == '{leg}' && env.SCOPE != ''\n"
@@ -143,8 +148,14 @@ class ReleaseTargets(unittest.TestCase):
             self.assertIn("        features: [default, all]\n", jobs[name])
             self.assertIn("${{ matrix.features }})\n", re.search(r"^    name: .+\n", jobs[name], re.M)[0])
             self.assertIn("${{ matrix.features }}\n          save-if:", jobs[name])
+            test_step = ("        if: env.SCOPE != ''\n" if name == "checks" else "")
+            test_step += ("        shell: bash\n        env:\n"
+                          "          FEATURES: ${{ matrix.features }}\n")
+            if name == "windows":
+                test_step += "          SCOPE: --workspace\n"
+            self.assertEqual(jobs[name].count(test_step + "        run: bash .cargo/ci-tests.sh\n"), 1)
             for command, leg in legs.items():
-                if name == "windows" or "{}" not in command:
+                if name == "windows":
                     line = f"        if: matrix.features == '{leg}'\n        run: {command.format('--workspace')}\n"
                 else:
                     line = scoped.format(leg=leg, command=command.format('"${scope[@]}"'))
