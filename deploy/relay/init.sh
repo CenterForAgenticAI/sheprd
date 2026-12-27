@@ -21,6 +21,8 @@ if [[ ! -e .env ]]; then
   tmp=$(mktemp .env.XXXXXXXX)
   trap 'rm -f "$tmp"' EXIT
   printf 'RELAY_DOMAIN=%s\nRELAY_IMAGE=%s\n' "$domain" "$image" > "$tmp"
+  # Compose publishes the metrics port on the host's loopback only.
+  printf 'RELAY_METRICS_UNAUTHENTICATED=1\n' >> "$tmp"
   if [[ ${2:-} != --open ]]; then
     token=$(openssl rand -hex 32)
     [[ $token =~ ^[0-9a-f]{64}$ ]] || fail 'Could not generate listen token.'

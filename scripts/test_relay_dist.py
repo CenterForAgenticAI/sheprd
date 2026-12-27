@@ -142,6 +142,7 @@ class Distribution(unittest.TestCase):
         env = self.root / '.env'
         config = env.read_text()
         self.assertRegex(config, r'RELAY_LISTEN_TOKEN=[0-9a-f]{64}\n')
+        self.assertIn('\nRELAY_METRICS_UNAUTHENTICATED=1\n', config)
         self.assertNotIn(config.split('RELAY_LISTEN_TOKEN=')[1].strip(), output)
         self.assertEqual(env.stat().st_mode & 0o777, 0o600)
         for name in ('metrics', 'quic'):

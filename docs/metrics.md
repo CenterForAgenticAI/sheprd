@@ -61,8 +61,8 @@ To scrape without a token, stay on the machine:
 
 - Relay: `--metrics 127.0.0.1:9090`, the default. On any other address with no
   token it refuses every scrape, unless `RELAY_METRICS_UNAUTHENTICATED=1` says
-  only a collector reaches that port. `deploy/relay/compose.yml` sets it,
-  because the container's port is published on the host's loopback only.
+  only a collector reaches that port. The `.env` that `deploy/relay` makes sets
+  it, because the container's port is published on the host's loopback only.
 - Push relay: `--metrics 127.0.0.1:PORT`, off by default, loopback only.
 
 ## Prometheus

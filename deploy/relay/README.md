@@ -444,8 +444,9 @@ carry.
 - Stored responses use connection slots. Unflushed HTTP writes time out after
   30 seconds. Shutdown waits up to three seconds for HTTP and one for QUIC.
 - The image binds metrics to container loopback by default. Compose explicitly
-  listens inside the container, publishes only on host loopback, and sets
-  `RELAY_METRICS_UNAUTHENTICATED=1` so that port answers without a token.
+  listens inside the container and publishes only on host loopback, and the
+  `.env` made for it sets `RELAY_METRICS_UNAUTHENTICATED=1` so that port
+  answers without a token. Remove that line before publishing it elsewhere.
   Anywhere else, a metrics port off loopback with no token refuses every
   scrape. Set a metrics token before exposing this port elsewhere.
 - Proxy and isolation flags take only `on|off|true|false|1|0`. A custom IP
@@ -634,18 +635,20 @@ Older bootstraps already accept the monorepo signer. No migration is needed.
 If the login script also trusts the former proposed second signer, narrow the
 identity expression in `/opt/sheprd-relay/start.sh` to the one above.
 
-A droplet made before `/metrics` could be served over HTTPS runs a
-`compose.yml` that new images read more strictly: port 9090 answers every
-scrape 401 until the relay has a token or is told the port is private. Before
-its next update, copy the new file from a checkout, which does both and
-leaves everything else as it was:
+On a droplet made before `/metrics` could be served over HTTPS, new images
+answer every scrape of port 9090 with 401, until the relay has a metrics token
+or is told the port is private. Before its next update, tell it so; the port
+stays published on the droplet's loopback only:
+
+```sh
+echo 'RELAY_METRICS_UNAUTHENTICATED=1' >> /opt/sheprd-relay/.env
+```
+
+A metrics token file also needs the `metrics` mount of the new `compose.yml`:
 
 ```sh
 scp deploy/relay/compose.yml root@HOST:/opt/sheprd-relay/compose.yml
 ```
-
-Or, keeping the old file, add `RELAY_METRICS_UNAUTHENTICATED=1` to `.env`;
-port 9090 stays published on the droplet's loopback only.
 
 Restarting drops open sessions, live invitations and any static snapshots.
 Sheprd reconnects and registers its keys again. Keep the `quic/` directory

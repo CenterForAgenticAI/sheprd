@@ -72,6 +72,8 @@ write_files:
         # block an address for 15 minutes anyway.
         token=$(head -c 32 /dev/urandom | base64 | tr -d '/+=\n')
         printf 'RELAY_DASHBOARD_TOKEN=%s\n' "$token" > .env
+        # Compose publishes the metrics port on the host's loopback only.
+        printf 'RELAY_METRICS_UNAUTHENTICATED=1\n' >> .env
         printf 'https://%s/dashboard\naccess token: %s\n' "$domain" "$token" > /root/sheprd-relay-login.txt
         # Split like the domain's sentinel above. printf is a builtin, so
         # the token reaches no process's arguments.
