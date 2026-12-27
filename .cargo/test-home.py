@@ -26,6 +26,10 @@ def test_environment(home):
     ):
         env.pop(key, None)
 
+    # Nested Cargo builds cannot use host wrappers that load credentials
+    # from HOME. Empty values also override wrappers in Cargo config.
+    env["RUSTC_WRAPPER"] = ""
+    env["RUSTC_WORKSPACE_WRAPPER"] = ""
     env["HOME"] = env["SHEPRD_TEST_HOME"] = str(home)
     for name in ("config", "data", "state", "cache", "runtime"):
         directory = home / name
