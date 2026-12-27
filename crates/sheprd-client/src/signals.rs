@@ -182,10 +182,16 @@ mod unix {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(target_os = "linux")]
     fn errno_ptr() -> *mut libc::c_int {
         // SAFETY: `__errno_location` returns the current thread's errno slot.
         unsafe { libc::__errno_location() }
+    }
+
+    #[cfg(target_os = "android")]
+    fn errno_ptr() -> *mut libc::c_int {
+        // SAFETY: `__errno` returns the current thread's errno slot.
+        unsafe { libc::__errno() }
     }
 
     #[cfg(any(

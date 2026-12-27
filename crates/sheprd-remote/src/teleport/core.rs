@@ -45,6 +45,9 @@ pub(super) struct Terminal {
     pub cwd: Option<String>,
     #[serde(default)]
     pub foreground: Option<Foreground>,
+    /// Set by programs and the app, such as a chat's endpoint.
+    #[serde(default)]
+    pub labels: HashMap<String, String>,
     #[serde(default)]
     pub pid: Option<u32>,
     #[serde(default)]

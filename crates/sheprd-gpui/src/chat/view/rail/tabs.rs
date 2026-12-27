@@ -38,8 +38,12 @@ impl SheprdWindow {
         let tabs = &chat.session.transcript().rail_tabs;
         let ui = &chat.rail_state.tabs;
         let pane = chat.target.pane_id.clone();
+        let board = self.render_chat_rail_board_chip(chat, cx);
+        // Without a chat left on it, the Board gives way to the Context.
+        let on_context =
+            ui.front == Front::Context || (ui.front == Front::Board && board.is_none());
         let context = self
-            .rail_tab_chip("chat-rail-tab-context", ui.front == Front::Context, cx)
+            .rail_tab_chip("chat-rail-tab-context", on_context, cx)
             .child(fl!("chat-rail-context"))
             .when(visible_count > 0, |chip| {
                 chip.child(chat_rail_badge(
@@ -90,6 +94,7 @@ impl SheprdWindow {
             .gap(px(2.))
             .overflow_hidden()
             .child(context.flex_none())
+            .children(board)
             .child(scroller)
             .children(add)
     }
@@ -160,6 +165,10 @@ impl SheprdWindow {
         };
         match &chat.rail_state.tabs.front {
             Front::Context => None,
+            // Without a chat left to show, the Context stands in for it.
+            Front::Board => self
+                .render_chat_rail_board(chat, cx)
+                .map(IntoElement::into_any_element),
             Front::Blank => Some(self.render_rail_blank_body(chat).into_any_element()),
             Front::Tab(id) => {
                 let tab = chat
@@ -448,7 +457,7 @@ impl SheprdWindow {
     }
 
     /// A tab-shaped button: tinted while `front`, never passing its press on.
-    fn rail_tab_chip(
+    pub(super) fn rail_tab_chip(
         &self,
         id: impl Into<SharedString>,
         front: bool,

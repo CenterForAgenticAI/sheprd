@@ -22,7 +22,7 @@ pub enum Origin {
 /// common directory; it is `None` only for a local workspace the daemon has
 /// attached no worktree metadata to, where `checkout` is then the workspace
 /// directory and the worker asks Git which repository it belongs to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Input {
     pub checkout: Option<String>,
     pub repo_key: Option<String>,

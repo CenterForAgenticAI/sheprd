@@ -862,6 +862,10 @@ pub struct RelayStatus {
     /// known from `/v1/info`; absent on older daemons or relays without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub static_share_max_secs: Option<u32>,
+    /// Whether the daemon listens there over WebSockets because QUIC, which
+    /// needs UDP, does not get through. An older daemon leaves it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub websocket: bool,
 }
 
 impl From<RelayState> for RelayStatus {
@@ -871,6 +875,7 @@ impl From<RelayState> for RelayStatus {
             state,
             token: false,
             static_share_max_secs: None,
+            websocket: false,
         }
     }
 }

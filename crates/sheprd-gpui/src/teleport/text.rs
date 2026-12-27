@@ -53,6 +53,14 @@ pub(crate) fn pane(work: &Work, action: &Action) -> String {
             let program = work.program().unwrap_or("shell");
             fl!("teleport-pane-resume", program = program)
         }
+        Action::ResumeChat(agent) => with_arguments(
+            work,
+            fl!("teleport-pane-resume-chat", agent = agent.display_name()),
+        ),
+        Action::NewChat(agent) => with_arguments(
+            work,
+            fl!("teleport-pane-new-chat", agent = agent.display_name()),
+        ),
         // The handoff continues the work's own program when the destination
         // runs it. A wrapper such as `npx` is not that program: the pane's
         // resolved build is what continues, so compare resolved programs.
@@ -73,6 +81,29 @@ pub(crate) fn pane(work: &Work, action: &Action) -> String {
         Action::Run(argv) => fl!("teleport-pane-run", command = command_line(argv)),
         Action::Missing(program) => fl!("teleport-pane-missing", program = program.as_str()),
     }
+}
+
+/// A chat's `line` with the arguments its agent starts with, and the tools
+/// that stay behind, if any.
+fn with_arguments(work: &Work, mut line: String) -> String {
+    let Work::Chat(chat) = work else {
+        return line;
+    };
+    if !chat.arguments().is_empty() {
+        line = fl!(
+            "teleport-pane-chat-arguments",
+            chat = line,
+            arguments = command_line(chat.arguments())
+        );
+    }
+    if !chat.tools().is_empty() {
+        line = fl!(
+            "teleport-pane-chat-tools",
+            chat = line,
+            tools = chat.tools().join(", ")
+        );
+    }
+    line
 }
 
 /// The step a move is on, or that it is starting.

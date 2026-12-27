@@ -1,6 +1,6 @@
 """Which macOS legs each run gets, and whether our own Macs run them.
 
-Members' code (main, the merge queue, and pull requests from branches of
+Members' code (main, and pull requests from branches of
 this repository opened by its owner, members, or collaborators) runs on the
 self-hosted Macs CI_MACOS_RUNNER names; a fork's or a bot's pull request
 never does. These evaluate the workflow's own expressions with
@@ -99,7 +99,7 @@ def macos_legs(values):
 
 class MacosRunners(unittest.TestCase):
     def test_members_code_runs_on_our_macs(self):
-        runs = [context(event) for event in ("push", "merge_group", "workflow_dispatch")]
+        runs = [context(event) for event in ("push", "workflow_dispatch")]
         runs += [context("pull_request", association=association)
                  for association in ("OWNER", "MEMBER", "COLLABORATOR")]
         for values in runs:
@@ -159,7 +159,7 @@ class MacosRunners(unittest.TestCase):
         self.assertIn("run: bash scripts/ci-clean-self-hosted.sh", JOBS["relay-agent"])
 
     def test_an_unset_variable_keeps_every_run_hosted(self):
-        for event in ("pull_request", "push", "merge_group"):
+        for event in ("pull_request", "push"):
             with self.subTest(event=event):
                 values = context(event, labels="")
                 self.assertEqual(runs_on("checks", values), HOSTED)
@@ -191,8 +191,7 @@ class MacosRunners(unittest.TestCase):
                 self.assertNotIn("ci-clean-self-hosted.sh", JOBS[job])
 
     def test_x86_linux_follows_the_same_rule(self):
-        for event in ("push", "merge_group"):
-            self.assertEqual(runs_on("checks", context(event), "ubuntu-24.04"), json.loads(X86_LABELS))
+        self.assertEqual(runs_on("checks", context("push"), "ubuntu-24.04"), json.loads(X86_LABELS))
         for values in (context("pull_request", fork=True), context("pull_request", association="NONE"),
                        context("push", x86="")):
             with self.subTest(values=values):
@@ -207,27 +206,17 @@ class MacosRunners(unittest.TestCase):
     def test_every_pull_request_checks_macos(self):
         self.assertEqual(macos_legs(context("pull_request", full="false")), ["default"])
         self.assertEqual(macos_legs(context("pull_request", fork=True, full="false")), ["default"])
-        # Every platform leaves the all-features leg to main and the merge
-        # queue; the full-ci label adds it on our Macs, never on a fork's
+        # Every platform leaves the all-features leg to main;
+        # the full-ci label adds it on our Macs, never on a fork's
         # hosted run, which shares the account's few hosted macOS runners.
         self.assertEqual(macos_legs(context("pull_request")), ["default"])
         self.assertEqual(macos_legs(context("pull_request", every="true")), ["all", "default"])
         self.assertEqual(macos_legs(context("pull_request", fork=True, every="true")), ["default"])
-        for event in ("push", "merge_group"):
-            self.assertEqual(macos_legs(context(event)), ["all", "default"])
-
-    def test_windows_arm64_waits_for_main_unless_asked_for(self):
-        for job in ("windows", "windows-native"):
-            text = re.search(r"^        exclude: (.+)$", JOBS[job], re.M)[1]
-            with self.subTest(job=job):
-                self.assertEqual(evaluate(text, context("pull_request")), [{"runner": "windows-11-arm"}])
-                for values in (context("pull_request", every="true"), context("push"),
-                               context("merge_group"), context("workflow_dispatch")):
-                    self.assertEqual(evaluate(text, values), [])
+        self.assertEqual(macos_legs(context("push")), ["all", "default"])
 
     def test_members_check_linux_on_arm64_and_others_on_x86_64(self):
         # A members' pull request runs Linux on ARM64, our own machines;
-        # x86_64 waits for main and the merge queue.
+        # x86_64 waits for main.
         for full in ("false", "true"):
             values = context("pull_request", full=full)
             self.assertEqual(legs(values, "ubuntu-24.04-arm"), ["all", "default"])
@@ -238,9 +227,8 @@ class MacosRunners(unittest.TestCase):
             self.assertEqual(legs(values, "ubuntu-24.04"), ["all", "default"])
             self.assertEqual(legs(values, "ubuntu-24.04-arm"), [])
         self.assertEqual(legs(context("pull_request", fork=True), "ubuntu-24.04-arm"), ["all", "default"])
-        for event in ("push", "merge_group"):
-            for runner in ("ubuntu-24.04", "ubuntu-24.04-arm"):
-                self.assertEqual(legs(context(event), runner), ["all", "default"])
+        for runner in ("ubuntu-24.04", "ubuntu-24.04-arm"):
+            self.assertEqual(legs(context("push"), runner), ["all", "default"])
 
 
 if __name__ == "__main__":

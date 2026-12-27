@@ -209,6 +209,25 @@ fn kept_flags_drop_sessions_positionals_and_directories() {
 }
 
 #[test]
+fn claude_keeps_every_value_of_its_list_flags() {
+    let argv = strings(&[
+        "claude",
+        "--disallowedTools",
+        "Bash",
+        "Write",
+        "--tools",
+        "Read",
+        "Grep",
+        "--add-dir",
+        "/a",
+        "/b",
+        "--model",
+        "opus",
+    ]);
+    assert_eq!(AgentKind::Claude.kept_flags(&argv), argv[1..]);
+}
+
+#[test]
 fn every_kind_is_listed_once_and_parses_back() {
     for (index, kind) in AgentKind::ALL.iter().enumerate() {
         assert_eq!(AgentKind::parse(kind.name()), Some(*kind));

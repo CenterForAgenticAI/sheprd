@@ -158,11 +158,13 @@ streams. Eviction or an expired cursor starts a fresh handshake.
   consecutive sequence numbers. Protocol 3 requires consecutive logical
   clock advances, so large histories can need additional metadata-only
   batches before event delivery. Recovery restarts if the tail expires.
-- SQLite reclaims up to 64 free pages per incremental vacuum pass. Enabling
-  incremental vacuum on an older database without pointer maps requires a
-  one-time full SQLite rebuild on writable open. Allow temporary disk space
-  for that rebuild and migration. Failed journal conversions roll back and
-  retry on the next writable open.
+- SQLite reclaims up to 64 free pages per incremental vacuum pass. An older
+  database needs one full rebuild before it can shrink. The upgrade first
+  drops journal entries past the limits above without converting them, then
+  rebuilds what remains. The rebuild needs free disk space for two copies of
+  the remaining index plus 1 GiB; without it, the index keeps working at its
+  current size and the rebuild is tried again on the next writable open.
+  Failed journal conversions roll back and retry on the next writable open.
 
 Event text and titles pass through the diagnostics redactor before storage.
 Structured tool data and JSON-encoded arguments are scrubbed recursively before

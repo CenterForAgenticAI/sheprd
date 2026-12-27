@@ -15,6 +15,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod chat;
+
 fn git(dir: &Path, args: &[&str]) {
     let output = sheprd_client::new_command("git")
         .arg("-C")
@@ -74,6 +76,20 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        let fixture = Self::prepared(|_, _| {}).unwrap();
+        assert_eq!(
+            fixture.review.panes().next().unwrap().action,
+            Action::Resume(AgentRun {
+                agent: AgentKind::Codex,
+                program: Program::Other("codex"),
+            })
+        );
+        fixture
+    }
+
+    /// Both hosts, after `prepare` changed what the source's and the
+    /// destination's homes hold, and the review of the move between them.
+    fn prepared(prepare: impl FnOnce(&Path, &Path)) -> Result<Self> {
         let temp = tempfile::tempdir().unwrap();
         let source_home = temp.path().join("source");
         let destination_home = temp.path().join("destination");
@@ -189,22 +205,16 @@ esac
             origin: None,
             lands_in: Keeper::App,
         };
-        let review = review(&source, &destination, &AtomicBool::new(false)).unwrap();
-        assert_eq!(
-            review.panes().next().unwrap().action,
-            Action::Resume(AgentRun {
-                agent: AgentKind::Codex,
-                program: Program::Other("codex"),
-            })
-        );
-        Self {
+        prepare(&source_home, &destination_home);
+        let review = review(&source, &destination, &AtomicBool::new(false))?;
+        Ok(Self {
             _temp: temp,
             source,
             destination,
             review,
             source_home,
             destination_home,
-        }
+        })
     }
 
     fn source_stopped(&self) -> bool {

@@ -4,7 +4,7 @@
 A pull request runs on Linux alone and lints and tests only the crates its
 changes can reach: each changed crate and every crate that depends on it, by
 any dependency kind. Any other build input (`assets/`, `scripts/`, `skills/`,
-`crates/test-support`) reaches every crate. The merge queue, main, and pull
+`crates/test-support`) reaches every crate. Main and pull
 requests that touch platform code or dependencies, or ask for it with a
 label, run every platform over the whole workspace, so a release still
 requires the full matrix on main (scripts/release/check-ci.py).
@@ -12,13 +12,12 @@ requires the full matrix on main (scripts/release/check-ci.py).
 Windows, the slowest hosted platform, runs only for what a Windows build
 reads: Windows files, cfg gates but those on macOS alone, dependencies, the
 toolchain, CI selection, or the `windows` or `full-ci` label. A pull request
-that needs every platform for macOS code leaves Windows to the merge queue
-and main.
+that needs every platform for macOS code leaves Windows to main.
 
 Prints GitHub step outputs:
   full           `true` for every platform and the whole workspace
-  every_leg      `true` for the legs a pull request leaves to main and the
-                 merge queue: Windows ARM64 and the macOS all-features pass
+  every_leg      `true` for the leg a pull request leaves to main:
+                 the macOS all-features pass
   windows        `true` when Windows runs too (never without `full`)
   cargo_scope    `--workspace`, `-p NAME ...`, or empty when no crate changed
   gpui           `true` when sheprd-gpui is in scope

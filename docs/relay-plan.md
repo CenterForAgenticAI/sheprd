@@ -212,10 +212,21 @@ One caller must not be able to fill a pool every caller shares:
 - QUIC windows are promises of memory: a peer may send up to its window
   that the relay has not read, which it stops doing while the far side of
   a session does not read. A connection starts with 64 KiB each way and
-  gains 2 MiB each way per session it carries (2 MiB passes a session's
-  4 MiB/s over a 500 ms round trip), all drawn from `max-buffer`. One
-  public address may hold a quarter of it and its wide block half. When
-  that is spent, new connections and sessions are refused, never buffered.
+  gains 256 KiB each way per session it carries, all drawn from
+  `max-buffer`. One public address may hold a sixteenth of it and its wide
+  block an eighth. When that is spent, new connections and sessions are
+  refused, never buffered.
+- 256 KiB is slow over a long round trip (about 4 MB/s at 60 ms), so a
+  session that fills it takes 768 KiB more that way, from budget that is at
+  least half free, and returns it after about 10 quiet seconds. QUIC fixes a
+  stream's own window when its connection opens, so every stream may have
+  1 MiB in flight and only the connection's window holds it to less. A
+  session whose far side stops reading could then take its neighbours'
+  window; it gets the same 768 KiB to make up for it, or is ended after about
+  10 seconds when there is none. A browser's session takes only spare budget
+  for this too. QUIC cannot
+  take back credit it granted, so the window a session leaves behind goes to
+  the next one, and stays charged as far as any open stream could use it.
 - The HTTP listener holds at most `max-connections` plus 1,024 connections,
   and, when callers connect directly, `max-connections-per-ip` plus 16 per
   public address and 16 times that per wide block. Behind a proxy every
@@ -893,9 +904,17 @@ last uses its own domain.
 
 - Unless `[remote] relays = "off"`, the daemon keeps one QUIC connection
   and listen stream open on each endpoint in its list (Choosing a relay),
-  using its relay key (`STATE_DIR/relay/key.pem`, 0600). When QUIC cannot
-  connect within 3 s it listens over the WebSocket fallback instead, and
-  tries QUIC again every few minutes. Reconnects back off from 1 s to 60 s
+  using its relay key (`STATE_DIR/relay/key.pem`, 0600). When none of the
+  relay's addresses answers QUIC within 5 s each, or the relay offers none,
+  it listens over the WebSocket fallback instead
+  (`relay::listen::socket`), and tries QUIC again every five minutes. A
+  relay whose pin does not match never falls back, nor does a pinned relay
+  with a listen token, which the pin protects. Over plain `http` neither a
+  token nor a pinned relay does. A pinned relay without a token does fall
+  back over `https`, trusting web CAs: Sheprd's own relays are pinned, and
+  what an impostor gains is what any TLS terminator sees (above). `remote
+  status` says no pin is checked. Web shares and install links
+  stay on QUIC. Reconnects back off from 1 s to 60 s
   with jitter, so a relay restart does not cause a stampede.
 - Each accepted stream runs the Noise responder, then serves the existing
   axum router over the decrypted stream with `hyper`'s
@@ -914,7 +933,7 @@ last uses its own domain.
   Desktop claims retry an `offline` pairing dial for 5 seconds, which
   covers the listener connecting once the dial opens.
 - **Built (first cut):** `[remote] relays` lists private relays; the daemon
-  listens on each over QUIC (no WebSocket fallback yet), reading the pin
+  listens on each over QUIC or the WebSocket fallback, reading the pin
   from `/v1/info`. Paired phones learn the route, relays, and tunnel
   identity from `GET /api/relay` and send one dial key and their tunnel key
   with `POST /api/relay`, over the network or Tailscale. A phone that
@@ -933,7 +952,8 @@ last uses its own domain.
   carried answer once it reached that computer directly, so keys that
   arrive late never replace newer ones. Still to come: a dial
   key per relay, Sheprd's signed list (`"default"`), the WebSocket
-  fallback, and pairing over a relay from the QR.
+  fallback for a computer dialing another (`relay-connect`), and pairing
+  over a relay from the QR.
 
 #### Carrying a phone's keys through another computer
 

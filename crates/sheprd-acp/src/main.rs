@@ -51,6 +51,7 @@ mod t3;
 mod terminal_ux;
 mod thread_mcp;
 mod traces;
+mod transfer;
 mod tui;
 mod watch;
 
@@ -183,6 +184,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(cli::Parsed::Transfer(command)) => match transfer::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::Library(command)) => match library::run(command) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

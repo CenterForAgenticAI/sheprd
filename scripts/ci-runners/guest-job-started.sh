@@ -7,7 +7,7 @@
 # `runs-on` at these runners whatever ci.yml says; this script lives on the
 # runner, out of a pull request's reach (docs/self-hosted-runners.md).
 #
-# Allowed: a push, the merge queue, a manual or scheduled run (each needs
+# Allowed: a push, a manual or scheduled run (each needs
 # write access or runs the default branch), and a pull request from a branch
 # of the same repository opened by its owner, a member, or a collaborator,
 # not by a bot.
@@ -21,12 +21,8 @@
 # this script (one per line, written by `setup`): a runner group's settings
 # could let another repository's jobs reach these runners.
 #
-# The merge queue may carry an outside contributor's pull request: neither
-# its event nor its workflow files, which include the pull request's own
-# changes, can tell the hook whose code it is. Only someone with write
-# access can queue one, and doing so is merging it: its code would run here
-# on the push to main moments later anyway. Review an outsider's pull
-# request before it enters the queue, as before merging it.
+# A push to main may carry an outside contributor's merged pull request:
+# review it before merging.
 set -euo pipefail
 
 refuse() {
@@ -60,7 +56,6 @@ verdict="$(jq -r '
       elif ($pr.author_association | IN("OWNER", "MEMBER", "COLLABORATOR") | not) then
         "refuse a pull request by a \($pr.author_association)"
       else "pull_request \($repo)" end
-    elif .merge_group != null then "merge_group \($repo)"
     elif .schedule != null then "schedule \($repo)"
     elif .pusher != null and .ref != null then "push \($repo)"
     elif .workflow != null and .ref != null then "workflow_dispatch \($repo)"

@@ -36,11 +36,16 @@ Right-click a linked worktree and choose **Teleport...** to move it to another c
 - staged, unstaged, and untracked changes, binary files included,
 - tabs and splits, with their custom labels,
 - the programs running in them, started again with their arguments,
-- agent sessions, resumed with their full history.
+- agent sessions, resumed with their full history,
+- Sheprd chats, which go on in the same thread with their history.
 
 Herdr 2 and tmux tabs in the worktree's workspace move too, after its Herdr tabs and with their splits. Each keeps its own backend where the destination runs it: a Herdr 2 tab runs in the destination's Herdr 2 when it has `herdr-core`, and a tmux tab in its tmux when it has `tmux`. Otherwise a tab runs in the backend chosen in **Settings > Tabs** for new terminals, when that is Herdr 2 or tmux and the destination has it, and in the destination's Herdr after that. With Herdr 2 or tmux chosen, the Herdr tabs move into it as well, without their labels, and the workspace there keeps one Herdr shell tab. The review marks each tab that will run in Herdr 2 or tmux. A tab of more than 16 panes stays in Herdr.
 
 Herdr 2 reports an agent's session through Sheprd's session reporter for that agent, installed on that host with `sheprd-acp session-install AGENT`; Claude Code needs none, since Sheprd reads its own record of the running process (`~/.claude/sessions/<pid>.json`, checked against the process's start time). tmux reports no agent state, so in a tmux tab only Claude Code's record can say which session runs and that it is idle. Other agents in a tmux tab write a handoff note and start again with it, and a session coming from elsewhere resumes in a destination tmux tab only for Claude Code: the others start with a handoff note there, since nothing could confirm their resume.
+
+A chat moves with its thread and its agent's own session when its agent is Claude, Codex, Copilot, OpenCode, or Pi. It must be idle: a running turn, a waiting question, a queued message, or background work stops the move, and so does a message sent while the history is copied. The chat here closes only once the one on the destination has opened the same session. A chat with another agent, or with no messages yet, starts anew there; the review says so before you confirm. Both computers need a Sheprd that can carry chats, so update an older one first. Pictures and files attached to earlier messages stay on the computer they were added on, as do unsent drafts and MCP servers given to that chat alone.
+
+A move that stops after copying keeps everything running here and ends what it started there. What was already copied, such as the worktree, session histories and chats, stays on the destination until the next move replaces it or you delete it.
 
 A workspace Sheprd keeps for Herdr 2 or tmux, with no Herdr workspace behind it, teleports the same way, on this computer or on an SSH host or cloud device. Work lands in such a workspace on a host where new workspaces use Herdr 2 or tmux (that setting is on, or Herdr is not installed there): Sheprd adds the worktree with Git under `~/.herdr/worktrees/<repository>/<branch>`, where Herdr would, and opens every tab in Herdr 2 or tmux. A tab of more than 16 panes cannot open there, and the review says so.
 

@@ -1,5 +1,6 @@
 //! What each pane runs, and how to run it again on the destination.
 
+pub use super::chat::Chat;
 use super::snapshot::{AgentSession, Pane, ProcessInfo};
 pub use sheprd_client::herdr::{AgentKind, Program};
 
@@ -21,6 +22,8 @@ pub enum Work {
     /// A detected agent without a session Teleport can move. `argv` starts
     /// the same agent afresh; a handoff note carries its context.
     Agent { name: String, argv: Vec<String> },
+    /// A Sheprd chat, which runs its agent itself.
+    Chat(Box<Chat>),
     /// Any other foreground program, run again with the same arguments.
     Command(Vec<String>),
 }
@@ -65,7 +68,16 @@ impl Work {
         match self {
             Self::Shell => None,
             Self::Session { program, .. } => Some(program.name()),
+            Self::Chat(chat) => Some(chat.program()),
             Self::Agent { argv, .. } | Self::Command(argv) => argv.first().map(|p| basename(p)),
+        }
+    }
+
+    /// The programs to look for on the destination, any of which can run it.
+    pub(super) fn programs(&self) -> Vec<&str> {
+        match self {
+            Self::Chat(chat) => chat.programs(),
+            _ => self.program().into_iter().collect(),
         }
     }
 
@@ -79,7 +91,7 @@ impl Work {
             Self::Agent { name, argv } => {
                 AgentKind::parse(name).map(|agent| agent.run_program(argv))
             }
-            Self::Shell | Self::Command(_) => None,
+            Self::Shell | Self::Chat(_) | Self::Command(_) => None,
         }
     }
 }
@@ -132,6 +144,18 @@ pub fn rewrite_paths(text: &[u8], from: &str, to: &str) -> Vec<u8> {
         index += 1;
     }
     out
+}
+
+/// [`rewrite_paths`] in JSON or JSON lines, where a quote or backslash in
+/// either path is escaped: written plain, it would break the line it is in.
+pub fn rewrite_json_paths(text: &[u8], from: &str, to: &str) -> Vec<u8> {
+    rewrite_paths(text, &json_escaped(from), &json_escaped(to))
+}
+
+/// `text` as it reads inside a JSON string.
+fn json_escaped(text: &str) -> String {
+    let quoted = serde_json::Value::from(text).to_string();
+    quoted[1..quoted.len() - 1].to_owned()
 }
 
 /// A command line re-targeted at the destination: paths under the source

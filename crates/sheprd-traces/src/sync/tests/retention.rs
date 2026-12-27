@@ -245,6 +245,55 @@ fn migration_is_atomic_preserves_positions_and_enables_reclamation() {
 }
 
 #[test]
+fn migration_drops_old_entries_unread_and_peers_recover() {
+    let [mut a, mut b] = [(); 2].map(|_| Store::in_memory().unwrap());
+    let (files, host, root) = source(&mut a, "A", 1);
+    for text in ["second", "third", "newest"] {
+        replace(&mut a, &files, &host, &root, text);
+    }
+    let end = storage::journal_end(&a.connection).unwrap();
+    let records = (1..=end)
+        .map(|position| journal::at(&a.connection, position).unwrap())
+        .collect::<Vec<_>>();
+    a.connection
+        .execute_batch(
+            "DROP TRIGGER trace_first_session; DROP TABLE trace_streams;
+            DROP TABLE trace_retention; DROP TABLE trace_journal;
+            CREATE TABLE trace_journal(position INTEGER PRIMARY KEY AUTOINCREMENT,
+                origin TEXT NOT NULL,sequence INTEGER NOT NULL,payload TEXT NOT NULL,
+                UNIQUE(origin,sequence));",
+        )
+        .unwrap();
+    for (index, record) in records.iter().enumerate() {
+        // Only an entry that is kept has to be readable.
+        let payload = if index == 0 {
+            "unread".to_owned()
+        } else {
+            serde_json::to_string(record).unwrap()
+        };
+        a.connection
+            .execute(
+                "INSERT INTO trace_journal(origin,sequence,payload) VALUES(?1,?2,?3)",
+                params![record.origin, record.sequence, payload],
+            )
+            .unwrap();
+    }
+    let tx = a.connection.transaction().unwrap();
+    journal::migrate_within(&tx, 1).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(log_len(&a), 1);
+    assert_eq!(floor(&a.connection).unwrap(), end - 1);
+    assert_eq!(storage::journal_end(&a.connection).unwrap(), end);
+    assert_eq!(first(&a), "newest");
+    converge(&mut a, &mut b, "B");
+    assert_eq!(first(&b), "newest");
+    replace(&mut a, &files, &host, &root, "after");
+    assert!(storage::journal_end(&a.connection).unwrap() > end);
+    converge(&mut a, &mut b, "B");
+    assert_eq!(first(&b), "after");
+}
+
+#[test]
 fn reclaimed_pages_shrink_the_file_without_removing_events() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("private/db");

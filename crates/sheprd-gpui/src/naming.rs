@@ -3,6 +3,7 @@
 
 mod auto_rename;
 mod error;
+mod pending;
 mod prompt;
 mod render;
 mod sources;
@@ -10,6 +11,7 @@ mod work;
 
 pub(crate) use auto_rename::AutoRename;
 pub(crate) use error::Error;
+pub(crate) use pending::{HerdrSpace, PendingNames};
 
 use crate::{
     SheprdWindow,

@@ -7,6 +7,7 @@
 
 pub(crate) mod activity;
 mod automations;
+mod board;
 pub(super) mod checks;
 mod chrome;
 mod components;

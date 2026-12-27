@@ -195,7 +195,10 @@ impl SheprdWindow {
     /// order when Board is active, otherwise List order for `group_by`.
     pub(super) fn overview_displayed_active<'a>(&self, sections: &'a Sections) -> Vec<&'a Row> {
         if self.overview.board {
-            sections.board_active()
+            // As the board shows them: merged work in a column of its own.
+            let mut rows = sections.board_active();
+            rows.sort_by_key(|row| self.overview_merged(row));
+            rows
         } else {
             sections.displayed_active(self.overview.group_by, self.overview.idle_open)
         }
@@ -208,7 +211,7 @@ impl SheprdWindow {
             filtered.only_host(endpoint);
         }
         filtered.only_matching(&self.overview.search_words);
-        filtered.only_status(self.overview.status_filter);
+        self.narrow_to_status(&mut filtered);
         filtered
     }
 
@@ -226,8 +229,26 @@ impl SheprdWindow {
     /// The page's sections as it shows them: host, search, and status applied.
     pub(super) fn overview_page_sections(&self, cx: &App) -> Sections {
         let mut sections = self.overview_base_sections(cx);
-        sections.only_status(self.overview.status_filter);
+        self.narrow_to_status(&mut sections);
         sections
+    }
+
+    /// Keeps the rows of the chosen status pill, as many as it counts.
+    fn narrow_to_status(&self, sections: &mut Sections) {
+        let status = self.overview.status_filter;
+        sections.only_status(status);
+        if status == StatusFilter::Ready && self.overview.board {
+            sections.retain(|row| !self.overview_merged(row));
+        }
+    }
+
+    /// How many active rows the Ready pill shows. The board lists merged
+    /// work in a column of its own.
+    pub(super) fn overview_ready_count(&self, base: &Sections) -> usize {
+        base.active(true)
+            .filter(|row| StatusFilter::Ready.matches(row.state))
+            .filter(|row| !(self.overview.board && self.overview_merged(row)))
+            .count()
     }
 
     /// Whether any filter pill or search query currently hides rows.
