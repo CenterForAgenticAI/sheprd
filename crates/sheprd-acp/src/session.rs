@@ -32,6 +32,7 @@ mod rail_panels;
 mod rail_tabs;
 mod repositories;
 mod reset;
+mod sharing;
 mod sign_in;
 mod steer;
 mod temporary;
@@ -269,6 +270,7 @@ struct Subscriber {
     floor: Option<sheprd_chat_protocol::EntryId>,
     local: bool,
     media_budget: media::MediaBudget,
+    shares: sharing::Shares,
     virtual_pods: bool,
     outbox: Sender<ServerMessage>,
 }

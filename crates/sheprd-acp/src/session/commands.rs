@@ -200,6 +200,7 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.answer_with_file(permission, file_token, &text, &attachment),
             Command::Unqueue { id: target } => self.unqueue(id, target),
             Command::SendNow { id: target } => self.send_now(id, target),
+            Command::SetShared { share, on, tools } => self.set_shared(conn, share, on, tools),
             Command::SetVirtualPods { on } => self.set_virtual_pods(conn, on),
             Command::SetAutoAccept { on } => {
                 self.set_auto_accept(on);
@@ -403,6 +404,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut hook_parts = Vec::with_capacity(prepared.len() + 3);
         self.context
             .running(crate::context::Running::of(&self.transcript));
+        self.context.shared(self.shared());
         self.context.rail_tabs(super::rail_tabs::note(
             &self.transcript.rail_tabs,
             self.rail_tabs_dir.as_deref(),

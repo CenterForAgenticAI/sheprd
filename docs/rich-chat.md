@@ -1576,6 +1576,13 @@ GitHub CLI's credentials rather than SSH, and stops rather than turning
 off signing when a commit needs a key (`phone.md` and `remote.md`; the
 iPhone and iPad app's `phone-app.md` follows `phone.md`, so says it once
 through it). An older program ignores the origin field, and an older client sends none.
+While the chat is [shared live](session-sharing/implementation.md), the note
+carries a `<sharing>` block (`context/sharing.rs`): guests read along, so the
+agent must not show secrets or ask for them in the chat, nor print them in
+tool output when guests see tool calls. It goes with the next prompt, once,
+and again when that changes; when sharing ends the agent hears that too. The
+remote control daemon says so with `Command::SetShared` on its own connection,
+which takes its shares with it. Antigravity gets this block as well.
 Antigravity receives direct prompts without these annotations or Sheprd's
 prompt templates and memory notes.
 A message the person said aloud carries `spoken` in its origin, which the

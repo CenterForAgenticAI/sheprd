@@ -31,10 +31,11 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{broadcast::error::RecvError, watch},
+    sync::{broadcast::error::RecvError, oneshot, watch},
     task::JoinHandle,
 };
 
+use announce::Source;
 pub(crate) use preview::project_preview;
 
 #[derive(Debug, thiserror::Error)]
@@ -67,15 +68,14 @@ pub(crate) enum ServiceError {
 
 struct RouteCleanup {
     feed: tokio::task::AbortHandle,
-    remote_chat: Option<Arc<Chat>>,
+    /// Dropped with the route, however it ends: the announcer then tells the
+    /// chat's program and closes a chat attached for the share.
+    _announced: oneshot::Sender<()>,
 }
 
 impl Drop for RouteCleanup {
     fn drop(&mut self) {
         self.feed.abort();
-        if let Some(chat) = self.remote_chat.take() {
-            chat.close();
-        }
     }
 }
 
@@ -91,7 +91,6 @@ struct LiveShare {
     stop: watch::Sender<bool>,
     feed_task: JoinHandle<()>,
     route_task: JoinHandle<()>,
-    remote_chat: Option<Arc<Chat>>,
 }
 
 impl LiveShare {
@@ -99,9 +98,6 @@ impl LiveShare {
         let _ = self.stop.send(true);
         self.feed_task.abort();
         self.route_task.abort();
-        if let Some(chat) = self.remote_chat {
-            chat.close();
-        }
     }
 
     fn summary(&self, share: ShareId, viewers: usize) -> ShareSummary {
@@ -361,6 +357,10 @@ impl Service {
                 )
                 .await;
         }
+        let source = Source {
+            chat: Arc::clone(&chat),
+            remote: remote_chat.is_some(),
+        };
         let (feed, feed_task) = feed_from_chat(endpoint_id, chat);
         if feed.borrow().is_none() {
             feed_task.abort();
@@ -380,7 +380,7 @@ impl Service {
             request.pane,
             feed,
             feed_task,
-            remote_chat,
+            Some(source),
             &relay,
             connection,
             Support {
@@ -557,7 +557,7 @@ impl Service {
         pane: &str,
         feed: Feed,
         feed_task: JoinHandle<()>,
-        remote_chat: Option<Arc<Chat>>,
+        source: Option<Source>,
         relay: &Endpoint,
         connection: quinn::Connection,
         support: Support,
@@ -572,9 +572,9 @@ impl Service {
             include_tools,
             card,
         } = policy;
-        let close_remote = |remote_chat: Option<Arc<Chat>>| {
-            if let Some(chat) = remote_chat {
-                chat.close();
+        let close_remote = |source: Option<Source>| {
+            if let Some(source) = source {
+                source.close();
             }
         };
         let lifetime = lifetime.min(MAX_LIFETIME);
@@ -591,7 +591,7 @@ impl Service {
             Ok(id) => id,
             Err(error) => {
                 feed_task.abort();
-                close_remote(remote_chat);
+                close_remote(source);
                 return Err(ServiceError::Sharing(error));
             }
         };
@@ -600,7 +600,7 @@ impl Service {
             Err(error) => {
                 let _ = self.owner.stop(share).await;
                 feed_task.abort();
-                close_remote(remote_chat);
+                close_remote(source);
                 return Err(ServiceError::Sharing(error));
             }
         };
@@ -609,7 +609,7 @@ impl Service {
             Err(error) => {
                 let _ = self.owner.stop(share).await;
                 feed_task.abort();
-                close_remote(remote_chat);
+                close_remote(source);
                 return Err(ServiceError::Sharing(error));
             }
         };
@@ -649,15 +649,19 @@ impl Service {
             Err(error) => {
                 let _ = self.owner.stop(share).await;
                 feed_task.abort();
-                close_remote(remote_chat);
+                close_remote(source);
                 return Err(ServiceError::Sharing(error));
             }
         };
         let (stop, stopped) = watch::channel(false);
+        let (announced, ended) = oneshot::channel();
         let route_cleanup = RouteCleanup {
             feed: feed_task.abort_handle(),
-            remote_chat: remote_chat.clone(),
+            _announced: announced,
         };
+        if let Some(source) = source {
+            tokio::spawn(source.announce(share.0, include_tools, ended));
+        }
         let route_task = tokio::spawn(async move {
             let _cleanup = route_cleanup;
             tokio::select! {
@@ -677,7 +681,6 @@ impl Service {
                 let _ = stop.send(true);
                 route_task.abort();
                 feed_task.abort();
-                close_remote(remote_chat);
                 let _ = self.owner.stop(share).await;
                 return Err(ServiceError::Sharing(error));
             }
@@ -693,7 +696,6 @@ impl Service {
                 let _ = stop.send(true);
                 route_task.abort();
                 feed_task.abort();
-                close_remote(remote_chat);
                 let _ = self.owner.stop(share).await;
                 return Err(ServiceError::Sharing(error));
             }
@@ -714,7 +716,6 @@ impl Service {
             stop,
             feed_task,
             route_task,
-            remote_chat,
         };
         let summary = entry.summary(share, 0);
         self.live
@@ -931,6 +932,7 @@ pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, Jo
     (rx, handle)
 }
 
+mod announce;
 mod approved;
 mod preview;
 

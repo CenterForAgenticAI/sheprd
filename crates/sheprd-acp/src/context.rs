@@ -22,6 +22,10 @@
 //! wrote it through which tool, that the words are untrusted, and that the
 //! person supervises; it leaves where the person is as it was.
 //!
+//! While the person shares the chat live, the agent is told that guests read
+//! it and to keep secrets out of it, and told again when that ends
+//! ([`sharing`]).
+//!
 //! ACP has no system prompt every agent takes, so all of it goes as a text
 //! block ahead of the prompt's own. The transcript shows only the person's
 //! words. The texts are templates the user may replace ([`prompts`]); the
@@ -41,6 +45,7 @@ mod launch;
 mod note;
 mod prompts;
 mod recall;
+mod sharing;
 mod shortcuts;
 mod starts;
 mod template;
@@ -211,6 +216,9 @@ pub(crate) struct Context {
     rail_tabs: Option<String>,
     /// Whether a paired device signs the agent's commits.
     signing: bool,
+    /// Whether guests read the chat now, and if so whether they see its
+    /// tool calls.
+    shared: Option<bool>,
 }
 
 impl Context {
@@ -247,6 +255,7 @@ impl Context {
             running: Running::default(),
             rail_tabs: None,
             signing: false,
+            shared: None,
         }
     }
 
@@ -318,6 +327,30 @@ impl Context {
         self.rail_tabs = text;
     }
 
+    /// Whether guests read the chat now, and if so whether they see its tool
+    /// calls; the next note says so when it changed.
+    pub(crate) fn shared(&mut self, shared: Option<bool>) {
+        self.shared = shared;
+    }
+
+    /// The sharing block, when the agent has not heard how things stand. An
+    /// agent never told of sharing hears nothing of its absence.
+    fn sharing(&mut self) -> Option<String> {
+        let text = match self.shared {
+            Some(tools) => sharing::guide(tools),
+            None => {
+                self.told.sharing.as_ref()?;
+                sharing::ENDED.to_owned()
+            }
+        };
+        if self.told.sharing.as_ref() == Some(&text) {
+            return None;
+        }
+        let block = note::sharing(&text);
+        self.told.sharing = Some(text);
+        Some(block)
+    }
+
     /// Takes in a note the agent replayed from its saved conversation.
     pub(crate) fn heard(&mut self, note: &str) {
         self.told.heard(note);
@@ -359,13 +392,21 @@ impl Context {
         prompt: &str,
         pod: Option<&str>,
     ) -> Option<String> {
+        let sharing = self.sharing();
         if self.direct {
-            // A finder needs its guide, and clients showing `::next` buttons
-            // need the suggestion prompt on every ACP agent, including
-            // Antigravity. Other Sheprd notes stay out.
+            // A finder needs its guide, clients showing `::next` buttons
+            // need the suggestion prompt, and guests reading along call for
+            // care, on every ACP agent, including Antigravity. Other Sheprd
+            // notes stay out.
             let mut body = String::new();
             if let Some(find) = self.find.take() {
                 body.push_str(&note::find(&find));
+            }
+            if let Some(sharing) = &sharing {
+                if !body.is_empty() {
+                    body.push('\n');
+                }
+                body.push_str(sharing);
             }
             let guest = origin.as_ref().and_then(|origin| origin.guest.as_ref());
             let suggesting = origin
@@ -482,6 +523,7 @@ impl Context {
             && recalled.is_none()
             && find.is_none()
             && rail_tabs.is_none()
+            && sharing.is_none()
             && origin.is_none()
             && guest.is_none()
         {
@@ -550,6 +592,11 @@ impl Context {
         if let Some(guest) = &guest {
             body.push('\n');
             body.push_str(&note::guest(guest));
+        }
+        // After the place's own words on cards that ask for a secret.
+        if let Some(sharing) = sharing {
+            body.push('\n');
+            body.push_str(&sharing);
         }
         // Every message from a client that shows `::next` as a button, as
         // the person may switch to one that does not at any message.

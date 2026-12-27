@@ -22,6 +22,9 @@
 //! <shortcuts>
 //! the person's most used text shortcuts, to suggest as `::next`
 //! </shortcuts>
+//! <sharing>
+//! that guests read the chat live, or no longer do
+//! </sharing>
 //! …
 //! </sheprd>
 //! ```
@@ -48,6 +51,8 @@ const FIND: &str = "<find>\n";
 const FIND_END: &str = "</find>\n";
 const SHORTCUTS: &str = "<shortcuts>\n";
 const SHORTCUTS_END: &str = "</shortcuts>\n";
+const SHARING: &str = "<sharing>\n";
+const SHARING_END: &str = "</sharing>\n";
 /// What the agent is told when the person's device shows no shortcut
 /// suggestions after it heard a list: the list no longer stands.
 pub(super) const NO_SHORTCUTS: &str =
@@ -86,6 +91,8 @@ pub(crate) struct Told {
     pub(crate) shortcuts: Option<String>,
     /// What the note last said of the rail's tabs, already [`escape`]d.
     pub(crate) rail_tabs: Option<String>,
+    /// What the note last said of guests reading the chat.
+    pub(crate) sharing: Option<String>,
 }
 
 impl Told {
@@ -104,6 +111,9 @@ impl Told {
             self.shortcuts = Some(shortcuts.to_owned());
         } else if note.contains(NO_SHORTCUTS) {
             self.shortcuts = None;
+        }
+        if let Some(sharing) = sharing_of(note) {
+            self.sharing = Some(sharing.to_owned());
         }
     }
 }
@@ -176,8 +186,13 @@ pub(super) fn shortcuts(body: &str) -> String {
     format!("{SHORTCUTS}{body}{SHORTCUTS_END}")
 }
 
+/// The block saying whether guests read the chat; Sheprd's own words.
+pub(super) fn sharing(text: &str) -> String {
+    format!("{SHARING}{text}{SHARING_END}")
+}
+
 /// `text` with nothing in it that would end the note early or read as
-/// the instructions, chat, memory, or recalled block: only Sheprd writes
+/// the instructions, chat, memory, recalled, or sharing block: only Sheprd writes
 /// those tags.
 pub(super) fn escape(text: &str) -> String {
     text.replace(CLOSE, "</ sheprd>")
@@ -193,6 +208,8 @@ pub(super) fn escape(text: &str) -> String {
         .replace(FIND.trim_end(), "< find>")
         .replace("</shortcuts>", "</ shortcuts>")
         .replace(SHORTCUTS.trim_end(), "< shortcuts>")
+        .replace("</sharing>", "</ sharing>")
+        .replace(SHARING.trim_end(), "< sharing>")
 }
 
 /// The note Sheprd wrote that `text` starts with, and the person's words
@@ -302,6 +319,11 @@ fn chat_of(note: &str) -> Option<&str> {
 fn shortcuts_of(note: &str) -> Option<&str> {
     let (_, rest) = note.split_once(SHORTCUTS)?;
     Some(rest.split_once(SHORTCUTS_END)?.0)
+}
+
+fn sharing_of(note: &str) -> Option<&str> {
+    let (_, rest) = note.split_once(SHARING)?;
+    Some(rest.split_once(SHARING_END)?.0)
 }
 
 fn instructions_of(note: &str) -> Option<&str> {

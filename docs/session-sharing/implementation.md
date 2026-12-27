@@ -74,6 +74,13 @@ content; individual text blocks are capped at 16 KiB on UTF-8 boundaries. Older
 content is marked truncated. Revoked grants count toward the grant limit until
 that share ends. No replay archive or transcript is written to disk.
 
+Since text is not redacted, the agent is asked for care: while a live share runs,
+`sharing::service::announce` tells the chat's program, which puts it in the
+[agent's next note](../rich-chat.md#what-the-agent-is-told). A turn already
+running when sharing starts does not hear of it. A static snapshot, an observed
+CLI session, and a program that predates the command tell the agent nothing;
+sharing goes on without it. This lowers the chance of a leak and guarantees nothing.
+
 ## Opening a browser link
 
 The dialog and CLI call the same host service. It selects a trusted HTTPS relay,
