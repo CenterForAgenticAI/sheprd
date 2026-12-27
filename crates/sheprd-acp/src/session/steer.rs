@@ -212,6 +212,14 @@ impl<R: FnMut(Update)> Session<R> {
         {
             return Err(Rejection::UnknownFile);
         }
+        // Before the running turn takes it, or stops for it.
+        if self.turn.is_some()
+            && !(self.steers_now() && self.runs_command(&next.text))
+            && self.waits_for_plan()
+        {
+            self.send_after_plan(id);
+            return Ok(());
+        }
         next.held = false;
         // An attempted steer may retain the exact prepared bytes even when
         // returned to the queue. Never advertise an edit for those bytes.
@@ -260,6 +268,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     pub(super) fn save_hold(&mut self, receipt: Option<CommandId>) -> Result<(), Rejection> {
         self.hook_steer.clear_pending();
+        self.budget.plan.sending.clear();
         let changed = self.transcript.queued.iter().any(|q| !q.held);
         if !changed && receipt.is_none() {
             return Ok(());

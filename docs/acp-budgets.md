@@ -42,9 +42,12 @@ send `/budget set plan=80 weekly=60 turns=20`.
 - A delegated chat inherits the limit and checks its own agent's plan.
 - Usage is read on the chat's host with the agent's own sign-in, only when a
   budget needs it, and never with a permission prompt. Chats and
-  automations on a host share one reading for up to five minutes, kept in
-  `usage-v1` in Sheprd's state directory with percentages and times only.
-  A prompt that needs a new reading waits in the queue for it.
+  automations on a host share one reading for up to five minutes when their
+  environment selects the same account. It is kept in `usage-v1` in Sheprd's
+  state directory: percentages, times, the names of the variables it depends
+  on and a salted digest of their values.
+  A prompt that needs a new reading waits in the queue for it, and so does
+  **Send Now** during a turn.
 - A window the plan does not report counts as unused. Claude can leave out
   a session that has not started.
 - A limit is refused when the plan cannot be read: no sign-in, a Claude API

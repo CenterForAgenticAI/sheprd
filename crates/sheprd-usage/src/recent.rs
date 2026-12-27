@@ -3,17 +3,24 @@
 //! with a plan limit. The services rate limit these reads, so one answer
 //! serves all of them for a few minutes, and only one process asks at a time.
 //!
+//! The environment can choose whose account is read, so an answer keeps which
+//! variables it came from and a salted digest of their values, and serves only
+//! a process where they are the same.
+//!
 //! Only what needs no permission is read, as for [`crate::read_quietly`]. The
 //! file holds percentages and times, never an account or a sign-in.
 
 use crate::{
     Provider, Text, UsageConfig,
     model::{Kind, Report, Section, Window},
+    probe::Consulted,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sheprd_chat_protocol::restore;
 use std::{
+    collections::BTreeMap,
+    ffi::OsString,
     fs::File,
     io::{self, Read as _},
     path::{Path, PathBuf},
@@ -25,16 +32,17 @@ pub const FRESH: Duration = Duration::from_secs(5 * 60);
 /// How long a failed read is not repeated, by any process.
 pub const RETRY: Duration = Duration::from_secs(60);
 const MAX_FILE: u64 = 64 * 1024;
-/// What chooses the account a sign-in is read from. Processes that differ in
-/// one never share an answer.
-const ACCOUNT_ENV: [&str; 6] = [
-    "HOME",
-    "CLAUDE_CONFIG_DIR",
-    "ANTHROPIC_BASE_URL",
-    "CODEX_HOME",
-    "COPILOT_HOME",
-    "XDG_DATA_HOME",
+/// The accounts whose answers are kept, the latest first.
+const ACCOUNTS: usize = 8;
+/// Where every sign-in is looked for.
+const HOME: [&str; 2] = ["HOME", "USERPROFILE"];
+/// Words in the names of variables that can point a command at an account.
+const ACCOUNT_WORDS: [&str; 15] = [
+    "ACCESS", "ACCOUNT", "AUTH", "CONFIG", "CRED", "DIR", "ENDPOINT", "HOME", "KEY", "PROFILE",
+    "PROJECT", "REGION", "SECRET", "TOKEN", "URL",
 ];
+/// Starts of the names each terminal or chat sets for itself.
+const OWN: [&str; 4] = ["HC_", "HERDR_", "SHEPRD_", "SSH_AUTH_SOCK"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -88,8 +96,111 @@ impl Reading {
     }
 }
 
+/// The environment of this process, by name.
+#[derive(Clone, Debug, Default)]
+struct Environment(BTreeMap<OsString, OsString>);
+
+impl Environment {
+    fn current() -> Self {
+        Self::of(std::env::vars_os())
+    }
+
+    fn of(variables: impl IntoIterator<Item = (OsString, OsString)>) -> Self {
+        // Windows finds a variable whatever the case of its name.
+        let name = |name: OsString| {
+            if cfg!(windows) {
+                name.to_ascii_uppercase()
+            } else {
+                name
+            }
+        };
+        Self(
+            variables
+                .into_iter()
+                .map(|(key, value)| (name(key), value))
+                .collect(),
+        )
+    }
+
+    /// The variables a command may choose an account by.
+    fn account(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().filter_map(|name| {
+            let name = name.to_str()?;
+            let upper = name.to_ascii_uppercase();
+            (ACCOUNT_WORDS.iter().any(|word| upper.contains(word))
+                && !OWN.iter().any(|own| upper.starts_with(own)))
+            .then_some(name)
+        })
+    }
+}
+
+/// The environment an answer came from, told without saying what it held.
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct Origin {
+    variables: Vec<String>,
+    commands: bool,
+    salt: uuid::Uuid,
+    digest: String,
+}
+
+impl Origin {
+    fn new(consulted: Consulted, environment: &Environment) -> Self {
+        let mut variables: Vec<_> = consulted
+            .variables
+            .into_iter()
+            .chain(HOME)
+            .map(str::to_owned)
+            .collect();
+        variables.sort();
+        variables.dedup();
+        let mut origin = Self {
+            variables,
+            commands: consulted.commands,
+            salt: uuid::Uuid::new_v4(),
+            digest: String::new(),
+        };
+        origin.digest = origin.digest_in(environment);
+        origin
+    }
+
+    /// Whether a read in `environment` would find the same account.
+    fn matches(&self, environment: &Environment) -> bool {
+        self.digest == self.digest_in(environment)
+    }
+
+    fn digest_in(&self, environment: &Environment) -> String {
+        let mut hash = Sha256::new();
+        hash.update(self.salt);
+        let mut add = |name: &str| {
+            let name = if cfg!(windows) {
+                name.to_ascii_uppercase()
+            } else {
+                name.to_owned()
+            };
+            let value = environment.0.get(&OsString::from(&name));
+            hash.update(name.as_bytes());
+            hash.update([0, value.is_some().into()]);
+            let value = value.map_or(&[][..], |value| value.as_encoded_bytes());
+            hash.update((value.len() as u64).to_le_bytes());
+            hash.update(value);
+        };
+        self.variables.iter().for_each(|name| add(name));
+        if self.commands {
+            environment.account().for_each(add);
+        }
+        hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+/// The answers kept for one provider, one for each account.
+#[derive(Default, Deserialize, Serialize)]
+struct Accounts {
+    accounts: Vec<Saved>,
+}
+
 #[derive(Default, Deserialize, Serialize)]
 struct Saved {
+    origin: Origin,
     read_ms: Option<u64>,
     failed_ms: Option<u64>,
     windows: Vec<SavedWindow>,
@@ -156,7 +267,7 @@ impl From<SavedWindow> for Window {
     }
 }
 
-impl Saved {
+impl Accounts {
     /// A missing or unreadable file is no answer; the next read replaces it.
     fn load(path: &Path) -> Self {
         let mut bytes = Vec::new();
@@ -168,15 +279,28 @@ impl Saved {
             .unwrap_or_default()
     }
 
-    fn save(&self, dir: &Path, path: &Path) {
-        let written = serde_json::to_vec(self)
+    /// What was kept for the account `environment` chooses.
+    fn take(&mut self, environment: &Environment) -> Option<Saved> {
+        let found = self
+            .accounts
+            .iter()
+            .position(|saved| saved.origin.matches(environment))?;
+        Some(self.accounts.remove(found))
+    }
+
+    fn save(mut self, saved: Saved, dir: &Path, path: &Path) {
+        self.accounts.insert(0, saved);
+        self.accounts.truncate(ACCOUNTS);
+        let written = serde_json::to_vec(&self)
             .map_err(restore::Error::from)
             .and_then(|bytes| restore::write_private(dir, path, &bytes));
         if let Err(error) = written {
             tracing::warn!(%error, "could not keep a plan usage reading");
         }
     }
+}
 
+impl Saved {
     fn reading(self, provider: Provider) -> Option<Reading> {
         Some(Reading {
             provider,
@@ -197,86 +321,85 @@ fn dir() -> Option<PathBuf> {
     Some(sheprd_client::local_path::state_dir()?.join("usage-v1"))
 }
 
-fn name(provider: Provider) -> String {
-    let mut hash = Sha256::new();
-    for variable in ACCOUNT_ENV {
-        let value = std::env::var_os(variable).unwrap_or_default();
-        hash.update(value.as_encoded_bytes());
-        hash.update([0]);
-    }
-    let digest = hash.finalize();
-    let digest: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    format!("{}-{digest}", provider.id())
+/// The last answer any process kept for this one's account, however old.
+/// Asks nothing.
+pub fn last(provider: Provider) -> Option<Reading> {
+    let path = dir()?.join(format!("{}.json", provider.id()));
+    Accounts::load(&path)
+        .take(&Environment::current())?
+        .reading(provider)
 }
 
-/// The last answer any process kept, however old. Asks nothing.
-pub fn last(provider: Provider) -> Option<Reading> {
-    let path = dir()?.join(format!("{}.json", name(provider)));
-    Saved::load(&path).reading(provider)
-}
+type Answer = (Option<crate::Result<Report>>, Consulted);
 
 /// The provider's limits: the kept answer while it is fresh, else read now.
 /// This waits for the service, or for another process already asking it, so
 /// it never belongs on a thread that must stay responsive.
 pub fn read(provider: Provider) -> Result<Reading, Error> {
-    let fetch = || crate::read_quietly(provider, &UsageConfig::default());
+    let fetch = || crate::read_consulting(provider, &UsageConfig::default());
     match dir() {
-        Some(dir) if !crate::demo() => {
-            read_in(&dir, &name(provider), provider, SystemTime::now, fetch)
-        }
-        _ => ask(fetch, SystemTime::now),
+        Some(dir) if !crate::demo() => read_in(
+            &dir,
+            provider,
+            &Environment::current(),
+            SystemTime::now,
+            fetch,
+        ),
+        _ => reading(fetch().0, SystemTime::now()),
     }
 }
 
-fn ask(
-    fetch: impl FnOnce() -> Option<crate::Result<Report>>,
-    now: impl Fn() -> SystemTime,
-) -> Result<Reading, Error> {
-    let report = fetch().ok_or(Error::NotSignedIn)??;
-    Ok(Reading::new(report, now()))
+fn reading(answer: Option<crate::Result<Report>>, now: SystemTime) -> Result<Reading, Error> {
+    let report = answer.ok_or(Error::NotSignedIn)??;
+    Ok(Reading::new(report, now))
 }
 
 fn read_in(
     dir: &Path,
-    name: &str,
     provider: Provider,
+    environment: &Environment,
     now: impl Fn() -> SystemTime,
-    fetch: impl FnOnce() -> Option<crate::Result<Report>>,
+    fetch: impl FnOnce() -> Answer,
 ) -> Result<Reading, Error> {
-    let path = dir.join(format!("{name}.json"));
-    let kept = |saved: Saved| saved.reading(provider).filter(|r| r.fresh(now()));
-    if let Some(reading) = kept(Saved::load(&path)) {
+    let path = dir.join(format!("{}.json", provider.id()));
+    let fresh = |saved: Saved| saved.reading(provider).filter(|r| r.fresh(now()));
+    if let Some(reading) = Accounts::load(&path).take(environment).and_then(fresh) {
         return Ok(reading);
     }
     // Held while asking, so the others find the answer rather than ask too.
     // Without a lock each process asks for itself.
-    let _lock = lock(dir, name)
+    let _lock = lock(dir, provider.id())
         .inspect_err(|error| tracing::warn!(%error, "could not lock the plan usage reading"))
         .ok();
-    if let Some(reading) = kept(Saved::load(&path)) {
-        return Ok(reading);
-    }
-    let mut saved = Saved::load(&path);
-    if saved.failed_lately(now()) {
+    let mut accounts = Accounts::load(&path);
+    let kept = accounts.take(environment).unwrap_or_default();
+    if kept.failed_lately(now()) {
         return Err(Error::RecentlyFailed);
     }
-    let answer = ask(fetch, &now);
-    match &answer {
-        Ok(reading) => {
-            saved = Saved {
-                read_ms: millis(reading.read_at),
-                failed_ms: None,
-                windows: reading.windows.iter().map(SavedWindow::from).collect(),
-            };
-            saved.save(dir, &path);
-        }
-        Err(Error::Usage(_)) => {
-            saved.failed_ms = millis(now());
-            saved.save(dir, &path);
-        }
+    // Kept while this waited for the lock.
+    let kept = match kept.reading(provider) {
+        Some(reading) if reading.fresh(now()) => return Ok(reading),
+        kept => kept,
+    };
+    let (answer, consulted) = fetch();
+    let answer = reading(answer, now());
+    let failed_ms = match &answer {
+        Ok(_) => None,
+        Err(Error::Usage(_)) => millis(now()),
         // Nothing was asked, so there is nothing to spare the service.
-        Err(Error::NotSignedIn | Error::RecentlyFailed) => {}
-    }
+        Err(Error::NotSignedIn | Error::RecentlyFailed) => return answer,
+    };
+    // A failure keeps the last answer beside it.
+    let last = answer.as_ref().ok().or(kept.as_ref());
+    let saved = Saved {
+        origin: Origin::new(consulted, environment),
+        read_ms: last.and_then(|reading| millis(reading.read_at)),
+        failed_ms,
+        windows: last
+            .map(|reading| reading.windows.iter().map(SavedWindow::from).collect())
+            .unwrap_or_default(),
+    };
+    accounts.save(saved, dir, &path);
     answer
 }
 

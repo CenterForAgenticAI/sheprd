@@ -3,7 +3,7 @@
 //! wait in the queue, as they do while an agent starts.
 
 use super::{Session, Update, policy::Edit};
-use sheprd_chat_protocol::{Agent, CommandId};
+use sheprd_chat_protocol::{Agent, CommandId, NoticeLevel, Rejection};
 use sheprd_usage::{Provider, recent::Reading, registry};
 use std::{
     sync::{
@@ -55,6 +55,9 @@ pub(in crate::session) struct Plan {
     pub(in crate::session) last: Option<Reading>,
     /// A `/budget` command that needs the reading under way.
     pub(super) waiting: Option<(CommandId, Option<Edit>)>,
+    /// Queued prompts to send now once the plan is read. Holding the queue
+    /// forgets them.
+    pub(in crate::session) sending: Vec<CommandId>,
 }
 
 impl Default for Plan {
@@ -66,6 +69,7 @@ impl Default for Plan {
             failed: None,
             last: None,
             waiting: None,
+            sending: Vec::new(),
         }
     }
 }
@@ -217,14 +221,38 @@ impl<R: FnMut(Update)> Session<R> {
         limited && self.budget.plan.ask(self.config.harness)
     }
 
+    /// Sends queued prompt `id` now, as asked during a turn, once the plan
+    /// is read.
+    pub(in crate::session) fn send_after_plan(&mut self, id: CommandId) {
+        if self.budget.plan.sending.contains(&id) {
+            return;
+        }
+        self.budget.plan.sending.push(id);
+        self.notice(
+            NoticeLevel::Info,
+            format!(
+                "Reading your {} plan usage before sending…",
+                self.config.agent
+            ),
+        );
+    }
+
     pub(in crate::session) fn poll_plan(&mut self, now: Instant) {
         if !self.budget.plan.poll(now) {
             return;
         }
         let command = self.budget.plan.waiting.take();
         let answered = command.is_some();
+        let sending = std::mem::take(&mut self.budget.plan.sending);
         if let Some((id, edit)) = command {
             self.change_budget(id, edit);
+        }
+        for id in sending {
+            // The turn's end may have sent it already, and one held at the
+            // cap says so itself, for all of them.
+            if self.send_now(CommandId::random(), id) == Err(Rejection::NotReady) {
+                break;
+            }
         }
         // A running turn finishes; its end judges the plan. The command's
         // own answer already says when the budget is used up.

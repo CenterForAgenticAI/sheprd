@@ -34,7 +34,34 @@ fn read_at(
     now: u64,
     answer: impl FnOnce() -> Option<crate::Result<Report>>,
 ) -> Result<Reading, Error> {
-    read_in(dir, "claude-test", claude(), || at(now), answer)
+    read_as(dir, now, &[], Consulted::default(), answer)
+}
+
+fn environment(variables: &[(&str, &str)]) -> Environment {
+    Environment::of(
+        [("HOME", "/home/someone")]
+            .iter()
+            .chain(variables)
+            .map(|(name, value)| (name.into(), value.into())),
+    )
+}
+
+/// Reads with `variables` set, an answer found by consulting `consulted`.
+fn read_as(
+    dir: &Path,
+    now: u64,
+    variables: &[(&str, &str)],
+    consulted: Consulted,
+    answer: impl FnOnce() -> Option<crate::Result<Report>>,
+) -> Result<Reading, Error> {
+    let environment = environment(variables);
+    read_in(
+        dir,
+        claude(),
+        &environment,
+        || at(now),
+        || (answer(), consulted),
+    )
 }
 
 #[test]
@@ -79,7 +106,9 @@ fn a_failed_read_is_not_repeated_at_once_and_keeps_the_last_answer() {
     assert!(matches!(failed, Err(Error::Usage(_))));
     let again = read_at(dir.path(), 2_059, || panic!("asked again"));
     assert!(matches!(again, Err(Error::RecentlyFailed)));
-    let kept = Saved::load(&dir.path().join("claude-test.json"));
+    let mut kept = Accounts::load(&dir.path().join("claude.json"));
+    assert_eq!(kept.accounts.len(), 1);
+    let kept = kept.take(&environment(&[])).unwrap();
     assert_eq!(kept.reading(claude()).unwrap().read_at, at(1_000));
     assert!(read_at(dir.path(), 2_060, || Some(Ok(report(41., 90_000)))).is_ok());
 }
@@ -95,7 +124,7 @@ fn a_missing_sign_in_is_looked_for_every_time() {
 #[test]
 fn the_file_names_no_account_and_a_broken_one_is_replaced() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("claude-test.json");
+    let path = dir.path().join("claude.json");
     std::fs::write(&path, b"{").unwrap();
     read_at(dir.path(), 1_000, || Some(Ok(report(40., 90_000)))).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
@@ -119,4 +148,137 @@ fn waiting_processes_take_the_answer_of_the_one_asking() {
         }
     });
     assert_eq!(asked.into_inner(), 1);
+}
+
+fn consulting(variable: &'static str) -> Consulted {
+    Consulted {
+        variables: [variable].into(),
+        commands: false,
+    }
+}
+
+#[test]
+fn accounts_chosen_by_the_environment_never_share_an_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let read = |now, value: &str, used| {
+        read_as(
+            dir.path(),
+            now,
+            &[("MUSE_AUTH_PATH", value)],
+            consulting("MUSE_AUTH_PATH"),
+            || Some(Ok(report(used, 90_000))),
+        )
+        .unwrap()
+        .windows[0]
+            .percent()
+    };
+    assert_eq!(read(1_000, "/personal", 90.), 90);
+    assert_eq!(read(1_001, "/work", 10.), 10);
+    // Each still has its own, which the other's read did not replace.
+    assert_eq!(read(1_002, "/personal", 1.), 90);
+    assert_eq!(read(1_002, "/work", 1.), 10);
+    // Unset is not the same as either.
+    let unset = read_at(dir.path(), 1_003, || Some(Ok(report(55., 90_000)))).unwrap();
+    assert_eq!(unset.windows[0].percent(), 55);
+}
+
+#[test]
+fn one_accounts_failure_does_not_hold_back_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let read = |value: &str, answer| {
+        read_as(
+            dir.path(),
+            1_000,
+            &[("KIMI_CODE_HOME", value)],
+            consulting("KIMI_CODE_HOME"),
+            || Some(answer),
+        )
+    };
+    assert!(read("/a", Err(crate::Error::RateLimited)).is_err());
+    assert!(read("/b", Ok(report(5., 90_000))).is_ok());
+    assert!(matches!(
+        read("/a", Ok(report(5., 90_000))),
+        Err(Error::RecentlyFailed)
+    ));
+}
+
+#[test]
+fn variables_no_read_consulted_do_not_split_an_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let read = |other: &str, used| {
+        read_as(
+            dir.path(),
+            1_000,
+            &[("EDITOR_TOKEN", other)],
+            Consulted::default(),
+            || Some(Ok(report(used, 90_000))),
+        )
+        .unwrap()
+        .windows[0]
+            .percent()
+    };
+    assert_eq!(read("a", 10.), 10);
+    assert_eq!(read("b", 20.), 10);
+}
+
+#[test]
+fn an_answer_a_command_gave_depends_on_what_it_could_choose_an_account_by() {
+    let dir = tempfile::tempdir().unwrap();
+    let read = |variables: &[(&str, &str)], used| {
+        let consulted = Consulted {
+            commands: true,
+            ..Consulted::default()
+        };
+        read_as(dir.path(), 1_000, variables, consulted, || {
+            Some(Ok(report(used, 90_000)))
+        })
+        .unwrap()
+        .windows[0]
+            .percent()
+    };
+    assert_eq!(read(&[("HERDR_PANE_KEY", "1"), ("LINES", "40")], 10.), 10);
+    // A terminal's own variables say nothing of the account.
+    assert_eq!(read(&[("HERDR_PANE_KEY", "2"), ("LINES", "50")], 20.), 10);
+    assert_eq!(read(&[("AWS_PROFILE", "work")], 30.), 30);
+}
+
+#[test]
+fn the_file_never_holds_a_variables_value_and_stays_small() {
+    let dir = tempfile::tempdir().unwrap();
+    for number in 0..20 {
+        let value = format!("secret-value-{number}");
+        read_as(
+            dir.path(),
+            1_000,
+            &[("COPILOT_API_TOKEN", &value)],
+            consulting("COPILOT_API_TOKEN"),
+            || Some(Ok(report(5., 90_000))),
+        )
+        .unwrap();
+    }
+    let path = dir.path().join("claude.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("secret-value"), "{text}");
+    assert_eq!(Accounts::load(&path).accounts.len(), ACCOUNTS);
+}
+
+#[test]
+fn a_probe_tells_every_variable_it_looked_at() {
+    use crate::probe::{Consent, Exec, HostPath, Probe};
+    let mut exec = Exec::Local;
+    let mut cookies = crate::CookieJar::default();
+    let mut probe = Probe::new(&mut exec, claude(), None, &mut cookies, Consent::Quiet);
+    probe.env("SHEPRD_TEST_UNSET_A");
+    probe.exists(&HostPath::env_or("SHEPRD_TEST_UNSET_B", ".none", "none"));
+    probe.file(&HostPath::env_or("SHEPRD_TEST_UNSET_C", ".none", "none"));
+    let consulted = probe.consulted();
+    assert_eq!(
+        consulted.variables.into_iter().collect::<Vec<_>>(),
+        [
+            "SHEPRD_TEST_UNSET_A",
+            "SHEPRD_TEST_UNSET_B",
+            "SHEPRD_TEST_UNSET_C"
+        ]
+    );
+    assert!(!consulted.commands);
 }

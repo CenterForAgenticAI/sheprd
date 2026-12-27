@@ -742,11 +742,20 @@ fn read(
 /// provider. Claude Code's and Codex's own sign-ins are read this way.
 /// `None` when this machine has no sign-in for it.
 pub fn read_quietly(provider: Provider, config: &UsageConfig) -> Option<Result<Report>> {
+    read_consulting(provider, config).0
+}
+
+/// [`read_quietly`], with what of the environment the answer came from.
+fn read_consulting(
+    provider: Provider,
+    config: &UsageConfig,
+) -> (Option<Result<Report>>, probe::Consulted) {
     if demo() {
-        return demo::reports(SystemTime::now())
+        let report = demo::reports(SystemTime::now())
             .into_iter()
             .find(|(found, _)| *found == provider)
             .map(|(_, report)| report);
+        return (report, probe::Consulted::default());
     }
     let mut exec = Exec::Local;
     let mut cookies = CookieJar::default();
@@ -757,7 +766,8 @@ pub fn read_quietly(provider: Provider, config: &UsageConfig) -> Option<Result<R
         &mut cookies,
         Consent::Quiet,
     );
-    provider.service().fetch(&mut probe)
+    let report = provider.service().fetch(&mut probe);
+    (report, probe.consulted())
 }
 
 /// Asks each provider through `exec`, the provider loop of [`read`].

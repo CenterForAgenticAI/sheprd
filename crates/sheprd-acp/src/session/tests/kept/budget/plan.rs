@@ -369,3 +369,57 @@ fn agents_that_spend_many_plans_have_none_to_limit() {
         );
     }
 }
+
+/// A turn running for longer than a reading lasts, with "two" queued.
+fn long_turn(service: &Service) -> (tempfile::TempDir, Harness, CommandId) {
+    let (dir, mut h) = chat(service);
+    h.session.can_steer = true;
+    send(&mut h, "/budget set plan=80");
+    settle(&mut h);
+    prompt(&mut h, 1, "one");
+    let queued = send(&mut h, "two");
+    pass(&mut h, 6);
+    (dir, h, queued)
+}
+
+#[test]
+fn send_now_during_a_long_turn_waits_for_a_reading_before_it_steers() {
+    let service = Service::new(usage(10., 10.));
+    let (_dir, mut h, queued) = long_turn(&service);
+    h.command(1, Command::SendNow { id: queued });
+    h.command(1, Command::SendNow { id: queued });
+    assert!(!h.transcript().queued[0].steered);
+    assert!(last(&mut h).contains("before sending"));
+    settle(&mut h);
+    assert!(h.transcript().queued[0].steered);
+    assert_eq!(service.asked(), 2);
+}
+
+#[test]
+fn send_now_at_the_cap_neither_steers_nor_stops_the_turn() {
+    for steers in [true, false] {
+        let service = Service::new(usage(10., 10.));
+        let (_dir, mut h, queued) = long_turn(&service);
+        h.session.can_steer = steers;
+        service.says(usage(85., 10.));
+        h.command(1, Command::SendNow { id: queued });
+        settle(&mut h);
+        let row = &h.transcript().queued[0];
+        assert!(row.held && !row.steered);
+        assert_eq!(h.transcript().status, Status::Working);
+        assert!(h.session.turn.is_some());
+        assert!(last(&mut h).contains("plan limit"));
+    }
+}
+
+#[test]
+fn stopping_the_turn_forgets_a_send_now_that_still_waits() {
+    let service = Service::new(usage(10., 10.));
+    let (_dir, mut h, queued) = long_turn(&service);
+    h.command(1, Command::SendNow { id: queued });
+    h.command(1, Command::Cancel);
+    settle(&mut h);
+    let row = &h.transcript().queued[0];
+    assert!(row.held && !row.steered);
+    assert_eq!(*h.prompts.borrow(), ["one"]);
+}
