@@ -117,6 +117,64 @@ pub(super) fn expand_header(
     assert!(cx.debug_bounds("chat-header").is_some());
 }
 
+/// Connections are not people: remote control holds one to every chat.
+#[gpui::test]
+fn the_header_does_not_count_connections(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach(&view, &program, cx);
+    let alone = cx.debug_bounds("titlebar-chat").unwrap();
+    send(
+        &mut stream,
+        &ServerMessage::Change {
+            change: Change::Clients { count: 2 },
+            cursor: cursor(1, 1),
+        },
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .panes()
+                .any(|chat| chat.session.transcript().clients == 2)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("titlebar-chat").unwrap(), alone);
+}
+
+#[gpui::test]
+fn a_shared_chats_live_pill_opens_its_popover(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let config = crate::config::RemoteConfig {
+        enabled: true,
+        ..Default::default()
+    };
+    cx.update(|_, cx| {
+        crate::remote::Supervisor::fixture(cx, config.clone(), |_, _| {
+            Ok(sheprd_remote_control::control::Response::Done)
+        });
+    });
+    view.update(cx, |view, _| view.config.remote = config);
+    let program = Program::new();
+    let _stream = attach(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-share-live").is_none());
+    cx.update(|_, cx| {
+        let later = crate::remote::now_ms() + 60_000;
+        crate::remote::Supervisor::share_started(cx, "w1:p1", uuid::Uuid::nil(), later, true);
+    });
+    view.update(cx, |_, cx| cx.notify());
+    poll(&view, &program, cx);
+    let pill = cx.debug_bounds("chat-share-live").unwrap();
+    cx.simulate_click(pill.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.page, Some(crate::menu::Page::ShareLive));
+    });
+    let panel = cx.debug_bounds("menu-panel").unwrap();
+    assert!(panel.top() >= pill.bottom(), "{panel:?} {pill:?}");
+}
+
 #[gpui::test]
 fn a_local_chat_pane_is_drawn_over_its_cells(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);

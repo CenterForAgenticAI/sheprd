@@ -56,3 +56,29 @@ fn an_empty_field_waits_at_its_right_edge(cx: &mut gpui::TestAppContext) {
     });
     crate::i18n::show(&sheprd_i18n::Locale::FALLBACK);
 }
+
+#[gpui::test]
+fn the_first_composed_letter_is_placed_without_the_placeholder_scroll(
+    cx: &mut gpui::TestAppContext,
+) {
+    crate::i18n::show(&Pseudo::Bidi.locale());
+    let (input, cx) = field(cx);
+    let place = cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "s", Some(1..1), window, cx);
+            assert!(input.layout.is_none());
+            input.bounds_for_range(0..1, Bounds::default(), window, cx)
+        })
+    });
+    let drawn = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        input.update(cx, |input, cx| {
+            assert!(input.layout.is_some());
+            input.bounds_for_range(0..1, Bounds::default(), window, cx)
+        })
+    });
+    crate::i18n::show(&sheprd_i18n::Locale::FALLBACK);
+    let place = place.unwrap();
+    assert!(place.right() > place.left(), "{place:?}");
+    assert_eq!(Some(place), drawn);
+}

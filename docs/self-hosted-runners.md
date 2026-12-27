@@ -199,6 +199,37 @@ Actions skip a VM whose warm build is still running, and restart a VM whose
 Tart guest agent does not answer within a minute, as `tart exec` needs it. Run `setup` and `warm`
 again after recreating a VM from its base image.
 
+## Sharing a Mac between repositories
+
+On each shared Mac or Tart guest, keep both Actions listeners online. Unloading
+one while it accepts a job can cancel that job. Instead, after checking the
+event, each job's start hook waits for the same local build slot. GitHub can
+show both runners as busy while only one job runs steps. Time spent waiting
+counts toward the job timeout.
+
+Run these commands as the account that owns both runner LaunchAgents, inside
+the guest for Tart. Both runners must already have their start hooks configured.
+
+```sh
+scripts/ci-runners/macos/install-job-slot.sh
+scripts/ci-runners/macos/test-job-slot.sh
+```
+
+The installer backs up the hooks in `~/.local/state/mf-job-slot/backup.*`,
+registers existing workers, disables `com.moonframe.runner-exclusive` and loads
+any missing listener. It leaves running jobs alone. Run it again after
+replacing a runner or its hook, especially when updating Moonframe. Sheprd's
+setup preserves slot enforcement via the runner's `.shared-mac-slot` marker.
+
+On a shared Mac, `setup` locks the queue before checking for active workers.
+If either repository is building, rerun setup when idle. A job arriving on
+the other listener during Xcode preparation waits until setup returns.
+
+The queue in `~/.local/state/mf-job-slot/workers.json` records worker PIDs and
+start times in arrival order. Waiters sleep until earlier workers exit, including
+post-job cleanup. The next arrival drops stale entries left by cancellations
+or restarts. The test uses an isolated queue and local processes.
+
 ## Sharing the x86_64 VMs
 
 Every libvirt VM has a runner for Moonframe and one for Sheprd, and none is
