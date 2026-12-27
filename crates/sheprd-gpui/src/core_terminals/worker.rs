@@ -23,9 +23,13 @@ use std::{
 /// How long a wait for output lasts before queued commands are applied when
 /// the backend has no waker.
 const POLL: Duration = Duration::from_millis(8);
-/// Fallback poll interval when the backend exposes a waker that ends waits on
-/// every queued command immediately.
-const IDLE_POLL: Duration = Duration::from_millis(50);
+/// The same when the backend has a waker: output and every queued command end
+/// the wait at once, so an idle terminal only checks now and then that no
+/// wake was missed.
+const IDLE_POLL: Duration = Duration::from_secs(1);
+/// An observer's wait. Backends read the size its active viewer set between
+/// waits, at most every 500 ms, and nothing wakes them for it.
+const OBSERVER_POLL: Duration = Duration::from_millis(250);
 /// Commands queued for one terminal; typing faster than this drops keys
 /// with a warning rather than growing without bound.
 const MAX_COMMANDS: usize = 256;
@@ -244,7 +248,11 @@ fn run<B: Backend>(
     } else {
         false
     };
-    let poll_wait = if has_waker { IDLE_POLL } else { POLL };
+    let poll_wait = match (has_waker, role) {
+        (false, _) => POLL,
+        (true, Role::Active) => IDLE_POLL,
+        (true, Role::Observer) => OBSERVER_POLL,
+    };
     // Every scene passes through here in order, so image bytes sent once
     // are kept even when the window takes only the latest screen.
     let mut images = sheprd_client::ImageStore::default();
@@ -268,8 +276,10 @@ fn run<B: Backend>(
             if let Err(error) = applied {
                 return fail(&error);
             }
+            // What it changed here (a scroll, a clear) is shown now: its wake
+            // is spent, and the program may have nothing to say about it.
+            wait = Duration::ZERO;
             if resized {
-                wait = Duration::ZERO;
                 break;
             }
         }
