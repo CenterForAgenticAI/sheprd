@@ -63,8 +63,8 @@ WEAKENING = re.compile(
 
 # Lines that decide which checks run: conditions, loops, and match arms.
 BRANCH_LINE = re.compile(r"\b(?:if|else|match|when|switch|case|default|guard|while|for)\b|=>|->")
-# Kotlin's branches need no braces, so one can take in the check below it.
-BARE_BRANCH = re.compile(r"^(?:\}\s*)?(?:(?:else\s+)?(?:if|while|for)\b.*\)|else|.*->)$")
+BRANCHES = {"rs": ("if", "match", "while", "for"), "swift": ("if", "guard", "switch", "while", "for"),
+            "kt": ("if", "when", "while", "for")}
 
 
 class Stop(Exception):
@@ -150,6 +150,17 @@ def joined(tokens):
     return " ".join(token for token in tokens if token != "\n")
 
 
+def condition(tokens, index, language):
+    """The branch at `index` with its whole condition, over however many lines."""
+    end = index + 1
+    if language == "kt":
+        end = closing(tokens, end) if tokens[end] == "(" else end
+    else:
+        while end < len(tokens) and tokens[end] not in ("{", "}", ")", "]", ";"):
+            end = closing(tokens, end) if tokens[end] in "([" else end + 1
+    return joined(tokens[index:end])
+
+
 def statement(tokens, index, ends):
     """The whole statement around the check at `index`, with what is chained to it."""
     end = index + 1
@@ -163,7 +174,7 @@ def statement(tokens, index, ends):
 
 def units(path, text):
     """What a test file promises, in order: each function with its attributes,
-    each other attribute, and each check with the function and the blocks it is in,
+    each other attribute, each condition, and each check with the function and the blocks it is in,
     as the condition of an `if` decides whether its check runs.
 
     Raises ValueError for text it cannot read.
@@ -172,7 +183,8 @@ def units(path, text):
     if '"' in tokens or "`" in tokens:
         raise ValueError("a string or a quoted name never closes")
     # Only Rust ends its statements with something other than a new line.
-    ends = (";", "{", "}") if path.endswith(".rs") else (";", "{", "}", "\n")
+    language = path.rsplit(".", 1)[1]
+    ends = (";", "{", "}") if language == "rs" else (";", "{", "}", "\n")
     found, attributes, function, index = [], [], None, 0
     blocks, closed = [], ""
     while index < len(tokens):
@@ -202,6 +214,8 @@ def units(path, text):
             if not blocks:
                 raise ValueError("a block closes twice")
             closed = blocks.pop()
+        if token in BRANCHES[language] and following[0] != ":" and tokens[index - 1:index] != ["#"]:
+            found.append(("condition", function, condition(tokens, index, language)))
         if CHECK.fullmatch(token) and following[0] in ("!", "(", "{", "<"):
             found.append(("check", function, *blocks, statement(tokens, index, ends)))
         index += 1
@@ -223,11 +237,9 @@ def file_reasons(path, before, after):
     removed, added = changed_lines(code_lines(before or ""), code_lines(after))
     if weak := next((line for line in added if WEAKENING.search(line)), None):
         reasons.append(f"{path} may skip or loosen a test: `{weak[:120]}`")
-    branches = [line for line in removed if BRANCH_LINE.search(line)]
-    if before is not None:
-        branches += [line for line in added if BARE_BRANCH.search(line)]
-    if branches:
-        reasons.append(f"{path} may change which checks run: `{branches[0][:120]}`")
+    # A new file has no check whose way could change.
+    if before is not None and (branch := next((line for line in removed + added if BRANCH_LINE.search(line)), None)):
+        reasons.append(f"{path} may change which checks run: `{branch[:120]}`")
     try:
         if broken := broken_promise(path, before or "", after):
             reasons.append(f"{path} changes, moves or removes a {broken[0]}: `{broken[-1][:120]}`")

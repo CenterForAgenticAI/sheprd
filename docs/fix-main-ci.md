@@ -26,14 +26,15 @@ Only a commit whose every check passed, and only when, against `main`:
   fixtures, scripts, workflows, or test runner settings;
 - every existing function, attribute and check is still there, unchanged, in the
   same order, test and `if`, including the values written in them;
-- no existing condition, loop or match arm is changed;
+- no condition, loop or match arm is added, changed or removed in an existing file;
 - the script can read the whole file: one with code it cannot follow waits;
 - nothing added can skip a test: `#[ignore]`, `#[cfg]`, `#[should_panic]`,
   `XCTSkip`, `@Ignore`, retries, any `return`, and the like, even when
   moved from another test;
 - it changes at most 10 files and 400 lines.
 
-So a test given a longer limit in its setup merges, and one whose assertion
+Most fixes wait: of 45 `test:` commits from December 2026, 5 would have merged.
+A test given a longer limit in its setup merges, and one whose assertion
 got a longer limit waits for you. The pull request says why it waits. The rule
 reads text, so it catches mistakes, not an agent set on hiding something: a
 changed helper, or a changed variable that an unchanged check compares with, can

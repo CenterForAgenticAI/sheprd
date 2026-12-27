@@ -193,12 +193,12 @@ class ReviewTest(unittest.TestCase):
         def rust(line):
             return "#[test]\nfn waits() {\n    let got = wait();\n    " + line + "\n}\n"
 
-        self.held_edit(TESTS, rust("if got != 3 { panic!(); }"), "!= 3", "!= 4", "a check")
-        self.held_edit(TESTS, rust("if got == 3 { run(); } else { panic!(); }"), "== 3", "== 4", "a check")
-        self.held_edit(TESTS, rust("let Some(3) = got else { panic!() };"), "Some(3)", "Some(4)", "a check")
-        self.held_edit(TESTS, rust("match got { 3 => {} _ => panic!() }"), "match got", "match 3", "a check")
+        self.held_edit(TESTS, rust("if got != 3 { panic!(); }"), "!= 3", "!= 4", "changes, moves or removes a")
+        self.held_edit(TESTS, rust("if got == 3 { run(); } else { panic!(); }"), "== 3", "== 4", "changes, moves or removes a")
+        self.held_edit(TESTS, rust("let Some(3) = got else { panic!() };"), "Some(3)", "Some(4)", "changes, moves or removes a")
+        self.held_edit(TESTS, rust("match got { 3 => {} _ => panic!() }"), "match got", "match 3", "changes, moves or removes a")
         swift = "func testWaits() {\n    guard ready,\n          got == 3 else {\n        XCTFail()\n        return\n    }\n}\n"
-        self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "guard ready", "guard true", "a check")
+        self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "guard ready", "guard true", "changes, moves or removes a")
 
     def test_a_branch_that_leads_to_a_check_waits_when_it_changes(self):
         says = "which checks run"
@@ -210,8 +210,16 @@ class ReviewTest(unittest.TestCase):
         self.held_edit(path, kotlin, "        run()\n", "        run()\n        if (slow)\n", says)
         when = "class A {\n    fun waits() {\n        when (got) {\n            3 -> {}\n            else -> fail()\n        }\n    }\n}\n"
         self.held_edit(path, when, "3 ->", "3, 4 ->", says)
+        self.held_edit(path, kotlin, "        run()\n", "        run()\n        if (slow) // why\n", says)
+        for file, text, old, arm in ((TESTS, rust, "        3 => {}\n", "        4 => {}\n"),
+                                     (path, when, "            3 -> {}\n", "            4 -> {}\n")):
+            self.held_edit(file, text, old, old + arm, says)
+        wrapped = kotlin.replace("(got != 3)", "(\n            ready &&\n            got != 3\n        )")
+        self.held_edit(path, wrapped, "got != 3", "got != 4", "a condition")
+        self.held_edit(path, wrapped, "            ready &&\n", "", "a condition")
         swift = "func testWaits() {\n    switch got {\n    case 3: break\n    default: XCTFail()\n    }\n}\n"
         self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "case 3:", "case 3, 4:", says)
+        self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "    default", "    case 4: break\n    default", says)
 
     def test_code_it_cannot_read_waits(self):
         self.assert_held(self.reasons(text=BEFORE + 'const A: &str = "open;\n'), "cannot read")
