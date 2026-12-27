@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+mod cpu;
+
 use std::{
     path::Path,
     sync::{

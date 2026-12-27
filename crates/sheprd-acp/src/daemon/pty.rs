@@ -165,6 +165,8 @@ impl PtyLauncher for ProcessPtyLauncher {
         if let Some(banner) = &spec.restore_banner {
             command.arg("--restore-banner").arg(banner);
         }
+        #[cfg(unix)]
+        crate::pty::unix::default_holder_term(&mut command);
         // Pass session environment through the child's private process
         // environment rather than argv (`--env`), so secrets never appear in
         // world-readable process listings (`/proc/<pid>/cmdline`).

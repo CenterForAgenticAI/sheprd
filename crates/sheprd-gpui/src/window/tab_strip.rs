@@ -490,7 +490,7 @@ impl SheprdWindow {
                         div()
                             .debug_selector(|| "strip-titlebar-trailing".into())
                             .flex_none()
-                            .w(px(self.titlebar_width)),
+                            .w(px(self.titlebar_width + self.switcher_room)),
                     )
                 } else {
                     strip.child(self.strip_trailing(window, cx))

@@ -90,6 +90,34 @@ fn chat_watch_lists_watches_and_stops_one_or_all() {
 }
 
 #[test]
+fn chat_watch_cpu_takes_a_percentage_and_how_long() {
+    let of = |command| ControlCommand::Chat(ChatCommand::Watch(command));
+    let cpu = |below, seconds| of(ChatWatchCommand::Cpu { below, seconds });
+    assert_eq!(watch(&["cpu", "--below", "40"]).unwrap(), cpu(40, 30));
+    assert_eq!(
+        watch(&["cpu", "--for", "2m", "--below", "25"]).unwrap(),
+        cpu(25, 120)
+    );
+    assert_eq!(
+        watch(&["stop", "cpu"]).unwrap(),
+        of(ChatWatchCommand::StopCpu)
+    );
+    assert!(matches!(
+        watch(&["cpu"]),
+        Err(CliError::MissingArgument { .. })
+    ));
+    for bad in ["0", "100", "40%", "-1"] {
+        assert!(watch(&["cpu", "--below", bad]).is_err(), "{bad}");
+    }
+    for bad in ["5s", "2h", "30"] {
+        assert!(
+            watch(&["cpu", "--below", "40", "--for", bad]).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn chat_rail_run_takes_everything_after_the_dashes_as_the_command() {
     let parse = |args: &[&str]| -> Result<ControlCommand, CliError> {
         let mut all = vec!["chat", "rail", "run"];

@@ -35,4 +35,5 @@ tempfile.workspace = true
 rustix.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+winapi-util.workspace = true
 windows-sys = { features = ["Win32_Storage_FileSystem"], workspace = true }

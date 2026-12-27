@@ -12,6 +12,7 @@
 use super::ChatPane;
 use crate::chat::{Error, Target};
 use gpui::{Image, RenderImage};
+use sheprd_chat_protocol::{EndpointId, thread::ThreadId};
 use std::sync::Arc;
 use std::{
     collections::VecDeque,
@@ -122,6 +123,14 @@ struct Aside {
     discarded_remote: Option<bool>,
 }
 
+fn thread(pane: &ChatPane) -> Option<ThreadId> {
+    pane.session
+        .transcript()
+        .thread
+        .as_ref()
+        .map(|thread| thread.id)
+}
+
 impl super::Chats {
     /// A local conversation can still have a writer while the window is
     /// showing another host and has set the local chat aside.
@@ -148,13 +157,30 @@ impl super::Chats {
             .find(|pane| pane.target.pane_id == key)
     }
 
+    /// The thread the chat at `endpoint` holds, once it told this window.
+    pub(in crate::chat) fn thread_of(&self, endpoint: &EndpointId) -> Option<ThreadId> {
+        self.origin_candidates()
+            .find(|pane| pane.target.endpoint == *endpoint)
+            .and_then(thread)
+    }
+
+    /// The chat that started `child`: the one running where it ran then, else
+    /// the one that holds its thread since it was resumed.
     pub(crate) fn creator_of(&self, child: &ChatPane) -> Option<&ChatPane> {
-        let creator = child.session.transcript().creator.as_deref()?;
-        self.origin_candidates().find(|pane| {
-            pane.chat_target == creator
-                && pane.target.route == child.target.route
-                && pane.target.endpoint != child.target.endpoint
-        })
+        let transcript = child.session.transcript();
+        let creator = transcript.creator.as_deref()?;
+        let candidates = || {
+            self.origin_candidates().filter(|pane| {
+                pane.target.route == child.target.route
+                    && pane.target.endpoint != child.target.endpoint
+            })
+        };
+        candidates()
+            .find(|pane| pane.chat_target == creator)
+            .or_else(|| {
+                let id = transcript.creator_thread.as_ref()?.id;
+                candidates().find(|pane| thread(pane) == Some(id))
+            })
     }
 
     /// Releases textures/pages of panes outside `targets`, resting those still

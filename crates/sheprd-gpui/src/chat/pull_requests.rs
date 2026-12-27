@@ -11,7 +11,9 @@ pub(crate) use error::{Error, Result};
 
 use sheprd_chat_protocol::{
     ClientKind, ClientMessage, Command, CommandId, EndpointId, PullRequest, REVISION,
-    ServerMessage, VERSION, read_frame, write_frame,
+    ServerMessage, VERSION,
+    cpu_watch::{self, CpuListed},
+    read_frame, watch, write_frame,
 };
 use sheprd_client::private_endpoint::Connection;
 use std::{
@@ -81,11 +83,13 @@ pub(crate) fn add(chat: &Path, url: &str) -> Result<PullRequest> {
     Ok(pull)
 }
 
-/// The pull requests the chat watches for its agent ([`sheprd_chat_protocol::watch`]).
-pub(crate) fn watches(chat: &Path) -> Result<Vec<sheprd_chat_protocol::watch::Listed>> {
+/// The pull requests the chat watches for its agent
+/// ([`sheprd_chat_protocol::watch`]), and the CPU use it waits for.
+pub(crate) fn watches(chat: &Path) -> Result<(Vec<watch::Listed>, Option<CpuListed>)> {
     let (mut reader, _writer) = connect(chat)?;
     let (_, transcript) = read_snapshot(&mut reader)?;
-    Ok(sheprd_chat_protocol::watch::listed(&transcript.rail_panels))
+    let panels = &transcript.rail_panels;
+    Ok((watch::listed(panels), cpu_watch::listed(panels)))
 }
 
 /// Has the chat watch the pull request at `url`; the one it watches.
@@ -94,6 +98,17 @@ pub(crate) fn watch(chat: &Path, url: &str, each: bool) -> Result<PullRequest> {
     let url = pull.url.clone();
     send(chat, Command::WatchPullRequest { url, each })?;
     Ok(pull)
+}
+
+/// Has the chat wake its agent once CPU use averages under `below` percent
+/// over `seconds`.
+pub(crate) fn watch_cpu(chat: &Path, below: u8, seconds: u32) -> Result<()> {
+    send(chat, Command::WatchCpu { below, seconds })
+}
+
+/// Has the chat stop waiting for the CPU.
+pub(crate) fn unwatch_cpu(chat: &Path) -> Result<()> {
+    send(chat, Command::UnwatchCpu)
 }
 
 /// Has the chat stop watching the pull request at `url`, or every one.

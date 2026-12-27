@@ -123,6 +123,7 @@ pub(super) fn home() -> Home {
     });
     let summary = Summary {
         creator: None,
+        creator_thread: None,
         coordinator: None,
         failed_tests: None,
         epoch: None,

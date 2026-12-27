@@ -704,6 +704,22 @@ settled is not woken.
 Reports go over the parent's local socket, so a worker on another host does not
 send any, and neither does one whose pane is closed while it works.
 
+### Waiting for a less busy computer
+
+`sheprd chat watch cpu --below PERCENT [--for DURATION]` wakes the agent once,
+when CPU use on the chat's computer falls below what it asked for
+(`watch/cpu.rs`, `sheprd_chat_protocol::cpu_watch`). The chat program reads the
+use of all cores every five seconds, only while a chat waits, and tells the
+agent when both the average over the whole duration (30 seconds unless asked)
+and the newest reading are below the percentage: a short spike delays it, a
+short dip does not trigger it. Use that cannot be read never counts as idle. A
+watch that never fires tells the agent so after a day and ends.
+
+The rail lists it under **Watching**, with a figure that changes at most every
+30 seconds. A chat has one such watch, and a new one replaces it. Its update
+reaches the agent as pull requests' do, and says that other agents may have
+been woken at the same time: nothing reserves the CPU for one of them.
+
 ### Watched pull requests wake the agent
 
 A chat watches each pull request its agent creates or pushes to, and any it

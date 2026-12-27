@@ -528,18 +528,22 @@ fn chat_watch(command: ChatWatchCommand) -> crate::Result<Output> {
     let chat = pull_requests::address(env.as_deref())?;
     match command {
         ChatWatchCommand::List => {
-            let watches = pull_requests::watches(&chat)?;
+            let (watches, cpu) = pull_requests::watches(&chat)?;
             let rows: Vec<_> = watches
                 .iter()
                 .map(|watch| serde_json::json!({ "url": watch.url, "status": watch.status }))
                 .collect();
-            let json = serde_json::json!({ "watching": rows });
-            if watches.is_empty() {
+            let mut json = serde_json::json!({ "watching": rows });
+            if let Some(cpu) = &cpu {
+                json["cpu"] = serde_json::json!({ "below": cpu.below, "status": cpu.status });
+            }
+            if watches.is_empty() && cpu.is_none() {
                 return Ok(Output::data("This chat watches nothing", &json)?.nothing());
             }
             let lines: Vec<String> = watches
                 .iter()
                 .map(|watch| format!("{}  {}", watch.url, watch.status))
+                .chain(cpu.map(|cpu| format!("CPU below {}%  {}", cpu.below, cpu.status)))
                 .collect();
             Output::data(lines.join("\n"), &json)
         }
@@ -559,11 +563,29 @@ fn chat_watch(command: ChatWatchCommand) -> crate::Result<Output> {
                 &serde_json::json!({ "watching": true, "url": pull.url, "each": each }),
             )
         }
+        ChatWatchCommand::Cpu { below, seconds } => {
+            pull_requests::watch_cpu(&chat, below, seconds)?;
+            Output::data(
+                format!(
+                    "Watching the CPU. End your turn now, without sleeping or polling: Sheprd \
+                     messages this chat with the load once it averages below {below}% over \
+                     {seconds} seconds"
+                ),
+                &serde_json::json!({ "watching": true, "cpu_below": below, "seconds": seconds }),
+            )
+        }
+        ChatWatchCommand::StopCpu => {
+            pull_requests::unwatch_cpu(&chat)?;
+            Output::data(
+                "Stopped waiting for the CPU",
+                &serde_json::json!({ "watching": false, "cpu": true }),
+            )
+        }
         ChatWatchCommand::Stop { url } => {
             let pull = pull_requests::unwatch(&chat, url.as_deref())?;
             let text = match &pull {
                 Some(pull) => format!("Stopped watching {}", pull.url),
-                None => "Stopped watching every pull request".to_owned(),
+                None => "Stopped watching everything".to_owned(),
             };
             Output::data(
                 text,

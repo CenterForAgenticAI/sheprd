@@ -275,6 +275,12 @@ class ScalerTest(unittest.TestCase):
     def test_no_jobs_leave_every_vm_unassigned(self):
         self.assertEqual(self.assign({}, {"a": "idle", "b": "busy"}), ({"a": [], "b": []}, {}))
 
+    def test_an_overflow_host_wakes_vms_only_for_a_backlog(self):
+        with mock.patch.dict(self.scaler.CONFIG, {"min_queued": 4}):
+            self.assertEqual(self.assign({MOON: 3}, {"a": "idle"}), ({"a": [MOON]}, {}))
+            self.assertEqual(self.assign({MOON: 3}, {}), ({}, {}))
+            self.assertEqual(self.assign({MOON: 2, SHEPRD: 2}, {}), ({}, {MOON: 2, SHEPRD: 2}))
+
     def sync(self, systemctl="true"):
         script = self.scaler.sync_script()
         for path in ("/run/", "/var/tmp/", "/usr/local/", "/etc/systemd/"):

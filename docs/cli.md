@@ -318,9 +318,10 @@ that chat.
 | `chat unread [on\|off\|toggle] [--pane ID]` | Mark the agent in your pane (or ID, else the focused one) unread (`on`) or read (`off`) (default: toggle). An agent is unread while it has a reply no one read on any device: the agents panel shows a dot, paired phones a dot and a bold row, and its next reply marks it again. Each host's `sheprd-remote-control` keeps what was read of its own agents. Exits 5 when the pane runs no agent the window can mark |
 | `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`, or `viewed` for one it only read). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
-| `chat watch [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests the chat watches to wake its agent, each with where its checks stand. Exits 4 when there are none (see [Watched pull requests](#watched-pull-requests)) |
+| `chat watch [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests the chat watches to wake its agent, each with where its checks stand, and the CPU use it waits for. Exits 4 when there are none (see [Watched pull requests](#watched-pull-requests) and [Waiting for the CPU](#waiting-for-the-cpu)) |
 | `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a review, comment, or conflict, when Greptile edits its review comment, and when it merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
-| `chat watch stop [URL]` | Stop watching a pull request, or every one; a stopped one is not watched again when the agent pushes to it |
+| `chat watch cpu --below PERCENT [--for DURATION]` | Wake the chat's agent with one prompt when CPU use on the chat's computer averages below `PERCENT` of all cores (1 to 99) over `DURATION` (`10s` to `1h`, default `30s`). A new one replaces the chat's earlier one. Exits 2 for a value out of range (see [Waiting for the CPU](#waiting-for-the-cpu)) |
+| `chat watch stop [URL\|cpu]` | Stop watching a pull request, stop waiting for the CPU, or, with neither named, stop everything; a stopped one is not watched again when the agent pushes to it |
 | `chat rail [list] [TARGET]` | List the panels that were added to a chat's right sidebar. `TARGET` is `--pane ID`, `--cwd PATH`, or `--worktree`, else your own chat (see [Panels in a chat's right sidebar](#panels-in-a-chats-right-sidebar)). Exits 4 when there are none |
 | `chat rail add ID --title TEXT [PARTS] [TARGET]` | Add a panel built from flags, such as `--progress 3/5` and `--button "Fix=send:Fix the build"`, or replace the one with that ID. Exits 2 for a panel that is not valid, and 5 when no running chat is in the pane |
 | `chat rail add JSON\|-\|@FILE [TARGET]` | The same from panel JSON, given as text, on standard input (`-`), or in a file. `upsert` and `set` are other names for `add` |
@@ -1812,6 +1813,29 @@ names no check or account, and a score is only a digit, so nobody who writes a r
 comments on it words the agent's prompt; the agent reads them with `gh`. A
 watch ends at a merge or close, with `sheprd chat watch stop`, or a day after
 the last push; it lasts as long as the chat's program runs.
+
+## Waiting for the CPU
+
+An agent with a heavy build or test run to start can wait for a quieter
+computer without polling:
+
+```sh
+sheprd chat watch cpu --below 40            # averaged over 30 seconds
+sheprd chat watch cpu --below 25 --for 2m
+sheprd chat watch stop cpu
+```
+
+The command returns at once and the agent ends its turn. Sheprd then messages it
+`CPU load is now 31%, averaged over 30 seconds: below the 40% this chat waited
+for.` when CPU use of all cores on the computer the chat runs on averages below
+that, and is below it at that moment. If that never happens within a day, the prompt says so. Either
+way the watch ends; run the command again to wait again. The side rail lists it
+under **Watching**, and `sheprd chat watch --json` reports it as `cpu`, with
+`below` and `status`.
+
+Every chat waits on its own, so several agents waiting for the same percentage
+can be woken together. The prompt tells them to check the load again before
+heavy work; nothing reserves the CPU.
 
 ## Panels in a chat's right sidebar
 

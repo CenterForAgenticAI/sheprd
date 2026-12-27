@@ -118,8 +118,9 @@ pub(crate) const MAX_WIZZ_SHAKE: u8 = 100;
 /// A nudge that reads at a glance without throwing the text around.
 pub(crate) const DEFAULT_WIZZ_SHAKE: u8 = 30;
 /// Names the app sets itself, which the table may not replace.
-const RESERVED: [&str; 4] = [
+const RESERVED: [&str; 5] = [
     sheprd_chat_protocol::EndpointId::CREATOR_ENV,
+    sheprd_chat_protocol::EndpointId::CREATOR_THREAD_ENV,
     sheprd_chat_protocol::EndpointId::TASK_ENV,
     crate::chat::PROGRAM_ENV,
     sheprd_chat_protocol::PI_PROGRAM_ENV,

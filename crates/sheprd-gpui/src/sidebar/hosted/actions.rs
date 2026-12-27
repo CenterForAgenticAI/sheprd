@@ -108,6 +108,14 @@ pub enum Action {
     /// Resizes the sidebar as its edge is dragged: `dx` pixels from where the
     /// press was. A double press puts back the default width.
     SidebarWidth { phase: Drag, dx: f32 },
+    /// Keeps this many pixels free at the header's end, where the host floats
+    /// its layout switcher.
+    HeaderTrailing(f32),
+    /// Stars or unstars the agent the list shows as `pane` on its host.
+    ToggleFavorite {
+        endpoint: Option<String>,
+        pane: String,
+    },
     /// Switches the agents list between grouped and by priority.
     ToggleAgentSort,
     /// Toggles `[sidebar] merge_hosts` across Classic and Moonframe layouts.
@@ -345,6 +353,17 @@ impl SheprdWindow {
                 window.focus(&self.focus, cx);
             }
             Action::SidebarWidth { phase, dx } => self.drag_sidebar_edge(phase, dx, window, cx),
+            Action::HeaderTrailing(width) => {
+                if self.switcher_room != width {
+                    self.switcher_room = width;
+                    cx.notify();
+                }
+            }
+            Action::ToggleFavorite { endpoint, pane } => {
+                if let Some(endpoint) = self.hosted_endpoint(endpoint) {
+                    self.toggle_listed_favorite(&endpoint, &pane, cx);
+                }
+            }
             Action::ToggleAgentSort => {
                 self.agent_sort = self.agent_sort.toggled();
                 self.agent_sort_modified = true;
@@ -445,6 +464,17 @@ impl SheprdWindow {
                         .is_some_and(|listed| listed.id == endpoint)
             })
             .map(|(_, agent)| agent.target())
+    }
+
+    fn toggle_listed_favorite(&mut self, endpoint: &str, id: &str, cx: &mut Context<Self>) {
+        let found = self.panel_agents().into_iter().find_map(|(index, agent)| {
+            let listed = self.endpoints.get(index)?;
+            (agent.id() == id && listed.id == endpoint)
+                .then(|| Some((agent.favorite_key()?, self.favorite_agent(index, &agent))))?
+        });
+        if let Some((key, favorite)) = found {
+            crate::agent_favorites::AgentFavorites::set(cx, endpoint, key, !favorite);
+        }
     }
 
     /// Shows the agent the agents list lists as `id` on `endpoint`, as a click

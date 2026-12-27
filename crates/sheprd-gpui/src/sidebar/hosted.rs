@@ -143,6 +143,8 @@ pub struct Stamp {
     agent_rows: (u64, u64),
     agent_sort: AgentSort,
     agents_list: bool,
+    /// The favorite agents, which each answer from a daemon replaces whole.
+    agent_favorites: Arc<crate::agent_favorites::Sets>,
     /// What the attached chats show of their agents; see
     /// `chat_marks_stamp`.
     chat_marks: u64,
@@ -202,6 +204,7 @@ impl PartialEq for Stamp {
         same_snapshot
             && self.agent_activity == other.agent_activity
             && Arc::ptr_eq(&self.agent_read, &other.agent_read)
+            && Arc::ptr_eq(&self.agent_favorites, &other.agent_favorites)
             && self.agent_rows == other.agent_rows
             && self.agent_sort == other.agent_sort
             && self.agents_list == other.agents_list
@@ -473,6 +476,7 @@ impl SheprdWindow {
         Stamp {
             agent_activity: self.hosted_agent_activity_stamp(cx),
             agent_read: self.agent_read.clone(),
+            agent_favorites: self.agent_favorites.clone(),
             agent_rows: self.agent_rows_stamp(cx),
             agent_sort: self.agent_sort,
             agents_list: self.hosted_agents_list(),

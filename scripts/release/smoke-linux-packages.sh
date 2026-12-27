@@ -31,8 +31,8 @@ test -f /usr/bin/herdr-gpui && test ! -L /usr/bin/herdr-gpui
 test "$(stat -c %u /usr/bin/herdr-gpui)" = 0
 cmp /usr/bin/sheprd /usr/bin/herdr-gpui
 for helper in acp automate remote-control nearby; do
-    test -f "/usr/bin/herdr-$helper" && test ! -L "/usr/bin/herdr-$helper"
-    cmp "/usr/bin/sheprd-$helper" "/usr/bin/herdr-$helper"
+    test "$(readlink "/usr/bin/herdr-$helper")" = "sheprd-$helper"
+    test -x "/usr/bin/herdr-$helper"
 done
 /usr/bin/sheprd-acp --help >/dev/null
 /usr/bin/sheprd-remote-control --version >/dev/null
@@ -59,10 +59,13 @@ test -f /usr/share/icons/hicolor/scalable/apps/sheprd.svg
 test -f /usr/share/licenses/herdr-gpui/THIRD-PARTY-NOTICES.txt
 '
 removed='
+set -euo pipefail
 for program in sheprd herdr-gpui herdr-core sheprd-notify; do test ! -e "/usr/bin/$program"; done
 for prefix in sheprd herdr; do
     for helper in acp automate remote-control nearby; do
         test ! -e "/usr/bin/$prefix-$helper"
+        # A link left without its program does not exist, for test -e.
+        test ! -L "/usr/bin/$prefix-$helper"
     done
 done
 '
@@ -84,7 +87,7 @@ for image in "$ubuntu" "$debian"; do
         bash -c \"\$REMOVED\""
 done
 run "$name.rpm" "$fedora" "
-    # The minimal Fedora image lacks cmp, used to verify compatibility copies.
+    # The minimal Fedora image lacks cmp, used to verify the compatibility copy.
     dnf install -q -y --setopt=install_weak_deps=False diffutils /dist/$name.rpm >/dev/null
     bash -c \"\$CHECK\"
     test \"\$(rpm -q --qf '%{VERSION}-%{RELEASE}' herdr-gpui)\" = '$1-1'

@@ -1,0 +1,33 @@
+#!/usr/bin/python3
+"""Forwards 127.0.0.1:3900 to the sccache server on the LAN. macOS's Local
+Network privacy blocks unsigned tools (sccache) a login agent starts from
+reaching the LAN; Apple's own Python may, and localhost is never blocked."""
+import socket, sys, threading
+LISTEN, TARGET = ("127.0.0.1", int(sys.argv[1])), (sys.argv[2], int(sys.argv[3]))
+
+def pipe(src, dst):
+    try:
+        while data := src.recv(65536):
+            dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        for s in (src, dst):
+            try: s.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+
+def serve(client):
+    try:
+        upstream = socket.create_connection(TARGET, timeout=10)
+        upstream.settimeout(None)
+    except OSError:
+        client.close(); return
+    threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
+    pipe(upstream, client)
+    client.close(); upstream.close()
+
+server = socket.socket(); server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(LISTEN); server.listen(64)
+while True:
+    conn, _ = server.accept()
+    threading.Thread(target=serve, args=(conn,), daemon=True).start()
