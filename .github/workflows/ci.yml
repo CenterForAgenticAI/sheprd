@@ -194,6 +194,10 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/tests/test_ci_runner_job_hook.py
+      - name: Test the Linux CI test runner
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/tests/test_ci_test_runner.py
       - name: Detect build and test inputs
         id: changes
         env:
@@ -402,7 +406,8 @@ jobs:
       # Linux runners (both hosted 16 GB VMs and self-hosted runners running
       # default/all legs concurrently) can OOM or lose runner heartbeats when
       # GNU ld links the workspace test targets in parallel. Use lld and bound
-      # Cargo jobs.
+      # Cargo jobs. sheprd-gpui's tests outgrow those machines in one process, so
+      # scripts/ci-test-runner.sh runs them in several.
       - name: Bound Cargo memory on Linux builds
         if: runner.os == 'Linux'
         run: |
@@ -413,8 +418,14 @@ jobs:
           {
             echo "CARGO_BUILD_JOBS=2"
             case "$(uname -m)" in
-              aarch64|arm64) echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" ;;
-              x86_64)        echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" ;;
+              aarch64|arm64)
+                echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld"
+                echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER=$GITHUB_WORKSPACE/scripts/ci-test-runner.sh"
+                ;;
+              x86_64)
+                echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld"
+                echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$GITHUB_WORKSPACE/scripts/ci-test-runner.sh"
+                ;;
               *)
                 echo "unsupported Linux arch for lld RUSTFLAGS: $(uname -m)" >&2
                 exit 1
