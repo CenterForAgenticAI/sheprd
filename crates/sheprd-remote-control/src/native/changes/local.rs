@@ -473,6 +473,8 @@ fn command(cwd: &Path, args: &[&str]) -> Command {
         .args(["--no-optional-locks", "--literal-pathspecs"])
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
+        // Nor may a partial clone's remote: these reads need no network.
+        .env("GIT_NO_LAZY_FETCH", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

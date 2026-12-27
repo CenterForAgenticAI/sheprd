@@ -123,6 +123,35 @@ fn a_checkouts_own_config_runs_no_program() {
     assert!(!ran.exists(), "the filter ran");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_submodules_own_config_runs_no_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = dir.path().join("ran");
+    let git = |cwd: &Path, args: &[&str]| {
+        let identity = ["-c", "user.name=f", "-c", "user.email=f@example.com"];
+        let args = [&identity[..], &["-c", "commit.gpgsign=false"], args].concat();
+        super::super::super::local::git(cwd, &args).unwrap()
+    };
+    let (outer, inner) = (dir.path().join("outer"), dir.path().join("outer/inner"));
+    std::fs::create_dir_all(&inner).unwrap();
+    for cwd in [&outer, &inner] {
+        git(cwd, &["init", "-b", "main"]);
+    }
+    std::fs::write(inner.join("file"), "one").unwrap();
+    std::fs::write(inner.join(".gitattributes"), "file filter=own\n").unwrap();
+    git(&inner, &["add", "."]);
+    git(&inner, &["commit", "-m", "inner"]);
+    // Adding a repository inside another records it as a submodule.
+    git(&outer, &["add", "inner"]);
+    git(&outer, &["commit", "-m", "outer"]);
+    let program = format!("touch '{}'; cat", ran.display());
+    git(&inner, &["config", "filter.own.clean", &program]);
+    std::fs::write(inner.join("file"), "two").unwrap();
+    assert_eq!(uncommitted(&outer), Some(false));
+    assert!(!ran.exists(), "the submodule's filter ran");
+}
+
 #[test]
 fn uncommitted_marks_follow_the_checkout() {
     let dir = tempfile::tempdir().unwrap();

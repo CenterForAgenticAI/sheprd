@@ -247,7 +247,14 @@ fn uncommitted(cwd: &Path) -> Option<bool> {
     if own_filters(cwd)? {
         return None;
     }
-    super::super::local::git(cwd, &["status", "--porcelain", "--untracked-files=normal"])
+    // Not into submodules, whose own config this did not check.
+    let status = [
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=dirty",
+    ];
+    super::super::local::git(cwd, &status)
         .ok()
         .map(|status| !status.is_empty())
 }
