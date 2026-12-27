@@ -11,9 +11,9 @@
 //! worker, never the UI thread.
 
 mod base;
-mod deadline;
 mod error;
 pub mod fanout;
+mod identities;
 mod inspect;
 mod output;
 pub mod owned_agent;
@@ -24,7 +24,7 @@ mod reuse;
 pub use fanout::checkouts as owned_checkout;
 
 pub use base::{Base, head_commit, resolve_base};
-pub use deadline::identity_before;
+pub use identities::{Found, Identities, MAX_IDENTITIES, identities, until};
 pub use inspect::{git, identity, open};
 pub use output::{Output, recent_output};
 
@@ -34,6 +34,7 @@ pub use reuse::pull_existing;
 /// The host of an app-kept Herdr 2 workspace. A custom Herdr 1 socket does
 /// not relocate the app's local core or files. This is deliberately
 /// separate from `Host::new`: a socket still cannot route Herdr 1 commands.
+#[track_caller]
 pub fn host_for_kept(
     target: &sheprd_client::ConnectTarget,
 ) -> Result<Host, crate::teleport::Error> {

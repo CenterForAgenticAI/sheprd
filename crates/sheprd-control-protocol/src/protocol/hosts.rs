@@ -2,7 +2,9 @@
 //! forwarded ports, plan usage, load, Dependabot alerts, and automations.
 use serde::{Deserialize, Serialize};
 
+mod calls;
 mod capacity;
+pub use calls::{CallTally, FeatureCalls, HostCalls};
 pub use capacity::{
     CAPACITY_MOST_STEPS, CAPACITY_SLOT_SECONDS, CAPACITY_SLOTS_PER_DAY, Capacity, CapacityHost,
     CapacityMetric, CapacityRange, CapacityReason, CapacityVerdict,
@@ -23,6 +25,8 @@ pub const PAUSE_TAG_WAIT_SECONDS: u64 = 30;
 pub enum HostOp {
     /// The window's hosts and their connection status.
     List,
+    /// How many SSH commands each feature of the app ran on each host.
+    Calls,
     /// Show `id` in the window, as choosing it in the sidebar does.
     Select {
         id: String,
@@ -471,6 +475,9 @@ pub struct Ports {
 pub enum Reply {
     Hosts {
         hosts: Vec<super::app::HostInfo>,
+    },
+    Calls {
+        hosts: Vec<HostCalls>,
     },
     Pr {
         pr: Option<Box<PrInfo>>,

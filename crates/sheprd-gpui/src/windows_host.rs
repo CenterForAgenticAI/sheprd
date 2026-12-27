@@ -132,6 +132,7 @@ impl Session {
     /// `script` on the Windows host `target`, over an SSH connection of its
     /// own (see `sheprd_client::powershell_command`), so that ending `ssh`
     /// ends the connection and the script with it.
+    #[track_caller]
     pub fn connect(target: &str, script: &str) -> Result<Self> {
         let mut command = sheprd_client::powershell_command(target, &compressed(script)?)?;
         Self::start(command.stderr(Stdio::null()))

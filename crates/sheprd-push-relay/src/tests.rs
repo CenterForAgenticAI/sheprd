@@ -5,6 +5,7 @@ use crate::{
     apps::AppId,
     attest::Verifier,
     credential::{DeviceId, Issuer},
+    dashboard::Operator,
     handle::{Keyring, key_id},
     limit::{Rate, Rates},
     relay::{Gateway, PushRequest, Relay},
@@ -38,8 +39,10 @@ mod limit;
 mod multi_app;
 mod options;
 mod relay;
+mod scrapes;
 mod serve;
 mod shared;
+mod signals;
 mod sqlite_concurrency;
 mod store;
 mod web;

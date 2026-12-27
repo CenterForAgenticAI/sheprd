@@ -313,6 +313,8 @@ pub fn dispatch(
         | Command::ReportWorker { .. }
         | Command::WatchPullRequest { .. }
         | Command::UnwatchPullRequest { .. }
+        | Command::WatchCpu { .. }
+        | Command::UnwatchCpu
         | Command::SetVirtualPods { .. }
         | Command::ShowComponent { .. }
         | Command::WriteRailTab { .. }

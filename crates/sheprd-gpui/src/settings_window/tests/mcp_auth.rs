@@ -104,10 +104,10 @@ fn stored(server: Server, secrets: Secrets) -> Option<bool> {
         return None;
     }
     let root = tempfile::tempdir().unwrap();
-    // Secrets are refused in a group-writable folder, which a umask of 002 makes.
+    // The store refuses a folder others can write to, as a umask of 002 makes.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let config = Gateway::at(root.path().into());
@@ -120,6 +120,12 @@ fn stored(server: Server, secrets: Secrets) -> Option<bool> {
         .unwrap();
     let record = config.put(None, Record::new(server)).unwrap();
     secrets.save(&config, &record).unwrap();
+    if config.needs_secret_address(&record).unwrap() {
+        assert!(!config.signed_in(&record).unwrap());
+        config
+            .confirm_secret_address(&record, "https://login.example.com/token")
+            .unwrap();
+    }
     let text = std::fs::read_to_string(config.path()).unwrap();
     assert!(!text.contains("s3cret"), "{text}");
     assert!(!config.needs_client_secret(&record).unwrap());

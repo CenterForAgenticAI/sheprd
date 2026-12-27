@@ -294,9 +294,9 @@ fn only_an_owned_connected_local_daemon_is_local() {
 #[test]
 fn the_remote_script_prefers_herdr_bin_and_falls_back_to_path() {
     let script = remote_program_script("connect 0123456789abcdef0123456789abcdef");
-    let herdr = script.find("$HOME/.herdr/bin/herdr-acp").unwrap();
-    let path = script.find("$(command -v herdr-acp)").unwrap();
-    assert!(herdr < path);
+    let herdr = script.find("\"$HOME/.herdr/bin\"").unwrap();
+    let cargo = script.find("\"$HOME/.cargo/bin\"").unwrap();
+    assert!(herdr < cargo);
     assert!(script.contains("exec \"$p\" connect 0123456789abcdef0123456789abcdef"));
     assert!(script.ends_with("exit 127"));
 }
@@ -333,14 +333,51 @@ fn the_remote_script_finds_the_program_inside_a_macs_app() {
     }
 }
 
-/// A host not yet updated still has the app under its old program name.
+/// A host not yet updated still has its program under the old name, which
+/// answers only when no folder, nor `PATH`, has the new one.
+#[cfg(unix)]
 #[test]
-fn the_remote_script_finds_an_older_macs_program() {
-    let script = remote_program_script("connect");
-    assert!(script.contains("\"/Applications/Herdr.app/Contents/MacOS/herdr-acp\""));
-    let new = script.find("/Applications/Sheprd.app/Contents/MacOS/sheprd-acp");
-    let old = script.find("/Applications/Herdr.app/Contents/MacOS/herdr-acp");
-    assert!(new < old);
+fn the_remote_script_prefers_the_new_name_then_folders_then_path() {
+    use std::{os::unix::fs::PermissionsExt, path::Path};
+
+    let home = tempfile::tempdir().unwrap();
+    let on_path = home.path().join("on-path");
+    let install = |dir: &Path, name: &str| {
+        std::fs::create_dir_all(dir).unwrap();
+        let program = dir.join(name);
+        std::fs::write(&program, "#!/bin/sh\necho \"$0 $*\"\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program
+    };
+    let ran = || {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &remote_program_script("connect \"a b\"")])
+            .env("HOME", home.path())
+            .env("PATH", format!("{}:/usr/bin:/bin", on_path.display()))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    // Last to first, so each program added must win over those before it.
+    // An app installed on this machine would answer from `/Applications`.
+    let bin = home.path().join(".herdr/bin");
+    let mut order = vec![
+        install(&bin, "herdr-acp"),
+        install(&on_path, "sheprd-acp"),
+        install(&bin, "sheprd-acp"),
+    ];
+    assert_eq!(ran(), format!("{} connect a b\n", order[2].display()));
+    if ["Herdr", "Sheprd"].iter().all(|app| {
+        !Path::new(&format!(
+            "/Applications/{app}.app/Contents/MacOS/sheprd-acp"
+        ))
+        .exists()
+    }) {
+        while let Some(program) = order.pop() {
+            assert_eq!(ran(), format!("{} connect a b\n", program.display()));
+            std::fs::remove_file(program).unwrap();
+        }
+    }
 }
 
 #[test]

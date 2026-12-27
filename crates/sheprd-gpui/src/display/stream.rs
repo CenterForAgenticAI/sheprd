@@ -15,7 +15,7 @@ use crate::{
     chat::Route,
     machine::{
         picture,
-        stream::{StreamFrame, StreamSnapshot, StreamStatus},
+        stream::{StreamFrame, StreamSnapshot, StreamStatus, ViewerLease, redraw_viewers},
     },
 };
 use gpui::{App, AsyncApp, Global};
@@ -57,11 +57,6 @@ impl StreamKey {
             target: target.to_owned(),
         }
     }
-}
-
-struct ViewerLease {
-    spec: StreamSpec,
-    expires_at: Instant,
 }
 
 struct SharedStream {
@@ -217,6 +212,7 @@ pub(crate) fn subscribe(
     target: &str,
     spec: StreamSpec,
     ttl: Duration,
+    surface: Option<gpui::WeakEntity<crate::window::SurfaceSignal>>,
     cx: &mut App,
 ) -> (StreamSnapshot, Option<String>) {
     let Ok(parsed_target) = DisplayTargetSpec::parse(target) else {
@@ -250,9 +246,14 @@ pub(crate) fn subscribe(
     let mut need_spawn: Option<(Arc<SharedStream>, StreamSpec)> = None;
     let result = if let Some(entry) = hub.streams.get_mut(&key) {
         entry.viewers.retain(|_, l| l.expires_at > now);
-        entry
-            .viewers
-            .insert(viewer_id.to_owned(), ViewerLease { spec, expires_at });
+        entry.viewers.insert(
+            viewer_id.to_owned(),
+            ViewerLease {
+                spec,
+                expires_at,
+                surface,
+            },
+        );
         let max_expiry = entry
             .viewers
             .values()
@@ -308,7 +309,14 @@ pub(crate) fn subscribe(
         }
         let shared = Arc::new(SharedStream::new(spec, expires_at));
         let mut viewers = HashMap::new();
-        viewers.insert(viewer_id.to_owned(), ViewerLease { spec, expires_at });
+        viewers.insert(
+            viewer_id.to_owned(),
+            ViewerLease {
+                spec,
+                expires_at,
+                surface,
+            },
+        );
         let snap = shared.snapshot();
         hub.streams.insert(
             key.clone(),
@@ -375,6 +383,7 @@ pub(crate) fn touch_remote_frame(
         target,
         StreamSpec::new(width, quality, 6),
         Duration::from_secs(10),
+        None,
         cx,
     );
     if snap.status == StreamStatus::Streaming {
@@ -394,6 +403,8 @@ fn spawn_stream(
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
         let (wake_tx, mut wake_rx) = mpsc::sync_channel::<()>(1);
+        let key = StreamKey::new(&route, &target.as_arg());
+        let source = Arc::downgrade(&shared);
         let thread_name = format!("sheprd-disp-{}", target.as_arg());
         let spawned = thread::Builder::new()
             .name(thread_name)
@@ -406,7 +417,13 @@ fn spawn_stream(
             .await
         {
             wake_rx = rx;
-            cx.update(|cx| cx.refresh_windows());
+            cx.update(|cx| {
+                redraw_viewers(cx, "request.display_stream", |cx| {
+                    let stream = cx.try_global::<DisplayStreamHub>()?.streams.get(&key)?;
+                    std::sync::Weak::ptr_eq(&source, &Arc::downgrade(&stream.shared))
+                        .then_some(&stream.viewers)
+                });
+            });
         }
     })
     .detach();

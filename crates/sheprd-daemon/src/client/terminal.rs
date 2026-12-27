@@ -219,9 +219,11 @@ impl SheprdTerminal {
         self.role == Role::Active
     }
 
-    fn follow_size(&mut self) {
+    /// Keeps an observer's screen at the size the active viewer set. Whether
+    /// it changed.
+    fn follow_size(&mut self) -> bool {
         if self.role != Role::Observer || self.last_size_check.elapsed() < SIZE_CHECK {
-            return;
+            return false;
         }
         self.last_size_check = Instant::now();
         let size = self.client.list_state().ok().and_then(|state| {
@@ -235,7 +237,9 @@ impl SheprdTerminal {
             && size != self.emulator.size()
         {
             self.emulator.resize(size);
+            return true;
         }
+        false
     }
 
     fn handle_message(&mut self, msg: ReaderMsg) {
@@ -388,8 +392,11 @@ impl sheprd_backend::Terminal for SheprdTerminal {
             return Ok(updates);
         }
 
-        let effective_timeout = self.surface.timeout(timeout);
-        self.follow_size();
+        let mut effective_timeout = self.surface.timeout(timeout);
+        if self.follow_size() {
+            // The new size is shown now, not after a wait for output.
+            effective_timeout = Duration::ZERO;
+        }
         self.drain_messages(effective_timeout);
 
         if self.drives() && !self.ended && !self.disconnected {

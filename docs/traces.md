@@ -175,6 +175,42 @@ selected session. Search filters session metadata, not the full transcript.
 Totals cover the matching sessions' lifetime counts; the chart covers messages
 in the selected date range and agent, independently of the text search.
 
+## Finding expensive SQLite queries
+
+On the desktop, run `sheprd logs --lines 5000 | grep 'SQLite query'`.
+Filter by `store` to separate Traces (`traces`) from its credit ledger
+(`trace_credit`), the library, memory, recent starts, pods, the orchestrator,
+and the app cache. The daemon and automation stores use the same events
+when their process has an INFO tracing subscriber.
+
+Each connection tracks up to 128 distinct statements per 30-second window
+and emits at most eight samples. A tracked query is reported once in that
+window when it reaches any of these thresholds.
+
+| Reason | Trigger |
+| --- | --- |
+| `elapsed` | One execution takes at least 25 ms |
+| `scan` | At least 10,000 full-scan steps per execution on average |
+| `total` | Executions of the same statement accumulate 100 ms |
+| `frequency` | The statement runs 1,000 times |
+
+Group samples from the same build by `store` and `query_id`. The ID hashes
+the unexpanded statement. The `sql` field is a short outline limited to
+known keywords, schema names and operators. Parameters, quoted values,
+comments, row data and database paths are omitted.
+
+`calls`, `total_ms` and `peak_ms` cover the current window **up to the sample**.
+`elapsed_ms` is SQLite's wall time for that execution, which can include lock
+waits and time spent consuming rows. The `stmt_` counters cover the lifetime
+of that prepared statement, including cached reuses. Check `scan_per_run`,
+`stmt_sorts`, `stmt_autoindex_rows` and `stmt_vm_steps` alongside `stmt_runs`
+before investigating a query plan.
+
+To adjust the single-execution threshold, launch the process with
+`SHEPRD_SQL_LOG_MS` set to a nonnegative number of milliseconds. Use `0` for
+a short diagnostic run with the same output limits or `off` to disable the
+hook entirely. New connections read this setting when they open.
+
 ## Host command line
 
 The companion can maintain and query the same index without the GUI:

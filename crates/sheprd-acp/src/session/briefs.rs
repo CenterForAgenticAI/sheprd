@@ -9,7 +9,9 @@ pub(super) use workers::deliver;
 
 use std::path::PathBuf;
 
-use sheprd_chat_protocol::{Brief, Change, CommandId, EntryId, EntryKind, MAX_BRIEFS, NoticeLevel};
+use sheprd_chat_protocol::{
+    Brief, Change, CommandId, EntryId, EntryKind, MAX_BRIEFS, NoticeLevel, thread::CreatorThread,
+};
 
 use super::{Session, Update};
 use crate::briefs::{self, Known};
@@ -49,6 +51,10 @@ impl<R: FnMut(Update)> Session<R> {
             && let Ok(endpoint) = value.parse::<EndpointId>()
         {
             self.transcript.creator = Some(endpoint.chat_target());
+            self.transcript.creator_thread = std::env::var(EndpointId::CREATOR_THREAD_ENV)
+                .ok()
+                .and_then(|id| id.parse().ok())
+                .map(|id| CreatorThread { id, title: None });
         }
     }
 
@@ -110,7 +116,19 @@ impl<R: FnMut(Update)> Session<R> {
             self.briefs.known = file.briefs;
             if self.transcript.creator.is_none() {
                 self.transcript.creator = file.creator;
+                self.transcript.creator_thread = file
+                    .creator_thread
+                    .map(|id| CreatorThread { id, title: None });
             }
+        }
+        if let Some(creator) = &self.transcript.creator {
+            self.transcript.creator_thread = self
+                .transcript
+                .creator_thread
+                .as_ref()
+                .map(|thread| thread.id)
+                .or_else(|| briefs::trace_creator(&dir, creator))
+                .map(|id| briefs::creator_thread(&dir, id));
         }
         self.briefs.dir = Some(dir);
         let ids: Vec<EntryId> = self
@@ -133,7 +151,15 @@ impl<R: FnMut(Update)> Session<R> {
     pub(super) fn save_creator(&mut self, session: &str) {
         if let Some(dir) = &self.briefs.dir
             && let Some(creator) = &self.transcript.creator
-            && let Err(error) = briefs::save_creator(dir, session, creator)
+            && let Err(error) = briefs::save_creator(
+                dir,
+                session,
+                creator,
+                self.transcript
+                    .creator_thread
+                    .as_ref()
+                    .map(|thread| thread.id),
+            )
         {
             self.notice(
                 NoticeLevel::Warning,

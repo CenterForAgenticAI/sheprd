@@ -369,16 +369,20 @@ fn remote_program_dirs(program: &str) -> String {
         .collect()
 }
 
+/// Every folder and `args` appear once: a chat's launch types this script into
+/// a shell, and a line past [`start::MAX_TYPED_LINE`] can lose its end. The
+/// empty folder stands for `PATH`, looked up after the others.
 fn remote_program_script_with(args: &str, missing: &str) -> String {
-    let installed = crate::remote::links::install::chat_path(crate::APP_VERSION);
-    let sheprd_dirs = remote_program_dirs("sheprd-acp");
-    let herdr_dirs = remote_program_dirs("herdr-acp");
+    let installed = crate::remote::links::install::chat_dir(crate::APP_VERSION);
+    let dirs: String = REMOTE_PROGRAM_DIRS
+        .iter()
+        .map(|dir| format!("\"{dir}\" "))
+        .collect();
     format!(
         // i18n: data
-        "for p in {installed} {sheprd_dirs}; do [ -x \"$p\" ] && exec \"$p\" {args}; done; \
-         p=\"$(command -v sheprd-acp)\" && [ -x \"$p\" ] && exec \"$p\" {args}; \
-         for p in {herdr_dirs}; do [ -x \"$p\" ] && exec \"$p\" {args}; done; \
-         p=\"$(command -v herdr-acp)\" && [ -x \"$p\" ] && exec \"$p\" {args}; \
+        "for n in sheprd-acp herdr-acp; do for d in {installed} {dirs}\"\"; do \
+         [ \"$d\" ] && p=\"$d/$n\" || p=\"$(command -v $n)\"; \
+         [ -x \"$p\" ] && exec \"$p\" {args}; done; done; \
          echo \"sheprd-acp is not installed here: install it in ~/.herdr/bin\" >&2; {missing}"
     )
 }

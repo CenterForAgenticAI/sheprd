@@ -97,3 +97,33 @@ fn back_keeps_its_room_in_the_expanded_header_with_the_activity_bar(cx: &mut Tes
         );
     }
 }
+
+#[gpui::test]
+fn the_header_tells_a_host_where_its_controls_end(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    for (bar, width) in [(false, 320.), (true, 320.), (false, 160.)] {
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.config.sidebar_style.activity_bar = bar;
+                view.sidebar_width = Some(width);
+                cx.notify();
+            })
+        });
+        draw(cx);
+        let header = cx.debug_bounds("sidebar-titlebar").unwrap();
+        let end = ["toggle-sidebar", "titlebar-navigation"]
+            .into_iter()
+            .filter_map(|selector| cx.debug_bounds(selector))
+            .filter(|control| header.contains(&control.center()))
+            .map(|control| control.right() - header.left())
+            .fold(px(0.), Pixels::max);
+        let lead = view.update_in(cx, |view, window, _| {
+            view.sidebar_header_lead(f32::from(window.viewport_size().width))
+        });
+        assert!(px(lead) >= end, "bar {bar}, {width}px: {lead} < {end:?}");
+        assert!(
+            px(lead) <= end + px(100.),
+            "bar {bar}, {width}px: {lead}, {end:?}"
+        );
+    }
+}

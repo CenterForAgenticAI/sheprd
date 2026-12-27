@@ -133,7 +133,15 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  taken out closes its listeners. Or one token
                                  in RELAY_LISTEN_TOKEN. Dialers never need it.
   --metrics-token-file FILE      Require `Authorization: Bearer TOKEN` on
-                                 /metrics; or RELAY_METRICS_TOKEN.
+                                 /metrics, at least 16 characters, re-read
+                                 every 30 s; or RELAY_METRICS_TOKEN. With one,
+                                 /metrics is also served beside the relay's
+                                 own routes, for a collector coming over HTTPS.
+  --metrics-unauthenticated      Without a token, answer anyone who reaches a
+                                 --metrics address that is not loopback. Only
+                                 where nothing but your collector does, such as
+                                 a container's port published on 127.0.0.1;
+                                 otherwise such an address refuses every scrape.
   --auto-ban on|off              Ban addresses for malformed messages,
                                  bad deletion proofs or excessive transfer
                                  (default on). Private and loopback addresses
@@ -200,6 +208,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("max-web-sessions-per-route", Kind::Count),
     ("metrics", Kind::Address),
     ("metrics-token-file", Kind::File),
+    ("metrics-unauthenticated", Kind::Flag),
     ("public-host", Kind::Text),
     ("quic", Kind::Address),
     ("quic-identity-dir", Kind::Text),
@@ -256,6 +265,11 @@ pub struct Options {
     /// Where `/metrics` is served, or `None` when it is off.
     pub metrics: Option<SocketAddr>,
     pub metrics_token: Option<SecretString>,
+    /// Where the metrics token came from, re-read while the relay runs.
+    pub metrics_token_file: Option<PathBuf>,
+    /// Answer scrapes without a token on a `metrics` address that is not
+    /// loopback, which otherwise refuses them.
+    pub metrics_unauthenticated: bool,
     /// The relay's own name, `HOST[:PORT][/PREFIX]` as clients' endpoints give it.
     /// WebSocket proofs are checked against it; without it, the WebSocket
     /// fallback is off.
@@ -303,6 +317,8 @@ impl Default for Options {
             listen_token_file: None,
             metrics: Some(SocketAddr::from(([127, 0, 0, 1], 9090))),
             metrics_token: None,
+            metrics_token_file: None,
+            metrics_unauthenticated: false,
             public_host: None,
             quic: Some(SocketAddr::from(([127, 0, 0, 1], 8443))),
             quic_identity: None,
@@ -390,7 +406,12 @@ impl Options {
         match name {
             "RELAY_DASHBOARD_TOKEN" => self.dashboard_token = text,
             "RELAY_LISTEN_TOKEN" => self.listen_token = text,
-            _ => self.metrics_token = text,
+            _ => {
+                self.metrics_token = text;
+                // The variable wins over the file, so the file is not read
+                // again over it.
+                self.metrics_token_file = None;
+            }
         }
         Ok(())
     }
@@ -415,6 +436,7 @@ impl Options {
             };
             match name {
                 "behind-proxy" => self.behind_proxy = on,
+                "metrics-unauthenticated" => self.metrics_unauthenticated = on,
                 "web-zone-isolated" => self.web_zone_isolated = on,
                 _ => return Err(invalid()),
             }
@@ -518,7 +540,10 @@ impl Options {
             "max-web-sessions-per-route" => limits.max_web_sessions_per_route = count()?,
             "metrics" if text == "off" => self.metrics = None,
             "metrics" => self.metrics = Some(text.parse().map_err(|_| invalid())?),
-            "metrics-token-file" => self.metrics_token = Some(read(name, text)?),
+            "metrics-token-file" => {
+                self.metrics_token = Some(read(name, text)?);
+                self.metrics_token_file = Some(PathBuf::from(text));
+            }
             "public-host" => self.public_host = Some(public_host(text).ok_or_else(invalid)?),
             "quic" if text == "off" => self.quic = None,
             "quic" => self.quic = Some(text.parse().map_err(|_| invalid())?),

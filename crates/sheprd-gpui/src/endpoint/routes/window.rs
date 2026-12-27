@@ -195,6 +195,16 @@ impl SheprdWindow {
             for verified in outcome.verified_routes {
                 routes.add_discovered(verified.target, verified.kind, verified.source);
             }
+            if let Some(refused) = outcome.local_network_refused {
+                if refused && !routes.local_network_refused {
+                    tracing::warn!(
+                        category = "host_route",
+                        id = endpoint.id,
+                        "macOS refused Sheprd the local network; Local routes are left out"
+                    );
+                }
+                routes.local_network_refused = refused;
+            }
             routes.apply_probe(outcome.results, now);
             changed = true;
             if endpoint.enabled

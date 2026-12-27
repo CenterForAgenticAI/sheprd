@@ -1,6 +1,7 @@
 //! Counting devices in memory: bounded, and never naming one.
 
 use crate::devices::{DAY_S, Devices, MAX_DEVICES, WEEK_S};
+use crate::handle::Platform;
 
 fn device(index: usize) -> [u8; 16] {
     let mut id = [0xee; 16];
@@ -12,7 +13,7 @@ fn device(index: usize) -> [u8; 16] {
 fn a_device_counts_once_however_often_it_appears() {
     let mut devices = Devices::default();
     for _ in 0..3 {
-        devices.attested(&device(1));
+        devices.attested(&device(1), Platform::Apns);
         devices.pushed(&device(1), 1_000);
     }
     let counts = devices.counts(1_000);
@@ -27,11 +28,11 @@ fn full_counts_forget_quiet_devices_then_skip_new_ones() {
     let mut devices = Devices::default();
     for index in 0..MAX_DEVICES {
         devices.pushed(&device(index), 0);
-        devices.attested(&device(index));
+        devices.attested(&device(index), Platform::Apns);
     }
     // Each skipped event counts, a repeat included, and the two apart.
-    devices.attested(&device(MAX_DEVICES));
-    devices.attested(&device(MAX_DEVICES));
+    devices.attested(&device(MAX_DEVICES), Platform::Apns);
+    devices.attested(&device(MAX_DEVICES), Platform::Apns);
     devices.pushed(&device(MAX_DEVICES), DAY_S);
     let counts = devices.counts(DAY_S);
     assert_eq!((counts.skipped_attestations, counts.skipped_pushes), (2, 1));
@@ -91,10 +92,19 @@ fn a_late_push_never_moves_a_device_back() {
 #[test]
 fn debug_shows_counts_alone() {
     let mut devices = Devices::default();
-    devices.attested(&device(1));
+    devices.attested(&device(1), Platform::Apns);
     let text = format!("{devices:?}");
     assert_eq!(
         text,
         "Devices { attested: 1, pushed: 0, skipped_attestations: 0, skipped_pushes: 0 }"
     );
+}
+
+#[test]
+fn a_device_counts_once_on_its_platform() {
+    let mut devices = Devices::default();
+    devices.attested(&device(1), Platform::Apns);
+    devices.attested(&device(1), Platform::Apns);
+    devices.attested(&device(2), Platform::Fcm);
+    assert_eq!(devices.by_platform(), [1, 1]);
 }

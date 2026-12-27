@@ -71,6 +71,9 @@ impl OriginKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum OriginTarget {
     Chat(Box<crate::chat::Target>),
+    /// The chat that started this one, which no listed chat is: it is
+    /// closed, or runs on another host. Only names it.
+    UnlistedChat,
     /// An item known to the window's Orchestrator view, by canonical `ItemKey`.
     OrchestratorItem {
         key: String,
@@ -352,6 +355,7 @@ impl SheprdWindow {
     ) {
         self.dismiss_menu(window, cx);
         let (key, fallback_url) = match &origin.target {
+            OriginTarget::UnlistedChat => return,
             OriginTarget::Chat(target) => {
                 if !self
                     .chats

@@ -518,6 +518,16 @@ impl MultilineInput {
             .flatten()
     }
 
+    /// Lets the chat poll skip an entity update and cloning the palette on idle ticks.
+    pub(crate) fn presentation_matches(
+        &self,
+        font: &FontConfig,
+        theme: &Theme,
+        completion: Option<&str>,
+    ) -> bool {
+        &self.font == font && &self.theme == theme && self.completion.as_deref() == completion
+    }
+
     pub fn set_appearance(&mut self, font: FontConfig, theme: Theme, cx: &mut Context<Self>) {
         if self.font == font && self.theme == theme {
             return;

@@ -72,6 +72,8 @@ impl Drop for Shell {
 }
 
 impl Shell {
+    /// Counts as an SSH command of the caller's; see `sheprd_client::ssh_calls`.
+    #[track_caller]
     pub fn connect(target: &str) -> Result<Self> {
         let (mut command, channel) = sheprd_client::shared_script_command(
             target,

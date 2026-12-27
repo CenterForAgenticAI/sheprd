@@ -128,7 +128,7 @@ class Distribution(unittest.TestCase):
 
     def test_bootstrap_private_and_idempotent(self):
         shutil.copy(DEPLOY / 'init.sh', self.root)
-        self.stub('chown', 'test "$*" = "65532:65532 quic"\n')
+        self.stub('chown', 'test "$*" = "65532:65532 metrics quic"\n')
 
         def init(*args, ok=True):
             result = subprocess.run(['bash', 'init.sh', 'relay.example.org', *args], cwd=self.root,
@@ -142,9 +142,11 @@ class Distribution(unittest.TestCase):
         env = self.root / '.env'
         config = env.read_text()
         self.assertRegex(config, r'RELAY_LISTEN_TOKEN=[0-9a-f]{64}\n')
+        self.assertIn('\nRELAY_METRICS_UNAUTHENTICATED=1\n', config)
         self.assertNotIn(config.split('RELAY_LISTEN_TOKEN=')[1].strip(), output)
         self.assertEqual(env.stat().st_mode & 0o777, 0o600)
-        self.assertEqual((self.root / 'quic').stat().st_mode & 0o777, 0o700)
+        for name in ('metrics', 'quic'):
+            self.assertEqual((self.root / name).stat().st_mode & 0o777, 0o700)
         (self.root / 'quic/pin').write_text('same')
         (self.root / 'bans/list').write_text('192.0.2.0/24')
         init()

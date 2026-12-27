@@ -19,6 +19,7 @@ on:
       - 'scripts/ci-changes.sh'
       - 'scripts/ci-scope.py'
       - 'scripts/ci-clean-self-hosted.sh'
+      - 'scripts/ci-test-runner.sh'
       - 'scripts/install-linux-deps.sh'
       - 'scripts/install-herdr-windows.py'
       - 'scripts/set-display-resolution.ps1'
@@ -194,6 +195,10 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/tests/test_ci_runner_job_hook.py
+      - name: Test the Linux CI test runner
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/tests/test_ci_test_runner.py
       - name: Detect build and test inputs
         id: changes
         env:
@@ -402,7 +407,8 @@ jobs:
       # Linux runners (both hosted 16 GB VMs and self-hosted runners running
       # default/all legs concurrently) can OOM or lose runner heartbeats when
       # GNU ld links the workspace test targets in parallel. Use lld and bound
-      # Cargo jobs.
+      # Cargo jobs. sheprd-gpui's tests outgrow those machines in one process, so
+      # scripts/ci-test-runner.sh runs them in several.
       - name: Bound Cargo memory on Linux builds
         if: runner.os == 'Linux'
         run: |
@@ -413,8 +419,14 @@ jobs:
           {
             echo "CARGO_BUILD_JOBS=2"
             case "$(uname -m)" in
-              aarch64|arm64) echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" ;;
-              x86_64)        echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" ;;
+              aarch64|arm64)
+                echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld"
+                echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER=$GITHUB_WORKSPACE/scripts/ci-test-runner.sh"
+                ;;
+              x86_64)
+                echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld"
+                echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$GITHUB_WORKSPACE/scripts/ci-test-runner.sh"
+                ;;
               *)
                 echo "unsupported Linux arch for lld RUSTFLAGS: $(uname -m)" >&2
                 exit 1
@@ -447,18 +459,24 @@ jobs:
       - name: Lint without default features
         if: matrix.features == 'default' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo clippy --locked "${scope[@]}" --all-targets --no-default-features -- -D warnings
-      - name: Test default features and executable CLI
-        if: matrix.features == 'default' && env.SCOPE != ''
-        run: read -ra scope <<< "$SCOPE" && cargo test --locked "${scope[@]}"
+      - name: Install cargo-nextest
+        if: env.SCOPE != ''
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       # Hosted Linux runners (16 GB RAM) OOM or starve the runner process when
       # Cargo compiles and links sheprd-gpui's lib, bin, and integration-test
       # targets in parallel.
       - name: Limit build jobs on hosted Linux all-features
         if: runner.environment != 'self-hosted' && runner.os == 'Linux' && matrix.features == 'all'
         run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
-      - name: Test integration-feature build and executable CLI
-        if: matrix.features == 'all' && env.SCOPE != ''
-        run: read -ra scope <<< "$SCOPE" && cargo test --locked "${scope[@]}" --all-features
+      - name: Run isolated tests and doctests
+        if: env.SCOPE != ''
+        shell: bash
+        env:
+          FEATURES: ${{ matrix.features }}
+        run: bash .cargo/ci-tests.sh
       # The `moonframe` feature's Luau layout loads only at run time: load every
       # module and report what fails, without a window. The CLI integration
       # tests already build `sheprd` with this matrix's features: the default
@@ -510,12 +528,17 @@ jobs:
       - name: Lint without default features
         if: matrix.features == 'default'
         run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
-      - name: Test default features and executable CLI
-        if: matrix.features == 'default'
-        run: cargo test --locked --workspace
-      - name: Test integration-feature build and executable CLI
-        if: matrix.features == 'all'
-        run: cargo test --locked --workspace --all-features
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
+      - name: Run isolated tests and doctests
+        shell: bash
+        env:
+          FEATURES: ${{ matrix.features }}
+          SCOPE: --workspace
+        run: bash .cargo/ci-tests.sh
       # The CLI integration tests already build sheprd.exe with this matrix's features.
       - name: Check the Moonframe layout
         shell: bash

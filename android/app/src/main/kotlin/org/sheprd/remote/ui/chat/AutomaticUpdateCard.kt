@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -68,7 +69,11 @@ internal fun AutomaticUpdateContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
-                if (update.isPullRequests) Icons.AutoMirrored.Filled.CallMerge else Icons.AutoMirrored.Filled.CallSplit,
+                when {
+                    update.isPullRequests -> Icons.AutoMirrored.Filled.CallMerge
+                    update.isCpu -> Icons.Default.Memory
+                    else -> Icons.AutoMirrored.Filled.CallSplit
+                },
                 contentDescription = update.name,
                 tint = accent,
                 modifier = Modifier.size(18.dp),

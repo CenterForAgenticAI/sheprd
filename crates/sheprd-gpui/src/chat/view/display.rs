@@ -24,7 +24,7 @@ use crate::{
     machine::{
         live::StreamMode,
         picture::{self, LivePicture},
-        stream::StreamSpec,
+        stream::{StreamSpec, StreamStatus},
     },
     notifications::safe_text,
 };
@@ -64,6 +64,7 @@ struct DisplayWatch {
     mode: StreamMode,
     resume_mode: StreamMode,
     lease_task_running: bool,
+    idle: bool,
     picture: LivePicture,
     frame_size: (u32, u32),
     frame_bytes: usize,
@@ -89,6 +90,7 @@ impl DisplayWatch {
             mode: StreamMode::Live,
             resume_mode: StreamMode::Live,
             lease_task_running: false,
+            idle: false,
             picture: LivePicture::default(),
             frame_size: (0, 0),
             frame_bytes: 0,
@@ -116,6 +118,7 @@ impl DisplayWatch {
             released = self.picture.clear();
             self.frame_size = (0, 0);
             self.frame_bytes = 0;
+            self.idle = false;
             self.backend = None;
             self.problem = None;
         }
@@ -411,9 +414,6 @@ impl SheprdWindow {
         }
         let pane_key = pane_id.to_owned();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            // Each tick asks for a redraw; a viewer that did not draw since
-            // the last ask is off-screen, scrolled out of its transcript.
-            let mut asked = Instant::now();
             loop {
                 cx.background_executor().timer(STREAM_LEASE_RENEW).await;
                 let keep_going = this.update(cx, |view, cx| {
@@ -426,7 +426,7 @@ impl SheprdWindow {
                             w.recorder.spec(stream_spec(w.mode, w.tall)),
                             w.route.clone(),
                             w.target_id.clone(),
-                            w.drawn.is_some_and(|drawn| drawn >= asked),
+                            view.viewer_drawn(w.drawn),
                         )
                     });
                     let Some((open, mode, spec, route, target_id, drawn)) = state else {
@@ -440,16 +440,29 @@ impl SheprdWindow {
                         stream::unsubscribe(&viewer_id(&pane_key), &route, &target_id, cx);
                         return false;
                     }
-                    let _ = stream::subscribe(
+                    let (snapshot, _) = stream::subscribe(
                         &viewer_id(&pane_key),
                         &route,
                         &target_id,
                         spec,
                         STREAM_LEASE_TTL,
+                        Some(view.surface_signal.downgrade()),
                         cx,
                     );
-                    asked = Instant::now();
-                    cx.notify();
+                    // A cached body still shows the same viewer. Renew its
+                    // lease silently unless its Live/Idle label changed.
+                    if let Some(frame) = snapshot.frame
+                        && matches!(
+                            snapshot.status,
+                            StreamStatus::Streaming | StreamStatus::Connecting
+                        )
+                        && watch(&pane_key, cx).is_some_and(|w| {
+                            w.idle != (frame.received_at.elapsed() > Duration::from_secs(2))
+                        })
+                    {
+                        crate::redraw::count(cx, "request.display_idle");
+                        view.redraw_terminal(cx);
+                    }
                     true
                 });
                 if !matches!(keep_going, Ok(true)) {

@@ -260,6 +260,7 @@ fn action(message: &Data) -> Option<Action> {
             })
         })
         .or_else(|| sidebar_width(message))
+        .or_else(|| header_trailing(message))
         .or_else(|| device_line(message))
         .or_else(|| chat_turn(message))
         .or_else(|| flag("device_picker").map(|_| Action::DevicePicker))
@@ -271,6 +272,12 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| project_group_action(message))
         .or_else(|| flag("fold_all").map(Action::FoldAll))
         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))
+        .or_else(|| {
+            text("toggle_favorite").map(|pane| Action::ToggleFavorite {
+                endpoint: endpoint.clone(),
+                pane,
+            })
+        })
         .or_else(|| flag("toggle_merge_hosts").map(|_| Action::ToggleMergeHosts))
         .or_else(|| {
             text("set_merge_hosts")
@@ -296,6 +303,13 @@ fn action(message: &Data) -> Option<Action> {
             })
         })
         .or_else(|| flag("open_build_pr").map(|_| Action::OpenBuildPullRequest))
+        .or_else(|| {
+            text("open_pull_request").map(|workspace| Action::OpenPullRequest {
+                endpoint: endpoint.clone(),
+                workspace,
+            })
+        })
+        .or_else(|| flag("new_chat").map(|_| Action::NewChat))
         .or_else(|| main_ci(message))
         .or_else(|| new_worktree::action(message))
         .or_else(|| {
@@ -308,6 +322,14 @@ fn action(message: &Data) -> Option<Action> {
         })
         .or_else(|| text("usage").map(Action::Usage))
         .or_else(|| flag("usage_refresh").map(|_| Action::UsageRefresh))
+}
+
+/// The room the layout switcher needs: `header_trailing = pixels`.
+fn header_trailing(message: &Data) -> Option<Action> {
+    let width = message.get("header_trailing").and_then(Data::as_f64)?;
+    // A long layout name or large text makes a wide switcher, which must
+    // still be given its room: cap the width rather than drop it.
+    (width.is_finite() && width >= 0.0).then_some(Action::HeaderTrailing(width.min(2000.0) as f32))
 }
 
 /// A click in the Details pane's CI block: `open_main_ci = true` opens the
@@ -636,6 +658,7 @@ impl SheprdRegion {
                         ("devices", f64::from(sizes.devices).into()),
                         ("full_header", sizes.full_header.into()),
                         ("header", f64::from(sizes.header).into()),
+                        ("header_lead", f64::from(sizes.header_lead).into()),
                         ("header_right", f64::from(sizes.header_right).into()),
                         ("header_top", f64::from(sizes.header_top).into()),
                         ("height", f64::from(sizes.height).into()),

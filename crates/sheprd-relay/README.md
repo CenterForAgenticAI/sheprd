@@ -139,7 +139,11 @@ single hosts off while the relay runs.
 
 `/metrics` (its own port, `127.0.0.1:9090` by default) serves Prometheus
 text. Every family is named `relay_*`; the same families under
-`sheprd_relay_*` are deprecated aliases kept for existing dashboards. A ban
+`sheprd_relay_*` are deprecated aliases kept for existing dashboards. With
+`RELAY_METRICS_TOKEN_FILE` (or `RELAY_METRICS_TOKEN`) set, it needs that
+bearer token and is also served beside the relay's own routes, so it can be
+scraped over HTTPS. A metrics address off loopback with no token refuses
+every scrape unless `RELAY_METRICS_UNAUTHENTICATED=1`. A ban
 answers HTTP 403 with `relay-banned: 1` and, for older clients, the
 deprecated `sheprd-relay-banned: 1`.
 

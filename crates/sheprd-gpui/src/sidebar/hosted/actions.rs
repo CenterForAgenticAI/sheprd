@@ -8,7 +8,7 @@ use crate::{
     i18n::fl,
     menu::{Page, WorkspaceAction},
 };
-use gpui::{Context, Point, Window};
+use gpui::{App, Context, Point, Window};
 
 /// What a host's layout asks of the window. A device is named by its
 /// endpoint id; none means the selected one.
@@ -79,8 +79,16 @@ pub enum Action {
         host: Option<String>,
         prompt: String,
     },
+    /// Starts a chat in the focused workspace with the agent its tab strip's
+    /// Agent button would pick.
+    NewChat,
     /// Opens the pull request the build's worktree is for.
     OpenBuildPullRequest,
+    /// Opens a workspace's pull request, as its row's badge names it.
+    OpenPullRequest {
+        endpoint: Option<String>,
+        workspace: String,
+    },
     /// Opens the Details pane's default-branch CI on GitHub: its runs, or
     /// the listed check at this index.
     OpenMainCi(Option<usize>),
@@ -108,6 +116,14 @@ pub enum Action {
     /// Resizes the sidebar as its edge is dragged: `dx` pixels from where the
     /// press was. A double press puts back the default width.
     SidebarWidth { phase: Drag, dx: f32 },
+    /// Keeps this many pixels free at the header's end, where the host floats
+    /// its layout switcher.
+    HeaderTrailing(f32),
+    /// Stars or unstars the agent the list shows as `pane` on its host.
+    ToggleFavorite {
+        endpoint: Option<String>,
+        pane: String,
+    },
     /// Switches the agents list between grouped and by priority.
     ToggleAgentSort,
     /// Toggles `[sidebar] merge_hosts` across Classic and Moonframe layouts.
@@ -203,6 +219,20 @@ impl SheprdWindow {
         })
     }
 
+    /// The pull request a workspace's row shows, by its address: a closed
+    /// project's is the one saved with it.
+    fn hosted_pull_request_url(&self, endpoint: &str, workspace: &str, cx: &App) -> Option<String> {
+        let index = self.endpoints.iter().position(|e| e.id == endpoint)?;
+        let sessions = self.sidebar_sessions(index, cx);
+        let session = sessions.merged();
+        let workspace = session.workspaces.iter().find(|w| w.id == workspace)?;
+        self.endpoint_pr_view(index)
+            .and_then(|view| self.cached_workspace_pr(&view, workspace))
+            .map(|pr| pr.url)
+            .filter(|url| !url.is_empty())
+            .or_else(|| self.cached_pr_url(index, endpoint, workspace, cx))
+    }
+
     /// Does what a host's layout asked. An id no longer shown is ignored: it
     /// came from a state a moment old.
     pub(crate) fn hosted_action(
@@ -288,6 +318,25 @@ impl SheprdWindow {
                     self.move_workspace_to(&workspace, &target, after, cx);
                 }
             }
+            Action::NewChat => {
+                let agents = self.chat_agents();
+                let now = std::time::SystemTime::now();
+                match self.suggested_chat_agent(&agents, now) {
+                    Some(pick) => self.start_suggested_chat_or_flash(pick.chosen, cx),
+                    None => self.command(Command::Tab, window, cx),
+                }
+            }
+            Action::OpenPullRequest {
+                endpoint,
+                workspace,
+            } => {
+                if let Some(url) = self
+                    .hosted_endpoint(endpoint)
+                    .and_then(|endpoint| self.hosted_pull_request_url(&endpoint, &workspace, cx))
+                {
+                    cx.open_url(&url);
+                }
+            }
             Action::OpenBuildPullRequest => {
                 let pr = env!("HERDR_BUILD_PR");
                 if !pr.is_empty() {
@@ -345,6 +394,17 @@ impl SheprdWindow {
                 window.focus(&self.focus, cx);
             }
             Action::SidebarWidth { phase, dx } => self.drag_sidebar_edge(phase, dx, window, cx),
+            Action::HeaderTrailing(width) => {
+                if self.switcher_room != width {
+                    self.switcher_room = width;
+                    cx.notify();
+                }
+            }
+            Action::ToggleFavorite { endpoint, pane } => {
+                if let Some(endpoint) = self.hosted_endpoint(endpoint) {
+                    self.toggle_listed_favorite(&endpoint, &pane, cx);
+                }
+            }
             Action::ToggleAgentSort => {
                 self.agent_sort = self.agent_sort.toggled();
                 self.agent_sort_modified = true;
@@ -445,6 +505,17 @@ impl SheprdWindow {
                         .is_some_and(|listed| listed.id == endpoint)
             })
             .map(|(_, agent)| agent.target())
+    }
+
+    fn toggle_listed_favorite(&mut self, endpoint: &str, id: &str, cx: &mut Context<Self>) {
+        let found = self.panel_agents().into_iter().find_map(|(index, agent)| {
+            let listed = self.endpoints.get(index)?;
+            (agent.id() == id && listed.id == endpoint)
+                .then(|| Some((agent.favorite_key()?, self.favorite_agent(index, &agent))))?
+        });
+        if let Some((key, favorite)) = found {
+            crate::agent_favorites::AgentFavorites::set(cx, endpoint, key, !favorite);
+        }
     }
 
     /// Shows the agent the agents list lists as `id` on `endpoint`, as a click

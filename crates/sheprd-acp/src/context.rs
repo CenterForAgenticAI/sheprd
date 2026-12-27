@@ -112,6 +112,9 @@ pub(crate) fn pull_requests_guide(sheprd: &Path) -> String {
          Sheprd watches the ones you create or push to and prompts you when a check fails, \
          every check is done, or a review or comment comes, so do not poll or wait on CI; \
          `{sheprd} chat watch pr URL` watches another.\n\
+         To hold a heavy build or test run until this computer is less busy, run `{sheprd} \
+         chat watch cpu --below 40`, which returns at once, and end your turn. Never sleep \
+         or poll for it: Sheprd messages you `CPU load is now N%` once it is below 40%.\n\
          When asked to merge a GitHub pull request, use Sheprd's `request_pull_request_merge` \
          tool with its exact URL. Without that tool, run `{sheprd} chat rail add merge-N \
          --title 'OWNER/REPO#N' --button 'Merge=merge:URL'`. Use Sheprd's GitHub sign-in \

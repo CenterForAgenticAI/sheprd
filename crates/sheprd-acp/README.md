@@ -704,17 +704,34 @@ settled is not woken.
 Reports go over the parent's local socket, so a worker on another host does not
 send any, and neither does one whose pane is closed while it works.
 
+### Waiting for a less busy computer
+
+`sheprd chat watch cpu --below PERCENT [--for DURATION]` wakes the agent once,
+when CPU use on the chat's computer falls below what it asked for
+(`watch/cpu.rs`, `sheprd_chat_protocol::cpu_watch`). The chat program reads the
+use of all cores every five seconds, only while a chat waits, and tells the
+agent when both the average over the whole duration (30 seconds unless asked)
+and the newest reading are below the percentage: a short spike delays it, a
+short dip does not trigger it. Use that cannot be read never counts as idle. A
+watch that never fires tells the agent so after a day and ends.
+
+The rail lists it under **Watching**, with a figure that changes at most every
+30 seconds. A chat has one such watch, and a new one replaces it. Its update
+reaches the agent as pull requests' do, and says that other agents may have
+been woken at the same time: nothing reserves the CPU for one of them.
+
 ### Watched pull requests wake the agent
 
 A chat watches each pull request its agent creates or pushes to, and any it
 names with `sheprd chat watch pr URL`, so nobody has to ask the agent for an
 update (`watch.rs`, `session/watch.rs`). The chat program asks GitHub on
 threads of its own with the agent's `gh` (`gh api graphql`, 30-second
-deadline, bounded output, one more query for each further hundred checks up to
-500) in the chat's folder: every 20 seconds while checks run or have yet to
-start, every two minutes once they are done, backing off to 15 minutes while
-GitHub cannot be reached. None of it spends the agent's tokens; only the update
-is a prompt.
+deadline a query, bounded output, one more query for each further hundred
+checks up to 500) in the chat's folder: every 20 seconds while checks run or
+have yet to start, and for ten minutes after the agent pushes or comments, as
+with `@greptileai review`; every two minutes otherwise, backing off to 15
+minutes while GitHub cannot be reached. None of it spends the agent's
+tokens; only the update is a prompt.
 
 - A failing check, a review decision of approved or changes requested, a new
   review, comment, or reply on code lines by someone other than the `gh`
@@ -725,14 +742,20 @@ is a prompt.
   summary unless the watch asked for `--each`. Checks are told apart by
   GitHub's id for each run, and a pull request with more checks than a look
   reads is never taken as done.
-- The first look only learns where the pull request stands.
+- Greptile editing a comment it already posted, which is how it reports a new
+  review, wakes the agent after the same 20 seconds, with the confidence score
+  the comment gives. Only Greptile's own bot accounts count.
+- The first look only learns where the pull request stands. It also goes back
+  through up to 1,000 older comments, a hundred a query, to find Greptile's;
+  later looks ask for those by id, and search again only when one was deleted.
 
 The update names no check and no account, as whoever writes a repository's
 workflows or comments on it would otherwise word the agent's prompt: it says
 how many checks failed, in fixed words such as `timed out`, whether a review or
-comment came from a person or a bot, and links a check's log only when it is
-one of the watched repository's runs, made of numbers (`watch/inert.rs`). The
-agent reads the rest with `gh`. The update reaches the agent the way workers'
+comment came from a person or a bot, gives a confidence score only as a digit
+from 0 to 5, and links a check's log only when it is one of the watched
+repository's runs, made of numbers (`watch/inert.rs`). The agent reads the rest
+with `gh`. The update reaches the agent the way workers'
 reports do: marked as not the person's, gathered into one queued prompt while
 the agent works, and held when the person stopped the chat; held news of a
 watch that is then stopped is dropped. An update lists at most 12 checks a pull

@@ -78,7 +78,6 @@ class ReleaseTests(unittest.TestCase):
                     files = {m.name: m for m in archive.getmembers() if m.isfile()}
                     self.assertEqual(set(files), {base + p for p in [
                         "bin/sheprd", "bin/sheprd-acp", "bin/sheprd-remote-control", "bin/sheprd-automate",
-                        "bin/herdr-acp", "bin/herdr-remote-control", "bin/herdr-automate", "bin/herdr-nearby",
                         "bin/sheprd-nearby", "bin/sheprd-notify",
                         "bin/herdr-core",
                         "share/applications/org.sheprd.Sheprd.desktop",
@@ -94,13 +93,11 @@ class ReleaseTests(unittest.TestCase):
                     self.assertTrue(alias.issym())
                     self.assertEqual(alias.linkname, "sheprd")
                     self.assertEqual(archive.extractfile(base + "bin/herdr-gpui").read(), binary.read_bytes())
-                    for legacy, canonical in [(f"herdr-{helper}", f"sheprd-{helper}")
-                                              for helper in ("acp", "remote-control", "automate", "nearby")]:
-                        for name in (legacy, canonical):
-                            self.assertTrue(files[base + "bin/" + name].isreg())
-                            self.assertEqual(files[base + "bin/" + name].mode & 0o777, 0o755)
-                        self.assertEqual(archive.extractfile(base + "bin/" + legacy).read(),
-                                         archive.extractfile(base + "bin/" + canonical).read())
+                    links = {m.name: m.linkname for m in archive.getmembers() if m.issym() or m.islnk()}
+                    self.assertEqual(links, {
+                        base + "bin/herdr-gpui": "sheprd",
+                        **{base + f"bin/herdr-{helper}": f"sheprd-{helper}"
+                           for helper in ("acp", "remote-control", "automate", "nearby")}})
                     self.assertEqual(files[base + "bin/sheprd-acp"].mode & 0o777, 0o755)
                     self.assertEqual(archive.extractfile(base + "bin/sheprd-acp").read(), acp.read_bytes())
                     self.assertEqual(files[base + "bin/sheprd-remote-control"].mode & 0o777, 0o755)
@@ -631,8 +628,7 @@ class ReleaseTests(unittest.TestCase):
         hdiutil_calls = [c for c in calls if c[:2] == ["hdiutil", "create"]]
         self.assertTrue(hdiutil_calls)
         for call in hdiutil_calls:
-            self.assertIn("-imagekey", call)
-            self.assertEqual(call[call.index("-imagekey") + 1], "zlib-level=9")
+            self.assertEqual(call[call.index("-format") + 1], "ULMO")
         restores = [c for c in calls if c[:5] == ["security", "list-keychains", "-d", "user", "-s"]]
         self.assertTrue(restores)
         originals = ["/mock/login keychain-db", "/mock/system.keychain"]

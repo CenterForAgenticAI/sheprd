@@ -19,6 +19,11 @@ impl super::CoreTerminals {
         self.drawn.contains(&view.entity_id())
     }
 
+    /// Whether the last frame had multiple independently cached panes.
+    pub(crate) fn multiple_drawn(&self) -> bool {
+        self.drawn.len() > 1
+    }
+
     /// Starts a frame: the views it draws are marked as it draws them.
     pub(crate) fn start_frame(&mut self) {
         self.drawn.clear();

@@ -2,16 +2,18 @@ import Foundation
 import Synchronization
 
 /// A prompt Sheprd itself sent to wake the agent: news of a watched pull
-/// request, or a report from a chat this one started. `sheprd-fleet-ffi`
+/// request, a report from a chat this one started, or the CPU load it
+/// waited for. `sheprd-fleet-ffi`
 /// (`crates/sheprd-fleet-ffi/src/automatic.rs`) reads it with the desktop's
 /// own reader, so the phone never shows one as the person's words.
 public struct AutomaticUpdate: Decodable, Equatable, Sendable {
     public enum Kind: String, Decodable, Sendable {
         case pullRequests = "pull_requests"
         case workers
+        case cpu
     }
 
-    /// What it says of one pull request or worker.
+    /// What it says of one pull request, worker, or the CPU.
     public struct News: Decodable, Equatable, Sendable {
         public let subject: String
         public let url: String?
@@ -35,7 +37,13 @@ public struct AutomaticUpdate: Decodable, Equatable, Sendable {
         self.news = news
     }
 
-    public var name: String { kind == .pullRequests ? "Pull request update" : "Agent report" }
+    public var name: String {
+        switch kind {
+        case .pullRequests: "Pull request update"
+        case .workers: "Agent report"
+        case .cpu: "CPU update"
+        }
+    }
     public var url: URL? { news.lazy.compactMap(\.url).first.flatMap(URL.init(string:)) }
 
     /// The update `text` is, or nil: then it shows as it is written. Kept,

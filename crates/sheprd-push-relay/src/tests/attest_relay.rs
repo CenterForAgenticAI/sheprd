@@ -191,7 +191,7 @@ async fn a_phone_attests_over_http() {
     let pki = Pki::new();
     let Fixture { relay, .. } =
         fixture_attesting(Rates::default(), Host::Production, pki.verifier());
-    let app = router(relay, Source::Peer, None);
+    let app = router(relay, Source::Peer, Operator::default());
 
     let (status, body) = send(&app, post("/v1/challenge", "")).await;
     assert_eq!(status, StatusCode::OK);

@@ -74,11 +74,24 @@ pub(crate) struct TerminalPreviews {
     entries: HashMap<Key, Entry>,
     reads: HashMap<Key, ReadStamp>,
     revision: u64,
+    last_scan: Option<Instant>,
     last: Option<Instant>,
     pending: Option<Receiver<Vec<ReadOutcome>>>,
 }
 
 impl TerminalPreviews {
+    /// Coalesce bursts of terminal output before walking every open pane.
+    fn scan_due(&mut self, now: Instant) -> bool {
+        if self
+            .last_scan
+            .is_some_and(|last| now.saturating_duration_since(last) < Duration::from_millis(500))
+        {
+            return false;
+        }
+        self.last_scan = Some(now);
+        true
+    }
+
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
@@ -278,6 +291,9 @@ impl SheprdWindow {
     /// background Herdr 1 / herdr-core reads. Returns true when any preview changed.
     pub(super) fn poll_core_previews(&mut self, cx: &App) -> bool {
         let now = Instant::now();
+        if !self.core_terminals.previews.scan_due(now) {
+            return false;
+        }
         let now_ms = unix_now_ms();
         let mut changed = false;
         let mut active_keys: HashSet<Key> = HashSet::new();
@@ -643,6 +659,17 @@ fn is_soft_status(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_scans_coalesce_bursts_without_postponing_the_next_scan() {
+        let mut previews = TerminalPreviews::default();
+        let now = Instant::now();
+        assert!(previews.scan_due(now));
+        for ms in 1..500 {
+            assert!(!previews.scan_due(now + Duration::from_millis(ms)));
+        }
+        assert!(previews.scan_due(now + Duration::from_millis(500)));
+    }
 
     #[test]
     fn extracts_claude_code_response_past_hooks_and_footer() {

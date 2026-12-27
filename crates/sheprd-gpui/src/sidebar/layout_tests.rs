@@ -155,6 +155,8 @@ mod status_bar;
 #[cfg(test)]
 mod status_icons;
 #[cfg(test)]
+mod step_skips_closed;
+#[cfg(test)]
 mod sticky_hosts;
 #[cfg(test)]
 mod superset_badges;
@@ -742,6 +744,34 @@ pub(crate) fn run_frames(
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
+}
+
+/// How often the view around the mark `draw` gives renders again over 50
+/// display frames, 4 ms apart, when only the mark can ask for it.
+#[cfg(test)]
+pub(crate) fn mark_renders(draw: fn() -> gpui::AnyElement, cx: &mut gpui::TestAppContext) -> usize {
+    use gpui::{AnyView, Context, Entity, IntoElement, Render, StyleRefinement, Styled, Window};
+
+    struct Marked(fn() -> gpui::AnyElement, usize);
+    impl Render for Marked {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.1 += 1;
+            (self.0)()
+        }
+    }
+    struct Shell(Entity<Marked>);
+    impl Render for Shell {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            AnyView::from(self.0.clone()).cached(StyleRefinement::default().size_full())
+        }
+    }
+    let (shell, cx) =
+        cx.add_window_view(|_, cx| Shell(gpui::AppContext::new(cx, |_| Marked(draw, 0))));
+    let marked = shell.read_with(cx, |shell, _| shell.0.clone());
+    let before = marked.read_with(cx, |marked, _| marked.1);
+    assert!(before > 0);
+    run_frames(cx, 50, std::time::Duration::from_millis(4));
+    marked.read_with(cx, |marked, _| marked.1) - before
 }
 
 #[cfg(test)]

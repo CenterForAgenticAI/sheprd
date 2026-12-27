@@ -173,6 +173,16 @@ pub fn serve(paths: &Paths) -> Result<()> {
         );
         thread::spawn(move || sampler::run(&paths, &drive, &log, &stop))
     };
+    #[cfg(not(test))]
+    let shutdown = match sheprd_client::signals::ShutdownWatcher::install() {
+        Ok(watcher) => Some(watcher),
+        Err(error) => {
+            log.warn(format!("shutdown signal watcher not installed: {error}"));
+            None
+        }
+    };
+    #[cfg(test)]
+    let shutdown: Option<sheprd_client::signals::ShutdownWatcher> = None;
     #[cfg(unix)]
     let (hooks, hook_threads) = hooks::start(paths, &log, settings.gh.clone(), &stop_sampler);
     let (done, finished) = mpsc::channel();
@@ -193,7 +203,10 @@ pub fn serve(paths: &Paths) -> Result<()> {
         #[cfg(unix)]
         hooks,
     };
-    let served = daemon.serve(started, &finished);
+    let served = daemon.serve(started, &finished, shutdown.as_ref());
+    // Restore default dispositions before waiting up to SHUTDOWN_WAIT for
+    // active scripts, so a second Ctrl-C/SIGTERM terminates immediately.
+    drop(shutdown);
     // Withdraw the heartbeat before shutdown waits for running scripts.
     if let Some(base) = &paths.worktree_rail {
         let _ = sheprd_chat_protocol::inbox::release(&base.with_file_name("chat-recovery"), 0, 0);
@@ -237,6 +250,7 @@ impl Daemon<'_> {
         &mut self,
         started: i64,
         finished: &mpsc::Receiver<(String, i64, Result<Ended>)>,
+        shutdown: Option<&sheprd_client::signals::ShutdownWatcher>,
     ) -> Result<()> {
         // Account for still-running turns before manual requests can start agents.
         self.recover_chats(true);
@@ -244,6 +258,12 @@ impl Daemon<'_> {
         let mut last_checkpoint_at = 0;
         let mut bots = crate::bots::BotScheduler::default();
         loop {
+            if let Some(signal) =
+                shutdown.and_then(sheprd_client::signals::ShutdownWatcher::received)
+            {
+                self.log.info(format!("received {signal}; stopping daemon"));
+                return Ok(());
+            }
             let now = runner::now();
             self.store
                 .beat(std::process::id(), version(), started, now)?;
@@ -303,7 +323,14 @@ impl Daemon<'_> {
                 self.checkpoint_wal(wal_over_limit);
                 last_checkpoint_at = now;
             }
-            thread::sleep(TICK);
+            if let Some(watcher) = shutdown {
+                if let Some(signal) = watcher.wait_timeout(TICK) {
+                    self.log.info(format!("received {signal}; stopping daemon"));
+                    return Ok(());
+                }
+            } else {
+                thread::sleep(TICK);
+            }
         }
     }
 

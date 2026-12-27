@@ -111,6 +111,13 @@ impl SshFailure {
                 // it, a closed connection, is only the consequence.
                 if let Some(ban) = Ban::from_stderr(&text) {
                     Self::RelayBanned(ban)
+                } else if text
+                    .lines()
+                    .any(|line| line.trim_end() == crate::relay_host::LOCAL_NETWORK_REFUSED)
+                {
+                    // `relay-connect` checked the permission itself, in the
+                    // process macOS judged, before it printed this line.
+                    Self::LocalNetworkDenied
                 } else if has(&[
                     "Host key verification failed",
                     "REMOTE HOST IDENTIFICATION HAS CHANGED",
@@ -165,7 +172,7 @@ fn refused_host(stderr: &str) -> Option<&str> {
 /// gates: private and link-local ranges, not loopback or the Internet.
 /// Tailscale's ranges are a tunnel, not the LAN: its IPv4 range (100.64/10)
 /// is not private, and its IPv6 one is carved out of unique-local below.
-fn is_local(address: IpAddr) -> bool {
+pub(super) fn is_local(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
         IpAddr::V6(v6) => (v6.is_unique_local() && !is_tailscale(v6)) || v6.is_unicast_link_local(),

@@ -69,13 +69,14 @@ impl CoreTerminal {
 
     /// Keeps an observer's screen at the size the active viewer set, read
     /// from the core now and then. A failed read leaves the size as it is;
-    /// a lost connection ends the attachment too, which reports it.
-    fn follow_size(&mut self) {
+    /// a lost connection ends the attachment too, which reports it. Whether
+    /// the size changed.
+    fn follow_size(&mut self) -> bool {
         let Some((core, checked)) = &mut self.sizing else {
-            return;
+            return false;
         };
         if checked.elapsed() < SIZE_CHECK {
-            return;
+            return false;
         }
         *checked = Instant::now();
         let address = &self.attachment.terminal.address;
@@ -94,7 +95,9 @@ impl CoreTerminal {
             && size != self.emulator.size()
         {
             self.emulator.resize(size);
+            return true;
         }
+        false
     }
 
     fn drives(&self) -> bool {
@@ -163,8 +166,11 @@ impl sheprd_backend::Terminal for CoreTerminal {
             None => {}
         }
         // A held update is released on time even when no bytes follow it.
-        let timeout = self.surface.timeout(timeout);
-        self.follow_size();
+        let mut timeout = self.surface.timeout(timeout);
+        if self.follow_size() {
+            // The new size is shown now, not after a wait for output.
+            timeout = Duration::ZERO;
+        }
         let chunk = self.attachment.read(timeout)?;
         self.emulator.feed(&chunk.bytes);
         let replies = self.emulator.take_replies();

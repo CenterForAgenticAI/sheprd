@@ -1,0 +1,39 @@
+chat-shortcuts-heading = Сокращения
+chat-shortcuts-commands-heading = Команды
+chat-shortcuts-button = Текстовые сокращения
+chat-shortcuts-search = Поиск сокращений
+chat-shortcuts-empty = Сокращений пока нет. Добавьте текст, который часто отправляете, например просьбу продолжить.
+chat-shortcuts-no-match = Нет подходящих сокращений
+chat-shortcuts-edit = Редактировать сокращения…
+chat-shortcuts-pinned = Закреплено
+chat-shortcuts-stage-macos = ⌘-клик, чтобы добавить в стек
+chat-shortcuts-stage = Ctrl-клик, чтобы добавить в стек
+
+
+chat-shortcuts-mode-send = Клик отправляет
+chat-shortcuts-mode-insert = Клик вставляет
+chat-shortcuts-action-send = Отправить ↵
+chat-shortcuts-action-insert = Вставить ↖
+chat-shortcuts-root-hint-send-macos = ⌘-клик вставляет в черновик для правки
+chat-shortcuts-root-hint-send = Ctrl-клик вставляет в черновик для правки
+chat-shortcuts-root-hint-insert-macos = ⌘-клик складывает на новой строке
+chat-shortcuts-root-hint-insert = Ctrl-клик складывает на новой строке
+chat-shortcuts-palette-tools = Прикрепить файлы, просмотреть команды и сокращения
+chat-shortcuts-palette-files = Прикрепить файлы…
+chat-shortcuts-palette-filter-all = Все
+chat-shortcuts-palette-action-send = ↵ Отправить
+chat-shortcuts-palette-action-insert = ↵ Вставить
+chat-shortcuts-palette-action-tab-send = Tab Отправить
+chat-shortcuts-palette-action-tab-insert = Tab Вставить
+chat-shortcuts-palette-action-open = Открыть ›
+chat-shortcuts-palette-hint-navigate = ↑↓ перемещение
+chat-shortcuts-palette-results = { $count ->
+    [one] { $count } результат
+    [few] { $count } результата
+    [many] { $count } результатов
+   *[other] { $count } результатов
+}
+chat-shortcuts-palette-skills = Навыки
+chat-shortcuts-palette-model = Сменить модель
+chat-shortcuts-palette-wait = Доступно после завершения этого хода
+chat-shortcuts-palette-standalone = Сначала отправьте или очистите черновик и вложения

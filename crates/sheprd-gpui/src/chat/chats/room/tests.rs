@@ -163,3 +163,53 @@ fn a_resting_creator_is_found_but_a_reused_pane_is_not() {
     chats.panes.push(ChatPane::new(target("p1")));
     assert!(chats.creator_of(&child).is_none());
 }
+
+#[test]
+fn a_creator_resumed_at_another_endpoint_is_found_by_its_thread() {
+    use crate::chat::{Route, Surface};
+    use sheprd_chat_protocol::{
+        Agent, Cursor, EndpointId, ServerMessage, Transcript, VERSION,
+        thread::{CreatorThread, Thread, ThreadId},
+    };
+    let pane = |id: &str, transcript: Transcript| {
+        let mut pane = ChatPane::new(Target {
+            endpoint: EndpointId::random(),
+            existing: None,
+            pane_id: id.into(),
+            route: Route::Local,
+            surface: Surface::Herdr,
+        });
+        pane.session.begin();
+        for message in [
+            ServerMessage::Welcome {
+                agent: "Codex".into(),
+                pane: Some(id.into()),
+                version: VERSION,
+            },
+            ServerMessage::Snapshot {
+                cursor: Cursor::new_epoch(),
+                transcript: Box::new(transcript),
+            },
+        ] {
+            pane.session.receive(message).unwrap();
+        }
+        pane
+    };
+    let id = ThreadId::random();
+    let holding = |id| {
+        let mut transcript = Transcript::new("Codex");
+        transcript.thread = Some(Thread::new(id, Agent::Codex));
+        transcript
+    };
+    let mut started = holding(ThreadId::random());
+    started.creator = Some(EndpointId::random().chat_target());
+    started.creator_thread = Some(CreatorThread { id, title: None });
+    let child = pane("child", started);
+    let mut chats = super::super::Chats::default();
+    chats.panes.push(pane("other", holding(ThreadId::random())));
+    assert!(chats.creator_of(&child).is_none());
+    chats.panes.push(pane("resumed", holding(id)));
+    assert_eq!(chats.creator_of(&child).unwrap().target.pane_id, "resumed");
+    let endpoint = chats.panes[1].target.endpoint.clone();
+    assert_eq!(chats.thread_of(&endpoint), Some(id));
+}

@@ -38,6 +38,9 @@ pub struct TranscriptMeta {
     /// Immediate creator's opaque chat target. Remains after the initial turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator: Option<String>,
+    /// The creator's conversation, which outlives the program `creator` names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_thread: Option<crate::thread::CreatorThread>,
     #[serde(default)]
     pub clients: u32,
     #[serde(default)]
@@ -116,6 +119,7 @@ impl Transcript {
             briefs,
             delegation,
             creator,
+            creator_thread,
             clients,
             commands,
             draft,
@@ -149,6 +153,7 @@ impl Transcript {
             briefs: briefs.clone(),
             delegation: delegation.clone(),
             creator: creator.clone(),
+            creator_thread: creator_thread.clone(),
             clients: *clients,
             commands: commands.clone(),
             draft: draft.clone(),
@@ -185,6 +190,7 @@ impl Transcript {
             briefs,
             delegation,
             creator,
+            creator_thread,
             clients,
             commands,
             draft,
@@ -216,6 +222,7 @@ impl Transcript {
         self.briefs = briefs;
         self.delegation = delegation;
         self.creator = creator;
+        self.creator_thread = creator_thread;
         self.clients = clients;
         self.commands = commands;
         self.draft = draft;

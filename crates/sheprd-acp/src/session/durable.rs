@@ -32,6 +32,8 @@ impl Journal {
 
 impl<R: FnMut(Update)> Session<R> {
     pub(super) fn clear_queue(&mut self) {
+        // What was to go now is recovered held, and waits to be sent again.
+        self.budget.plan.sending.clear();
         if self.interrupt_dispatch() {
             return;
         }

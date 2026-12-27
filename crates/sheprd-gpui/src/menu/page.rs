@@ -227,6 +227,8 @@ pub(crate) enum WorkspaceMenuAction {
     /// Protect the checkout from merged cleanup (`true`), or allow cleanup
     /// again. Applied at once; the mark belongs to this client.
     Protect(bool),
+    /// Star the space's one agent on its host (`true`), or unstar it.
+    Favorite(bool),
 }
 
 impl Page {
@@ -356,7 +358,7 @@ impl WorkspaceMenuAction {
             Self::RevealFolder => "icons/external.svg",
             Self::Checkpoints => "icons/refresh.svg",
             Self::FanOut => "icons/fan-out.svg",
-            Self::MoveToGroup => "icons/star.svg",
+            Self::MoveToGroup => "icons/pods.svg",
             Self::Orchestrator => "icons/github.svg",
             #[cfg(feature = "cloud")]
             Self::SandboxImages => "icons/cloud/container.svg",
@@ -365,6 +367,8 @@ impl WorkspaceMenuAction {
             Self::Mute => crate::icons::MUTED,
             Self::Unmute => "icons/bell.svg",
             Self::Protect(_) => "icons/shield.svg",
+            Self::Favorite(true) => crate::icons::UNSTARRED,
+            Self::Favorite(false) => crate::icons::STARRED,
             Self::PullRequest => return None,
         })
     }
@@ -380,5 +384,14 @@ mod tests {
             WorkspaceMenuAction::RemoveProject.icon(),
             Some("icons/close.svg")
         );
+    }
+
+    /// Both can show in one space's menu, where a star means a favorite.
+    #[test]
+    fn move_to_group_does_not_look_like_a_favorite() {
+        let group = WorkspaceMenuAction::MoveToGroup.icon();
+        for favorite in [true, false] {
+            assert_ne!(group, WorkspaceMenuAction::Favorite(favorite).icon());
+        }
     }
 }

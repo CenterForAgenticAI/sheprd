@@ -281,7 +281,18 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         each: bool,
     },
-    /// Stops watching the pull request at `url`, or every one when `None`.
+    /// Wakes the agent once, when CPU use on the chat's computer averages
+    /// under `below` percent of all cores over `seconds`, or has not for a
+    /// day ([`crate::cpu_watch`]). Replaces the chat's earlier CPU watch.
+    /// Programs before it refuse it as [`Rejection::Unsupported`].
+    WatchCpu {
+        below: u8,
+        seconds: u32,
+    },
+    /// Stops waiting for the CPU.
+    UnwatchCpu,
+    /// Stops watching the pull request at `url`, or, when `None`, every one
+    /// and the CPU.
     /// A stopped pull request is not watched again when the agent pushes to it.
     UnwatchPullRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]

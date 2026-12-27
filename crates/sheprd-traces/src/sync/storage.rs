@@ -1,5 +1,5 @@
 //! Durable journal, migration, and idempotent import, all under SQLite transactions.
-use super::{Batch, Error, MAX_EVENTS, MAX_USAGE, Record, Stamp, journal, snapshot};
+use crate::sync::{Batch, Error, MAX_EVENTS, MAX_USAGE, Record, Stamp, journal, snapshot};
 use crate::{
     Event, Host, Result,
     store::{
@@ -9,6 +9,9 @@ use crate::{
     usage::Usage,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+pub(crate) const OWNS_SESSION: &str =
+    "SELECT EXISTS(SELECT 1 FROM file_cursors WHERE session_id=?1)";
 
 const SCHEMA: &str = "
 CREATE TABLE trace_replica (id INTEGER PRIMARY KEY CHECK(id = 1), replica TEXT NOT NULL, clock INTEGER NOT NULL);
@@ -89,9 +92,9 @@ pub(crate) fn resume(connection: &mut Connection) -> Result<()> {
         let Some(id) = id else { break };
         republish_session(&tx, &id)?;
         tx.execute("DELETE FROM trace_pending WHERE session_id=?1", [id])?;
-        super::retention::maintain(&tx)?;
+        crate::sync::retention::maintain(&tx)?;
         tx.commit()?;
-        super::retention::reclaim(connection);
+        crate::sync::retention::reclaim(connection);
     }
     Ok(())
 }
@@ -259,13 +262,14 @@ pub(crate) fn journal_end(connection: &Connection) -> Result<i64> {
 }
 
 pub(crate) fn import(tx: &Transaction<'_>, batch: &Batch) -> Result<()> {
-    super::protocol::validate(batch)?;
+    crate::sync::protocol::validate(batch)?;
     let local = identity(tx)?;
     let forward = snapshot::origin(uuid::Uuid::new_v5(
         &uuid::Uuid::NAMESPACE_OID,
         local.as_bytes(),
     ));
     let mut rebase = std::collections::BTreeSet::new();
+    let mut owns_session = tx.prepare_cached(OWNS_SESSION)?;
     for record in &batch.records {
         let sequence = head(tx, &record.origin)?;
         if record.sequence <= sequence {
@@ -293,11 +297,6 @@ pub(crate) fn import(tx: &Transaction<'_>, batch: &Batch) -> Result<()> {
         if record.version.clock > clock.saturating_add(1) {
             return Err(Error::Gap.into());
         }
-        let owns: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM file_cursors WHERE session_id=?1)",
-            [&record.session.id],
-            |row| row.get(0),
-        )?;
         let projected = snapshot::projected(&record.origin);
         let witness = projected && record.generation.replica == uuid::Uuid::nil().to_string();
         let mut changed = false;
@@ -315,7 +314,7 @@ pub(crate) fn import(tx: &Transaction<'_>, batch: &Batch) -> Result<()> {
                     [serde_json::to_string(record).map_err(Error::Json)?],
                 )?;
             }
-        } else if owns {
+        } else if owns_session.query_row([&record.session.id], |row| row.get::<_, bool>(0))? {
             // After an index rebuild the local files remain authoritative.
             // Learn the old clock, then republish their current contents above
             // it rather than letting a stale replica restore a truncated file.
@@ -368,7 +367,7 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<bool> {
     if let Some(existing) = session_on(tx, &s.id)?
         && (existing.host_id != s.host_id
             || existing.agent != s.agent
-            || super::account(&existing.user) != super::account(&s.user))
+            || crate::sync::account(&existing.user) != crate::sync::account(&s.user))
     {
         return Err(Error::Conflict.into());
     }

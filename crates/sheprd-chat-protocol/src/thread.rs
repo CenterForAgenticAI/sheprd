@@ -72,6 +72,16 @@ impl FromStr for ThreadId {
     }
 }
 
+/// The conversation of the chat that started another one.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CreatorThread {
+    pub id: ThreadId,
+    /// Its [`Record::title`], to name it by once it is closed; `None` when
+    /// this computer keeps no record of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
 /// One agent session that held the conversation.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Segment {

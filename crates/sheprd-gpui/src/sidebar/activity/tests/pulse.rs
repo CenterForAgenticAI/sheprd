@@ -1,11 +1,9 @@
-//! A busy section's icon pulses in the window's mark layer, so its frames
-//! redraw the layer and never the cached sidebar the bar sits in, and its
-//! count still sits on the icon's corner, over the pulse.
+//! A busy icon and its badge stay in the cached sidebar.
 use crate::sidebar::layout_tests::{fixture_window, run_frames, snapshot};
 use crate::state::ConnectionStatus;
 use gpui::px;
 use sheprd_client::protocol::AgentStatus;
-use std::{sync::Arc, time::Duration};
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
 /// Overview busy with one agent working and counting one blocked agent.
 #[gpui::test]
@@ -39,8 +37,14 @@ fn a_busy_icon_pulses_with_its_count_without_rebuilding_the_sidebar(cx: &mut gpu
         let view = view.read(cx);
         (view.sidebar_view.clone(), view.mark_layer.clone())
     });
-    let (renders, layer_renders) =
-        cx.update(|_, cx| (sidebar.read(cx).renders, layer.read(cx).renders));
+    // run_frames draws explicitly. Count requests from the animation itself.
+    let requests = Rc::new(Cell::new(0));
+    let counted = requests.clone();
+    let renders = cx.update(|_, cx| {
+        cx.observe(&layer, move |_, _| counted.set(counted.get() + 1))
+            .detach();
+        sidebar.read(cx).renders
+    });
     run_frames(cx, 4, Duration::from_millis(150));
     cx.update(|_, cx| {
         assert_eq!(
@@ -48,7 +52,7 @@ fn a_busy_icon_pulses_with_its_count_without_rebuilding_the_sidebar(cx: &mut gpu
             renders,
             "the pulse's frames left the sidebar alone"
         );
-        assert!(layer.read(cx).renders >= layer_renders + 4);
+        assert_eq!(requests.get(), 0);
     });
     assert!(cx.debug_bounds("activity-overview-busy").is_some());
     assert!(cx.debug_bounds("activity-overview-bubble").is_some());

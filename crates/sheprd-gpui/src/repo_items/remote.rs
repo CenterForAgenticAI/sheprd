@@ -37,6 +37,7 @@ exec git -c core.fsmonitor=false -C "$directory" fetch --no-tags --quiet {} {}
     ))
 }
 
+#[track_caller]
 pub(super) fn run(
     host: &str,
     script: &str,

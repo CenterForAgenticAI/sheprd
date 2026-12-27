@@ -398,6 +398,7 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.draft = self.transcript.draft.take();
         // The conversation stays; what the old agent alone held does not.
         transcript.creator = self.transcript.creator.take();
+        transcript.creator_thread = self.transcript.creator_thread.take();
         transcript.briefs = std::mem::take(&mut self.transcript.briefs);
         transcript.entries = std::mem::take(&mut self.transcript.entries);
         transcript.truncated = self.transcript.truncated;

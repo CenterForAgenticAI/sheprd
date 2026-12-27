@@ -30,3 +30,8 @@ titlebar-pull-request = PR #{ $number }
 # $title is its title.
 titlebar-origin-tooltip = Created from { $identifier }: { $title }
 titlebar-origin-tooltip-id = Created from { $identifier }
+# The same chip for a chat another chat started, when that chat is closed or on
+# another computer, so the chip opens nothing; $title is its first prompt.
+titlebar-origin-unlisted = Parent chat
+titlebar-origin-unlisted-tooltip = Created by “{ $title }”, which is not open on this host
+titlebar-origin-unlisted-tooltip-unknown = Created by another chat, which is not open on this host

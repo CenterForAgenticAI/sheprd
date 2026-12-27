@@ -8,6 +8,7 @@ Name=Sheprd
 Comment=Native client for an existing local Herdr daemon
 Comment[ja]=ローカル Herdr デーモンに接続するネイティブクライアント
 Comment[ko]=로컬 Herdr 데몬에 연결하는 네이티브 클라이언트
+Comment[ru]=Нативный клиент для существующего локального демона Herdr
 Comment[zh_CN]=连接本地 Herdr 守护进程的原生客户端
 Exec=sheprd %u
 Icon=sheprd
