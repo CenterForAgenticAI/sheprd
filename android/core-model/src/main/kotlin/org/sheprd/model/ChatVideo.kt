@@ -15,28 +15,67 @@ object VideoSource {
     }
 }
 
-/** A desktop file card. Its path is only matched against Library metadata, never opened. */
-class ChatVideo private constructor(private val path: String, val name: String) {
-    fun request(pane: String, epoch: String, entry: Long) = ChatVideoRequest(pane, epoch, entry, path)
+/**
+ * A video an agent linked alone in a paragraph. Its [path] is only matched
+ * against Library metadata, never opened; [shared] is a copy published with
+ * `sheprd phone share`. One of the two is set.
+ */
+@ConsistentCopyVisibility
+data class ChatVideo private constructor(
+    private val path: String?,
+    val shared: SharedFileLink?,
+    /** The file's name. */
+    val name: String,
+    /** What the agent called it, else the file's name. */
+    val title: String,
+    /** The link's quoted title. */
+    val detail: String?,
+) {
+    /** The lookup of a file the chat sent; null for a published copy, which its link names. */
+    fun request(pane: String, epoch: String, entry: Long): ChatVideoRequest? =
+        path?.let { ChatVideoRequest(pane, epoch, entry, it) }
 
     companion object {
+        private val ESCAPED = Regex("""\\([!-/:-@\[-`{-~])""")
+
         fun from(block: MarkdownBlock): ChatVideo? {
             if (block !is MarkdownBlock.Paragraph) return null
-            val text = block.text
+            // Agents also write a video as they would a picture.
+            val text = if (block.text.startsWith("![")) block.text.drop(1) else block.text
             if (!text.startsWith('[') || !text.endsWith(')') || text.length > 8192 || '\n' in text) return null
             val split = text.indexOf(']')
             if (split < 0 || !text.startsWith("](", split)) return null
-            val target = text.substring(split + 2, text.lastIndex)
-            val path = when {
-                target.startsWith('<') && target.endsWith('>') -> target.drop(1).dropLast(1)
-                target.any(Char::isWhitespace) || "](" in target -> return null
-                else -> target
-            }
-            if (!path.startsWith('/') || path.startsWith("//") || '<' in path || '>' in path) return null
-            val name = path.substringAfterLast('/')
+            val inside = text.substring(split + 2, text.lastIndex)
+            val angled = inside.startsWith('<')
+            val end = if (angled) inside.indexOf('>') else inside.indexOfFirst(Char::isWhitespace).takeIf { it >= 0 } ?: inside.length
+            if (end < 0) return null
+            val target = inside.substring(if (angled) 1 else 0, end)
+            val detail = quoted(inside.substring(if (angled) end + 1 else end)) ?: return null
+            if ('<' in target || '>' in target || (!angled && "](" in target)) return null
+            val shared = SharedFileLink.parse(target)
+            if (shared == null && (!target.startsWith('/') || target.startsWith("//"))) return null
+            val name = shared?.filename ?: target.substringAfterLast('/')
             if (!VideoSource.isFile(name)) return null
-            return ChatVideo(path, name)
+            return ChatVideo(
+                path = target.takeIf { shared == null },
+                shared = shared,
+                name = name,
+                title = plain(text.substring(1, split)).ifEmpty { name },
+                detail = detail.ifEmpty { null },
+            )
         }
+
+        /** A link's title after its target: empty without one, null when what is there is not a title. */
+        private fun quoted(rest: String): String? {
+            val text = rest.trim()
+            if (text.isEmpty()) return ""
+            val quote = text.first()
+            if (!rest.first().isWhitespace() || text.length < 2 || (quote != '"' && quote != '\'') || text.last() != quote) return null
+            return plain(text.substring(1, text.lastIndex))
+        }
+
+        /** [text] without Markdown's backslash escapes of punctuation. */
+        private fun plain(text: String) = ESCAPED.replace(text) { it.groupValues[1] }.trim()
     }
 }
 
