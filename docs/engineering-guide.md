@@ -240,9 +240,10 @@ what was deferred to CI.
   run every platform over the whole workspace, except that such a pull
   request runs Windows only for what a Windows build reads: not for macOS
   files, `cfg` gates naming only macOS or Apple, or the `macos` label. Even
-  then it leaves the Windows ARM64 and macOS all-features legs to the merge
-  queue and `main`, unless it carries the `full-ci` label (a fork's never
-  runs the macOS one). A merge does not cancel the CI run in progress on
+  then it leaves the macOS all-features leg to the merge queue and `main`,
+  unless it carries the `full-ci` label (a fork's never runs it). CI runs no
+  tests on Windows ARM64: the release workflow builds, installs, and
+  smoke-tests it on every merge to `main` that publishes a beta. A merge does not cancel the CI run in progress on
   `main`; the newest commit runs after it. The
   Android release APK and Play bundle build on `main`, not on pull requests.
   The full dependency advisory check runs there and weekly; a pull request
