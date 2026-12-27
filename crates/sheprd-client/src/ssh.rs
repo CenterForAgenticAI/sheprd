@@ -40,7 +40,8 @@ pub use host_key::{
 };
 pub use route::{
     RouteKind, RouteProbeOutcome, classify_host, classify_ssh_target, probe_ssh_route_rtt,
-    register_verified_route, relay_region, target_host_name, write_verified_route_known_hosts,
+    reaches_over_local_network, register_verified_route, relay_region, target_host_name,
+    write_verified_route_known_hosts,
 };
 pub use unverified::{HostKeys, MAX_UNVERIFIED_HOSTS, set_host_keys, set_unverified_hosts};
 pub(crate) mod powershell;

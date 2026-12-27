@@ -235,6 +235,36 @@ pub fn probe_ssh_route_rtt(target: &str, timeout: Duration) -> RouteProbeOutcome
     }
 }
 
+/// Whether `target` reaches its host over the local network, which macOS
+/// guards with its Local Network permission: a direct or `.local` route, or
+/// an alias or name that `ssh -G` and DNS turn into a local address. A
+/// proxied target is judged by its proxy, so it does not. Blocks on `ssh -G`
+/// and DNS: call from a background thread.
+#[must_use]
+pub fn reaches_over_local_network(target: &str) -> bool {
+    match classify_ssh_target(target) {
+        RouteKind::Lan => true,
+        RouteKind::Relay | RouteKind::Tailscale => false,
+        RouteKind::Ssh => match resolve_direct_probe(target) {
+            DirectProbeResolution::Direct(resolved) => is_local_target(&resolved),
+            DirectProbeResolution::Proxied | DirectProbeResolution::Failed => false,
+        },
+    }
+}
+
+/// Whether a resolved direct target is on the local network: by its name or
+/// address, else by what DNS gives for it.
+fn is_local_target(resolved: &DirectProbeTarget) -> bool {
+    match classify_host(&resolved.host) {
+        RouteKind::Lan => true,
+        RouteKind::Relay | RouteKind::Tailscale => false,
+        RouteKind::Ssh => {
+            resolve_socket_addrs(&resolved.host, resolved.port, Duration::from_secs(1))
+                .is_some_and(|addrs| addrs.iter().any(|addr| super::failure::is_local(addr.ip())))
+        }
+    }
+}
+
 /// Resolves `(hostname, port)` via `ssh -G` for a non-relay target, returning
 /// [`DirectProbeResolution::Proxied`] if a custom `ProxyCommand` or
 /// `ProxyJump` is configured.

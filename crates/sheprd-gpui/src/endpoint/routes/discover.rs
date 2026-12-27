@@ -100,16 +100,17 @@ impl LocalNetwork {
         }
     }
 
-    /// A check that went through no relay counts as one over the local
-    /// network whatever its name: an alias can resolve to a LAN address.
-    /// One probe checks every route, so a refusal that still holds is noted
-    /// in the same probe, and a refusal anywhere wins.
+    /// Only a check that went over the local network says whether macOS
+    /// still refuses it: an alias counts when it resolves to a LAN address,
+    /// a Tailscale or relay route never does. One probe checks every route,
+    /// so a refusal that still holds is noted in the same probe, and a
+    /// refusal anywhere wins.
     fn observe(&self, target: &str, refused: bool) {
-        if refused || sheprd_client::classify_ssh_target(target) != RouteKind::Relay {
-            self.checked.set(true);
-        }
         if refused {
+            self.checked.set(true);
             self.refused.set(true);
+        } else if !self.checked.get() && sheprd_client::reaches_over_local_network(target) {
+            self.checked.set(true);
         }
     }
 

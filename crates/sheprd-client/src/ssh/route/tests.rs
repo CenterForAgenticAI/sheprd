@@ -135,6 +135,30 @@ fn parse_direct_probe_marks_proxied_targets_as_proxied() {
     assert_eq!(parse_direct_probe(missing), DirectProbeResolution::Failed);
 }
 
+/// An alias that `ssh -G` turns into a LAN address goes over the local
+/// network; one into a Tailscale or public address, or a relay, does not.
+#[test]
+fn only_local_addresses_count_as_the_local_network() {
+    let target = |host: &str| DirectProbeTarget {
+        host: host.into(),
+        port: 22,
+    };
+    assert!(is_local_target(&target("192.168.1.20")));
+    assert!(is_local_target(&target("studio.local")));
+    assert!(is_local_target(&target("fe80::1")));
+    assert!(!is_local_target(&target("100.101.102.103")));
+    assert!(!is_local_target(&target("studio.tail1234.ts.net")));
+    assert!(!is_local_target(&target("203.0.113.9")));
+    assert!(reaches_over_local_network(
+        "me@d-73d6e8be8c302847.sheprd.invalid"
+    ));
+    assert!(reaches_over_local_network("me@10.0.0.4"));
+    assert!(!reaches_over_local_network(
+        "me@r-73d6e8be8c302847.sheprd.invalid"
+    ));
+    assert!(!reaches_over_local_network("me@100.101.102.103"));
+}
+
 #[test]
 fn quote_known_hosts_path_normalizes_windows_separators_and_rejects_unsafe_paths() {
     assert_eq!(
