@@ -1,6 +1,6 @@
 //! The exporter over a window's own state, through its switch.
 use super::{
-    super::Exporter,
+    super::{EVERY, Exporter, configure},
     serving::{SCRAPE, ask, free_port},
 };
 use crate::{
@@ -16,35 +16,32 @@ fn the_switch_opens_and_closes_the_port(cx: &mut gpui::TestAppContext) {
         let mut view = fixture_window(window, cx);
         view.live.snapshot = Some(Arc::new(snapshot(40)));
         view.live.status = ConnectionStatus::Connected;
-        view.config.prometheus.port = port;
         view
     });
-    view.update(cx, |view, cx| view.poll_prometheus(cx));
-    assert!(
-        !cx.update(|_, cx| cx.has_global::<Exporter>()),
-        "off by default: nothing is counted and no port opens"
-    );
-
-    view.update(cx, |view, cx| {
-        view.config.features.prometheus = true;
-        view.poll_prometheus(cx);
-    });
-    let text = ask(port, SCRAPE);
-    let count = |series: &str| {
+    let count = |text: &str, series: &str| {
         let line = text.lines().find_map(|line| line.strip_prefix(series));
         line.unwrap_or_else(|| panic!("no {series} in {text}"))
             .trim()
             .parse::<usize>()
             .unwrap()
     };
+    cx.update(|_, cx| configure(cx, None));
+    assert!(!cx.update(|_, cx| cx.has_global::<Exporter>()));
+
+    cx.update(|_, cx| configure(cx, Some(port)));
+    cx.run_until_parked();
+    let text = ask(port, SCRAPE);
     let shown = snapshot(40);
-    assert_eq!(count("sheprd_windows"), 1);
+    assert_eq!(count(&text, "sheprd_windows"), 1);
     assert_eq!(
-        count("sheprd_workspaces{location=\"local\",backend=\"herdr1\"}"),
+        count(
+            &text,
+            "sheprd_workspaces{location=\"local\",backend=\"herdr1\"}"
+        ),
         shown.workspaces.len()
     );
     assert_eq!(
-        count("sheprd_tabs{location=\"local\",backend=\"herdr1\"}"),
+        count(&text, "sheprd_tabs{location=\"local\",backend=\"herdr1\"}"),
         shown.tabs.len()
     );
     let agents: usize = (text.lines())
@@ -59,9 +56,24 @@ fn the_switch_opens_and_closes_the_port(cx: &mut gpui::TestAppContext) {
         );
     }
 
-    view.update(cx, |view, cx| {
-        view.config.features.prometheus = false;
-        view.poll_prometheus(cx);
+    // With its last window closed the app may run on, for Settings: the
+    // window counts for nothing, and the switch still works.
+    drop(view);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    cx.executor().advance_clock(EVERY);
+    cx.run_until_parked();
+    let text = ask(port, SCRAPE);
+    assert_eq!(count(&text, "sheprd_windows"), 0);
+    assert_eq!(
+        count(
+            &text,
+            "sheprd_workspaces{location=\"local\",backend=\"herdr1\"}"
+        ),
+        0
+    );
+    cx.cx.update(|cx| {
+        configure(cx, None);
+        assert!(!cx.has_global::<Exporter>());
     });
-    assert!(cx.update(|_, cx| cx.global::<Exporter>().server.is_none()));
 }

@@ -213,7 +213,7 @@ pub(super) fn plans(usage: &sheprd_usage::Usage) -> Plans {
 }
 
 impl SheprdWindow {
-    pub(super) fn count_for_prometheus(&self, _: &gpui::App) -> Counted {
+    pub(super) fn count_for_prometheus(&self) -> Counted {
         let devices = (0..self.endpoints.len())
             .map(|index| (self.endpoints[index].id.clone(), self.count_device(index)))
             .collect();

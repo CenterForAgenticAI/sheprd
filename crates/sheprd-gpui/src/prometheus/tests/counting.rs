@@ -21,7 +21,7 @@ fn two_windows_on_one_device_count_it_once() {
         ("local", device("online", vec![agent("p1", "working")])),
         ("mini", device("online", vec![agent("p1", "blocked")])),
     ]);
-    let tally = Totals::default().merge([(now, &one), (now, &two)], App::default(), now);
+    let tally = Totals::default().merge(&[one, two], App::default(), now);
     let text = render(&tally);
     assert!(text.contains("\nsheprd_windows 2\n"), "{text}");
     assert!(
@@ -38,12 +38,7 @@ fn a_window_that_reaches_a_device_wins_over_one_that_does_not() {
     let now = Instant::now();
     let offline = counted([("mini", device("offline", Vec::new()))]);
     let online = counted([("mini", device("online", vec![agent("p1", "idle")]))]);
-    // The one that cannot reach it counted last.
-    let tally = Totals::default().merge(
-        [(now, &online), (now + SECOND, &offline)],
-        App::default(),
-        now,
-    );
+    let tally = Totals::default().merge(&[online, offline], App::default(), now);
     assert!(tally.devices[0].online());
 }
 
@@ -54,7 +49,7 @@ fn agent_time_and_changes_add_up() {
     let mut step = |after: Duration, state| {
         let now = start + after;
         let counted = counted([("local", device("online", vec![agent("p1", state)]))]);
-        totals.merge([(now, &counted)], App::default(), now)
+        totals.merge(&[counted], App::default(), now)
     };
     step(Duration::ZERO, "working");
     step(SECOND * 2, "working");
@@ -85,9 +80,9 @@ fn a_kind_of_agent_that_left_reads_zero() {
     let now = Instant::now();
     let mut totals = Totals::default();
     let with = counted([("local", device("online", vec![agent("p1", "idle")]))]);
-    totals.merge([(now, &with)], App::default(), now);
+    totals.merge(&[with], App::default(), now);
     let without = counted([("local", device("online", Vec::new()))]);
-    let text = render(&totals.merge([(now, &without)], App::default(), now));
+    let text = render(&totals.merge(&[without], App::default(), now));
     assert!(
         text.contains("sheprd_agents_by_kind{agent=\"claude\",state=\"idle\"} 0\n"),
         "{text}"
@@ -116,7 +111,7 @@ fn the_text_is_well_formed_and_names_nothing() {
         )]
         .into(),
     };
-    let text = render(&Totals::default().merge([(now, &counted)], App::default(), now));
+    let text = render(&Totals::default().merge(&[counted], App::default(), now));
     assert!(!text.contains("secret"), "{text}");
     assert!(text.contains("sheprd_plan_usage_ratio{provider=\"claude\",window=\"weekly\"} 0.25\n"));
     assert!(text.contains("sheprd_host_cpu_usage_ratio 0.5\n"));
@@ -177,7 +172,7 @@ fn full() -> crate::prometheus::tally::Tally {
         phones_paired: Some(1),
         ..App::default()
     };
-    Totals::default().merge([(now, &counted)], app, now)
+    Totals::default().merge(&[counted], app, now)
 }
 
 /// Each family's name is in the catalog people build dashboards from. A crate

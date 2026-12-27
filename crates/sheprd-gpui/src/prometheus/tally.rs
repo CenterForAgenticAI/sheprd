@@ -40,20 +40,13 @@ pub(super) struct Totals {
 }
 
 impl Totals {
-    pub fn merge<'a>(
-        &mut self,
-        windows: impl IntoIterator<Item = (Instant, &'a Counted)>,
-        app: App,
-        now: Instant,
-    ) -> Tally {
-        let mut windows: Vec<_> = windows.into_iter().collect();
-        // The newest count of a device wins, but one that reaches it beats
-        // one that does not: each window has a connection of its own.
-        windows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    pub fn merge(&mut self, windows: &[Counted], app: App, now: Instant) -> Tally {
+        // One that reaches a device beats one that does not: each window has
+        // a connection of its own.
         let mut devices: BTreeMap<&str, &Device> = BTreeMap::new();
         let mut plans = Plans::default();
         let mut load = None;
-        for (_, counted) in &windows {
+        for counted in windows {
             for (id, device) in &counted.devices {
                 let kept = devices.entry(id).or_insert(device);
                 if device.online() && !kept.online() {
