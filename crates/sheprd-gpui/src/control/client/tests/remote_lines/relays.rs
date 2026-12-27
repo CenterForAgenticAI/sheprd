@@ -139,7 +139,7 @@ fn status_says_when_a_relay_is_reached_without_udp() {
     })
     .unwrap();
     assert!(output.text.contains(
-        "Relay: https://fra1.relay.example.org — listening, over WebSockets as QUIC does not get through"
+        "Relay: https://fra1.relay.example.org — listening, over WebSockets as QUIC does not get through, checking its web certificate but no pin"
     ));
     assert_eq!(
         output.json["status"]["relays"]["https://fra1.relay.example.org"]["websocket"],

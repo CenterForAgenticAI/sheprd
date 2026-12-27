@@ -910,7 +910,10 @@ last uses its own domain.
   (`relay::listen::socket`), and tries QUIC again every five minutes. A
   relay whose pin does not match never falls back, nor does a pinned relay
   with a listen token, which the pin protects. Over plain `http` neither a
-  token nor a pinned relay does. Web shares and install links
+  token nor a pinned relay does. A pinned relay without a token does fall
+  back over `https`, trusting web CAs: Sheprd's own relays are pinned, and
+  what an impostor gains is what any TLS terminator sees (above). `remote
+  status` says no pin is checked. Web shares and install links
   stay on QUIC. Reconnects back off from 1 s to 60 s
   with jitter, so a relay restart does not cause a stampede.
 - Each accepted stream runs the Noise responder, then serves the existing
