@@ -85,9 +85,29 @@ grep -F 'runner did not stop' timeout.log
 assert_offline
 stop_child
 
-# On a shared Mac the other repository's listener stays online throughout.
+# On a shared Mac even a versioned worker from the other repository blocks
+# setup. Its listener alone can stay online while preparation holds the slot.
+mkdir -p "$sandbox/.local/state/mf-job-slot"
+touch .shared-mac-slot
+start_process Worker "$PWD-moonframe/bin.2.338.2"
+if HOME="$sandbox" provision_mac_runner assert_offline 2>other.log; then exit 1; fi
+grep -F 'runner busy' other.log
+stop_child
+
+assert_exclusive() {
+  assert_offline || return 1
+  /usr/bin/python3 -IS -c '
+import fcntl, os, sys
+with open(os.path.expanduser("~/.local/state/mf-job-slot/lock"), "a") as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(0)
+    sys.exit("setup did not lock the job queue")'
+}
 start_process Listener "$PWD-moonframe/bin"
-provision_mac_runner assert_offline
+HOME="$sandbox" provision_mac_runner assert_exclusive
+unlink .shared-mac-slot
 kill -0 "$child"
 launchctl print "$target" >/dev/null
 stop_child

@@ -2,6 +2,8 @@
 # Run on macOS. Real processes, an isolated queue, no launchd or GitHub jobs.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=../guest-setup.sh
+source "$here/../guest-setup.sh"
 if launchctl print "gui/$(id -u)/com.moonframe.runner-exclusive" >/dev/null 2>&1; then
   echo "The old scheduler would react to the test workers. Stop it first." >&2
   exit 1
@@ -88,4 +90,21 @@ start bin fresh
 await_file fresh/admitted
 touch fresh/done
 wait "${pids[4]}"
-echo "Live handoff, FIFO, waiting and owner cancellation, stale owner and ancestry checks passed."
+
+# A second setup cannot get in. A job accepted after the idle check must
+# wait through preparation, even if preparation ultimately fails.
+during_setup() {
+  if with_mac_slot true 2>contender.log; then return 1; fi
+  grep -q 'runner queue busy' contender.log || return 1
+  start bin arriving
+  await_file arriving/log
+  [[ ! -e arriving/admitted && ! -s arriving/log ]] || return 1
+  touch preparation-finished
+  return 1
+}
+if HOME="$root" with_mac_slot during_setup; then exit 1; fi
+[[ -e preparation-finished ]]
+await_file arriving/admitted
+touch arriving/done
+wait "${pids[5]}"
+echo "Live handoff, FIFO, cancellation, stale owner, ancestry and setup exclusion checks passed."

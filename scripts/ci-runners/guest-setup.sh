@@ -18,6 +18,27 @@ find_xcode() {
   return 1
 }
 
+# Hold the same lock job-slot.py takes to enqueue a worker. The shell keeps
+# fd 9 open until setup returns, even after Python exits. Close it for the
+# callback so tools it starts cannot keep the queue locked after setup.
+with_mac_slot() {
+  /usr/bin/python3 -IS -c '
+import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit("runner queue busy, run setup again when idle")' || return 1
+  "$@" 9>&-
+} 9>>"$HOME/.local/state/mf-job-slot/lock"
+
+# An admitted worker has already released the queue lock. Check for it
+# under the lock, including when a runner update has renamed bin.
+mac_runner_idle() {
+  local status=0
+  pgrep -f '[b]in([.][^/]+)?/Runner[.]Worker' >/dev/null || status=$?
+  [[ "$status" == 1 ]]
+}
+
 # svc.sh records the LaunchAgent plist path in .service. Disable it across
 # logins, then wait for both launchd and this runner's remaining processes.
 # Runs in the runner's directory. A shared Mac keeps the other repository's
@@ -27,14 +48,14 @@ stop_mac_runner() {
   # Runner updates can change bin into bin.<version>.
   # shellcheck disable=SC2001 # The replacement needs the matched character.
   own="^$(sed 's/[][\\.*^$+?(){}|]/\\&/g' <<<"$PWD")/bin([.][^/]+)?/Runner[.](Listener|Worker)" || return 1
-  if pgrep -f '[b]in/Runner[.]Worker' >/dev/null; then
+  if ! mac_runner_idle; then
     echo "runner busy, run setup again when idle" >&2
     return 1
   fi
   launchctl disable "$target" || return 1
   services="$(launchctl list | awk '{print $3}')" || return 1
   if grep -Fxq "${target##*/}" <<<"$services"; then
-    if pgrep -f '[b]in/Runner[.]Worker' >/dev/null; then
+    if ! mac_runner_idle; then
       launchctl enable "$target" || return 1
       echo "runner became busy, run setup again when idle" >&2
       return 1
@@ -52,9 +73,17 @@ stop_mac_runner() {
   return 1
 }
 
+provision_mac_runner() {
+  if [[ -f .shared-mac-slot ]]; then
+    with_mac_slot prepare_offline_runner "$@"
+  else
+    prepare_offline_runner "$@"
+  fi
+}
+
 # Run preparation only while offline. A failed attempt can be retried with
 # the agent already unloaded.
-provision_mac_runner() {
+prepare_offline_runner() {
   local plist label domain target
   plist="$(cat .service)" || return 1
   label="$(plutil -extract Label raw "$plist")" || return 1

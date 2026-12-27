@@ -221,6 +221,10 @@ any missing listener. It leaves running jobs alone. Run it again after
 replacing a runner or its hook, especially when updating Moonframe. Sheprd's
 setup preserves slot enforcement via the runner's `.shared-mac-slot` marker.
 
+On a shared Mac, `setup` locks the queue before checking for active workers.
+If either repository is building, rerun setup when idle. A job arriving on
+the other listener during Xcode preparation waits until setup returns.
+
 The queue in `~/.local/state/mf-job-slot/workers.json` records worker PIDs and
 start times in arrival order. Waiters sleep until earlier workers exit, including
 post-job cleanup. The next arrival drops stale entries left by cancellations
