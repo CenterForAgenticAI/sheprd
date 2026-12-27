@@ -3,9 +3,18 @@
 # No retries in any profile: AGENTS.md asks for flaky tests to be fixed, not
 # hidden.
 
+[test-groups]
+windows-credential-manager = { max-threads = 1 }
+
 [profile.default]
 failure-output = "immediate-final"
 retries        = 0
+
+# Windows shares one credential store per logon. The fixture's mutex
+# protects Cargo test threads, but nextest runs them in separate processes.
+[[profile.default.overrides]]
+filter = 'test(/^credential_manager::tests::/)'
+test-group = 'windows-credential-manager'
 
 [profile.ci]
 failure-output = "immediate-final"
