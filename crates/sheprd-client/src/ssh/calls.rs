@@ -54,6 +54,8 @@ fn feature(file: &str) -> String {
 
 /// What came of asking for a command, as far as is known when it is handed out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Windows OpenSSH shares no connection, so there every outcome is unknown.
+#[cfg_attr(not(any(unix, test)), allow(dead_code))]
 pub(crate) enum Outcome {
     /// It runs on a shared connection that is up.
     Connected,
