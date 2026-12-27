@@ -28,6 +28,8 @@ const AWAY: Duration = Duration::from_secs(90);
 /// How often a checkout is looked up again while the daemon stands in for
 /// Sheprd. Several computers may spend one account's GitHub quota so.
 const REFRESH: Duration = Duration::from_secs(10 * 60);
+/// How soon a checkout that changed during its lookup is looked up again.
+const RETRY: Duration = Duration::from_secs(5);
 /// How long the daemon's last finished lookup keeps its badges live.
 const LIVE: Duration = Duration::from_secs(20 * 60);
 
@@ -108,22 +110,25 @@ fn place(workspace: &Workspace) -> Place {
     )
 }
 
-/// The checkout to look up next: one never looked up, else the one looked
-/// up longest ago, once `refresh` has passed.
-fn due<'a>(
-    places: &'a [Place],
-    looked: &HashMap<Place, Instant>,
-    refresh: Duration,
-    now: Instant,
-) -> Option<&'a Place> {
+/// The checkout to look up now: one never looked up, else the one due
+/// longest by `next`.
+fn due<'a>(places: &'a [Place], next: &HashMap<Place, Instant>, now: Instant) -> Option<&'a Place> {
     places
         .iter()
-        .min_by_key(|place| looked.get(*place))
-        .filter(|place| {
-            looked
-                .get(*place)
-                .is_none_or(|at| now.saturating_duration_since(*at) >= refresh)
-        })
+        .min_by_key(|place| next.get(*place))
+        .filter(|place| next.get(*place).is_none_or(|due| now >= *due))
+}
+
+/// How long after `result` its checkout is looked up again; `None` when
+/// pacing or a backoff held the lookup back, so it was not made.
+fn wait(result: &Lookup, refresh: Duration) -> Option<Duration> {
+    match result {
+        Ok(Err(Failure::RateLimited | Failure::GitHubPending)) => None,
+        // A commit, branch switch, or changed remote ends the old answer
+        // without asking GitHub.
+        Ok(Err(Failure::Gone)) => Some(RETRY),
+        _ => Some(refresh),
+    }
 }
 
 type Lookup = Result<Result<Option<PullRequest>, Failure>, tokio::task::JoinError>;
@@ -131,7 +136,7 @@ type Lookup = Result<Result<Option<PullRequest>, Failure>, tokio::task::JoinErro
 /// Incremental prefetch: at most one checkout per tick, shared with on-demand
 /// reads. Publish only against the current boot, folder and branch identity.
 pub(crate) async fn badges(state: crate::web::Shared) {
-    let mut looked: HashMap<Place, Instant> = HashMap::new();
+    let mut next_due: HashMap<Place, Instant> = HashMap::new();
     let mut probe = 0_usize;
     let mut tick = tokio::time::interval(PACE);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -151,9 +156,9 @@ pub(crate) async fn badges(state: crate::web::Shared) {
         if places.is_empty() {
             continue;
         }
-        looked.retain(|known, _| places.contains(known));
+        next_due.retain(|known, _| places.contains(known));
         let refresh = if state.github.enabled { TTL } else { REFRESH };
-        let wanted = due(&places, &looked, refresh, Instant::now()).cloned();
+        let wanted = due(&places, &next_due, Instant::now()).cloned();
         // Sheprd marks uncommitted changes while it is here.
         probe %= places.len();
         let probed = state
@@ -180,12 +185,8 @@ pub(crate) async fn badges(state: crate::web::Shared) {
         };
         let (found, dirty) = tokio::join!(found, dirty);
         if let Some((place, result)) = &found {
-            // A lookup held back by pacing or a backoff was not made.
-            if !matches!(
-                result,
-                Ok(Err(Failure::RateLimited | Failure::GitHubPending))
-            ) {
-                looked.insert(place.clone(), Instant::now());
+            if let Some(wait) = wait(result, refresh) {
+                next_due.insert(place.clone(), Instant::now() + wait);
             }
             if matches!(result, Ok(Ok(_))) {
                 mark(&state.github.upkeep.read, Instant::now());
@@ -218,6 +219,8 @@ pub(crate) async fn badges(state: crate::web::Shared) {
                 .retain(|entry| listed(&entry.workspace_id, &entry.cwd, &entry.branch));
             next.absent
                 .retain(|entry| listed(&entry.workspace_id, &entry.cwd, &entry.branch));
+            next.uncommitted
+                .retain(|entry| listed(&entry.workspace_id, &entry.cwd, &entry.branch));
             if let Some((place, result)) = &found
                 && listed(&place.0, &place.1, &place.2)
             {
@@ -238,11 +241,30 @@ pub(crate) async fn badges(state: crate::web::Shared) {
 }
 
 /// Whether the checkout at `cwd` has uncommitted changes, untracked files
-/// included; `None` when Git cannot say.
+/// included; `None` when Git cannot say, or would run a filter command the
+/// checkout's own config names: nobody asked for this read.
 fn uncommitted(cwd: &Path) -> Option<bool> {
+    if own_filters(cwd)? {
+        return None;
+    }
     super::super::local::git(cwd, &["status", "--porcelain", "--untracked-files=normal"])
         .ok()
         .map(|status| !status.is_empty())
+}
+
+/// Whether the checkout's own config, not the user's, defines content
+/// filters, which `git status` runs on changed files.
+fn own_filters(cwd: &Path) -> Option<bool> {
+    let config =
+        super::super::local::git(cwd, &["config", "--null", "--show-scope", "--list"]).ok()?;
+    // Each setting is its scope, then its key and value.
+    let mut fields = config.split('\0');
+    while let (Some(scope), Some(setting)) = (fields.next(), fields.next()) {
+        if matches!(scope, "local" | "worktree") && setting.starts_with("filter.") {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 fn record_uncommitted(badges: &mut PullRequests, (id, cwd, branch): &Place, dirty: bool) {

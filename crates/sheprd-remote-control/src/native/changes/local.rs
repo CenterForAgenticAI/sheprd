@@ -468,6 +468,8 @@ fn command(cwd: &Path, args: &[&str]) -> Command {
         // Paths are literal, never patterns, and the user's colors, diff
         // tools, and conversions stay out of what is parsed.
         .args(["-c", "core.quotepath=off", "-c", "color.ui=false"])
+        // A checkout's own config must not name a program these reads run.
+        .args(["-c", "core.fsmonitor=false"])
         .args(["--no-optional-locks", "--literal-pathspecs"])
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")

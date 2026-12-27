@@ -1,8 +1,8 @@
 //! A window's side of host reports: each SSH device with a fresh report
 //! shows its checkouts' pull requests from it, under a view of their own,
-//! and its own lookups stop until the report goes stale. A checkout the
-//! report does not answer yet records nothing, so it reads as not looked
-//! up rather than as having no pull request.
+//! and this computer stops asking about them until the report goes stale. A
+//! checkout the report does not answer records nothing there, and shows what
+//! this computer's own lookups find, when an account here can read it.
 
 use super::HostPullRequests;
 use crate::{
@@ -94,6 +94,8 @@ impl SheprdWindow {
                 }
                 continue;
             };
+            let own = self.own_pr_view(index);
+            changed |= self.menu.pr_cache.stand_behind(&view, own);
             let answers = self.reported_answers(index, &view.origin, &report.shown);
             // Unchanged answers are copied again only when the shared store
             // evicted some of them for other devices', and once per report:

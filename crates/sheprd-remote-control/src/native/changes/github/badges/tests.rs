@@ -64,17 +64,22 @@ fn new_checkouts_come_first_and_the_rest_wait_their_turn() {
     let places: Vec<Place> = ["a", "b", "c"]
         .map(|id| (id.into(), format!("/{id}"), "main".into()))
         .into();
-    let mut looked = HashMap::from([
-        (places[0].clone(), now),
-        (places[1].clone(), now + Duration::from_secs(1)),
-    ]);
-    assert_eq!(due(&places, &looked, REFRESH, now), Some(&places[2]));
-    looked.insert(places[2].clone(), now + Duration::from_secs(2));
-    assert_eq!(due(&places, &looked, REFRESH, now), None);
-    assert_eq!(
-        due(&places, &looked, REFRESH, now + REFRESH),
-        Some(&places[0])
-    );
+    let later = |seconds| now + Duration::from_secs(seconds);
+    let mut next = HashMap::from([(places[0].clone(), later(1)), (places[1].clone(), later(2))]);
+    assert_eq!(due(&places, &next, now), Some(&places[2]));
+    next.insert(places[2].clone(), later(3));
+    assert_eq!(due(&places, &next, now), None);
+    assert_eq!(due(&places, &next, later(3)), Some(&places[0]));
+}
+
+#[test]
+fn a_checkout_that_changed_is_looked_up_again_soon() {
+    // A commit ends the cached answer without asking GitHub.
+    assert_eq!(wait(&Ok(Err(Failure::Gone)), REFRESH), Some(RETRY));
+    assert_eq!(wait(&Ok(Ok(None)), REFRESH), Some(REFRESH));
+    assert_eq!(wait(&Ok(Err(Failure::GitHubScope)), REFRESH), Some(REFRESH));
+    assert_eq!(wait(&Ok(Err(Failure::RateLimited)), REFRESH), None);
+    assert_eq!(wait(&Ok(Err(Failure::GitHubPending)), REFRESH), None);
 }
 
 #[test]
@@ -92,6 +97,30 @@ fn a_lookup_replaces_its_own_badge_and_a_failed_one_keeps_it() {
     assert_eq!(badges.absent.len(), 1);
     record(&mut badges, &place, &Ok(Err(Failure::GitHubSignIn)));
     assert!(badges.absent.is_empty() && !badges.stands());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_checkouts_own_config_runs_no_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("repo");
+    std::fs::create_dir(&cwd).unwrap();
+    let ran = dir.path().join("ran");
+    let git = |args: &[&str]| super::super::super::local::git(&cwd, args).unwrap();
+    git(&["init", "-b", "main"]);
+    std::fs::write(cwd.join("file"), "one").unwrap();
+    git(&["add", "file"]);
+    let program = format!("touch '{}'; cat", ran.display());
+    git(&["config", "core.fsmonitor", &program]);
+    assert_eq!(uncommitted(&cwd), Some(true));
+    assert!(!ran.exists(), "fsmonitor ran");
+
+    std::fs::write(cwd.join(".gitattributes"), "file filter=own\n").unwrap();
+    git(&["config", "filter.own.clean", &program]);
+    // Changed content is what Git would filter.
+    std::fs::write(cwd.join("file"), "two").unwrap();
+    assert_eq!(uncommitted(&cwd), None);
+    assert!(!ran.exists(), "the filter ran");
 }
 
 #[test]

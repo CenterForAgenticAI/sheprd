@@ -61,7 +61,11 @@ pub struct Cache {
     pub(super) active: Vec<Input>,
     pub(super) scope: Option<(u64, u64, String)>,
     pub(super) token: Option<crate::Tokens>,
+    /// Whose lookups run.
     pub(super) view: View,
+    /// The reported view the menus read instead, while the device reports
+    /// its own and an account here fills in what it leaves out.
+    shown: Option<View>,
     pub(super) batch: BatchSize,
     pub(super) next_scan: Option<Instant>,
     /// No window of this cache is in front, so routine refreshes wait longer.
@@ -162,6 +166,7 @@ impl Cache {
         }
         self.scope = None;
         self.token = None;
+        self.shown = None;
         self.view = View::default();
         self.cursor = 0;
     }
@@ -214,14 +219,47 @@ impl Cache {
     /// requests ([`Self::report`]), in place of lookups: nothing is asked
     /// of GitHub for it, and the menus read its reported answers.
     pub fn show_reported(&mut self, view: View) -> bool {
-        if self.scope.is_none() && self.token.is_none() && self.view == view {
+        if self.scope.is_none() && self.token.is_none() && self.shown.is_none() && self.view == view
+        {
             return false;
         }
         self.suspend();
         self.scope = None;
         self.token = None;
+        self.shown = None;
         self.view = view;
         true
+    }
+
+    /// Has the menus read `view`, the selected device's reported answers,
+    /// while lookups under [`Self::scope`] go on for the checkouts it does
+    /// not answer; `None` reads those lookups alone.
+    pub fn fill_in(&mut self, view: Option<View>) -> bool {
+        if self.shown == view {
+            return false;
+        }
+        self.shown = view;
+        true
+    }
+
+    /// Has `reported` show `own`'s answers for the checkouts its device's
+    /// report leaves out. Whether that changed.
+    pub fn stand_behind(&mut self, reported: &View, own: Option<View>) -> bool {
+        self.store
+            .try_borrow_mut()
+            .is_ok_and(|mut store| store.stand_behind(reported, own))
+    }
+
+    /// The view the menus read.
+    fn reading(&self) -> &View {
+        self.shown.as_ref().unwrap_or(&self.view)
+    }
+
+    /// Whether the device itself answers `input`, so nothing is asked here.
+    fn reported(&self, store: &Store, input: &Input) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|view| store.answered(view, input).is_some())
     }
 
     /// Replaces `view`'s answers with what its device reported: each
@@ -360,6 +398,7 @@ impl Cache {
                 break;
             }
             if !self.active.contains(&input)
+                && !self.reported(&store, &input)
                 && !store.asking(&self.view, &input)
                 && !self.queue.contains(&input)
                 && store
@@ -427,6 +466,9 @@ impl Cache {
         while batch.len() < self.batch.0.max(1)
             && let Some(input) = self.queue.pop_front()
         {
+            if self.reported(&store, &input) {
+                continue;
+            }
             // A hidden repository's branches wait with it, without asking.
             if let Some((until, message)) = store.hidden_for(&self.view, &input, now) {
                 store.record(&self.view, input, None, Some(message), (now, until));
@@ -687,7 +729,7 @@ impl Cache {
     pub fn holds<'a>(&self, view: &View, mut inputs: impl Iterator<Item = &'a Input>) -> bool {
         self.store
             .try_borrow()
-            .is_ok_and(|store| inputs.all(|input| store.entry(view, input).is_some()))
+            .is_ok_and(|store| inputs.all(|input| store.answered(view, input).is_some()))
     }
 
     /// Pure cache read of one checkout's lookup, local checkouts included:
@@ -696,13 +738,13 @@ impl Cache {
     pub fn lookup(&self, input: &Input) -> Option<(Option<PullRequest>, Option<String>)> {
         let store = self.store.try_borrow().ok()?;
         store
-            .entry(&self.view, input)
+            .entry(self.reading(), input)
             .map(|entry| (store.value(entry).cloned(), entry.message.clone()))
     }
 
     /// Pure cache read by lookup key, for the merged worktree cleanup.
     pub fn get(&self, input: &Input) -> Option<Ref<'_, PullRequest>> {
-        self.peek_input(&self.view, input)
+        self.peek_input(self.reading(), input)
     }
 
     /// Pure cache read: opening a menu cannot launch Git, HTTPS or daemon requests.
@@ -712,10 +754,10 @@ impl Cache {
             view.loading = true;
             return;
         };
-        if let Some(entry) = store.entry_mut(&self.view, input) {
+        if let Some(entry) = store.entry_mut(self.reading(), input) {
             entry.used = now;
         }
-        if let Some(entry) = store.entry(&self.view, input) {
+        if let Some(entry) = store.entry(self.reading(), input) {
             view.value = store.value(entry).cloned();
             view.message = entry.message.clone();
             view.checked = Some(entry.checked);
