@@ -442,8 +442,8 @@ sealed class MarkdownBlock {
                                     if (nextItem != null && (nextItem.ordered == first.ordered || nextItem.indent > first.indent)) i++ else break
                                 }
                                 (cur.startsWith(" ") || cur.startsWith("\t")) && items.isNotEmpty() && parseFence(cur) == null -> {
-                                    val prev = items.removeLast()
-                                    items.add(prev.copy(text = prev.text + "\n" + cur.trim()))
+                                    val prev = items.last()
+                                    items[items.lastIndex] = prev.copy(text = prev.text + "\n" + cur.trim())
                                     i++
                                 }
                                 else -> break
@@ -586,8 +586,9 @@ sealed class MarkdownBlock {
                 }
             }
             cells.add(cur.toString())
-            if (cells.firstOrNull()?.isBlank() == true) cells.removeFirst()
-            if (cells.lastOrNull()?.isBlank() == true) cells.removeLast()
+            // JDK 21 binds removeFirst and removeLast to List methods added in Android API 35.
+            if (cells.firstOrNull()?.isBlank() == true) cells.removeAt(0)
+            if (cells.lastOrNull()?.isBlank() == true) cells.removeAt(cells.lastIndex)
             return cells.map { it.trim().replace("\\|", "|") }
         }
     }
