@@ -271,11 +271,21 @@ pub(crate) fn run(
         })
         .context("failed to spawn PTY output reader thread")?;
 
+    let shutdown = sheprd_client::signals::ShutdownWatcher::install_mask(
+        sheprd_client::signals::ShutdownMask::WITHOUT_INTERRUPT,
+    )
+    .ok();
     let mut raw_guard = RawModeGuard::enter()?;
     let mut prefix_sm = PrefixStateMachine::new(prefix);
     let mut stdin_buf = [0u8; STDIN_BUF_SIZE];
 
     let outcome_result: Result<AttachOutcome> = 'attach: loop {
+        if shutdown
+            .as_ref()
+            .is_some_and(sheprd_client::signals::ShutdownWatcher::requested)
+        {
+            break Ok(AttachOutcome::Detached);
+        }
         match status_rx.try_recv() {
             Ok(ReaderStatus::Exited { code, signal }) => {
                 break Ok(AttachOutcome::SessionEnded(format_exit_notice(

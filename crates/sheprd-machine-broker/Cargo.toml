@@ -33,6 +33,9 @@ thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber = { features = ["fmt"], workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2.workspace = true
 objc2-foundation = { features = ["NSRunLoop"], workspace = true }

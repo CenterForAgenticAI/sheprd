@@ -20,6 +20,7 @@ use std::{
 
 #[cfg(target_os = "macos")]
 mod phone;
+mod signals;
 
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
@@ -215,7 +216,7 @@ fn cmd_serve(args: &[String]) -> Result<(), String> {
     }
     tracing::info!(socket = %handle.socket_path().display(), "Machine broker listening");
 
-    let _http_handle = if let Some(addr_raw) = opts.mcp_http.as_deref() {
+    let http_handle = if let Some(addr_raw) = opts.mcp_http.as_deref() {
         let bind: SocketAddr = addr_raw
             .parse()
             .map_err(|_| format!("invalid --mcp-http address: {addr_raw}"))?;
@@ -233,22 +234,10 @@ fn cmd_serve(args: &[String]) -> Result<(), String> {
         None
     };
 
-    #[cfg(target_os = "macos")]
-    {
-        // Pump the main run loop so `sheprd-vm` XPC replies delivered on
-        // `DispatchQueue::main()` are processed while worker threads serve sockets.
-        let run_loop = objc2_foundation::NSRunLoop::mainRunLoop();
-        loop {
-            run_loop.run();
-        }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        loop {
-            std::thread::park();
-        }
-    }
+    signals::wait_for_shutdown();
+    drop(http_handle);
+    handle.shutdown();
+    Ok(())
 }
 
 /// Where the MCP client works: the names it was started with, else those of

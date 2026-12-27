@@ -106,6 +106,12 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
             )
             .ok()
     };
+    #[cfg(not(test))]
+    let shutdown = sheprd_client::signals::ShutdownWatcher::install()
+        .inspect_err(|error| tracing::warn!(%error, "Shutdown signal watcher not installed"))
+        .ok();
+    #[cfg(test)]
+    let shutdown: Option<sheprd_client::signals::ShutdownWatcher> = None;
     let mut core: Option<Core> = None;
     let mut sheprd_daemon: Option<DaemonClient> = None;
     let mut next_connect = Instant::now();
@@ -113,7 +119,14 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
     let mut heard = Heard::<()>::default();
     let mut seen = String::new();
     loop {
-        std::thread::sleep(TICK);
+        if let Some(watcher) = shutdown.as_ref() {
+            if let Some(signal) = watcher.wait_timeout(TICK) {
+                tracing::info!(%signal, "Received shutdown signal; stopping");
+                return Ok(());
+            }
+        } else {
+            std::thread::sleep(TICK);
+        }
         if gone.removed(&app, Instant::now()) {
             // Nothing will start the app again, so nothing would ever remove
             // the service: a removed app leaves no daemon behind.

@@ -53,6 +53,10 @@ const LINUX_FALLBACK_POLL: Duration = Duration::from_millis(20);
 
 thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
+    /// Set when an OS termination signal (`SIGINT`/`SIGTERM`/`SIGHUP`) began
+    /// shutdown, so unsaved-editor confirmation prompts do not block exit.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    static SIGNAL_QUITTING: Cell<bool> = const { Cell::new(false) };
     /// Set while saves/shutdowns hold the quit back, so a second quit does not
     /// start a second wait.
     #[cfg(target_os = "linux")]
@@ -62,6 +66,14 @@ thread_local! {
     /// forever.
     #[cfg(target_os = "linux")]
     static LEAVING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Marks the active shutdown as signal-initiated so AppKit's
+/// `applicationShouldTerminate:` does not block on unsaved-editor prompts.
+#[cfg(target_os = "macos")]
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn mark_signal_quit() {
+    SIGNAL_QUITTING.set(true);
 }
 
 /// A draft can change during a long machine shutdown. If it holds the
@@ -95,6 +107,21 @@ pub(super) fn install(cx: &mut App) {
 /// [`SHUTDOWN_GRACE`] to complete ACPI shutdown) before calling `cx.quit()`.
 #[cfg(target_os = "linux")]
 pub(crate) fn request_quit(cx: &mut App) {
+    begin_quit(cx, true);
+}
+
+/// Gracefully drains any running Linux KVM guests in response to an OS
+/// termination signal (`SIGINT`/`SIGTERM`/`SIGHUP`), then quits without
+/// holding exit behind unsaved-editor prompts.
+#[cfg(target_os = "linux")]
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn request_signal_quit(cx: &mut App) {
+    SIGNAL_QUITTING.set(true);
+    begin_quit(cx, false);
+}
+
+#[cfg(target_os = "linux")]
+fn begin_quit(cx: &mut App, check_editors: bool) {
     let running = vm::running();
     if running.is_empty() || LEAVING.get() {
         cx.quit();
@@ -110,7 +137,8 @@ pub(crate) fn request_quit(cx: &mut App) {
         WAITING.set(false);
         LEAVING.set(true);
         waiter.update(|cx| {
-            if !hold_for_editors(cx) {
+            let skip_editors = !check_editors || SIGNAL_QUITTING.get();
+            if skip_editors || !hold_for_editors(cx) {
                 cx.quit();
             }
         });
@@ -180,8 +208,9 @@ extern "C-unwind" fn should_terminate(
     _: Sel,
     _: &AnyObject,
 ) -> NSApplicationTerminateReply {
-    // Dock and system termination requests bypass the app's Quit action.
-    if vm::app().is_some_and(|app| app.update(hold_for_editors)) {
+    // Dock and system termination requests bypass the app's Quit action,
+    // except signal-initiated shutdown which must not hang on a modal prompt.
+    if !SIGNAL_QUITTING.get() && vm::app().is_some_and(|app| app.update(hold_for_editors)) {
         NSApplicationTerminateReply::TerminateCancel
     } else {
         NSApplicationTerminateReply::TerminateNow
