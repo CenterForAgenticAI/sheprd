@@ -50,6 +50,8 @@ ASSERTION = re.compile(
     r"|\bXCTAssert\w*|\bXCTFail\b|\bXCTUnwrap\b|#expect\b|#require\b|\bassert\w*\s*[({]|\bfail\("
 )
 FUNCTION = re.compile(r"\b(?:fn|func|fun)\s+(`[^`]+`|\w+)")
+# Attributes carry a test's cases and the values they expect.
+ATTRIBUTE = re.compile(r"^(?:#!?\[|@[\w.:]+)", re.MULTILINE)
 TEST_MARK = re.compile(r"#\[(?:\w+::)*test\b|#\[(?:rstest|test_case)\b|@Test\b")
 # Ways to keep a test's name and assertions but not run them.
 WEAKENING = re.compile(
@@ -106,35 +108,59 @@ def code_lines(text):
     return [line for line in lines if line and not line.startswith("//")]
 
 
-def inserted(old, new):
-    """The lines `new` adds, in place: one moved to another test is added there."""
+def edits(old, new):
+    """The lines `new` removes and adds, in place: a moved line is both."""
+    removed, added = [], []
     matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
-    return [line for tag, _, _, start, end in matcher.get_opcodes() if tag != "equal" for line in new[start:end]]
+    for tag, start, end, new_start, new_end in matcher.get_opcodes():
+        if tag != "equal":
+            removed += old[start:end]
+            added += new[new_start:new_end]
+    return removed, added
 
 
-def checks(lines):
-    """Every check in `lines`, whole: one can span lines, with the value it wants on another."""
+def closing(text, end):
+    """Where the bracket at `end` closes; the end of `text` when it never does,
+
+    so that any later change is held. Without a bracket there, `end` itself.
+    """
+    if text[end:end + 1] not in ("(", "[", "{"):
+        return end
+    depth, quoted = 0, False
+    while end < len(text):
+        char = text[end]
+        if quoted and char == "\\":
+            end += 1
+        elif char == '"':
+            quoted = not quoted
+        elif not quoted and text.startswith("//", end):
+            # A bracket or quote in a comment closes nothing.
+            newline = text.find("\n", end)
+            if newline < 0:
+                break
+            end = newline
+        elif not quoted and char in "([{":
+            depth += 1
+        elif not quoted and char in ")]}":
+            depth -= 1
+            if depth == 0:
+                return end + 1
+        end += 1
+    return len(text)
+
+
+def whole(pattern, lines):
+    """Everything `pattern` starts in `lines`, to its closing bracket's line.
+
+    A check or an attribute can span lines, with the value it wants on another.
+    """
     text = "\n".join(lines)
     found = Counter()
-    for match in ASSERTION.finditer(text):
+    for match in pattern.finditer(text):
         start = text.rfind("\n", 0, match.start()) + 1
-        end = match.end() - 1 if text[match.end() - 1] in "({" else match.end()
-        depth, quoted = 0, False
-        while end < len(text):
-            char = text[end]
-            if quoted and char == "\\":
-                end += 1
-            elif char == '"':
-                quoted = not quoted
-            elif not quoted and char in "([{":
-                depth += 1
-            elif not quoted and char in ")]}":
-                depth -= 1
-            end += 1
-            if depth <= 0 and not quoted:
-                break
+        bracket = match.end() - 1 if text[match.end() - 1] in "([{" else match.end()
         # To the end of its last line, for what is chained to it.
-        stop = text.find("\n", end)
+        stop = text.find("\n", closing(text, bracket))
         found["".join(text[start:stop if stop >= 0 else len(text)].split())] += 1
     return found
 
@@ -144,18 +170,22 @@ def file_reasons(path, before, after):
     new = code_lines(after)
     old = code_lines(before or "")
     reasons = []
-    if weak := next((line for line in inserted(old, new) if WEAKENING.search(line)), None):
+    removed, added = edits(old, new)
+    if weak := next((line for line in added if WEAKENING.search(line)), None):
         reasons.append(f"{path} may skip or loosen a test: `{weak[:120]}`")
+    # The rest compares what a file has, not where: moving a check or an
+    # attribute can take it from the test it belongs to.
+    if moved := next((line for line in added if line in removed and any(
+            pattern.search(line) for pattern in (ASSERTION, ATTRIBUTE, FUNCTION, WEAKENING))), None):
+        reasons.append(f"{path} moves `{moved[:120]}`")
     gone = Counter(FUNCTION.findall("\n".join(old))) - Counter(FUNCTION.findall("\n".join(new)))
     if gone:
         reasons.append(f"{path} no longer has `{next(iter(gone))}`")
     if len(TEST_MARK.findall("\n".join(new))) < len(TEST_MARK.findall("\n".join(old))):
         reasons.append(f"{path} has fewer tests")
-    # Attributes carry a test's cases and the values they expect.
-    attributes = Counter(line for line in old if line.startswith(("#[", "@"))) - Counter(new)
-    if attributes:
-        reasons.append(f"{path} changes or removes `{next(iter(attributes))[:120]}`")
-    if changed := checks(old) - checks(new):
+    if changed := whole(ATTRIBUTE, old) - whole(ATTRIBUTE, new):
+        reasons.append(f"{path} changes or removes `{next(iter(changed))[:120]}`")
+    if changed := whole(ASSERTION, old) - whole(ASSERTION, new):
         reasons.append(f"{path} changes or removes a check: `{next(iter(changed))[:120]}`")
     return reasons
 

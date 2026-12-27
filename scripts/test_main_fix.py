@@ -124,6 +124,32 @@ class ReviewTest(unittest.TestCase):
         self.base = self.commit()
         self.assert_held(self.reasons(text=cases.replace("(1, 3)", "(1, 4)")), "changes or removes `#[case")
 
+    def test_changed_cases_over_several_lines_wait(self):
+        for mark, path in (("#[case(\n    1,\n    3,\n)]", TESTS),
+                           ("@Test(arguments: [\n    1,\n    3,\n])", "ios/SheprdRemoteTests/ATests.swift")):
+            with self.subTest(path):
+                cases = BEFORE.replace("#[test]", mark)
+                self.write(path, cases)
+                self.base = self.commit()
+                self.assert_held(self.reasons(path, cases.replace("    3,\n", "    4,\n", 1)), "changes or removes `")
+                self.assert_held(self.reasons(path, cases.replace("    3,\n", "", 1)), "changes or removes `")
+
+    def test_a_check_with_a_bracket_or_quote_in_a_comment_is_read_whole(self):
+        for comment in ("// 1) first", '// the "last', "// {"):
+            with self.subTest(comment):
+                text = BEFORE.replace("wait(limit),", f"wait(limit), {comment}")
+                self.write(TESTS, text)
+                self.base = self.commit()
+                self.assert_held(self.reasons(text=text.replace("        3,", "        4,")), "a check")
+
+    def test_a_check_moved_to_another_test_waits(self):
+        other = "#[test]\nfn other() {\n    run();\n    assert!(ready());\n}\n"
+        self.write(TESTS, BEFORE + other)
+        self.base = self.commit()
+        self.write(TESTS, BEFORE.replace("    let", "    assert!(ready());\n    let") + other.replace(
+            "    assert!(ready());\n", ""))
+        self.assert_held(self.reasons(), "moves `assert!(ready());`")
+
     def test_a_deleted_moved_or_linked_test_waits(self):
         (self.root / TESTS).unlink()
         self.assert_held(self.reasons(), "deleted")

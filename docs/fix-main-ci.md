@@ -26,6 +26,7 @@ Only a commit whose every check passed, and only when, against `main`:
   fixtures, scripts, workflows, or test runner settings;
 - no function or test is gone, and every existing check is still there as it
   was, including a value written in it, and every attribute, such as a case;
+- no check, attribute or function moved to another place;
 - nothing added can skip a test: `#[ignore]`, `#[cfg]`, `#[should_panic]`,
   `XCTSkip`, `@Ignore`, retries, any `return`, and the like, even when
   moved from another test;
