@@ -15,7 +15,7 @@ use crate::{
     broker,
     bucket::Outcome,
     hub::{Accepted, Hub, Registration, invitations::Reading},
-    metrics::{Kind, Listen, Offense, Refused},
+    metrics::{Arrival, HandshakeFailure, Kind, Listen, Offense, Refusal, Refused, Stage},
     splice::{Peer, splice},
     web_share::{INCOMING_WEB, encode_visitor},
     wire::{
@@ -23,10 +23,16 @@ use crate::{
         Message, Parse, Request, Status,
     },
 };
-use quinn::{Connection, Endpoint, RecvStream, SendStream, ServerConfig, TransportConfig, VarInt};
+use quinn::{
+    Connection, ConnectionError, Endpoint, RecvStream, SendStream, ServerConfig, TransportConfig,
+    VarInt,
+};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tls::Identity;
-use tokio::{sync::broadcast::error::RecvError, time::timeout};
+use tokio::{
+    sync::broadcast::error::RecvError,
+    time::{Instant, timeout},
+};
 
 /// How long a new stream has to send its request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -58,7 +64,7 @@ pub async fn run(endpoint: Endpoint, hub: Arc<Hub>) {
     while let Some(incoming) = endpoint.accept().await {
         // A banned address is refused before any work, even a retry.
         if hub.is_banned(incoming.remote_address().ip()) {
-            hub.metrics.refuse(Refused::Banned);
+            hub.metrics.refuse(Some(Kind::Quic), Refused::Banned);
             incoming.refuse();
             continue;
         }
@@ -82,11 +88,17 @@ pub async fn run(endpoint: Endpoint, hub: Arc<Hub>) {
         match hub.allow_connect(address) {
             Outcome::Allowed => {}
             Outcome::Limited => {
+                hub.metrics
+                    .signals
+                    .arrived(Kind::Quic, Arrival::RateLimited);
                 hub.offend(address, Offense::Limited);
                 incoming.refuse();
                 continue;
             }
             Outcome::Full => {
+                hub.metrics
+                    .signals
+                    .arrived(Kind::Quic, Arrival::RateLimited);
                 incoming.refuse();
                 continue;
             }
@@ -98,7 +110,7 @@ pub async fn run(endpoint: Endpoint, hub: Arc<Hub>) {
         // The connection's base windows, from the buffer budget: when that
         // is spent, the relay takes no more connections.
         let Some(base) = hub.reserve_buffer(address, window::base_cost()) else {
-            hub.metrics.refuse(Refused::Total);
+            hub.metrics.refuse_buffer();
             incoming.refuse();
             continue;
         };
@@ -106,9 +118,16 @@ pub async fn run(endpoint: Endpoint, hub: Arc<Hub>) {
         // Subscribed before the handshake, so a ban during it is not missed.
         let mut notices = hub.ban_notices();
         tokio::spawn(async move {
-            let Ok(connection) = incoming.await else {
-                return;
+            let started = Instant::now();
+            let connection = match incoming.await {
+                Ok(connection) => connection,
+                Err(error) => {
+                    let failure = handshake_failure(&error);
+                    let signals = &hub.metrics.signals;
+                    return signals.handshake(started.elapsed(), Some(failure));
+                }
             };
+            hub.metrics.signals.handshake(started.elapsed(), None);
             if hub.is_banned(address) {
                 close_banned(&connection, &hub, address);
                 return;
@@ -135,6 +154,21 @@ pub async fn run(endpoint: Endpoint, hub: Arc<Hub>) {
             }
             drop((permit, base));
         });
+    }
+}
+
+/// Why a QUIC handshake failed, by kind alone: the error's own text may
+/// repeat what the peer sent.
+fn handshake_failure(error: &ConnectionError) -> HandshakeFailure {
+    match error {
+        ConnectionError::TimedOut => HandshakeFailure::Timeout,
+        ConnectionError::ApplicationClosed(_)
+        | ConnectionError::LocallyClosed
+        | ConnectionError::Reset => HandshakeFailure::Closed,
+        ConnectionError::CidsExhausted
+        | ConnectionError::ConnectionClosed(_)
+        | ConnectionError::TransportError(_)
+        | ConnectionError::VersionMismatch => HandshakeFailure::Transport,
     }
 }
 
@@ -184,6 +218,7 @@ async fn stream(
         Ok(Err(Unread::Closed)) => return,
         // A slow network is not evidence of abuse.
         Err(_) => {
+            hub.metrics.signals.timed_out(Stage::Request);
             return reply_and_end(&mut send, Status::Malformed).await;
         }
     };
@@ -213,6 +248,7 @@ async fn stream(
             // out of buffer budget turns dials away before any listener
             // hears of them.
             let Some(widened) = window.widen(&hub) else {
+                hub.metrics.signals.refused(Refusal::BufferFull);
                 return reply_and_end(&mut send, Status::Busy).await;
             };
             let signed = wire::dial_signed(&exported, &route);
@@ -339,6 +375,7 @@ async fn publish_static(
         Ok(Ok(body)) => body,
         Ok(Err(_)) => return,
         Err(_) => {
+            hub.metrics.signals.timed_out(Stage::StaticUpload);
             return reply_and_end(&mut send, Status::Timeout).await;
         }
     };
@@ -541,6 +578,7 @@ async fn listen(
                 };
                 // Dropping the acceptance sender reports Busy.
                 let Some(widened) = window.widen(&hub) else {
+                    hub.metrics.signals.refused(Refusal::BufferFull);
                     continue;
                 };
                 let connection = connection.clone();

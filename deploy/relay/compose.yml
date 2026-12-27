@@ -19,6 +19,11 @@ services:
     environment:
       RELAY_BEHIND_PROXY: "1"
       RELAY_METRICS: "${RELAY_METRICS:-0.0.0.0:9090}"
+      # That address is the container's, published below on the host's
+      # loopback only. It asks for the metrics token .env names; with none,
+      # it refuses every scrape unless .env has
+      # RELAY_METRICS_UNAUTHENTICATED=1. Neither is set here: that would
+      # override .env.
       # The name WebSocket proofs must cover; without it the fallback is off.
       RELAY_PUBLIC_HOST: ${RELAY_DOMAIN:?set RELAY_DOMAIN}
       # Clients reach QUIC on 443, mapped to the container's 8443.
@@ -33,12 +38,15 @@ services:
       RELAY_QUIC_IDENTITY_DIR: /quic
     ports:
       - "443:8443/udp"
-      # /metrics stays on the host. Scrape it locally, through an SSH
-      # tunnel, or over a private network with RELAY_METRICS_TOKEN set.
+      # This port stays on the host: scrape it locally or through an SSH
+      # tunnel. From elsewhere, scrape https://RELAY_DOMAIN/metrics, which
+      # exists once a metrics token is set (README.md, Monitoring).
       - "127.0.0.1:9090:9090"
     volumes:
       - ./bans:/bans:ro
       - ./quic:/quic
+      # The metrics token, for RELAY_METRICS_TOKEN_FILE=/metrics/token.
+      - ./metrics:/metrics:ro
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

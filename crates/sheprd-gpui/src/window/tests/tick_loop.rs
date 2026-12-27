@@ -49,14 +49,23 @@ fn ticking_resumes_after_a_tick_lands_on_a_busy_window(cx: &mut gpui::TestAppCon
 fn quiet_windows_poll_less_and_typing_restores_frame_rate() {
     use crate::window::construct::poll_interval;
     let now = std::time::Instant::now();
-    let frame = Duration::from_millis(16);
-    let quiet = Duration::from_millis(32);
-    assert_eq!(poll_interval(true, false, None, now), frame);
-    assert_eq!(poll_interval(false, false, Some(now), now), quiet);
-    assert_eq!(poll_interval(true, true, None, now), quiet);
-    assert_eq!(poll_interval(true, true, Some(now), now), frame);
+    let poll = |active, visible, input, render| {
+        poll_interval(active, visible, input, render, now).as_millis()
+    };
+    assert_eq!(poll(true, true, None, None), 48);
+    assert_eq!(poll(false, true, None, None), 96);
+    assert_eq!(poll(false, false, Some(now), Some(now)), 150);
+    assert_eq!(poll(true, true, Some(now), None), 16);
+    assert_eq!(poll(true, true, None, Some(now)), 16);
+    assert_eq!(poll(false, true, None, Some(now)), 32);
     assert_eq!(
-        poll_interval(true, true, Some(now), now + Duration::from_secs(6)),
-        quiet
+        poll_interval(
+            true,
+            true,
+            Some(now),
+            Some(now),
+            now + Duration::from_secs(6)
+        ),
+        Duration::from_millis(48)
     );
 }

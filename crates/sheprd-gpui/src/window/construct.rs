@@ -19,23 +19,44 @@ use std::time::{Duration, Instant};
 
 const FRAME: Duration = Duration::from_millis(16);
 
-/// Input events and GPUI animations have their own wakeups. Poll external
-/// work less often in a background or still window, keeping typing responsive.
+/// Input and a steady stream of output stay responsive. Quiet windows wait
+/// longer between mailbox checks. GPUI dispatches input and animation itself.
 pub(super) fn poll_interval(
     active: bool,
-    reduced: bool,
+    visible: bool,
     last_input: Option<Instant>,
+    last_render: Option<Instant>,
     now: Instant,
 ) -> Duration {
-    if active && (!reduced || crate::window::lifecycle::reasserts(last_input, now)) {
+    if !visible {
+        return Duration::from_millis(150);
+    }
+    let drawing = last_render
+        .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_millis(150));
+    if active && (drawing || crate::window::lifecycle::reasserts(last_input, now)) {
         FRAME
-    } else {
+    } else if drawing {
         Duration::from_millis(32)
+    } else if active {
+        Duration::from_millis(48)
+    } else {
+        Duration::from_millis(96)
     }
 }
 
 impl SheprdWindow {
-    /// Runs [`Self::tick`] about once per frame, for as long as the view lives.
+    /// A cached body may not render at all while hidden. Stop capture on
+    /// the next lease or poll, then redraw once to resubscribe on return.
+    pub(crate) fn observe_visibility(window: &mut Window, cx: &Context<Self>) -> Subscription {
+        cx.observe_window_visibility(window, |view, _, window, cx| {
+            view.window_visible = window.is_visible();
+            if view.window_visible {
+                view.redraw_terminal(cx);
+            }
+        })
+    }
+
+    /// Runs [`Self::tick`] at the current activity rate, for as long as the view lives.
     pub(super) fn tick_every_frame(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         let timer = cx.background_executor().clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -46,11 +67,13 @@ impl SheprdWindow {
                 // a nested run loop: skip that tick, and stop only once the
                 // view is gone.
                 interval = match this.update_in(cx, |this, window, cx| {
+                    crate::redraw::tick(cx, Instant::now());
                     this.tick(window, cx);
                     poll_interval(
                         window.is_window_active(),
-                        cx.reduce_motion(),
+                        window.is_visible(),
                         this.last_input,
+                        this.last_body_render,
                         Instant::now(),
                     )
                 }) {
@@ -157,6 +180,7 @@ impl SheprdWindow {
         let space_progress = Self::observe_space_progress(cx);
         let project_groups = Self::observe_project_groups(cx);
         let prefix_interceptor = Self::intercept_prefix(window, cx);
+        let visibility = Self::observe_visibility(window, cx);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             this.active = window.is_window_active();
             if this.active {
@@ -209,6 +233,7 @@ impl SheprdWindow {
             _sidebar_invalidation: sidebar_invalidation,
             _space_progress: space_progress,
             _terminal_focus: terminal_focus,
+            _visibility: visibility,
             _window_closed: window_closed,
             _worktree_notes: worktree_notes,
             activation_deadline: None,
@@ -317,6 +342,7 @@ impl SheprdWindow {
             kept_worktree_done: Vec::new(),
             key_layout: prefix::current_layout,
             key_press: function_keys::current_press,
+            last_body_render: None,
             last_input: None,
             last_pointer: None,
             last_queued_options: None,
@@ -456,6 +482,7 @@ impl SheprdWindow {
             viewport_width: 0.,
             wake: endpoint::WakeClock::now(),
             wheel: WheelAccumulator::default(),
+            window_visible: window.is_visible(),
             workspace_drag: None,
             worktree_origins: Default::default(),
             worktree_script: None,
@@ -509,6 +536,7 @@ impl SheprdWindow {
                                 .any(|endpoint| endpoint.connection.has_update())
                                 || this.group_terminals_updated()
                             {
+                                crate::redraw::tick(cx, Instant::now());
                                 this.tick(window, cx);
                             }
                         })

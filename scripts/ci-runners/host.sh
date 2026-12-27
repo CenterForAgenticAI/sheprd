@@ -125,7 +125,9 @@ status() {
   # svc.sh stop unloads the macOS agent, so an unlisted runner is stopped.
   runner="$(tart exec "$vm" /bin/bash -c '
     if [[ "$(uname -s)" == Darwin ]]; then
-      launchctl list | awk "/actions\.runner\./ { print (\$1 == \"-\") ? \"stopped\" : \"running\"; found = 1 } END { if (!found) print \"stopped\" }"
+      # A shared guest also lists the runner of the other repository.
+      label="$(basename "$(cat ~/actions-runner/.service)" .plist)"
+      launchctl list | awk -v label="$label" "\$3 == label { print (\$1 == \"-\") ? \"stopped\" : \"running\"; found = 1 } END { if (!found) print \"stopped\" }"
     else
       systemctl is-active "$(cat ~/actions-runner/.service)" 2>/dev/null | sed "s/^inactive$/stopped/; s/^active$/running/"
     fi' 2>/dev/null || echo unreachable)"
@@ -133,7 +135,7 @@ status() {
   hook="$(tart exec "$vm" /bin/bash -c '
     cd ~/actions-runner 2>/dev/null && grep -q "^ACTIONS_RUNNER_HOOK_JOB_STARTED=" .env 2>/dev/null ||
       { echo "NO job hook"; exit 0; }
-    pid="$(pgrep -f "bin/Runner\.Listener" | head -1)"
+    pid="$(pgrep -f "^$PWD/bin[^/]*/Runner\.Listener" | head -1)"
     [[ -n "$pid" ]] || { echo "job hook set"; exit 0; }
     if [[ "$(uname -s)" == Darwin ]]; then
       started="$(date -j -f "%a %b %d %T %Y" "$(ps -o lstart= -p "$pid")" +%s)" changed="$(stat -f %m .env)"

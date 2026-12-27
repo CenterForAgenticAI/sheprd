@@ -1,7 +1,13 @@
-//! Cumulative caps, evaluated before dispatch. Only turn count is known in advance.
+//! Caps, evaluated before dispatch. Only turn count is known in advance. Plan
+//! caps compare with what the whole account used, not this task alone.
+use super::plan::View;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{CommandId, TurnEnd, TurnSummary, thread::ThreadId};
-use std::collections::VecDeque;
+use sheprd_usage::{
+    model::{Kind, countdown},
+    recent::Reading,
+};
+use std::{borrow::Cow, collections::VecDeque, time::SystemTime};
 
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -9,6 +15,25 @@ pub(super) struct Limits {
     turns: Option<u64>,
     tokens: Option<u64>,
     seconds: Option<u64>,
+    /// Percent of each plan window used. Left out when unset, so a version
+    /// without plan caps still reads the ledgers it can honor, and stops
+    /// rather than ignore a cap it does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weekly: Option<u64>,
+}
+
+/// A plan window a cap applies to.
+struct Meter {
+    kind: Kind,
+    used: u64,
+    cap: u64,
+    /// `None` once the window reset, when `used` says nothing of the new one.
+    resets: Option<String>,
+    over: bool,
 }
 
 impl Limits {
@@ -23,10 +48,19 @@ impl Limits {
                 "turns" => &mut caps.turns,
                 "tokens" => &mut caps.tokens,
                 "seconds" => &mut caps.seconds,
+                "plan" => &mut caps.plan,
+                "session" => &mut caps.session,
+                "weekly" => &mut caps.weekly,
                 _ => return None,
             };
+            let percent = matches!(key, "plan" | "session" | "weekly");
+            let value = if percent {
+                value.strip_suffix('%').unwrap_or(value)
+            } else {
+                value
+            };
             let value = value.parse().ok()?;
-            if value == 0 || slot.replace(value).is_some() {
+            if value == 0 || (percent && value > 100) || slot.replace(value).is_some() {
                 return None;
             }
         }
@@ -39,6 +73,9 @@ impl Limits {
             (&mut next.turns, other.turns),
             (&mut next.tokens, other.tokens),
             (&mut next.seconds, other.seconds),
+            (&mut next.plan, other.plan),
+            (&mut next.session, other.session),
+            (&mut next.weekly, other.weekly),
         ] {
             if let Some(n) = new {
                 if slot.is_none_or(|old| old > n) {
@@ -49,6 +86,69 @@ impl Limits {
         }
         *self = next;
         true
+    }
+
+    pub(super) fn plan(&self) -> bool {
+        self.plan.or(self.session).or(self.weekly).is_some()
+    }
+
+    /// The cap on a window. One set for it alone goes before `plan`, which
+    /// covers the plan's own windows but not a limit of a single model.
+    fn cap(&self, kind: &Kind) -> Option<u64> {
+        match kind {
+            Kind::Session => self.session.or(self.plan),
+            Kind::Weekly => self.weekly.or(self.plan),
+            Kind::Daily | Kind::Monthly => self.plan,
+            Kind::Named(_) => None,
+        }
+    }
+
+    fn meters(&self, reading: &Reading, now: SystemTime) -> Vec<Meter> {
+        reading
+            .windows
+            .iter()
+            .filter_map(|window| {
+                let cap = self.cap(&window.kind)?;
+                let used = window.percent().into();
+                let reset = window.resets_at.is_some_and(|at| at <= now);
+                Some(Meter {
+                    kind: window.kind.clone(),
+                    used,
+                    cap,
+                    resets: window
+                        .resets_in(now)
+                        .filter(|_| !reset)
+                        .map(|left| format!(", resets in {}", countdown(left))),
+                    over: !reset && used >= cap,
+                })
+            })
+            .collect()
+    }
+
+    /// Why these plan caps cannot be judged, if they cannot.
+    pub(super) fn unreadable(&self, plan: &View) -> Option<String> {
+        let reading = match plan {
+            View::Known(reading) => reading,
+            View::Unknown(why) => return Some(why.clone()),
+            View::Unread => return None,
+        };
+        let own = reading
+            .windows
+            .iter()
+            .any(|window| !matches!(window.kind, Kind::Named(_)));
+        (!own).then(|| format!("{} reports no plan limits", reading.provider.name()))
+    }
+
+    /// The capped windows the plan does not report. Claude leaves out a
+    /// session none has started, so a missing one counts as unused.
+    fn absent(&self, reading: &Reading) -> impl Iterator<Item = String> {
+        [(self.session, Kind::Session), (self.weekly, Kind::Weekly)]
+            .into_iter()
+            .filter_map(|(cap, kind)| {
+                let reported = reading.windows.iter().any(|window| window.kind == kind);
+                let cap = cap.filter(|_| !reported)?;
+                Some(format!("{} not reported / {cap}%", kind.title()))
+            })
     }
 }
 
@@ -100,6 +200,37 @@ impl Account {
 
     pub(super) fn enabled(&self) -> bool {
         self.limits.is_some() || self.paused
+    }
+
+    pub(super) fn limits_plan(&self) -> bool {
+        self.limits.is_some_and(|limits| limits.plan())
+    }
+
+    /// How each capped plan window stands, for `/budget`.
+    fn plan_line(&self, plan: &View) -> String {
+        let Some(limits) = self.limits.filter(Limits::plan) else {
+            return String::new();
+        };
+        let text = match (limits.unreadable(plan), plan) {
+            (Some(why), _) => format!("not known, {why}"),
+            (None, View::Known(reading)) => limits
+                .meters(reading, SystemTime::now())
+                .into_iter()
+                .map(|meter| {
+                    let title = meter.kind.title();
+                    let (used, cap) = (meter.used, meter.cap);
+                    match meter.resets {
+                        Some(resets) => format!("{title} {used}% / {cap}%{resets}"),
+                        None if meter.over => format!("{title} {used}% / {cap}%"),
+                        None => format!("{title} limit {cap}%"),
+                    }
+                })
+                .chain(limits.absent(reading))
+                .collect::<Vec<_>>()
+                .join(" · "),
+            (None, _) => "read before the next prompt".into(),
+        };
+        format!("\nPlan used: {text}")
     }
 
     pub(super) fn summary(&self) -> serde_json::Value {
@@ -202,7 +333,7 @@ impl Account {
         u.unknown_tokens = u.unknown_tokens.saturating_add(1);
     }
 
-    pub(super) fn report(&self, policy: &impl BudgetPolicy) -> String {
+    pub(super) fn report(&self, policy: &Caps) -> String {
         let state = match policy.pause_reason(self) {
             Some(why) => format!("paused ({why}). Use /budget extend, set, resume or off"),
             None if self.enabled() => "active".into(),
@@ -212,7 +343,7 @@ impl Account {
         let l = self.limits.unwrap_or_default();
         let u = &self.usage;
         format!(
-            "Task budget {state}\nThread {} · {} turns / {} ({} delegated) · {} ms / {} seconds · {} pending or unconfirmed · {} interrupted\nTokens: {} reported + {} estimated / {} · {} turns unknown. Cost: {} estimated micro-USD · {} turns unknown.",
+            "Task budget {state}\nThread {} · {} turns / {} ({} delegated) · {} ms / {} seconds · {} pending or unconfirmed · {} interrupted\nTokens: {} reported + {} estimated / {} · {} turns unknown. Cost: {} estimated micro-USD · {} turns unknown.{}",
             self.thread,
             u.turns,
             limit(l.turns),
@@ -226,7 +357,8 @@ impl Account {
             limit(l.tokens),
             u.unknown_tokens,
             u.estimated_usd_micros,
-            u.unknown_cost
+            u.unknown_cost,
+            self.plan_line(&policy.plan)
         )
     }
 }
@@ -234,34 +366,62 @@ impl Account {
 /// A replacement policy can make different decisions about partial telemetry
 /// without changing reservation, persistence or delivery.
 pub(super) trait BudgetPolicy {
-    fn pause_reason(&self, account: &Account) -> Option<&'static str>;
+    fn pause_reason(&self, account: &Account) -> Option<Cow<'static, str>>;
 }
 
-pub(super) struct Caps;
+pub(super) struct Caps {
+    pub(super) plan: View,
+}
+
 impl BudgetPolicy for Caps {
-    fn pause_reason(&self, account: &Account) -> Option<&'static str> {
+    fn pause_reason(&self, account: &Account) -> Option<Cow<'static, str>> {
         if account.paused {
-            return Some("manual pause");
+            return Some("manual pause".into());
         }
         let caps = account.limits?;
         let u = &account.usage;
         if caps.turns.is_some_and(|n| u.turns >= n) {
-            return Some("turn limit");
+            return Some("turn limit".into());
         }
         if let Some(limit) = caps.tokens {
             if u.unknown_tokens > 0 {
-                return Some("token usage unknown, choose limits without tokens");
+                return Some("token usage unknown, choose limits without tokens".into());
             }
             if u.reported_tokens.saturating_add(u.estimated_tokens) >= limit {
-                return Some("token limit");
+                return Some("token limit".into());
             }
         }
         if let Some(limit) = caps.seconds {
             if u.interrupted > 0 {
-                return Some("duration unknown, choose limits without seconds");
+                return Some("duration unknown, choose limits without seconds".into());
             }
             if u.duration_ms / 1000 >= limit {
-                return Some("time limit");
+                return Some("time limit".into());
+            }
+        }
+        if caps.plan() {
+            if let Some(why) = caps.unreadable(&self.plan) {
+                return Some(
+                    format!("plan usage unknown, {why}. Choose limits without the plan").into(),
+                );
+            }
+            if let View::Known(reading) = &self.plan
+                && let Some(meter) = caps
+                    .meters(reading, SystemTime::now())
+                    .into_iter()
+                    .find(|meter| meter.over)
+            {
+                return Some(
+                    format!(
+                        "plan limit, {} {} at {}% of a {}% cap{}",
+                        reading.provider.name(),
+                        meter.kind.title().to_lowercase(),
+                        meter.used,
+                        meter.cap,
+                        meter.resets.unwrap_or_default()
+                    )
+                    .into(),
+                );
             }
         }
         None

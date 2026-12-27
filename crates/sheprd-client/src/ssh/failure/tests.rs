@@ -386,3 +386,25 @@ fn idle_child() -> Command {
     command.args(["-n", "31", "127.0.0.1"]);
     command
 }
+
+/// `relay-connect` names a refused local network on a line of its own,
+/// having asked the permission itself; the same words inside another line,
+/// as a server's text would carry them, are not that line.
+#[test]
+fn relay_connect_naming_the_refused_local_network_is_the_permission() {
+    let line = crate::relay_host::LOCAL_NETWORK_REFUSED;
+    let allowed = || LocalNetworkAccess::Allowed;
+    let classify = |stderr: &str| {
+        SshFailure::classify_with(Some(255), stderr.as_bytes(), |_| Vec::new(), allowed)
+    };
+    assert_eq!(
+        classify(&format!(
+            "{line}\r\nrelay-connect: could not connect: No route to host\n"
+        )),
+        SshFailure::LocalNetworkDenied
+    );
+    assert_eq!(
+        classify(&format!("debug1: remote said {line}\n")),
+        SshFailure::Other
+    );
+}

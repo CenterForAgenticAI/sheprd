@@ -28,7 +28,7 @@ pub(crate) use file_links::{FileLink, hold_editor_quit};
 mod find;
 mod flash;
 pub(crate) use commands::run_window_command;
-pub(crate) use flash::Flash;
+pub(crate) use flash::{Flash, FlashAction};
 pub(crate) use zen::slide_start;
 mod function_keys;
 pub(crate) mod history;
@@ -139,6 +139,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) _space_progress: Subscription,
     /// Clears `chrome_region` when the terminal takes focus back.
     pub(crate) _terminal_focus: Subscription,
+    pub(crate) _visibility: Subscription,
     /// Lists again the tabs carried off to a window that closed.
     pub(crate) _window_closed: Subscription,
     /// Another window may edit a note this one shows.
@@ -339,6 +340,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) key_layout: fn(u16) -> Option<prefix::KeyChars>,
     /// The key code and Shift of the key being handled, from AppKit's event.
     pub(crate) key_press: fn() -> Option<(u16, bool)>,
+    pub(crate) last_body_render: Option<std::time::Instant>,
     /// When this window last forwarded user input; gates re-claiming a frame another client sized.
     pub(crate) last_input: Option<std::time::Instant>,
     /// The last pointer position over the panes, so a move event that did not move is not use.
@@ -593,6 +595,7 @@ pub(crate) struct SheprdWindow {
     /// Tells a sleep from the clocks, so connections are checked on waking.
     pub(crate) wake: endpoint::WakeClock,
     pub(crate) wheel: WheelAccumulator,
+    pub(crate) window_visible: bool,
     /// A press on a workspace row that may lift it for reordering.
     pub(crate) workspace_drag: Option<sidebar::WorkspaceDrag>,
     /// Cached worktree task context files (`herdr/context.json`) for checkouts
@@ -614,16 +617,16 @@ pub(crate) struct SurfaceSignal {
 }
 
 impl SheprdWindow {
-    /// Redraws for a surface-only update. Notifying this view instead would
-    /// also invalidate the cached sidebar, rebuilding every row for a frame
-    /// whose rows did not change.
+    /// Redraw the surface while leaving cached sidebar rows alone.
     pub(crate) fn redraw_terminal(&mut self, cx: &mut Context<Self>) {
+        crate::redraw::count(cx, "request.surface");
         self.surface_signal.update(cx, |_, cx| cx.notify());
     }
 
     /// A window-wide change also invalidates both cached regions.
     pub(crate) fn invalidate_sidebar(cx: &mut Context<Self>) -> Subscription {
         cx.observe_self(|this, cx| {
+            crate::redraw::count(cx, "request.window");
             if this.hosted {
                 this.redraw_terminal(cx);
             }
@@ -964,9 +967,7 @@ impl SheprdWindow {
         self.poll_library(cx);
         self.poll_automations(cx);
         self.poll_remote_updates(window, cx);
-        if self.update_system_load() {
-            cx.notify();
-        }
+        self.poll_system_load(cx);
         self.poll_mods(window, cx);
         let network_quality = crate::network_quality::poll(self.config.show_network_quality, cx);
         if network_quality != self.network_quality_seen {

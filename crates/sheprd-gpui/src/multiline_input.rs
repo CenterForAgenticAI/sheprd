@@ -46,9 +46,11 @@ pub struct MultilineInput {
     theme: Theme,
     /// The width the last paint wrapped at, for sizing the next frame.
     wrap_width: Option<Pixels>,
-    /// What the last paint shaped: one entry per logical line, for clicks,
-    /// the input method, and scrolling.
+    /// What was last shaped, by a paint or for the input method: one entry
+    /// per logical line, for clicks, the input method, and scrolling.
     lines: Option<Vec<LineShape>>,
+    /// The text or font changed since `lines` was shaped.
+    lines_stale: bool,
     bounds: Option<Bounds<Pixels>>,
     scroll: Pixels,
     /// Edits and caret moves reveal the caret; wheel scrolling must not.
@@ -218,12 +220,14 @@ fn marked_runs(text: &str, marked: Range<usize>, base: &TextRun) -> Vec<TextRun>
     .collect()
 }
 
-/// Shape the whole text wrapped at `wrap_width`; one entry per logical line.
+/// Shape the whole text in `font`, wrapped at `wrap_width`; one entry per
+/// logical line. Callers pass the field's own face, not the window's
+/// default, so measured glyph widths match what the field draws.
 fn shape_lines(
     text: &str,
     text_color: u32,
     marked: Option<Range<usize>>,
-    font_size: f32,
+    font: &FontConfig,
     wrap_width: Pixels,
     window: &Window,
 ) -> Option<Vec<LineShape>> {
@@ -232,7 +236,7 @@ fn shape_lines(
     }
     let base = TextRun {
         len: text.len(),
-        font: window.text_style().font(),
+        font: font.font(),
         color: rgb(text_color).into(),
         background_color: None,
         underline: None,
@@ -245,7 +249,7 @@ fn shape_lines(
     let wrapped =
         window
             .text_system()
-            .shape_text(text.into(), px(font_size), &runs, Some(wrap_width), None);
+            .shape_text(text.into(), px(font.size), &runs, Some(wrap_width), None);
     let Ok(wrapped) = wrapped else {
         tracing::warn!("the chat composer's text failed to shape");
         return None;
@@ -338,6 +342,7 @@ impl MultilineInput {
             theme: Theme::default(),
             wrap_width: None,
             lines: None,
+            lines_stale: false,
             bounds: None,
             scroll: px(0.),
             reveal_caret: true,
@@ -375,6 +380,28 @@ impl MultilineInput {
             window,
         );
         self.font.line_height() * rows.clamp(1, MAX_VISIBLE) as f32
+    }
+
+    /// The scroll for `lines` in a field `height` tall: where it was, moved
+    /// to show the caret after an edit or caret move, within the text.
+    /// Respects wheel scrolling between edits. Takes the actual viewport,
+    /// as a width change's height may still be settling.
+    fn scroll_for(&self, lines: &[LineShape], height: Pixels) -> Pixels {
+        let line_height = self.font.line_height();
+        let visible = f32::from(height);
+        let mut scroll = f32::from(self.scroll);
+        if self.reveal_caret
+            && let Some(spot) = caret_position(lines, px(line_height), self.edit.cursor)
+        {
+            let y = f32::from(spot.y);
+            if y < scroll {
+                scroll = y;
+            } else if y + line_height > scroll + visible {
+                scroll = y + line_height - visible;
+            }
+        }
+        let max_scroll = (rows_total(lines) as f32 * line_height - visible).max(0.);
+        px(scroll.clamp(0., max_scroll))
     }
 
     /// The selected byte range, empty at the caret.
@@ -533,6 +560,7 @@ impl MultilineInput {
             return;
         }
         self.reveal_caret |= self.font != font;
+        self.lines_stale |= self.font != font;
         self.font = font;
         self.theme = theme;
         cx.notify();
@@ -541,6 +569,7 @@ impl MultilineInput {
     fn did_edit(&mut self, changed: bool, cx: &mut Context<Self>) {
         self.goal_x = None;
         self.reveal_caret = true;
+        self.lines_stale = true;
         if changed {
             cx.emit(Changed);
         }
@@ -749,7 +778,7 @@ fn paint_field(
         &input.edit.text,
         input.theme.foreground,
         input.edit.marked.clone(),
-        font_size,
+        &input.font,
         bounds.size.width,
         window,
     )
@@ -765,23 +794,8 @@ fn paint_field(
         cx.defer_in(window, |_, _, cx| cx.notify());
     }
 
-    // Respect wheel scrolling between edits. Use the actual viewport while
-    // a width change's height is settling, rather than assuming eight rows.
-    let total_rows = rows_total(&shape);
-    let visible = f32::from(bounds.size.height);
-    let max_scroll = (total_rows as f32 * line_height_f - visible).max(0.);
-    if std::mem::take(&mut input.reveal_caret)
-        && let Some(spot) = caret_position(&shape, line_height, input.edit.cursor)
-    {
-        let y = f32::from(spot.y);
-        let current = f32::from(input.scroll);
-        if y < current {
-            input.scroll = px(y);
-        } else if y + line_height_f > current + visible {
-            input.scroll = px(y + line_height_f - visible);
-        }
-    }
-    input.scroll = px(f32::from(input.scroll).clamp(0., max_scroll));
+    input.scroll = input.scroll_for(&shape, bounds.size.height);
+    input.reveal_caret = false;
     let scroll = input.scroll;
 
     // Registering with the window before painting lets the input method
@@ -835,7 +849,7 @@ fn paint_field(
             if !placeholder.is_empty() {
                 let run = TextRun {
                     len: placeholder.len(),
-                    font: window.text_style().font(),
+                    font: input.font.font(),
                     color: rgb(input.theme.muted).into(),
                     background_color: None,
                     underline: None,
@@ -885,7 +899,7 @@ fn paint_field(
                 let top = bounds.top() + spot.y - scroll;
                 let run = TextRun {
                     len: completion.len(),
-                    font: window.text_style().font(),
+                    font: input.font.font(),
                     color: rgb(input.theme.muted).into(),
                     background_color: None,
                     underline: None,
@@ -936,6 +950,7 @@ fn paint_field(
 
     input.bounds = Some(bounds);
     input.lines = Some(shape);
+    input.lines_stale = false;
 }
 
 #[cfg(test)]

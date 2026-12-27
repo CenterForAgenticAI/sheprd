@@ -193,6 +193,11 @@ pub(crate) struct Drawn {
 /// Prepared by the same bounded worker queue; code has no GPU texture.
 pub(crate) enum Output {
     Image(Drawn),
+    /// Keep only the layout dimensions while the lazy source reloads.
+    Evicted {
+        width: f32,
+        height: f32,
+    },
     /// Local blob cache missed; the pane must request `media_id` from the chat
     /// program via `Command::LoadMedia`.
     LazyMediaMiss {
@@ -201,38 +206,6 @@ pub(crate) enum Output {
     },
     Thumbnail(thumbnail::Preview),
     Code(Vec<Vec<crate::review::highlight::Span>>),
-}
-
-impl Output {
-    /// Bytes of its texture; code has none.
-    fn texture_bytes(&self) -> usize {
-        match self {
-            Self::Image(drawn) => drawn.texture.as_bytes(0).map_or(usize::MAX, |bytes| {
-                bytes.len().saturating_mul(drawn.texture.frame_count())
-            }),
-            Self::Thumbnail(preview) => preview
-                .image
-                .as_ref()
-                .as_ref()
-                .ok()
-                .and_then(|drawn| drawn.texture.as_bytes(0))
-                .map_or(0, |bytes| bytes.len()),
-            Self::Code(_) | Self::LazyMediaMiss { .. } => 0,
-        }
-    }
-
-    fn texture(self) -> Option<Arc<RenderImage>> {
-        match self {
-            Self::Image(drawn) => Some(drawn.texture),
-            Self::Thumbnail(preview) => preview
-                .image
-                .as_ref()
-                .as_ref()
-                .ok()
-                .map(|drawn| drawn.texture.clone()),
-            Self::Code(_) | Self::LazyMediaMiss { .. } => None,
-        }
-    }
 }
 
 /// What the view shows for a visual now.
@@ -726,7 +699,9 @@ impl Visuals {
                 Ok(drawn) => Shown::Ready(drawn),
                 Err(error) => Shown::Failed(error),
             },
-            Some(Ok(Output::Code(_))) | Some(Ok(Output::LazyMediaMiss { .. })) => Shown::Pending,
+            Some(Ok(Output::Evicted { .. } | Output::Code(_) | Output::LazyMediaMiss { .. })) => {
+                Shown::Pending
+            }
             Some(Err(error)) => Shown::Failed(error),
             None => Shown::Pending,
         }
@@ -735,7 +710,10 @@ impl Visuals {
     pub(crate) fn code(&self, id: VisualId) -> Option<&[Vec<crate::review::highlight::Span>]> {
         match self.items.get(&id)?.shown.as_ref()?.as_ref().ok()? {
             Output::Code(spans) => Some(spans),
-            Output::Image(_) | Output::Thumbnail(_) | Output::LazyMediaMiss { .. } => None,
+            Output::Image(_)
+            | Output::Evicted { .. }
+            | Output::Thumbnail(_)
+            | Output::LazyMediaMiss { .. } => None,
         }
     }
 

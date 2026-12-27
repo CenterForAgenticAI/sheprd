@@ -11,7 +11,7 @@ const WINDOW: Duration = Duration::from_secs(30);
 const MAX_QUERIES: usize = 128;
 const MAX_REPORTS: usize = 8;
 const SLOW_MS: u64 = 25;
-const HOT_MS: u64 = 100;
+const HOT: Duration = Duration::from_millis(100);
 const HOT_CALLS: u64 = 1_000;
 const LARGE_SCAN: i32 = 10_000;
 
@@ -72,8 +72,9 @@ pub struct Counters {
 #[derive(Default)]
 struct Work {
     calls: u64,
-    total_ms: u64,
-    peak_ms: u64,
+    /// Kept whole: runs under a millisecond add up too.
+    total: Duration,
+    peak: Duration,
     reported: bool,
 }
 
@@ -81,7 +82,7 @@ struct Work {
 pub struct Profile {
     store: &'static str,
     read_only: bool,
-    threshold_ms: u64,
+    threshold: Duration,
     start: Instant,
     reports: usize,
     work: HashMap<u64, Work>,
@@ -104,7 +105,7 @@ impl Profile {
         Self {
             store,
             read_only,
-            threshold_ms,
+            threshold: Duration::from_millis(threshold_ms),
             start: Instant::now(),
             reports: 0,
             work: HashMap::new(),
@@ -140,7 +141,6 @@ impl Profile {
         let mut hash = DefaultHasher::new();
         hash.write(sql.as_bytes());
         let id = hash.finish();
-        let ms = elapsed.as_millis().min(u128::from(u64::MAX)) as u64;
         let mut overflow = Work::default();
         let work = if self.work.len() < MAX_QUERIES {
             self.work.entry(id).or_default()
@@ -153,11 +153,11 @@ impl Profile {
             return;
         }
         work.calls += 1;
-        work.total_ms = work.total_ms.saturating_add(ms);
-        work.peak_ms = work.peak_ms.max(ms);
-        if ms < self.threshold_ms
+        work.total = work.total.saturating_add(elapsed);
+        work.peak = work.peak.max(elapsed);
+        if elapsed < self.threshold
             && scan < LARGE_SCAN
-            && work.total_ms < HOT_MS
+            && work.total < HOT
             && work.calls < HOT_CALLS
         {
             return;
@@ -165,11 +165,11 @@ impl Profile {
         let counts = counters();
         let runs = counts.runs.max(1);
         let scan_per_run = scan / runs;
-        let reason = if ms >= self.threshold_ms {
+        let reason = if elapsed >= self.threshold {
             "elapsed"
         } else if scan_per_run >= LARGE_SCAN {
             "scan"
-        } else if work.total_ms >= HOT_MS {
+        } else if work.total >= HOT {
             "total"
         } else if work.calls >= HOT_CALLS {
             "frequency"
@@ -184,10 +184,10 @@ impl Profile {
             query_id = %format_args!("{id:016x}"),
             sql = %shape(sql),
             reason,
-            elapsed_ms = ms,
+            elapsed_ms = millis(elapsed),
             calls = work.calls,
-            total_ms = work.total_ms,
-            peak_ms = work.peak_ms,
+            total_ms = millis(work.total),
+            peak_ms = millis(work.peak),
             scan_per_run,
             stmt_runs = runs,
             stmt_sorts = counts.sorts,
@@ -196,6 +196,10 @@ impl Profile {
             "SQLite query"
         );
     }
+}
+
+fn millis(time: Duration) -> u64 {
+    time.as_millis().try_into().unwrap_or(u64::MAX)
 }
 
 // Only fixed vocabulary reaches the log. Mask every other token, including
@@ -331,6 +335,18 @@ mod tests {
         log.record_at("slow", ms(25), 0, once, now + WINDOW);
         assert_eq!(log.reports, 1);
         assert_eq!(log.work.len(), 1);
+    }
+
+    #[test]
+    fn sql_runs_under_a_millisecond_add_up_to_the_total() {
+        let mut log = Profile::new("test", true, 25);
+        let now = log.start;
+        let run = Duration::from_micros(900);
+        for _ in 0..111 {
+            log.record_at("quick", run, 0, || panic!("99.9 ms so far"), now);
+        }
+        log.record_at("quick", run, 0, once, now);
+        assert_eq!(log.reports, 1);
     }
 
     #[test]

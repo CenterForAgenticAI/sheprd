@@ -27,7 +27,6 @@ chat-status-exited = 已退出
 chat-status-elapsed = { $status } · { $elapsed }
 chat-needs-input = 等待输入
 chat-header-actions = 聊天控件
-chat-watching = { $count } 个窗口正在查看
 chat-reconnecting = 正在重新连接…
 chat-show-chat = 聊天
 chat-jump-to-end = 滚动到最新消息
@@ -88,6 +87,9 @@ chat-files-copying = 正在拷贝文件，请等待附件就绪后再发送
 chat-prompt-too-long = 提示词超出了智能体接受的长度
 chat-select-less = 请减少要拷贝的文字
 chat-start-failed = 启动聊天失败：{ $error }
+chat-start-silent = { $agent } 未启动
+chat-start-silent-detail = 标签页中没有出现聊天。重试会打开新标签页。
+chat-start-retry = 重试
 chat-convert-failed = 未能将智能体移入聊天：{ $error }
 
 chat-input-awaiting-fit = 点击以适配智能体输入区

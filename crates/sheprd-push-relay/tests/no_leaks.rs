@@ -305,6 +305,19 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
         contains(&logged, "INVALID_ARGUMENT"),
         "the FCM capture works"
     );
+    let metrics = relay.metrics().render(NOW_S);
+    // Nor does a caller, an app, or a provider's own words reach the metrics.
+    for needle in [
+        "203.0.113.9",
+        "BadCollapseId",
+        "INVALID_ARGUMENT",
+        FIRST_APP,
+        SECOND_APP,
+        FIRST_ANDROID_APP,
+        SECOND_ANDROID_APP,
+    ] {
+        assert!(!metrics.contains(needle), "the metrics hold {needle}");
+    }
     for needle in [
         token.as_str(),
         second_token.as_str(),
@@ -317,6 +330,7 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
         second_fcm_sealed.as_str(),
     ] {
         assert!(!contains(&logged, needle), "the logs hold {needle}");
+        assert!(!metrics.contains(needle), "the metrics hold {needle}");
         for file in fs::read_dir(dir.path()).unwrap() {
             let file = file.unwrap();
             let bytes = fs::read(file.path()).unwrap();

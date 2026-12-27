@@ -21,8 +21,9 @@ use crate::{
     bucket::Throttle,
     guard::SLOW,
     hub::{Session, Window},
-    metrics::{Direction, End, Offense, Throttled},
+    metrics::{Direction, Dropped, End, Offense, Throttled},
 };
+use axum::body::Bytes;
 use peer::{Next, Sink, Source};
 use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
@@ -133,6 +134,10 @@ pub async fn splice(dialer: Peer, listener: Peer, session: Session, windows: [Op
     };
     settle(&session, &ledger);
     session.metrics().ended(end, session.started.elapsed());
+    session.metrics().signals.session_carried(
+        session.traffic.from_dialer.load(Relaxed),
+        session.traffic.from_listener.load(Relaxed),
+    );
     let _ = tokio::join!(
         timeout(CLOSE_TIMEOUT, to_dialer.finish(end, from_dialer)),
         timeout(CLOSE_TIMEOUT, to_listener.finish(end, from_listener)),
@@ -177,6 +182,7 @@ async fn pump(
                     Direction::FromDialer => session.dialer(),
                     Direction::FromListener => session.listener(),
                 };
+                metrics.signals.dropped(Dropped::Protocol);
                 session.hub_arc().offend(culprit, Offense::Malformed);
                 return End::Protocol;
             }
@@ -201,7 +207,12 @@ async fn pump(
                 metrics.throttled(Throttled::Total, wait);
             }
         }
-        if !to.send(bytes).await {
+        let (sent, waited) = send(to, bytes).await;
+        if waited {
+            metrics.signals.backpressure(direction);
+        }
+        if !sent {
+            metrics.signals.dropped(Dropped::PeerGone);
             // STOP_SENDING need not mean EOF in the other direction. Keep
             // polling the opposite pump (and revocation) for the last bytes.
             tokio::time::sleep(CLOSE_TIMEOUT).await;
@@ -209,8 +220,26 @@ async fn pump(
         }
         counter.fetch_add(length as u64, Relaxed);
         metrics.carried(direction, length);
+        if session.is_web() {
+            metrics.signals.web_carried(direction, length);
+        }
         heard();
     }
+}
+
+/// Sends `bytes`: whether they went, and whether the write had to wait for
+/// the peer to take what came before. A pause Tokio imposes on a busy task
+/// is not the peer's.
+async fn send(to: &mut Sink, bytes: Bytes) -> (bool, bool) {
+    let mut waited = false;
+    let mut sending = std::pin::pin!(to.send(bytes));
+    let sent = std::future::poll_fn(|cx| {
+        let turn = sending.as_mut().poll(cx);
+        waited |= turn.is_pending() && tokio::task::coop::has_budget_remaining();
+        turn
+    })
+    .await;
+    (sent, waited)
 }
 
 /// Charges each side for what it sent since the last charge, then notes

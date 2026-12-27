@@ -6,13 +6,14 @@ use super::{Answer, ClientShellSnapshot, DEADLINE, FolderCheckout, Lookup};
 use sheprd_client::{ConnectTarget, ScriptLimits};
 use sheprd_remote::teleport::Host;
 use sheprd_session::Worktree;
-use std::{collections::HashMap, sync::atomic::AtomicBool};
+use std::{collections::HashMap, time::Instant};
 
 const BATCH_SIZE: usize = 64;
 const MAX_PATH: usize = 4096;
 
 struct Check<'a> {
     cwd: &'a str,
+    identity: &'a Lookup,
     previous: Option<&'a sheprd_client::protocol::ClientShellWorktree>,
     current: Option<&'a str>,
 }
@@ -21,22 +22,37 @@ fn valid(path: &str) -> bool {
     path.starts_with('/') && path.len() <= MAX_PATH && !path.chars().any(char::is_control)
 }
 
+/// Whether an earlier recovery holds for a folder that was not checked again:
+/// it still has no answer, or Git itself names the recovered repository.
+pub(super) fn stands(kept: &FolderCheckout, identity: &Lookup) -> bool {
+    match identity {
+        Lookup::Unavailable => true,
+        Lookup::Ready(tree) => tree.as_ref().is_some_and(|tree| tree.key == kept.tree.key),
+    }
+}
+
+/// Folders the host did not check, as when `deadline` passed, keep what is
+/// `known` of them.
 pub(super) fn resolve(
     target: &ConnectTarget,
     folders: &[Answer],
     snapshot: Option<&ClientShellSnapshot>,
+    known: &HashMap<String, FolderCheckout>,
+    deadline: Instant,
 ) -> HashMap<String, FolderCheckout> {
     let Ok(host) = Host::new(target) else {
         return HashMap::new();
     };
-    resolve_with(folders, snapshot, |input| {
+    resolve_with(folders, snapshot, known, |input| {
         let mut output = Vec::new();
         let limits = ScriptLimits {
             idle: DEADLINE,
             output: (BATCH_SIZE * (MAX_PATH + 1)) as u64,
         };
-        host.stream(VERIFY, input, &mut output, limits, &AtomicBool::new(false))
-            .ok()?;
+        sheprd_remote::work::until(deadline, |stop| {
+            host.stream(VERIFY, input, &mut output, limits, stop)
+        })
+        .ok()?;
         String::from_utf8(output).ok()
     })
 }
@@ -44,6 +60,7 @@ pub(super) fn resolve(
 fn resolve_with(
     folders: &[Answer],
     snapshot: Option<&ClientShellSnapshot>,
+    known: &HashMap<String, FolderCheckout>,
     mut run: impl FnMut(&[u8]) -> Option<String>,
 ) -> HashMap<String, FolderCheckout> {
     let mut recovered = HashMap::new();
@@ -94,6 +111,7 @@ fn resolve_with(
             };
             Some(Check {
                 cwd,
+                identity: &answer.identity,
                 previous,
                 current,
             })
@@ -114,14 +132,17 @@ fn resolve_with(
                 input.push('\n');
             }
         }
-        let Some(output) = run(input.as_bytes()) else {
-            continue;
-        };
         // A blank line is a miss. Reject partial replies rather than applying
         // a later result to a different workspace.
-        if !output.ends_with('\n') || output.lines().count() != batch.len() {
+        let Some(output) = run(input.as_bytes())
+            .filter(|output| output.ends_with('\n') && output.lines().count() == batch.len())
+        else {
+            recovered.extend(batch.iter().filter_map(|check| {
+                let kept = known.get(check.cwd)?;
+                stands(kept, check.identity).then(|| (check.cwd.to_owned(), kept.clone()))
+            }));
             continue;
-        }
+        };
         for (check, key) in batch.iter().zip(output.lines()) {
             if !keys.contains(&key) || check.current.is_some_and(|expected| expected != key) {
                 continue;

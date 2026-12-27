@@ -110,7 +110,7 @@ impl Page {
             Self::RenamePane => fl!("menu-page-rename-pane"),
             Self::RenameTab => fl!("menu-page-rename-tab"),
             Self::RevokeDevice => fl!("menu-page-revoke-device"),
-            Self::ShareSession => fl!("menu-page-share-session"),
+            Self::ShareLive | Self::ShareSession => fl!("menu-page-share-session"),
             Self::ContinueShare => fl!("menu-page-continue-share"),
             Self::SpaceAutomations => fl!("menu-page-space-automations"),
             Self::SpaceGroupMenu => fl!("menu-page-space-group"),

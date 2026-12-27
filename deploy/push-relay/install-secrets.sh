@@ -59,8 +59,8 @@ fi
 }
 
 # The key before a rotation, so handles sealed to it still open, and the
-# token that turns on /dashboard and /metrics. Both are optional.
-for optional in relay-key-previous.pem dashboard-token; do
+# tokens that turn on /dashboard and /metrics. All are optional.
+for optional in relay-key-previous.pem dashboard-token metrics-token; do
   if [ -f "$dir/$optional" ]; then
     files+=("$optional")
   fi

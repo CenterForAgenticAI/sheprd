@@ -6,6 +6,7 @@
 //! exception is `ports all`, which keeps the Ports section's scan of this
 //! computer running for a minute (see `local_ports`).
 mod automation;
+mod calls;
 mod capacity;
 mod local_ports;
 mod mute;
@@ -43,6 +44,11 @@ pub(super) fn serve(
         HostOp::List => in_window(caller, cx, |view, _, cx| Response::Host {
             reply: Reply::Hosts {
                 hosts: view.control_hosts(cx),
+            },
+        }),
+        HostOp::Calls => in_window(caller, cx, |view, _, cx| Response::Host {
+            reply: Reply::Calls {
+                hosts: calls::by_host(sheprd_client::ssh_calls(), &view.control_hosts(cx)),
             },
         }),
         HostOp::Mute { host, muted } => in_window(caller, cx, |view, _, cx| {

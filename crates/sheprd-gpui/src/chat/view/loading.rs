@@ -11,18 +11,14 @@ use sheprd_client::protocol::{AgentStatus, PaneSurfacePane};
 use std::time::Duration;
 
 /// A small turning mark for work whose end is not known.
-pub(super) fn spinner(id: impl Into<ElementId>, size: f32, color: u32) -> AnyElement {
+/// Turns without rendering the chat again.
+pub(super) fn spinner(size: f32, color: u32) -> impl IntoElement {
     svg()
         .path("icons/refresh.svg")
         .size(px(size))
         .flex_none()
         .text_color(rgb(color))
-        .with_animation(
-            id,
-            Animation::new(crate::motion::duration(Duration::from_millis(900))).repeat(),
-            |icon, delta| icon.with_transformation(Transformation::rotate(percentage(delta))),
-        )
-        .into_any_element()
+        .with_timed_transformation(crate::motion::rotation(Duration::from_millis(900)))
 }
 
 /// How much of what is arriving is here, as a bar `width` wide.
@@ -219,7 +215,6 @@ impl SheprdWindow {
             Some(host) => fl!("chat-loading-connecting-remote", host = host),
             None => fl!("chat-loading-connecting"),
         };
-        let spin_id = ElementId::Name(format!("chat-loading-spin-{pane_id}").into());
         let root = match place {
             Place::At(_) => div().relative().size_full(),
             Place::Fill(_) => div().absolute().inset_0(),
@@ -251,7 +246,7 @@ impl SheprdWindow {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(spinner(spin_id, 15., theme.subtext()))
+                    .child(spinner(15., theme.subtext()))
                     .child(title),
             )
             .child(
@@ -301,3 +296,6 @@ impl SheprdWindow {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+mod tests;

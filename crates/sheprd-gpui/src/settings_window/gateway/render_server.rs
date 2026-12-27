@@ -177,6 +177,7 @@ impl SettingsWindow {
             .gap(px(12.))
             .child(ui::rows_card(theme, facts))
             .children(self.gateway_feedback(Place::Row(id), cx))
+            .children(self.render_gateway_address(r, cx))
             .child(if editing {
                 ui::card(theme)
                     .py(px(12.))

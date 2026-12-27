@@ -24,7 +24,13 @@ use secrecy::ExposeSecret as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sheprd_apns::{Outcome, Priority, Push, PushType};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{net::TcpStream, sync::Mutex};
 use tokio_rustls::TlsConnector;
 
@@ -155,6 +161,8 @@ pub fn outcome(status: u16, body: &[u8]) -> Outcome {
 /// Sends pushes through FCM HTTP v1 using one Google service account.
 pub struct FcmSender {
     connection: Mutex<Option<SendRequest<Full<Bytes>>>>,
+    /// Requests sent again, on a fresh connection or with a new token.
+    retries: Arc<AtomicU64>,
     tls: Arc<ClientConfig>,
     token: AccessToken,
 }
@@ -164,9 +172,16 @@ impl FcmSender {
         let tls = Arc::new(tls()?);
         Ok(Self {
             connection: Mutex::new(None),
+            retries: Arc::default(),
             token: AccessToken::new(account, Arc::clone(&tls)),
             tls,
         })
+    }
+
+    /// Counts the requests sent again within one push; it only goes up.
+    #[must_use]
+    pub fn retries(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.retries)
     }
 
     /// Sends `push` to Android `token` at `now_s`, within ten seconds.
@@ -180,6 +195,7 @@ impl FcmSender {
                 if matches!(outcome, Outcome::Rejected { status: 403, .. }) && !refreshed_auth {
                     self.token.invalidate().await;
                     refreshed_auth = true;
+                    self.retries.fetch_add(1, Ordering::Relaxed);
                     continue;
                 }
                 return Ok(outcome);
@@ -205,7 +221,10 @@ impl FcmSender {
             match send_on(&mut sender, request).await {
                 Ok(response) => return read(response).await,
                 Err(error) if fresh => return Err(error),
-                Err(_) => fresh = true,
+                Err(_) => {
+                    self.retries.fetch_add(1, Ordering::Relaxed);
+                    fresh = true;
+                }
             }
         }
     }

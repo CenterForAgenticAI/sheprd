@@ -561,6 +561,17 @@ document.addEventListener("DOMContentLoaded", function () {
       }).catch(function () {});
   })();
 
+  // Counted daily by website/tools/download_count.py; without it the line stays empty.
+  fetch("downloads.json")
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      if (!d || !Number.isInteger(d.total) || d.total <= 0) return;
+      var line = document.getElementById("downloads");
+      line.appendChild(el("b", null, d.total.toLocaleString("en-US")));
+      line.appendChild(document.createTextNode(" downloads so far"));
+      line.title = "App packages downloaded from GitHub Releases, as of " + d.updated;
+    }).catch(function () {});
+
   /* Illustrative board: statuses loop. With reduced motion it stays still and says so. */
   var note = document.getElementById("motion-note");
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {

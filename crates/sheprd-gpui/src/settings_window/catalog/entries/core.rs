@@ -427,6 +427,8 @@ pub(super) const CORE: &[Entry] = &[
     feature(Feature::MoonframeTools),
     feature(Feature::MoonframeWindow),
     feature(Feature::OnboardingTour),
+    #[cfg(feature = "prometheus")]
+    feature(Feature::Prometheus),
     feature(Feature::QaMenu),
     #[cfg(feature = "reviews")]
     feature(Feature::ReviewServices),

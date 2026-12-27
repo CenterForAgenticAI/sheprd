@@ -224,6 +224,8 @@ impl SettingsWindow {
                 (fl!("settings-mcp-waiting"), attention)
             } else if state.wants_client_secret(r) {
                 (fl!("settings-mcp-needs-client-secret"), attention)
+            } else if state.wants_secret_address(r) {
+                (fl!("settings-mcp-needs-address"), attention)
             } else {
                 (fl!("settings-mcp-needed"), attention)
             }
@@ -274,9 +276,12 @@ impl SettingsWindow {
         let trusted = state.settings.trusted(r);
         let mut controls = div().flex().flex_none().items_center().gap(px(8.));
         let needs_secret = state.wants_client_secret(r);
+        let asking = state.address.as_ref().is_some_and(|(asked, _)| asked == r);
         let needs_sign_in = trusted
             && server.enabled
+            && !asking
             && (needs_secret
+                || (server.auth == Auth::ClientCredentials && state.wants_secret_address(r))
                 || (server.auth == Auth::Oauth
                     && (!state.signed.contains(&server.name)
                         || state.needs_access.contains(&r.id))
@@ -421,6 +426,10 @@ impl SettingsWindow {
             .children(
                 self.gateway_feedback(Place::Row(id), cx)
                     .map(|feedback| feedback.pl(px(14.))),
+            )
+            .children(
+                self.render_gateway_address(r, cx)
+                    .map(|question| question.ml(px(14.))),
             )
             .when(editing, |row| {
                 row.child(self.render_gateway_form(cx).pl(px(14.)))

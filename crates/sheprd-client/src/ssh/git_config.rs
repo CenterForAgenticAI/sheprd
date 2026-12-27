@@ -9,6 +9,7 @@ use std::time::Duration;
 /// prompt. `git_dir` is the absolute Git directory the daemon reported for the
 /// workspace. `None` when the repository has no origin remote. Blocks for at
 /// most `timeout`: call it from a background thread.
+#[track_caller]
 pub fn remote_origin_url(
     target: &str,
     git_dir: &str,
@@ -22,6 +23,7 @@ pub fn remote_origin_url(
 /// noninteractive SSH. `dir` is an absolute Git directory or a directory in a
 /// working tree, since a daemon reports a workspace's Git directory only for
 /// some checkouts. Call only from a background thread.
+#[track_caller]
 pub fn remote_config_value(
     target: &str,
     dir: &str,

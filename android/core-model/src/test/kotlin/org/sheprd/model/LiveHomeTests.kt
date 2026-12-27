@@ -23,6 +23,10 @@ class LiveHomeTests {
         assertNull(home.originOf(child.copy(creator = "gone", coordinator = parent.labelTarget)))
         assertNull(home.originOf(child.copy(labelTarget = parent.labelTarget)))
         assertEquals(parent, home.originOf(child.copy(creator = null, coordinator = parent.labelTarget)))
+        assertNull(home.unlistedCreatorOf(child))
+        assertNull(home.unlistedCreatorOf(child.copy(creator = null)))
+        assertEquals("another chat", home.unlistedCreatorOf(child.copy(creator = "gone")))
+        assertEquals("Plan", home.unlistedCreatorOf(child.copy(creator = "gone", creatorTitle = "Plan")))
     }
 
     private fun v2(name: String): String {

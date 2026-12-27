@@ -412,6 +412,8 @@ class CiPolicy(unittest.TestCase):
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld",
             checks,
         )
+        # It would replace .cargo/config.toml's, which isolates each test.
+        self.assertNotIn("_LINUX_GNU_RUNNER=", checks)
         self.assertIn(
             "- name: Limit build jobs on hosted Linux all-features\n"
             "        if: runner.environment != 'self-hosted' && runner.os == 'Linux' && matrix.features == 'all'\n"

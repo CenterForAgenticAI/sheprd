@@ -676,27 +676,38 @@ fn large_paste_into_non_reading_process_does_not_block_control_shutdown() {
         24,
         &["/bin/sh", "-c", "sleep 30"],
     );
-    let mut client = TestClient::connect(&holder.socket_path);
+    let TestClient {
+        closer,
+        mut reader,
+        mut writer,
+        ..
+    } = TestClient::connect(&holder.socket_path);
+    // The terminal echoes the paste in thousands of frames. Read them as a real
+    // client does: the holder disconnects one that lets too many pile up.
+    let drain = thread::spawn(move || while let Ok(Some(_)) = read_from_holder(&mut reader) {});
 
     // Send 300 chunks of 4 KiB (~1.2 MiB, exceeding kernel TTY input buffer and old 256-frame cap).
     let payload = vec![b'A'; 4096];
     for _ in 0..300 {
-        client.send(&DaemonToHolder::Input {
+        let input = DaemonToHolder::Input {
             bytes: payload.clone(),
-        });
+        };
+        write_to_holder(&mut writer, &input).unwrap();
     }
 
     // Immediately follow with Shutdown on the SAME client connection: control
     // frames must reach the coordinator promptly without wedging on the paste.
-    client.send(&DaemonToHolder::Shutdown {
+    let shutdown = DaemonToHolder::Shutdown {
         preserve_shell: false,
-    });
+    };
+    write_to_holder(&mut writer, &shutdown).unwrap();
     let status = holder.wait_exit();
     assert!(
         status.success(),
         "pty-holder should exit cleanly on Shutdown, got {status}"
     );
-    client.close();
+    closer.close();
+    drain.join().unwrap();
 }
 
 #[test]

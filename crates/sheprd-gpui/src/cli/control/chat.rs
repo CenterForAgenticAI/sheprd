@@ -1,5 +1,5 @@
 //! `chat`: the native views of `herdr-acp` chats over their panes.
-use super::{Args, ChatRailCommand, CliError, Switch, unknown};
+use super::{Args, ChatRailCommand, CliError, Switch, duration, unknown};
 use std::ffi::OsString;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,10 +136,18 @@ pub enum ChatWatchCommand {
         url: String,
         each: bool,
     },
-    /// Stop watching the pull request at `url`, or every one.
+    /// Wake the agent once CPU use averages under `below` percent over
+    /// `seconds`.
+    Cpu {
+        below: u8,
+        seconds: u32,
+    },
+    /// Stop watching the pull request at `url`, or everything.
     Stop {
         url: Option<String>,
     },
+    /// Stop waiting for the CPU.
+    StopCpu,
 }
 
 /// `chat pr`: read or add to the pull requests the caller's chat lists.
@@ -385,8 +393,31 @@ fn watch(args: &mut Args) -> Result<ChatWatchCommand, CliError> {
             valid(&url)?;
             Ok(ChatWatchCommand::PullRequest { url, each })
         }
+        Some("cpu") => {
+            use sheprd_chat_protocol::cpu_watch;
+            let below =
+                args.number("--below", cpu_watch::BELOW)?
+                    .ok_or(CliError::MissingArgument {
+                        command: "chat watch cpu",
+                        what: "--below PERCENT",
+                    })?;
+            let seconds = args
+                .text_option("--for")?
+                .map(|text| {
+                    duration(&text)
+                        .and_then(|seconds| u32::try_from(seconds).ok())
+                        .filter(|seconds| cpu_watch::SECONDS.contains(seconds))
+                        .ok_or(CliError::InvalidValue("--for (10s to 1h)"))
+                })
+                .transpose()?
+                .unwrap_or(cpu_watch::DEFAULT_SECONDS);
+            Ok(ChatWatchCommand::Cpu { below, seconds })
+        }
         Some("stop") => {
             let url = args.optional_text()?;
+            if url.as_deref() == Some("cpu") {
+                return Ok(ChatWatchCommand::StopCpu);
+            }
             if let Some(url) = &url {
                 valid(url)?;
             }

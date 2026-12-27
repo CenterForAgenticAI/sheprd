@@ -14,10 +14,22 @@ fn resume(cwd: &str) -> Resume {
 #[test]
 fn the_remote_line_finds_the_hosts_program() {
     let line = line(&resume("/my work"), None).unwrap();
-    assert!(line.starts_with(" sh -c 'for p in "));
+    assert!(line.starts_with(" sh -c 'for n in sheprd-acp herdr-acp;"));
     assert!(line.contains(
         "exec \"$p\" \"--resume\" \"0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10\" \"--cwd\" \"/my work\" \"claude\""
     ));
+}
+
+/// The shell may not read keys yet once the agent quits, as when a chat starts.
+#[test]
+fn a_remote_line_with_a_deep_folder_is_not_cut() {
+    let folder = format!("/Users/{}", "n".repeat(200));
+    let line = line(&resume(&folder), None).unwrap();
+    assert!(
+        line.len() < crate::chat::start::MAX_TYPED_LINE,
+        "{} bytes: {line}",
+        line.len()
+    );
 }
 
 #[test]

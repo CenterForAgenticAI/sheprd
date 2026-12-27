@@ -12,6 +12,9 @@ use sheprd_remote_control::control::{
 use std::path::Path;
 use uuid::Uuid;
 
+/// When fixture shares are made: far enough ahead that none has expired.
+const LATER: u64 = 4_000_000_000_000;
+
 const PUBLIC_RELAY: &str = "https://public.relay.test";
 const PRIVATE_RELAY: &str = "https://private.relay.test";
 const UNSUPPORTED_RELAY: &str = "https://old.relay.test";
@@ -129,8 +132,8 @@ fn mock_static_daemon(_: &Path, request: &Request) -> Result<Response, control::
                         *history
                     },
                     include_tools: *include_tools,
-                    created_ms: 1_000,
-                    expires_ms: 1_000 + lifetime_secs * 1_000,
+                    created_ms: LATER + 1_000,
+                    expires_ms: LATER + 1_000 + lifetime_secs * 1_000,
                     grants: usize::from(*mode == ShareMode::Live),
                     relay,
                     card: ShareCard::None,

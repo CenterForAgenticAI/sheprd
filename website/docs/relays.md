@@ -112,6 +112,8 @@ doctl compute ssh sheprd-relay-fra1 --ssh-command 'cat /root/sheprd-relay-login.
 
 Without an SSH key, open the droplet in DigitalOcean and choose **Access > Launch Droplet Console**. `https://ADDRESS/healthz` answers `ok`, for an uptime check.
 
+For Prometheus and Grafana, `https://ADDRESS/metrics` answers to the relay's own metrics token, in `/opt/sheprd-relay/metrics/token` on the droplet. See [the metrics and a scrape config](https://github.com/sheprd-labs/sheprd/blob/main/docs/metrics.md).
+
 ## Sessions and shared links
 
 One app can have several [sessions](https://sheprd.org/relay/#sessions) on one relay. A desktop can keep one QUIC connection open while a phone uses a separate WebSocket for each session. The dashboard counts sessions, not just devices.

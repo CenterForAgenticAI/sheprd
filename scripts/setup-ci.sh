@@ -51,6 +51,7 @@ case "$(uname -s)" in
         have actionlint || packages+=(actionlint)
         have zizmor || packages+=(zizmor)
         have cargo-deny || packages+=(cargo-deny)
+        have cargo-nextest || packages+=(cargo-nextest)
         have git-cliff || packages+=(git-cliff)
         have jq || packages+=(jq)
         have x86_64-w64-mingw32-gcc || packages+=(mingw-w64)
@@ -69,12 +70,13 @@ case "$(uname -s)" in
         have actionlint || install_actionlint
         have zizmor || cargo install --locked zizmor
         have cargo-deny || cargo install --locked cargo-deny
+        have cargo-nextest || cargo install --locked cargo-nextest
         have git-cliff || cargo install --locked git-cliff --version "$git_cliff_version"
         ;;
     *)
         # Native Windows CI runs only format, lint and tests, which need
         # nothing beyond the pinned toolchain below.
-        fail "Unsupported host $(uname -s); on Windows, rustup show is all CI needs"
+        fail "Unsupported host $(uname -s); on Windows, install the Rust toolchain, cargo-nextest and Python 3"
         ;;
 esac
 
@@ -87,7 +89,7 @@ if ! { [[ -x $nfpm ]] && "$nfpm" --version 2>/dev/null | grep -F "$nfpm_version"
 fi
 
 missing=()
-for tool in cargo actionlint zizmor cargo-deny git-cliff jq x86_64-w64-mingw32-gcc; do
+for tool in cargo cargo-nextest actionlint zizmor cargo-deny git-cliff jq x86_64-w64-mingw32-gcc; do
     have "$tool" || missing+=("$tool")
 done
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || missing+=('python3 >= 3.11 first on PATH')

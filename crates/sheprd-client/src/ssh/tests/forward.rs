@@ -31,7 +31,7 @@ fn forwarding_binds_only_loopback_and_keeps_the_bridge_policy() {
 }
 
 fn command_for(target: &str) -> Command {
-    command(target, "true")
+    command(Origin::here(), target, "true")
 }
 
 #[test]

@@ -3,7 +3,9 @@
 
 use super::error::{Error, Result, Step, decode, script};
 use serde::de::DeserializeOwned;
-use sheprd_client::{ConnectTarget, ScriptHost, ScriptLimits, SshLane, run_script, shell_quote};
+use sheprd_client::{
+    ConnectTarget, ScriptHost, ScriptLimits, SshLane, SshOrigin, run_script_from, shell_quote,
+};
 use std::{
     io::{Read, Write},
     path::PathBuf,
@@ -49,6 +51,19 @@ pub const TRANSFER_OUTPUT: u64 = 4 * 1024 * 1024 * 1024;
 /// Bulk Git work (bundling, fetching) can be quiet for a while.
 pub const TRANSFER_IDLE: Duration = Duration::from_secs(300);
 
+/// The feature a host was made for, whose SSH commands its scripts count as.
+/// Not part of what the host is: two features' hosts of one machine are equal.
+#[derive(Debug, Clone, Copy)]
+struct MadeFor(SshOrigin);
+
+impl PartialEq for MadeFor {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for MadeFor {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Host {
     route: Route,
@@ -58,6 +73,7 @@ pub struct Host {
     /// release session that shares it. Scripts still run (Git, `bd`), but
     /// `herdr_cli` refuses.
     development: bool,
+    made_for: MadeFor,
     /// Tests run "remote" hosts locally in their own environment (home,
     /// daemon socket), exported at the start of every script.
     #[cfg(any(test, feature = "test-support"))]
@@ -98,12 +114,15 @@ impl Host {
 
     /// A host for `target`. Custom sockets are refused: the CLI could not be
     /// pointed at them without also trusting that socket's daemon identity.
+    #[track_caller]
     pub fn new(target: &ConnectTarget) -> Result<Self> {
+        let made_for = MadeFor(SshOrigin::here());
         match target {
             ConnectTarget::Local => Ok(Self {
                 route: Route::Local,
                 session: None,
                 development: false,
+                made_for,
                 #[cfg(any(test, feature = "test-support"))]
                 env: Vec::new(),
             }),
@@ -111,6 +130,7 @@ impl Host {
                 route: Route::Local,
                 session: Some(name.clone()),
                 development: *development,
+                made_for,
                 #[cfg(any(test, feature = "test-support"))]
                 env: Vec::new(),
             }),
@@ -118,6 +138,7 @@ impl Host {
                 route: Route::Ssh(target.clone()),
                 session: Some(session.clone()),
                 development: false,
+                made_for,
                 #[cfg(any(test, feature = "test-support"))]
                 env: Vec::new(),
             }),
@@ -127,6 +148,7 @@ impl Host {
                 route: Route::Wsl(distro.clone()),
                 session: Some(session.clone()),
                 development: false,
+                made_for,
                 #[cfg(any(test, feature = "test-support"))]
                 env: Vec::new(),
             }),
@@ -145,6 +167,7 @@ impl Host {
                 },
                 session: Some(session.clone()),
                 development: false,
+                made_for,
                 #[cfg(any(test, feature = "test-support"))]
                 env: Vec::new(),
             }),
@@ -383,7 +406,15 @@ exec "$herdr_core" "$@"
                 })?;
             }
         };
-        run_script(host, &script_text, input, output, limits, cancelled)
+        run_script_from(
+            self.made_for.0,
+            host,
+            &script_text,
+            input,
+            output,
+            limits,
+            cancelled,
+        )
     }
 
     /// Run `body` with no input and collect its bounded stdout. Untied to
@@ -719,6 +750,24 @@ mod tests {
     mod cloud;
 
     #[test]
+    fn a_host_counts_for_the_feature_that_made_it_and_equals_any_other() {
+        let target = ConnectTarget::Ssh {
+            target: "me@box".into(),
+            session: "work".into(),
+        };
+        let here = Host::new(&target).unwrap();
+        assert_eq!(here.made_for.0.to_string(), "remote/teleport/host");
+        // The helpers pass on who called them rather than naming themselves.
+        let kept = crate::work::host_for_kept(&target).unwrap();
+        let teleport = crate::teleport::host_for(&target).unwrap();
+        for host in [&kept, &teleport] {
+            assert_eq!(host.made_for.0.to_string(), "remote/teleport/host");
+            assert_ne!(host.made_for.0, here.made_for.0);
+            assert_eq!(host, &here);
+        }
+    }
+
+    #[test]
     fn hosts_follow_their_endpoint_target() {
         assert_eq!(
             Host::new(&ConnectTarget::Local).unwrap(),
@@ -726,6 +775,7 @@ mod tests {
                 route: Route::Local,
                 session: None,
                 development: false,
+                made_for: MadeFor(SshOrigin::here()),
                 env: Vec::new(),
             }
         );

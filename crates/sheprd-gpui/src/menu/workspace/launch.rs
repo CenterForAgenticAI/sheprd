@@ -1,6 +1,7 @@
 //! Launch from the right-clicked checkout, never from whichever tab has focus.
 use super::{Label, SheprdWindow, WorkspaceMenuAction};
 use crate::{
+    agent_favorites::{AgentFavorites, Starred},
     i18n::{Localize, fl},
     window::Flash,
 };
@@ -10,6 +11,14 @@ use std::{path::PathBuf, time::SystemTime};
 
 impl SheprdWindow {
     pub(super) fn add_workspace_launchers(&self, items: &mut Vec<(WorkspaceMenuAction, Label)>) {
+        // Neither is a star, which the space's agent takes in any folder.
+        if let Some((_, starred)) = self.menu_favorite() {
+            items.push(if starred.favorite {
+                (WorkspaceMenuAction::Favorite(false), Label::UNFAVORITE)
+            } else {
+                (WorkspaceMenuAction::Favorite(true), Label::FAVORITE)
+            });
+        }
         // Grouping is no launcher, but closes both menus' lists the same way.
         if self.menu.space_groupable {
             items.push((WorkspaceMenuAction::MoveToGroup, Label::MOVE_TO_GROUP));
@@ -28,6 +37,38 @@ impl SheprdWindow {
         if self.local_menu_folder().is_some() {
             items.push((WorkspaceMenuAction::RevealFolder, Label::REVEAL_FOLDER));
         }
+    }
+
+    /// The one agent of the menu's space, by name and as favorites know it.
+    /// `None` with several, as the row could not say which it stars.
+    fn menu_favorite(&self) -> Option<(String, Starred)> {
+        if !self.menu_target_current() {
+            return None;
+        }
+        self.workspace_favorite(&self.menu.target.as_ref()?.id)
+    }
+
+    /// Stars or unstars the space's agent, then closes the menu and says so:
+    /// the agents panel that shows its star may be hidden.
+    pub(super) fn set_menu_favorite(
+        &mut self,
+        favorite: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self.menu_favorite();
+        self.dismiss_menu(window, cx);
+        // The agent ended, or another joined it, while the menu was open.
+        let Some((agent, starred)) = found else {
+            return;
+        };
+        AgentFavorites::set(cx, &starred.endpoint, starred.key, favorite);
+        let text = if favorite {
+            fl!("agent-favorites-added", agent = agent)
+        } else {
+            fl!("agent-favorites-removed", agent = agent)
+        };
+        self.show_flash(Flash::success(text), cx);
     }
 
     fn local_menu_folder(&self) -> Option<PathBuf> {

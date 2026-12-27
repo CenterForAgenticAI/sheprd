@@ -25,7 +25,7 @@ use crate::{
     bucket::Outcome,
     endpoint::{Info, PROTOCOL},
     hub::{Accepted, Hub},
-    metrics::{Dial, Kind, Listen, Offense, Refused},
+    metrics::{Dial, HandshakeFailure, Kind, Listen, Offense, RateLimited, Refused, Stage},
     socket::{self, FromListener, Hello, NONCE_LEN, ToPeer},
     splice::{Peer, code, splice},
     wire::{INVITATION_ID_LEN, Status},
@@ -47,7 +47,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 /// Control messages are small: a full set of dial keys is under 4 KiB.
 const MAX_CONTROL: usize = 8 * 1024;
@@ -227,7 +227,11 @@ fn stored_body_is_shared_and_counted_until_last_write() {
 
 /// Whether `address` may make another fetch now, counted as a dial.
 fn allowed(shared: &Shared, address: IpAddr) -> bool {
-    match shared.hub.allow_dial(address) {
+    let outcome = shared.hub.allow_dial(address);
+    if outcome != Outcome::Allowed {
+        shared.hub.metrics.signals.rate_limited(RateLimited::Dial);
+    }
+    match outcome {
         Outcome::Allowed => true,
         Outcome::Limited => {
             shared.hub.offend(address, Offense::Limited);
@@ -433,10 +437,22 @@ pub async fn refuse_banned(State(shared): State<Shared>, request: Request, next:
     if let Some(address) = banned
         && request.uri().path() != "/healthz"
     {
-        shared.hub.metrics.refuse(Refused::Banned);
+        let kind = socket_kind(request.uri().path());
+        shared.hub.metrics.refuse(kind, Refused::Banned);
         return refused(&shared.hub, address, Refused::Banned);
     }
     next.run(request).await
+}
+
+/// What the socket at `path` is for, or `None` for a plain request.
+fn socket_kind(path: &str) -> Option<Kind> {
+    let route = path.strip_prefix("/v1/")?;
+    match route.split('/').next()? {
+        "accept" => Some(Kind::Accept),
+        "dial" => Some(Kind::Dial),
+        "listen" => Some(Kind::Listen),
+        _ => None,
+    }
 }
 
 /// The answer for `address` refused for `reason`. A ban also says why and
@@ -487,34 +503,38 @@ async fn challenge(
             version: PROTOCOL,
         };
         if !send(socket, &challenge).await {
-            return None;
+            return Err(HandshakeFailure::Closed);
         }
         loop {
             match socket.recv().await {
                 Some(Ok(Message::Text(text))) => {
-                    let hello = serde_json::from_str(&text).ok();
-                    if hello.is_none() {
+                    return serde_json::from_str::<Hello>(&text).map_err(|_| {
                         hub.offend(address, Offense::Malformed);
-                    }
-                    return hello;
+                        HandshakeFailure::Malformed
+                    });
                 }
                 Some(Ok(Message::Binary(_))) => {
                     hub.offend(address, Offense::Malformed);
-                    return None;
+                    return Err(HandshakeFailure::Malformed);
                 }
                 // Axum automatically responds to pings; control frames do
                 // not replace the hello or extend its absolute deadline.
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-                Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
+                Some(Ok(Message::Close(_)) | Err(_)) | None => {
+                    return Err(HandshakeFailure::Closed);
+                }
             }
         }
     };
     // Bound the send as well as the receive, including a stream of pings.
-    timeout(HELLO_TIMEOUT, exchange)
+    let started = Instant::now();
+    let answered = timeout(HELLO_TIMEOUT, exchange)
         .await
-        .ok()
-        .flatten()
-        .map(|hello| (nonce, hello))
+        .unwrap_or(Err(HandshakeFailure::Timeout));
+    hub.metrics
+        .signals
+        .handshake(started.elapsed(), answered.as_ref().err().copied());
+    answered.ok().map(|hello| (nonce, hello))
 }
 
 async fn listen(
@@ -570,7 +590,7 @@ async fn serve_listener(mut socket: WebSocket, hub: Arc<Hub>, address: IpAddr, h
     // a silent connection.
     let mut ping = tokio::time::interval(PING_INTERVAL.min(silence / 3));
     ping.reset();
-    let mut heard = tokio::time::Instant::now();
+    let mut heard = Instant::now();
     loop {
         tokio::select! {
             incoming = registration.incoming.recv() => {
@@ -597,9 +617,9 @@ async fn serve_listener(mut socket: WebSocket, hub: Arc<Hub>, address: IpAddr, h
                 }
             }
             frame = socket.recv() => match frame {
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => heard = tokio::time::Instant::now(),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => heard = Instant::now(),
                 Some(Ok(Message::Text(text))) => {
-                    heard = tokio::time::Instant::now();
+                    heard = Instant::now();
                     let message = serde_json::from_str::<FromListener>(&text)
                         .ok()
                         .and_then(|message| Some((message.decode()?, message.id().cloned())));
@@ -620,6 +640,7 @@ async fn serve_listener(mut socket: WebSocket, hub: Arc<Hub>, address: IpAddr, h
             },
             _ = ping.tick() => {
                 if heard.elapsed() >= silence {
+                    hub.metrics.signals.timed_out(Stage::ListenerSilence);
                     return close_within(socket, code::IDLE, silence).await;
                 }
                 let ping = socket.send(Message::Ping(Default::default()));

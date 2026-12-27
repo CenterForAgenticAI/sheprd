@@ -66,7 +66,7 @@ final class Dictation {
             }
             guard mine == attempt else { return }
             let session = AVAudioSession.sharedInstance()
-            Feedback.shared.holdAudio(self)
+            Feedback.shared.holdAudio(self) { [weak self] in await self?.stop() }
             // Effect sounds come back if dictation fails to start; once it
             // runs, `finish` lets go.
             var listening = false

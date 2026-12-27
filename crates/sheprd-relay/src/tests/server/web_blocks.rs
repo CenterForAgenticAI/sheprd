@@ -189,25 +189,14 @@ async fn a_browser_of_a_blocked_host_is_told_the_name_is_unknown() {
     assert!(hub.metrics.render().contains(&blocked));
 }
 
-#[tokio::test]
-async fn the_metrics_count_web_hosts_without_naming_them() {
-    use tower::ServiceExt;
+#[test]
+fn the_metrics_count_web_hosts_without_naming_them() {
     let hub = hub();
     let listener = hub.register(route(1), LISTENER).unwrap();
     assert_eq!(listener.set_web(true), Status::Ok);
     assert_eq!(listener.set_acme(Some(acme())), Status::Ok);
     hub.set_web_blocks(HashSet::from([host(2)]));
-    let request = axum::http::Request::get("/metrics")
-        .body(axum::body::Body::empty())
-        .unwrap();
-    let response = crate::serve::metrics_app(hub, None)
-        .oneshot(request)
-        .await
-        .unwrap();
-    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
-        .await
-        .unwrap();
-    let text = String::from_utf8(body.to_vec()).unwrap();
+    let text = hub.exposition();
     for line in [
         "relay_web_hosts 1",
         "relay_web_blocked_hosts 1",

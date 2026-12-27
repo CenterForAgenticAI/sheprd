@@ -40,15 +40,13 @@ chat-status-exited = Exited
 # taken, such as "12s".
 chat-status-elapsed = { $status } { $elapsed }
 chat-needs-input = Needs input
-# $count is how many windows show this chat.
-chat-watching = { $count } watching
 chat-reconnecting = Reconnecting…
 # Shown in the header while a rested or cached transcript catches up to live.
 chat-syncing = Syncing…
 chat-header-actions = Chat controls
 chat-share = Share
-chat-sharing = Sharing
-chat-sharing-watching = Sharing · { $count } watching
+chat-sharing = Live
+chat-sharing-watching = Live · { $count } watching
 chat-vm-live = Live
 # $kb is the size of the latest compressed frame in kilobytes.
 chat-vm-live-size = Live · { $kb } KB
@@ -153,6 +151,10 @@ chat-prompt-too-long = The prompt is longer than the agent accepts
 chat-select-less = Select less text to copy
 # $error is why the chat could not start.
 chat-start-failed = The chat did not start: { $error }
+# Shown with a Retry button when a new chat's tab shows no chat after a while. $agent is the agent's name.
+chat-start-silent = { $agent } did not start
+chat-start-silent-detail = No chat appeared in its tab. Retry opens a new tab.
+chat-start-retry = Retry
 # $error is why the terminal agent did not move into a chat.
 chat-convert-failed = The agent did not move into a chat: { $error }
 

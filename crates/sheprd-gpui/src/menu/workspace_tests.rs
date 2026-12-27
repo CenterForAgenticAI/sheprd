@@ -9,6 +9,7 @@ mod close_unconfirmed;
 mod dialog_layout;
 mod dispatch;
 mod en_xa;
+mod favorite;
 mod folder_fold;
 mod issues;
 mod kept_close;

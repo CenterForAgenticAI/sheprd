@@ -7,7 +7,9 @@ use crate::{
     control::{Error as ControlError, ErrorCode},
 };
 use sheprd_client::herdr::AgentKind;
-use sheprd_traces::{FileActivityQuery, Host, Session, SessionFileActivity, Store};
+use sheprd_traces::{
+    FileActivityQuery, FoundRuns, Host, RunsQuery, Session, SessionFileActivity, SessionRuns, Store,
+};
 use std::{
     fmt::Write as _,
     path::{Path, PathBuf},
@@ -90,6 +92,12 @@ pub(super) fn run(command: TracesCommand) -> crate::Result<Output> {
             host,
             at,
         } => run_overlap(days, agent.as_deref(), host.as_deref(), at),
+        TracesCommand::Runs {
+            days,
+            agent,
+            host,
+            remote,
+        } => run_runs(days, agent.as_deref(), host.as_deref(), remote),
     }
 }
 
@@ -228,6 +236,64 @@ fn run_overlap(
         }
         Output::data(text, &overlap)
     }
+}
+
+fn run_runs(
+    days: u32,
+    agent: Option<&str>,
+    host: Option<&str>,
+    remote: bool,
+) -> crate::Result<Output> {
+    let agent = parse_agent(agent)?;
+    let now = now_ms();
+    let since = now - i64::from(days) * 86_400_000;
+    let found = match open_read_only()? {
+        Some((store, local)) => store
+            .runs(&RunsQuery {
+                since,
+                now,
+                host,
+                agent,
+                local: local.as_deref(),
+                remote,
+            })
+            .map_err(|e| rejected(ErrorCode::Failed, e.to_string()))?,
+        None => FoundRuns::default(),
+    };
+    let json = serde_json::json!({ "since": since, "at": now, "truncated": found.truncated, "sessions": found.sessions });
+    if found.sessions.is_empty() {
+        return Ok(Output::data("No agent sessions worked then", &json)?.nothing());
+    }
+    let mut text = found
+        .sessions
+        .iter()
+        .map(|session| format_runs_line(session, now))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if found.truncated {
+        text.push_str("\nMore sessions worked than these, the latest: ask for fewer days, an agent, or a host");
+    }
+    Output::data(text, &json)
+}
+
+fn format_runs_line(item: &SessionRuns, now: i64) -> String {
+    let worked: i64 = item
+        .runs
+        .iter()
+        .map(|run| run.end.unwrap_or(now) - run.start)
+        .sum();
+    let working = item.runs.last().is_some_and(|run| run.end.is_none());
+    format!(
+        "{}  {:<8} {:<12} {:>5}m {:<8} {}",
+        item.runs
+            .first()
+            .map_or_else(|| "-".into(), |run| format_time(run.start)),
+        item.session.agent.name(),
+        item.session.host,
+        worked / 60_000,
+        if working { "working" } else { "" },
+        item.session.title.as_deref().unwrap_or("(untitled)"),
+    )
 }
 
 fn format_age_ms(now: i64, at: Option<i64>) -> String {

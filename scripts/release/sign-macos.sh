@@ -181,10 +181,11 @@ apple stapler validate "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 spctl --assess --type execute --verbose=2 "$app"
 ln -s /Applications "$tmp/image/Applications"
+# ULMO is LZMA, about a quarter smaller than zlib; macOS 10.15 and later read it.
 # hdiutil now and then finds a disk image device still busy ("create
 # failed - Resource busy"); a later attempt succeeds.
 for attempt in 1 2 3 4 5; do
-    hdiutil create -volname Sheprd -srcfolder "$tmp/image" -format UDZO -imagekey zlib-level=9 -ov "$tmp/Sheprd.dmg" && break
+    hdiutil create -volname Sheprd -srcfolder "$tmp/image" -format ULMO -ov "$tmp/Sheprd.dmg" && break
     ((attempt < 5)) || fail 'hdiutil could not create the disk image'
     echo "hdiutil create failed (attempt $attempt of 5); retrying in ${apple_retry_delay}s" >&2
     sleep "$apple_retry_delay"

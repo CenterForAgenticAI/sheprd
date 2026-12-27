@@ -74,6 +74,23 @@ pub(crate) fn request_quit(cx: &mut gpui::App) {
         cx.quit();
     });
 }
+
+/// Begins platform shutdown in response to an OS signal (`SIGINT`, `SIGTERM`,
+/// `SIGHUP`) without blocking exit behind interactive unsaved-editor dialogs.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn request_signal_quit(cx: &mut gpui::App) {
+    cx.defer(|cx| {
+        #[cfg(target_os = "linux")]
+        quit::request_signal_quit(cx);
+        #[cfg(target_os = "macos")]
+        {
+            quit::mark_signal_quit();
+            cx.quit();
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        cx.quit();
+    });
+}
 #[cfg(target_os = "macos")]
 pub(crate) use {
     backend::apple::{MachineView, View},

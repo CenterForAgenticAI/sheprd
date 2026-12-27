@@ -95,13 +95,14 @@ fn not_found() -> Response {
 /// Counts a page or manifest fetch as a dial, as cards are.
 fn allowed(shared: &Shared, peer: SocketAddr, headers: &HeaderMap) -> bool {
     let address = shared.address(peer, headers);
-    match shared.hub.allow_dial(address) {
-        crate::bucket::Outcome::Allowed => true,
-        // Refused without a ban point: these are public pages, and the
-        // rate alone keeps a caller from going too fast.
-        crate::bucket::Outcome::Limited => false,
-        crate::bucket::Outcome::Full => false,
+    // Refused without a ban point: these are public pages, and the rate
+    // alone keeps a caller from going too fast.
+    let allowed = shared.hub.allow_dial(address) == crate::bucket::Outcome::Allowed;
+    if !allowed {
+        let signals = &shared.hub.metrics.signals;
+        signals.rate_limited(crate::metrics::RateLimited::Dial);
     }
+    allowed
 }
 
 async fn page(

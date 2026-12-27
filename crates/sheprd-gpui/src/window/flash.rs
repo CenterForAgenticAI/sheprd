@@ -55,6 +55,29 @@ pub(crate) struct Flash {
     pub(crate) icon: Option<&'static str>,
     /// Stays up until closed or replaced, rather than retiring on a timer.
     pub(crate) sticky: bool,
+    /// What a sticky flash's button does about it.
+    pub(crate) action: Option<FlashAction>,
+}
+
+/// What a sticky flash offers to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FlashAction {
+    /// Start the chat again whose line was typed into `pane`.
+    RetryChat { pane: String },
+}
+
+impl FlashAction {
+    fn label(&self) -> String {
+        match self {
+            Self::RetryChat { .. } => fl!("chat-start-retry"),
+        }
+    }
+
+    fn run(&self, view: &mut SheprdWindow, cx: &mut Context<SheprdWindow>) {
+        match self {
+            Self::RetryChat { pane } => view.retry_chat_start(pane, cx),
+        }
+    }
 }
 
 impl Flash {
@@ -65,6 +88,7 @@ impl Flash {
             detail: None,
             icon: None,
             sticky: false,
+            action: None,
         }
     }
 
@@ -75,6 +99,7 @@ impl Flash {
             detail: None,
             icon: None,
             sticky: false,
+            action: None,
         }
     }
 
@@ -85,6 +110,7 @@ impl Flash {
             detail: None,
             icon: None,
             sticky: false,
+            action: None,
         }
     }
 
@@ -108,6 +134,14 @@ impl Flash {
         Self {
             sticky: true,
             ..self
+        }
+    }
+
+    /// Keeps the flash up with a button that does `action`.
+    pub(crate) fn with_action(self, action: FlashAction) -> Self {
+        Self {
+            action: Some(action),
+            ..self.sticky()
         }
     }
 
@@ -344,6 +378,9 @@ impl SheprdWindow {
                     ),
             )
             .child(self.flash_copy(flash, sticky))
+            .when_some(flash.action.clone().filter(|_| live), |row, action| {
+                row.child(self.render_flash_action(action, cx))
+            })
             .when(sticky, |row| row.child(self.render_flash_close(cx)))
     }
 
@@ -425,6 +462,29 @@ impl SheprdWindow {
     pub(crate) fn inline_flash_shown(&self, slot: crate::browser::Slot) -> Option<(&Flash, f32)> {
         self.flash_shown()
             .filter(|(flash, _)| !flash.sticky && self.flash_in_slot(slot))
+    }
+
+    fn render_flash_action(&self, action: FlashAction, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = action.label();
+        div()
+            .id("flash-action")
+            .debug_selector(|| "flash-action".into())
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
+            .flex_none()
+            .px(px(8.))
+            .py(px(2.))
+            .rounded(px(corners::CONTROL))
+            .border_1()
+            .border_color(rgb(mix(self.theme.surface, self.theme.foreground, 24)))
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(self.theme.active)))
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                action.run(this, cx);
+            }))
     }
 
     /// The sticky flash's close button.

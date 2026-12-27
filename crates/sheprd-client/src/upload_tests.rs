@@ -375,7 +375,7 @@ fn fake_ssh_requires_exit_success_and_redacts_stderr() {
                 return temp.remote(script);
             }
             // Exercise the real policy arguments with an injected executable, not PATH.
-            let policy = ssh::command("host", script);
+            let policy = ssh::command(crate::SshOrigin::here(), "host", script);
             // sh reads the script: executing a file this process just wrote can
             // fail with ETXTBSY while another test's fork holds it open.
             let mut cmd = Command::new("/bin/sh");

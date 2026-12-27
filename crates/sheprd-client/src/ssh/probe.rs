@@ -1,8 +1,8 @@
 //! Probing what Herdr / herdr-core / tmux installation a remote SSH host
 //! offers without installing, upgrading, or starting anything.
 use super::{
-    CANDIDATES, Error, HostKeys, PROBE_TIMEOUT, SshFailure, compatible, lines, mux, powershell,
-    quote, run_reading_banner, run_with_stderr,
+    CANDIDATES, Error, HostKeys, PROBE_TIMEOUT, SshFailure, calls::Origin, compatible, lines, mux,
+    powershell, quote, run_reading_banner, run_with_stderr,
 };
 use crate::{Result, catalog::validate_target, session_socket};
 use std::{path::Path, process::Stdio, time::Instant};
@@ -157,6 +157,7 @@ pub fn probe_terminals(
     let started = Instant::now();
     let deadline = started + PROBE_TIMEOUT;
     let (mut command, _channel) = match mux::command_with_keys(
+        Origin::here(),
         target,
         keys,
         &format!("/bin/sh -c {}", quote(&script)),
@@ -220,6 +221,7 @@ pub fn probe_terminals(
 fn probe_powershell_host(target: &str, session: &str, keys: HostKeys) -> Result<HostProbe> {
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let (mut command, _channel) = match mux::command_with_keys(
+        Origin::here(),
         target,
         keys,
         &powershell::probe_command(session),

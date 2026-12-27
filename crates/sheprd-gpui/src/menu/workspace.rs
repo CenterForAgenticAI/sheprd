@@ -985,6 +985,7 @@ impl SheprdWindow {
             WorkspaceMenuAction::ClearTeleported => self.clear_teleport_mark(window, cx),
             WorkspaceMenuAction::Checkpoints => self.open_checkpoints(window, cx),
             WorkspaceMenuAction::Protect(on) => self.set_menu_protection(on, window, cx),
+            WorkspaceMenuAction::Favorite(on) => self.set_menu_favorite(on, window, cx),
             WorkspaceMenuAction::FanOut => self.open_fan_out(window, cx),
             WorkspaceMenuAction::Script(kind) => self.run_workspace_script(kind, window, cx),
             #[cfg(feature = "cloud")]

@@ -346,7 +346,7 @@ class MakeSecretsTest(unittest.TestCase):
                     {"team_id": "ABCDE12345", "key_id": "XYZ9876543",
                      "topic": "so.pen.herdr.remote", "sandbox": True},
                 )
-            for name in ("credential-secret", "dashboard-token"):
+            for name in ("credential-secret", "dashboard-token", "metrics-token"):
                 mode = stat.S_IMODE(os.stat(os.path.join(out, name)).st_mode)
                 self.assertEqual(mode & 0o077, 0, name)
                 with open(os.path.join(out, name), encoding="utf-8") as file:

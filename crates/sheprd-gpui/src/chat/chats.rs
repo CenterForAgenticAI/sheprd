@@ -708,14 +708,16 @@ pub(crate) struct Chats {
     /// Chats being continued in the panes Herdr restored.
     pub(super) restore: super::restore::Restore,
     pub(super) age_clock: super::text::AgeClock,
-    /// The second a running turn's timer last redrew at.
-    pub(crate) ticked: u64,
+    /// The last body render or check of visible elapsed-time labels.
+    pub(crate) clock_checked: Option<Instant>,
     /// What the sidebar and tabs last showed of the chats
     /// (`SheprdWindow::chat_marks_stamp`), times included, which move on
     /// with no change from any chat.
     pub(crate) marks: u64,
     /// A new chat whose tab is being made.
     pub(crate) starting: Option<super::start::Starting>,
+    /// New chats whose line was typed, until they show in their panes.
+    pub(crate) launched: Vec<super::start::Launched>,
     /// The visible pane offered a worker next, so busy splits take turns.
     pub(crate) visual_cursor: usize,
 }

@@ -9,8 +9,8 @@ use crate::{
     fcm::FcmSender,
     handle::{FcmToken, Handle, Keyring, Platform, PushToken},
     limit::{Limiter, Rates, source_key},
-    metrics::{Attestation, Challenge, Limit, Metrics},
-    store::{Memory, Revoked, Store},
+    metrics::{Attestation, Challenge, Limit, Metrics, PushPlatform, Retries},
+    store::{Memory, Observed, Revoked, Store},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use secrecy::{ExposeSecret, SecretString};
@@ -22,6 +22,7 @@ use std::{
     future::Future,
     net::IpAddr,
     sync::{Arc, Mutex, PoisonError},
+    time::Instant,
 };
 
 /// APNs's longest `apns-collapse-id` (and FCM's collapse_key bound).
@@ -56,6 +57,11 @@ pub trait Gateway: Send + Sync + 'static {
                 status: 503,
             })
         }
+    }
+
+    /// Where each of its senders counts what it sends again within one push.
+    fn retries(&self) -> Vec<(PushPlatform, Retries)> {
+        Vec::new()
     }
 }
 
@@ -131,6 +137,14 @@ impl Gateway for DualGateway {
                 status: 503,
             }),
         }
+    }
+
+    fn retries(&self) -> Vec<(PushPlatform, Retries)> {
+        let apns = self.apns.iter().map(|(_, sender)| sender.retries());
+        let fcm = self.fcm.iter().map(|(_, sender)| sender.retries());
+        apns.map(|count| (PushPlatform::Apns, count))
+            .chain(fcm.map(|count| (PushPlatform::Fcm, count)))
+            .collect()
     }
 }
 
@@ -244,7 +258,7 @@ pub struct Relay<G, S = Memory> {
     keys: Keyring,
     limits: Mutex<Limits>,
     metrics: Arc<Metrics>,
-    store: S,
+    store: Observed<S>,
     shared: super::shared::Groups,
 }
 
@@ -291,6 +305,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
             .as_ref()
             .map(|verifier| verifier.apps().collect())
             .unwrap_or_default();
+        let metrics = Arc::new(Metrics::with_retries(gateway.retries()));
         Self {
             android,
             apps,
@@ -308,9 +323,9 @@ impl<G: Gateway, S: Store> Relay<G, S> {
                 source: Limiter::new(rates.source),
                 spent: Spent::default(),
             }),
-            metrics: Arc::default(),
+            store: Observed::new(store, Arc::clone(&metrics)),
+            metrics,
             shared: Default::default(),
-            store,
         }
     }
 
@@ -341,6 +356,11 @@ impl<G: Gateway, S: Store> Relay<G, S> {
     #[must_use]
     pub fn metrics(&self) -> &Arc<Metrics> {
         &self.metrics
+    }
+
+    /// The store, counted in the metrics whoever uses it.
+    pub(crate) fn store(&self) -> &Observed<S> {
+        &self.store
     }
 
     /// The APNs environment this relay serves.
@@ -407,10 +427,13 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         now_ms: u64,
     ) -> Result<Issued, Reply> {
         let issued = self.attested(source, request, now_ms);
-        self.metrics.attestation(match issued {
-            Ok(_) => Attestation::Issued,
-            Err(reply) => Attestation::from(reply),
-        });
+        self.metrics.attestation(
+            Platform::Apns,
+            match issued {
+                Ok(_) => Attestation::Issued,
+                Err(reply) => Attestation::from(reply),
+            },
+        );
         issued
     }
 
@@ -461,7 +484,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         }
         let (relay_key_id, relay_key) = self.keys.current().ok_or(Reply::Unavailable)?;
         let device = self.issuer.device(&key_id);
-        self.metrics.attested(&device);
+        self.metrics.attested(&device, Platform::Apns);
         Ok(Issued {
             credential: self
                 .issuer
@@ -481,10 +504,13 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         now_ms: u64,
     ) -> Result<Issued, Reply> {
         let issued = self.attested_android(source, request, now_ms);
-        self.metrics.attestation(match issued {
-            Ok(_) => Attestation::Issued,
-            Err(reply) => Attestation::from(reply),
-        });
+        self.metrics.attestation(
+            Platform::Fcm,
+            match issued {
+                Ok(_) => Attestation::Issued,
+                Err(reply) => Attestation::from(reply),
+            },
+        );
         issued
     }
 
@@ -545,7 +571,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         }
         let (relay_key_id, relay_key) = self.keys.current().ok_or(Reply::Unavailable)?;
         let device = self.issuer.device_for(Platform::Fcm, &key_id);
-        self.metrics.attested(&device);
+        self.metrics.attested(&device, Platform::Fcm);
         Ok(Issued {
             credential: self.issuer.issue_for_app(
                 device,
@@ -593,6 +619,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
     }
 
     async fn send(&self, source: IpAddr, request: PushRequest, now_ms: u64) -> Reply {
+        let arrived = Instant::now();
         if !self.source_allowed(source, now_ms) {
             return Reply::Limited;
         }
@@ -600,6 +627,22 @@ impl<G: Gateway, S: Store> Relay<G, S> {
             Ok(opened) => opened,
             Err(reply) => return reply,
         };
+        let platform = handle.platform;
+        let opened = (handle, credential, app);
+        let reply = self.send_opened(opened, request, now_ms, arrived).await;
+        self.metrics.signals.push(platform, reply);
+        reply
+    }
+
+    /// [`Self::send`], once the handle is known to be good. The push reached
+    /// the relay at `arrived`.
+    async fn send_opened(
+        &self,
+        (handle, credential, app): (Handle, Credential, AppId),
+        request: PushRequest,
+        now_ms: u64,
+        arrived: Instant,
+    ) -> Reply {
         let now_s = now_ms / 1000;
         if credential.expires_s <= now_s {
             return Reply::Expired;
@@ -636,7 +679,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         self.metrics.platform(handle.platform);
         if let (Some(group), Some(slot)) = (&handle.group, &handle.slot) {
             return self
-                .shared_push(app, group, slot, &handle, request, now_s)
+                .shared_push(app, group, slot, &handle, request, now_s, arrived)
                 .await;
         }
         let push = Push {
@@ -645,24 +688,47 @@ impl<G: Gateway, S: Store> Relay<G, S> {
             priority: request.priority,
             push_type: request.push_type,
         };
-        self.deliver(app, &handle.token, &push, now_s).await
+        self.deliver(app, &handle.token, &push, now_s, arrived)
+            .await
     }
 
     /// Sends `push` to `token`, using `app`'s APNs topic/key or FCM service account.
-    async fn deliver(&self, app: AppId, token: &PushToken, push: &Push, now_s: u64) -> Reply {
-        match token {
-            PushToken::Apns(token) => self.deliver_apns(app, token, push, now_s).await,
-            PushToken::Fcm(token) => match self.gateway.post_fcm(app, token, push, now_s).await {
-                Ok(Outcome::RateLimited) => {
-                    self.metrics.limited(Limit::Fcm);
-                    Reply::Limited
-                }
-                Ok(outcome) => reply(Platform::Fcm, outcome),
-                Err(error) => {
-                    tracing::warn!(%error, "could not reach FCM");
-                    Reply::Unavailable
-                }
-            },
+    /// The caller's push reached the relay at `arrived`.
+    async fn deliver(
+        &self,
+        app: AppId,
+        token: &PushToken,
+        push: &Push,
+        now_s: u64,
+        arrived: Instant,
+    ) -> Reply {
+        let (platform, reply) = match token {
+            PushToken::Apns(token) => (
+                Platform::Apns,
+                self.deliver_apns(app, token, push, now_s).await,
+            ),
+            PushToken::Fcm(token) => (
+                Platform::Fcm,
+                self.deliver_fcm(app, token, push, now_s).await,
+            ),
+        };
+        self.metrics.signals.delivery(platform, arrived.elapsed());
+        reply
+    }
+
+    async fn deliver_fcm(&self, app: AppId, token: &FcmToken, push: &Push, now_s: u64) -> Reply {
+        let exchange = self.gateway.post_fcm(app, token, push, now_s);
+        let signals = &self.metrics.signals;
+        match signals.exchange(Platform::Fcm, exchange).await {
+            Ok(Outcome::RateLimited) => {
+                self.metrics.limited(Limit::Fcm);
+                Reply::Limited
+            }
+            Ok(outcome) => reply(Platform::Fcm, outcome),
+            Err(error) => {
+                tracing::warn!(%error, "could not reach FCM");
+                Reply::Unavailable
+            }
         }
     }
 
@@ -673,7 +739,9 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         push: &Push,
         now_s: u64,
     ) -> Reply {
-        match self.gateway.post(app, token, push, now_s).await {
+        let exchange = self.gateway.post(app, token, push, now_s);
+        let signals = &self.metrics.signals;
+        match signals.exchange(Platform::Apns, exchange).await {
             Ok(Outcome::RateLimited) => {
                 self.metrics.limited(Limit::Apns);
                 Reply::Limited
@@ -686,6 +754,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn shared_push(
         &self,
         app: AppId,
@@ -694,6 +763,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         handle: &Handle,
         request: PushRequest,
         now: u64,
+        arrived: Instant,
     ) -> Reply {
         // Each app's cards apart, with a budget of their own, so no handle
         // reaches another app's card and no app's users can fill another's.
@@ -739,7 +809,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
             Ok(push) => push,
             Err(reply) => return reply,
         };
-        let result = self.deliver(target_app, target, &push, now).await;
+        let result = self.deliver(target_app, target, &push, now, arrived).await;
         if result == Reply::Delivered {
             card.delivered(start);
         }
