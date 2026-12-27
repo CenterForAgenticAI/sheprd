@@ -37,6 +37,31 @@ impl SheprdWindow {
         })
     }
 
+    /// Names the focused chat's creator when no listed chat is it, so the
+    /// person learns there was one.
+    fn unlisted_creator_origin(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<crate::space_origin::SpaceOrigin> {
+        use crate::space_origin::{OriginKind, OriginTarget, SpaceOrigin};
+        let key = self.focused_chat_pane_id(window, cx)?;
+        let transcript = self.chats.pane(&key)?.session.transcript();
+        transcript.creator.as_ref()?;
+        let title = transcript
+            .creator_thread
+            .as_ref()
+            .and_then(|thread| thread.title.as_deref())
+            .map(|title| crate::notifications::safe_text(title, 160))
+            .filter(|title| !title.trim().is_empty());
+        Some(SpaceOrigin {
+            kind: OriginKind::Chat,
+            identifier: fl!("titlebar-origin-unlisted"),
+            title,
+            target: OriginTarget::UnlistedChat,
+        })
+    }
+
     /// Clickable pill for the active tab or workspace's creation origin, placed
     /// in `titlebar_end` (which renders inside the tab strip when tabs live in
     /// the title bar, and in the title bar otherwise).
@@ -50,10 +75,16 @@ impl SheprdWindow {
         }
         let origin = self
             .chat_creator_origin(window, cx)
-            .or_else(|| self.active_origin(cx))?;
+            .or_else(|| self.active_origin(cx))
+            .or_else(|| self.unlisted_creator_origin(window, cx))?;
+        let opens = origin.target != crate::space_origin::OriginTarget::UnlistedChat;
         let theme = &self.theme;
         let font = &self.config.ui;
-        let accent = origin.kind.color(theme);
+        let accent = if opens {
+            origin.kind.color(theme)
+        } else {
+            theme.muted
+        };
         let fill = mix(theme.surface, accent, 14);
         let hover_fill = mix(theme.surface, accent, 24);
         let foreground = theme.foreground;
@@ -68,6 +99,10 @@ impl SheprdWindow {
         let show_title =
             !beside_tabs && f32::from(window.viewport_size().width) >= ORIGIN_TITLE_MIN_WIDTH;
         let tooltip_text = match &origin.title {
+            Some(title) if !opens => {
+                fl!("titlebar-origin-unlisted-tooltip", title = title.as_str())
+            }
+            None if !opens => fl!("titlebar-origin-unlisted-tooltip-unknown"),
             Some(title) => fl!(
                 "titlebar-origin-tooltip",
                 identifier = origin.identifier.as_str(),
@@ -98,9 +133,9 @@ impl SheprdWindow {
                         .id("titlebar-origin")
                         .map(super::in_bar)
                         .debug_selector(|| "titlebar-origin".into())
-                        .role(Role::Button)
+                        .role(if opens { Role::Button } else { Role::Label })
                         .aria_label(aria)
-                        .map(|control| {
+                        .when(opens, |control| {
                             self.chrome_stop(crate::window::chrome_focus::Region::TitleBar, control)
                         })
                         .row()
@@ -111,8 +146,10 @@ impl SheprdWindow {
                         .px(px(6.))
                         .rounded(px(corners::CONTROL))
                         .bg(rgb(fill))
-                        .cursor_pointer()
-                        .hover(move |pill| pill.bg(rgb(hover_fill)))
+                        .when(opens, |pill| {
+                            pill.cursor_pointer()
+                                .hover(move |pill| pill.bg(rgb(hover_fill)))
+                        })
                         .tooltip(move |_, cx| {
                             cx.new(|_| crate::usage::Hint {
                                 text: tooltip_text.clone().into(),
@@ -122,10 +159,12 @@ impl SheprdWindow {
                             .into()
                         })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.open_space_origin(&target, window, cx);
-                        }))
+                        .when(opens, |pill| {
+                            pill.on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.open_space_origin(&target, window, cx);
+                            }))
+                        })
                         .child(
                             svg()
                                 .path(icon)

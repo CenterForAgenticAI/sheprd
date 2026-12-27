@@ -71,7 +71,7 @@ fn a_prompt_the_person_types_is_not_a_brief() {
 fn a_continued_session_marks_the_brief_its_log_replays() {
     let dir = tempfile::tempdir().unwrap();
     let creator = sheprd_chat_protocol::EndpointId::random().chat_target();
-    crate::briefs::save_creator(dir.path(), "s1", &creator).unwrap();
+    crate::briefs::save_creator(dir.path(), "s1", &creator, None).unwrap();
     let known = crate::briefs::Known::of(BRIEF, Some(Agent::Claude));
     crate::briefs::save(dir.path(), "s1", known).unwrap();
     let mut history = Transcript::new("Claude");
@@ -179,5 +179,82 @@ fn a_worker_resumes_with_its_creator_even_without_a_brief() {
         resumed.session.keep_briefs(dir.path().to_owned());
         assert_eq!(resumed.transcript().creator.as_ref(), Some(&creator));
         assert!(resumed.transcript().briefs.is_empty());
+    }
+}
+
+/// A resumed creator listens elsewhere, so a worker keeps its thread too and
+/// can name it even once it is closed.
+#[test]
+fn a_worker_resumes_with_its_creators_thread_and_title() {
+    use sheprd_chat_protocol::thread::{CreatorThread, Record, Thread, ThreadId};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("briefs");
+    let id = ThreadId::random();
+    Record {
+        created_ms: 1,
+        cwd: std::env::temp_dir(),
+        thread: Thread::new(id, Agent::Claude),
+        title: "Plan the release".into(),
+        updated_ms: 2,
+    }
+    .write(&root.path().join("threads"))
+    .unwrap();
+    let mut worker = harness_with(config());
+    worker.session.transcript.creator =
+        Some(sheprd_chat_protocol::EndpointId::random().chat_target());
+    worker.session.transcript.creator_thread = Some(CreatorThread { id, title: None });
+    worker.session.keep_briefs(dir.clone());
+    initialized(&mut worker);
+    open(&mut worker, "session/new");
+
+    let mut resumed = harness_with(Config {
+        load: Some("s1".to_owned()),
+        ..config()
+    });
+    resumed.session.keep_briefs(dir);
+    for transcript in [worker.transcript(), resumed.transcript()] {
+        assert_eq!(
+            transcript.creator_thread,
+            Some(CreatorThread {
+                id,
+                title: Some("Plan the release".into()),
+            })
+        );
+    }
+}
+
+/// A link saved before threads were kept finds the thread while the creator
+/// still has the restore record of the endpoint the link names.
+#[test]
+fn a_link_without_a_thread_is_traced_through_the_creators_restore_record() {
+    use sheprd_chat_protocol::{EndpointId, restore::Record, thread::ThreadId};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("briefs");
+    let (endpoint, id) = (EndpointId::random(), ThreadId::random());
+    Record {
+        adapter: false,
+        agent: Agent::Claude,
+        cwd: std::env::temp_dir(),
+        endpoint: endpoint.clone(),
+        pane: "w1:p1".into(),
+        session: "parent".into(),
+        socket: std::env::temp_dir().join("herdr.sock"),
+        thread: Some(id),
+        pi_program: None,
+    }
+    .write(&root.path().join("restore"))
+    .unwrap();
+    for (creator, found) in [
+        (endpoint.chat_target(), Some(id)),
+        (EndpointId::random().chat_target(), None),
+    ] {
+        crate::briefs::save_creator(&dir, "s1", &creator, None).unwrap();
+        let mut resumed = harness_with(Config {
+            load: Some("s1".to_owned()),
+            ..config()
+        });
+        resumed.session.keep_briefs(dir.clone());
+        let thread = resumed.transcript().creator_thread.as_ref();
+        assert_eq!(thread.map(|thread| thread.id), found);
     }
 }

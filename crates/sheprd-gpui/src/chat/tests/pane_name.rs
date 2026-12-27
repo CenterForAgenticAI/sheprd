@@ -33,6 +33,10 @@ fn parent_chat_title_only_compacts_beside_top_tabs(cx: &mut TestAppContext) {
         let mut message = snapshot(cursor(1, 0), Vec::new());
         if let ServerMessage::Snapshot { transcript, .. } = &mut message {
             transcript.creator = Some(creator);
+            transcript.creator_thread = Some(sheprd_chat_protocol::thread::CreatorThread {
+                id: sheprd_chat_protocol::thread::ThreadId::random(),
+                title: Some("Parent task".into()),
+            });
         }
         let child = view.chats.pane_mut("child").unwrap();
         child.session.receive(super::welcome()).unwrap();
@@ -66,6 +70,20 @@ fn parent_chat_title_only_compacts_beside_top_tabs(cx: &mut TestAppContext) {
             "{position} {layout:?}"
         );
     }
+    // The creator closed: the chip still says there was one, and opens nothing.
+    view.update(cx, |view, cx| {
+        let child = view.chats.pane("child").unwrap().target.clone();
+        view.chats
+            .reconcile(vec![child], std::time::Instant::now(), &mut |_, _, _| {
+                Err(Error::Closed)
+            });
+        cx.notify();
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    let chip = cx.debug_bounds("titlebar-origin").unwrap();
+    assert!(cx.debug_bounds("titlebar-origin-title").is_some());
+    cx.simulate_click(chip.center(), gpui::Modifiers::default());
+    view.update(cx, |view, _| assert!(view.pending_navigation.is_none()));
 }
 
 #[gpui::test]

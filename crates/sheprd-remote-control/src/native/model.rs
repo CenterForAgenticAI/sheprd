@@ -199,6 +199,10 @@ pub(crate) struct PullRequest {
 pub(crate) struct Chat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) creator: Option<String>,
+    /// What the creator worked on, to name it by once no listed chat is
+    /// `creator`; absent from older servers and when it is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) creator_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) coordinator: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -567,6 +571,39 @@ fn recommendations(
     (result.passed || !result.hints.is_empty()).then_some(result)
 }
 
+/// The listed chats' label targets by the thread each holds: a chat resumed
+/// in another program keeps its thread but not its target.
+fn threads(
+    layout: &Layout,
+    summaries: &HashMap<String, Summary>,
+) -> HashMap<sheprd_chat_protocol::thread::ThreadId, String> {
+    layout
+        .workspaces
+        .iter()
+        .flat_map(|workspace| &workspace.chats)
+        .filter_map(|row| {
+            let id = summaries.get(&row.pane)?.thread_id?;
+            Some((id, row.endpoint.chat_target()))
+        })
+        .collect()
+}
+
+/// The target phones find `summary`'s creator by: its own while that chat is
+/// listed, else the one that holds its thread now.
+fn creator(
+    summary: &Summary,
+    listed: &BTreeSet<String>,
+    threads: &HashMap<sheprd_chat_protocol::thread::ThreadId, String>,
+) -> Option<String> {
+    let creator = summary.creator.as_ref()?;
+    let moved = summary
+        .creator_thread
+        .as_ref()
+        .filter(|_| !listed.contains(creator))
+        .and_then(|thread| threads.get(&thread.id));
+    Some(moved.unwrap_or(creator).clone())
+}
+
 fn chat(
     row: &ChatRow,
     summaries: &mut HashMap<String, Summary>,
@@ -591,12 +628,16 @@ fn chat(
         .unwrap_or_else(|| row.title.clone());
     let key = labels::chat_key(row.endpoint.as_str());
     let creator = summary.as_ref().and_then(|s| s.creator.clone());
+    let creator_title = summary
+        .as_ref()
+        .and_then(|summary| summary.creator_thread.as_ref()?.title.clone());
     let coordinator = summary
         .as_ref()
         .filter(|_| creator.is_none())
         .and_then(|s| s.coordinator.clone());
     Chat {
         creator,
+        creator_title,
         coordinator,
         recommendations: None,
         label_target: labels::target_id(&key),
@@ -727,6 +768,13 @@ impl Home {
             version,
             waiting,
         } = sources;
+        let listed: BTreeSet<String> = layout
+            .workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.chats)
+            .map(|row| row.endpoint.chat_target())
+            .collect();
+        let threads = threads(layout, &summaries);
         let workspaces = layout
             .workspaces
             .iter()
@@ -761,7 +809,11 @@ impl Home {
                         let tests = summaries
                             .get(&row.pane)
                             .and_then(|summary| summary.failed_tests);
+                        let creator = summaries
+                            .get(&row.pane)
+                            .and_then(|summary| creator(summary, &listed, &threads));
                         let mut item = chat(row, &mut summaries, favorites, labels, unread);
+                        item.creator = creator;
                         item.recommendations =
                             recommendations(pull_requests, &layout.boot, workspace, row, tests);
                         item

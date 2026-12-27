@@ -81,6 +81,7 @@ pub(crate) struct View {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Summary {
     pub(crate) creator: Option<String>,
+    pub(crate) creator_thread: Option<sheprd_chat_protocol::thread::CreatorThread>,
     /// Older programs only know the outer turn that owns the Live Activity.
     pub(crate) coordinator: Option<String>,
     pub(crate) failed_tests: Option<u64>,
@@ -399,6 +400,7 @@ impl Chat {
         let transcript = &state.transcript;
         Summary {
             creator: transcript.creator.clone(),
+            creator_thread: transcript.creator_thread.clone(),
             coordinator: transcript
                 .delegated_brief()
                 .map(|(owner, _)| owner.endpoint.chat_target()),
