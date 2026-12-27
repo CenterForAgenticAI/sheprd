@@ -358,7 +358,7 @@ impl WorkspaceMenuAction {
             Self::RevealFolder => "icons/external.svg",
             Self::Checkpoints => "icons/refresh.svg",
             Self::FanOut => "icons/fan-out.svg",
-            Self::MoveToGroup => "icons/star.svg",
+            Self::MoveToGroup => "icons/pods.svg",
             Self::Orchestrator => "icons/github.svg",
             #[cfg(feature = "cloud")]
             Self::SandboxImages => "icons/cloud/container.svg",
@@ -384,5 +384,14 @@ mod tests {
             WorkspaceMenuAction::RemoveProject.icon(),
             Some("icons/close.svg")
         );
+    }
+
+    /// Both can show in one space's menu, where a star means a favorite.
+    #[test]
+    fn move_to_group_does_not_look_like_a_favorite() {
+        let group = WorkspaceMenuAction::MoveToGroup.icon();
+        for favorite in [true, false] {
+            assert_ne!(group, WorkspaceMenuAction::Favorite(favorite).icon());
+        }
     }
 }
