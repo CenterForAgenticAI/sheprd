@@ -5,6 +5,7 @@
 //! that runs between turns and spends none of the agent's tokens; only the
 //! update itself is a prompt.
 
+pub(crate) mod cpu;
 mod github;
 mod inert;
 #[cfg(test)]
@@ -47,7 +48,7 @@ const MAX_UPDATE: usize = 8 * 1024;
 /// The most lines told of one pull request in an update.
 const MAX_LINES: usize = 12;
 /// How long an update the chat could not take waits to be sent again.
-const RETRY: Duration = Duration::from_secs(10);
+pub(crate) const RETRY: Duration = Duration::from_secs(10);
 /// How often a look under way is checked on.
 const CHECK: Duration = Duration::from_millis(500);
 /// Pull requests remembered as stopped.
@@ -81,6 +82,8 @@ pub(crate) struct Watches {
     pending: Vec<(String, Event)>,
     due: Option<Instant>,
     next_generation: u64,
+    /// The computer being less busy, which the chat may wait for as well.
+    pub(crate) cpu: cpu::CpuWatch,
 }
 
 struct Watch {
@@ -128,6 +131,7 @@ impl Watches {
             pending: Vec::new(),
             due: None,
             next_generation: 0,
+            cpu: cpu::CpuWatch::new(cpu::system()),
         }
     }
 
@@ -194,7 +198,7 @@ impl Watches {
     /// Stops every watch without marking any as stopped, so a push watches
     /// it again; whether any was.
     pub(crate) fn clear(&mut self) -> bool {
-        let any = !self.entries.is_empty();
+        let any = self.cpu.stop() || !self.entries.is_empty();
         self.entries.clear();
         self.pending.clear();
         self.due = None;
@@ -233,7 +237,7 @@ impl Watches {
             .entries
             .iter()
             .map(|watch| watch.asking.unwrap_or(watch.next));
-        looks.chain(self.due).min()
+        looks.chain(self.due).chain(self.cpu.deadline()).min()
     }
 
     /// Takes the answers that came, starts the looks that are due from

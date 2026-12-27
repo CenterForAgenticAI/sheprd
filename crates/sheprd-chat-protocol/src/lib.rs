@@ -12,6 +12,7 @@ pub mod brief;
 mod change;
 pub mod component;
 pub mod continuation;
+pub mod cpu_watch;
 mod delta;
 pub mod directive;
 pub mod display;

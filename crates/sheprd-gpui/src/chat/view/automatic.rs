@@ -1,5 +1,6 @@
 //! A message Sheprd itself sent to wake the agent: news of a watched pull
-//! request, or a report from a chat this one started. It shows as what is
+//! request, a report from a chat this one started, or the CPU being less
+//! busy. It shows as what is
 //! new, in one line or a short list as the layout reads, and opens to the
 //! whole text the agent got.
 
@@ -28,6 +29,7 @@ pub(super) fn name(kind: Automatic) -> String {
     match kind {
         Automatic::PullRequests => fl!("chat-automatic-pull-requests"),
         Automatic::Workers => fl!("chat-automatic-workers"),
+        Automatic::Cpu => fl!("chat-automatic-cpu"),
     }
 }
 
