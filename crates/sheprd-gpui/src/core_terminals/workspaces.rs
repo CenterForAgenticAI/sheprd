@@ -592,9 +592,19 @@ impl SheprdWindow {
 
     /// Renames a kept workspace on the selected host.
     pub(crate) fn rename_kept_workspace(&mut self, id: &str, label: &str, cx: &mut Context<Self>) {
-        let scope = scope_of(self);
-        self.note_manual_kept_rename(&scope, id, cx);
-        Store::update(cx, |store| store.rename_kept(&scope, id, label));
+        self.rename_kept_workspace_in(&scope_of(self), id, label, cx);
+    }
+
+    /// [`Self::rename_kept_workspace`] for a workspace kept for `scope`.
+    pub(crate) fn rename_kept_workspace_in(
+        &mut self,
+        scope: &Scope,
+        id: &str,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.note_manual_kept_rename(scope, id, cx);
+        Store::update(cx, |store| store.rename_kept(scope, id, label));
         self.refresh_core_session(cx);
         cx.notify();
     }

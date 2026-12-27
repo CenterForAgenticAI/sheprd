@@ -1,8 +1,10 @@
-//! `space create`, `space list`, `space close`, and `space closed [list|forget]`.
+//! `space create`, `space list`, `space close`, `space rename`, and `space closed [list|forget]`.
 use super::{Args, CliError, unknown};
 use crate::{
     cli::args::utf8,
-    control::protocol::work::{ClosedFilter, ClosedForget, MAX_CLOSE_SPACES},
+    control::protocol::work::{
+        ClosedFilter, ClosedForget, MAX_CLOSE_SPACES, MAX_SPACE_LABEL, SpaceNaming,
+    },
 };
 use sheprd_backend::TerminalBackend;
 
@@ -32,6 +34,8 @@ pub enum SpaceCommand {
         force: bool,
         dry_run: bool,
     },
+    /// Rename the caller's own space, or mark its name.
+    Rename(SpaceNaming),
     /// The closed spaces the window's hosts keep.
     ClosedList(ClosedFilter),
     /// Forget closed spaces' reopen entries; never a folder.
@@ -43,11 +47,12 @@ pub(super) fn space(args: &mut Args) -> Result<SpaceCommand, CliError> {
         Some(verb) if verb == "create" => create(args),
         Some(verb) if verb == "list" => Ok(SpaceCommand::List),
         Some(verb) if verb == "close" => close(args),
+        Some(verb) if verb == "rename" => rename(args),
         Some(verb) if verb == "closed" => closed(args),
         Some(verb) => Err(unknown("space", verb)),
         None => Err(CliError::MissingArgument {
             command: "space",
-            what: "create|list|close|closed",
+            what: "create|list|close|rename|closed",
         }),
     }
 }
@@ -80,6 +85,40 @@ fn close(args: &mut Args) -> Result<SpaceCommand, CliError> {
         force,
         dry_run,
     })
+}
+
+fn rename(args: &mut Args) -> Result<SpaceCommand, CliError> {
+    // Options first, so a mark is never taken for the label.
+    let prefix = args.text_option("--prefix")?;
+    let remove = args.text_option("--remove-prefix")?;
+    let label = args.positional().map(utf8).transpose()?;
+    let (naming, text) = match (label, prefix, remove) {
+        (Some(text), None, None) => (SpaceNaming::Label as fn(String) -> _, text),
+        (None, Some(text), None) => (SpaceNaming::Prefix as fn(String) -> _, text),
+        (None, None, Some(text)) => (SpaceNaming::RemovePrefix as fn(String) -> _, text),
+        (None, None, None) => {
+            return Err(CliError::MissingArgument {
+                command: "space rename",
+                what: "LABEL, --prefix TEXT, or --remove-prefix TEXT",
+            });
+        }
+        (_, Some(_), Some(_)) => {
+            return Err(CliError::Conflicting("--prefix", "--remove-prefix"));
+        }
+        (Some(_), ..) => {
+            return Err(CliError::Conflicting(
+                "LABEL",
+                "--prefix or --remove-prefix",
+            ));
+        }
+    };
+    if text.trim().is_empty() || text.len() > MAX_SPACE_LABEL || text.chars().any(char::is_control)
+    {
+        return Err(CliError::InvalidValue(
+            "LABEL or TEXT (1-256 bytes, not blank, no control characters)",
+        ));
+    }
+    Ok(SpaceCommand::Rename(naming(text)))
 }
 
 fn create(args: &mut Args) -> Result<SpaceCommand, CliError> {

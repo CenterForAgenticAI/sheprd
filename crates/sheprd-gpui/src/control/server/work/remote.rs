@@ -1,5 +1,5 @@
 //! The remote-label boundary never impersonates a local socket caller.
-use super::{Source, find, flows, mute, notes, progress, protect, worktrees};
+use super::{Source, find, flows, mute, notes, progress, protect, rename, worktrees};
 use crate::{
     SheprdWindow,
     browser::{Location, Store},
@@ -295,6 +295,7 @@ impl SheprdWindow {
                 ErrorCode::Unsupported,
                 "Creating a space works from this computer; run `sheprd space create` there",
             ),
+            WorkOp::SpaceRename { naming } => rename::rename(self, source, &naming, cx),
             WorkOp::SpaceList {} | WorkOp::SpaceClose { .. } => Response::error(
                 ErrorCode::Unsupported,
                 "Listing and closing spaces works from this computer; run `sheprd space list` or `sheprd space close` there",

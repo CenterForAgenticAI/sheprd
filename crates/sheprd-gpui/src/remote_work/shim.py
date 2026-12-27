@@ -78,6 +78,25 @@ def progress(args):
     return {"op": "set_progress", "progress": report}
 
 
+def rename(args):
+    """The operation for space rename LABEL|--prefix TEXT|--remove-prefix TEXT."""
+    namings, iterator = [], iter(args)
+    for arg in iterator:
+        flag, joined, value = arg.partition("=")
+        if flag in ("--prefix", "--remove-prefix"):
+            namings.append((flag[2:].replace("-", "_"), value if joined else next(iterator, "")))
+        elif arg.startswith("-"):
+            raise ValueError("Unknown option: " + arg)
+        else:
+            namings.append(("label", arg))
+    if len(namings) != 1:
+        raise ValueError("Use space rename LABEL|--prefix TEXT|--remove-prefix TEXT")
+    kind, text = namings[0]
+    if not text.strip() or len(text.encode()) > 256 or any(unicodedata.category(char) == "Cc" for char in text):
+        raise ValueError("The name needs 1 to 256 bytes, not blank, without control characters")
+    return {"op": "space_rename", "naming": {kind: text}}
+
+
 def describe_progress(info):
     report = info["progress"]
     if report is None:
@@ -190,6 +209,11 @@ def parse(arguments):
             operation = {"op": "notes" if verb == "list" else "note"}
         else:
             raise ValueError("Use notes list|get|set TEXT|clear")
+    elif family == "space":
+        verb = args.pop(0) if args else None
+        if verb != "rename":
+            raise Unsupported("Only space rename works from an SSH host; run the other space commands on the computer running Sheprd")
+        operation, args = rename(args), []
     elif family == "progress":
         operation, args = progress(args), []
     elif family == "scripts" and args and args[0] in ("run", "setup", "archive"):
@@ -375,6 +399,9 @@ def output(response, as_json):
         elif kind == "progress":
             result = reply["progress"]
             text = describe_progress(result)
+        elif kind == "space_renamed":
+            result = reply["space"]
+            text = result["workspace"] + "\t" + result["label"]
         elif kind in ("notes", "worktrees"):
             result = {key: value for key, value in reply.items() if key != "kind"}
             text = json.dumps(result, ensure_ascii=False)
@@ -412,6 +439,8 @@ def run(arguments):
   notes [list|get|set TEXT|clear]              (list is restricted to this host)
   progress [PERCENT|busy|done|failed [PERCENT]|clear] [--label TEXT]
                                                (shown on this space's sidebar row)
+  space rename LABEL|--prefix TEXT|--remove-prefix TEXT
+                                               (this space's name in the sidebar)
   scripts setup|run                            (unseen scripts ask in Sheprd)
   checkpoint restore [ID]
   teleport --to HOST

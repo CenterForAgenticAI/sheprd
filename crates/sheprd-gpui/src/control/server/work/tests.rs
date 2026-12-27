@@ -15,6 +15,7 @@ mod list_budget;
 mod muting;
 #[cfg(unix)]
 mod remote;
+mod renaming;
 mod reporting;
 
 /// A caller in workspace `workspace` of the fixture window's daemon.
