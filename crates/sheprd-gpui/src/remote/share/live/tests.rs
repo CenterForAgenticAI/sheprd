@@ -58,6 +58,8 @@ fn open(cx: &mut TestAppContext, daemon: Daemon) -> (Entity<SheprdWindow>, &mut 
         Supervisor::fixture(cx, config.clone(), daemon);
         Supervisor::set_health(cx, Health::Unknown, Some(Vec::new()));
         remember(
+            "w1:p1",
+            ShareOwner::Local,
             &ShareCreated {
                 share: summary(1, 0),
                 grant: Uuid::nil(),
@@ -146,6 +148,8 @@ fn links_are_bounded(cx: &mut TestAppContext) {
     cx.update(|cx| {
         for share in 0..100 {
             remember(
+                "w1:p1",
+                ShareOwner::Local,
                 &ShareCreated {
                     share: summary(share, 0),
                     grant: Uuid::nil(),
@@ -154,6 +158,82 @@ fn links_are_bounded(cx: &mut TestAppContext) {
                 cx,
             );
         }
-        assert_eq!(cx.global::<Links>().0.len(), MAX_LINKS);
+        assert_eq!(cx.global::<Links>().kept.len(), MAX_LINKS);
+    });
+}
+
+#[gpui::test]
+fn links_go_when_their_share_expires_or_is_stopped_elsewhere(cx: &mut TestAppContext) {
+    let keep = |share: u128, cx: &mut App| {
+        remember(
+            "w1:p1",
+            ShareOwner::Local,
+            &ShareCreated {
+                share: summary(share, 0),
+                grant: Uuid::nil(),
+                link: ShareLink::new(LINK.into()),
+            },
+            cx,
+        );
+    };
+    cx.update(|cx| {
+        keep(1, cx);
+        forget_ended("w1:p2", cx);
+        assert!(link(Uuid::from_u128(1), cx).is_some());
+        forget_ended("w1:p1", cx);
+        assert!(link(Uuid::from_u128(1), cx).is_none());
+        keep(1, cx);
+    });
+    // Nothing else is created, opened, or listed.
+    cx.executor().advance_clock(Duration::from_secs(3_601));
+    cx.run_until_parked();
+    cx.update(|cx| assert!(link(Uuid::from_u128(1), cx).is_none()));
+}
+
+#[gpui::test]
+fn a_list_without_a_share_drops_its_link(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, |_, request| {
+        Ok(match request {
+            Request::ShareList => Response::Shares { shares: Vec::new() },
+            _ => Response::Done,
+        })
+    });
+    cx.update(|_, cx| assert!(link(Uuid::from_u128(1), cx).is_none()));
+    // The popover polls again only once the last list was answered.
+    view.read_with(cx, |view, _| {
+        assert!(!view.menu.remote_share.as_ref().unwrap().live.asking);
+    });
+}
+
+#[gpui::test]
+fn a_slow_answer_is_waited_for_so_its_error_shows(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, daemon);
+    view.update(cx, |view, cx| {
+        let dialog = view.menu.remote_share.as_mut().unwrap();
+        dialog.live = Live {
+            asking: true,
+            ..Live::default()
+        };
+        dialog._list_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let _ = this.update(cx, |view, _| {
+                let dialog = view.menu.remote_share.as_mut().unwrap();
+                dialog.live.answered(&Err(control::Error::NoAnswer));
+            });
+        }));
+        view.show_live_share(Point::default(), cx);
+    });
+    cx.executor().advance_clock(Duration::from_millis(5_100));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(
+            view.menu
+                .remote_share
+                .as_ref()
+                .unwrap()
+                .live
+                .failed
+                .is_some()
+        );
     });
 }

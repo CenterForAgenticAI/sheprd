@@ -179,7 +179,7 @@ impl SheprdWindow {
         } else {
             rgb(theme.subtext())
         };
-        let wash = crate::config::mix(theme.surface, theme.palette[4], 16);
+        let wash = |share| rgb(crate::config::mix(theme.surface, theme.palette[4], share));
         let label = match (sharing, viewers) {
             (true, 0) => fl!("chat-sharing"),
             (true, count) => fl!("chat-sharing-watching", count = count),
@@ -207,7 +207,8 @@ impl SheprdWindow {
                         .debug_selector(|| "chat-share-live".into())
                         .px(px(9.))
                         .rounded_full()
-                        .bg(rgb(wash))
+                        .bg(wash(16))
+                        .hover(|button| button.bg(wash(26)))
                         .child(
                             div()
                                 .flex_none()

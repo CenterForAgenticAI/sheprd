@@ -97,6 +97,8 @@ remote-share-active-snapshot = Snapshot
 remote-share-stop = Stop sharing
 remote-share-delete = Delete
 remote-share-stopping = Stopping…
+# Shown in the window when the dialog was closed before the stop failed.
+remote-share-stop-failed = This chat may still be shared. Sharing could not be stopped: { $error }
 remote-share-close = Close
 remote-share-retry = Retry
 

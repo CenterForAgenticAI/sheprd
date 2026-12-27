@@ -40,7 +40,6 @@ chat-status-exited = Exited
 # taken, such as "12s".
 chat-status-elapsed = { $status } { $elapsed }
 chat-needs-input = Needs input
-# $count is how many windows show this chat.
 chat-reconnecting = Reconnecting…
 # Shown in the header while a rested or cached transcript catches up to live.
 chat-syncing = Syncing…

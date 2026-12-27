@@ -3,7 +3,7 @@
 //! session dialog's own state, which Share settings then opens in full.
 // i18n: migrated
 
-use super::{BusyState, ShareBackend, ShareDialog, expiry};
+use super::{BusyState, ShareBackend, ShareDialog, ShareOwner, expiry};
 use crate::{
     SheprdWindow, chat,
     config::corners,
@@ -24,40 +24,98 @@ const EVERY: Duration = Duration::from_secs(3);
 /// The most links kept to copy again.
 const MAX_LINKS: usize = 64;
 
-/// The links created since the app started. The daemon keeps only a verifier
-/// of each, so none can be asked for again; they stay in memory, never on
-/// disk, and go when their share stops or expires.
+/// A link created since the app started, and what it opens.
+struct Kept {
+    expires_ms: u64,
+    link: ShareLink,
+    owner: ShareOwner,
+    share_key: String,
+}
+
+/// The links kept to copy again. The daemon keeps only a verifier of each,
+/// so none can be asked for again; they stay in memory, never on disk, and
+/// go when their share expires, stops, or is no longer listed by its host.
 #[derive(Default)]
-struct Links(BTreeMap<Uuid, (u64, ShareLink)>);
+struct Links {
+    kept: BTreeMap<Uuid, Kept>,
+    expiry: Option<Task<()>>,
+}
 
 impl Global for Links {}
 
 /// Keeps `created`'s link for the popover to copy again.
-pub(super) fn remember(created: &ShareCreated, cx: &mut App) {
-    let links = &mut cx.default_global::<Links>().0;
-    let now = crate::remote::now_ms();
-    links.retain(|_, (expires, _)| *expires > now);
-    if links.len() >= MAX_LINKS
-        && let Some(first) = links
+pub(super) fn remember(share_key: &str, owner: ShareOwner, created: &ShareCreated, cx: &mut App) {
+    let kept = &mut cx.default_global::<Links>().kept;
+    if kept.len() >= MAX_LINKS
+        && let Some(first) = kept
             .iter()
-            .min_by_key(|(_, (expires, _))| *expires)
+            .min_by_key(|(_, link)| link.expires_ms)
             .map(|(share, _)| *share)
     {
-        links.remove(&first);
+        kept.remove(&first);
     }
-    links.insert(
+    kept.insert(
         created.share.share,
-        (created.share.expires_ms, created.link.clone()),
+        Kept {
+            expires_ms: created.share.expires_ms,
+            link: created.link.clone(),
+            owner,
+            share_key: share_key.to_owned(),
+        },
     );
+    arm_expiry(cx);
+}
+
+/// Drops each link as its share expires, with nothing else happening.
+fn arm_expiry(cx: &mut App) {
+    let next = cx
+        .default_global::<Links>()
+        .kept
+        .values()
+        .map(|link| link.expires_ms)
+        .min();
+    let task = next.map(|at| {
+        let left = Duration::from_millis(at.saturating_sub(crate::remote::now_ms()));
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(left).await;
+            cx.update(|cx| {
+                cx.default_global::<Links>()
+                    .kept
+                    .retain(|_, link| link.expires_ms > at);
+                arm_expiry(cx);
+            });
+        })
+    });
+    cx.default_global::<Links>().expiry = task;
 }
 
 pub(super) fn forget(share: Uuid, cx: &mut App) {
-    cx.default_global::<Links>().0.remove(&share);
+    cx.default_global::<Links>().kept.remove(&share);
+    arm_expiry(cx);
+}
+
+/// Drops the links of the dialog's chat that `owner`, having just listed its
+/// shares, no longer has.
+pub(super) fn keep_listed(dialog: &ShareDialog, owner: ShareOwner, cx: &mut App) {
+    cx.default_global::<Links>().kept.retain(|share, link| {
+        link.share_key != dialog.share_key
+            || link.owner != owner
+            || dialog.active_owners.contains_key(share)
+    });
+    arm_expiry(cx);
+}
+
+/// Drops the links of a chat this computer's daemon no longer shares.
+pub(in crate::remote) fn forget_ended(share_key: &str, cx: &mut App) {
+    cx.default_global::<Links>()
+        .kept
+        .retain(|_, link| link.share_key != share_key || link.owner != ShareOwner::Local);
+    arm_expiry(cx);
 }
 
 fn link(share: Uuid, cx: &App) -> Option<ShareLink> {
-    let (_, link) = cx.try_global::<Links>()?.0.get(&share)?;
-    Some(link.clone())
+    let link = cx.try_global::<Links>()?.kept.get(&share)?;
+    Some(link.link.clone())
 }
 
 /// What only the popover needs of the dialog's state.
@@ -65,6 +123,8 @@ fn link(share: Uuid, cx: &App) -> Option<ShareLink> {
 pub(super) struct Live {
     /// The host has said which shares are active.
     listed: bool,
+    /// This computer's shares are being read now.
+    pub(super) asking: bool,
     failed: Option<String>,
     copied: Option<Uuid>,
     _follow: Option<Task<()>>,
@@ -76,7 +136,12 @@ impl Live {
         self.failed = None;
     }
 
+    pub(super) fn is_listed(&self) -> bool {
+        self.listed
+    }
+
     pub(super) fn answered(&mut self, answer: &Result<Response, control::Error>) {
+        self.asking = false;
         match answer {
             Ok(_) => self.listed(),
             Err(error) => self.failed = Some(error.to_string()),
@@ -113,7 +178,11 @@ impl SheprdWindow {
                         .menu
                         .remote_share
                         .as_ref()
-                        .is_some_and(|dialog| dialog.busy == BusyState::Idle);
+                        // A slow answer is waited for: asking again would drop
+                        // it, and any error it brings, every time.
+                        .is_some_and(|dialog| {
+                            dialog.busy == BusyState::Idle && !dialog.live.asking
+                        });
                     if open && idle {
                         view.refresh_share_list(cx);
                     }
