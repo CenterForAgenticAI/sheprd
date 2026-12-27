@@ -27,6 +27,7 @@ class DownloadCountTests(unittest.TestCase):
             "Sheprd-20261226.1-x86_64-unknown-linux-gnu.pkg.tar.zst",
             "Sheprd-20261226.1-x86_64-unknown-linux-gnu.tar.gz",
             "Sheprd-android-20261226.1.apk",
+            "Sheprd-android-20261226.1-debug.apk",
         ]
         self.assertEqual(download_count.count_downloads([release(*names)]), 10 * len(names))
 

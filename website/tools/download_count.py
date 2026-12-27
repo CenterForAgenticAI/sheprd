@@ -26,7 +26,7 @@ PACKAGE_RE = re.compile(
     r"(?P<macOS>[0-9.]+-universal-apple-darwin\.dmg)"
     r"|(?P<Windows>[0-9.]+-(?:x86_64|aarch64)-pc-windows-msvc(?:-setup\.exe|\.zip))"
     r"|(?P<Linux>[0-9.]+-(?:x86_64|aarch64)-unknown-linux-gnu\.(?:deb|rpm|pkg\.tar\.zst|tar\.gz))"
-    r"|(?P<Android>android-[0-9.]+\.apk))"
+    r"|(?P<Android>android-[0-9.]+(?:-debug)?\.apk))"
 )
 
 
