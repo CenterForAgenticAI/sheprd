@@ -27,6 +27,21 @@ pub(crate) const ENTER: Duration = Duration::from_millis(180);
 /// How long something takes to shrink out; leaving is a little quicker.
 pub(crate) const LEAVE: Duration = Duration::from_millis(150);
 
+/// GPUI can present a timed SVG from the existing scene without laying out
+/// the window again. These use the shared clock and stop under Reduce Motion.
+pub(crate) fn rotation(period: Duration) -> gpui::TimedTransformation {
+    gpui::TimedTransformation::rotation(duration(period), gpui::Transformation::default())
+        .with_max_fps(crate::mark_layer::MAX_FPS)
+}
+
+pub(crate) fn pulse(period: Duration, minimum: f32) -> gpui::TimedTransformation {
+    gpui::TimedTransformation::new(duration(period))
+        .to(gpui::Transformation::alpha(minimum))
+        .alternate()
+        .with_alpha_easing(gpui::Easing::Quadratic)
+        .with_max_fps(crate::mark_layer::MAX_FPS)
+}
+
 /// How far a motion that began at `since` has come at `now`, eased out, or
 /// `None` once it is done.
 pub(crate) fn progress(since: Instant, now: Instant, length: Duration) -> Option<f32> {
@@ -193,7 +208,7 @@ impl Toggle {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::motion::*;
     use gpui::InteractiveElement as _;
 
     struct Folding {

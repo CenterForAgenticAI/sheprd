@@ -1,5 +1,5 @@
-use super::*;
 use crate::sync::retention::{MAX_AGE, floor, prune};
+use crate::sync::tests::*;
 use rusqlite::{Connection, params};
 
 fn scalar(store: &Store, sql: &str) -> i64 {
@@ -311,6 +311,45 @@ fn recovery_forwards_usage_and_handles_an_empty_replacement() {
 }
 
 #[test]
+fn snapshot_witnesses_resume_at_the_byte_limit_without_skipping_ticks() {
+    let mut store = Store::in_memory().unwrap();
+    let _files = source(&mut store, "A", 1);
+    expire(&mut store, 0, 0);
+    let tx = store.connection.transaction().unwrap();
+    // Escaping a valid native ID makes bytes bind before the record limit.
+    tx.execute("UPDATE sessions SET native_id=?1", ["\u{1}".repeat(4096)])
+        .unwrap();
+    tx.execute("UPDATE trace_replica SET clock=?1", [MAX_RECORDS as i64])
+        .unwrap();
+    let mut stream = snapshot::Stream::start(&tx).unwrap();
+    let mut ticks = 0;
+    let mut events = 0;
+    for _ in 0..=MAX_RECORDS {
+        let batch = stream.export(&tx).unwrap();
+        protocol::validate(&batch).unwrap();
+        if !batch.more {
+            break;
+        }
+        assert!(!batch.records.is_empty() && batch.records.len() < MAX_RECORDS);
+        let mut bytes = 0;
+        for record in &batch.records {
+            bytes += serde_json::to_vec(record).unwrap().len();
+            if record.generation.replica == uuid::Uuid::nil().to_string() {
+                ticks += 1;
+                assert_eq!(record.version.clock, ticks);
+                assert_eq!(record.sequence, ticks);
+            } else {
+                assert_eq!(ticks, MAX_RECORDS as i64);
+                events += record.events.len();
+            }
+        }
+        assert!(bytes <= BATCH_BYTES);
+        stream.advance(&tx, batch.through).unwrap();
+    }
+    assert_eq!(events, 1);
+}
+
+#[test]
 fn legacy_clock_and_sequence_checks_hold_across_snapshot_and_tail() {
     let mut a = Store::in_memory().unwrap();
     let (dir, host, root) = source(&mut a, "A", 1);
@@ -334,6 +373,13 @@ fn legacy_clock_and_sequence_checks_hold_across_snapshot_and_tail() {
         storage::import(&import, &batch).unwrap();
         import.commit().unwrap();
         if sequence == 0 {
+            assert_eq!(batch.records.len(), MAX_RECORDS);
+            for (i, record) in batch.records.iter().enumerate() {
+                assert_eq!(record.version.clock, i as i64 + 1);
+                assert_eq!(record.generation.replica, uuid::Uuid::nil().to_string());
+                assert!(record.events.is_empty() && record.usage.is_empty());
+            }
+            assert!(relay.sessions(None, 1).unwrap().is_empty());
             expire(&mut relay, 0, 0);
         }
         converge(&mut relay, &mut downstream, "downstream");
