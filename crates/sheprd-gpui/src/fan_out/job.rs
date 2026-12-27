@@ -13,6 +13,7 @@ use super::{
 use crate::teleport::{self, AgentKind, FreshOrigin, Host, HostRepositories, Prepared};
 use sheprd_chat_protocol::PiProgram;
 use sheprd_remote::work;
+use sheprd_session::Keeper;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What a fan-out launches.
@@ -188,7 +189,7 @@ fn set_up_host(
     cancelled: &AtomicBool,
 ) -> Result<(Site, Prepared)> {
     let host = &destination.place.host;
-    let agents = installed(host, pi_program, cancelled)?;
+    let agents = installed(host, destination.lands_in, pi_program, cancelled)?;
     let prepared = teleport::prepare(origin, destination, commit, &mut |_| {}, cancelled)
         .map_err(Error::Dispatch)?;
     let site = Site {
@@ -517,13 +518,24 @@ fn fanout_failed(error: work::fanout::Error) -> Error {
     }
 }
 
+/// The Pi build a lane starts where `keeper` opens its worktree: Herdr 1
+/// always starts the stock one, herdr-core the one `pi_program` picks.
+fn lane_pi(keeper: Keeper, pi_program: Option<PiProgram>) -> Option<PiProgram> {
+    match keeper {
+        Keeper::Herdr1 => None,
+        Keeper::App => pi_program,
+    }
+}
+
 /// The agent kinds installed on `host`, in [`AgentKind::ALL`] order, Pi as
-/// the build `pi_program` picks: the one its lanes start.
+/// the build its lanes start there.
 pub(crate) fn installed(
     host: &Host,
+    keeper: Keeper,
     pi_program: Option<PiProgram>,
     cancelled: &AtomicBool,
 ) -> Result<Vec<AgentKind>> {
+    let pi_program = lane_pi(keeper, pi_program);
     let binaries = AgentKind::ALL.map(|kind| kind.start_program(pi_program));
     let found = host
         .installed_programs(&binaries, cancelled)

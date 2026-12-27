@@ -25,7 +25,10 @@ fn new_worktrees_offer_and_remember_the_last_landing(cx: &mut gpui::TestAppConte
             let picker = view.menu.landing.as_mut().unwrap();
             assert_eq!(picker.chosen, Landing::Agent(AgentKind::Claude));
             // The terminal is always offered, so starting no agent is a pick too.
-            assert!(picker.choose(Landing::Terminal));
+            assert!(picker.choose(
+                Landing::Terminal,
+                crate::menu::worktree_backend::Backend::HERDR
+            ));
         });
         // Choosing alone remembers nothing: only a created checkout does
         // (`creations/tests.rs`).

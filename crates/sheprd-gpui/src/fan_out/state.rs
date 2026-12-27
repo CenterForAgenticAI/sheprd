@@ -24,6 +24,7 @@ use crate::{
 use sheprd_chat_protocol::PiProgram;
 use sheprd_client::protocol::{AgentStatus, ClientShellSnapshot};
 use sheprd_remote::work;
+use sheprd_session::Keeper;
 use std::{
     sync::{
         Arc,
@@ -56,6 +57,14 @@ pub(crate) struct Origin {
 }
 
 impl Origin {
+    /// Who opens the lanes' worktrees on the origin.
+    fn keeper(&self) -> Keeper {
+        match self.checkout {
+            Some(_) => Keeper::App,
+            None => Keeper::Herdr1,
+        }
+    }
+
     /// What makes the lanes' worktrees on the origin.
     pub(crate) fn repository(&self) -> work::Repository {
         match &self.checkout {
@@ -301,8 +310,10 @@ impl FanOut {
             closed: Vec::new(),
         };
         let host = fan_out.origin.host.clone();
-        fan_out
-            .probe(move |cancelled| Event::Installed(job::installed(&host, pi_program, cancelled)));
+        let keeper = fan_out.origin.keeper();
+        fan_out.probe(move |cancelled| {
+            Event::Installed(job::installed(&host, keeper, pi_program, cancelled))
+        });
         fan_out
     }
 
