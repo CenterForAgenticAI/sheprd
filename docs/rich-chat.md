@@ -1165,6 +1165,10 @@ desktop, iOS, and Android tests replay, and `UPDATE_FIXTURES=1 cargo test -p
 sheprd-mods phone` writes their answers again. Text from elsewhere, such as a
 pull request's description, never runs: it shows as code.
 
+A web page of a shared session runs components too, and draws their diagrams
+with the same crate and caps, in the page's light or dark palette. Its
+**Source** button shows the code, as does a diagram that does not draw.
+
 ```sheprd-luau
 local ui = require("@sheprd/ui")
 return sheprd.mod {
