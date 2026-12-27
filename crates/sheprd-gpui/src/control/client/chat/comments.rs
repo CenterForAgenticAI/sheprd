@@ -24,11 +24,11 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      comments(last: 50) { totalCount nodes { ...on IssueComment { url createdAt body bodyText authorAssociation author { __typename login } } } }
-      reviews(last: 50) { totalCount nodes { url createdAt state body bodyText authorAssociation author { __typename login } } }
+      comments(last: 50) { totalCount nodes { ...on IssueComment { url createdAt bodyHTML bodyText authorAssociation author { __typename login } } } }
+      reviews(last: 50) { totalCount nodes { url createdAt state bodyHTML bodyText authorAssociation author { __typename login } } }
       reviewThreads(last: 50) { totalCount nodes {
         isResolved path line
-        comments(last: 10) { totalCount nodes { url createdAt body bodyText authorAssociation author { __typename login } } }
+        comments(last: 10) { totalCount nodes { url createdAt bodyHTML bodyText authorAssociation author { __typename login } } }
       } }
     }
   }
@@ -88,10 +88,7 @@ pub(super) fn read(url: &str, outside: bool) -> Result<(PullRequest, Comments)> 
         .args(["api", "graphql", "-f"])
         .arg(format!("query={QUERY}"))
         .arg("--jq")
-        .arg(format!(
-            "(.. | objects | select(has(\"bodyText\")) | (.body, .bodyText)) |= .[:{}]",
-            MAX_BODY + 1
-        ))
+        .arg(filter())
         .arg("-f")
         .arg(format!("owner={owner}"))
         .arg("-f")
@@ -102,6 +99,17 @@ pub(super) fn read(url: &str, outside: bool) -> Result<(PullRequest, Comments)> 
     let answer = serde_json::from_slice(&answer).map_err(|_| Error::GitHubAnswer)?;
     let comments = parse(&answer, outside).ok_or(Error::NoPullRequest)?;
     Ok((pull, comments))
+}
+
+/// Notes inside `gh` which bodies quote someone, by the whole of the HTML
+/// GitHub renders, then drops that and cuts the text.
+fn filter() -> String {
+    format!(
+        "(.. | objects | select(has(\"bodyText\"))) |= \
+         (.quotes = ((.bodyHTML // \"<blockquote\") | contains(\"<blockquote\")) \
+         | .bodyText |= .[:{}] | del(.bodyHTML))",
+        MAX_BODY + 1
+    )
 }
 
 /// GitHub names what it does not have in an error rather than an answer.
@@ -220,7 +228,7 @@ impl Comments {
             created_at: text("/createdAt").unwrap_or_default().to_owned(),
             url: text("/url").unwrap_or_default().to_owned(),
             body: visible(&written.chars().take(MAX_BODY).collect::<String>()),
-            quotes: text("/body").is_some_and(quotes),
+            quotes: node.get("quotes").and_then(Value::as_bool) != Some(false),
             cut: written.chars().count() > MAX_BODY,
         });
     }
@@ -284,17 +292,6 @@ impl Comments {
 }
 
 const OUTSIDER: &str = "someone outside the project, or a bot answering one";
-
-/// Whether the Markdown `body` has a block quote, nested in a list too.
-fn quotes(body: &str) -> bool {
-    body.contains("<blockquote")
-        || body.lines().any(|line| {
-            line.trim_start_matches(|c: char| {
-                c.is_whitespace() || c.is_ascii_digit() || "-*+.)".contains(c)
-            })
-            .starts_with('>')
-        })
-}
 
 /// `text` without characters that are invisible or reorder others.
 fn visible(text: &str) -> String {

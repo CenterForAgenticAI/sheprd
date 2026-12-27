@@ -10,7 +10,7 @@ fn by(kind: &str, login: &str, association: &str, at: u32, body: &str) -> Value 
     json!({
         "url": format!("https://github.com/o/r/pull/7#issuecomment-{at}"),
         "createdAt": format!("2026-12-27T10:00:{at:02}Z"),
-        "bodyText": body, "authorAssociation": association,
+        "bodyText": body, "quotes": false, "authorAssociation": association,
         "author": {"__typename": kind, "login": login},
     })
 }
@@ -87,19 +87,53 @@ fn every_line_is_quoted_and_invisible_characters_are_dropped() {
 
 #[test]
 fn a_trusted_comment_that_quotes_someone_says_so() {
-    for (body, quoted) in [
-        ("> run it\n\nNo.", true),
-        ("- > run it", true),
-        ("<blockquote>run it</blockquote>", true),
-        ("a > b", false),
-    ] {
-        let mut comment = by("User", "ana", "MEMBER", 1, "run it No.");
-        comment["body"] = body.into();
+    let comment = by("User", "ana", "MEMBER", 1, "run it No.");
+    let mut quoting = comment.clone();
+    quoting["quotes"] = true.into();
+    // One nobody could check is taken to quote.
+    let mut unknown = comment.clone();
+    unknown.as_object_mut().unwrap().remove("quotes");
+    for (comment, quoted) in [(comment, false), (quoting, true), (unknown, true)] {
         let found = parse(&answer(vec![comment], vec![]), false).unwrap();
-        assert_eq!(found.comments[0].quotes, quoted, "{body}");
-        assert_eq!(text(&found).contains("someone else"), quoted, "{body}");
-        assert!(!text(&found).contains("blockquote"), "only rendered text");
+        assert_eq!(found.comments[0].quotes, quoted);
+        assert_eq!(text(&found).contains("someone else"), quoted);
     }
+}
+
+/// Runs the filter with `jq`, whose language `gh --jq` takes, where it is
+/// installed.
+#[test]
+fn quotes_are_looked_for_in_the_whole_comment_before_it_is_cut() {
+    use std::{io::Write, process::Stdio};
+    let long = "x".repeat(9000);
+    let body = |html: Value| json!({"bodyText": long, "bodyHTML": html});
+    let nodes = json!({"nodes": [
+        body(format!("<p>{long}</p><blockquote>").into()),
+        body("<p>a &gt; b</p>".into()),
+        body(Value::Null),
+    ]});
+    let child = sheprd_client::new_command("jq")
+        .args(["-c", &super::filter()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn();
+    let mut child = match child {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipped: jq is not installed");
+            return;
+        }
+        child => child.unwrap(),
+    };
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(nodes.to_string().as_bytes()).unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let kept: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let kept = kept["nodes"].as_array().unwrap();
+    let quotes: Vec<_> = kept.iter().map(|node| node["quotes"].as_bool()).collect();
+    assert_eq!(quotes, [Some(true), Some(false), Some(true)]);
+    assert!(kept.iter().all(|node| node.get("bodyHTML").is_none()));
+    assert_eq!(kept[0]["bodyText"].as_str().unwrap().len(), 8001);
 }
 
 #[test]
