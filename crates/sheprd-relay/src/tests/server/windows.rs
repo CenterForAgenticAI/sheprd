@@ -105,6 +105,9 @@ async fn gain(seed: u8, uploads: bool) -> f64 {
     let ((dialed, to_computer, from_computer), (to_phone, from_phone)) =
         tokio::join!(quic_dial(&phone, route), quic_accept(listener));
     assert_eq!(dialed, Status::Ok);
+    // What the small window is held to is the round trip there is, read while
+    // nothing queues: a coarse timer, as on Windows, delays datagrams longer.
+    let round_trip = phone.rtt().max(2 * DELAY);
     let (mut send, mut recv, _open) = if uploads {
         (to_computer, from_phone, (to_phone, from_computer))
     } else {
@@ -125,15 +128,17 @@ async fn gain(seed: u8, uploads: bool) -> f64 {
         moved += recv.read(&mut buffer).await.unwrap().unwrap();
     }
     writer.abort();
-    let round_trips = started.elapsed().as_secs_f64() / (2.0 * DELAY.as_secs_f64());
+    let round_trips = started.elapsed().as_secs_f64() / round_trip.as_secs_f64();
     let gain = moved as f64 / (f64::from(BASE + SESSION) * round_trips);
-    println!("uploads: {uploads}, {moved} bytes in a second, gain {gain:.1}");
+    println!("uploads: {uploads}, {moved} bytes in a second over {round_trip:?}, gain {gain:.1}");
     gain
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_distant_session_outgrows_the_small_window() {
-    let (up, down) = tokio::join!(gain(61, true), gain(63, false));
+    // One at a time: together they compete for the processor, not the windows.
+    let up = gain(61, true).await;
+    let down = gain(63, false).await;
     assert!(up > 1.5, "{up:.1}");
     assert!(down > 1.5, "{down:.1}");
 }
