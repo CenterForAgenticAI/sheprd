@@ -295,6 +295,11 @@ fn relay_line(relay: &str, status: &sheprd_remote_control::control::RelayStatus)
         } => format!("listening, {rtt_ms} ms"),
         RelayState::Failed { error } => format!("failed: {error}"),
     };
+    let state = if status.websocket {
+        format!("{state}, over WebSockets as QUIC does not get through")
+    } else {
+        state
+    };
     let state = if status.token {
         format!("{state}, with a listen token")
     } else {

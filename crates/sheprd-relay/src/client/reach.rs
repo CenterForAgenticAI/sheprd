@@ -65,6 +65,65 @@ pub async fn reach_listen_info(
     Ok((connection, info))
 }
 
+/// How [`reach_listen_or_socket`] found a relay can be listened on.
+#[derive(Debug)]
+pub enum Reached {
+    /// Over this QUIC connection.
+    Quic(Connection, Info),
+    /// Only over its WebSocket API (`client_ws`): QUIC did not get through.
+    Socket(Info),
+}
+
+/// [`reach_listen_info`], for a listener that can also use the relay's
+/// WebSocket API: says so when the relay offers it and QUIC cannot get
+/// through, as on a network that blocks UDP. Each address has [`ATTEMPT`]
+/// to answer.
+///
+/// A relay that is reached but not trusted, or that refuses, still fails:
+/// only silence, no UDP socket, or a relay without QUIC falls back. With
+/// `expected`, a relay must still name that pin in `/v1/info`, and a
+/// listener with a token never falls back: a WebSocket cannot check the
+/// pin, which is what protects the token.
+pub async fn reach_listen_or_socket(
+    endpoint: &Endpoint,
+    expected: Option<Pin>,
+    has_token: bool,
+) -> Result<Reached> {
+    let info = fetch_info(endpoint).await?;
+    check_listen_token(&info, has_token)?;
+    let Some(quic) = &info.quic else {
+        return if info.websocket && expected.is_none() {
+            Ok(Reached::Socket(info))
+        } else {
+            Err(Error::NoQuic)
+        };
+    };
+    let pin = trusted(pin(quic)?, expected)?;
+    let addresses = addresses(endpoint, quic.port).await?;
+    let reached = first_reachable(&addresses, ATTEMPT, |address| async move {
+        tokio::time::timeout(ATTEMPT, connect(address, pin))
+            .await
+            .unwrap_or(Err(Error::Connection(quinn::ConnectionError::TimedOut)))
+    })
+    .await;
+    match reached {
+        Ok(connection) => Ok(Reached::Quic(connection, info)),
+        Err(error) if blocked(&error) && info.websocket && !(expected.is_some() && has_token) => {
+            Ok(Reached::Socket(info))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether `error` is what a network that carries no UDP looks like,
+/// rather than an answer from the relay.
+fn blocked(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Bind(_) | Error::Connection(quinn::ConnectionError::TimedOut)
+    )
+}
+
 /// Refuses before dialing QUIC when `/v1/info` reports that the relay requires
 /// a listen token and this caller has none.
 fn check_listen_token(info: &Info, has_token: bool) -> Result<()> {
@@ -160,13 +219,18 @@ async fn quic(endpoint: &Endpoint, require_viewer: bool) -> Result<(Vec<SocketAd
     }
     let quic = info.quic.clone().ok_or(Error::NoQuic)?;
     let pin = pin(&quic)?;
+    let addresses = addresses(endpoint, quic.port).await?;
+    Ok((addresses, pin, info))
+}
+
+/// Every address the relay's name resolves to, up to [`MAX_ADDRESSES`].
+async fn addresses(endpoint: &Endpoint, port: u16) -> Result<Vec<SocketAddr>> {
     let host = endpoint.hostname();
-    let addresses = tokio::net::lookup_host((host.as_str(), quic.port))
+    Ok(tokio::net::lookup_host((host.as_str(), port))
         .await
         .map_err(Error::Resolve)?
         .take(MAX_ADDRESSES)
-        .collect();
-    Ok((addresses, pin, info))
+        .collect())
 }
 
 /// Reads `/v1/info` at `url`. Blocking.

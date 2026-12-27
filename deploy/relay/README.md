@@ -145,10 +145,11 @@ doctl apps create --spec deploy/relay/app.yaml
 
 App Platform carries HTTP but not UDP, so the relay runs there without QUIC.
 Phones and other dialers use its WebSocket fallback: slower to connect and
-with no connection migration, but it works from any network. Computers,
-though, listen on relays over QUIC only
-(`crates/sheprd-remote-control/src/relay.rs`), so none can listen on an App
-Platform relay yet: deploy a droplet for a relay Sheprd can use. The spec wires up what
+with no connection migration, but it works from any network. Computers
+listen there over WebSockets too
+(`crates/sheprd-remote-control/src/relay/listen/socket.rs`), but web shares,
+install links, shared sessions, and one computer connecting to another still
+need QUIC: prefer a droplet. The spec wires up what
 the platform provides (below); add `RELAY_DASHBOARD_TOKEN` as an encrypted
 variable in the app's settings for the dashboard.
 

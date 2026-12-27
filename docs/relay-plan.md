@@ -886,9 +886,13 @@ last uses its own domain.
 
 - Unless `[remote] relays = "off"`, the daemon keeps one QUIC connection
   and listen stream open on each endpoint in its list (Choosing a relay),
-  using its relay key (`STATE_DIR/relay/key.pem`, 0600). When QUIC cannot
-  connect within 3 s it listens over the WebSocket fallback instead, and
-  tries QUIC again every few minutes. Reconnects back off from 1 s to 60 s
+  using its relay key (`STATE_DIR/relay/key.pem`, 0600). When none of the
+  relay's addresses answers QUIC within 5 s each, or the relay offers none,
+  it listens over the WebSocket fallback instead
+  (`relay::listen::socket`), and tries QUIC again every five minutes. A
+  relay whose pin does not match never falls back, nor does a pinned relay
+  with a listen token, which the pin protects. Web shares and install links
+  stay on QUIC. Reconnects back off from 1 s to 60 s
   with jitter, so a relay restart does not cause a stampede.
 - Each accepted stream runs the Noise responder, then serves the existing
   axum router over the decrypted stream with `hyper`'s
@@ -907,7 +911,7 @@ last uses its own domain.
   Desktop claims retry an `offline` pairing dial for 5 seconds, which
   covers the listener connecting once the dial opens.
 - **Built (first cut):** `[remote] relays` lists private relays; the daemon
-  listens on each over QUIC (no WebSocket fallback yet), reading the pin
+  listens on each over QUIC or the WebSocket fallback, reading the pin
   from `/v1/info`. Paired phones learn the route, relays, and tunnel
   identity from `GET /api/relay` and send one dial key and their tunnel key
   with `POST /api/relay`, over the network or Tailscale. A phone that
@@ -926,7 +930,8 @@ last uses its own domain.
   carried answer once it reached that computer directly, so keys that
   arrive late never replace newer ones. Still to come: a dial
   key per relay, Sheprd's signed list (`"default"`), the WebSocket
-  fallback, and pairing over a relay from the QR.
+  fallback for a computer dialing another (`relay-connect`), and pairing
+  over a relay from the QR.
 
 #### Carrying a phone's keys through another computer
 

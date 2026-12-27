@@ -19,8 +19,8 @@ use std::{net::SocketAddr, sync::Arc};
 
 mod reach;
 pub use reach::{
-    fetch_info, first_reachable, reach, reach_listen, reach_listen_info, reach_pinned, reach_share,
-    reach_with_info,
+    Reached, fetch_info, first_reachable, reach, reach_listen, reach_listen_info,
+    reach_listen_or_socket, reach_pinned, reach_share, reach_with_info,
 };
 
 /// Why reaching a relay, or a step on it, failed.
