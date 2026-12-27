@@ -25,7 +25,7 @@ Only a commit whose every check passed, and only when, against `main`:
 - every file is a Rust, Swift or Kotlin test file, added or modified: no
   fixtures, scripts, workflows, or test runner settings;
 - every existing function, attribute and check is still there, unchanged, in the
-  same order and the same test, including the values written in them;
+  same order, test and `if`, including the values written in them;
 - the script can read the whole file: one with code it cannot follow waits;
 - nothing added can skip a test: `#[ignore]`, `#[cfg]`, `#[should_panic]`,
   `XCTSkip`, `@Ignore`, retries, any `return`, and the like, even when

@@ -177,6 +177,29 @@ class ReviewTest(unittest.TestCase):
         self.base = self.commit()
         self.assert_held(self.reasons(text=text.replace("    3,\n)]", "    4,\n)]")), "a function: `waits`")
 
+    def held_edit(self, path, text, old, new, says):
+        self.assertEqual(text.count(old), 1)
+        self.write(path, text)
+        self.base = self.commit()
+        self.assert_held(self.reasons(path, text.replace(old, new)), says)
+
+    def test_kotlin_names_in_backticks_are_told_apart(self):
+        path = "android/app/src/test/kotlin/org/ATest.kt"
+        text = "class A {\n    @Test\n    fun `waits for it`() {\n        run()\n        assertEquals(3, wait())\n    }\n}\n"
+        self.held_edit(path, text, "waits for it", "does not", "a function: ``waits for it``")
+        self.held_edit(path, text, "        assertEquals", "    }\n    fun `more`() {\n        assertEquals", "a check")
+
+    def test_the_condition_a_check_runs_on_counts(self):
+        def rust(line):
+            return "#[test]\nfn waits() {\n    let got = wait();\n    " + line + "\n}\n"
+
+        self.held_edit(TESTS, rust("if got != 3 { panic!(); }"), "!= 3", "!= 4", "a check")
+        self.held_edit(TESTS, rust("if got == 3 { run(); } else { panic!(); }"), "== 3", "== 4", "a check")
+        self.held_edit(TESTS, rust("let Some(3) = got else { panic!() };"), "Some(3)", "Some(4)", "a check")
+        self.held_edit(TESTS, rust("match got { 3 => {} _ => panic!() }"), "match got", "match 3", "a check")
+        swift = "func testWaits() {\n    guard ready,\n          got == 3 else {\n        XCTFail()\n        return\n    }\n}\n"
+        self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "guard ready", "guard true", "a check")
+
     def test_code_it_cannot_read_waits(self):
         self.assert_held(self.reasons(text=BEFORE + 'const A: &str = "open;\n'), "cannot read")
 

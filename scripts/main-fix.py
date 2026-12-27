@@ -47,7 +47,7 @@ TEST_FILE = re.compile(
 # Rust, Swift and Kotlin alike, and nothing is dropped but white space.
 TOKEN = re.compile(
     r"""//[^\n]*|/\*.*?\*/|\b[bc]?r(?P<hashes>\#*)".*?"(?P=hashes)|\"{3}.*?\"{3}"""
-    r"""|"(?:\\.|[^"\\])*"|'(?:\\[^\n']+|\\'|[^\\'\n])'|\w+|\n|[^\S\n]+|.""",
+    r"""|"(?:\\.|[^"\\])*"|'(?:\\[^\n']+|\\'|[^\\'\n])'|`[^`\n]+`|\w+|\n|[^\S\n]+|.""",
     re.DOTALL,
 )
 CHECK = re.compile(
@@ -120,32 +120,51 @@ def closing(tokens, start):
     raise ValueError("a bracket never closes")
 
 
+def beginning(tokens, index, ends):
+    """Where the statement around `index` starts; one goes on over a line that ends or starts like it."""
+    depth = 0
+    while index:
+        token = tokens[index - 1]
+        depth += (token in ")]") - (token in "([")
+        if token == "\n" and token in ends:
+            goes_on = depth > 0 or index > 1 and tokens[index - 2] in ",&|=+-.?:(["
+            if not goes_on and tokens[index] not in (".", "&", "|", "?", "else"):
+                break
+        elif token in ends:
+            break
+        index -= 1
+    return index
+
+
+def joined(tokens):
+    return " ".join(token for token in tokens if token != "\n")
+
+
 def statement(tokens, index, ends):
     """The whole statement around the check at `index`, with what is chained to it."""
-    start = index
-    while start and tokens[start - 1] not in ends:
-        start -= 1
     end = index + 1
     while tokens[end] not in "([{":
         end += 1
     end = closing(tokens, end)
     while end < len(tokens) and tokens[end] not in ends and tokens[end] not in ")]":
         end = closing(tokens, end) if tokens[end] in "([" else end + 1
-    return " ".join(token for token in tokens[start:end] if token != "\n")
+    return joined(tokens[beginning(tokens, index, ends):end])
 
 
 def units(path, text):
     """What a test file promises, in order: each function with its attributes,
-    each other attribute, and each check with the function it is in.
+    each other attribute, and each check with the function and the blocks it is in,
+    as the condition of an `if` decides whether its check runs.
 
     Raises ValueError for text it cannot read.
     """
     tokens = [match[0] for match in TOKEN.finditer(text) if match[0] == "\n" or not match[0].isspace()]
-    if '"' in tokens:
-        raise ValueError("a string never closes")
+    if '"' in tokens or "`" in tokens:
+        raise ValueError("a string or a quoted name never closes")
     # Only Rust ends its statements with something other than a new line.
     ends = (";", "{", "}") if path.endswith(".rs") else (";", "{", "}", "\n")
     found, attributes, function, index = [], [], None, 0
+    blocks, closed = [], ""
     while index < len(tokens):
         token = tokens[index]
         following = tokens[index + 1:index + 3] + ["", ""]
@@ -165,9 +184,19 @@ def units(path, text):
         elif token in (";", "{", "}"):
             found += [("attribute", item) for item in attributes]
             attributes = []
+        if token == "{":
+            header = joined(tokens[beginning(tokens, index, ends):index])
+            # An `else` runs on the condition of the block before it.
+            blocks.append(f"{closed} {header}" if header.startswith("else") else header)
+        elif token == "}":
+            if not blocks:
+                raise ValueError("a block closes twice")
+            closed = blocks.pop()
         if CHECK.fullmatch(token) and following[0] in ("!", "(", "{", "<"):
-            found.append(("check", function, statement(tokens, index, ends)))
+            found.append(("check", function, *blocks, statement(tokens, index, ends)))
         index += 1
+    if blocks:
+        raise ValueError("a block never closes")
     return found + [("attribute", item) for item in attributes]
 
 
