@@ -621,6 +621,37 @@ fn sheprd_backend_lifecycle_watch_terminal_and_spaces() {
 }
 
 #[test]
+fn an_observer_shows_a_new_size_without_waiting_for_output() {
+    const WAIT: Duration = Duration::from_secs(5);
+    let dir = short_tempdir();
+    let paths = DaemonPaths::from_root(dir.path().join("daemon"));
+    let _daemon = spawn_fake_daemon(paths.clone(), Vec::new());
+    let options = ConnectOptions {
+        client: ClientKind::Gui,
+        auto_start: false,
+        ..ConnectOptions::default()
+    };
+    let client = DaemonClient::connect_local(paths, options).unwrap();
+    let backend = SheprdBackend::new(client, 100);
+    let id = backend.spawn(&Spawn::default()).unwrap().id;
+    let size = Size::new(80, 24).unwrap();
+    let mut observer = backend.attach(&id, size, Role::Observer).unwrap();
+    // Its first screen, and the empty scrollback it asked for.
+    while !observer
+        .next(Duration::from_millis(100))
+        .unwrap()
+        .is_empty()
+    {}
+    backend.client().resize_terminal(&id, 100, 30).unwrap();
+    thread::sleep(Duration::from_millis(600));
+    let started = Instant::now();
+    let updates = observer.next(2 * WAIT).unwrap();
+    assert!(updates.iter().any(|update| matches!(update,
+        SurfaceUpdate::Frame(frame) if (frame.width, frame.height) == (100, 30))));
+    assert!(started.elapsed() < WAIT, "{:?}", started.elapsed());
+}
+
+#[test]
 fn terminal_and_chat_run_state_mappings() {
     let mut rec = TerminalRecord {
         id: TerminalId::new("sheprd-abc123").unwrap(),

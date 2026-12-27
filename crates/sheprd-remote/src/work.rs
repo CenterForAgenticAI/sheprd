@@ -24,7 +24,7 @@ mod reuse;
 pub use fanout::checkouts as owned_checkout;
 
 pub use base::{Base, head_commit, resolve_base};
-pub use identities::{Found, Identities, MAX_IDENTITIES, identities};
+pub use identities::{Found, Identities, MAX_IDENTITIES, identities, until};
 pub use inspect::{git, identity, open};
 pub use output::{Output, recent_output};
 

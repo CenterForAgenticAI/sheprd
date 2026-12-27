@@ -40,6 +40,38 @@ fn folders_are_asked_once_then_again_when_stale() {
 }
 
 #[test]
+fn each_refresh_starts_further_along() {
+    let mut checkouts = Checkouts::default();
+    let folders: Vec<_> = (0..6).map(|n| format!("/missing/{n}")).collect();
+    let now = Instant::now();
+    let mut starts = Vec::new();
+    for refresh in 0..4 {
+        starts.push(checkouts.first % folders.len());
+        checkouts.poll(folders.clone(), now + refresh * REFRESH);
+        assert!(checkouts.asking.take().is_some());
+    }
+    assert_eq!(starts, [0, 4, 2, 0]);
+}
+
+#[test]
+fn recoveries_stand_only_for_folders_that_did_not_answer() {
+    let known = ["/a", "/b", "/gone"]
+        .map(|cwd| (cwd.to_owned(), FolderCheckout::default()))
+        .into();
+    let answer = |cwd: &str, identity| Answer {
+        cwd: cwd.into(),
+        identity,
+        upstream: None,
+    };
+    let folders = [
+        answer("/a", Lookup::Unavailable),
+        answer("/b", Lookup::Ready(None)),
+    ];
+    let kept = still_recovered(known, &folders);
+    assert_eq!(kept.keys().collect::<Vec<_>>(), ["/a"]);
+}
+
+#[test]
 fn a_folder_no_longer_listed_is_forgotten() {
     let mut checkouts = Checkouts::default();
     let identity = Identity {

@@ -6,7 +6,7 @@ use super::{Answer, ClientShellSnapshot, DEADLINE, FolderCheckout, Lookup};
 use sheprd_client::{ConnectTarget, ScriptLimits};
 use sheprd_remote::teleport::Host;
 use sheprd_session::Worktree;
-use std::{collections::HashMap, sync::atomic::AtomicBool};
+use std::{collections::HashMap, time::Instant};
 
 const BATCH_SIZE: usize = 64;
 const MAX_PATH: usize = 4096;
@@ -25,6 +25,7 @@ pub(super) fn resolve(
     target: &ConnectTarget,
     folders: &[Answer],
     snapshot: Option<&ClientShellSnapshot>,
+    deadline: Instant,
 ) -> HashMap<String, FolderCheckout> {
     let Ok(host) = Host::new(target) else {
         return HashMap::new();
@@ -35,8 +36,10 @@ pub(super) fn resolve(
             idle: DEADLINE,
             output: (BATCH_SIZE * (MAX_PATH + 1)) as u64,
         };
-        host.stream(VERIFY, input, &mut output, limits, &AtomicBool::new(false))
-            .ok()?;
+        sheprd_remote::work::until(deadline, |stop| {
+            host.stream(VERIFY, input, &mut output, limits, stop)
+        })
+        .ok()?;
         String::from_utf8(output).ok()
     })
 }

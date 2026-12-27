@@ -29,6 +29,9 @@ const REFRESH: Duration = Duration::from_secs(10);
 const HINT_TTL: Duration = Duration::from_secs(60);
 /// How long one folder's answer may take.
 const DEADLINE: Duration = Duration::from_secs(5);
+/// The longest one refresh may keep a remote host's worker, however many
+/// folders it has and whatever the host sends.
+const HOST_DEADLINE: Duration = Duration::from_secs(30);
 /// Bounded worker threads for parallel checkout probes across many worktrees.
 const MAX_PROBE_WORKERS: usize = 4;
 
@@ -273,6 +276,7 @@ impl Checkouts {
         let first = self.first % folders.len();
         self.first = first + MAX_PROBE_WORKERS;
         let home = self.home.clone();
+        let known_recovered = self.recovered.clone();
         // Avoid piling up concurrent SQLite writers if an earlier save is still running;
         // `self.persisted` only advances on confirmed saves, so the next refresh retries.
         let save_plan = if let Some(path) = self.cache.clone().filter(|_| self.saving.is_none()) {
@@ -297,9 +301,21 @@ impl Checkouts {
         let started = std::thread::Builder::new()
             .name("herdr-core-checkouts".into())
             .spawn(move || {
-                let home = home.or_else(|| home_on(&target));
-                let folders = probe_folders(&target, folders, first);
-                let recovered = renamed::resolve(&target, &folders, snapshot.as_deref());
+                let deadline = Instant::now() + HOST_DEADLINE;
+                let home = home.or_else(|| home_on(&target, deadline));
+                let (folders, answering) = probe_folders(&target, folders, first, deadline);
+                let deadline = if target.is_remote() {
+                    deadline
+                } else {
+                    // Each local folder had a limit of its own.
+                    Instant::now() + HOST_DEADLINE
+                };
+                let recovered = if answering && Instant::now() < deadline {
+                    renamed::resolve(&target, &folders, snapshot.as_deref(), deadline)
+                } else {
+                    // Not asked, so what was found before still stands.
+                    still_recovered(known_recovered, &folders)
+                };
                 let now_utc = chrono::Utc::now();
                 let updates: Vec<(String, CachedCheckout)> =
                     if let Some((_, persisted, _, _)) = &save_job {
@@ -378,17 +394,32 @@ fn probe_local(cwd: &str) -> Answer {
     }
 }
 
+/// The recoveries in `known` of folders that did not answer.
+fn still_recovered(
+    mut known: HashMap<String, FolderCheckout>,
+    folders: &[Answer],
+) -> HashMap<String, FolderCheckout> {
+    known.retain(|cwd, _| {
+        folders
+            .iter()
+            .any(|answer| answer.cwd == *cwd && matches!(answer.identity, Lookup::Unavailable))
+    });
+    known
+}
+
+/// Each folder's answer, and whether the host kept answering until `deadline`.
 /// `first` is the folder a remote host is asked about first.
 fn probe_folders(
     target: &sheprd_client::ConnectTarget,
     folders: Vec<String>,
     first: usize,
-) -> Vec<Answer> {
+    deadline: Instant,
+) -> (Vec<Answer>, bool) {
     if !target.is_remote() {
-        return in_parallel(&folders, |cwd| probe_local(cwd));
+        return (in_parallel(&folders, |cwd| probe_local(cwd)), true);
     }
-    let identities = lookup::remote(target, &folders, first);
-    folders
+    let (identities, answering) = lookup::remote(target, &folders, first, deadline);
+    let answers = folders
         .into_iter()
         .zip(identities)
         .map(|(cwd, identity)| Answer {
@@ -396,7 +427,8 @@ fn probe_folders(
             identity,
             upstream: None,
         })
-        .collect()
+        .collect();
+    (answers, answering)
 }
 
 /// `ask` for each of `items`, a few at a time, answered in their order.
@@ -434,20 +466,18 @@ fn in_parallel<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync) -> V
 
 /// Runs only on the checkout worker. A remote home is read on that host,
 /// never inferred from a path or borrowed from the desktop environment.
-fn home_on(target: &sheprd_client::ConnectTarget) -> Option<String> {
+fn home_on(target: &sheprd_client::ConnectTarget, deadline: Instant) -> Option<String> {
     if !target.is_remote() {
         return sheprd_client::local_path::home_dir()
             .map(|home| home.to_string_lossy().into_owned());
     }
     let host = sheprd_remote::teleport::Host::new(target).ok()?;
-    let output = host
-        .exec(
-            "sh",
-            &["-c", "printf '%s' \"$HOME\""],
-            DEADLINE,
-            &std::sync::atomic::AtomicBool::new(false),
-        )
-        .ok()?;
+    // Its own limit leaves the folders most of the refresh's time.
+    let deadline = deadline.min(Instant::now() + DEADLINE);
+    let output = sheprd_remote::work::until(deadline, |stop| {
+        host.exec("sh", &["-c", "printf '%s' \"$HOME\""], DEADLINE, stop)
+    })
+    .ok()?;
     String::from_utf8(output)
         .ok()
         .filter(|home| home.starts_with('/') && !home.chars().any(char::is_control))

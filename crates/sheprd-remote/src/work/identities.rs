@@ -17,6 +17,8 @@ use std::{
 /// The most folders one script is asked about.
 pub const MAX_IDENTITIES: usize = 64;
 const MAX_PATH: usize = 4096;
+/// What the script says before it looks at any folder.
+const READY: &[u8] = b"ready\n";
 /// A checkout's record is a word, three paths, and a branch.
 const MAX_RECORD: usize = 5 * (MAX_PATH + 1);
 
@@ -34,6 +36,9 @@ pub enum Found {
 #[derive(Debug)]
 pub struct Identities {
     pub found: Vec<Found>,
+    /// Whether the script started on the host, so that a timeout is its next
+    /// folder's rather than the connection's.
+    pub ready: bool,
     pub error: Option<sheprd_client::Error>,
 }
 
@@ -67,19 +72,26 @@ pub fn identities<S: AsRef<str>>(
     let mut output = Vec::new();
     let limits = ScriptLimits {
         idle,
-        output: (checkouts.len() * MAX_RECORD) as u64,
+        output: (READY.len() + checkouts.len() * MAX_RECORD) as u64,
     };
     let error = until(deadline, |stop| {
         host.stream(READ, input.as_bytes(), &mut output, limits, stop)
     })
     .err();
-    let mut found = parse(&output);
+    let records = output.strip_prefix(READY);
+    let mut found = parse(records.unwrap_or_default());
     found.truncate(checkouts.len());
-    Identities { found, error }
+    Identities {
+        found,
+        ready: records.is_some(),
+        error,
+    }
 }
 
-/// Runs `script`, raising its stop flag at `deadline`.
-fn until<T>(
+/// Runs `script`, raising its stop flag at `deadline`: an idle limit alone
+/// never ends one that keeps sending something. Not run at all once the
+/// deadline has passed. Blocking; use only on a background worker.
+pub fn until<T>(
     deadline: Instant,
     script: impl FnOnce(&AtomicBool) -> sheprd_client::Result<T>,
 ) -> sheprd_client::Result<T> {
@@ -176,6 +188,7 @@ outside() (
     done
     printf 'outside\n'
 )
+printf 'ready\n'
 while IFS= read -r folder; do
     case "$folder" in
         /*) checkout "$folder" || outside "$folder" || printf 'unavailable\n' ;;

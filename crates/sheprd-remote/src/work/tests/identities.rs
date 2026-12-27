@@ -91,7 +91,12 @@ fn one_script_answers_every_kind_of_folder_in_order() {
     ])
     .collect();
     let host = host(&make("home"));
-    let Identities { found, error } = read(&host, &folders, IDLE);
+    let Identities {
+        found,
+        ready,
+        error,
+    } = read(&host, &folders, IDLE);
+    assert!(ready);
     assert!(error.is_none(), "{error:?}");
     assert_eq!(found.len(), folders.len());
 
@@ -140,7 +145,12 @@ fn answers_before_a_blocked_folder_are_kept() {
         })
         .collect();
     let started = Instant::now();
-    let Identities { found, error } = read(&host(&home), &folders, Duration::from_secs(2));
+    let Identities {
+        found,
+        ready,
+        error,
+    } = read(&host(&home), &folders, Duration::from_secs(2));
+    assert!(ready, "the folder timed out, not the host");
     assert_eq!(found, [Found::Outside]);
     assert!(
         matches!(error, Some(sheprd_client::Error::ScriptTimeout)),
@@ -204,4 +214,17 @@ fn a_host_is_not_asked_after_the_deadline() {
     })
     .unwrap_err();
     assert!(matches!(error, sheprd_client::Error::ScriptTimeout));
+}
+
+#[test]
+fn a_host_never_reached_is_not_ready() {
+    let temp = tempfile::tempdir().unwrap();
+    let folders = [temp.path().display().to_string()];
+    let said = identities(&host(temp.path()), &folders, IDLE, Instant::now());
+    assert!(!said.ready);
+    assert!(said.found.is_empty());
+    assert!(matches!(
+        said.error,
+        Some(sheprd_client::Error::ScriptTimeout)
+    ));
 }
