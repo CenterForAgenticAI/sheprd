@@ -457,8 +457,20 @@ fn saving_a_checks_output_does_not_make_it_stale() {
             "{command}"
         );
     }
-    assert_eq!(
-        verdict(vec![run("cargo test && echo x > a.rs", OK)]),
-        Verdict::Stale
-    );
+    // What it printed is in the code now, unchecked.
+    for command in [
+        "cargo test && echo x > a.rs",
+        "cargo test >> src/lib.rs",
+        "cargo test > src/lib.rs",
+        "cargo test 2>> src/lib.rs",
+        "cargo test &>> src/lib.rs",
+        "cargo test > package.json",
+        "cargo test >> results.json",
+    ] {
+        assert_eq!(
+            verdict(vec![edit("a.rs"), run(command, OK)]),
+            Verdict::Stale,
+            "{command}"
+        );
+    }
 }

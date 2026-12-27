@@ -7,7 +7,7 @@
 
 use super::{
     Check, is_prose,
-    shell::{self, Part, Then},
+    shell::{self, Part, Then, Write},
 };
 
 /// One thing a command did, in order.
@@ -50,8 +50,6 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
         let words = words(part);
         let sure = part.then != Then::Or && (index == 0 || parts[index - 1].then != Then::Or);
         steps.extend(moves(&words, sure));
-        // A shell opens these files before it runs the command.
-        steps.extend(part.writes.iter().filter_map(|path| written(path)));
         if let Some(check) = classify(&words) {
             // After a `||` it may never have run.
             let ran = parts[..index].iter().all(|part| part.then != Then::Or);
@@ -68,9 +66,19 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
                 last: !cut && index + 1 == parts.len(),
                 words: words.join(" "),
             }));
-        } else if !words.is_empty() {
+            // Its output lands there once it looked at the code.
+            steps.extend(
+                part.writes
+                    .iter()
+                    .filter(|write| !is_report(write))
+                    .filter_map(|write| written(&write.path)),
+            );
+            continue;
+        }
+        if !words.is_empty() {
             steps.extend(change(&words));
         }
+        steps.extend(part.writes.iter().filter_map(|write| written(&write.path)));
     }
     if cut {
         steps.extend([Step::Move(None), Step::Unknown]);
@@ -128,7 +136,7 @@ fn changes(part: &Part) -> Vec<Step> {
     if !words.is_empty() && classify(&words).is_none() {
         steps.extend(change(&words));
     }
-    steps.extend(part.writes.iter().filter_map(|path| written(path)));
+    steps.extend(part.writes.iter().filter_map(|write| written(&write.path)));
     steps
 }
 
@@ -418,6 +426,28 @@ fn git(words: &[&str]) -> Option<Step> {
         "stash" if matches!(rest.next(), Some(&("list" | "show"))) => None,
         _ => Some(Step::Unknown),
     }
+}
+
+/// Whether a check's output is saved in a file of its own, named for it, as
+/// in `cargo test > results.json`. Any other file may be code, which the
+/// check did not see with its output in it.
+fn is_report(write: &Write) -> bool {
+    let name = program(&write.path).to_ascii_lowercase();
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    // i18n: data
+    !write.appends
+        && matches!(
+            extension,
+            "csv" | "html" | "json" | "out" | "sarif" | "tap" | "xml"
+        )
+        && stem.split(['-', '_', '.']).any(|word| {
+            matches!(
+                word,
+                "coverage" | "out" | "output" | "report" | "reports" | "result" | "results"
+            )
+        })
 }
 
 /// What writing to `path` changes: nothing for prose, logs, and scratch

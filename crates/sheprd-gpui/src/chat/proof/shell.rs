@@ -16,13 +16,20 @@ pub(super) enum Then {
     Sequence,
 }
 
+/// A file a command's output is redirected into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Write {
+    /// Added to what it holds, with `>>`.
+    pub(super) appends: bool,
+    pub(super) path: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Part {
     /// The command, without its redirections and here-documents.
     pub(super) text: String,
     pub(super) then: Then,
-    /// Files its output is redirected into.
-    pub(super) writes: Vec<String>,
+    pub(super) writes: Vec<Write>,
     /// Commands in its substitutions and subshells.
     pub(super) inner: Vec<Part>,
     /// It runs something this does not read, such as a backtick command.
@@ -209,13 +216,14 @@ impl Reader<'_> {
         if bare.is_empty() || bare.ends_with(char::is_whitespace) {
             part.text.truncate(bare.len());
         }
-        self.chars.next_if(|c| matches!(c, '>' | '|'));
+        let appends = self.chars.next_if_eq(&'>').is_some();
+        self.chars.next_if_eq(&'|');
         let copies = self.chars.next_if_eq(&'&').is_some();
-        let file = self.word();
-        if copies && file.chars().all(|c| c.is_ascii_digit() || c == '-') {
+        let path = self.word();
+        if copies && path.chars().all(|c| c.is_ascii_digit() || c == '-') {
             return;
         }
-        part.writes.push(file);
+        part.writes.push(Write { appends, path });
     }
 
     /// The next word, without its quotes.
