@@ -74,7 +74,8 @@ enum LiveSocket {
                             received = frame.count
                         @unknown default: continue
                         }
-                        log.debug("received \(String(decoding: data.prefix(60), as: UTF8.self), privacy: .public)")
+                        // Sizes only: a message can hold what a terminal or chat shows.
+                        log.debug("received \(data.count) bytes")
                         // A message a newer daemon adds is skipped, not fatal;
                         // a home change that cannot be applied ends the socket.
                         do {
@@ -132,7 +133,7 @@ enum LiveSocket {
             events: events,
             send: { request in
                 let data = try JSONEncoder().encode(request)
-                log.debug("sending \(String(decoding: data, as: UTF8.self), privacy: .public)")
+                log.debug("sending \(data.count) bytes")
                 try await task.send(.string(String(decoding: data, as: UTF8.self)))
             },
             close: { task.cancel(with: .goingAway, reason: nil) }
