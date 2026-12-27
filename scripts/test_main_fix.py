@@ -258,6 +258,7 @@ class ReviewTest(unittest.TestCase):
         for text in ("fun got() = object : Api {\n    val x = wait(1)\n}\n",
                      "fun got() = Foo::class.java.make(this@A, wait(1))\n",
                      "fun got() =\n    object : Api {\n        val x = wait(1)\n    }\n",
+                     "fun got() =\n    data.map { wait(1) }\n",
                      "fun got() = 2 *\n    wait(1)\n", "fun got() = one() // why\n    + wait(1)\n",
                      "fun got() =\n    if (ready)\n        one()\n    else\n        wait(1)\n"):
             with self.subTest(text):

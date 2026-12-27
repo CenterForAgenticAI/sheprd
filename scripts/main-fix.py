@@ -66,7 +66,6 @@ WEAKENING = re.compile(
 
 # Lines that decide which checks run: conditions, loops, and match arms.
 BRANCH_LINE = re.compile(r"\b(?:if|else|match|when|switch|case|default|guard|while|for)\b|=>|->")
-MODIFIERS = ("private", "internal", "protected", "public", "override", "suspend", "inline", "data", "companion")
 BRANCHES = {"rs": ("if", "match", "while", "for"), "swift": ("if", "guard", "switch", "while", "for"),
             "kt": ("if", "when", "while", "for")}
 
@@ -200,8 +199,9 @@ def helper(tokens, index):
         # To the next line that declares something, or the end of the block:
         # where the expression itself ends takes a parser.
         while end < len(tokens) and tokens[end] != "}":
-            declares = tokens[end] in ("fun", "class", "@") or tokens[end] in MODIFIERS
-            if tokens[end - 1] == "\n" and declares:
+            # Not at `private` or `data`, which can also name a value: reading
+            # on into the next function only holds more.
+            if tokens[end - 1] == "\n" and tokens[end] in ("fun", "class", "@"):
                 break
             end = closing(tokens, end) if tokens[end] in "([{" else end + 1
     return joined(tokens[index:end])
