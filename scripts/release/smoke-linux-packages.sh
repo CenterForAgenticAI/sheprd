@@ -59,10 +59,13 @@ test -f /usr/share/icons/hicolor/scalable/apps/sheprd.svg
 test -f /usr/share/licenses/herdr-gpui/THIRD-PARTY-NOTICES.txt
 '
 removed='
+set -euo pipefail
 for program in sheprd herdr-gpui herdr-core sheprd-notify; do test ! -e "/usr/bin/$program"; done
 for prefix in sheprd herdr; do
     for helper in acp automate remote-control nearby; do
-        test ! -e "/usr/bin/$prefix-$helper" && test ! -L "/usr/bin/$prefix-$helper"
+        test ! -e "/usr/bin/$prefix-$helper"
+        # A link left without its program does not exist, for test -e.
+        test ! -L "/usr/bin/$prefix-$helper"
     done
 done
 '
