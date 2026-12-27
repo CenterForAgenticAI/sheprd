@@ -41,11 +41,13 @@ teleport-too-many-tabs = Too many tabs are open to add { $count ->
    *[other] { $count } Herdr 2 tabs
 } this move opens. Close some first.
 # What a pane runs on the destination. $program is a program's name,
-# $agent the agent that continues, $command the command line.
+# $agent the agent that continues, $command the command line,
+# $chat one of the two chat lines, $arguments its agent's own arguments.
 teleport-pane-shell = Shell
 teleport-pane-resume = { $agent }: resume session
 teleport-pane-resume-chat = { $agent } chat: continue with its history
 teleport-pane-new-chat = { $agent } chat: start a new one, its history stays here
+teleport-pane-chat-arguments = { $chat } ({ $arguments })
 teleport-pane-handoff-again = { $program }: handoff note, then start again
 teleport-pane-handoff-to = { $program }: handoff note, continued by { $agent }
 teleport-pane-start = Start { $command }

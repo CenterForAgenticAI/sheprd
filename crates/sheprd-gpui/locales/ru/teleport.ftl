@@ -47,6 +47,7 @@ teleport-pane-shell = Оболочка
 teleport-pane-resume = { $agent }: возобновить сессию
 teleport-pane-resume-chat = Чат { $agent }: продолжить с историей
 teleport-pane-new-chat = Чат { $agent }: начать новый, история останется здесь
+teleport-pane-chat-arguments = { $chat } ({ $arguments })
 teleport-pane-handoff-again = { $program }: заметка передачи, затем запуск заново
 teleport-pane-handoff-to = { $program }: заметка передачи, продолжит { $agent }
 teleport-pane-start = Запустить { $command }

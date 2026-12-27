@@ -29,6 +29,7 @@ teleport-pane-shell = 셸
 teleport-pane-resume = { $agent }: 세션 이어 가기
 teleport-pane-resume-chat = { $agent } 채팅: 기록과 함께 이어 가기
 teleport-pane-new-chat = { $agent } 채팅: 새로 시작, 기록은 여기에 남음
+teleport-pane-chat-arguments = { $chat } ({ $arguments })
 teleport-pane-handoff-again = { $program }: 인계 메모, 그다음 새로 시작
 teleport-pane-handoff-to = { $program }: 인계 메모, { $agent }이(가) 이어 감
 teleport-pane-start = { $command } 시작

@@ -78,8 +78,10 @@ report the same session and thread, idle, before the source stops.
 - A thread coming back replaces the copy left there. Its earlier transcript
   stays as `THREAD.replaced` beside the new one, numbered from the second on.
   The import names the thread it expects and refuses any other.
-- The agent's own arguments go through the same allowlist as a terminal
-  agent's: prompts and flags Teleport does not know stay behind.
+- The agent's own arguments go through the same filter as a terminal agent's,
+  which leaves prompts and sessions behind. An agent Teleport has no filter for
+  keeps them all, since one left out could be what restricts it. The review
+  shows them, and arguments that cannot be read exactly refuse the move.
 - Custom agent configuration roots are not discovered for chats: both hosts use
   their shell's environment.
 - Sessions of agents the chat used before its current one stay behind.

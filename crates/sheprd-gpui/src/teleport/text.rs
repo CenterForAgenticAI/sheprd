@@ -49,10 +49,14 @@ pub(crate) fn pane(work: &Work, action: &Action) -> String {
     match action {
         Action::Shell => fl!("teleport-pane-shell"),
         Action::Resume(agent) => fl!("teleport-pane-resume", agent = agent.binary()),
-        Action::ResumeChat(agent) => {
-            fl!("teleport-pane-resume-chat", agent = agent.display_name())
-        }
-        Action::NewChat(agent) => fl!("teleport-pane-new-chat", agent = agent.display_name()),
+        Action::ResumeChat(agent) => with_arguments(
+            work,
+            fl!("teleport-pane-resume-chat", agent = agent.display_name()),
+        ),
+        Action::NewChat(agent) => with_arguments(
+            work,
+            fl!("teleport-pane-new-chat", agent = agent.display_name()),
+        ),
         Action::Handoff { to, .. } if to.binary() == program => {
             fl!("teleport-pane-handoff-again", program = program)
         }
@@ -64,6 +68,18 @@ pub(crate) fn pane(work: &Work, action: &Action) -> String {
         Action::Start(argv) => fl!("teleport-pane-start", command = command_line(argv)),
         Action::Run(argv) => fl!("teleport-pane-run", command = command_line(argv)),
         Action::Missing(program) => fl!("teleport-pane-missing", program = program.as_str()),
+    }
+}
+
+/// A chat's `line` with the arguments its agent starts with, if any.
+fn with_arguments(work: &Work, line: String) -> String {
+    match work {
+        Work::Chat(chat) if !chat.arguments().is_empty() => fl!(
+            "teleport-pane-chat-arguments",
+            chat = line,
+            arguments = command_line(chat.arguments())
+        ),
+        _ => line,
     }
 }
 

@@ -60,6 +60,8 @@ fn arguments_follow_the_checkout_and_stay_with_their_agent() {
         "/a/x",
         "--mcp-config",
         "/ab",
+        "--model",
+        "opus",
         "a prompt",
     ];
     let chat = |agent| Chat::new(EndpointId::random(), launch(&words).unwrap(), &live(agent));
@@ -81,7 +83,9 @@ fn arguments_follow_the_checkout_and_stay_with_their_agent() {
             "--settings",
             "/b/x",
             "--mcp-config",
-            "/ab"
+            "/ab",
+            "--model",
+            "opus"
         ]
     );
 
@@ -102,9 +106,28 @@ fn an_agent_whose_storage_is_unknown_does_not_carry() {
         session: Some("s".into()),
         thread: Some(ThreadId::random()),
     };
-    let launch = launch(&["sheprd-acp", "gemini", "--", "--unknown", "x"]).unwrap();
+    let launch = launch(&["sheprd-acp", "gemini", "--", "--sandbox", "strict"]).unwrap();
     let chat = Chat::new(EndpointId::random(), launch, &live);
     assert!(!chat.carries());
-    // Nor do arguments nobody reviewed.
-    assert_eq!(chat.argv("/p".into(), false, "/a", "/b"), ["/p", "gemini"]);
+    // Its flags are unknown, so none that may restrict it is left out.
+    assert_eq!(chat.arguments(), ["--sandbox", "strict"]);
+    assert_eq!(
+        chat.argv("/p".into(), false, "/a", "/b"),
+        ["/p", "gemini", "--", "--sandbox", "strict"]
+    );
+}
+
+#[test]
+fn arguments_that_cannot_be_read_exactly_are_refused() {
+    let place = Place {
+        endpoint_id: "local".into(),
+        label: "Mac".into(),
+        host: Host::new(&sheprd_client::ConnectTarget::Local).unwrap(),
+    };
+    let argv = ["sheprd-acp", "claude", "--", "--disallowedTools", "Bash"].map(str::to_owned);
+    let endpoint = EndpointId::random().as_str().to_owned();
+    assert!(matches!(
+        read(&place, Some(&endpoint), &argv, true, &AtomicBool::new(false)),
+        Err(Error::ArgumentsJoined { program, host }) if program == "claude" && host == "Mac"
+    ));
 }

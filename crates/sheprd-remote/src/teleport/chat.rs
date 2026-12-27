@@ -101,17 +101,17 @@ impl Launch {
 impl Chat {
     fn new(endpoint: EndpointId, mut launch: Launch, live: &Live) -> Self {
         let agent = live.agent.unwrap_or(launch.agent);
-        // Another agent's arguments, when the chat has switched since; and
-        // only what a terminal agent's move keeps, never a prompt or a flag
-        // Teleport does not know.
-        launch.args = match AgentKind::parse(agent.name()) {
-            Some(kind) if agent == launch.agent => {
-                let mut argv = vec![kind.binary().to_owned()];
-                argv.append(&mut launch.args);
-                kind.kept_flags(&argv)
-            }
-            _ => Vec::new(),
-        };
+        if agent != launch.agent {
+            // The chat has switched since: these were another agent's.
+            launch.args.clear();
+        } else if let Some(kind) = carried(agent) {
+            // What a terminal agent's move keeps: no prompt or session.
+            let mut argv = vec![kind.binary().to_owned()];
+            argv.append(&mut launch.args);
+            launch.args = kind.kept_flags(&argv);
+        }
+        // Another agent keeps them all: without knowing its flags, one left
+        // out could be what restricts it. The review shows them.
         Self {
             agent,
             endpoint,
@@ -133,8 +133,13 @@ impl Chat {
         }
     }
 
+    /// The arguments its agent starts with again, for the review.
+    pub fn arguments(&self) -> &[String] {
+        &self.launch.args
+    }
+
     fn kind(&self) -> Option<AgentKind> {
-        AgentKind::parse(self.agent.name()).filter(|kind| kind.carries())
+        carried(self.agent)
     }
 
     fn resumable(&self) -> Option<(AgentKind, &str, ThreadId)> {
@@ -165,6 +170,11 @@ impl Chat {
         }
         argv
     }
+}
+
+/// `agent`, when Teleport knows its flags and where it keeps sessions.
+fn carried(agent: Agent) -> Option<AgentKind> {
+    AgentKind::parse(agent.name()).filter(|kind| kind.carries())
 }
 
 /// `arg`, or the path in it, under the destination's checkout.
@@ -258,14 +268,18 @@ fn read(
     cancelled: &AtomicBool,
 ) -> Result<Option<(Chat, Live)>> {
     // A label outlives a chat that was killed, so its program must run too.
-    let Some(mut launch) = Launch::read(argv) else {
+    let Some(launch) = Launch::read(argv) else {
         return Ok(None);
     };
     let Some(endpoint) = endpoint.and_then(|id| id.parse::<EndpointId>().ok()) else {
         return Ok(None);
     };
-    if joined {
-        launch.args.clear();
+    // Cut apart wrongly, they could restrict the agent less than here.
+    if joined && !launch.args.is_empty() {
+        return Err(Error::ArgumentsJoined {
+            program: launch.agent.name().to_owned(),
+            host: place.label.clone(),
+        });
     }
     let live = live(place, Step::Review, &endpoint, cancelled)?;
     Ok(Some((Chat::new(endpoint, launch, &live), live)))
