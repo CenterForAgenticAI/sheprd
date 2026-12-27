@@ -40,6 +40,10 @@ const MAX_COMMENT_PAGES: usize = 10;
 /// The most of Greptile's comments asked for by id, as many as GitHub takes.
 const MAX_KNOWN: usize = 100;
 
+/// How GitHub's error for an id it no longer has begins, as for a deleted
+/// comment.
+const GONE: &str = "Could not resolve to a node";
+
 /// `$known` takes no `!`: GitHub then refuses the query when it is left out,
 /// whatever its default.
 const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $after: String, $known: [ID!] = []) {
@@ -74,7 +78,7 @@ const OLDER: &str = r#"query($owner: String!, $name: String!, $number: Int!, $be
     pullRequest(number: $number) {
       comments(last: 100, before: $before) {
         pageInfo { hasPreviousPage startCursor }
-        nodes { id lastEditedAt author { __typename login } }
+        nodes { id lastEditedAt body author { __typename login } }
       }
     }
   }
@@ -123,10 +127,12 @@ pub(super) fn gather(
 ) -> Result<Snapshot, String> {
     let known = known.map(|ids| &ids[..ids.len().min(MAX_KNOWN)]);
     match known {
-        // GitHub fails a query that names a deleted comment: look anew.
-        Some(ids) if !ids.is_empty() => {
-            look(pull, Some(ids), ask).or_else(|_| look(pull, None, ask))
-        }
+        // GitHub fails a query that names a deleted comment: look anew. Any
+        // other error would only come again.
+        Some(ids) if !ids.is_empty() => match look(pull, Some(ids), ask) {
+            Err(error) if error.contains(GONE) => look(pull, None, ask),
+            answer => answer,
+        },
         known => look(pull, known, ask),
     }
 }

@@ -99,6 +99,34 @@ fn a_pull_request_the_agent_opens_is_watched_and_its_failure_wakes_it() {
 }
 
 #[test]
+fn a_comment_of_the_agents_is_looked_for_an_answer_to_sooner() {
+    let outcome = Arc::new(Mutex::new(CheckOutcome::Passed));
+    let mut harness = watching(&outcome);
+    create_call(&mut harness);
+    // Long after it was opened, with its checks done, looks are far apart.
+    let quiet = Instant::now() + Duration::from_secs(60 * 60);
+    let slow = quiet + Duration::from_secs(120);
+    for _ in 0..1000 {
+        harness.session.tick(quiet);
+        if harness.session.watches.deadline() == Some(slow) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(harness.session.watches.deadline(), Some(slow));
+    harness.update(json!({
+        "sessionUpdate": "tool_call", "toolCallId": "comment",
+        "title": "`gh pr comment 9 -R o/r --body '@greptileai review'`",
+        "kind": "execute", "status": "completed",
+        "content": [{"type": "content", "content": {"type": "text",
+            "text": "https://github.com/o/r/pull/9#issuecomment-1"}}],
+    }));
+    let next = harness.session.watches.deadline().unwrap();
+    assert!(next <= Instant::now() + Duration::from_secs(20));
+    assert_eq!(harness.session.watches.listed().len(), 1);
+}
+
+#[test]
 fn the_agent_watches_and_stops_by_command() {
     let outcome = Arc::new(Mutex::new(CheckOutcome::Pending));
     let mut harness = watching(&outcome);
