@@ -23,6 +23,9 @@ struct NewWorkspaceSheet: View {
     /// folder picker, which restarts `load`; this keeps the chosen folder.
     @State private var loadedFrom: String?
     private var options: NewOptions? { loadedFrom == device ? loadedOptions : nil }
+    /// The picker's Recent section, read once per computer so it does not
+    /// reorder under the person as agents work.
+    @State private var recentFolders: [String] = []
     @State private var folder: String?
     /// Always a new branch when the form opens, whatever the last
     /// workspace started from: a workspace in the folder itself shares its
@@ -190,6 +193,8 @@ struct NewWorkspaceSheet: View {
             }
             .onDisappear { loadHistory.cancelAll() }
             .task(id: device) { await load() }
+            // The folders can load before the computer's first home.
+            .onChange(of: homeArrived) { _, arrived in if arrived { readRecentFolders() } }
             .task(id: sourcesKey) { await loadSources() }
         }
         .interactiveDismissDisabled(creating)
@@ -337,7 +342,7 @@ struct NewWorkspaceSheet: View {
     private var projectSection: some View {
         Section {
             NavigationLink {
-                FolderPicker(options: options, selection: $folder)
+                FolderPicker(options: options, recent: options == nil ? [] : recentFolders, selection: $folder)
             } label: {
                 if let folder {
                     VStack(alignment: .leading, spacing: 2) {
@@ -499,6 +504,19 @@ struct NewWorkspaceSheet: View {
         }
     }
 
+    private var homeArrived: Bool {
+        model.fleet.machines.first { $0.id == device }?.home != nil
+    }
+
+    private func readRecentFolders() {
+        guard let options, let home = model.fleet.machines.first(where: { $0.id == device })?.home else {
+            recentFolders = []
+            return
+        }
+        let own = model.ownRecentWorkspace.flatMap { $0.device == device ? $0.workspace : nil }
+        recentFolders = home.recentFolders(options: options, made: own)
+    }
+
     private func load() async {
         // Choosing the computer here would change the task's id and
         // cancel this load; `onAppear` chooses it first.
@@ -520,6 +538,7 @@ struct NewWorkspaceSheet: View {
             loadedOptions = loaded
             loadedFrom = device
             let home = model.fleet.machines.first { $0.id == device }?.home
+            readRecentFolders()
             let checkout = project.flatMap { home?.checkout(ofRepository: $0) }
             folder = (preset?.device == device ? preset?.folder : nil)
                 ?? checkout.flatMap { loaded.folders.contains($0) ? $0 : nil }
