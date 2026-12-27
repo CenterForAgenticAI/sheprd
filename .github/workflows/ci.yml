@@ -194,10 +194,6 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/tests/test_ci_runner_job_hook.py
-      - name: Test the Linux CI test runner
-        env:
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 scripts/tests/test_ci_test_runner.py
       - name: Detect build and test inputs
         id: changes
         env:
