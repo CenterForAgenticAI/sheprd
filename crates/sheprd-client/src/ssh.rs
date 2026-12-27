@@ -23,6 +23,7 @@ use std::{
 
 // Crate-visible so a failure built from a banner can be named outside `ssh`;
 // `ssh` itself is private to the crate.
+pub(crate) mod calls;
 pub(crate) mod check;
 mod error;
 mod failure;
@@ -31,6 +32,7 @@ mod host_key;
 pub(crate) mod mux;
 pub mod route;
 mod unverified;
+use calls::Origin;
 pub use check::TailscaleCheck;
 pub use error::Error;
 pub use failure::SshFailure;
@@ -186,6 +188,7 @@ fn parse_destination(output: &[u8]) -> Option<Destination> {
 /// bytes of stdout and never stderr, which can carry banners or secrets.
 /// It shares the host's quick-lane master when it can; waiting for one
 /// counts against `timeout`.
+#[track_caller]
 fn run_remote(
     target: &str,
     remote_command: &str,
@@ -194,6 +197,7 @@ fn run_remote(
 ) -> Result<(std::process::ExitStatus, Vec<u8>)> {
     let deadline = Instant::now() + timeout;
     let (mut command, _channel) = mux::command(
+        Origin::here(),
         target,
         remote_command,
         mux::Lane::Quick,
@@ -353,8 +357,10 @@ pub fn forward_command(
 /// A one-shot, noninteractive `ssh` child that runs `script` under the remote
 /// `/bin/sh`, whatever the login shell, with the bridge's connection policy.
 /// The caller owns the child: its streams, deadline, and reaping.
+#[track_caller]
 pub fn script_command(target: &str, script: &str) -> Result<Command> {
     validate_target(target)?;
+    calls::record(target, Origin::here(), true);
     Ok(command(target, &format!("/bin/sh -c {}", quote(script))))
 }
 
@@ -368,16 +374,34 @@ pub struct SshChannel(#[allow(dead_code)] mux::Channel);
 /// [`script_command`] does. Keep the channel until the child is reaped. May
 /// wait briefly for the host's connection to come up: call it off the UI
 /// thread.
+#[track_caller]
 pub fn shared_script_command(
     target: &str,
     script: &str,
     lane: mux::Lane,
 ) -> Result<(Command, Option<SshChannel>)> {
-    shared_command(target, &format!("/bin/sh -c {}", quote(script)), lane)
+    shared_script_command_from(Origin::here(), target, script, lane)
+}
+
+/// [`shared_script_command`] counted for `origin`, for code that runs the
+/// scripts of other features.
+pub fn shared_script_command_from(
+    origin: Origin,
+    target: &str,
+    script: &str,
+    lane: mux::Lane,
+) -> Result<(Command, Option<SshChannel>)> {
+    shared_command(
+        origin,
+        target,
+        &format!("/bin/sh -c {}", quote(script)),
+        lane,
+    )
 }
 
 /// [`shared_script_command`], bounding the wait for a shared channel by
 /// `deadline` and stopping promptly if `cancelled` returns true.
+#[track_caller]
 pub fn shared_script_command_until(
     target: &str,
     script: &str,
@@ -386,6 +410,7 @@ pub fn shared_script_command_until(
     cancelled: impl Fn() -> bool,
 ) -> Result<(Command, Option<SshChannel>)> {
     shared_command_until(
+        Origin::here(),
         target,
         &format!("/bin/sh -c {}", quote(script)),
         lane,
@@ -406,8 +431,10 @@ pub fn shared_script_command_until(
 /// only ending the connection tells a long-running script that its reader is
 /// gone. So a host that needs an interactively authenticated master cannot
 /// run one. The caller owns the child: its streams and reaping.
+#[track_caller]
 pub fn powershell_command(target: &str, script: &str) -> Result<Command> {
     validate_target(target)?;
+    calls::record(target, Origin::here(), true);
     let mut command = noninteractive(target, HostKeys::of(target));
     command.args([
         "-o",
@@ -430,17 +457,25 @@ pub fn rides_own_master(target: &str, lane: mux::Lane) -> bool {
 }
 
 pub(crate) fn shared_command(
+    origin: Origin,
     target: &str,
     remote_command: &str,
     lane: mux::Lane,
 ) -> Result<(Command, Option<SshChannel>)> {
     validate_target(target)?;
-    let (command, channel) =
-        mux::command(target, remote_command, lane, mux::Wait::usual(), || false)?;
+    let (command, channel) = mux::command(
+        origin,
+        target,
+        remote_command,
+        lane,
+        mux::Wait::usual(),
+        || false,
+    )?;
     Ok((command, channel.map(SshChannel)))
 }
 
 pub(crate) fn shared_command_until(
+    origin: Origin,
     target: &str,
     remote_command: &str,
     lane: mux::Lane,
@@ -449,7 +484,7 @@ pub(crate) fn shared_command_until(
 ) -> Result<(Command, Option<SshChannel>)> {
     validate_target(target)?;
     let capped = deadline.min(Instant::now() + shared_wait(target));
-    let (command, channel) = mux::command(target, remote_command, lane, capped, cancelled)?;
+    let (command, channel) = mux::command(origin, target, remote_command, lane, capped, cancelled)?;
     Ok((command, channel.map(SshChannel)))
 }
 
@@ -471,12 +506,14 @@ pub fn shared_generation(target: &str) -> u64 {
 
 /// Opens a long-lived bridge command (`ssh::connect` or `core_bridge::ssh`)
 /// over `target`'s shared SSH master so bridges and commands reuse one login.
+#[track_caller]
 pub(crate) fn shared_bridge_command(
     target: &str,
     remote_command: &str,
     stop: &AtomicBool,
 ) -> Result<(Command, Option<mux::Channel>)> {
     mux::command_with_keys(
+        Origin::here(),
         target,
         HostKeys::of(target),
         remote_command,
@@ -524,6 +561,7 @@ fn connect_powershell(
 ) -> Result<Bridge> {
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let (mut probe, _channel) = mux::command(
+        Origin::here(),
         target,
         &powershell::probe_command(session),
         mux::Lane::Quick,
@@ -551,6 +589,7 @@ fn connect_powershell(
             Some(candidate) => incompatible(&candidate.status),
         });
     };
+    calls::record(target, Origin::here(), true);
     let bridge = command(
         target,
         &powershell::bridge_command(path, session, idle_timeout),
