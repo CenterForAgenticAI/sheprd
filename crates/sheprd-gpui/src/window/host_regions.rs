@@ -153,7 +153,6 @@ impl SheprdWindow {
             },
             panel: self.mod_panel_inset(width),
             sidebar_region: self.sidebar_mode() != SidebarMode::Expanded
-                || !self.device_footer_shown()
                 || self
                     .mods
                     .entries()

@@ -31,6 +31,8 @@ fn specialized_sidebars_mount_one_complete_panel(cx: &mut TestAppContext) {
     view.update_in(cx, |view, window, _| {
         view.config.sidebar_style.device_footer = DeviceFooter::Always;
         assert!(!view.region_sizes(window).sidebar_region);
+        view.config.sidebar_style.device_footer = DeviceFooter::Never;
+        assert!(!view.region_sizes(window).sidebar_region);
         view.config.layout.mode = LayoutMode::Devices;
         assert!(view.region_sizes(window).sidebar_region);
         view.config.layout.mode = LayoutMode::Orca;

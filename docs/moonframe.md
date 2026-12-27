@@ -78,10 +78,9 @@ places `full_header` across both columns. With tabs in the title bar, the
 `titlebar` region fills the room at the end of the tab strip. Existing layouts
 using `region = "main"` keep their built-in standalone header.
 
-Folded rails, the Devices layout, nested agents, sidebar mods and the hidden
-device-footer layout use the whole `sidebar` region, including its own
-controls and resize edges. The `devices` region uses the same picker as
-Classic. Custom Luau pickers can still open their own sheet using
+Folded rails, the Devices layout, nested agents and sidebar mods use the whole
+`sidebar` region, including its own controls and resize edges. The `devices` region uses
+the same picker as Classic. Custom Luau pickers can still open their own sheet using
 `device_picker` and the existing provider actions. Copied mods can continue drawing their own rows from the published workspace and agent data.
 
 The terminals keep the keyboard: they take it when the window opens
