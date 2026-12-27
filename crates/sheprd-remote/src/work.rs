@@ -11,9 +11,9 @@
 //! worker, never the UI thread.
 
 mod base;
-mod deadline;
 mod error;
 pub mod fanout;
+mod identities;
 mod inspect;
 mod output;
 pub mod owned_agent;
@@ -24,7 +24,7 @@ mod reuse;
 pub use fanout::checkouts as owned_checkout;
 
 pub use base::{Base, head_commit, resolve_base};
-pub use deadline::identity_before;
+pub use identities::{Found, Identities, MAX_IDENTITIES, identities};
 pub use inspect::{git, identity, open};
 pub use output::{Output, recent_output};
 

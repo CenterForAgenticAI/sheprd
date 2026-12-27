@@ -357,60 +357,70 @@ impl Checkouts {
     }
 }
 
-fn probe_one(target: &sheprd_client::ConnectTarget, cwd: String) -> Answer {
+fn probe_local(cwd: &str) -> Answer {
     let deadline = Instant::now() + DEADLINE;
-    let identity = lookup::read(target, &cwd, deadline);
-    let upstream = if matches!(&identity, Lookup::Ready(Some(_))) && !target.is_remote() {
-        sheprd_vcs::git::upstream::read(&cwd, deadline, &|| false)
+    let identity = lookup::local(cwd, deadline);
+    let upstream = if matches!(&identity, Lookup::Ready(Some(_))) {
+        sheprd_vcs::git::upstream::read(cwd, deadline, &|| false)
             .ok()
             .flatten()
     } else {
         None
     };
     Answer {
-        cwd,
+        cwd: cwd.to_owned(),
         identity,
         upstream,
     }
 }
 
 fn probe_folders(target: &sheprd_client::ConnectTarget, folders: Vec<String>) -> Vec<Answer> {
-    if folders.len() <= 1 {
-        return folders
-            .into_iter()
-            .map(|cwd| probe_one(target, cwd))
-            .collect();
+    if !target.is_remote() {
+        return in_parallel(&folders, |cwd| probe_local(cwd));
     }
-    let workers = folders.len().min(MAX_PROBE_WORKERS);
+    let identities = lookup::remote(target, &folders);
+    folders
+        .into_iter()
+        .zip(identities)
+        .map(|(cwd, identity)| Answer {
+            cwd,
+            identity,
+            upstream: None,
+        })
+        .collect()
+}
+
+/// `ask` for each of `items`, a few at a time, answered in their order.
+fn in_parallel<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    if items.len() <= 1 {
+        return items.iter().map(ask).collect();
+    }
+    let workers = items.len().min(MAX_PROBE_WORKERS);
     let next = AtomicUsize::new(0);
-    let mut results = Vec::with_capacity(folders.len());
+    let mut indexed = Vec::with_capacity(items.len());
     std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(workers);
         for _ in 0..workers {
-            let folders = &folders;
-            let next = &next;
-            handles.push(scope.spawn(move || {
+            handles.push(scope.spawn(|| {
                 let mut local = Vec::new();
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(cwd) = folders.get(index) else {
+                    let Some(item) = items.get(index) else {
                         break;
                     };
-                    local.push((index, probe_one(target, cwd.clone())));
+                    local.push((index, ask(item)));
                 }
                 local
             }));
         }
-        let mut indexed = Vec::with_capacity(folders.len());
         for handle in handles {
             if let Ok(part) = handle.join() {
                 indexed.extend(part);
             }
         }
-        indexed.sort_unstable_by_key(|(index, _)| *index);
-        results.extend(indexed.into_iter().map(|(_, answer)| answer));
     });
-    results
+    indexed.sort_unstable_by_key(|(index, _)| *index);
+    indexed.into_iter().map(|(_, answer)| answer).collect()
 }
 
 /// Runs only on the checkout worker. A remote home is read on that host,

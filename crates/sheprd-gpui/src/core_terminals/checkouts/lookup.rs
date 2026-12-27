@@ -1,7 +1,11 @@
 //! Distinguish an unavailable checkout from a confirmed non-Git directory.
 
+use super::{DEADLINE, in_parallel};
 use sheprd_client::ConnectTarget;
-use sheprd_remote::teleport::Host;
+use sheprd_remote::{
+    teleport::Host,
+    work::{Found, Identities, MAX_IDENTITIES, identities},
+};
 use sheprd_vcs::git::Identity;
 use std::{sync::atomic::AtomicBool, time::Instant};
 
@@ -10,78 +14,56 @@ pub(super) enum Lookup {
     Unavailable,
 }
 
-pub(super) fn read(target: &ConnectTarget, cwd: &str, deadline: Instant) -> Lookup {
-    if !target.is_remote() {
-        return match sheprd_vcs::git::identity(cwd, deadline, &|| false) {
-            Ok(identity) => Lookup::Ready(identity),
-            Err(_) => Lookup::Unavailable,
-        };
+impl From<Found> for Lookup {
+    fn from(found: Found) -> Self {
+        match found {
+            Found::Checkout(identity) => Self::Ready(Some(identity)),
+            Found::Outside => Self::Ready(None),
+            Found::Unavailable => Self::Unavailable,
+        }
     }
-    let Ok(host) = Host::new(target) else {
-        return Lookup::Unavailable;
-    };
-    let cancelled = AtomicBool::new(false);
-    match sheprd_remote::work::identity_before(&host, cwd, deadline, &cancelled) {
-        Ok(identity) => Lookup::Ready(Some(identity)),
-        Err(_) if outside_repository(&host, cwd, deadline) => Lookup::Ready(None),
+}
+
+pub(super) fn local(cwd: &str, deadline: Instant) -> Lookup {
+    match sheprd_vcs::git::identity(cwd, deadline, &|| false) {
+        Ok(identity) => Lookup::Ready(identity),
         Err(_) => Lookup::Unavailable,
     }
 }
 
-// Read on the owning POSIX host. No diagnostics are parsed, and an inaccessible
-// path or a Git marker (including a dangling symlink) is not a negative result.
-const OUTSIDE: &str = r#"
-[ -z "${GIT_DIR:-}" ] || exit 1
-case "$1" in /*) ;; *) exit 1 ;; esac
-cd "$1" || exit 1
-path=$(pwd -P) || exit 1
-while :; do
-    [ -r "$path" ] && [ -x "$path" ] || exit 1
-    [ ! -e "$path/.git" ] && [ ! -L "$path/.git" ] || exit 1
-    [ "$path" = / ] && break
-    path=${path%/*}
-    [ -n "$path" ] || path=/
-done
-printf 'outside\n'
-"#;
-
-fn outside_repository(host: &Host, cwd: &str, deadline: Instant) -> bool {
-    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-        return false;
+/// One answer for each of `folders`, in their order.
+pub(super) fn remote(target: &ConnectTarget, folders: &[String]) -> Vec<Lookup> {
+    let Ok(host) = Host::new(target) else {
+        return folders.iter().map(|_| Lookup::Unavailable).collect();
     };
-    host.exec(
-        "sh",
-        &["-c", OUTSIDE, "sheprd-checkout", cwd],
-        remaining,
-        &AtomicBool::new(false),
-    )
-    .is_ok_and(|output| output == b"outside\n")
+    ask(folders, |batch| {
+        identities(&host, batch, DEADLINE, &AtomicBool::new(false))
+    })
 }
 
-#[cfg(all(test, unix))]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use crate::core_terminals::checkouts::lookup::outside_repository;
-    use sheprd_client::ConnectTarget;
-    use sheprd_remote::teleport::Host;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn remote_discovery_distinguishes_plain_missing_and_broken_checkouts() {
-        let root = tempfile::tempdir().unwrap();
-        let host = Host::new(&ConnectTarget::Local).unwrap();
-        let probe = |path: &std::path::Path| {
-            outside_repository(
-                &host,
-                path.to_str().unwrap(),
-                Instant::now() + Duration::from_secs(5),
-            )
-        };
-        assert!(probe(root.path()));
-        assert!(!probe(&root.path().join("missing")));
-        std::fs::write(root.path().join(".git"), "broken git file").unwrap();
-        let nested = root.path().join("src/nested");
-        std::fs::create_dir_all(&nested).unwrap();
-        assert!(!probe(&nested));
+fn ask(folders: &[String], read: impl Fn(&[String]) -> Identities + Sync) -> Vec<Lookup> {
+    let mut answers = Vec::with_capacity(folders.len());
+    for batch in folders.chunks(MAX_IDENTITIES) {
+        let Identities { found, error } = read(batch);
+        let rest = batch.get(found.len()..).unwrap_or_default();
+        answers.extend(found.into_iter().map(Lookup::from));
+        // A folder that blocks, as on a dead mount, must not hide the ones
+        // after it: ask each alone. Any other failure is the host's.
+        if batch.len() > 1 && matches!(error, Some(sheprd_client::Error::ScriptTimeout)) {
+            answers.extend(in_parallel(rest, |cwd| {
+                read(std::slice::from_ref(cwd))
+                    .found
+                    .pop()
+                    .map_or(Lookup::Unavailable, Lookup::from)
+            }));
+        } else {
+            answers.extend(rest.iter().map(|_| Lookup::Unavailable));
+        }
     }
+    answers
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+#[path = "tests/lookup.rs"]
+mod tests;
