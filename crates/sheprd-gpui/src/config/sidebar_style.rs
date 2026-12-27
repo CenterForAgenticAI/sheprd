@@ -127,9 +127,9 @@ impl ChangeCounts {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MergeHosts {
     /// Separate top-level section per host (`false` or `"by-host"`).
+    #[default]
     ByHost,
     /// Unified projects with foldable host/backend sub-groups (`true` or `"merged"`).
-    #[default]
     Merged,
     /// Unified projects listing every worktree directly with host headings hidden (`"hide-host"`).
     HideHost,

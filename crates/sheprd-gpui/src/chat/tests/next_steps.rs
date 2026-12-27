@@ -613,7 +613,7 @@ fn live_recommendations_follow_the_checkout_without_a_new_reply() {
 }
 
 #[test]
-fn a_reply_ending_with_a_question_offers_yes() {
+fn a_reply_ending_with_a_question_offers_only_its_own_answers() {
     assert!(asks(
         "Step 1 plus step 2 is a first PR.\n\nWant me to start on step 1 + 2?"
     ));
@@ -625,57 +625,63 @@ fn a_reply_ending_with_a_question_offers_yes() {
     assert!(!asks("Example:\n\n    Continue?"));
     assert!(!asks(":::slam ```text\nwhy?\n```\n:::"));
 
+    // No answer is made up for a question that comes with none.
     let question = agent(4, "Plan ready.\nWant me to start?");
-    let offered = offer(&idle(vec![question.clone()]), None).expect("offered");
-    assert_eq!(offered.steps, ["Yes"]);
-    assert!(offered.asks);
-    // Dismissed, it offers nothing.
-    assert_eq!(offer(&idle(vec![question]), Some(EntryId(4))), None);
-    // The agent's own suggestions win over Yes.
-    let own = offer(&idle(vec![agent(5, "Which one?\n::next The first")]), None).expect("own");
-    assert_eq!(
-        (own.steps.as_slice(), own.asks),
-        (&["The first".to_owned()][..], false)
-    );
+    assert_eq!(offer(&idle(vec![question]), None), None);
+    let own = "Which one?\n::next The first\n::next The second";
+    let own = offer(&idle(vec![agent(5, own)]), None).expect("own");
+    assert_eq!(own.steps, ["The first", "The second"]);
+    assert!(own.answers);
+    let done = offer(&idle(vec![agent(6, "Done.\n::next Commit")]), None).expect("done");
+    assert!(!done.answers);
 }
 
 #[test]
-fn yes_comes_before_the_live_recommendations() {
+fn answers_come_before_the_live_recommendations() {
     use crate::chat::next_steps::current;
     use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
 
-    let live = Recommendations {
-        hints: vec![Hint {
-            key: "commit".into(),
-            label: "Commit".into(),
-            shortcut: None,
-            step: Default::default(),
-        }],
-        ..Default::default()
-    };
-    let transcript = idle(vec![agent(1, "Want me to push it too?")]);
-    let (offer, chips) =
-        current(&transcript, None, &[], &live, &TextShortcuts::default()).expect("offered");
-    assert!(offer.asks);
-    assert_eq!(
-        chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
-        ["Yes", "Commit"]
-    );
-    // Still three at most, as on the phones.
     let hint = |key: &str| Hint {
         key: key.into(),
         label: key.into(),
         shortcut: None,
         step: Default::default(),
     };
-    let full = Recommendations {
-        hints: vec![hint("A"), hint("B"), hint("C")],
+    let live = Recommendations {
+        hints: vec![hint("Commit"), hint("B"), hint("C")],
         ..Default::default()
     };
-    let (_, chips) =
-        current(&transcript, None, &[], &full, &TextShortcuts::default()).expect("offered");
+    let labels = |text: &str| {
+        let transcript = idle(vec![agent(1, text)]);
+        let (_, chips) =
+            current(&transcript, None, &[], &live, &TextShortcuts::default()).expect("offered");
+        chips.into_iter().map(|c| c.label).collect::<Vec<_>>()
+    };
+    // Three at most, as on the phones.
     assert_eq!(
-        chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
-        ["Yes", "A", "B"]
+        labels("Push it too?\n::next Yes, push it\n::next No, wait"),
+        ["Yes, push it", "No, wait", "Commit"]
+    );
+    // An answer keeps its place over the same live suggestion.
+    assert_eq!(
+        labels("What now?\n::next Test it\n::next commit"),
+        ["Test it", "commit", "B"]
+    );
+    // Without answers, and without a question, the live ones lead.
+    assert_eq!(labels("Push it too?"), ["Commit", "B", "C"]);
+    assert_eq!(labels("Done.\n::next Test it"), ["Commit", "B", "C"]);
+
+    // A live shortcut that sends an answer's words leaves its place to another.
+    let mut shortcuts = ship();
+    shortcuts.shortcuts[0].title = "Commit".into();
+    let words = shortcuts.shortcuts[0].text.clone();
+    let mut live = live;
+    live.hints[0].shortcut = Some("Commit".into());
+    let reply = format!("Ship it?\n::next {words}\n::next No, wait");
+    let transcript = idle(vec![agent(1, &reply)]);
+    let (_, chips) = current(&transcript, None, &[], &live, &shortcuts).expect("offered");
+    assert_eq!(
+        chips.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+        [words.as_str(), "No, wait", "B"]
     );
 }

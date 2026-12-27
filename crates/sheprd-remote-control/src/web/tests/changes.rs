@@ -65,6 +65,20 @@ fn open(state: &Shared) {
 }
 
 #[tokio::test]
+async fn asking_where_webhooks_stand_does_not_say_sheprd_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = with_workspace(dir.path());
+    let (stop, _) = tokio::sync::watch::channel(false);
+    assert_eq!(
+        crate::server::answer_for_tests(&state, &stop, Request::HooksAddress),
+        Response::HooksAddress { state: None }
+    );
+    assert!(!state.changes.open());
+    open(&state);
+    assert!(state.changes.open());
+}
+
+#[tokio::test]
 async fn mobile_git_needs_a_session() {
     let dir = tempfile::tempdir().unwrap();
     let state = with_workspace(dir.path());

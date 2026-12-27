@@ -13,7 +13,14 @@
         {"index":1, "schedule":"weekdays at 06:00", "zone":"America/Los_Angeles", "next":1830175200, "for_each":"space"}
       ],
       "caps":{"agents_per_run":2,"tokens_per_day":500000,"wall_time_seconds":1800},
-      "last":{"id":42,"state":"stopped","started":1830172440,"finished":1830172481,"detail":"Build stopped · Exit 1","reason":"manual"}
+      "last":{"id":42,"state":"stopped","started":1830172440,"finished":1830172481,"detail":"Build stopped · Exit 1","reason":"manual"},
+      "webhooks":[
+        {"trigger":"main-ci","repo":"lumen/desktop","state":"unreachable","last":1830172440,"deliveries":[
+          {"at":1830172440,"event":"workflow_run · failure","text":"Started run #42","tone":"done","run":42},
+          {"at":1830172000,"event":"workflow_run · success","text":"Skipped: conclusion is success","tone":"unknown","run":null}
+        ]},
+        {"trigger":"docs","repo":null,"state":"not_connected","last":null,"deliveries":[]}
+      ]
     },
     {"id":"ci", "name":"Watch CI", "hash":"d73d11", "state":"awaiting-approval", "repo":"/projects/Lumen",
       "reason":"Changed since approval", "triggers":[{"index":0,"schedule":"on PR ci_failed","zone":"","for_each":"pr"}]},

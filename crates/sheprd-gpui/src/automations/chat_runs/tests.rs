@@ -110,6 +110,7 @@ pub(crate) fn detail(state: RunState, steps: Vec<StepRecord>) -> RunDetail {
             agents: 0,
             tokens: None,
             input: Some(RunInput::pr_pane("w1-p2")),
+            hook: None,
         },
         steps,
     }

@@ -4,7 +4,7 @@
 settings-sidebar-section-layout = Layout
 settings-sidebar-section-spacing = Spacing
 settings-sidebar-activity-bar-title = Show activity bar
-settings-sidebar-activity-bar-hint = The icon column at the window's left edge that switches between workspaces, overview, pull requests, issues, security, automations, ports, usage, traces and memory.
+settings-sidebar-activity-bar-hint = The icon column at the window's left edge that switches between workspaces, overview, pull requests, issues, security, automations, webhooks, ports, usage, traces and memory.
 settings-sidebar-automations-title = Show automations
 settings-sidebar-ports-count-title = Count servers on Ports
 settings-sidebar-ports-count-hint = The number of servers you run on this computer, on the activity bar's Ports icon. On, Sheprd lists this computer's ports every 30 seconds while the Ports section is closed.
@@ -16,7 +16,7 @@ settings-sidebar-merge-hosts-title = Merge all hosts
 settings-sidebar-merge-hosts-hint = Choose whether workspaces group by host, merge by project with host sub-groups, or hide host headings to list every worktree directly under its project.
 settings-sidebar-auto-workspace-groups-title = Group folders automatically
 settings-sidebar-auto-workspace-groups-hint = An open folder heads a foldable group once two Git projects inside it are open too, or two whose names start with its own and an underscore. Off, only the folders listed under [sidebar] workspace_groups group their projects.
-settings-sidebar-automations-hint = The activity bar's Automations section. Off, Sheprd neither reads nor starts any host's automation daemon.
+settings-sidebar-automations-hint = The activity bar's Automations and Webhooks sections. Off, Sheprd neither reads nor starts any host's automation daemon.
 settings-sidebar-agents-header-hint = The Agents title row with the sort toggle. Hidden, the order follows Herdr's ui.agent_panel_sort unless a plugin sets the agent view, which keeps the row.
 
 ## Choices.

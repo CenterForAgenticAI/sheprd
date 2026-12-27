@@ -126,3 +126,79 @@ fn a_long_update_opens_to_its_whole_text_not_a_file_card(cx: &mut TestAppContext
         ));
     });
 }
+
+#[gpui::test]
+fn a_message_too_long_to_draw_whole_offers_to_copy_it(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Working;
+    let long = "a line\n".repeat(600);
+    transcript.queued = [long.as_str(), "short"]
+        .into_iter()
+        .map(|text| sheprd_chat_protocol::Queued {
+            edit_token: None,
+            guest: None,
+            attachments: Vec::new(),
+            id: sheprd_chat_protocol::CommandId::random(),
+            held: false,
+            steered: true,
+            text: text.into(),
+        })
+        .collect();
+    let snapshot = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    let row = cx.debug_bounds("chat-queued-1").unwrap().center();
+    cx.simulate_click(row, Modifiers::default());
+    assert!(cx.debug_bounds("chat-queue-open").is_some());
+    assert!(cx.debug_bounds("chat-queue-copy-1").is_none());
+    let row = cx.debug_bounds("chat-queued-0").unwrap().center();
+    cx.simulate_click(row, Modifiers::default());
+    let copy = cx.debug_bounds("chat-queue-copy-0").unwrap().center();
+    cx.simulate_click(copy, Modifiers::default());
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some(long)
+    );
+}
+
+#[gpui::test]
+fn a_steered_update_opens_above_the_composer_and_folds_again(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Working;
+    transcript.turn = Some(sheprd_chat_protocol::Turn { started_ms: 1 });
+    transcript.queued = vec![sheprd_chat_protocol::Queued {
+        edit_token: None,
+        guest: None,
+        attachments: Vec::new(),
+        id: sheprd_chat_protocol::CommandId::random(),
+        held: false,
+        steered: true,
+        text: format!(
+            "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):\n- A check failed.",
+            Automatic::PullRequests.header()
+        ),
+    }];
+    let snapshot = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    assert!(cx.debug_bounds("chat-queue-open").is_none());
+    let row = cx.debug_bounds("chat-queued-0").unwrap().center();
+    cx.simulate_click(row, Modifiers::default());
+    assert!(cx.debug_bounds("chat-queue-open").is_some());
+    assert!(cx.debug_bounds("chat-queue-pull-0").is_some());
+    let full = cx.debug_bounds("chat-queue-full-0").unwrap().center();
+    cx.simulate_click(full, Modifiers::default());
+    assert!(cx.debug_bounds("chat-queue-open").is_some());
+    // Opening lifted the row.
+    let row = cx.debug_bounds("chat-queued-0").unwrap().center();
+    cx.simulate_click(row, Modifiers::default());
+    assert!(cx.debug_bounds("chat-queue-open").is_none());
+}

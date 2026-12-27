@@ -2,6 +2,8 @@ use super::*;
 use crate::testing::Fixture;
 use std::time::Instant;
 
+mod hooks;
+mod nudges;
 mod prs;
 mod schedule;
 

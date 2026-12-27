@@ -655,6 +655,9 @@ pub enum Ask {
     /// Signs a checkpoint covering the current log and prunes superseded
     /// history (`sheprd-remote-control fleet checkpoint`).
     Checkpoint,
+    /// Where this computer and the fleet's others take webhooks, answered
+    /// in a fleet or not.
+    Hooks,
 }
 
 /// What the daemon answers.
@@ -703,6 +706,8 @@ pub enum Answer {
     Checkpoint {
         pruned: bool,
     },
+    /// [`Ask::Hooks`]'s answer.
+    Hooks(super::hook_labels::Computers),
 }
 
 /// A phone that asked to join through this computer

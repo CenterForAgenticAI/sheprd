@@ -1,0 +1,30 @@
+package org.sheprd.model
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class AutomaticUpdateTests {
+    @Test
+    fun `the library's answer reads as an update`() {
+        val update = AutomaticUpdate.read(
+            """{"ok":{"update":{"kind":"pull_requests","headline":"#7: A check failed","news":[
+                {"subject":"acme/app#7","url":"https://github.com/acme/app/pull/7","items":["A check failed"]}]}}}""",
+        )!!
+        assertEquals("Pull request update", update.name)
+        assertEquals("https://github.com/acme/app/pull/7", update.url)
+        assertEquals(listOf("A check failed"), update.news.single().items)
+    }
+
+    @Test
+    fun `other text and errors are not updates`() {
+        assertNull(AutomaticUpdate.read("""{"ok":{"update":null}}"""))
+        assertNull(AutomaticUpdate.read("""{"error":{"kind":"unavailable","message":"no library"}}"""))
+    }
+
+    @Test
+    fun `a guest's queued prompt keeps its sender`() {
+        val queued = SheprdJson.decodeFromString<Queued>("""{"id":"q","text":"hi","guest":{"name":"Bob","tool":"tma"}}""")
+        assertEquals(Guest("Bob", "tma"), queued.guest)
+    }
+}

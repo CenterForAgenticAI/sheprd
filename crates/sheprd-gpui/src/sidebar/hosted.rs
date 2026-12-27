@@ -52,6 +52,9 @@ pub struct HostedState {
     /// The open new worktree dialog, for a layout that draws it; `null`
     /// otherwise. Apart from `main`, so typing in it runs only its view.
     pub new_worktree: Value,
+    /// The built-in layouts the switcher offers, by `ids`. Apart from
+    /// `main`, so the shell can hear a change without taking every row.
+    pub offered_layouts: Value,
 }
 
 /// Sheprd's theme and UI font, for a host's own widgets, so what it draws
@@ -169,6 +172,7 @@ pub struct Stamp {
     navigation: bool,
     moonframe_layouts: bool,
     moonframe_tools: bool,
+    window_layouts: Vec<crate::config::WindowLayout>,
     panel: ActivityPanel,
     /// Bumps when a background checkout activity scan completes with a change.
     project_activity: u64,
@@ -216,6 +220,7 @@ impl PartialEq for Stamp {
             && self.metrics == other.metrics
             && self.moonframe_layouts == other.moonframe_layouts
             && self.moonframe_tools == other.moonframe_tools
+            && self.window_layouts == other.window_layouts
             && self.navigation == other.navigation
             && self.panel == other.panel
             && self.project_activity == other.project_activity
@@ -255,6 +260,8 @@ fn panel_id(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Tasks => "tasks",
         ActivityPanel::Usage => "usage",
         ActivityPanel::Traces => "traces",
+        ActivityPanel::Webhooks => "webhooks",
+        ActivityPanel::Pods => "pods",
         ActivityPanel::Workspaces => "workspaces",
     }
 }
@@ -303,7 +310,7 @@ struct AgentRowMeta<'a> {
     host: Option<&'a str>,
     hide_host: bool,
     project: Option<&'a MergedProjectMeta>,
-    /// Its row in the Mobile Agent View; see `mobile_row`.
+    /// Its row in the Agent View; see `mobile_row`.
     row: Option<Value>,
 }
 
@@ -500,6 +507,7 @@ impl SheprdWindow {
             metrics: self.hosted_metrics(),
             moonframe_layouts: self.config.features.moonframe_layouts,
             moonframe_tools: self.config.features.moonframe_tools,
+            window_layouts: self.config.window_layouts.clone(),
             navigation: self.navigation_fits_sidebar(self.viewport_width),
             sidebar_pick_seq: self.sidebar_link.pick_seq,
             sidebar_visible: self.sidebar_visible,
@@ -844,6 +852,10 @@ impl SheprdWindow {
             load: self.hosted_load(),
             device_load: self.hosted_device_loads(),
             new_worktree: self.hosted_new_worktree(),
+            offered_layouts: json!({
+                "ids": self.config.window_layouts.iter()
+                    .map(|layout| layout.id()).collect::<Vec<_>>(),
+            }),
             palette: Palette {
                 accent: theme.primary(),
                 active: theme.active,

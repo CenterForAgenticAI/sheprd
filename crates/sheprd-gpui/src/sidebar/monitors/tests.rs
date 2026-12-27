@@ -19,6 +19,7 @@ fn transcript(status: Status, activities: &[(ActivityKind, ActivityState)]) -> T
             call_id: format!("toolu_{index}"),
             detail: None,
             finished_ms: (state != ActivityState::Running).then_some(2_000),
+            hidden_steps: Vec::new(),
             kind,
             label: "gh pr checks --watch".into(),
             started_ms: 1_000,

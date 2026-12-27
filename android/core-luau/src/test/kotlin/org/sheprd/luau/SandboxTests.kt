@@ -10,10 +10,11 @@ import org.junit.Test
 
 /** What an agent's component cannot do, whatever it tries. */
 class SandboxTests {
-    private fun error(source: String): String =
-        assertThrows(ComponentException::class.java) { Component.load(source).use { it.view() } }.message.orEmpty()
+    private fun error(source: String, limits: Limits = Limits()): String =
+        assertThrows(ComponentException::class.java) { Component.load(source, limits).use { it.view() } }.message.orEmpty()
 
-    private fun assertFails(expected: String, source: String) = error(source).let { assertTrue(it, expected in it) }
+    private fun assertFails(expected: String, source: String, limits: Limits = Limits()) =
+        error(source, limits).let { assertTrue(it, expected in it) }
 
     private fun drawing(tree: String, before: String = "") =
         "local ui = require(\"@sheprd/ui\")\n$before\nreturn sheprd.mod { view = function() return $tree end }"
@@ -45,15 +46,17 @@ class SandboxTests {
         Component.load(drawing("ui.text('ok')", "assert(('a-b'):find('-', 1, true) == 2 and #('a,b'):split() == 2)")).close()
     }
 
-    @Test(timeout = 20_000)
+    @Test(timeout = 60_000)
     fun memoryIsBounded() {
-        assertFails("memory", "local t = {} for i = 1, 1e9 do t[i] = string.rep('x', 10000) .. i end")
-        assertFails("memory", "string.rep('x', 100000000)")
-        assertFails("memory", "buffer.create(100000000)")
-        assertFails("memory", "table.create(10000000, 1)")
+        // Long enough that memory, not time, runs out first on a slow machine.
+        val limits = Limits(milliseconds = 30_000)
+        assertFails("memory", "local t = {} for i = 1, 1e9 do t[i] = string.rep('x', 10000) .. i end", limits)
+        assertFails("memory", "string.rep('x', 100000000)", limits)
+        assertFails("memory", "buffer.create(100000000)", limits)
+        assertFails("memory", "table.create(10000000, 1)", limits)
         val bomb = "local s = 'x' while true do pcall(function() s = s .. s end) end"
         // The loop itself needs memory for each closure.
-        assertFails("memory", bomb)
+        assertFails("memory", bomb, limits)
     }
 
     @Test

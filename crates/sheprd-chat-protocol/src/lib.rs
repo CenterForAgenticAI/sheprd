@@ -31,6 +31,7 @@ mod model;
 pub mod mux;
 pub mod naming;
 pub mod next_step;
+pub mod nudge;
 mod origin;
 pub mod outline;
 pub mod picks;

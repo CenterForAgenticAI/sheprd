@@ -1,4 +1,4 @@
--- One agent of the Mobile Agent View, as the iOS and Android apps draw it
+-- One agent of the Agent View, as the iOS and Android apps draw it
 -- on their Home: the title on up to two lines, the latest reply (or the
 -- question it waits on) on up to three, its worktree with the pull request,
 -- then the host with where the agent stands. Its data is `agent.row`, which
@@ -142,7 +142,7 @@ return component {
 	category = "Sheprd",
 	icon = "message-square-text",
 	description = "An agent as the phone apps list it: title and preview, its worktree with the pull request, and the host with the agent's status in the phones' words.",
-	when = "In the Mobile Agent View's list, inside the clickable row.",
+	when = "In the Agent View's list, inside the clickable row.",
 	props = {
 		["row"] = "the agent's `row`, as its daemon tells phones",
 		["unread"] = "whether it has news the person has not read: a rail, and a bolder title",

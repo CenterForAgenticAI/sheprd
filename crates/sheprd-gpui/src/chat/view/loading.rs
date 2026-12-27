@@ -5,9 +5,80 @@
 //! hatch back to the raw TUI.
 
 use super::*;
+use crate::chat::chats::{Stage, Step};
 use crate::chat::terminal::InputState;
 use sheprd_client::protocol::{AgentStatus, PaneSurfacePane};
 use std::time::Duration;
+
+/// A small turning mark for work whose end is not known.
+pub(super) fn spinner(id: impl Into<ElementId>, size: f32, color: u32) -> AnyElement {
+    svg()
+        .path("icons/refresh.svg")
+        .size(px(size))
+        .flex_none()
+        .text_color(rgb(color))
+        .with_animation(
+            id,
+            Animation::new(crate::motion::duration(Duration::from_millis(900))).repeat(),
+            |icon, delta| icon.with_transformation(Transformation::rotate(percentage(delta))),
+        )
+        .into_any_element()
+}
+
+/// How much of what is arriving is here, as a bar `width` wide.
+pub(super) fn arrival_bar(stage: Stage, width: f32, theme: &Theme) -> Option<Div> {
+    let Step::Receiving { received, total } = stage.step else {
+        return None;
+    };
+    let part = (received as f64 / total.max(1) as f64).clamp(0., 1.) as f32;
+    Some(
+        div()
+            .debug_selector(|| "chat-arrival-bar".into())
+            .flex_none()
+            .w(px(width))
+            .h(px(3.))
+            .rounded_full()
+            .bg(rgb(theme.active))
+            .child(
+                div()
+                    .h_full()
+                    .rounded_full()
+                    .bg(crate::menu::accent(theme))
+                    .w(px(width * part)),
+            ),
+    )
+}
+
+/// `1.2 MB of 4.8 MB`, while something is arriving.
+pub(super) fn arrival_size(stage: Stage) -> Option<String> {
+    let Step::Receiving { received, total } = stage.step else {
+        return None;
+    };
+    Some(fl!(
+        "chat-loading-size",
+        received = crate::automations::format::bytes(received),
+        total = crate::automations::format::bytes(total)
+    ))
+}
+
+/// How long nothing has arrived, once that is long.
+pub(super) fn arrival_quiet(stage: Stage) -> Option<String> {
+    stage
+        .quiet
+        .map(|seconds| fl!("chat-loading-quiet", seconds = seconds.to_string()))
+}
+
+/// What a chat waits for, in words.
+fn step(stage: Option<Stage>) -> String {
+    match stage.map(|stage| stage.step) {
+        None => fl!("chat-loading-acp-hint"),
+        Some(Step::Reaching) => fl!("chat-loading-step-reaching"),
+        Some(Step::Queued) => fl!("chat-loading-step-queued"),
+        Some(Step::Retrying) => fl!("chat-loading-step-retrying"),
+        Some(Step::Waiting) => fl!("chat-loading-step-waiting"),
+        Some(Step::Receiving { .. }) => fl!("chat-loading-step-receiving"),
+    }
+}
 
 impl SheprdWindow {
     pub(super) fn render_chat_loading(
@@ -142,7 +213,9 @@ impl SheprdWindow {
         let pane_id = chat.target.pane_id.clone();
         let focus_pane = pane_id.clone();
         let theme = &self.theme;
-        let title = match chat.target.route.remote_name() {
+        let stage = chat.arrival.stage();
+        let small = px(self.chat_text_size().min(13.));
+        let title = match self.chat_host_label(&chat.target.route) {
             Some(host) => fl!("chat-loading-connecting-remote", host = host),
             None => fl!("chat-loading-connecting"),
         };
@@ -178,31 +251,30 @@ impl SheprdWindow {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(
-                        svg()
-                            .path("icons/refresh.svg")
-                            .size(px(15.))
-                            .flex_none()
-                            .text_color(rgb(theme.subtext()))
-                            .with_animation(
-                                spin_id,
-                                Animation::new(crate::motion::duration(Duration::from_millis(900)))
-                                    .repeat(),
-                                |icon, delta| {
-                                    icon.with_transformation(Transformation::rotate(percentage(
-                                        delta,
-                                    )))
-                                },
-                            ),
-                    )
+                    .child(spinner(spin_id, 15., theme.subtext()))
                     .child(title),
             )
             .child(
                 div()
+                    .debug_selector(|| "chat-loading-step".into())
                     .text_color(rgb(theme.subtext()))
-                    .text_size(px(self.chat_text_size().min(13.)))
-                    .child(fl!("chat-loading-acp-hint")),
+                    .text_size(small)
+                    .child(step(stage)),
             )
+            .children(stage.and_then(|stage| arrival_bar(stage, 200., theme)))
+            .children(stage.and_then(arrival_size).map(|size| {
+                div()
+                    .text_color(rgb(theme.muted))
+                    .text_size(small)
+                    .child(size)
+            }))
+            .children(stage.and_then(arrival_quiet).map(|quiet| {
+                div()
+                    .debug_selector(|| "chat-loading-quiet".into())
+                    .text_color(rgb(Hues::of(theme).yellow))
+                    .text_size(small)
+                    .child(quiet)
+            }))
             .child(
                 div()
                     .id(SharedString::from(format!(

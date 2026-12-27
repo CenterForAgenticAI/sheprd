@@ -224,6 +224,35 @@ impl<R: FnMut(Update)> Session<R> {
     /// The agent's last reply since the last prompt, or for a failure the
     /// last error.
     fn last_words(&self, state: WorkerState) -> String {
+        let mut said = self
+            .transcript
+            .entries
+            .iter()
+            .rev()
+            .take_while(|entry| !matches!(entry.kind, EntryKind::User { .. }))
+            .skip_while(|entry| {
+                !matches!(
+                    entry.kind,
+                    EntryKind::Agent { .. } | EntryKind::Notice { .. }
+                )
+            });
+        // Pictures cut a reply into several entries: they are one again here.
+        let mut parts: Vec<&str> = Vec::new();
+        let mut cut = true;
+        for entry in said.by_ref() {
+            match &entry.kind {
+                EntryKind::Agent { text } if std::mem::take(&mut cut) => parts.push(text.trim()),
+                EntryKind::Image {
+                    author: sheprd_chat_protocol::Author::Agent,
+                    ..
+                } => cut = true,
+                _ => break,
+            }
+        }
+        if !parts.is_empty() {
+            parts.reverse();
+            return parts.join("\n\n");
+        }
         self.transcript
             .entries
             .iter()

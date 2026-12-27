@@ -88,6 +88,7 @@ mod undo_close;
 mod update_channel;
 mod usage_inline;
 mod use_xwayland;
+mod window_layout;
 mod worktrees;
 mod zen;
 

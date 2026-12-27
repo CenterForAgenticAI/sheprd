@@ -17,6 +17,19 @@ final class AutomationTests: XCTestCase {
         XCTAssertFalse(data.scripts[2].canRun)
     }
 
+    func testWebhooksSayWhetherTheyWorkAndWhatEachDeliveryDid() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/v2/automations.json")
+        let data = try JSONDecoder().decode(AutomationInventory.self, from: Data(contentsOf: url))
+        let hooks = try XCTUnwrap(data.scripts.first?.webhooks)
+        XCTAssertEqual(hooks.map(\.title), ["lumen/desktop", "docs"])
+        XCTAssertEqual(hooks.map(\.status.text), ["Unreachable", "Not on GitHub"])
+        XCTAssertEqual(hooks[0].status.tone, .working)
+        XCTAssertEqual(hooks[0].deliveries.map(\.run), [42, nil])
+        XCTAssertEqual(hooks[0].deliveries.map(\.look), [.done, .unknown])
+        XCTAssertNil(data.scripts[1].webhooks, "An older computer sends none")
+    }
+
     func testRunIntentPreservesOneTargetAndOperationIdentity() throws {
         let intent = AutomationIntent(request: AutomationRequest(action: "run", script: "preview", hash: "revision", trigger: 0, target: "one"))
         let encoded = try JSONEncoder().encode(intent)

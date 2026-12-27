@@ -11,6 +11,19 @@ run-moonframe *args:
     cargo build --locked --release -p sheprd-acp -p sheprd-automate --target-dir target/moonframe
     SHEPRD_MOONFRAME=1 cargo run --locked --release -p sheprd-gpui --features moonframe-studio --target-dir target/moonframe -- {{args}}
 
+# In your own settings, the unfinished layouts too; undo with
+# `sheprd config unset window_layouts`. The names are read from the shell, so a
+# new layout is included. Needs a sheprd that knows `window_layouts`: while the
+# installed one is older, `just all-layouts target/release/sheprd`.
+# Offer every built-in window layout in the Moonframe window's switcher.
+all-layouts sheprd="sheprd":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    layouts=$(sed -n '/^local LAYOUTS = {/,/^}/s/.*{ id = "\([a-z_]*\)".*/\1/p' crates/sheprd-gpui/moonframe/app/main.luau \
+        | sed 's/^settled_stream$/agent-view/; y/_/-/; s/.*/"&"/' | paste -sd, -)
+    [ -n "$layouts" ] || { echo "No layouts found in main.luau" >&2; exit 1; }
+    "{{sheprd}}" config set window_layouts "[$layouts]"
+
 # Development only. Like run-moonframe, uses the normal profile and daemon.
 run-moondata *args:
     #!/usr/bin/env bash

@@ -1,4 +1,4 @@
-//! The home phones get, as rows for the desktop's Mobile Agent View.
+//! The home phones get, as rows for the desktop's Agent View.
 
 use super::fixtures;
 use crate::control::agent_rows::{RowPullRequest, State};

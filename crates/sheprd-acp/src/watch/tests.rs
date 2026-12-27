@@ -10,7 +10,10 @@ use std::{
 };
 
 use serde_json::json;
-use sheprd_chat_protocol::{PullRequest, PullRequestAction, RailTone};
+use sheprd_chat_protocol::{
+    PullRequest, PullRequestAction, RailTone,
+    nudge::{self, Kind, Nudge, Target},
+};
 
 use super::{
     GATHER, LIFETIME, MAX_UPDATE, Watches,
@@ -473,6 +476,47 @@ fn failing_looks_back_off_and_show_why() {
     assert_eq!(*asked.lock().unwrap(), 1, "backed off");
     let deadline = watches.deadline().unwrap();
     assert!(deadline >= now + Duration::from_secs(40));
+}
+
+#[test]
+fn a_nudge_looks_sooner_but_never_past_a_failures_wait() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("nudges");
+    let send = |target| {
+        let nudge = Nudge::new("o/r", Kind::Checks, target).unwrap();
+        nudge::publish(&dir, [nudge], 1).unwrap();
+    };
+    let head = "a".repeat(40);
+    let (mut watches, asked) = scripted(vec![snapshot(&head, vec![]); 2]);
+    watches.follow_nudges(&dir);
+    let start = Instant::now();
+    watches.arm(&pull(1), start);
+    settle(&mut watches, start);
+    assert_eq!(*asked.lock().unwrap(), 1);
+
+    // Another pull request's changes nothing.
+    send(Target::Pull(2));
+    let now = start + nudge::FLOOR;
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 1);
+    send(Target::Head(head));
+    let now = now + nudge::LOOK_EVERY;
+    assert!(watches.deadline().is_some_and(|at| at <= now));
+    settle(&mut watches, now);
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 2);
+
+    // The third look fails: the next nudge waits with it.
+    send(Target::Pull(1));
+    let now = now + nudge::FLOOR;
+    settle(&mut watches, now);
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 3);
+    send(Target::Pull(1));
+    let now = now + nudge::FLOOR;
+    settle(&mut watches, now);
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 3);
 }
 
 #[test]

@@ -331,8 +331,10 @@ public struct Queued: Codable, Hashable, Sendable {
     /// step; it can no longer be withdrawn.
     public var steered: Bool
     public var text: String
+    /// Who wrote it, for a guest's prompt the person allowed.
+    public var guest: Guest?
 
-    enum CodingKeys: String, CodingKey { case attachments, held, id, steered, text, editToken = "edit_token" }
+    enum CodingKeys: String, CodingKey { case attachments, guest, held, id, steered, text, editToken = "edit_token" }
 
     public init(
         id: UUID = UUID(),
@@ -340,8 +342,10 @@ public struct Queued: Codable, Hashable, Sendable {
         attachments: [Attachment] = [],
         held: Bool = false,
         steered: Bool = false,
-        editToken: UUID? = nil
+        editToken: UUID? = nil,
+        guest: Guest? = nil
     ) {
+        self.guest = guest
         self.editToken = editToken
         self.id = id
         self.text = text
@@ -357,6 +361,7 @@ public struct Queued: Codable, Hashable, Sendable {
         held = try c.decodeIfPresent(Bool.self, forKey: .held) ?? false
         id = try c.decode(UUID.self, forKey: .id)
         steered = try c.decodeIfPresent(Bool.self, forKey: .steered) ?? false
+        guest = try c.decodeIfPresent(Guest.self, forKey: .guest)
         text = try c.decode(String.self, forKey: .text)
     }
 }

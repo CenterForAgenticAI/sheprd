@@ -208,7 +208,8 @@ mirrored. Bearer auth as today (`Authorization: Bearer TOKEN`).
   and no terminal is attached, so the pane keeps its size. At most eight
   observers run; past that the oldest no phone follows ends. Where it
   cannot be read (a Windows host, a session Herdr does not name, a Codex
-  launched to resume another session, a `CLAUDE_CONFIG_DIR` or
+  launched to resume another session, a Codex whose launch arguments
+  Herdr does not report, as on WSL, a `CLAUDE_CONFIG_DIR` or
   `CODEX_HOME` on macOS) the subscription answers `error`, and the
   phone offers the terminal. Replies go to the terminal through
   `/api/term/{pane}/paste` and Enter. Absent (false) from older daemons.
@@ -1405,7 +1406,7 @@ A `ios-testflight` job in `.github/workflows/ios.yml` builds and uploads on
 every push to `main` that touches `ios/**` or the v2 fixtures, and on each
 release tag; pull requests run only `ios-test` and the unsigned build.
 
-- The upload runs on GitHub's `xcode-27` runner (macOS 27, Xcode 27), never on our own Macs, since it imports signing keys; the tests and unsigned build use our macOS 27 runners (`CI_MACOS_RUNNER`) for members' code. App Store Connect requires the iOS 27 SDK from April 2027, and both jobs fail on an older one.
+- The upload runs on GitHub's `xcode-27` runner (macOS 27, Xcode 27), never on our own Macs, since it imports signing keys; the tests and unsigned build use it too, or our macOS 27 runners for members' code when `CI_IOS_RUNNER` names them. App Store Connect requires the iOS 27 SDK from April 2027, and both jobs fail on an older one.
 - `xcodegen`, then `xcodebuild archive` with automatic signing through an
   App Store Connect API key (`-allowProvisioningUpdates
   -authenticationKeyPath ... -authenticationKeyID ... -authenticationKeyIssuerID ...`),

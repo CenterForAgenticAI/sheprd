@@ -9,8 +9,6 @@ import SwiftUI
 struct NextStepPill: View {
     let text: String
     var shortcut = false
-    /// It answers the reply's question: Yes, with a thumbs-up.
-    var answer = false
     let send: () -> Void
     let edit: () -> Void
     let dismiss: () -> Void
@@ -19,11 +17,8 @@ struct NextStepPill: View {
         HStack(spacing: 8) {
             Button(action: send) {
                 VStack(alignment: .leading, spacing: 1) {
-                    // Yes answers the reply's question: it needs no "Next".
-                    if !answer {
-                        Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    }
-                    SuggestionText(text: text, shortcut: shortcut, answer: answer)
+                    Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    SuggestionText(text: text)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
@@ -59,8 +54,6 @@ struct NextStepPill: View {
 /// first. Hold to start a draft and tap the remaining rows to add them.
 struct NextStepCard: View {
     let suggestions: [NextStep.Suggestion]
-    /// The first suggestion answers the reply's question (`Offer.asks`).
-    var asks = false
     var adding = false
     let send: (NextStep.Suggestion) -> Void
     let edit: ([NextStep.Suggestion]) -> Void
@@ -69,7 +62,7 @@ struct NextStepCard: View {
     var body: some View {
         if !adding, suggestions.count == 1, let one = suggestions.first {
             NextStepPill(
-                text: one.label, shortcut: one.shortcut != nil, answer: asks,
+                text: one.label, shortcut: one.shortcut != nil,
                 send: { send(one) }, edit: { edit([one]) }, dismiss: dismiss
             )
         } else {
@@ -80,11 +73,8 @@ struct NextStepCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                // Yes answers the reply's question and needs no "Next".
-                if adding || !asks {
-                    Text(adding ? "Add to draft" : "Next · Hold to combine")
-                        .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                }
+                Text(adding ? "Add to draft" : "Next · Hold to combine")
+                    .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
                 if suggestions.count > 1 {
                     Button("Add all") { edit(suggestions) }.font(.subheadline.weight(.medium))
@@ -100,19 +90,19 @@ struct NextStepCard: View {
             .padding(.leading, 16).padding(.trailing, 8)
             ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
                 if index > 0 { Divider().padding(.leading, 16) }
-                row(suggestion, main: !adding && index == 0, answer: asks && index == 0)
+                row(suggestion, main: !adding && index == 0)
             }
         }
         .padding(.top, 2).padding(.bottom, 6)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
-    private func row(_ text: NextStep.Suggestion, main: Bool, answer: Bool) -> some View {
+    private func row(_ text: NextStep.Suggestion, main: Bool) -> some View {
         let activate = { if adding { edit([text]) } else { send(text) } }
         let hold = LongPressGesture().onEnded { _ in edit([text]) }
         return HStack(spacing: 8) {
             Button(action: activate) {
-                SuggestionText(text: text.label, shortcut: text.shortcut != nil, answer: answer)
+                SuggestionText(text: text.label)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
@@ -145,15 +135,12 @@ struct NextStepCard: View {
 
 /// A suggestion's words, whole and never truncated: a tap sends every word,
 /// so every word shows. One naming a text shortcut shows the shortcut's
-/// label, and VoiceOver says it is a shortcut. The answer to the reply's
-/// question wears a thumbs-up.
+/// label, and VoiceOver says it is a shortcut.
 private struct SuggestionText: View {
     let text: String
-    let shortcut: Bool
-    var answer = false
 
     var body: some View {
-        (answer ? Text("\(Image(systemName: "hand.thumbsup")) \(text)") : Text(text)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
             .multilineTextAlignment(.leading)
     }
 
