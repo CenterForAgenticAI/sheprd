@@ -24,7 +24,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::FluentBuilder,
     px, rgb,
 };
-use sheprd_chat_protocol::Agent;
+use sheprd_chat_protocol::{Agent, PiProgram};
 use std::{
     path::PathBuf,
     sync::{
@@ -114,7 +114,16 @@ fn chat_binaries(agent: Agent) -> impl Iterator<Item = &'static str> {
         .iter()
         .map(|(program, _)| *program)
         .filter(|program| *program != "npx");
-    native.into_iter().chain(acp)
+    // A Pi chat runs whichever pi build is there when its choice is not.
+    let builds: &[PiProgram] = if agent == Agent::Pi {
+        PiProgram::ALL
+    } else {
+        &[]
+    };
+    native
+        .into_iter()
+        .chain(builds.iter().map(|program| program.name()))
+        .chain(acp)
 }
 
 /// The dialog's landing rows: what is chosen, and the agents its host has.
@@ -315,12 +324,16 @@ impl Picker {
     }
 }
 
-/// The terminal and chat agents installed on `host`.
+/// The terminal and chat agents installed on `host`, a terminal Pi as the
+/// build `pi_program` picks.
 fn installed_on(
     host: &Host,
+    pi_program: Option<PiProgram>,
     cancelled: &AtomicBool,
 ) -> sheprd_client::Result<(Vec<AgentKind>, Vec<Agent>)> {
-    let mut binaries: Vec<&str> = AgentKind::ALL.map(AgentKind::binary).into_iter().collect();
+    let mut binaries = AgentKind::ALL
+        .map(|kind| kind.start_program(pi_program))
+        .to_vec();
     for agent in Agent::ALL {
         for binary in chat_binaries(*agent) {
             if !binaries.contains(&binary) {
@@ -329,10 +342,7 @@ fn installed_on(
         }
     }
     let found = host.installed_programs(&binaries, cancelled)?;
-    let terminal = AgentKind::ALL
-        .into_iter()
-        .filter(|kind| found.iter().any(|binary| binary == kind.binary()))
-        .collect();
+    let terminal = AgentKind::startable(&found, pi_program);
     let chats = Agent::ALL
         .iter()
         .copied()
@@ -503,9 +513,10 @@ impl SheprdWindow {
             self.probe_chat_agents_for(&id, false, cx);
         }
         let cancelled = picker.cancelled.clone();
+        let pi_program = Some(self.config.chat.pi_program);
         let lookup = cx.background_executor().spawn({
             let cancelled = cancelled.clone();
-            async move { installed_on(&host, &cancelled) }
+            async move { installed_on(&host, pi_program, &cancelled) }
         });
         cx.spawn(async move |this, cx| {
             let result = lookup.await;

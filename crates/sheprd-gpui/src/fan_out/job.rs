@@ -162,7 +162,7 @@ fn sites(
             continue;
         }
         let _ = report(Report::Lane(index, Progress::SettingUp));
-        let result = match set_up_host(origin, destination, commit, cancelled) {
+        let result = match set_up_host(origin, destination, commit, request.pi_program, cancelled) {
             Ok(result) => Some(result),
             Err(error) => {
                 let _ = report(Report::Lane(index, Progress::Failed(error)));
@@ -184,10 +184,11 @@ fn set_up_host(
     origin: &FreshOrigin,
     destination: &HostRepositories,
     commit: &str,
+    pi_program: Option<PiProgram>,
     cancelled: &AtomicBool,
 ) -> Result<(Site, Prepared)> {
     let host = &destination.place.host;
-    let agents = installed(host, cancelled)?;
+    let agents = installed(host, pi_program, cancelled)?;
     let prepared = teleport::prepare(origin, destination, commit, &mut |_| {}, cancelled)
         .map_err(Error::Dispatch)?;
     let site = Site {
@@ -516,16 +517,18 @@ fn fanout_failed(error: work::fanout::Error) -> Error {
     }
 }
 
-/// The agent kinds installed on `host`, in [`AgentKind::ALL`] order.
-pub(crate) fn installed(host: &Host, cancelled: &AtomicBool) -> Result<Vec<AgentKind>> {
-    let binaries = AgentKind::ALL.map(AgentKind::binary);
+/// The agent kinds installed on `host`, in [`AgentKind::ALL`] order, Pi as
+/// the build `pi_program` picks: the one its lanes start.
+pub(crate) fn installed(
+    host: &Host,
+    pi_program: Option<PiProgram>,
+    cancelled: &AtomicBool,
+) -> Result<Vec<AgentKind>> {
+    let binaries = AgentKind::ALL.map(|kind| kind.start_program(pi_program));
     let found = host
         .installed_programs(&binaries, cancelled)
         .map_err(script(Step::Detect))?;
-    Ok(AgentKind::ALL
-        .into_iter()
-        .filter(|kind| found.iter().any(|binary| binary == kind.binary()))
-        .collect())
+    Ok(AgentKind::startable(&found, pi_program))
 }
 
 /// One host's part of a comparison: the lanes on it, and their changes

@@ -169,9 +169,14 @@ impl Hub {
                     offered.push(Backend::T3);
                 }
             }
+            // Pi is offered as the build it would start; the start itself
+            // reports settings that cannot be read.
+            let pi_program = search
+                .then(sheprd_client::settings_files::chat_pi_program)
+                .and_then(|choice| choice.ok().flatten());
             let terminals = AgentKind::ALL
                 .into_iter()
-                .filter(|agent| installed(agent.binary()))
+                .filter(|agent| installed(agent.start_program(pi_program)))
                 .collect();
             Ok((offered, terminals))
         })

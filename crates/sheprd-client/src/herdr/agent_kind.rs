@@ -518,6 +518,18 @@ impl AgentKind {
             .map_or(self.binary(), |program| program.name())
     }
 
+    /// The agents a host that has the programs `found` can start, in
+    /// [`AgentKind::ALL`] order: each by its [`AgentKind::start_program`].
+    pub fn startable(found: &[String], pi_program: Option<PiProgram>) -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|kind| {
+                let program = kind.start_program(pi_program);
+                found.iter().any(|found| found == program)
+            })
+            .collect()
+    }
+
     /// [`AgentKind::start_argv`], running the program
     /// [`AgentKind::start_program`] picks: the host's `[chat] pi_program`
     /// choice for the pi agent, every other agent its stock program.

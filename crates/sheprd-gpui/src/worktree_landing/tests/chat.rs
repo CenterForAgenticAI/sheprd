@@ -148,6 +148,9 @@ fn every_chat_agent_has_a_non_fetcher_binary_for_host_lookup() {
     }
     assert!(chat_binaries(Agent::Antigravity).any(|bin| bin == "agy"));
     assert!(chat_binaries(Agent::Gemini).any(|bin| bin == "gemini"));
+    for build in ["pi", "pi-bolt", "pig"] {
+        assert!(chat_binaries(Agent::Pi).any(|bin| bin == build));
+    }
 }
 
 #[test]

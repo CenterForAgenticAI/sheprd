@@ -334,3 +334,16 @@ fn start_argv_for_carries_the_selection_into_the_command() {
     );
     assert_eq!(AgentKind::Pi.start_argv_for(None, None), strings(&["pi"]));
 }
+
+#[test]
+fn an_agent_is_startable_where_the_program_it_runs_is_installed() {
+    let found = strings(&["claude", "pi-bolt"]);
+    assert_eq!(
+        AgentKind::startable(&found, Some(PiProgram::PiBolt)),
+        [AgentKind::Claude, AgentKind::Pi]
+    );
+    // Neither the stock program nor another build is there.
+    for choice in [None, Some(PiProgram::Pi), Some(PiProgram::Pig)] {
+        assert_eq!(AgentKind::startable(&found, choice), [AgentKind::Claude]);
+    }
+}

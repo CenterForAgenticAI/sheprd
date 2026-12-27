@@ -270,8 +270,9 @@ impl FanOut {
         &self.origin
     }
 
-    /// Opens on the prompt at once, looking up the host's agents meanwhile.
-    pub(crate) fn start(origin: Origin, journal: Journal) -> Self {
+    /// Opens on the prompt at once, looking up the host's agents meanwhile,
+    /// Pi as the build `pi_program` picks.
+    pub(crate) fn start(origin: Origin, journal: Journal, pi_program: Option<PiProgram>) -> Self {
         let (sender, events) = mpsc::channel();
         let hosts = Picker::new(&origin.endpoint_id, Instant::now());
         let mut fan_out = Self {
@@ -284,7 +285,7 @@ impl FanOut {
             prompt: String::new(),
             lanes: Vec::new(),
             base: None,
-            pi_program: None,
+            pi_program,
             error: None,
             sender,
             events,
@@ -300,7 +301,8 @@ impl FanOut {
             closed: Vec::new(),
         };
         let host = fan_out.origin.host.clone();
-        fan_out.probe(move |cancelled| Event::Installed(job::installed(&host, cancelled)));
+        fan_out
+            .probe(move |cancelled| Event::Installed(job::installed(&host, pi_program, cancelled)));
         fan_out
     }
 
