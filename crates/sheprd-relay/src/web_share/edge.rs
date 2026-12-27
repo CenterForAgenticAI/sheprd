@@ -153,8 +153,14 @@ impl Edge {
             permit,
             window,
         } = accepted;
-        let _held = (permit, window);
-        splice(Peer::Tcp { stream, read }, listener, session).await;
+        let _held = permit;
+        splice(
+            Peer::Tcp { stream, read },
+            listener,
+            session,
+            [None, window],
+        )
+        .await;
     }
 }
 

@@ -212,10 +212,18 @@ One caller must not be able to fill a pool every caller shares:
 - QUIC windows are promises of memory: a peer may send up to its window
   that the relay has not read, which it stops doing while the far side of
   a session does not read. A connection starts with 64 KiB each way and
-  gains 2 MiB each way per session it carries (2 MiB passes a session's
-  4 MiB/s over a 500 ms round trip), all drawn from `max-buffer`. One
-  public address may hold a quarter of it and its wide block half. When
-  that is spent, new connections and sessions are refused, never buffered.
+  gains 256 KiB each way per session it carries, all drawn from
+  `max-buffer`. One public address may hold a sixteenth of it and its wide
+  block an eighth. When that is spent, new connections and sessions are
+  refused, never buffered.
+- 256 KiB is slow over a long round trip (about 4 MB/s at 60 ms), so a
+  session that fills it takes 768 KiB more that way, from budget that is at
+  least half free, and returns it after about 10 quiet seconds. QUIC fixes a
+  stream's own window when its connection opens, so every stream may have
+  1 MiB in flight and only the connection's window holds it to less. A
+  session whose far side stops reading could then take its neighbours'
+  window; it gets the same 768 KiB to make up for it, or is ended after about
+  10 seconds when there is none.
 - The HTTP listener holds at most `max-connections` plus 1,024 connections,
   and, when callers connect directly, `max-connections-per-ip` plus 16 per
   public address and 16 times that per wide block. Behind a proxy every

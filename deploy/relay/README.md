@@ -330,7 +330,7 @@ lists every option. Flags override environment variables.
 | `RELAY_MAX_LISTENERS` | 5000 |
 | `RELAY_MAX_LISTENERS_PER_IP` | 16 |
 | `RELAY_MAX_SESSIONS` | 5000 (includes waiting dials; QUIC is also buffer-limited) |
-| `RELAY_MAX_BUFFER` | 512 MiB. Each QUIC connection costs 128 KiB, each QUIC session endpoint another 512 KiB (256 KiB each way, down from 2 MiB). A public IPv4 or IPv6 /64 gets 1/16; a /24 or /48 gets 1/8. |
+| `RELAY_MAX_BUFFER` | 512 MiB. Each QUIC connection costs 128 KiB, each QUIC session endpoint another 512 KiB (256 KiB each way). A session that fills its window over a long round trip takes 768 KiB more that way while the budget is half free, and gives it back after about 10 quiet seconds. A public IPv4 or IPv6 /64 gets 1/16; a /24 or /48 gets 1/8. |
 | `RELAY_MAX_SESSIONS_PER_IP` | 64 per dialing IPv4 address or IPv6 /64 |
 | `RELAY_MAX_SESSIONS_PER_ROUTE` | 32 shared by all devices dialing one listener |
 | `RELAY_MAX_SESSIONS_PER_KEY` | 4 across the relay; 16 for a paired key on a private relay with default limits (see below) |
@@ -436,8 +436,9 @@ carry.
 ## Capacity and deployment notes
 
 - Budget about 1 MiB per two-sided QUIC session **plus** connection costs,
-  not 5000 QUIC sessions on a 512 MiB budget. Smaller windows can reduce
-  throughput on long round trips. Migration keeps the initial address's charges.
+  not 5000 QUIC sessions on a 512 MiB budget. A distant session can
+  take up to 768 KiB more each way on each side, but only for speed while half
+  the budget is free, so a nearly full relay is slower over long round trips. Migration keeps the initial address's charges.
 - Static uploads have a separate 16 MiB read budget, at most four per source.
   Live cards and invitations need the viewer and get 1/16 of each store per
   source. Web hosts and new weekly certificate names get a quarter each per

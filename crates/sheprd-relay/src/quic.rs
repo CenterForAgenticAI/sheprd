@@ -9,7 +9,7 @@ pub mod tls;
 mod window;
 
 pub use error::Error;
-pub use window::{Widened, Window};
+pub use window::{BASE, EXTRA, Need, SESSION, Way, Widened, Window};
 
 use crate::{
     broker,
@@ -45,9 +45,9 @@ pub fn bind(address: SocketAddr, identity: &Identity) -> Result<Endpoint, Error>
         .max_concurrent_uni_streams(VarInt::from_u32(0))
         .datagram_receive_buffer_size(None)
         .max_idle_timeout(IDLE.try_into().ok())
-        .stream_receive_window(VarInt::from_u32(window::SESSION))
-        .receive_window(VarInt::from_u32(window::BASE))
-        .send_window(u64::from(window::BASE));
+        .stream_receive_window(VarInt::from_u32(window::STREAM))
+        .receive_window(VarInt::from_u32(BASE))
+        .send_window(u64::from(BASE));
     let mut config = ServerConfig::with_crypto(Arc::new(identity.server_crypto()?));
     config.transport_config(Arc::new(transport));
     Endpoint::server(config, address).map_err(|source| Error::Bind { address, source })
@@ -221,8 +221,9 @@ async fn stream(
                     if !reply(&mut send, Status::Ok).await {
                         return;
                     }
-                    let _held = (widened, accepted.permit, accepted.window);
-                    splice(Peer::Stream { recv, send }, accepted.peer, session).await;
+                    let _held = accepted.permit;
+                    let windows = [Some(widened), accepted.window];
+                    splice(Peer::Stream { recv, send }, accepted.peer, session, windows).await;
                 }
                 Err(status) => reply_and_end(&mut send, status).await,
             }

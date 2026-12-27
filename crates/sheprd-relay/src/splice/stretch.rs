@@ -1,0 +1,160 @@
+//! Sizes a session's QUIC windows to what crosses it. Every session has a
+//! small window, which is plenty nearby and slow far away: a window moves
+//! once per round trip. So a session that fills one takes more while the
+//! relay has memory to spare, and gives it back when it goes quiet.
+//!
+//! A side that stops reading leaves the other side's bytes unread here, up
+//! to a whole stream's window of its connection's. That session takes the
+//! same room to make up for it, so the others on the connection keep
+//! theirs. When there is no room left, a session that moves nothing at all
+//! is ended rather than let it block its neighbours.
+
+use crate::hub::Window;
+#[cfg(feature = "quic-server")]
+use crate::quic::{Need, SESSION, Way};
+#[cfg(feature = "quic-server")]
+use std::time::Duration;
+use std::{
+    pin::pin,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
+use tokio::time::Instant;
+
+/// Turns of the watchdog, a second each, a stretched way stays quiet for
+/// before it gives its room back.
+#[cfg(feature = "quic-server")]
+const QUIET: u8 = 10;
+/// Turns a session may hold up its connection with no room to make up for
+/// it before it is ended.
+#[cfg(feature = "quic-server")]
+const STUCK: u8 = if cfg!(test) { 3 } else { 10 };
+/// The least time a turn can say anything about.
+#[cfg(feature = "quic-server")]
+const LEAST: Duration = Duration::from_millis(500);
+
+/// Whether one direction's pump waits for its source, or the source for it.
+#[derive(Debug, Default)]
+pub(super) struct Flow {
+    /// It found nothing to read since the last turn.
+    hungry: AtomicBool,
+    /// It finds nothing to read now.
+    waiting: AtomicBool,
+}
+
+impl Flow {
+    /// Runs `next`, a read of the source, noting whether it had to wait. A
+    /// pause Tokio imposes on a busy task is not the source's.
+    pub(super) async fn read<T>(&self, next: impl Future<Output = T>) -> T {
+        let mut next = pin!(next);
+        std::future::poll_fn(|cx| {
+            let turn = next.as_mut().poll(cx);
+            let waits = turn.is_pending() && tokio::task::coop::has_budget_remaining();
+            if waits {
+                self.hungry.store(true, Relaxed);
+            }
+            self.waiting.store(waits, Relaxed);
+            turn
+        })
+        .await
+    }
+
+    /// Whether the source always had more than the pump took since the last
+    /// call, so its bytes pile up.
+    #[cfg_attr(not(feature = "quic-server"), allow(dead_code))]
+    fn backlogged(&self) -> bool {
+        let hungry = self.hungry.swap(false, Relaxed);
+        !hungry && !self.waiting.load(Relaxed)
+    }
+}
+
+/// One session's windows on its peers' connections.
+#[derive(Debug)]
+#[cfg_attr(not(feature = "quic-server"), allow(dead_code))]
+pub(super) struct Stretch {
+    /// The dialer's and the listener's, for those on QUIC.
+    windows: [Option<Window>; 2],
+    /// What each had sent at the last turn, and when that was.
+    carried: [u64; 2],
+    at: Instant,
+    /// Quiet turns of each direction, toward the relay and from it.
+    quiet: [[u8; 2]; 2],
+    /// Turns each direction moved nothing and had no room.
+    stuck: [u8; 2],
+}
+
+impl Stretch {
+    pub(super) fn new(windows: [Option<Window>; 2]) -> Self {
+        Self {
+            windows,
+            carried: [0; 2],
+            at: Instant::now(),
+            quiet: [[0; 2]; 2],
+            stuck: [0; 2],
+        }
+    }
+
+    /// Without QUIC there is no window to size.
+    #[cfg(not(feature = "quic-server"))]
+    pub(super) fn turn(&mut self, _carried: [u64; 2], _flows: &[Flow; 2]) -> bool {
+        true
+    }
+
+    /// Sizes the windows to what crossed since the last turn, of `carried`
+    /// from the dialer and from the listener. `false` when the session
+    /// holds up its connection and should end.
+    #[cfg(feature = "quic-server")]
+    pub(super) fn turn(&mut self, carried: [u64; 2], flows: &[Flow; 2]) -> bool {
+        let elapsed = self.at.elapsed();
+        // The first turn comes before either pump has run.
+        if elapsed < LEAST {
+            return true;
+        }
+        self.at = Instant::now();
+        for (from, flow) in flows.iter().enumerate() {
+            let moved = carried[from].saturating_sub(self.carried[from]);
+            self.carried[from] = carried[from];
+            let backlogged = flow.backlogged();
+            let quiet = &mut self.quiet[from];
+            let mut held_up = false;
+            if let Some(source) = &mut self.windows[from] {
+                let need = if backlogged {
+                    Some(Need::Room)
+                } else {
+                    fills(moved, elapsed, source.round_trip()).then_some(Need::Speed)
+                };
+                size(source, Way::Receive, need, &mut quiet[0]);
+                held_up = backlogged && moved == 0 && !source.is_stretched(Way::Receive);
+            }
+            if let Some(sink) = &mut self.windows[1 - from] {
+                let need = fills(moved, elapsed, sink.round_trip()).then_some(Need::Speed);
+                size(sink, Way::Send, need, &mut quiet[1]);
+            }
+            self.stuck[from] = if held_up { self.stuck[from] + 1 } else { 0 };
+            if self.stuck[from] >= STUCK {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Gives a window what it needs, or takes it back after enough quiet turns.
+#[cfg(feature = "quic-server")]
+fn size(window: &mut Window, way: Way, need: Option<Need>, quiet: &mut u8) {
+    match need {
+        Some(need) => {
+            window.stretch(way, need);
+            *quiet = 0;
+        }
+        None if *quiet < QUIET => *quiet += 1,
+        None => window.relax(way),
+    }
+}
+
+/// Whether `moved` bytes in `elapsed` keep at least half a session's window
+/// in flight over `round_trip`, so a larger one may go faster.
+#[cfg(feature = "quic-server")]
+fn fills(moved: u64, elapsed: Duration, round_trip: Duration) -> bool {
+    let in_flight = u128::from(moved) * round_trip.as_micros() / elapsed.as_micros().max(1);
+    in_flight >= u128::from(SESSION / 2)
+}

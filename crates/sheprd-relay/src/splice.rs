@@ -13,13 +13,14 @@
 //! with bytes of its own.
 
 mod peer;
+mod stretch;
 
 pub use peer::Peer;
 
 use crate::{
     bucket::Throttle,
     guard::SLOW,
-    hub::Session,
+    hub::{Session, Window},
     metrics::{Direction, End, Offense, Throttled},
 };
 use peer::{Next, Sink, Source};
@@ -27,6 +28,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     time::Duration,
 };
+use stretch::{Flow, Stretch};
 use tokio::time::{Instant, sleep_until, timeout};
 
 /// How long ending a side may take once the session is over.
@@ -68,14 +70,19 @@ struct Lane<'a> {
     /// [`SLOW`], while the ledger says a side is over budget.
     slow: Option<&'a Throttle>,
     ledger: &'a Ledger,
+    flow: &'a Flow,
 }
 
 /// Runs a session until a peer leaves, it idles, it expires, the listener
 /// revokes the key it was dialed with, or either side is banned. A side
 /// that breaks the protocol is counted toward a ban, and every second each
-/// side's bytes are charged to its hourly transfer budget.
-pub async fn splice(dialer: Peer, listener: Peer, session: Session) {
+/// side's bytes are charged to its hourly transfer budget. `windows` is
+/// what the dialer's and the listener's QUIC connections granted it, held
+/// until it is over.
+pub async fn splice(dialer: Peer, listener: Peer, session: Session, windows: [Option<Window>; 2]) {
     let bounds = session.bounds();
+    let flows = [Flow::default(), Flow::default()];
+    let mut stretch = Stretch::new(windows);
     let (mut from_dialer, mut to_dialer) = dialer.split();
     let (mut from_listener, mut to_listener) = listener.split();
     let last = AtomicU64::new(0);
@@ -94,6 +101,7 @@ pub async fn splice(dialer: Peer, listener: Peer, session: Session) {
                 session: up.as_ref(),
                 slow: slow_up.as_ref(),
                 ledger: &ledger,
+                flow: &flows[0],
             },
             &session,
             &last,
@@ -108,6 +116,7 @@ pub async fn splice(dialer: Peer, listener: Peer, session: Session) {
                 session: down.as_ref(),
                 slow: slow_down.as_ref(),
                 ledger: &ledger,
+                flow: &flows[1],
             },
             &session,
             &last,
@@ -117,7 +126,7 @@ pub async fn splice(dialer: Peer, listener: Peer, session: Session) {
         tokio::select! {
             end = pump_up => end,
             end = pump_down => end,
-            end = watchdog(&session, &ledger, &last, started, bounds.idle, bounds.longest) => end,
+            end = watchdog(&session, &ledger, &last, started, &bounds, (&mut stretch, &flows)) => end,
             () = session.revoked() => End::Revoked,
             () = session.banned() => End::Banned,
         }
@@ -152,7 +161,7 @@ async fn pump(
         last.store(since, Relaxed);
     };
     loop {
-        let bytes = match from.next(chunk).await {
+        let bytes = match lane.flow.read(from.next(chunk)).await {
             Next::Data(bytes) => bytes,
             // A ping keeps the session from idling, so peers need no
             // keepalive of their own inside it. It carries nothing, so no
@@ -233,25 +242,33 @@ pub(crate) fn settle(session: &Session, ledger: &Ledger) {
     ledger.slow.store(slow, Relaxed);
 }
 
-/// Resolves when the session has idled or run too long. Each turn also
-/// charges what crossed since the last one to each side's budget.
+/// Resolves when the session has idled or run too long, or holds up its
+/// connection. Each turn also charges what crossed since the last one to
+/// each side's budget, and sizes the session's windows to it.
 async fn watchdog(
     session: &Session,
     ledger: &Ledger,
     last: &AtomicU64,
     started: Instant,
-    idle: Duration,
-    longest: Duration,
+    bounds: &Bounds,
+    (stretch, flows): (&mut Stretch, &[Flow; 2]),
 ) -> End {
-    let deadline = started + longest;
+    let deadline = started + bounds.longest;
     loop {
         settle(session, ledger);
         let quiet_since = started + Duration::from_millis(last.load(Relaxed));
-        let idle_at = quiet_since + idle;
+        let idle_at = quiet_since + bounds.idle;
         if Instant::now() >= deadline {
             return End::Expired;
         }
         if Instant::now() >= idle_at {
+            return End::Idle;
+        }
+        let carried = [
+            session.traffic.from_dialer.load(Relaxed),
+            session.traffic.from_listener.load(Relaxed),
+        ];
+        if !stretch.turn(carried, flows) {
             return End::Idle;
         }
         sleep_until(idle_at.min(deadline).min(Instant::now() + WATCH)).await;
