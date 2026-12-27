@@ -9,6 +9,11 @@ pub(super) fn floor(db: &Connection) -> Result<i64> {
     Ok(db.query_row("SELECT floor FROM trace_retention", [], |r| r.get(0))?)
 }
 
+/// How much the journal's entries hold.
+pub(super) fn bytes(db: &Connection) -> Result<i64> {
+    Ok(db.query_row("SELECT bytes FROM trace_retention", [], |r| r.get(0))?)
+}
+
 pub(crate) fn maintain(tx: &Transaction<'_>) -> Result<()> {
     let now = tx.query_row("SELECT unixepoch()", [], |r| r.get(0))?;
     prune(tx, now, MAX_BYTES)
