@@ -68,6 +68,14 @@ fn a_kept_space_is_marked_once_and_unmarked(cx: &mut gpui::TestAppContext) {
             let refused = rename::rename(view, &caller, &all, cx);
             assert_eq!(error_code(&refused), Some(ErrorCode::InvalidRequest));
             assert_eq!(label(cx), "fix login");
+
+            // A mark that would cut the name is refused, not half applied.
+            let long = "x".repeat(200);
+            let to = SpaceNaming::Label(long.clone());
+            assert_eq!(renamed(rename::rename(view, &caller, &to, cx)).label, long);
+            let refused = rename::rename(view, &caller, &on, cx);
+            assert_eq!(error_code(&refused), Some(ErrorCode::InvalidRequest));
+            assert_eq!(label(cx), long);
         })
     });
 }
@@ -91,4 +99,49 @@ fn a_herdr_1_space_is_renamed_by_its_daemon(cx: &mut gpui::TestAppContext) {
     assert_eq!(request["params"]["workspace_id"], "w1");
     assert_eq!(request["params"]["label"], info.label);
     assert_eq!(info.label, format!("auto: {}", info.previous));
+}
+
+/// Herdr 1 answers with a snapshot later, so a script's next command must
+/// build on the name just asked for, not the one still shown.
+#[gpui::test]
+fn a_herdr_1_mark_comes_off_before_the_snapshot_shows_it(cx: &mut gpui::TestAppContext) {
+    let mut peer = MockPeer::advertising(&["workspace.rename"]);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        peer.prepare(&mut view, cx);
+        view
+    });
+    let rename = |naming: SpaceNaming, cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                renamed(rename::rename(view, &caller(Some("w1")), &naming, cx))
+            })
+        })
+    };
+    let marked = rename(SpaceNaming::Prefix("auto: ".into()), cx);
+    let original = marked.previous;
+    let first = peer.request();
+    assert_eq!(first["params"]["label"], marked.label);
+    let off = rename(SpaceNaming::RemovePrefix("auto: ".into()), cx);
+    assert_eq!((off.previous, &off.label), (marked.label, &original));
+    // The next request goes out once the daemon answered the first.
+    let id = first["id"].as_str().unwrap();
+    peer.respond(
+        "boot-v1",
+        id,
+        &serde_json::json!({"id": id, "result": {"type": "ok"}}),
+    );
+    assert_eq!(peer.request()["params"]["label"], original);
+
+    // A name somebody else gave meanwhile is the one marked next.
+    view.update(cx, |view, _| {
+        let snapshot = std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let workspace = snapshot
+            .workspaces
+            .iter_mut()
+            .find(|workspace| workspace.workspace_id == "w1");
+        workspace.unwrap().label = "by hand".into();
+    });
+    let marked = rename(SpaceNaming::Prefix("auto: ".into()), cx);
+    assert_eq!(marked.label, "auto: by hand");
 }
