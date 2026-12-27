@@ -316,3 +316,192 @@ fn real_executable_archive_installs_relaunches_and_rolls_back() -> anyhow::Resul
     }
     Ok(())
 }
+
+struct MacLaunchTools {
+    root: TempDir,
+    bundle: PathBuf,
+    open: PathBuf,
+    lsappinfo: PathBuf,
+    events: PathBuf,
+    running: PathBuf,
+    fail_count: PathBuf,
+}
+
+impl MacLaunchTools {
+    fn new() -> anyhow::Result<Self> {
+        let root = tempfile::tempdir()?;
+        let bundle = root.path().join("Applications/Sheprd.app");
+        fs::create_dir_all(&bundle)?;
+        let bin = root.path().join("bin");
+        fs::create_dir(&bin)?;
+        let events = root.path().join("events");
+        let running = root.path().join("running");
+        let fail_count = root.path().join("fail-count");
+        let open = bin.join("open");
+        let lsappinfo = bin.join("lsappinfo");
+        let open_script = format!(
+            "#!/bin/sh\n\
+             printf 'open:' >> '{events}'\n\
+             for arg in \"$@\"; do printf ' [%s]' \"$arg\" >> '{events}'; done\n\
+             printf '\\n' >> '{events}'\n\
+             printf 'locale: LC_ALL=%s LANG=%s\\n' \"${{LC_ALL-unset}}\" \"${{LANG-unset}}\" >> '{events}'\n\
+             if [ -e '{fail}' ]; then\n\
+               remaining=$(cat '{fail}')\n\
+               if [ \"$remaining\" -gt 0 ]; then\n\
+                 printf '%s' \"$((remaining - 1))\" > '{fail}'\n\
+                 exit 1\n\
+               fi\n\
+             fi\n\
+             exit 0\n",
+            events = events.display(),
+            fail = fail_count.display(),
+        );
+        let lsappinfo_script = format!(
+            "#!/bin/sh\n\
+             printf 'lsappinfo: %s\\n' \"$*\" >> '{events}'\n\
+             [ -e '{running}' ] && cat '{running}'\n\
+             exit 0\n",
+            events = events.display(),
+            running = running.display(),
+        );
+        fs::write(&open, open_script)?;
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o755))?;
+        fs::write(&lsappinfo, lsappinfo_script)?;
+        fs::set_permissions(&lsappinfo, fs::Permissions::from_mode(0o755))?;
+        Ok(Self {
+            root,
+            bundle,
+            open,
+            lsappinfo,
+            events,
+            running,
+            fail_count,
+        })
+    }
+
+    fn events(&self) -> Vec<String> {
+        fs::read_to_string(&self.events)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+#[test]
+fn mac_relaunch_opens_bundle_via_launch_services_without_locale() -> anyhow::Result<()> {
+    let tools = MacLaunchTools::new()?;
+    let mut waited = false;
+    apply::launch_mac_with(
+        &tools.bundle,
+        &[],
+        "so.pen.herdr-gpui.test",
+        &tools.open,
+        &tools.lsappinfo,
+        || {
+            waited = true;
+            true
+        },
+        Duration::ZERO,
+        Duration::ZERO,
+    )?;
+    assert!(waited);
+    let events = tools.events();
+    assert_eq!(
+        events,
+        vec![
+            "lsappinfo: find bundleid=so.pen.herdr-gpui.test".to_owned(),
+            format!("open: [--] [{}]", tools.bundle.display()),
+            "locale: LC_ALL=unset LANG=unset".to_owned(),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn mac_relaunch_passes_new_instance_flag_and_args_when_needed() -> anyhow::Result<()> {
+    let tools = MacLaunchTools::new()?;
+    fs::write(&tools.running, "ASN:0x0-0x1-\"Sheprd\":\n")?;
+    let args = vec![
+        OsString::from("--config"),
+        OsString::from("/tmp/my config.toml"),
+    ];
+    apply::launch_mac_with(
+        &tools.bundle,
+        &args,
+        "so.pen.herdr-gpui.test",
+        &tools.open,
+        &tools.lsappinfo,
+        || false,
+        Duration::ZERO,
+        Duration::ZERO,
+    )?;
+    let events = tools.events();
+    assert!(
+        events.contains(&format!(
+            "open: [-n] [-a] [{}] [--args] [--config] [/tmp/my config.toml]",
+            tools.bundle.display()
+        )),
+        "unexpected open invocation: {events:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn mac_relaunch_retries_transient_open_failures_and_rolls_back_when_exhausted() -> anyhow::Result<()>
+{
+    let tools = MacLaunchTools::new()?;
+    fs::write(&tools.fail_count, "2")?;
+    apply::launch_mac_with(
+        &tools.bundle,
+        &[],
+        "so.pen.herdr-gpui.test",
+        &tools.open,
+        &tools.lsappinfo,
+        || true,
+        Duration::ZERO,
+        Duration::ZERO,
+    )?;
+    let open_calls = tools
+        .events()
+        .iter()
+        .filter(|line| line.starts_with("open:"))
+        .count();
+    assert_eq!(open_calls, 3, "expected retry until third attempt succeeds");
+
+    let destination = tools.root.path().join("Herdr.app");
+    let candidate = tools.root.path().join("candidate.app");
+    let backup = tools.root.path().join("previous.app");
+    fs::create_dir(&destination)?;
+    fs::create_dir(&candidate)?;
+    fs::write(destination.join("version"), b"old")?;
+    fs::write(candidate.join("version"), b"new")?;
+    fs::write(&tools.fail_count, "5")?;
+    let result = replace(
+        &destination,
+        &destination,
+        &candidate,
+        &backup,
+        Mode::Mac,
+        || {
+            apply::launch_mac_with(
+                &destination,
+                &[],
+                "so.pen.herdr-gpui.test",
+                &tools.open,
+                &tools.lsappinfo,
+                || true,
+                Duration::ZERO,
+                Duration::ZERO,
+            )
+        },
+    );
+    assert!(
+        matches!(result, Err(Error::RelaunchFailed(_))),
+        "expected RelaunchFailed, got {result:?}"
+    );
+    assert_eq!(fs::read(destination.join("version"))?, b"old");
+    assert_eq!(fs::read(candidate.join("version"))?, b"new");
+    assert!(!backup.exists());
+    Ok(())
+}

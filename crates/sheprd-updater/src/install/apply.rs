@@ -14,6 +14,7 @@ use std::{
     os::unix::{
         ffi::OsStringExt,
         fs::{MetadataExt, OpenOptionsExt},
+        process::parent_id,
     },
     path::{Path, PathBuf},
     process::{ExitCode, Stdio},
@@ -21,6 +22,19 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+/// How long the macOS helper waits for the quitting app to finish exiting
+/// before asking LaunchServices to open the replacement bundle.
+const MAC_PARENT_EXIT_WAIT: Duration = Duration::from_secs(5);
+const MAC_PARENT_POLL: Duration = Duration::from_millis(50);
+/// Brief pause after the old app exits so Dock releases its pinned tile.
+const MAC_DOCK_RELEASE: Duration = Duration::from_millis(200);
+/// LaunchServices can briefly refuse a bundle that was just replaced.
+const MAC_OPEN_ATTEMPTS: usize = 3;
+const MAC_OPEN_RETRY_DELAY: Duration = Duration::from_secs(1);
+const MAC_OPEN: &str = "/usr/bin/open";
+const MAC_LSAPPINFO: &str = "/usr/bin/lsappinfo";
+const MAC_PATH: &str = "/usr/bin:/bin";
 
 pub(super) fn record_result(file: &mut File, result: &Result<()>) -> Result<()> {
     let text = match result {
@@ -178,6 +192,9 @@ pub(crate) fn run_helper(args: &[OsString]) -> Option<ExitCode> {
 }
 
 fn helper(stage: &Path) -> Result<()> {
+    // Capture the quitting app's PID before signaling READY, while it is still
+    // waiting on this helper. Once it exits, macOS reparents us to PID 1.
+    let parent = parent_id();
     let cancel = AtomicBool::new(false);
     let installation = detect(&cancel)?;
     no_links(stage)?;
@@ -261,16 +278,9 @@ fn helper(stage: &Path) -> Result<()> {
             &candidate,
             &backup,
             installation.mode,
-            || {
-                sheprd_client::new_command(&executable)
-                    .args(args)
-                    .current_dir(cwd)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(io)?;
-                Ok(())
+            || match installation.mode {
+                Mode::Linux => launch_linux(&executable, &args, &cwd),
+                Mode::Mac => launch_mac(&target, &args, parent),
             },
         );
         // Retain failed candidate as well as old installation for manual recovery.
@@ -303,4 +313,118 @@ pub(super) fn replacement_executable(
             Ok(destination.join("Contents/MacOS").join(name))
         }
     }
+}
+
+fn launch_linux(executable: &Path, args: &[OsString], cwd: &Path) -> Result<()> {
+    sheprd_client::new_command(executable)
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(io)?;
+    Ok(())
+}
+
+/// Launch the replaced macOS `.app` bundle through LaunchServices (`open`).
+///
+/// Spawning `Contents/MacOS/sheprd` directly from this helper leaves the new
+/// app outside LaunchServices (`launchedByLS=0`, tracked as an anonymous
+/// process rather than the registered bundle), which breaks macOS Local Network
+/// privacy after an update even when the app remains enabled in System
+/// Settings. Waiting for the old instance to exit first lets a plain `open`
+/// reuse the pinned Dock tile unless another copy still holds the bundle ID.
+fn launch_mac(bundle: &Path, args: &[OsString], parent: u32) -> Result<()> {
+    launch_mac_with(
+        bundle,
+        args,
+        crate::APP_ID,
+        Path::new(MAC_OPEN),
+        Path::new(MAC_LSAPPINFO),
+        || wait_for_parent_exit(parent, MAC_PARENT_EXIT_WAIT, MAC_PARENT_POLL),
+        MAC_DOCK_RELEASE,
+        MAC_OPEN_RETRY_DELAY,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn launch_mac_with(
+    bundle: &Path,
+    args: &[OsString],
+    bundle_id: &str,
+    open: &Path,
+    lsappinfo: &Path,
+    wait_parent: impl FnOnce() -> bool,
+    dock_release: Duration,
+    retry_delay: Duration,
+) -> Result<()> {
+    if wait_parent() && !dock_release.is_zero() {
+        thread::sleep(dock_release);
+    }
+    let another_running = another_instance_running(lsappinfo, bundle_id);
+    let mut attempt = 1usize;
+    loop {
+        let mut command = sheprd_client::new_command(open);
+        if another_running {
+            command.arg("-n");
+        }
+        if args.is_empty() {
+            command.arg("--").arg(bundle);
+        } else {
+            command.arg("-a").arg(bundle).arg("--args").args(args);
+        }
+        // LaunchServices passes `open`'s environment to the launched app and on
+        // to the server and its terminals, so clear it rather than leaking a
+        // locale such as `LC_ALL=C`.
+        command
+            .env_clear()
+            .env("PATH", MAC_PATH)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let error = match command.status() {
+            Ok(status) if status.success() => return Ok(()),
+            Ok(status) => Error::RelaunchFailed(status),
+            Err(error) => io(error),
+        };
+        if attempt >= MAC_OPEN_ATTEMPTS {
+            return Err(error);
+        }
+        attempt += 1;
+        if !retry_delay.is_zero() {
+            thread::sleep(retry_delay);
+        }
+    }
+}
+
+fn wait_for_parent_exit(parent: u32, limit: Duration, poll: Duration) -> bool {
+    if parent <= 1 || parent_id() != parent {
+        return true;
+    }
+    let start = Instant::now();
+    while start.elapsed() < limit {
+        thread::sleep(poll);
+        if parent_id() != parent {
+            return true;
+        }
+    }
+    parent_id() != parent
+}
+
+fn another_instance_running(lsappinfo: &Path, bundle_id: &str) -> bool {
+    let mut command = sheprd_client::new_command(lsappinfo);
+    command
+        .arg("find")
+        .arg(format!("bundleid={bundle_id}"))
+        .env_clear()
+        .env("PATH", MAC_PATH)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    command
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .is_some_and(|out| !String::from_utf8_lossy(&out.stdout).trim().is_empty())
 }
