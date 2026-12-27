@@ -382,7 +382,11 @@ learns or checks `SHARE`.
 
 Each is answered with a status, as other listener messages are: `ok`;
 `unsupported` (10) from a relay without a zone; `offline` for a challenge
-while web shares are off. The value must be 43 base64url characters, a
+while web shares are off; `busy` when the relay has as many hosts, or as
+many new certificates this week, as it takes, or when its operator turned
+this host off. On `busy`, keep listening for devices and try again after a
+minute or more. An operator turning a host off ends its browser sessions and
+clears its value without a message; lifting that needs none either. The value must be 43 base64url characters, a
 SHA-256 digest as RFC 8555 makes it. Turning web shares off ends the
 listener's browser sessions and clears its value; so does the listener
 leaving. A listener that replaces another starts with them off.

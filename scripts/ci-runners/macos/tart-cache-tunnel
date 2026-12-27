@@ -1,0 +1,19 @@
+#!/bin/bash
+# Gives a Tart VM the LAN sccache server at its own 127.0.0.1:3900. macOS's
+# Local Network privacy keeps Tart's NAT from reaching the LAN, but the host
+# reaches the guest, and Apple's ssh may reach the LAN, so the host forwards
+# the cache into the guest over a reverse tunnel.
+vm=$1; target=${2:-garage.localdomain:3900}
+export PATH=/opt/homebrew/bin:/usr/bin:/bin
+while :; do
+  ip=$(tart ip "$vm" 2>/dev/null)
+  if [ -n "$ip" ]; then
+    /usr/bin/ssh -F /dev/null -N -i "$HOME/.ssh/tart_tunnel" -o BatchMode=yes \
+      -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "HostKeyAlias=tart-$vm" \
+      -o "UserKnownHostsFile=~/.ssh/tart-host-$vm" -o GlobalKnownHostsFile=/dev/null \
+      -o UpdateHostKeys=no -o LogLevel=ERROR \
+      -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+      -R "127.0.0.1:3900:$target" "admin@$ip"
+  fi
+  sleep 5
+done

@@ -39,6 +39,7 @@ ratatui.workspace             = true
 serde.workspace               = true
 serde_json.workspace          = true
 sha2.workspace                = true
+sysinfo.workspace             = true
 tempfile.workspace            = true
 thiserror.workspace           = true
 unicode-width.workspace       = true
@@ -57,9 +58,6 @@ rustix.workspace = true
 # link (`scripts/release/build-host.sh`): `show` skips its try-out there.
 [target.'cfg(not(target_env = "musl"))'.dependencies]
 sheprd-mods.workspace = true
-
-[target.'cfg(target_os = "macos")'.dependencies]
-sysinfo.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { features = [

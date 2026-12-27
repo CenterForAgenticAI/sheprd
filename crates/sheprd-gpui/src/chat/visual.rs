@@ -18,6 +18,7 @@ use sheprd_chat_protocol::{Image, ImageType};
 mod gif;
 pub(crate) mod media_cache;
 mod remote;
+mod residency;
 pub(crate) mod thumbnail;
 
 use std::{
@@ -192,6 +193,11 @@ pub(crate) struct Drawn {
 /// Prepared by the same bounded worker queue; code has no GPU texture.
 pub(crate) enum Output {
     Image(Drawn),
+    /// Keep only the layout dimensions while the lazy source reloads.
+    Evicted {
+        width: f32,
+        height: f32,
+    },
     /// Local blob cache missed; the pane must request `media_id` from the chat
     /// program via `Command::LoadMedia`.
     LazyMediaMiss {
@@ -200,38 +206,6 @@ pub(crate) enum Output {
     },
     Thumbnail(thumbnail::Preview),
     Code(Vec<Vec<crate::review::highlight::Span>>),
-}
-
-impl Output {
-    /// Bytes of its texture; code has none.
-    fn texture_bytes(&self) -> usize {
-        match self {
-            Self::Image(drawn) => drawn.texture.as_bytes(0).map_or(usize::MAX, |bytes| {
-                bytes.len().saturating_mul(drawn.texture.frame_count())
-            }),
-            Self::Thumbnail(preview) => preview
-                .image
-                .as_ref()
-                .as_ref()
-                .ok()
-                .and_then(|drawn| drawn.texture.as_bytes(0))
-                .map_or(0, |bytes| bytes.len()),
-            Self::Code(_) | Self::LazyMediaMiss { .. } => 0,
-        }
-    }
-
-    fn texture(self) -> Option<Arc<RenderImage>> {
-        match self {
-            Self::Image(drawn) => Some(drawn.texture),
-            Self::Thumbnail(preview) => preview
-                .image
-                .as_ref()
-                .as_ref()
-                .ok()
-                .map(|drawn| drawn.texture.clone()),
-            Self::Code(_) | Self::LazyMediaMiss { .. } => None,
-        }
-    }
 }
 
 /// What the view shows for a visual now.
@@ -398,7 +372,7 @@ struct Item {
     /// What is drawn now; a formula keeps its old texture while it redraws.
     shown: Option<Result<Output>>,
     /// Kept for a formula, which redraws with the theme; an image's bytes
-    /// leave with its job.
+    /// leave with its job, but lazy images keep their small reload key.
     source: Option<Source>,
     /// Bytes of a valid formula the texture budget refused. It is drawn again
     /// once it is on screen and that much room exists, never every frame.
@@ -422,6 +396,7 @@ pub(crate) struct Visuals {
     /// target, whose tickets start over. Survives reconnects, unlike a pane.
     pub(crate) generation: Rc<()>,
     items: HashMap<VisualId, Item>,
+    next_image_sweep: Option<Instant>,
     /// A preparation pass requests new visuals before it knows which old
     /// ones remain. Stage bounded overflow until retain frees those slots.
     deferred: HashMap<VisualId, Source>,
@@ -514,6 +489,14 @@ impl Visuals {
         off_screen.sort();
         on_screen.extend(off_screen);
         on_screen
+    }
+
+    /// Whether the picture `id` has to come from the chat's host.
+    pub(crate) fn awaits_remote(&self, id: VisualId) -> bool {
+        self.needs_remote
+            .values()
+            .flatten()
+            .any(|(waiter, _)| *waiter == id)
     }
 
     /// Delivers a remote `ServerMessage::Media` payload for `media_id`, queuing
@@ -716,7 +699,9 @@ impl Visuals {
                 Ok(drawn) => Shown::Ready(drawn),
                 Err(error) => Shown::Failed(error),
             },
-            Some(Ok(Output::Code(_))) | Some(Ok(Output::LazyMediaMiss { .. })) => Shown::Pending,
+            Some(Ok(Output::Evicted { .. } | Output::Code(_) | Output::LazyMediaMiss { .. })) => {
+                Shown::Pending
+            }
             Some(Err(error)) => Shown::Failed(error),
             None => Shown::Pending,
         }
@@ -725,7 +710,10 @@ impl Visuals {
     pub(crate) fn code(&self, id: VisualId) -> Option<&[Vec<crate::review::highlight::Span>]> {
         match self.items.get(&id)?.shown.as_ref()?.as_ref().ok()? {
             Output::Code(spans) => Some(spans),
-            Output::Image(_) | Output::Thumbnail(_) | Output::LazyMediaMiss { .. } => None,
+            Output::Image(_)
+            | Output::Evicted { .. }
+            | Output::Thumbnail(_)
+            | Output::LazyMediaMiss { .. } => None,
         }
     }
 
@@ -795,14 +783,20 @@ impl Visuals {
                 if jobs.len() >= capacity {
                     return jobs;
                 }
-                let is_on_screen = visible.contains_key(id) || visible_images.contains(id);
-                if is_on_screen != on_screen || !matches!(item.phase, Phase::Queued) {
+                if !matches!(item.phase, Phase::Queued) {
                     continue;
                 }
-                if remote_full
-                    && let Some(Source::LazyImage { ref media_id, .. }) = item.source
-                    && !self.needs_remote.contains_key(media_id)
-                    && !(is_on_screen && can_displace_offscreen)
+                let is_on_screen = visible.contains_key(id) || visible_images.contains(id);
+                if is_on_screen != on_screen {
+                    continue;
+                }
+                // Never walk the history decoding screenshots speculatively.
+                // Already delivered bytes still need verification and caching.
+                if let Some(Source::LazyImage { ref media_id, .. }) = item.source
+                    && (!is_on_screen
+                        || (remote_full
+                            && !can_displace_offscreen
+                            && !self.needs_remote.contains_key(media_id)))
                 {
                     continue;
                 }
@@ -823,9 +817,17 @@ impl Visuals {
                     Some(Source::Code { language, source }) => Work::Code(language, source),
                     Some(Source::Image(image)) => Work::Image(image),
                     Some(Source::LazyImage { media_id, kind }) => {
+                        item.source = Some(Source::LazyImage {
+                            media_id: media_id.clone(),
+                            kind,
+                        });
                         Work::LazyImageLookup(media_id, kind)
                     }
                     Some(Source::LazyImageData { media_id, image }) => {
+                        item.source = Some(Source::LazyImage {
+                            media_id: media_id.clone(),
+                            kind: image.kind,
+                        });
                         Work::LazyImageDecode(media_id, image)
                     }
                     Some(Source::Remote(url)) => Work::Remote(url),
@@ -936,6 +938,11 @@ impl Visuals {
             item.phase = Phase::Queued;
             item.source = Some(Source::LazyImage { kind, media_id });
             return false;
+        }
+        if matches!(item.source, Some(Source::LazyImage { .. }))
+            && matches!(drawn, Ok(Output::Image(_)))
+        {
+            self.next_image_sweep.get_or_insert_with(Instant::now);
         }
         if item.kind == Kind::Thumbnail {
             item.checked_at = Some(Instant::now());

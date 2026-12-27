@@ -24,6 +24,8 @@ struct PullRequestRoute: Hashable {
     init(_ pull: GitHubSearchPull) {
         self.init(host: pull.host, owner: pull.owner, repo: pull.repo, number: pull.number, url: pull.url)
     }
+
+    var target: PullRequestTarget { PullRequestTarget(host: host, owner: owner, repo: repo, number: number) }
 }
 
 extension PullRequestRoute: Identifiable {
@@ -74,7 +76,7 @@ extension PullRequestDetailScreen {
     /// The detail screen a list row's route leads to.
     init(route: PullRequestRoute, title: String?) {
         self.init(
-            target: PullRequestTarget(host: route.host, owner: route.owner, repo: route.repo, number: route.number),
+            target: route.target,
             summary: PullRequestSummary(number: route.number, title: title, url: route.url?.absoluteString)
         )
     }

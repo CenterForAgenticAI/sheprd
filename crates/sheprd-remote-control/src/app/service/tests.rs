@@ -126,6 +126,7 @@ fn the_daemon_runs_with_every_setting_as_an_argument() {
             },
         ]),
         web_share: true,
+        webhooks: true,
     };
     assert_eq!(
         words(&custom.args()),
@@ -146,6 +147,7 @@ fn the_daemon_runs_with_every_setting_as_an_argument() {
             "--device-idle-days",
             "9",
             "--web-share",
+            "--webhooks",
             "--relay",
             "https://relay.example.org",
             "--relay",
@@ -374,6 +376,7 @@ fn status(version: &str) -> Response {
         voice_asks: 0,
         shares: Default::default(),
         web: None,
+        hooks: None,
         relays: Default::default(),
     })
 }

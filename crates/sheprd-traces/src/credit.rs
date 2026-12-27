@@ -117,7 +117,8 @@ impl Ledger {
         Self::with(Connection::open_in_memory()?, now)
     }
 
-    fn with(connection: Connection, now: i64) -> Result<Self> {
+    fn with(mut connection: Connection, now: i64) -> Result<Self> {
+        sheprd_client::profile_sql!(connection, "trace_credit", false);
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;

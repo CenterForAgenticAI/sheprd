@@ -31,6 +31,24 @@ const NOT_FOUND: i32 = 127;
 pub(super) const STATUS: &[&str] = &["update", "status", "--json"];
 /// What the confirmed install asks.
 pub(super) const INSTALL: &[&str] = &["update", "install", "--confirmed", "--json"];
+/// The confirmed install with the machine's password on stdin, for the
+/// package install that waits for it.
+pub(super) const INSTALL_PASSWORD: &[&str] = &[
+    "update",
+    "install",
+    "--confirmed",
+    "--password-stdin",
+    "--json",
+];
+/// [`INSTALL_PASSWORD`], also asking the machine not to need it again.
+pub(super) const INSTALL_REMEMBER: &[&str] = &[
+    "update",
+    "install",
+    "--confirmed",
+    "--password-stdin",
+    "--remember-password",
+    "--json",
+];
 
 /// The script that runs the machine's Sheprd with `args`: the command line
 /// on its `PATH` (Homebrew's, `~/.local/bin`, packages), else the app's
@@ -52,18 +70,22 @@ exit {NOT_FOUND}
 
 /// Runs the machine's Sheprd with `args` and reads its update answer.
 pub(super) fn run(host: &Host, args: &[&str], cancelled: &AtomicBool) -> Result<Remote, Error> {
+    run_with(host, args, &[], cancelled)
+}
+
+/// [`run`], with `input` on the command's stdin: never on its command line.
+pub(super) fn run_with(
+    host: &Host,
+    args: &[&str],
+    input: &[u8],
+    cancelled: &AtomicBool,
+) -> Result<Remote, Error> {
     let limits = ScriptLimits {
         output: OUTPUT,
         idle: IDLE,
     };
     let mut output = Vec::new();
-    match host.stream(
-        &script(args),
-        std::io::empty(),
-        &mut output,
-        limits,
-        cancelled,
-    ) {
+    match host.stream(&script(args), input, &mut output, limits, cancelled) {
         Ok(_) => parse(&output),
         Err(error) => Err(classify(error, &output)),
     }

@@ -105,6 +105,17 @@ fn signing_out_during_peer_renewal_cannot_restore_the_grant() {
     concurrent_renewal(true);
 }
 
+/// A process another test starts holds a copy of the lock's descriptor between
+/// fork and exec, so the lock can outlive its owner for a moment.
+#[cfg(unix)]
+fn released(lock: &std::fs::File) {
+    let start = Instant::now();
+    while let Err(error) = lock.try_lock() {
+        assert!(start.elapsed() < Duration::from_secs(2), "{error}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[cfg(unix)]
 fn concurrent_renewal(sign_out: bool) {
     use crate::client::SavedCredential;
@@ -135,6 +146,7 @@ fn concurrent_renewal(sign_out: bool) {
         expires_at: Some(Utc::now() + chrono::Duration::minutes(20)),
         client_id: Some("client".into()),
         token_endpoint: Some(format!("{url}/token")),
+        client: Default::default(),
         tenant: None,
         email: None,
         api_url: r.server.url.clone(),
@@ -213,7 +225,7 @@ fn concurrent_renewal(sign_out: bool) {
             assert!(request.join().unwrap().is_err());
         }
         assert!(home.vault().unwrap().1.is_empty());
-        lock.try_lock().unwrap();
+        released(&lock);
         return;
     }
     for request in requests {
@@ -223,7 +235,7 @@ fn concurrent_renewal(sign_out: bool) {
             "new-access"
         );
     }
-    lock.try_lock().unwrap();
+    released(&lock);
     drop(lock);
     let stale = home.grant("fleet", &key, Some(rejected)).unwrap();
     assert_eq!(
@@ -421,6 +433,7 @@ fn changing_fleets_keeps_own_credentials_and_discards_borrowed_grants() {
         expires_at: Some(chrono::Utc::now() + chrono::Duration::minutes(20)),
         client_id: None,
         token_endpoint: None,
+        client: Default::default(),
         tenant: None,
         email: None,
         api_url: own.server.url.clone(),

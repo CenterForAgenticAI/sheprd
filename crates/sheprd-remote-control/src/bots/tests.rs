@@ -645,7 +645,7 @@ if [ "${{CHECK_OS_SANDBOX:-0}}" = "1" ]; then
   if cat "{canary}" >/dev/null 2>&1; then
     exit 6
   fi
-  if touch "{escaped}" >/dev/null 2>&1; then
+  if touch "{escaped}" >/dev/null 2>&1 && [ "{own_tmp}" = false ]; then
     exit 7
   fi
   if cat /etc/passwd >/dev/null 2>&1; then
@@ -688,7 +688,10 @@ while IFS= read -r line; do
 done
 "#,
         canary = canary.display(),
-        escaped = escaped.display()
+        escaped = escaped.display(),
+        // On Linux the write lands in the sandbox's own /tmp; that the host
+        // has no such file is checked below.
+        own_tmp = cfg!(target_os = "linux")
     );
     std::fs::write(&script_path, script)?;
     std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755))?;

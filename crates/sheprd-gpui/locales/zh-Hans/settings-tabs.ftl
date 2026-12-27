@@ -4,6 +4,10 @@ settings-tabs-section-closing = 关闭
 settings-tabs-section-panes = 窗格
 settings-tabs-section-session-restore = 恢复会话
 
+settings-tabs-header-layout = 顶栏布局
+settings-tabs-header-layout-description = 将顶部标签页放在标题栏内（单行）或标题栏下方（双行）。
+settings-tabs-one-row = 单行
+settings-tabs-two-rows = 双行
 settings-tabs-position-top = 顶部
 settings-tabs-position-bottom = 底部
 settings-tabs-host-loading = 正在读取主机配置…

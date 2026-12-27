@@ -64,6 +64,9 @@ final class GitHubDirect {
     private(set) var badges = DirectBadges()
     private(set) var lists = Lists.unread
     private(set) var issueLists = IssueListsState.unread
+    /// Pull requests read by address, by id: those a chat mentions, which
+    /// the lists may not hold. One a later list read holds is dropped here.
+    private(set) var mentioned = MentionedPulls()
     /// Whether a read the person is waiting on runs: the first since the
     /// lists appeared, not the quiet one each minute after it.
     private(set) var loadingLists = false
@@ -109,6 +112,7 @@ final class GitHubDirect {
         if let key = target.methodKey(login: login) {
             UserDefaults.standard.set(method.rawValue, forKey: key)
         }
+        mentioned.apply(merges)
         guard let previous = lists.lists else { return }
         let updated = merges.applying(to: previous)
         if case .failed = lists { lists = .failed(last: updated) }
@@ -129,10 +133,11 @@ final class GitHubDirect {
     /// The title a listed pull request had, for a screen opened from it.
     func title(for route: PullRequestRoute) -> String? { listed(route)?.title }
 
-    /// The listed pull request `route` names. GitHub reads owners and
-    /// repositories in any case, so a chat's `Sheprd-Labs/Sheprd` finds the
-    /// list's `sheprd-labs/sheprd`.
+    /// The pull request `route` names, as read by address or in the lists.
+    /// GitHub reads owners and repositories in any case, so a chat's
+    /// `Sheprd-Labs/Sheprd` finds the list's `sheprd-labs/sheprd`.
     func listed(_ route: PullRequestRoute) -> GitHubSearchPull? {
+        if let read = mentioned[route.target] { return read }
         let all = (lists.lists?.mine ?? []) + (lists.lists?.reviewRequested ?? [])
         return all.first { $0.names(route) }
     }
@@ -177,6 +182,7 @@ final class GitHubDirect {
         let epoch = signOuts
         Task { try? await ReviewArchive.shared.clear(epoch: epoch) }
         badges = DirectBadges()
+        mentioned = MentionedPulls()
         lists = .unread
         issueLists = .unread
         Cache.shared.save(pullRequestLists: nil)
@@ -220,6 +226,9 @@ final class GitHubDirect {
         switch read {
         case let .found(raw):
             let found = merges.applying(to: raw)
+            var kept = mentioned
+            kept.drop(in: found)
+            if kept != mentioned { mentioned = kept }
             guard lists != .read(found) else { break }
             lists = .read(found)
             Cache.shared.save(pullRequestLists: found)
@@ -228,6 +237,21 @@ final class GitHubDirect {
             Cache.shared.save(pullRequestLists: nil)
         case .failed: lists = .failed(last: lists.lists)
         }
+    }
+
+    /// Reads where the pull requests at `routes` stand. A merged one stays
+    /// merged, so it is not read again; one that could not be read keeps
+    /// its last answer.
+    func refreshMentioned(_ routes: [PullRequestRoute], source: Lenders) async {
+        let mine = signOuts
+        let targets = routes.filter { listed($0)?.state != .merged }
+            .map(\.target)
+        guard !targets.isEmpty else { return }
+        let found = await reader.pullRequests(targets, source: source)
+        guard mine == signOuts, !Task.isCancelled, !found.isEmpty else { return }
+        var next = mentioned
+        next.keep(found.map(merges.applying(to:)), shown: routes.map(\.target))
+        if next != mentioned { mentioned = next }
     }
 
     /// Reads the issue lists in `states`; `shown` when the person is waiting

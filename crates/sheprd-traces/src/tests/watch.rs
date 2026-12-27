@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Generous for a loaded CI machine; the watcher itself settles in 50 ms.
+/// Generous for a loaded CI machine; allow for the five-second batch window.
 const DEADLINE: Duration = Duration::from_secs(10);
 
 /// Runs `watch` over `home` on a thread, sending each changed session's

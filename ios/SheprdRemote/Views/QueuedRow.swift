@@ -1,3 +1,4 @@
+import SheprdFleetLog
 import SheprdRemoteCore
 import SwiftUI
 
@@ -9,6 +10,12 @@ struct QueuedRow: View {
     let sendNow: () -> Void
     let remove: () -> Void
     var edit: (() -> Void)?
+    /// A long message and an update Sheprd sent open in place. The chat
+    /// keeps how far, as its cells come and go.
+    @Binding var opening: MessageOpening
+
+    /// Sheprd's update, unless a guest wrote the words.
+    private var update: AutomaticUpdate? { queued.guest == nil ? AutomaticUpdate.of(queued.text) : nil }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
@@ -77,7 +84,15 @@ struct QueuedRow: View {
 
     private var bubble: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !queued.text.isEmpty { Text(queued.text).lineLimit(5) }
+            if let update {
+                AutomaticUpdateCard(update: update, text: queued.text, opening: $opening)
+                    .padding(.horizontal, -14).padding(.vertical, -10)
+            } else if !queued.text.isEmpty {
+                Text(queued.text)
+                    .lineLimit(opening == .closed ? 5 : nil)
+                    .onTapGesture { opening = opening == .closed ? .open : .closed }
+                    .accessibilityHint(opening == .closed ? "Tap to show all" : "Tap to show less")
+            }
             let pictures = queued.attachments.count
             if pictures > 0 {
                 Label("\(pictures) picture\(pictures == 1 ? "" : "s")", systemImage: "photo")
@@ -92,7 +107,7 @@ struct QueuedRow: View {
                     .strokeBorder(.tint.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
             }
         }
-        .padding(.leading, 40)
+        .padding(.leading, update != nil && opening != .closed ? 0 : 40)
     }
 
     private var status: some View {

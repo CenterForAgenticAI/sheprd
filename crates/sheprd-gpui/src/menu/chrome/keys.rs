@@ -95,6 +95,12 @@ impl SheprdWindow {
         if self.shortcut_editor_key(event, window, cx) {
             return;
         }
+        // The password field edits itself; Enter sends and Escape closes.
+        if self.remote_password_focused(window, cx)
+            && !matches!(event.keystroke.key.as_str(), "escape" | "enter")
+        {
+            return;
+        }
         if self.menu.page == Some(Page::Dialog(WorkspaceAction::OpenWorktree))
             && (self
                 .menu

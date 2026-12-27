@@ -7,7 +7,7 @@
 //! module owns that panel's format so `sheprd chat watch list` reads back the
 //! same rows the program writes.
 
-use crate::{RailAction, RailComponent, RailListItem, RailPanel, RailTone};
+use crate::{RailAction, RailComponent, RailListItem, RailPanel, RailTone, cpu_watch::CpuListed};
 
 /// The rail panel that lists a chat's watches.
 pub const PANEL_ID: &str = "sheprd-watch";
@@ -25,9 +25,10 @@ pub struct Listed {
     pub tone: RailTone,
 }
 
-/// The panel that lists `watches`, or `None` when there are none.
-pub fn panel(watches: &[Listed]) -> Option<RailPanel> {
-    if watches.is_empty() {
+/// The panel that lists `watches` and then the chat's `cpu` watch, or `None`
+/// when there are none.
+pub fn panel(watches: &[Listed], cpu: Option<&CpuListed>) -> Option<RailPanel> {
+    if watches.is_empty() && cpu.is_none() {
         return None;
     }
     let items = watches
@@ -46,6 +47,7 @@ pub fn panel(watches: &[Listed]) -> Option<RailPanel> {
             }),
             mono: false,
         })
+        .chain(cpu.map(CpuListed::row))
         .collect();
     Some(RailPanel {
         id: PANEL_ID.to_owned(),

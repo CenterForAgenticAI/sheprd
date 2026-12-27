@@ -118,7 +118,8 @@ fn a_panic_leaves_a_report_and_a_flushed_log_record() {
         "{report}"
     );
     assert!(report.contains("end_to_end.rs"), "{report}");
-    assert!(report.contains("\nbacktrace:\n"), "{report}");
+    // What scripts/release/symbolicate.py reads a stripped release's report by.
+    assert!(report.contains("\nbacktrace:\ntrace at: 0x"), "{report}");
     let log = fs::read_to_string(logs.join("herdr-gpui.jsonl")).unwrap();
     let name = report_path.file_name().unwrap().to_str().unwrap();
     let record = log

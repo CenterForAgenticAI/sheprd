@@ -121,6 +121,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) _agent_favorites: Subscription,
     pub(crate) _agent_guidance: Subscription,
     pub(crate) _agent_read: Subscription,
+    pub(crate) _agent_rows: Subscription,
     pub(crate) _appearance: Subscription,
     pub(crate) _browser_tabs: Subscription,
     /// Another window may keep or send a draft this one marks.
@@ -138,6 +139,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) _space_progress: Subscription,
     /// Clears `chrome_region` when the terminal takes focus back.
     pub(crate) _terminal_focus: Subscription,
+    pub(crate) _visibility: Subscription,
     /// Lists again the tabs carried off to a window that closed.
     pub(crate) _window_closed: Subscription,
     /// Another window may edit a note this one shows.
@@ -338,6 +340,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) key_layout: fn(u16) -> Option<prefix::KeyChars>,
     /// The key code and Shift of the key being handled, from AppKit's event.
     pub(crate) key_press: fn() -> Option<(u16, bool)>,
+    pub(crate) last_body_render: Option<std::time::Instant>,
     /// When this window last forwarded user input; gates re-claiming a frame another client sized.
     pub(crate) last_input: Option<std::time::Instant>,
     /// The last pointer position over the panes, so a move event that did not move is not use.
@@ -400,6 +403,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) notes_width: crate::panel_resize::PanelWidth,
     /// Which notice cards had lines too long for their row when last laid out.
     pub(crate) notice_overflow: std::rc::Rc<config_diagnostic::Overflow>,
+    /// What GitHub webhooks say changed; see `nudges`.
+    pub(crate) nudges: sheprd_chat_protocol::nudge::Reader,
     pub(crate) options: ConnectOptions,
     /// Orchestrator views' requests, acted on at the next tick.
     pub(crate) orchestrator_events: Vec<(crate::orchestrator::ViewId, crate::orchestrator::Event)>,
@@ -420,6 +425,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) pending_releases: Vec<endpoint::Release>,
     pub(crate) pending_resize: Option<(ConnectOptions, std::time::Instant)>,
     pub(crate) pending_toast: Option<u64>,
+    /// The Pods section (`crate::pods::board`).
+    pub(crate) pod_board: crate::pods::board::Board,
     /// Remote ports forwarded to this machine; they end with the window.
     pub(crate) port_forwards: crate::port_forward::PortForwards,
     /// Comment, merge, and review reads for the focused branch's open PR.
@@ -538,9 +545,10 @@ pub(crate) struct SheprdWindow {
     pub(crate) strip_navigation_fits: bool,
     /// What the window shows of the app's suggestions.
     pub(crate) suggestions: crate::suggestions::Shown,
-    /// Notified in place of this view by a surface-only update, which redraws
-    /// the window while the cached sidebar keeps its layout.
+    /// Terminal-only updates invalidate this surface without touching the sidebar.
     pub(crate) surface_signal: Entity<SurfaceSignal>,
+    /// Room a host's layout switcher takes at the header's end.
+    pub(crate) switcher_room: f32,
     pub(crate) system_load: crate::system_load::SystemLoad,
     /// A press on a tab that may lift it for reordering.
     pub(crate) tab_drag: Option<tab_drag::TabDrag>,
@@ -587,6 +595,7 @@ pub(crate) struct SheprdWindow {
     /// Tells a sleep from the clocks, so connections are checked on waking.
     pub(crate) wake: endpoint::WakeClock,
     pub(crate) wheel: WheelAccumulator,
+    pub(crate) window_visible: bool,
     /// A press on a workspace row that may lift it for reordering.
     pub(crate) workspace_drag: Option<sidebar::WorkspaceDrag>,
     /// Cached worktree task context files (`herdr/context.json`) for checkouts
@@ -602,21 +611,25 @@ pub(crate) struct SheprdWindow {
     // keep-sorted end
 }
 
-/// See `SheprdWindow::surface_signal`.
-pub(crate) struct SurfaceSignal;
+/// A redraw signal in classic windows and the cached body in hosted windows.
+pub(crate) struct SurfaceSignal {
+    pub(crate) window: WeakEntity<SheprdWindow>,
+}
 
 impl SheprdWindow {
-    /// Redraws for a surface-only update. Notifying this view instead would
-    /// also invalidate the cached sidebar, rebuilding every row for a frame
-    /// whose rows did not change.
+    /// Redraw the surface while leaving cached sidebar rows alone.
     pub(crate) fn redraw_terminal(&mut self, cx: &mut Context<Self>) {
+        crate::redraw::count(cx, "request.surface");
         self.surface_signal.update(cx, |_, cx| cx.notify());
     }
 
-    /// Every notification of this view reaches the cached sidebar, so it
-    /// redraws exactly when it did as part of this view.
+    /// A window-wide change also invalidates both cached regions.
     pub(crate) fn invalidate_sidebar(cx: &mut Context<Self>) -> Subscription {
         cx.observe_self(|this, cx| {
+            crate::redraw::count(cx, "request.window");
+            if this.hosted {
+                this.redraw_terminal(cx);
+            }
             let indicators = sidebar::Indicators::new(
                 this.settings.shared.as_ref(),
                 this.config.status_icons,
@@ -949,13 +962,12 @@ impl SheprdWindow {
         self.poll_inbox_shortcut(cx);
         self.poll_security(cx);
         self.poll_traces(cx);
+        self.poll_pods(cx);
         self.poll_memory(cx);
         self.poll_library(cx);
         self.poll_automations(cx);
         self.poll_remote_updates(window, cx);
-        if self.update_system_load() {
-            cx.notify();
-        }
+        self.poll_system_load(cx);
         self.poll_mods(window, cx);
         let network_quality = crate::network_quality::poll(self.config.show_network_quality, cx);
         if network_quality != self.network_quality_seen {

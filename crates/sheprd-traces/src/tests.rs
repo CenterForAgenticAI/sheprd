@@ -13,11 +13,14 @@ mod fixtures;
 mod overlap;
 mod pi;
 mod profile_roots;
+#[cfg(windows)]
+mod replaced;
 mod resume;
 mod scan_links;
 mod search;
 mod structured_redaction;
 mod watch;
+mod writes;
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -49,7 +52,10 @@ fn append(path: &Path, text: &str) {
 }
 
 fn claude_file(home: &Path) -> std::path::PathBuf {
-    home.join(".claude/projects/-home-me-code-app/0b5c7d1e.jsonl")
+    home.join(".claude")
+        .join("projects")
+        .join("-home-me-code-app")
+        .join("0b5c7d1e.jsonl")
 }
 
 #[test]

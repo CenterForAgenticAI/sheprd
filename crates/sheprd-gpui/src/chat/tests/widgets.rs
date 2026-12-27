@@ -262,5 +262,5 @@ fn an_unfinished_or_unknown_widget_stays_readable_source(cx: &mut TestAppContext
         cx,
     );
     assert!(cx.debug_bounds("chat-widget").is_none());
-    assert!(cx.debug_bounds("chat-agent").is_some());
+    assert!(cx.debug_bounds("chat-view").is_some());
 }

@@ -3,6 +3,7 @@
 
 mod run;
 mod script;
+mod webhook;
 
 #[cfg(test)]
 pub(crate) use {run::total_usage, script::daily_tokens};

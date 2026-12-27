@@ -166,6 +166,7 @@ fn grouped_status_keeps_live_work_and_failures_when_a_newer_call_finishes() {
         call_id: "read-1".into(),
         detail: None,
         finished_ms: None,
+        hidden_steps: Vec::new(),
         kind: ActivityKind::Other,
         label: "Background reader".into(),
         started_ms: 0,

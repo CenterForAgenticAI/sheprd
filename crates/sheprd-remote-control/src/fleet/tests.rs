@@ -52,6 +52,8 @@ mod handover;
 #[cfg(unix)]
 mod held_agent;
 #[cfg(unix)]
+mod hook_labels;
+#[cfg(unix)]
 mod joining;
 #[cfg(unix)]
 mod leaving;

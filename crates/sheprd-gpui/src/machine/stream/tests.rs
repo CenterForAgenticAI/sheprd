@@ -201,3 +201,77 @@ fn slow_linux_streams_can_recover_without_a_vm_restart() {
     assert!(!hub.use_polling("ubuntu", later));
     assert!(hub.use_polling("mac", later));
 }
+
+#[gpui::test]
+fn stream_frames_only_render_live_subscribed_surfaces(cx: &mut gpui::TestAppContext) {
+    use crate::redraw::Counters;
+    use crate::sidebar::layout_tests::fixture_window;
+    struct Leases(HashMap<String, ViewerLease>);
+    impl Global for Leases {}
+    Counters::enable(cx);
+    let (view, _) = cx.add_window_view(fixture_window);
+    let (other, _) = cx.add_window_view(fixture_window);
+    let active = view.read_with(cx, |view, _| view.surface_signal.downgrade());
+    let expired = other.read_with(cx, |view, _| view.surface_signal.downgrade());
+    let now = Instant::now();
+    let live = now + Duration::from_secs(30);
+    let lease = |surface, expires_at| ViewerLease {
+        surface,
+        expires_at,
+        spec: StreamSpec::new(960, 65, 20),
+    };
+    cx.set_global(Leases(HashMap::from([
+        ("phone".into(), lease(None, live)),
+        ("expired".into(), lease(Some(expired), now)),
+    ])));
+    let wake = |cx: &mut gpui::TestAppContext| {
+        cx.update(|cx| {
+            redraw_viewers(cx, "request.vm_stream", |cx| Some(&cx.global::<Leases>().0));
+        })
+    };
+    let renders = |cx: &mut gpui::TestAppContext| cx.update(|cx| Counters::get(cx, "render.body"));
+    let before = renders(cx);
+    wake(cx);
+    assert_eq!(renders(cx), before);
+    cx.update(|cx| {
+        let leases = &mut cx.global_mut::<Leases>().0;
+        leases.insert("left".into(), lease(Some(active.clone()), live));
+        leases.insert("right".into(), lease(Some(active), live));
+    });
+    wake(cx);
+    cx.update(|cx| {
+        assert_eq!(Counters::get(cx, "skip.stream"), 1);
+        assert_eq!(Counters::get(cx, "request.vm_stream"), 1);
+    });
+    assert_eq!(renders(cx), before + 1);
+}
+
+#[gpui::test]
+fn a_static_viewer_renews_its_lease_without_a_new_frame(cx: &mut gpui::TestAppContext) {
+    let (view, _) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let target = view.read_with(cx, |view, _| view.surface_signal.downgrade());
+    let now = Instant::now();
+    let spec = StreamSpec::new(960, 65, 20);
+    let shared = Arc::new(SharedState::new(spec, now));
+    let lease = ViewerLease {
+        spec,
+        expires_at: now,
+        surface: Some(target),
+    };
+    let stream = MachineStream {
+        shared: shared.clone(),
+        viewers: HashMap::from([("chat".to_owned(), lease)]),
+        retry_after: None,
+    };
+    cx.update(|cx| {
+        cx.default_global::<StreamHub>()
+            .streams
+            .insert("guest".into(), stream);
+        let ttl = Duration::from_secs(3);
+        assert_eq!(renew("chat", "guest", ttl, cx), Some(false));
+        assert!(cx.global::<StreamHub>().streams["guest"].viewers["chat"].expires_at >= now + ttl);
+        assert_eq!(renew("missing", "guest", ttl, cx), None);
+        unsubscribe("chat", "guest", cx);
+        assert_eq!(renew("chat", "guest", ttl, cx), None);
+    });
+}

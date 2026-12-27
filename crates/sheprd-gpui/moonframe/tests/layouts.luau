@@ -1,5 +1,5 @@
 -- Exercises the 12 deduplicated Moonframe layouts, the top-right live Layout Switcher,
--- Customize visibility toggles, and the Settled Stream (T3-inspired) active/settled workflow.
+-- Customize visibility toggles, and the Agent View (T3-inspired) active/settled workflow.
 
 local sample_app = {
 	sheprd_theme = {
@@ -14,6 +14,7 @@ local sample_app = {
 		sidebar_visible = true,
 		agents_list = true,
 		moonframe_tools = true,
+		moonframe_layouts = true,
 		details_visible = false,
 		devices = {
 			{
@@ -77,11 +78,15 @@ return mod {
 	view = function()
 		-- Verify main shell switches across all 12 layouts and customizes enabled visibility
 		local st = shell.init(nil)
-		assert(st.window_layout == "settled_stream")
+		assert(st.window_layout == "classic")
+		-- An Agent View saved before anyone picked one opens as Classic; a picked one stays.
+		assert(shell.init({ window_layout = "settled_stream" }).window_layout == "classic")
+		shell.update(st, { set_window_layout = "settled_stream" })
+		assert(shell.init(st).window_layout == "settled_stream")
 		shell.update(st, { toggle_layout_menu = true })
 		local pop = shell.view(st, sample_app)
 		assert(has_text(pop, "Window Layout"))
-		assert(has_text(pop, "Settled Stream"))
+		assert(has_text(pop, "Agent View"))
 
 		shell.update(st, { toggle_layout_customize = true })
 		shell.update(st, { preset_layouts = "top3" })
@@ -95,6 +100,41 @@ return mod {
 			local tree = shell.view(st, sample_app)
 			assert(type(tree) == "table", `layout {id} failed to render`)
 		end
+
+		-- The switcher ends the header's top row: after the title bar end when
+		-- the tabs are that row, else floating over the window's top right.
+		local function trigger(node)
+			if type(node) ~= "table" then return nil end
+			if node.class == "mf-layout-trigger" then return node end
+			for _, child in ipairs(node) do
+				local found = trigger(child)
+				if found then return found end
+			end
+			return nil
+		end
+		local classic = shell.init(nil)
+		shell.update(classic, { set_window_layout = "classic" })
+		local _, actions = shell.update(classic, { measured = "switcher", width = 90 })
+		assert(classic.header_room == 90, "the title bar is told the switcher's width")
+		assert(actions and actions[#actions].msg.header_trailing == 90)
+		for _, full in ipairs({ false, true }) do
+			classic.full_header = full
+			for _, width in ipairs({ 324, 260, 0 }) do
+				classic.left = width
+				local tree = shell.view(classic, sample_app)
+				local button = assert(trigger(tree), "the switcher must remain accessible")
+				assert(has_text(button, "Classic"), "the switcher keeps its name")
+				local floats = false
+				for _, child in ipairs(tree) do
+					if type(child) == "table" and child.float and trigger(child) then floats = true end
+				end
+				assert(floats == full, "one header row places it after the title bar end")
+			end
+		end
+		shell.update(classic, { set_window_layout = "settled_stream" })
+		classic.full_header = false
+		local _, released = shell.update(classic, {})
+		assert(classic.header_room == 0, "other layouts keep the tab strip's room")
 
 		-- Verify user-created custom layouts appear in the select, render cleanly, and can be created/deleted
 		sample_app.sheprd_layouts = {
@@ -162,13 +202,14 @@ return mod {
 		local _, del_fx = shell.update(st, { delete_custom_layout = "deep-review", id = "custom:deep-review" })
 		assert(del_fx and del_fx[1].to == "provider:sheprd_layouts" and del_fx[1].msg.delete == "deep-review")
 
-		-- Verify Settled Stream settle/wake behavior
+		-- Verify Agent View settle/wake behavior
 		local ss = settled.init(nil)
 		local v1 = settled.view(ss, sample_app)
 		assert(has_text(v1, "Dim untouched sessions"))
-		assert(has_text(v1, "Settled"))
+		assert(not has_text(v1, "Settled"), "nothing is settled yet")
 		settled.update(ss, { settle = "local/p2" })
 		local v2 = settled.view(ss, sample_app)
+		assert(has_text(v2, "Settled"))
 		assert(has_text(v2, "Encrypted web shares"))
 		local _, sent = settled.update(ss, { focus_and_wake = { key = "local/p2", pane = "p2", endpoint = "local" } })
 		assert(not ss.settled["local/p2"])

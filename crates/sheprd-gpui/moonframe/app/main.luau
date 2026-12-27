@@ -19,7 +19,7 @@ local WORKTREES_LEAST = 120
 local LAYOUTS = {
 	{ id = "classic",        name = "Classic",          origin = "Sheprd default · Stacked worktrees over agents",          icon = "panel-left" },
 	{ id = "three_pane",     name = "Three-Pane",       origin = "⌃⌥-draggable worktrees, agents & body side-by-side",       icon = "columns-2" },
-	{ id = "settled_stream", name = "Settled Stream",   origin = "Inspired by T3 Code & iOS Agent View · Active + Settled",  icon = "layers" },
+	{ id = "settled_stream", name = "Agent View", origin = "The phone apps' agent list, beside the agent shown",      icon = "smartphone" },
 	{ id = "project_dock",   name = "Project Dock",     origin = "Inspired by Conductor & Finder Columns (⌃⌥-draggable)",    icon = "folder" },
 	{ id = "host_dock",      name = "Host Dock",        origin = "Per-machine rail & deck · always separated by host",       icon = "panel-left" },
 	{ id = "host_matrix",    name = "Host Matrix",      origin = "Full-canvas columns per host · unmerged machine view",     icon = "columns-2" },
@@ -53,7 +53,7 @@ local PANE_TITLES = {
 	body = "Active Workspace",
 	worktrees_col = "Worktrees",
 	classic_stack = "Classic Sidebar",
-	settled_agents = "Settled Stream",
+	settled_agents = "Agent View",
 	project_dock = "Project Dock",
 	host_dock = "Host Dock",
 	host_matrix = "Host Matrix",
@@ -283,22 +283,12 @@ end
 local function sync_layout_id(state, msg): string
 	if type(msg.layout_id) == "string" and msg.layout_id ~= "" then
 		state.window_layout = msg.layout_id
+		state.layout_chosen = true
 	end
 	if msg.created_seq then
 		state.acked_created_seq = msg.created_seq
 	end
 	return state.window_layout or "settled_stream"
-end
-
-local function activate_layout(state, new_id: string)
-	state.window_layout = new_id
-	state.overview_body_open = false
-	state.drop = nil
-	local leaves = {}
-	if state.trees and state.trees[new_id] then
-		collect_leaves(state.trees[new_id], leaves)
-	end
-	return state, active_mods_for(new_id, if #leaves > 0 then leaves else nil, false)
 end
 
 local function slugify(name: string): string
@@ -308,9 +298,13 @@ local function slugify(name: string): string
 	return if cleaned == "" then "custom-layout" else string.sub(cleaned, 1, 40)
 end
 
+-- The built-in layouts `window_layouts` in the config offers, and the user's own.
 local function all_layouts(app)
+	local offered = app and app.sheprd_offered_layouts and app.sheprd_offered_layouts.ids
 	local out = {}
-	for _, item in ipairs(LAYOUTS) do table.insert(out, item) end
+	for _, item in ipairs(LAYOUTS) do
+		if not offered or table.find(offered, item.id) then table.insert(out, item) end
+	end
 	local custom_data = app and app.sheprd_layouts
 	if custom_data and type(custom_data.layouts) == "table" then
 		for _, item in ipairs(custom_data.layouts) do table.insert(out, item) end
@@ -353,11 +347,71 @@ local function effective_layout_id(state, app): string
 			if item.id == custom_data.last_created then return item.id end
 		end
 	end
-	local candidate = state.window_layout or "settled_stream"
 	for _, item in ipairs(all_layouts(app)) do
-		if item.id == candidate then return candidate end
+		if item.id == state.window_layout then return item.id end
 	end
-	return "settled_stream"
+	return "classic"
+end
+
+-- What the shell last heard of the layouts, in the shape `view` gets it.
+local function known(state)
+	return { sheprd_layouts = state.layouts, sheprd_offered_layouts = state.offered }
+end
+
+-- Wakes the mods of the layout the window draws, which is Classic while the
+-- picked one is not offered.
+local function wake_drawn(state)
+	local id = effective_layout_id(state, known(state))
+	local leaves = {}
+	if state.trees and state.trees[id] then collect_leaves(state.trees[id], leaves) end
+	return active_mods_for(id, if #leaves > 0 then leaves else nil, state.overview_body_open)
+end
+
+local function activate_layout(state, new_id: string)
+	state.window_layout = new_id
+	state.layout_chosen = true
+	state.overview_body_open = false
+	state.drop = nil
+	return state, wake_drawn(state)
+end
+
+-- The layout a panel belongs to, where their ids differ.
+local PANEL_LAYOUTS = { settled_agents = "settled_stream", classic_stack = "classic" }
+
+-- Whether `id`, a layout or the panel it is made of, is offered. Panels of no
+-- built-in layout, such as Worktrees or a mod's own, always are.
+local function offers(state, id: string): boolean
+	local ids = state.offered and state.offered.ids
+	local layout = PANEL_LAYOUTS[id] or id
+	return ids == nil or not default_enabled()[layout] or table.find(ids, layout) ~= nil
+end
+
+-- A panel the creator no longer shows must not stay picked in it.
+local function drop_hidden_drafts(state)
+	for _, slot in ipairs({ "draft_left", "draft_top", "draft_right", "draft_bottom" }) do
+		if not offers(state, state[slot] or "none") then state[slot] = "none" end
+	end
+end
+
+-- The room the header's end keeps for the layout switcher: only where the
+-- native title bar or tab strip reaches the window's top right.
+local function header_room(state: any): number
+	local classic = effective_layout_id(state, known(state)) == "classic" and not (state.trees and state.trees.classic)
+	if state.zen or not (state.full_header or classic) then return 0 end
+	return state.switcher_width or 0
+end
+
+-- `update`, telling Sheprd each time that room changes.
+local function with_header_room(update)
+	return function(state, msg)
+		local result, actions = update(state, msg)
+		local room = header_room(state)
+		if room == (state.header_room or 0) then return result, actions end
+		state.header_room = room
+		actions = actions or {}
+		table.insert(actions, { to = "provider:sheprd", msg = { header_trailing = room } })
+		return state, actions
+	end
 end
 
 local function lists_height(state: any): number
@@ -429,7 +483,16 @@ local function worktrees_col(state, theme)
 	}
 end
 
+-- Classic until another layout is picked. Earlier versions saved
+-- "settled_stream" for windows where nobody had.
+local function saved_layout(previous): string
+	local saved = previous and previous.window_layout
+	if not saved or (saved == "settled_stream" and not previous.layout_chosen) then return "classic" end
+	return saved
+end
+
 return mod {
+	subscribe = { "provider/sheprd_layouts", "provider/sheprd_offered_layouts" },
 	window = { size = { width = 1200, height = 780 }, titlebar = "hidden", traffic_lights = { x = 9, y = 9 } },
 
 	init = function(previous)
@@ -456,6 +519,7 @@ return mod {
 			header_right = 0,
 			header_top = 0,
 			height = 780,
+			layout_chosen = previous and previous.layout_chosen or false,
 			layout_create = false,
 			layout_customize = false,
 			layout_menu = false,
@@ -468,13 +532,30 @@ return mod {
 			sidebar_title = 32,
 			status_bar = 24,
 			titlebar = 0,
+			switcher_width = 0,
+			header_room = 0,
 			trees = previous and previous.trees or {},
-			window_layout = previous and previous.window_layout or "settled_stream",
+			window_layout = saved_layout(previous),
 		}
 	end,
 
-	update = function(state, msg)
+	update = with_header_room(function(state, msg)
 		if type(msg) ~= "table" then return end
+		if msg.measured == "switcher" then
+			state.switcher_width = math.ceil(msg.width or 0)
+			return
+		end
+		if msg.topic == "provider/sheprd_layouts" or msg.topic == "provider/sheprd_offered_layouts" then
+			local before = effective_layout_id(state, known(state))
+			if msg.topic == "provider/sheprd_layouts" then
+				state.layouts = msg.value
+			else
+				state.offered = msg.value
+				drop_hidden_drafts(state)
+			end
+			if effective_layout_id(state, known(state)) == before then return state end
+			return state, wake_drawn(state)
+		end
 		if msg.dashboard ~= nil then
 			state.dashboard = msg.dashboard == true
 			return state, { { to = "dashboard", msg = { visible = state.dashboard } } }
@@ -497,10 +578,7 @@ return mod {
 			state.titlebar = msg.titlebar or 0
 			if not state.mods_synced then
 				state.mods_synced = true
-				local lid = state.window_layout or "settled_stream"
-				local leaves = {}
-				if state.trees and state.trees[lid] then collect_leaves(state.trees[lid], leaves) end
-				return state, active_mods_for(lid, if #leaves > 0 then leaves else nil, state.overview_body_open)
+				return state, wake_drawn(state)
 			end
 		elseif msg.action == "pane_drop" then
 			if msg.other_window then return end
@@ -691,12 +769,15 @@ return mod {
 			local id = msg.toggle_enabled_layout
 			if msg.created_seq then state.acked_created_seq = msg.created_seq end
 			local currently_on = if state.enabled_layouts[id] ~= nil then state.enabled_layouts[id] == true else string.sub(id, 1, 7) == "custom:"
+			local app = known(state)
 			local count = 0
-			for _, v in pairs(state.enabled_layouts) do if v then count += 1 end end
+			for _, item in ipairs(all_layouts(app)) do
+				if is_layout_enabled(state, item) then count += 1 end
+			end
 			if currently_on and count <= 1 then return end
 			state.enabled_layouts[id] = not currently_on
-			if not state.enabled_layouts[state.window_layout] then
-				return activate_layout(state, enabled_list(state, nil)[1].id)
+			if not is_layout_enabled(state, layout_meta(effective_layout_id(state, app), app)) then
+				return activate_layout(state, enabled_list(state, app)[1].id)
 			end
 		elseif msg.preset_layouts == "all" then
 			if msg.created_seq then state.acked_created_seq = msg.created_seq end
@@ -727,7 +808,7 @@ return mod {
 				state.dragging = nil
 			end
 		end
-	end,
+	end),
 
 	view = function(state, app)
 		local theme = app.sheprd_theme or {}
@@ -745,8 +826,6 @@ return mod {
 			then split_node("s-classic", "row", leaf("classic_stack"), leaf("body"))
 			else (state.trees and state.trees[layout_id]) or default_tree_for(layout_id, meta)
 
-		-- Top-right layout switcher NEVER moves across any layout: always pinned at right = 12.
-		local switcher_right = 12
 		local switcher_items = if state.layout_customize then all_layouts(app) else enabled_list(state, app)
 		local switcher_btn = if layouts_enabled and not state.zen then layout_switcher {
 			state = state,
@@ -754,15 +833,27 @@ return mod {
 			meta = meta,
 			active_id = layout_id,
 			items = switcher_items,
+			offers = function(id: string) return offers(state, id) end,
 			custom_data = app and app.sheprd_layouts,
 			overview = overview ~= nil,
 			overview_split_open = overview_split_open,
 			rearranged = rearranged,
 			current_root = current_root,
-			right = switcher_right,
 			header_height = state.header,
-			merge_hosts = sheprd.merge_hosts ~= false,
 		} else false
+		-- The switcher ends the header's top row, its width measured so the
+		-- native title bar and tab strip leave that much room for it.
+		-- It stays mounted when the button is hidden, to report no width.
+		local switcher_box = ui.row {
+			height = state.header, shrink = false, align = "center",
+			scroll = "x", scrollbar = false,
+			measure = { measured = "switcher" },
+			switcher_btn,
+		}
+		-- With one header row the tabs are the title bar, so the switcher
+		-- goes after the floated title bar end; otherwise it floats over the
+		-- window's top right.
+		local in_strip = layout_id == "classic" and not rearranged and not state.full_header
 
 		local terminals = ui.column {
 			grow = true,
@@ -777,10 +868,10 @@ return mod {
 			} else false,
 			if not state.full_header and not state.zen then ui.row {
 				float = { top = state.header_top, right = state.header_right },
-				width = math.max(state.titlebar, 1),
 				height = state.header,
 				gap = "none",
-				region "titlebar",
+				ui.column { width = math.max(state.titlebar, 1), height = state.header, gap = "none", region "titlebar" },
+				if in_strip then switcher_box else false,
 			} else false,
 		}
 
@@ -829,10 +920,10 @@ return mod {
 			local left_content = if state.sidebar_region and not sheprd.section then region "sidebar"
 				elseif not lists then false
 				else classic_sidebar(state, sheprd, theme)
-			local sidebar_header = if not layouts_enabled and not state.full_header and not state.zen then ui.row {
-				height = state.header, shrink = false, gap = "none",
+			local sidebar_header = if not state.full_header and not state.zen then ui.row {
+				height = state.header, shrink = false, gap = "none", align = "center",
 				style = { background = theme.sidebar },
-				ui.column { grow = true, gap = "none", ui.mount "header" },
+				ui.column { grow = true, height = state.header, gap = "none", ui.mount "header" },
 			} else false
 			local classic_row = ui.row {
 				grow = true,
@@ -857,7 +948,7 @@ return mod {
 					style = { background = theme.active },
 					width = if lists then 1 else 0,
 					shrink = false,
-					if not layouts_enabled and not state.full_header then ui.row { height = state.header, style = { background = theme.sidebar } } else false,
+					if sidebar_header then ui.row { height = state.header, style = { background = theme.sidebar } } else false,
 					ui.row {
 						class = "sheprd-left-edge",
 						float = { top = 0, bottom = 0, left = 0, right = -6 },
@@ -871,16 +962,7 @@ return mod {
 				} else false,
 				ui.column { grow = true, gap = "none", body_with_details, status_row },
 			}
-			workspace_row = if layouts_enabled then ui.column {
-				grow = true,
-				gap = "none",
-				if not state.full_header and not state.zen then ui.row {
-					height = state.header, shrink = false, gap = "none",
-					style = { background = theme.sidebar, border = "bottom", border_color = theme.active },
-					ui.column { grow = true, gap = "none", ui.mount "header" },
-				} else false,
-				classic_row,
-			} else classic_row
+			workspace_row = classic_row
 		else
 			-- All modern & custom layouts run on Moonframe 1.10's `split-tree`:
 			-- resizable splits, Ctrl+Option-drag pane swap & re-split, and Full-Canvas zoom!
@@ -1003,9 +1085,15 @@ return mod {
 			gap = "none",
 			ui.row { height = state.menu_bar, shrink = false, gap = "none", region "menu_bar" },
 			if layouts_enabled then ui.row { width = 0, height = 0, shrink = false, region "host" } else false,
-			if state.full_header then ui.row { height = state.header, shrink = false, region "full_header" } else false,
+			if state.full_header then ui.row {
+				height = state.header, shrink = false, gap = "none",
+				ui.column { grow = true, height = state.header, gap = "none", region "full_header" },
+			} else false,
 			workspace_row,
-			switcher_btn,
+			if not in_strip then ui.row {
+				float = { top = state.menu_bar, right = 6 },
+				switcher_box,
+			} else false,
 			if layouts_enabled and not state.zen then ui.mount "move_cue" else false,
 			if not state.zen then ui.mount "build" else false,
 		}

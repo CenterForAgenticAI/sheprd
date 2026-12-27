@@ -32,6 +32,8 @@ pub enum Error {
     Http(#[from] hyper::Error),
     #[error("the request to the other computer could not be written")]
     HttpRequest(#[from] hyper::http::Error),
+    #[error("macOS refused this app the local network")]
+    LocalNetwork,
     #[error("the code exchange did not check out; pair again")]
     Nearby(#[from] crate::auth::Error),
     #[error("the other computer's answer over Bluetooth is not one Sheprd reads")]

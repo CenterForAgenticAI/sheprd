@@ -38,6 +38,7 @@ pub struct OverlapCache {
 struct History {
     replica: String,
     position: i64,
+    local_revision: i64,
     hosts: Option<String>,
     agent: Option<AgentKind>,
     days: u32,
@@ -92,7 +93,7 @@ impl Store {
         )
     }
 
-    /// An unchanged journal needs only the events since the previous sample,
+    /// An unchanged index needs only the events since the previous sample,
     /// plus its 15-minute lookback to seed the active set. This also picks up
     /// previously indexed future timestamps as the clock reaches them.
     pub fn cached_overlap(
@@ -107,11 +108,21 @@ impl Store {
         // Read the journal cursor and chart under the same SQLite snapshot.
         let replica = crate::sync::storage::identity(&tx)?;
         let position = crate::sync::storage::journal_end(&tx)?;
+        let local_revision = if tx.table_exists(None, "trace_local_revision")? {
+            tx.query_row(
+                "SELECT coalesce(max(revision), 0) FROM trace_local_revision",
+                [],
+                |row| row.get(0),
+            )?
+        } else {
+            0
+        };
         let hosts = host_filter(hosts);
         let first = first_day(now, days);
         let previous = cache.history.as_ref().filter(|h| {
             h.replica == replica
                 && h.position == position
+                && h.local_revision == local_revision
                 && h.hosts == hosts
                 && h.agent == agent
                 && h.days == days
@@ -141,6 +152,7 @@ impl Store {
         cache.history = Some(History {
             replica,
             position,
+            local_revision,
             hosts,
             agent,
             days,

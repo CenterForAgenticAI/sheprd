@@ -90,7 +90,7 @@ fn translating_a_watched_prefix_does_not_follow_links_inside_it() {
         os: "test".into(),
     };
     let mut store = Store::in_memory().unwrap();
-    index_paths(
+    crate::index_paths(
         &mut store,
         &host,
         &[root],

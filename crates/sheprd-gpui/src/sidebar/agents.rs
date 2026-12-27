@@ -2,12 +2,12 @@
 //! are labelled. Status comes from the daemon's snapshot, never from guessing
 //! at terminal output.
 
-use super::{
-    STATUS_DOT_UNKNOWN, STATUS_WIDTH, first_text, label_text, line_height, scaled, unknown_dot,
-};
 use crate::direction::Logical;
 use crate::i18n::fl;
 use crate::preferences::AgentSort;
+use crate::sidebar::{
+    STATUS_DOT_UNKNOWN, STATUS_WIDTH, first_text, label_text, line_height, scaled, unknown_dot,
+};
 use crate::{
     SheprdWindow,
     config::{FontConfig, StatusIcons, Theme},
@@ -577,32 +577,15 @@ fn chat_mark(mark: ChatMark, font: &FontConfig, indicators: Indicators, color: u
 /// A working dot: a faint ring with a spinning arc, `size` across. Rows draw
 /// it at the dot's size, so they keep their geometry.
 fn working_orbit(size: f32, color: u32) -> impl IntoElement {
-    spin(
-        svg()
-            .debug_selector(|| "status-orbit".into())
-            .path("icons/status-orbit.svg")
-            .size(px(size))
-            .flex_none()
-            .text_color(rgb(color)),
-        "status-orbit",
-        900,
-    )
-}
-
-/// Turns `mark` once every `period_ms`. Every spinner of one kind shares an
-/// id and the app's synced clock, so all working agents turn in step, and
-/// repaints are capped because a sidebar can show many at once. GPUI holds
-/// it still under reduced motion.
-fn spin(mark: Svg, id: &'static str, period_ms: u64) -> impl IntoElement {
-    mark.with_animation(
-        id,
-        Animation::new(crate::motion::duration(std::time::Duration::from_millis(
-            period_ms,
+    svg()
+        .debug_selector(|| "status-orbit".into())
+        .path("icons/status-orbit.svg")
+        .size(px(size))
+        .flex_none()
+        .text_color(rgb(color))
+        .with_timed_transformation(crate::motion::rotation(std::time::Duration::from_millis(
+            900,
         )))
-        .repeat_synced()
-        .with_max_fps(crate::mark_layer::MAX_FPS),
-        |mark, delta| mark.with_transformation(Transformation::rotate(percentage(delta))),
-    )
 }
 
 /// A drawn status icon, centered in its slot. Configured weights do not
@@ -627,8 +610,8 @@ fn status_icon(status: AgentStatus, font: &FontConfig, indicators: Indicators, c
 /// One set's mark for `status` at `size`: its asset, turning while working,
 /// or the mark drawn for the sets without assets. The working assets are
 /// rings around a turnable center, so spinning the whole icon keeps its
-/// outline still. A mark that moves draws in the window's mark layer, so its
-/// frames never rebuild the sidebar; `fade` is the opacity of its row.
+/// outline still. Only marks that change shape or step between poses need
+/// the separate layer. GPUI rotates SVGs in place in the cached scene.
 pub(super) fn icon_mark(
     icons: StatusIcons,
     status: AgentStatus,
@@ -636,11 +619,14 @@ pub(super) fn icon_mark(
     color: u32,
     fade: f32,
 ) -> AnyElement {
-    // Working always moves; of the settled statuses only a drawn blocked
-    // mark can.
-    let moves = status == AgentStatus::Working
-        || (status == AgentStatus::Blocked && crate::icons::status_icon(icons, status).is_none());
-    if !moves {
+    let needs_layer = match icons {
+        StatusIcons::Wave | StatusIcons::Braille => {
+            matches!(status, AgentStatus::Working | AgentStatus::Blocked)
+        }
+        StatusIcons::Orca => status == AgentStatus::Working,
+        StatusIcons::Dots | StatusIcons::Solid | StatusIcons::Outline | StatusIcons::Tiles => false,
+    };
+    if !needs_layer {
         return drawn_mark(icons, status, size, color);
     }
     crate::mark_layer::layered(size, fade, move || drawn_mark(icons, status, size, color))
@@ -652,7 +638,7 @@ fn drawn_mark(icons: StatusIcons, status: AgentStatus, size: f32, color: u32) ->
         return working_orbit(size, color).into_any_element();
     }
     let Some(path) = crate::icons::status_icon(icons, status) else {
-        return super::animated::mark(icons, status, size, color);
+        return crate::sidebar::animated::mark(icons, status, size, color);
     };
     let mark = svg()
         .path(path)
@@ -662,12 +648,11 @@ fn drawn_mark(icons: StatusIcons, status: AgentStatus, size: f32, color: u32) ->
     if status != AgentStatus::Working {
         return mark.into_any_element();
     }
-    spin(
-        mark.debug_selector(|| "status-spin".into()),
-        "status-spin",
-        1400,
-    )
-    .into_any_element()
+    mark.debug_selector(|| "status-spin".into())
+        .with_timed_transformation(crate::motion::rotation(std::time::Duration::from_millis(
+            1400,
+        )))
+        .into_any_element()
 }
 
 /// The daemon's name for a status, which keys an integration's

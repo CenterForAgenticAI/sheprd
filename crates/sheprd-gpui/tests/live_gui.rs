@@ -299,6 +299,10 @@ fn run_fixture(fixture: &Fixture) -> Option<(ExitStatus, String)> {
     if let Some(path) = std::env::var_os("HERDR_TEST_TRACES_CAPTURE") {
         command.env("HERDR_TEST_TRACES_CAPTURE", path);
     }
+    // Captures only the Pods section, with its synthetic groups.
+    if let Some(flag) = std::env::var_os("HERDR_TEST_PODS_ONLY") {
+        command.env("HERDR_TEST_PODS_ONLY", flag);
+    }
     if let Some(path) = std::env::var_os("HERDR_TEST_MEMORY_CAPTURE") {
         command.env("HERDR_TEST_MEMORY_CAPTURE", path);
     }

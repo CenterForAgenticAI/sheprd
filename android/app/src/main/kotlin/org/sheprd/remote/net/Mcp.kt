@@ -30,6 +30,14 @@ data class McpServer(
 ) {
     val needsAuth get() = authentication ?: (auth != "none")
     val attention get() = !approved || (enabled && needsAuth && signed != true)
+    /** How it signs in, for a kind this app knows. */
+    val authenticationLabel get() = when (auth) {
+        "oauth" -> "OAuth"
+        "bearer" -> "Bearer token"
+        "header" -> "Custom header"
+        "client_credentials" -> "Client credentials"
+        else -> null
+    }
     val status get() = when {
         !approved -> "Review on computer"
         !enabled -> "Disabled"
@@ -108,7 +116,8 @@ internal data class McpDraft(
     val workspace: Boolean = false,
     val redacted: Boolean = false,
 ) {
-    fun validated(): JsonObject {
+    /** [anyHeader] when the computer takes header names other than X- ones. */
+    fun validated(anyHeader: Boolean = false): JsonObject {
         require(name.matches(Regex("[A-Za-z0-9_-]{1,64}")) && "__" !in name && !name.endsWith('_'))
         require(target.isNotBlank())
         val arguments = if (command) Json.decodeFromString<List<String>>(args) else emptyList()
@@ -136,7 +145,9 @@ internal data class McpDraft(
                 put("url", target)
                 put("auth", auth)
                 if (auth == "header") {
-                    require(header.startsWith("X-", ignoreCase = true) && identifier.matches(header))
+                    // An HTTP token. Older computers take fewer characters after X-.
+                    require((if (anyHeader) Regex("[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}")
+                        else Regex("[Xx]-[A-Za-z0-9_-]{1,62}")).matches(header))
                     put("header", header)
                 }
                 if (auth == "oauth" && clientId.isNotEmpty()) put("client_id", clientId)

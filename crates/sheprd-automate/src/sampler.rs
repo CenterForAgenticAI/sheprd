@@ -20,7 +20,7 @@ use crate::{
     tmux::TmuxDrive,
     usage,
 };
-use sheprd_automation::report::Terminals;
+use sheprd_automation::report::{Terminals, WEBHOOK_CHATS};
 use sheprd_backend::TerminalInfo;
 use sheprd_core_client::wire::{StatusState, Terminal, TerminalState};
 use std::{
@@ -69,6 +69,9 @@ pub fn run(paths: &Paths, drives: &Mutex<Vec<Drive>>, log: &Logbook, stop: &Arc<
 struct Sampler {
     meters: HashMap<(i64, u32), Meter>,
     idle_since: HashMap<(i64, u32), i64>,
+    /// Where the last look at idle webhook chats ended, by run and position;
+    /// `None` starts again from the newest.
+    idle_before: Option<(i64, u32)>,
 }
 
 /// What one look at an agent's pane found.
@@ -103,7 +106,18 @@ impl Sampler {
         let now = now();
         let day = start_of_day();
         let agents = store.agents(true)?;
-        let has = |terminals| agents.iter().any(|agent| agent.terminals == terminals);
+        // A part of the idle chats each time, going on where the last ended,
+        // so the older ones have their turn however many stay open.
+        let chats = store.idle_webhook_chats(self.idle_before, WEBHOOK_CHATS)?;
+        self.idle_before = (chats.len() == WEBHOOK_CHATS)
+            .then(|| chats.last().map(|chat| (chat.run, chat.position)))
+            .flatten();
+        let has = |terminals| {
+            agents
+                .iter()
+                .chain(&chats)
+                .any(|agent| agent.terminals == terminals)
+        };
         // One list serves every herdr-core agent; failing, it proves nothing.
         // On a host that drives another backend now, a core that still runs
         // is read, but none is started just to look.
@@ -122,6 +136,24 @@ impl Sampler {
         let sheprd_terminals = has(Terminals::Sheprd)
             .then(SheprdDrive::running_terminals)
             .flatten();
+        // An idle chat keeps its place in the app until it really closes.
+        for chat in chats {
+            let gone = match chat.terminals {
+                Terminals::Herdr => herdr.is_some_and(|herdr| gone_herdr(herdr, &chat.pane)),
+                Terminals::HerdrCore => terminals
+                    .as_deref()
+                    .is_some_and(|terminals| look_core(terminals, &chat.pane).gone),
+                Terminals::Tmux => sessions
+                    .as_deref()
+                    .is_some_and(|sessions| look_tmux(&tmux, sessions, &chat.pane).gone),
+                Terminals::Sheprd => sheprd_terminals
+                    .as_deref()
+                    .is_some_and(|terms| look_sheprd(&sheprd, terms, &chat.pane).gone),
+            };
+            if gone {
+                store.close_agent(chat.run, chat.position)?;
+            }
+        }
         for mut agent in agents {
             let key = (agent.run, agent.position);
             let look = match agent.terminals {
@@ -180,6 +212,9 @@ impl Sampler {
             if !store.sample_agent(&agent, day)? {
                 self.forget(key);
             }
+            if look.gone {
+                store.close_agent(agent.run, agent.position)?;
+            }
         }
         Ok(())
     }
@@ -190,17 +225,26 @@ impl Sampler {
     }
 }
 
+/// Whether what a Herdr 1 pane runs says it closed, or that its shell is back
+/// at the prompt.
+fn ended(process: &Result<herdr::ProcessInfo, herdr::Error>) -> bool {
+    match process {
+        Ok(process) => process.at_prompt(),
+        Err(herdr::Error::PaneNotFound { .. }) => true,
+        Err(_) => false,
+    }
+}
+
+fn gone_herdr(herdr: &Herdr, pane: &str) -> bool {
+    ended(&herdr.process_info(pane))
+}
+
 /// A Herdr 1 pane: closed, or its shell back at the prompt, is gone.
 fn look_herdr(herdr: &Herdr, pane: &str) -> Look {
     let agent = herdr.pane_agent(pane).ok();
     let process = herdr.process_info(pane);
-    let gone = match &process {
-        Ok(process) => process.at_prompt(),
-        Err(herdr::Error::PaneNotFound { .. }) => true,
-        Err(_) => false,
-    };
     Look {
-        gone,
+        gone: ended(&process),
         quiet: agent
             .as_ref()
             .and_then(|agent| agent.agent_status.as_deref())

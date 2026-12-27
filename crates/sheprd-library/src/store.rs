@@ -115,6 +115,7 @@ impl Library {
     pub fn open(path: &Path) -> Result<Self> {
         sheprd_client::private_file::prepare(path)?;
         let mut connection = Connection::open(path)?;
+        sheprd_client::profile_sql!(connection, "library", false);
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         let found = user_version(&connection)?;
@@ -149,10 +150,11 @@ impl Library {
         if !sheprd_client::private_file::check_existing(path)? {
             return Ok(None);
         }
-        let connection = Connection::open_with_flags(
+        let mut connection = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        sheprd_client::profile_sql!(connection, "library", true);
         connection.busy_timeout(BUSY_TIMEOUT)?;
         let found = user_version(&connection)?;
         if found > SCHEMA_VERSION {

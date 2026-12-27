@@ -545,7 +545,7 @@ impl Fleet {
                     Err(error) => Err(Some(error.to_string())),
                 };
                 let member = matches!(&status, Ok((Some(view), _)) if view.members.iter().any(|member| member.id == view.me));
-                let changed = cx.update_global::<Self, _>(|this, _| this.answered_status(read, status));
+                let (changed, redraw) = cx.update_global::<Self, _>(|this, _| this.status_update(read, status));
                 if member {
                     Self::read_joins(cx);
                 }
@@ -557,10 +557,29 @@ impl Fleet {
                     saved::keep(cx);
                     Self::tick(cx);
                 }
-                cx.refresh_windows();
+                if redraw {
+                    crate::redraw::count(cx, "request.fleet");
+                    cx.refresh_windows();
+                } else {
+                    crate::redraw::count(cx, "skip.fleet");
+                }
             });
         })
         .detach();
+    }
+
+    /// Relay sync follows view changes. Settings also displays the first
+    /// read, member identity, and transitions into and out of errors.
+    fn status_update(
+        &mut self,
+        read: u64,
+        status: Result<(Option<View>, Option<String>), Option<String>>,
+    ) -> (bool, bool) {
+        let previous = (self.read, self.me.clone(), self.error.clone());
+        let changed = self.answered_status(read, status);
+        let redraw =
+            changed || previous.0 != self.read || previous.1 != self.me || previous.2 != self.error;
+        (changed, redraw)
     }
 
     /// Takes the answer to the `read`th status read, keeping `me` even when

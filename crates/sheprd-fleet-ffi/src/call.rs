@@ -147,6 +147,11 @@ pub enum Call {
         #[serde(default)]
         dark: bool,
     },
+    /// What a prompt Sheprd itself wrote tells, read as the desktop reads it,
+    /// or `null` when `text` is not one.
+    Automatic {
+        text: String,
+    },
     /// Generates a fresh Ed25519 SSH keypair for saving in mobile Keychain/Keystore.
     SshGenerateKey {
         #[serde(default)]
@@ -386,6 +391,7 @@ fn handle(call: Call) -> Result<Vec<u8>> {
             source,
             dark,
         } => crate::diagram::render(&language, &source, dark)?,
+        Call::Automatic { text } => crate::automatic::read(&text),
         Call::SshGenerateKey { comment } => {
             serde_json::to_value(sheprd_ssh::generate_ed25519(&comment)?)?
         }

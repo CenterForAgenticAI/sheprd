@@ -135,6 +135,8 @@ fn a_cached_pull_request_is_named_and_only_an_open_one_can_be_opened(cx: &mut Te
             assert!(view.checkout_pull_request(&other).is_none());
             let mut other_pr = crate::pull_request::fixture().unwrap();
             other_pr.base_ref_name = "release".into();
+            other_pr.number = 9;
+            other_pr.url = "https://github.com/example/project/pull/9".into();
             view.seed_pr(other.clone(), other_pr, std::time::Instant::now());
             assert_eq!(
                 view.checkout_pull_request(&other).unwrap().base_ref_name,

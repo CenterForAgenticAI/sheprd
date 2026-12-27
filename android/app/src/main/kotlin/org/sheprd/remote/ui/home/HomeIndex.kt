@@ -21,13 +21,14 @@ internal class HomeIndex(
     recap: Boolean = false,
 ) {
     val parts: List<EdgeIndex.Part>
+    /** Keep Favorites and Needs you above the recap, even when folded. */
+    val recapAfterSection = if (recap) sections.lastOrNull { it.id == "starred" || it.id == "needs_you" }?.id else null
     private val items = HashMap<String, Int>()
     private val labels = HashMap<String, EdgeIndexLabel>()
 
     init {
         var item = leading
-        val afterNeeds = recap && sections.firstOrNull()?.id == "needs_you"
-        if (recap && !afterNeeds) item++
+        if (recap && recapAfterSection == null) item++
         parts = sections.map { section ->
             val header = sectionHeaderKey(section)
             val count = section.items.size
@@ -42,7 +43,7 @@ internal class HomeIndex(
                     labels[row.id] = EdgeIndexLabel(section.title, row.indexTitle, row.indexStatus)
                     EdgeIndex.Row(row.id, row.indexStatus)
                 },
-            ).also { if (afterNeeds && section.id == "needs_you") item++ }
+            ).also { if (section.id == recapAfterSection) item++ }
         }
     }
 

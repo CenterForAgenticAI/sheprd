@@ -14,6 +14,12 @@ class ChatTitleTests {
     private val prompt = "The top iOS now shows similar text,\nis this because we rename tabs automatically now?"
 
     @Test
+    fun `a guest's pinned prompt stays marked as theirs`() {
+        val items = listOf(ChatListItem.Prompt(1L, "Words", guest = true), ChatListItem.NoticeRow("n", "Done"))
+        assertEquals(StickyPrompt(0, "Words", guest = true), ChatTitle.stickyPrompt(items, 1))
+    }
+
+    @Test
     fun `a title cut from the prompt repeats it`() {
         assertTrue(ChatTitle.repeats("The top iOS now shows similar text, is…", prompt))
         assertTrue(ChatTitle.repeats("The top iOS now shows simi…", prompt))

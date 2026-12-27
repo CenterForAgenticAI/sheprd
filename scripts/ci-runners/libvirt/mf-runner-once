@@ -1,0 +1,28 @@
+#!/bin/bash
+# Runs the GitHub runner in the current directory for a single job, then
+# exits, in place of its own runsvc.sh, which would ask for the next job at
+# once. mf-runner-exclusive starts it again when its turn comes.
+# GitHub plans to drop --once: --ephemeral, its replacement, needs the runner
+# registered again for every job.
+set -m # else bash starts the listener ignoring SIGINT, which stops it
+[[ -f .path ]] && PATH=$(<.path) && export PATH
+stopping=
+pid=
+stop() {
+  stopping=1
+  [[ -n $pid ]] && kill -INT "$pid" 2>/dev/null
+}
+trap stop TERM INT
+while [[ -z $stopping ]]; do
+  ./bin/Runner.Listener run --startuptype service --once &
+  pid=$!
+  [[ -n $stopping ]] && kill -INT "$pid"
+  wait "$pid"; code=$?
+  # A signal ends the wait early: let the listener finish.
+  while kill -0 "$pid" 2>/dev/null; do wait "$pid"; code=$?; done
+  [[ -n $stopping || $code -eq 0 ]] && exit 0
+  echo "Runner listener exited with code $code"
+  sleep 5
+  # 2 is an error to retry, 3 and 4 an update of the runner itself.
+  [[ $code -eq 2 || $code -eq 3 || $code -eq 4 ]] || exit "$code"
+done

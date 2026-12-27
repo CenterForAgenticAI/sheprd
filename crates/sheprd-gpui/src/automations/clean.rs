@@ -6,7 +6,8 @@
 
 use crate::notifications::unsafe_char;
 use sheprd_automation::report::{
-    ItemRef, RunDetail, RunInput, RunSummary, ScriptStatus, Status, StepRecord, TriggerStatus,
+    DeliveryAbout, ItemRef, RunDetail, RunHook, RunInput, RunSummary, ScriptStatus, Status,
+    StepRecord, TriggerStatus, WebhookDelivery, WebhookStatus,
 };
 
 /// A name: a script's, a trigger's, a step kind.
@@ -68,6 +69,8 @@ pub(crate) fn status(status: Status) -> Status {
             .collect(),
         scripts: status.scripts.into_iter().map(script).collect(),
         runs: status.runs.into_iter().map(run).collect(),
+        webhook_chats: status.webhook_chats.into_iter().map(run).collect(),
+        webhooks: status.webhooks.into_iter().map(webhook).collect(),
         ..status
     }
 }
@@ -103,7 +106,46 @@ fn run(run: RunSummary) -> RunSummary {
         trigger_name: opt(run.trigger_name, NAME),
         detail: opt(run.detail, REASON),
         input: run.input.map(input),
+        hook: run.hook.map(|hook| Box::new(started_for(*hook))),
         ..run
+    }
+}
+
+/// A webhook, whose deliveries hold what a stranger may have written.
+fn webhook(hook: WebhookStatus) -> WebhookStatus {
+    WebhookStatus {
+        script: opt(hook.script, PATH),
+        trigger: line(&hook.trigger, NAME),
+        repo: opt(hook.repo, NAME),
+        deliveries: hook.deliveries.into_iter().map(delivery).collect(),
+        ..hook
+    }
+}
+
+fn delivery(delivery: WebhookDelivery) -> WebhookDelivery {
+    let about = delivery.about;
+    WebhookDelivery {
+        event: line(&delivery.event, SHORT),
+        about: DeliveryAbout {
+            action: line(&about.action, SHORT),
+            branch: line(&about.branch, SHORT),
+            missed: opt(about.missed, NAME),
+            found: opt(about.found, SHORT),
+        },
+        outcome: line(&delivery.outcome, SHORT),
+        ..delivery
+    }
+}
+
+fn started_for(hook: RunHook) -> RunHook {
+    RunHook {
+        event: line(&hook.event, SHORT),
+        delivery: line(&hook.delivery, SHORT),
+        repo: line(&hook.repo, NAME),
+        action: line(&hook.action, SHORT),
+        branch: line(&hook.branch, SHORT),
+        panes: hook.panes.iter().map(|pane| line(pane, SHORT)).collect(),
+        late: hook.late,
     }
 }
 

@@ -19,6 +19,7 @@ fn activity() -> Change {
             call_id: "task".to_owned(),
             detail: None,
             finished_ms: None,
+            hidden_steps: Vec::new(),
             kind: ActivityKind::Subagent,
             label: "Review the reducer tests".to_owned(),
             started_ms: 1_000,

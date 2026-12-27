@@ -139,6 +139,7 @@ struct Feeds {
     load: Feed,
     main: Feed,
     new_worktree: Feed,
+    offered_layouts: Feed,
     theme: Feed,
 }
 
@@ -149,6 +150,7 @@ struct Published {
     load: Option<Value>,
     main: Option<Value>,
     new_worktree: Option<Value>,
+    offered_layouts: Option<Value>,
     theme: Option<Value>,
 }
 
@@ -174,8 +176,11 @@ impl Feeds {
         let new_worktree = self
             .new_worktree
             .offer(&mut last.new_worktree, state.new_worktree);
+        let offered_layouts = self
+            .offered_layouts
+            .offer(&mut last.offered_layouts, state.offered_layouts);
         let theme = self.theme.offer(&mut last.theme, state.theme);
-        device_load && load && main && new_worktree && theme
+        device_load && load && main && new_worktree && offered_layouts && theme
     }
 }
 
@@ -255,6 +260,7 @@ fn action(message: &Data) -> Option<Action> {
             })
         })
         .or_else(|| sidebar_width(message))
+        .or_else(|| header_trailing(message))
         .or_else(|| device_line(message))
         .or_else(|| chat_turn(message))
         .or_else(|| flag("device_picker").map(|_| Action::DevicePicker))
@@ -266,6 +272,12 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| project_group_action(message))
         .or_else(|| flag("fold_all").map(Action::FoldAll))
         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))
+        .or_else(|| {
+            text("toggle_favorite").map(|pane| Action::ToggleFavorite {
+                endpoint: endpoint.clone(),
+                pane,
+            })
+        })
         .or_else(|| flag("toggle_merge_hosts").map(|_| Action::ToggleMergeHosts))
         .or_else(|| {
             text("set_merge_hosts")
@@ -303,6 +315,14 @@ fn action(message: &Data) -> Option<Action> {
         })
         .or_else(|| text("usage").map(Action::Usage))
         .or_else(|| flag("usage_refresh").map(|_| Action::UsageRefresh))
+}
+
+/// The room the layout switcher needs: `header_trailing = pixels`.
+fn header_trailing(message: &Data) -> Option<Action> {
+    let width = message.get("header_trailing").and_then(Data::as_f64)?;
+    // A long layout name or large text makes a wide switcher, which must
+    // still be given its room: cap the width rather than drop it.
+    (width.is_finite() && width >= 0.0).then_some(Action::HeaderTrailing(width.min(2000.0) as f32))
 }
 
 /// A click in the Details pane's CI block: `open_main_ci = true` opens the
@@ -462,16 +482,18 @@ pub(crate) fn run() -> ExitCode {
         load: Feed::new(wake.clone()),
         main: Feed::new(wake.clone()),
         new_worktree: Feed::new(wake.clone()),
+        offered_layouts: Feed::new(wake.clone()),
         theme: Feed::new(wake.clone()),
     };
     let bridge = Bridge {
         actions,
         feed: feeds.main.clone(),
     };
-    let (device_load, load, new_worktree, theme) = (
+    let (device_load, load, new_worktree, offered_layouts, theme) = (
         feeds.device_load.clone(),
         feeds.load.clone(),
         feeds.new_worktree.clone(),
+        feeds.offered_layouts.clone(),
         feeds.theme.clone(),
     );
     let shared = Rc::new(RefCell::new(Shared {
@@ -522,6 +544,7 @@ pub(crate) fn run() -> ExitCode {
         .native("sheprd_layouts", move || layouts.clone())
         .native("sheprd_load", move || load.clone())
         .native("sheprd_new_worktree", move || new_worktree.clone())
+        .native("sheprd_offered_layouts", move || offered_layouts.clone())
         .native("sheprd_theme", move || theme.clone())
         .view("worktree_window", move |init, _, _| {
             new_worktree::Lifecycle::new(init, worktree_host.borrow().host.clone())

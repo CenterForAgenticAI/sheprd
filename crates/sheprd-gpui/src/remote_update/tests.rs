@@ -36,6 +36,8 @@ fn states_the_command_line_names_map_to_phases() {
         ("upgrading", Phase::Working),
         ("restarting", Phase::Working),
         ("cancelling", Phase::Working),
+        ("authorizing", Phase::Authorizing),
+        ("rejected", Phase::Rejected),
         ("current", Phase::Current),
         ("disabled", Phase::Off),
         ("error", Phase::Failed),

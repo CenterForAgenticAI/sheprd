@@ -274,6 +274,10 @@ pub(crate) fn answer(state: &State, fleet: &Fleet, ask: Ask, now_ms: u64) -> Res
             let pruned = fleet.checkpoint(now_ms)?;
             Ok(Answer::Checkpoint { pruned })
         }
+        Ask::Hooks => {
+            fleet.refresh_hook_labels(super::hook_labels::host(state).as_deref(), now_ms);
+            Ok(Answer::Hooks(fleet.hook_computers()))
+        }
     }
 }
 

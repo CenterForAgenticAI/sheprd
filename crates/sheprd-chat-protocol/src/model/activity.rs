@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_ACTIVITIES: usize = 32;
 /// The longest call id, label, or detail an activity carries, in bytes.
 pub const MAX_ACTIVITY_TEXT: usize = 1024;
+/// The most calls [`Activity::hidden_steps`] names.
+pub const MAX_HIDDEN_STEPS: usize = 16;
 
 /// One sub-agent or background shell, from the tool call that started it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -21,6 +23,12 @@ pub struct Activity {
     /// When it ended (Unix time), once it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_ms: Option<u64>,
+    /// The latest calls a running sub-agent made that the conversation does
+    /// not show, oldest first: it shows a bounded number of a sub-agent's
+    /// steps, and a client that must know whose call one is finds the later
+    /// ones here. Older programs never set it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_steps: Vec<String>,
     #[serde(default)]
     pub kind: ActivityKind,
     /// What it is for: a sub-agent's description or a shell's command.
@@ -40,12 +48,15 @@ impl Activity {
         self.state == ActivityState::Running
     }
 
-    /// Whether every string fits [`MAX_ACTIVITY_TEXT`].
+    /// Whether every string fits [`MAX_ACTIVITY_TEXT`], and the steps
+    /// [`MAX_HIDDEN_STEPS`].
     pub fn fits(&self) -> bool {
-        [Some(&self.call_id), Some(&self.label), self.detail.as_ref()]
-            .into_iter()
-            .flatten()
-            .all(|text| text.len() <= MAX_ACTIVITY_TEXT)
+        self.hidden_steps.len() <= MAX_HIDDEN_STEPS
+            && [Some(&self.call_id), Some(&self.label), self.detail.as_ref()]
+                .into_iter()
+                .flatten()
+                .chain(&self.hidden_steps)
+                .all(|text| text.len() <= MAX_ACTIVITY_TEXT)
     }
 }
 

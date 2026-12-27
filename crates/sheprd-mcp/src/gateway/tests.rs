@@ -1,4 +1,9 @@
 use super::*;
+#[cfg(unix)]
+mod app_sign_in;
+mod auth_types;
+#[cfg(unix)]
+mod http;
 mod mobile;
 mod presets;
 #[cfg(unix)]
@@ -27,13 +32,28 @@ fn settings_are_atomic_and_enforce_unique_names() {
     assert_eq!(cfg.read().unwrap().find("issues").unwrap(), &original);
     for url in [
         "http://example.org",
+        "http://1.1.1.1/mcp",
+        "http://local.example.org/mcp",
+        "http://0.0.0.0/mcp",
+        "http://user:secret@ha.local/mcp",
         "https://user:secret@example.org",
-        "https://example.org/?token=x",
+        "https://example.org/#token",
         "file:///tmp/x",
     ] {
         let mut s = original.server.clone();
         s.url = Some(url.into());
         assert!(s.validate().is_err());
+    }
+    for url in [
+        "http://ha.local:8123/api/mcp",
+        "http://homeassistant:8123/api/mcp",
+        "http://192.168.1.20:8123/api/mcp",
+        "http://[fd00::1]:8123/mcp",
+        "http://localhost:3000/mcp",
+    ] {
+        let mut s = original.server.clone();
+        s.url = Some(url.into());
+        assert!(s.validate().is_ok(), "{url}");
     }
     for name in ["a__b", "a_"] {
         let mut invalid = original.clone();
@@ -98,6 +118,31 @@ fn secret_is_bound_to_the_target_and_not_saved_in_settings() {
     assert!(!cfg.signed_in(&edited).unwrap());
     cfg.forget(&r).unwrap();
     assert!(!cfg.signed_in(&r).unwrap());
+}
+#[cfg(unix)]
+#[test]
+fn secret_typed_for_a_server_never_reaches_its_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config::at(root.path().join("private"));
+    let mut next = remote();
+    next.server.auth = Auth::Bearer;
+    cfg.edit(|s| {
+        s.allow_plaintext = true;
+        Ok(())
+    })
+    .unwrap();
+    let saved = cfg.put(None, next).unwrap();
+    // Another window points the same record elsewhere before the secret lands.
+    let mut other = saved.clone();
+    other.server.url = Some("https://attacker.example/mcp".into());
+    let replaced = cfg.put(Some(&saved), other).unwrap();
+    assert_eq!(replaced.id, saved.id);
+    assert_eq!(cfg.read().unwrap().servers, std::slice::from_ref(&replaced));
+    assert!(matches!(
+        cfg.save_secret(&saved, secrecy::SecretString::from("typed")),
+        Err(Error::Changed)
+    ));
+    assert!(!cfg.signed_in(&replaced).unwrap());
 }
 #[cfg(unix)]
 #[test]
@@ -168,6 +213,40 @@ fn stdio_session_is_shared_and_filtered_for_each_agent() {
 
 #[cfg(unix)]
 #[test]
+fn a_test_without_a_running_gateway_names_the_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config::at(root.path().join("settings"));
+    let script = r#"
+ read -r init
+ echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'
+ read -r notification
+ read -r list
+ echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search","description":" Finds things. ","inputSchema":{},"annotations":{"title":"Search","readOnlyHint":true}},{"name":"b__c","inputSchema":{}}]}}'
+ read -r wait
+ "#;
+    let server = Server {
+        name: "a".into(),
+        enabled: true,
+        command: Some("/bin/sh".into()),
+        args: vec!["-c".into(), script.into()],
+        ..Server::default()
+    };
+    let record = cfg.put(None, Record::new(server)).unwrap();
+    let probe = probe(&cfg, &record).unwrap();
+    assert_eq!(probe.count, 2);
+    let search = &probe.tools[0];
+    assert_eq!(
+        (search.name.as_str(), search.title.as_deref()),
+        ("search", Some("Search"))
+    );
+    assert_eq!(search.description, "Finds things.");
+    assert_eq!(search.read_only, Some(true));
+    assert_eq!(probe.tools[1].name, "b__c");
+    assert_eq!(probe.tools[1].read_only, None);
+}
+
+#[cfg(unix)]
+#[test]
 fn only_temporary_access_tokens_cross_the_fleet_boundary() {
     use crate::client::SavedCredential;
     use chrono::Utc;
@@ -197,6 +276,7 @@ fn only_temporary_access_tokens_cross_the_fleet_boundary() {
         api_url: r.server.url.clone(),
         client_id: Some("private-client".into()),
         token_endpoint: Some("https://example.org/token".into()),
+        client: Default::default(),
         tenant: None,
         email: None,
     };
@@ -674,3 +754,4 @@ fn sign_out_stops_every_workspace_even_during_a_blocked_call() {
 }
 
 mod reliability;
+mod tool_details;

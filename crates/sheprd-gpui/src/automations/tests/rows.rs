@@ -199,3 +199,24 @@ fn the_token_chart_counts_the_last_week_by_day() {
         4_800_000
     );
 }
+
+#[test]
+fn a_script_a_webhook_starts_says_so() {
+    let mut status = status();
+    let mut script = script("fix-ci", ScriptState::Active);
+    script.triggers.clear();
+    assert_eq!(
+        plain(model::detail(&script, &status, NOW)),
+        "Runs when started"
+    );
+    status
+        .webhooks
+        .push(sheprd_automation::report::WebhookStatus {
+            script: Some(script.path.clone()),
+            ..Default::default()
+        });
+    assert_eq!(
+        plain(model::detail(&script, &status, NOW)),
+        "Runs when a webhook comes"
+    );
+}

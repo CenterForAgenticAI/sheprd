@@ -157,3 +157,37 @@ fn upgraded_store_supports_dispatch_deduplication() {
             .unwrap()
     );
 }
+
+#[test]
+fn a_schema_6_hook_keeps_its_token_and_its_deliveries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.sqlite");
+    let store = Store::open(&path).unwrap();
+    let hook = store.hook("/a.luau", "main-ci", 1).unwrap();
+    drop(store);
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE hooks DROP COLUMN github_pending;
+             ALTER TABLE hook_deliveries DROP COLUMN action;
+             ALTER TABLE hook_deliveries DROP COLUMN branch;
+             ALTER TABLE hook_deliveries DROP COLUMN missed;
+             ALTER TABLE hook_deliveries DROP COLUMN found;
+             DROP INDEX runs_by_webhook;
+             DROP INDEX agents_by_pane;
+             ALTER TABLE agents DROP COLUMN closed;
+             ALTER TABLE runs DROP COLUMN hook;
+             INSERT INTO hook_deliveries
+                 (path, name, delivery, event, size, received_at, status, outcome)
+                 VALUES ('/a.luau', 'main-ci', 'd1', 'push', 9, 5, 202, 'fired');
+             UPDATE meta SET value = '6' WHERE key = 'schema';",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.hooks().unwrap(), [hook]);
+    // A delivery from before says nothing of what it was about.
+    let kept = store.deliveries("/a.luau", "main-ci", 10).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].delivery, "d1");
+    assert_eq!(kept[0].about, Default::default());
+}

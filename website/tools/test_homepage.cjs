@@ -169,6 +169,16 @@ async function check(browser, [width, userAgent, platform, panel]) {
       return route.fulfill({ path: path.join(__dirname, "../site", file) });
     });
   }
+  if (home.startsWith("file:")) {
+    // A page opened from disk cannot fetch its count, so check it here.
+    assert.equal(await find("#downloads").textContent(), "");
+    await page.route("https://site.test/downloads.json", route => route.fulfill({ json: { total: 54323, updated: "2026-12-26" } }));
+    await page.goto("https://site.test/index.html");
+    await find("#downloads b").waitFor();
+    assert.equal(await find("#downloads").textContent(), "54,323 downloads so far");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await capture("downloads");
+  }
   await page.goto(relay.href);
   async function followRelayLink(target) {
     await find(`.tf-hero a[href="#${target}"]`).click();
@@ -207,6 +217,19 @@ async function check(browser, [width, userAgent, platform, panel]) {
     assert(await summary.evaluate(el => el.parentElement.open));
   }
   await capture("relay-settings", "#settings");
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await followRelayLink("webhooks");
+  await capture("relay-webhooks", "#webhooks");
+  // The webhook path reads sender → relay → computer, across or stacked.
+  const [sender, hookRelay, computer] = await find(".rd-webhook .rd-peer").evaluateAll(peers =>
+    peers.map(peer => peer.getBoundingClientRect().toJSON()));
+  if (width <= 816) {
+    assert(sender.bottom < hookRelay.top && hookRelay.bottom < computer.top, `stacked webhook path at ${width}`);
+  } else {
+    assert(sender.right < hookRelay.left && hookRelay.right < computer.left, `horizontal webhook path at ${width}`);
+  }
+  assert.equal(await find(".rd-checks li").count(), 7);
+  if (screenshots) await find("#webhooks").screenshot({ path: path.join(screenshots, `webhooks-${width}.png`) });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await followRelayLink("deploy");
   await followRelayLink("clients");

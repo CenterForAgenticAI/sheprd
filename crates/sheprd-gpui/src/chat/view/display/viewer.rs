@@ -132,10 +132,11 @@ impl SheprdWindow {
             .detach();
         }
 
+        crate::redraw::count(cx, "render.display_viewer");
         let recorder = watch(&pane_id, cx)?.recorder.clone();
         let mut source = None;
         let mut idle = false;
-        if mode != StreamMode::Paused && active.online {
+        if self.window_visible && mode != StreamMode::Paused && active.online {
             self.ensure_display_lease_timer(&pane_id, cx);
             let (snap, detected_backend) = stream::subscribe(
                 &viewer_id(&pane_id),
@@ -143,6 +144,7 @@ impl SheprdWindow {
                 &active.id,
                 recorder.spec(stream_spec(mode, tall)),
                 STREAM_LEASE_TTL,
+                Some(self.surface_signal.downgrade()),
                 cx,
             );
             if detected_backend.is_some() {
@@ -161,6 +163,7 @@ impl SheprdWindow {
                         idle = streamed.received_at.elapsed() > Duration::from_secs(2);
                         // Kept so pausing freezes the last image.
                         let released = watch_mut(&pane_id, cx).and_then(|w| {
+                            w.idle = idle;
                             w.frame_size = frame_size;
                             w.frame_bytes = frame_bytes;
                             w.backend = backend.clone();

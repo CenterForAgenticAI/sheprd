@@ -30,10 +30,11 @@ with open(os.environ["FAKE_NFPM_LOG"], "a") as log:
     log.write(json.dumps({"packager": packager, "config": config}) + "\\n")
 if os.environ.get("FAKE_NFPM_FAIL") == packager:
     sys.exit(1)
-for entry in config["contents"]:
+files = [entry for entry in config["contents"] if entry["type"] == "file"]
+for entry in files:
     open(entry["src"], "rb").close()
     assert not Path(entry["src"]).is_symlink(), entry
-sources = {entry["dst"]: Path(entry["src"]) for entry in config["contents"]}
+sources = {entry["dst"]: Path(entry["src"]) for entry in files}
 assert sources["/usr/bin/herdr-gpui"].read_bytes() == sources["/usr/bin/sheprd"].read_bytes()
 open(args[args.index("--target") + 1], "w").write(packager)
 """
@@ -99,7 +100,11 @@ class LinuxDistroTests(unittest.TestCase):
                     expected = {m.name.split("/", 1)[1] for m in source.getmembers() if m.isfile() or m.issym()}
                 self.assertEqual({entry["dst"] for entry in config["contents"]},
                                  {f"/usr/{relative}" for relative in expected})
-                modes = {entry["dst"]: entry["file_info"]["mode"] for entry in config["contents"]}
+                links = {entry["dst"]: entry["src"] for entry in config["contents"] if entry["type"] == "symlink"}
+                self.assertEqual(links, {f"/usr/bin/herdr-{helper}": f"sheprd-{helper}"
+                                         for helper in ("acp", "automate", "nearby", "remote-control")})
+                modes = {entry["dst"]: entry["file_info"]["mode"] for entry in config["contents"]
+                         if entry["type"] == "file"}
                 # Omarchy drops this daemon and its notices, then renames the
                 # license directory. The system herdr-core owns both commands.
                 self.assertEqual(set(modes) & {"/usr/bin/hc", "/usr/bin/herdr-core"},
@@ -134,6 +139,7 @@ class LinuxDistroTests(unittest.TestCase):
                 self.assertIn("mesa-vulkan-drivers", recommends["rpm"])
                 self.assertEqual(recommends["archlinux"], ["vulkan-radeon", "vulkan-intel"])
                 self.assertEqual(config["rpm"]["buildhost"], "herdr-gpui-release")
+                self.assertEqual((config["deb"]["compression"], config["rpm"]["compression"]), ("xz", "xz"))
                 self.assertEqual(sorted(p.name for p in archive.parent.iterdir()),
                                  sorted([archive.name, *(p.name for p in self.outputs(target, archive.parent))]))
 

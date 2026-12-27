@@ -8,6 +8,9 @@ use super::{
     install::{is_installable, is_installable_unix, unix_install_script},
 };
 
+#[cfg(unix)]
+mod without_node;
+
 #[test]
 fn extracts_urls_and_device_codes_through_ansi() {
     let raw = "\x1b[1mOpen https://auth.openai.com/codex/device and enter code \x1b[32mWDJB-MJHT\x1b[0m.\n";

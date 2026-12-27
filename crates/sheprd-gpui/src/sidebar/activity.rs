@@ -7,19 +7,21 @@
 //! Security the Dependabot alerts of every repository (`crate::security`),
 //! Automations the
 //! `herdr-automate` scripts and runs of every host (`crate::automations`),
+//! Webhooks the repositories GitHub reports to those hosts
+//! (`crate::automations::webhooks`),
 //! Ports every TCP port this computer's user listens on
 //! (`crate::local_ports`), and Usage the plan limits of every host
 //! (`crate::usage::section`). A section's icon joins the bar once it has
 //! something to show or was opened (`reveal`).
 //! `[sidebar] activity_bar = false` turns the bar off, and `[sidebar]
-//! automations = false` leaves Automations off it. With the bar on, the
+//! automations = false` leaves Automations and Webhooks off it. With the bar on, the
 //! sidebar toggle sits at the end of the Workspaces title, and collapsing the
 //! sidebar keeps the bar, with the compact rail and the toggle beside it.
 
-use super::{SidebarMode, agents::Indicators, line_height};
 use crate::direction::Logical;
 use crate::fonts::StyledFont;
 use crate::i18n::fl;
+use crate::sidebar::{SidebarMode, agents::Indicators, line_height};
 use crate::{
     Command, SheprdWindow,
     orchestrator::{List, OrchestratorView, ViewId},
@@ -58,10 +60,12 @@ pub(crate) fn label(panel: ActivityPanel) -> SharedString {
         ActivityPanel::Tasks => fl!("sidebar-activity-tasks"),
         ActivityPanel::Security => fl!("sidebar-activity-security"),
         ActivityPanel::Automations => fl!("sidebar-activity-automations"),
+        ActivityPanel::Webhooks => fl!("sidebar-activity-webhooks"),
         ActivityPanel::Bots => fl!("sidebar-activity-bots"),
         ActivityPanel::Ports => fl!("sidebar-activity-ports"),
         ActivityPanel::Usage => fl!("sidebar-activity-usage"),
         ActivityPanel::Traces => fl!("sidebar-activity-traces"),
+        ActivityPanel::Pods => fl!("sidebar-activity-pods"),
         ActivityPanel::Memory => fl!("sidebar-activity-memory"),
         ActivityPanel::Library => fl!("sidebar-activity-library"),
     }
@@ -77,10 +81,12 @@ pub(crate) fn icon(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Tasks => "icons/beads.svg",
         ActivityPanel::Security => "icons/shield.svg",
         ActivityPanel::Automations => "icons/automations.svg",
+        ActivityPanel::Webhooks => "icons/webhook.svg",
         ActivityPanel::Bots => "icons/agent-generic.svg",
         ActivityPanel::Ports => "icons/plug.svg",
         ActivityPanel::Usage => "icons/chart.svg",
         ActivityPanel::Traces => "icons/sessions.svg",
+        ActivityPanel::Pods => "icons/pods.svg",
         ActivityPanel::Memory => "icons/brain.svg",
         ActivityPanel::Library => "icons/library.svg",
     }
@@ -229,8 +235,12 @@ impl SheprdWindow {
     /// listed while a project uses Beads.
     pub(crate) fn activity_panel_listed(&self, panel: ActivityPanel) -> bool {
         match panel {
-            ActivityPanel::Automations => self.config.sidebar_style.automations,
+            // The daemon that runs automations takes the webhooks too.
+            ActivityPanel::Automations | ActivityPanel::Webhooks => {
+                self.config.sidebar_style.automations
+            }
             ActivityPanel::Tasks => self.activity.tasks_listed,
+            ActivityPanel::Pods => self.config.features.virtual_pods,
             _ => true,
         }
     }
@@ -336,15 +346,20 @@ impl SheprdWindow {
             self.save_chrome();
         }
         self.sync_activity_section(cx);
+        if self.activity_section() == Some(ActivityPanel::Webhooks) {
+            self.webhooks_section_opened(cx);
+        }
         match self.activity_section() {
             Some(
                 ActivityPanel::Overview
                 | ActivityPanel::Security
                 | ActivityPanel::Automations
+                | ActivityPanel::Webhooks
                 | ActivityPanel::Bots
                 | ActivityPanel::Ports
                 | ActivityPanel::Usage
                 | ActivityPanel::Traces
+                | ActivityPanel::Pods
                 | ActivityPanel::Memory
                 | ActivityPanel::Library,
             ) => {
@@ -375,10 +390,12 @@ impl SheprdWindow {
             ActivityPanel::Overview => self.render_overview(window, cx),
             ActivityPanel::Security => self.render_security_section(window, cx),
             ActivityPanel::Automations => self.render_automations_section(cx),
+            ActivityPanel::Webhooks => self.render_webhooks_section(cx),
             ActivityPanel::Bots => self.render_bots(cx),
             ActivityPanel::Ports => self.render_local_ports_section(window, cx),
             ActivityPanel::Usage => self.render_usage_section(cx),
             ActivityPanel::Traces => self.render_traces_section(cx),
+            ActivityPanel::Pods => self.render_pods_section(cx),
             ActivityPanel::Memory => self.render_memory_section(window, cx),
             ActivityPanel::Library => self.render_library_section(window, cx),
             ActivityPanel::PullRequests | ActivityPanel::Issues | ActivityPanel::Tasks => {
@@ -574,59 +591,30 @@ impl SheprdWindow {
             BarState::Idle => theme.muted,
         };
         let bubble = bubble.filter(|bubble| bubble.count > 0);
-        let style = bubble.map(|bubble| self.count_bubble(bubble));
-        let symbol = move || {
-            svg()
-                .path(icon)
-                .size(px(ICON))
-                .flex_none()
-                .text_color(rgb(ink))
-        };
-        let with_count = move |mark: AnyElement| {
-            div()
-                .debug_selector(move || format!("{id}-glyph"))
-                .relative()
-                .child(mark)
-                .when_some(style, |glyph, style| {
-                    // Held by its right edge, inside the bar's border, so a wider
-                    // count such as `99+` grows over the icon rather than past the
-                    // bar into the column beside it.
-                    glyph.child(
-                        div()
-                            .debug_selector(move || format!("{id}-bubble"))
-                            .absolute()
-                            .top(px(-8.))
-                            .inset_e(px(BUBBLE_END))
-                            .child(style.element()),
-                    )
-                })
-        };
-        // The bar sits in the cached sidebar, so a pulse drawn in place would
-        // rebuild every row on every display frame. A busy glyph pulses in the
-        // window's mark layer instead, its count with it, as the layer paints
-        // over everything left in place. Its clock is the synced one: the
-        // layer keys a mark's state by its slot's order, which shifts as other
-        // marks come and go.
-        let glyph = if busy {
-            let pulse = SharedString::from(format!("{id}-busy"));
-            crate::mark_layer::layered(ICON, 1., move || {
-                let mark = symbol()
-                    .debug_selector(move || format!("{id}-busy"))
-                    .with_animation(
-                        pulse.clone(),
-                        Animation::new(crate::motion::duration(BUSY_PULSE))
-                            .repeat_synced()
-                            .with_max_fps(crate::mark_layer::MAX_FPS),
-                        |mark, delta| {
-                            mark.opacity(0.35 + 0.65 * (delta * std::f32::consts::PI).sin())
-                        },
-                    );
-                with_count(mark.into_any_element()).into_any_element()
-            })
-            .into_any_element()
-        } else {
-            with_count(symbol().into_any_element()).into_any_element()
-        };
+        let mark = svg()
+            .path(icon)
+            .size(px(ICON))
+            .flex_none()
+            .text_color(rgb(ink))
+            .when(busy, |mark| {
+                mark.debug_selector(move || format!("{id}-busy"))
+                    .with_timed_transformation(crate::motion::pulse(BUSY_PULSE, 0.35))
+            });
+        let glyph = div()
+            .debug_selector(move || format!("{id}-glyph"))
+            .relative()
+            .child(mark)
+            .when_some(bubble, |glyph, bubble| {
+                // Keep wide counts inside the bar, over the pulsing icon.
+                glyph.child(
+                    div()
+                        .debug_selector(move || format!("{id}-bubble"))
+                        .absolute()
+                        .top(px(-8.))
+                        .inset_e(px(BUBBLE_END))
+                        .child(self.count_bubble(bubble)),
+                )
+            });
         let spoken = match bubble {
             Some(Bubble {
                 count,
@@ -684,17 +672,31 @@ impl SheprdWindow {
     }
 
     /// A count in the accent while it holds something unseen, else muted.
-    fn count_bubble(&self, Bubble { count, unseen }: Bubble) -> BubbleStyle {
+    fn count_bubble(&self, Bubble { count, unseen }: Bubble) -> Div {
         let fill = if unseen {
             self.theme.primary()
         } else {
             self.theme.muted
         };
-        BubbleStyle {
-            count,
-            fill,
-            ink: self.theme.text_on(fill),
-        }
+        let text = if count > 99 {
+            "99+".to_owned()
+        } else {
+            count.to_string()
+        };
+        div()
+            .min_w(px(14.))
+            .h(px(14.))
+            .px(px(3.))
+            .row()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(rgb(fill))
+            .text_color(rgb(self.theme.text_on(fill)))
+            .text_size(px(9.))
+            .line_height(px(12.))
+            .whitespace_nowrap()
+            .child(text)
     }
 
     /// The section's name over the sidebar, across its width, ended by the
@@ -760,39 +762,6 @@ struct Bubble {
     unseen: bool,
 }
 
-/// A bubble's count and colors, read from the theme up front, so the mark
-/// layer can draw it again on frames that do not render the bar.
-#[derive(Clone, Copy)]
-struct BubbleStyle {
-    count: usize,
-    fill: u32,
-    ink: u32,
-}
-
-impl BubbleStyle {
-    fn element(self) -> Div {
-        let text = if self.count > 99 {
-            "99+".to_owned()
-        } else {
-            self.count.to_string()
-        };
-        div()
-            .min_w(px(14.))
-            .h(px(14.))
-            .px(px(3.))
-            .row()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(rgb(self.fill))
-            .text_color(rgb(self.ink))
-            .text_size(px(9.))
-            .line_height(px(12.))
-            .whitespace_nowrap()
-            .child(text)
-    }
-}
-
 fn panel_selector(panel: ActivityPanel) -> &'static str {
     match panel {
         ActivityPanel::Overview => "activity-overview",
@@ -802,10 +771,12 @@ fn panel_selector(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Tasks => "activity-tasks",
         ActivityPanel::Security => "activity-security",
         ActivityPanel::Automations => "activity-automations",
+        ActivityPanel::Webhooks => "activity-webhooks",
         ActivityPanel::Bots => "activity-bots",
         ActivityPanel::Ports => "activity-ports",
         ActivityPanel::Usage => "activity-usage",
         ActivityPanel::Traces => "activity-traces",
+        ActivityPanel::Pods => "activity-pods",
         ActivityPanel::Memory => "activity-memory",
         ActivityPanel::Library => "activity-library",
     }

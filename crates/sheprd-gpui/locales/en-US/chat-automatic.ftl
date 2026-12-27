@@ -3,6 +3,8 @@
 chat-automatic-pull-requests = Pull request update
 # The same, for a report from a chat this one's agent started.
 chat-automatic-workers = Agent report
+# The same, for CPU use falling below what the chat waited for.
+chat-automatic-cpu = CPU update
 # Beside such a message, in small text: the person did not type it.
 chat-automatic-by = sent by Sheprd
 # Button: opens the pull request the message is about in the browser.

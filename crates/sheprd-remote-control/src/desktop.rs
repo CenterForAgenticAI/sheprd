@@ -88,7 +88,13 @@ pub fn run_connect(state_dir: Option<&Path>, host: &str) -> ExitCode {
         return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                eprintln!("relay-connect: {}", chain(&error));
+                // `ssh` passes this on: the app reads the line to tell the
+                // permission from an offline machine (`sheprd_client::SshFailure`).
+                if matches!(error, Error::LocalNetwork) {
+                    eprintln!("{}", sheprd_client::relay_host::LOCAL_NETWORK_REFUSED);
+                } else {
+                    eprintln!("relay-connect: {}", chain(&error));
+                }
                 ExitCode::FAILURE
             }
         };

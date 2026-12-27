@@ -223,7 +223,7 @@ roxmltree            = "0.21"
 # Native SSH2 client for mobile SSH host installation (`sheprd-ssh`), on the
 # workspace's ring crypto backend so it cross-compiles cleanly for iOS and Android.
 russh                = { default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption"], version = "0.66.2" }
-rusqlite             = { features = ["bundled"], version = "0.41" }
+rusqlite             = { features = ["bundled", "trace"], version = "0.41" }
 rodio                = { default-features = false, features = ["playback", "symphonia-mp3", "tracing"], version = "0.22.2" }
 rustix               = { features = ["event", "fs", "process", "pty", "termios"], version = "=1.1.6" }
 secrecy              = { features = ["serde"], version = "=0.10.3" }
@@ -313,6 +313,7 @@ webpki-roots         = "1"
 tokio-postgres       = { default-features = false, features = ["runtime"], version = "0.7" }
 tokio-postgres-rustls = "0.14"
 uuid                 = { features = ["serde", "v4", "v5"], version = "1" }
+winapi-util          = "0.1.11"
 # Window shell properties behind the taskbar relaunch identity; the version
 # GPUI's Windows platform already links.
 windows              = { features = ["Win32_Foundation", "Win32_Storage_EnhancedStorage", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem"], version = "0.62.2" }

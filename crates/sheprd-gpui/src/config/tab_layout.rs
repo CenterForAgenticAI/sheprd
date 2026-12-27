@@ -1,6 +1,24 @@
 //! Named tab strip layouts.
 use serde::Deserialize;
 
+/// Placement of top tabs, independent of how each tab is drawn.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum HeaderLayout {
+    #[default]
+    OneRow,
+    TwoRows,
+}
+
+impl HeaderLayout {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::OneRow => "one-row",
+            Self::TwoRows => "two-rows",
+        }
+    }
+}
+
 /// What goes wrong naming a tab layout.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

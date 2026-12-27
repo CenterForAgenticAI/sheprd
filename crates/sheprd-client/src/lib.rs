@@ -51,6 +51,7 @@ mod session;
 pub mod sessions;
 pub mod settings_files;
 pub mod signals;
+pub mod sql_log;
 pub mod ssh;
 pub mod state_migration;
 mod surface_images;
@@ -117,12 +118,13 @@ pub use ssh::{
     shared_script_command_until,
 };
 pub use ssh::{
-    Destination, FORWARD_READY, HostKeyFingerprint, HostKeyScan, HostKeys, HostProbe,
+    Destination, FORWARD_READY, HostKeyFingerprint, HostKeyProof, HostKeyScan, HostKeys, HostProbe,
     MAX_UNVERIFIED_HOSTS, NewHostKey, RouteKind, RouteProbeOutcome, SshFailure, TailscaleCheck,
-    classify_host, classify_ssh_target, confirm_host_key, forward_command, known_host_keys,
-    probe_host, probe_host_with, probe_ssh_route_rtt, register_verified_route, relay_region,
-    remote_config_value, remote_origin_url, resolve_destination, scan_host_key, set_host_keys,
-    set_unverified_hosts, target_host_name, trust_host_key, write_verified_route_known_hosts,
+    check_host_key, classify_host, classify_ssh_target, confirm_host_key, forward_command,
+    known_host_keys, probe_host, probe_host_with, probe_ssh_route_rtt, reaches_over_local_network,
+    register_verified_route, relay_region, remote_config_value, remote_origin_url,
+    resolve_destination, scan_host_key, set_host_keys, set_unverified_hosts, target_host_name,
+    trust_host_key, write_verified_route_known_hosts,
 };
 pub use surface_images::{
     ImageStore, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_IMAGES, MAX_PLACEMENTS, SurfaceImage,

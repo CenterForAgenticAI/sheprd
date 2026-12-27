@@ -112,6 +112,7 @@ impl Memory {
             }
             Err(error) => return Err(error.into()),
         };
+        sheprd_client::profile_sql!(connection, "memory", true);
         connection.set_transaction_behavior(TransactionBehavior::Deferred);
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "temp_store", "MEMORY")?;
@@ -149,6 +150,7 @@ impl Memory {
     }
 
     fn with(mut connection: Connection, on_disk: bool) -> Result<Self> {
+        sheprd_client::profile_sql!(connection, "memory", false);
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "temp_store", "MEMORY")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
@@ -411,6 +413,7 @@ impl Memory {
             }
             Err(error) => return Err(error.into()),
         };
+        sheprd_client::profile_sql!(connection, "memory", false);
         connection.busy_timeout(Duration::ZERO)?;
         connection.pragma_update(None, "temp_store", "MEMORY")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;

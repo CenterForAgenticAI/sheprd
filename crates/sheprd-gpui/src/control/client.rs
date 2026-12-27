@@ -365,6 +365,11 @@ pub(crate) fn status(error: &crate::Error) -> u8 {
         // or not a token is the caller's to fix.
         crate::Error::ListenToken(crate::control::listen_token::Error::Read(_)) => exit::REFUSED,
         crate::Error::ListenToken(_) => exit::USAGE,
+        // So for an update password.
+        crate::Error::UpdatePassword(crate::control::update_password::Error::Read(_)) => {
+            exit::REFUSED
+        }
+        crate::Error::UpdatePassword(_) => exit::USAGE,
         // So for a pairing link.
         crate::Error::LinkInput(crate::control::link_input::Error::Read(_)) => exit::REFUSED,
         crate::Error::LinkInput(_) => exit::USAGE,

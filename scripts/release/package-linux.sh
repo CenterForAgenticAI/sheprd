@@ -42,8 +42,7 @@ for companion in "${companions[@]}"; do
     chmod 755 "$root/bin/$companion"
     # sheprd-notify is newer than the rename, so it has no legacy name.
     if [[ $companion == sheprd-* && $companion != sheprd-notify ]]; then
-        cp "$root/bin/$companion" "$root/bin/herdr-${companion#sheprd-}"
-        chmod 755 "$root/bin/herdr-${companion#sheprd-}"
+        ln -s "$companion" "$root/bin/herdr-${companion#sheprd-}"
     fi
 done
 cp "$icon" "$root/$icon_path"

@@ -57,18 +57,23 @@ struct PullRequestSearchQuery {
         query(\(variables)) {
         \(searches.joined(separator: "\n"))
         }
-        fragment SearchedPullRequest on PullRequest {
-          number title state isDraft reviewDecision updatedAt headRefName
-          author { login }
-          headRepositoryOwner { login }
-          repository { name owner { login } }
-          commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 1) {
-            checkRunCountsByState { state count }
-            statusContextCountsByState { state count }
-          } } } } }
-        }
+        \(Self.fragment)
         """
     }
+
+    /// What `GitHubSearchPull` is read from.
+    static let fragment = """
+    fragment SearchedPullRequest on PullRequest {
+      number title state isDraft reviewDecision updatedAt headRefName
+      author { login }
+      headRepositoryOwner { login }
+      repository { name owner { login } }
+      commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 1) {
+        checkRunCountsByState { state count }
+        statusContextCountsByState { state count }
+      } } } } }
+    }
+    """
 
     /// The JSON body of the request.
     var body: Data {
@@ -131,12 +136,12 @@ public struct GitHubSearchPull: Hashable, Sendable, Identifiable, Codable {
     /// What its badge says from what a search knows: as
     /// `GitHubPullRequest.tone` without the merge state or queue, so green
     /// checks with no review left to give read ready even if it conflicts.
+    /// A draft is toned by its checks and review, as an open one is.
     public var tone: Home.PullRequest.Tone {
         switch state {
         case .merged: return .merged
         case .closed: return .attention
         case .unknown: return .other
-        case .open where isDraft: return .other
         case .open: break
         }
         if checks.failing > 0 || reviewDecision == .changesRequested { return .attention }

@@ -208,7 +208,8 @@ mirrored. Bearer auth as today (`Authorization: Bearer TOKEN`).
   and no terminal is attached, so the pane keeps its size. At most eight
   observers run; past that the oldest no phone follows ends. Where it
   cannot be read (a Windows host, a session Herdr does not name, a Codex
-  launched to resume another session, a `CLAUDE_CONFIG_DIR` or
+  launched to resume another session, a Codex whose launch arguments
+  Herdr does not report, as on WSL, a `CLAUDE_CONFIG_DIR` or
   `CODEX_HOME` on macOS) the subscription answers `error`, and the
   phone offers the terminal. Replies go to the terminal through
   `/api/term/{pane}/paste` and Enter. Absent (false) from older daemons.
@@ -855,9 +856,14 @@ and TXT `v=1`, `fp=` the fingerprint's first 16 hex, and `pairing=1`
 while a pairing dialog is open (`0` otherwise).
 - On macOS, `sheprd-nearby` registers it through the system's DNS-SD while
   the dialog is open. A second mDNS responder beside mDNSResponder (the
-  daemon's `mdns-sd`) is invisible to browsers on the same Mac and
-  contends for its host name, so the daemon does not advertise there.
-- On Linux and Windows, the daemon advertises with `mdns-sd`.
+  daemon's `mdns-sd`) is invisible to browsers on the same Mac, so the
+  daemon does not advertise there.
+- On Linux and Windows, the daemon advertises with `mdns-sd`, under a host
+  name of its own, `HOST-sheprd.local`, so it never contends with the
+  system's responder for `HOST.local`. The certificate lists both names. It
+  publishes the LAN interfaces' addresses only: none of a virtual machine,
+  container, or VPN interface (a Linux bridge with a physical port counts as
+  LAN), and no link-local ones, which need a scope ID.
 - `--no-bonjour` turns the daemon's advertising off.
 
 Shared vectors (`Fixtures/nearby/*.json`) fix every key and nonce and
@@ -1400,7 +1406,7 @@ A `ios-testflight` job in `.github/workflows/ios.yml` builds and uploads on
 every push to `main` that touches `ios/**` or the v2 fixtures, and on each
 release tag; pull requests run only `ios-test` and the unsigned build.
 
-- The upload runs on GitHub's `xcode-27` runner (macOS 27, Xcode 27), never on our own Macs, since it imports signing keys; the tests and unsigned build use our macOS 27 runners (`CI_MACOS_RUNNER`) for members' code. App Store Connect requires the iOS 27 SDK from April 2027, and both jobs fail on an older one.
+- The upload runs on GitHub's `xcode-27` runner (macOS 27, Xcode 27), never on our own Macs, since it imports signing keys; the tests and unsigned build use it too, or our macOS 27 runners for members' code when `CI_IOS_RUNNER` names them. App Store Connect requires the iOS 27 SDK from April 2027, and both jobs fail on an older one.
 - `xcodegen`, then `xcodebuild archive` with automatic signing through an
   App Store Connect API key (`-allowProvisioningUpdates
   -authenticationKeyPath ... -authenticationKeyID ... -authenticationKeyIssuerID ...`),

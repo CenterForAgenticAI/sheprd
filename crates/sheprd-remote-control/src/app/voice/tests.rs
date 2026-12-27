@@ -1,5 +1,6 @@
 use super::*;
 use crate::control::voice::TranscriptionProvider;
+use std::os::unix::fs::MetadataExt;
 
 fn account(provider: TranscriptionProvider) -> TranscriptionAccount {
     TranscriptionAccount {
@@ -18,6 +19,9 @@ fn a_transcription_account_is_saved_and_forgotten() {
     assert_eq!(store.load().unwrap(), None);
     let saved = account(TranscriptionProvider::Groq);
     store.save(Some(&saved)).unwrap();
+    // Whatever the umask, or the store would refuse its own folder.
+    let mode = std::fs::metadata(dir.path().join("state")).unwrap().mode();
+    assert_eq!(mode & 0o777, 0o700);
     assert_eq!(store.load().unwrap(), Some(saved));
     store.save(None).unwrap();
     assert_eq!(store.load().unwrap(), None);
@@ -26,7 +30,7 @@ fn a_transcription_account_is_saved_and_forgotten() {
 #[test]
 fn an_invalid_transcription_account_is_not_saved() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Transcriptions::isolated(dir.path().into());
+    let store = Transcriptions::isolated(dir.path().join("state"));
     let mut compatible = account(TranscriptionProvider::Compatible);
     compatible.address = Some("http://box.example/v1".into());
     assert!(store.save(Some(&compatible)).is_err());

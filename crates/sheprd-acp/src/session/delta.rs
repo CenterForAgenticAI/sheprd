@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 
 use sheprd_chat_protocol::{
-    Change, Cursor, DeltaSnapshot, EntryId, ServerMessage, Transcript, VERSION,
+    Change, Cursor, DeltaSnapshot, EntryId, EntryKind, ServerMessage, Transcript, VERSION,
+    directive::{self, Directive},
 };
 
 use super::{
@@ -40,6 +41,23 @@ impl EntrySeqs {
     pub(super) fn clear(&mut self) {
         self.updated.clear();
         self.truncated = None;
+    }
+
+    /// Replaying individual changes looks like live output to the client.
+    /// Check the assembled reply since a directive can span several chunks.
+    fn replays_interactions(&self, transcript: &Transcript, since: u64) -> bool {
+        transcript.entries.iter().any(|entry| {
+            let EntryKind::Agent { text } = &entry.kind else {
+                return false;
+            };
+            self.updated.get(&entry.id).is_some_and(|seq| *seq > since)
+                && text.lines().any(|line| {
+                    matches!(
+                        directive::line(line),
+                        Some(Directive::Interaction { .. } | Directive::Cue(_))
+                    )
+                })
+        })
     }
 
     /// Builds an entry-level [`DeltaSnapshot`] containing only entries created
@@ -92,7 +110,14 @@ impl<R: FnMut(Update)> Session<R> {
         let sent = match since {
             Some(since) if since.epoch == self.epoch && since.seq <= self.seq => {
                 let first = self.log.front().map_or(self.seq + 1, |(seq, _)| *seq);
-                if since.seq + 1 >= first && self.seq - since.seq <= CATCH_UP {
+                let in_log = since.seq + 1 >= first && self.seq - since.seq <= CATCH_UP;
+                let replay = in_log
+                    && (!delta
+                        || since.seq == self.seq
+                        || !self
+                            .entry_seqs
+                            .replays_interactions(&self.transcript, since.seq));
+                if replay {
                     let mut ok = true;
                     for (seq, change) in self.log.iter().filter(|(seq, _)| *seq > since.seq) {
                         let mut change = change.clone();

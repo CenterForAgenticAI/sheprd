@@ -1412,7 +1412,10 @@ averages, memory in gigabytes, free space on the volume holding the home
 directory, and uptime in its tooltip. With more than one host, each
 host row in the sidebar shows its own: right-aligned gauges after the name in
 compact layouts, and the sparkline and meter on a second line otherwise. This
-machine is read in process; each connected Linux or macOS remote host is read
+machine is read in process. On macOS, each local sample reads the home
+volume's available capacity for important usage, including space macOS can
+reclaim, falling back to ordinary free space when unavailable.
+Each connected Linux or macOS remote host is read
 every two seconds over its own SSH shell, kept open while the host is connected
 (`/proc` on Linux; `vm_stat` and a one-second `iostat` on macOS; `df -Pk
 "$HOME"` on both, with `/proc/uptime` on Linux and `kern.boottime` on macOS).
@@ -1983,9 +1986,22 @@ audio deduplication. Native playback and device-switch/unplug behavior require m
 
 ## Title Bar
 
-With Herdr's tab bar at the top (`ui.tab_bar_position = "top"`, the default),
-the tab row is the title bar, as in Chrome or Conductor, and the window draws
-no separate header. Strips along the top grow to the header's 34px. The
+**Settings → Tabs & panes → Layout → Header layout** places top tabs
+(`ui.tab_bar_position = "top"`, the default) independently of their style.
+**Two rows** (`header_layout = "two-rows"`) puts the window controls and
+current Git branch above a dedicated tab row. **One row**
+(`header_layout = "one-row"`, the default) puts tabs and window controls
+on the same row. Set it from a script with `sheprd config set header_layout
+two-rows` or `sheprd config set header_layout one-row`.
+
+In either layout a single attached chat with a composer puts its status,
+sharing and Context controls in the title bar. Use the arrow beside the
+status to reveal the chat name, As sent, layout, terminal and other controls;
+right-click there for the pane menu. Split panes and chats without a visible
+top tab strip keep their own headers. When Context shows the same PR, the
+one-row header omits the duplicate link and two rows keeps only its number.
+
+With **One row**, the window draws no separate header. Strips along the top grow to the header's 34px. The
 sidebar column starts with a row holding the traffic-light clearance, the
 sidebar toggle, and Back and Forward; with the sidebar collapsed to its rail or hidden, the leftmost
 group's strip leads with whatever clearance the column leaves and the toggle.
@@ -4549,7 +4565,9 @@ before it exits. The report has the version, platform, thread, panic message,
 source location, and a backtrace. The app also writes a `Sheprd panicked`
 error record to the log, naming the report, and waits up to two seconds for the
 log writer to save it. Release builds ship without debug symbols, so their
-backtraces are mostly addresses; the message and location are exact. On Windows
+backtraces are addresses; the message and location are exact, and the release's
+[kept symbols](../../scripts/release/README.md#crash-report-symbols) turn the
+addresses back into function names. On Windows
 it also writes a minidump, `crash-….dmp`, for a panic and for a crash Rust never
 sees, such as an access violation or a stack overflow (an unhandled-exception
 filter; `src/crash/windows.rs`). Such a crash gets a short `.txt` report with the
@@ -5985,7 +6003,13 @@ Agent, Tools, Window, and Help. Use **Tab** to switch tabs, **Pane** to move
 or resize panes, **View** to change themes, and **Terminal** to open a Herdr 2
 or tmux terminal in builds that include tmux. Turn on `features.qa_menu` to add QA.
 
-On Linux and Windows, the headings use the configured font and language.
+On Linux and Windows, **One row** with top tabs puts a **Menu** button
+beside the tabs. It opens the menus over the window, just like **F10**,
+without resizing the terminal. Sheprd's window buttons stay on the same
+row as the tabs. This does not replace an OS or window manager title bar.
+**Two rows** keeps the full in-window menu bar above the header.
+
+The headings use the configured font and language.
 When they no longer fit beside the window controls, **Menu** opens the list
 of headings instead.
 Hiding the sidebar leaves the bar visible. Set `show_menu_bar = false` to

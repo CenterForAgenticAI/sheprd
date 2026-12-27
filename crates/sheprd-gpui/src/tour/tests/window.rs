@@ -344,6 +344,7 @@ fn the_tour_never_covers_an_agents_card(cx: &mut gpui::TestAppContext) {
     use crate::agent_interactions::{
         BlockDirective, ChatEntrySync, InteractionStore, Presence, parse,
     };
+    use crate::chat::prepared::interactions::InteractionOrigin;
     let (view, cx) = window(1000., cx);
     // The tour is open when an agent asks for a one-time code.
     cx.update(|window, cx| {
@@ -365,7 +366,7 @@ fn the_tour_never_covers_an_agents_card(cx: &mut gpui::TestAppContext) {
                 workspace_root: None,
                 entry_id: sheprd_chat_protocol::EntryId(2),
                 revision: 1,
-                history: false,
+                origin: InteractionOrigin::Live,
                 presence: Presence::OtherApp,
                 interactions: &[card],
                 cues: &[],

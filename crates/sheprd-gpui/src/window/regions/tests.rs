@@ -129,12 +129,13 @@ fn draw(
     surface: &PaneSurfaceFrame,
     cx: &mut VisualTestContext,
 ) -> Vec<(Owner, [EntityId; 3])> {
-    view.update(cx, |view, _| {
+    view.update(cx, |view, cx| {
         let snapshot = view.live.snapshot.as_ref().unwrap();
         let mut surface = surface.clone();
         surface.boot_id = snapshot.boot_id.clone();
         surface.projection_revision = snapshot.revision;
         view.live.surface = Some(Arc::new(surface));
+        view.redraw_terminal(cx);
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     view.read_with(cx, |view, cx| {
@@ -152,10 +153,8 @@ fn draw(
     })
 }
 
-#[gpui::test]
-fn only_regions_whose_paint_changed_are_replaced(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(fixture_window);
-    let mut surface = PaneSurfaceFrame {
+fn split_surface() -> PaneSurfaceFrame {
+    PaneSurfaceFrame {
         boot_id: String::new(),
         projection_revision: 0,
         surface_revision: 1,
@@ -164,7 +163,35 @@ fn only_regions_whose_paint_changed_are_replaced(cx: &mut TestAppContext) {
         splits: vec![],
         popup: None,
         graphics: Default::default(),
-    };
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Paints(pub(super) std::cell::Cell<usize>);
+impl gpui::Global for Paints {}
+
+#[gpui::test]
+fn hosted_output_in_one_pane_only_renders_its_three_layers(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.hosted = true;
+        view
+    });
+    let mut surface = split_surface();
+    assert_eq!(draw(&view, &surface, cx).len(), 3);
+    cx.update(|_, cx| cx.set_global(Paints::default()));
+    surface.frame.cells[6].symbol = "x".into();
+    draw(&view, &surface, cx);
+    assert_eq!(
+        cx.update(|_, cx| cx.global::<Paints>().0.get()),
+        Layer::ALL.len()
+    );
+}
+
+#[gpui::test]
+fn only_regions_whose_paint_changed_are_replaced(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let mut surface = split_surface();
     let first = draw(&view, &surface, cx);
     let owners: Vec<_> = first.iter().map(|(owner, _)| owner.clone()).collect();
     assert_eq!(

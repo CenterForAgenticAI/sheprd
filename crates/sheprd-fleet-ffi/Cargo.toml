@@ -27,6 +27,7 @@ moonframe-diagram.workspace     = true
 p256.workspace                  = true
 serde.workspace                 = true
 sheprd-announcements.workspace  = true
+sheprd-chat-protocol.workspace  = true
 sheprd-credentials.workspace    = true
 serde_json.workspace            = true
 sheprd-relay-directory.workspace = true

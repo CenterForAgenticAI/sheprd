@@ -80,6 +80,7 @@ mod theme;
 mod undo_close;
 mod updates;
 pub(crate) mod watch;
+mod window_layout;
 mod worktrees;
 mod zen;
 
@@ -180,12 +181,13 @@ use std::{
     path::{Path, PathBuf},
 };
 pub use tab_labels::TabLabels;
-pub use tab_layout::TabLayoutMode;
+pub use tab_layout::{HeaderLayout, TabLayoutMode};
 pub use theme::Theme;
 pub(crate) use theme::ThemeName;
 pub(crate) use theme::mix;
 pub use undo_close::UndoCloseTab;
 pub use updates::{UpdateChannel, UpdatesConfig};
+pub use window_layout::WindowLayout;
 pub use zen::{Zen, ZenWidth};
 
 const DEFAULT_CONFIG: &str = include_str!("../config-gpui.example.toml");
@@ -255,6 +257,7 @@ pub struct Config {
     pub github: GitHubConfig,
     /// Where GitLab tokens pasted in the account menu are saved.
     pub gitlab: GitLabConfig,
+    pub header_layout: HeaderLayout,
     /// Lines of output each Herdr 2 terminal keeps to scroll back through.
     pub herdr_2_scrollback: usize,
     /// New tabs run in herdr-core (Herdr 2) rather than Herdr 1, for their
@@ -390,6 +393,7 @@ pub struct Config {
     /// Blank space around every terminal's cells.
     pub terminal_padding: Padding,
     pub theme: String,
+    pub traces: sheprd_traces::Settings,
     pub ui: FontConfig,
     pub undo_close_tab: UndoCloseTab,
     /// Keys the file names that this build does not know, sorted. They are
@@ -401,6 +405,8 @@ pub struct Config {
     pub usage: crate::usage::UsageConfig,
     /// Prefer XWayland for embedded browser tabs at Linux startup.
     pub use_xwayland: bool,
+    /// The built-in layouts the Moonframe window's switcher offers.
+    pub window_layouts: Vec<WindowLayout>,
     /// How linked worktrees are marked apart from their main checkout.
     pub worktrees: crate::worktree_identity::Worktrees,
     /// What Toggle Zen Mode does beyond hiding the chrome.
@@ -481,6 +487,7 @@ impl Default for Config {
             focus_follows_mouse: true,
             github: GitHubConfig::default(),
             gitlab: GitLabConfig::default(),
+            header_layout: HeaderLayout::default(),
             herdr_2_scrollback: HERDR_2_SCROLLBACK,
             herdr_2_terminals: false,
             icon_font_missing: false,
@@ -550,12 +557,14 @@ impl Default for Config {
             terminal_backend: TerminalBackend::Herdr,
             terminal_padding: Padding::default(),
             theme: "Default".into(), // i18n: data
+            traces: sheprd_traces::Settings::default(),
             ui: font(ui, 12.0),
             undo_close_tab: UndoCloseTab::default(),
             unknown_keys: Vec::new(),
             updates: UpdatesConfig::default(),
             usage: crate::usage::UsageConfig::default(),
             use_xwayland: false,
+            window_layouts: WindowLayout::DEFAULT.to_vec(),
             worktrees: crate::worktree_identity::Worktrees::default(),
             zen: Zen::default(),
             // keep-sorted end
@@ -715,6 +724,7 @@ impl Config {
     fn parse_layers<'a>(texts: impl IntoIterator<Item = &'a str>, base: &Daemon) -> Result<Self> {
         let mut value = Self::merged(texts)?;
         features::rename_legacy_keys(&mut value);
+        features::offer_layouts_with_moonframe(&mut value);
         let mut unknown_keys = Vec::new();
         let mut settings: Settings = serde_ignored::deserialize(value, |path| {
             unknown_keys.push(path.to_string());
@@ -778,6 +788,7 @@ impl Config {
         config.github = settings.github;
         config.azure_devops = settings.azure_devops;
         config.gitlab = settings.gitlab;
+        config.header_layout = settings.header_layout;
         #[cfg(feature = "reviews")]
         {
             let reviews = settings.reviews.take().unwrap_or_else(|| {
@@ -917,6 +928,9 @@ impl Config {
         config.edge_rail = settings.edge_rail.unwrap_or(legacy_rail);
         config.zen = settings.zen.try_into()?;
         config.undo_close_tab = settings.undo_close_tab.try_into()?;
+        if let Some(layouts) = settings.window_layouts {
+            config.window_layouts = layouts;
+        }
         config.worktrees = settings.worktrees.resolve()?;
         settings.backdrop.validate()?;
         config.backdrop = settings.backdrop;
@@ -924,6 +938,7 @@ impl Config {
         config.contrast = settings.contrast;
         config.agents_placement = settings.agents_placement;
         config.agent_skill = settings.agent_skill;
+        config.traces = settings.traces;
         config.usage = settings.usage;
         config.use_xwayland = settings.use_xwayland;
         config.option_as_alt = settings.option_as_alt;

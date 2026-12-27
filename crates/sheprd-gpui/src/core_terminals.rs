@@ -911,8 +911,10 @@ impl SheprdWindow {
             self.hear_core_agents(cx);
             cx.notify();
         }
-        if self.config.features.moonframe_layouts && self.poll_core_previews(cx) {
-            cx.notify();
+        // Only the hosted state feed reads preview text. It publishes the
+        // latest revision on its own clock, without dirtying native views.
+        if self.hosted && self.config.features.moonframe_layouts && self.poll_core_previews(cx) {
+            crate::redraw::count(cx, "update.terminal_preview");
         }
         if let Some(view) = fallback {
             let cwd = self

@@ -36,7 +36,7 @@ fn a_proxy_printing_the_proof_lines_confirms_nothing() {
         .args(["-o", "UserKnownHostsFile=/dev/null", "-o"])
         .arg(format!("ProxyCommand={}", proxy.display()))
         .args(["--", "proxied.invalid", "true"]);
-    assert!(!proven(&mut command, &log).unwrap());
+    assert_ne!(proven(&mut command, &log).unwrap(), HostKeyProof::Proven);
     // What the proxy printed went to stderr, none of it to the log.
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(!logged.contains("SSH2_MSG_NEWKEYS received"), "{logged}");
@@ -61,10 +61,33 @@ fn a_completed_exchange_logged_through_the_log_file_confirms() {
         let _ = std::fs::remove_file(&log);
         let mut command = crate::environment::command(fake.to_str().unwrap());
         command.arg("-E").arg(&log);
-        proven(&mut command, &log).unwrap()
+        proven(&mut command, &log).unwrap() == HostKeyProof::Proven
     };
     assert!(logging(Some(LOGGED)));
     let refused = format!("{LOGGED}Host key verification failed.\n");
     assert!(!logging(Some(&refused)));
     assert!(!logging(None));
+}
+
+/// A proxy that says macOS refused it the local network leaves the key
+/// unproven for that reason, which the app shows rather than no route.
+#[test]
+fn a_proxy_refused_the_local_network_says_so() {
+    let scratch = tempfile::tempdir().unwrap();
+    let log = scratch.path().join("ssh.log");
+    let proxy = scratch.path().join("proxy");
+    let line = crate::relay_host::LOCAL_NETWORK_REFUSED;
+    script(&proxy, &format!("echo '{line}' >&2\nexit 1\n"));
+    let mut command = crate::environment::command("ssh");
+    command
+        .arg("-E")
+        .arg(&log)
+        .args(["-F", "/dev/null", "-o", "BatchMode=yes"])
+        .args(["-o", "UserKnownHostsFile=/dev/null", "-o"])
+        .arg(format!("ProxyCommand={}", proxy.display()))
+        .args(["--", "proxied.invalid", "true"]);
+    assert_eq!(
+        proven(&mut command, &log).unwrap(),
+        HostKeyProof::Unproven(SshFailure::LocalNetworkDenied)
+    );
 }

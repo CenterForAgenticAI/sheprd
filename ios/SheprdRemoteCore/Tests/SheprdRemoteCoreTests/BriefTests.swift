@@ -18,8 +18,13 @@ struct BriefTests {
         #expect(home.origin(of: "child")?.chat == parent)
         #expect(home.origin(of: "child")?.direct == true)
         #expect(home.origin(of: "p") == nil)
+        #expect(home.unlistedCreator(of: "child") == nil)
+        #expect(home.unlistedCreator(of: "p") == nil)
         home.workspaces[1].chats[0].labelTarget = "root"
         #expect(home.origin(of: "child") == nil)
+        #expect(home.unlistedCreator(of: "child") == "another chat")
+        home.workspaces[0].chats[0].creatorTitle = "Plan the release"
+        #expect(home.unlistedCreator(of: "child") == "Plan the release")
         home.workspaces[0].chats[0].creator = nil
         #expect(home.origin(of: "child")?.direct == false)
         home.workspaces[0].chats[0].labelTarget = "root"

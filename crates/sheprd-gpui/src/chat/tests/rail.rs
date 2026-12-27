@@ -14,6 +14,7 @@ fn activity(call: &str, kind: ActivityKind, stoppable: bool) -> Activity {
         call_id: call.into(),
         detail: Some("Compiling".into()),
         finished_ms: None,
+        hidden_steps: Vec::new(),
         kind,
         label: "npm run dev".into(),
         started_ms: now_ms().saturating_sub(65_000),
@@ -645,12 +646,16 @@ fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
     prompted_detail.run.input = Some(sheprd_automation::report::RunInput::pr_pane("w1:p1"));
     let prompted_summary = prompted_detail.run.clone();
     let status = AutoStatus {
+        webhook_chats: Vec::new(),
+        receiving: false,
         protocol: PROTOCOL,
         version: "0.1.0".into(),
         daemon: Daemon::default(),
         caps: HostCaps::default(),
         today: Tokens::default(),
         repos: vec!["/work/sheprd".into()],
+        connected: Vec::new(),
+        webhooks: Vec::new(),
         scripts: vec![
             ScriptStatus {
                 path: "/work/sheprd/.herdr/automations/security-check.luau".into(),
