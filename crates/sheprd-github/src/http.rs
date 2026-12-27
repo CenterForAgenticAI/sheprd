@@ -470,7 +470,9 @@ fn post(
     deadline: Instant,
     cooldown: &mut Option<Duration>,
 ) -> Result<(Value, log::Exchange)> {
-    crate::idle::mark_used(&token.token);
+    if context != crate::idle::ORGANIZATIONS {
+        crate::idle::mark_used(&token.token);
+    }
     let payload = serde_json::json!({"query":query,"variables":variables});
     if let Some(transport) = crate::transport::transport() {
         let started = Instant::now();

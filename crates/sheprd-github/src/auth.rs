@@ -632,6 +632,16 @@ impl Auth {
         self.connected() && self.idle.unused(now)
     }
 
+    /// [`Self::unused`], asking again for requests sent since the last poll.
+    /// False when that cannot be read, as signing out cannot be undone.
+    pub fn still_unused(&self, now: Instant) -> bool {
+        self.unused(now)
+            && self
+                .profile
+                .as_ref()
+                .is_some_and(|profile| crate::idle::is_used(&profile.token) == Some(false))
+    }
+
     pub fn quota(&self) -> Option<crate::quota::Quota> {
         self.quota.filter(|_| self.quota_credential_current())
     }

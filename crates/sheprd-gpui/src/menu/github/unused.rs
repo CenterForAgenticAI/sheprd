@@ -63,7 +63,8 @@ impl SheprdWindow {
         confirmed: &[UnusedSignIn],
         cx: &mut Context<Self>,
     ) {
-        let unused = self.unused_github_sign_ins(Instant::now());
+        let now = Instant::now();
+        let unused = self.unused_github_sign_ins(now);
         let mut count = 0usize;
         for entry in confirmed.iter().filter(|entry| unused.contains(entry)) {
             let auth = match &entry.sign_in {
@@ -75,7 +76,7 @@ impl SheprdWindow {
                     .find(|account| &account.id == id)
                     .map(|account| &mut account.auth),
             };
-            if let Some(auth) = auth {
+            if let Some(auth) = auth.filter(|auth| auth.still_unused(now)) {
                 auth.sign_out();
                 count += 1;
             }
