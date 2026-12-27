@@ -88,6 +88,9 @@ chat-files-copying = 正在拷贝文件，请等待附件就绪后再发送
 chat-prompt-too-long = 提示词超出了智能体接受的长度
 chat-select-less = 请减少要拷贝的文字
 chat-start-failed = 启动聊天失败：{ $error }
+chat-start-silent = { $agent } 未启动
+chat-start-silent-detail = 标签页中没有出现聊天。重试会打开新标签页。
+chat-start-retry = 重试
 chat-convert-failed = 未能将智能体移入聊天：{ $error }
 
 chat-input-awaiting-fit = 点击以适配智能体输入区

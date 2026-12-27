@@ -211,6 +211,7 @@ fn pr_review(
 pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
         HostCommand::List => HostOp::List,
+        HostCommand::Calls => HostOp::Calls,
         HostCommand::Select(id) => HostOp::Select { id },
         HostCommand::Mute { host, muted } => HostOp::Mute { host, muted },
         HostCommand::Pause { host, paused } => HostOp::Pause { host, paused },
@@ -226,6 +227,16 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
         Response::Host {
             reply: Reply::Hosts { hosts },
         } => Output::data(text::hosts(&hosts), &hosts),
+        Response::Host {
+            reply: Reply::Calls { hosts },
+        } => {
+            let output = Output::data(text::calls(&hosts), &hosts)?;
+            Ok(if hosts.is_empty() {
+                output.nothing()
+            } else {
+                output
+            })
+        }
         Response::Host {
             reply: Reply::Update { host, latest, note },
         } => {

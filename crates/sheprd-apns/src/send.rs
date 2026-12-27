@@ -16,7 +16,13 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls::{ClientConfig, RootCertStore, crypto::ring, pki_types::ServerName};
 use secrecy::ExposeSecret as _;
 use serde::{Deserialize, Serialize};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{net::TcpStream, sync::Mutex};
 use tokio_rustls::TlsConnector;
 
@@ -169,6 +175,8 @@ pub(crate) fn request(
 pub struct Sender {
     config: Config,
     connection: Mutex<Option<SendRequest<Full<Bytes>>>>,
+    /// Requests sent again on a fresh connection.
+    retries: Arc<AtomicU64>,
     tls: Arc<ClientConfig>,
     token: ProviderToken,
 }
@@ -184,6 +192,7 @@ impl Sender {
         Ok(Self {
             config,
             connection: Mutex::new(None),
+            retries: Arc::default(),
             tls: Arc::new(tls),
             token,
         })
@@ -192,6 +201,12 @@ impl Sender {
     /// The credentials it sends with: its topic, team, key id, and host.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Counts the requests sent again within one push, for whoever watches
+    /// it; it only goes up.
+    pub fn retries(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.retries)
     }
 
     /// Sends `push` to `token` at `now_s`, within ten seconds.
@@ -207,7 +222,10 @@ impl Sender {
                 match send_on(&mut sender, request).await {
                     Ok(response) => return read(response).await,
                     Err(error) if fresh => return Err(error),
-                    Err(_) => fresh = true,
+                    Err(_) => {
+                        self.retries.fetch_add(1, Ordering::Relaxed);
+                        fresh = true;
+                    }
                 }
             }
         };

@@ -26,7 +26,7 @@ pub(super) enum Mark {
 
 /// `mark` in its box. `id` names its animation.
 pub(super) fn mark(mark: Mark, id: impl Into<ElementId>, theme: &Theme) -> AnyElement {
-    let hues = super::Hues::of(theme);
+    let hues = crate::chat::view::rail::Hues::of(theme);
     let slot = div()
         .flex_none()
         .size(px(MARK))
@@ -67,7 +67,9 @@ pub(super) fn icon(path: &'static str, size: f32, color: u32) -> Svg {
 fn dots(color: u32, id: impl Into<ElementId>) -> impl IntoElement {
     div().flex_none().size(px(MARK)).relative().with_animation(
         id,
-        Animation::new(crate::motion::duration(Duration::from_millis(1300))).repeat(),
+        Animation::new(crate::motion::duration(Duration::from_millis(1300)))
+            .repeat()
+            .with_max_fps(crate::mark_layer::MAX_FPS),
         move |grid, time| {
             let round = (0..16).filter(|dot| ![0, 3, 12, 15].contains(dot));
             grid.children(round.map(|dot| {
@@ -91,7 +93,7 @@ pub(super) fn checks_bar(
     id: impl Into<ElementId>,
     theme: &Theme,
 ) -> Div {
-    let hues = super::Hues::of(theme);
+    let hues = crate::chat::view::rail::Hues::of(theme);
     let part = |count: usize| {
         div()
             .h_full()
@@ -118,7 +120,8 @@ pub(super) fn checks_bar(
                         div().size_full().with_animation(
                             id,
                             Animation::new(crate::motion::duration(Duration::from_millis(900)))
-                                .repeat(),
+                                .repeat()
+                                .with_max_fps(crate::mark_layer::MAX_FPS),
                             move |track, time| track.child(stripes(hues.yellow, time)),
                         ),
                     ),

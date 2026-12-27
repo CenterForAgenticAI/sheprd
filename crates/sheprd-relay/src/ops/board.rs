@@ -312,30 +312,3 @@ pub fn same_origin(headers: &HeaderMap) -> bool {
     origin_host
         .is_some_and(|origin_host| !host.is_empty() && origin_host.eq_ignore_ascii_case(host))
 }
-
-/// Checks a scrape's `Authorization: Bearer` token with `matches`, counting
-/// tries per `caller` in `lockout` as the login does: three wrong ones block
-/// it for 15 minutes, unchecked, so a token cannot be guessed at the port's
-/// speed. `Err` is the status to answer with.
-pub fn bearer(
-    lockout: &Lockout,
-    caller: IpAddr,
-    headers: &HeaderMap,
-    matches: impl FnOnce(&[u8]) -> bool,
-) -> Result<(), StatusCode> {
-    let now = Instant::now();
-    if let Verdict::Blocked(_) = lockout.attempt(caller, now) {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    let given = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .unwrap_or_default();
-    // `attempt` counted this try as wrong; a right one clears it.
-    if !matches(given.as_bytes()) {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    lockout.succeed(caller);
-    Ok(())
-}

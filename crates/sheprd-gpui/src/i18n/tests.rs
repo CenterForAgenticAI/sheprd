@@ -7,4 +7,5 @@ mod leak;
 mod locale;
 mod macros;
 mod messages;
+mod ru;
 mod zh_hans;

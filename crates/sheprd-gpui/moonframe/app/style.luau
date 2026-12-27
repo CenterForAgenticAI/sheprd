@@ -26,6 +26,9 @@ return style {
 		-- The Details title's project-weight pill.
 		[".details-size"] = { background = "muted", color = "muted-foreground", radius = 999, padding = { 1, 6 }, size = "small", weight = "semibold" },
 		[".status-item:hover"] = { opacity = 0.75 },
+		-- The Agent View header's crumbs, their card and list (mods/crumbs).
+		[".sheprd-crumb-menu"] = { padding = 0, radius = 12 },
+		[".sheprd-crumb-item:hover"] = { background = "secondary" },
 		[".sheprd-link:hover"] = { opacity = 0.75 },
 		-- The device footer and its sheet, as Sheprd's own answer the pointer.
 		[".sheprd-device-picker:hover"] = { background = "secondary" },

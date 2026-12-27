@@ -83,12 +83,12 @@ lint:
     cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
     cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
 
-test:
-    cargo test --locked --workspace
-    cargo test --locked --workspace --all-features
+# Nextest gives each test a process. Cargo runs the doctests separately.
+test: nextest
+    cargo test --locked --workspace --doc
+    cargo test --locked --workspace --all-features --doc
 
-# The same suites under cargo-nextest, a process per test (see .config/nextest.toml).
-# Doctests do not run here; `just test` remains the CI gate.
+# Run just the nextest suites, optionally filtered.
 nextest *args:
     cargo nextest run --locked --workspace {{args}}
     cargo nextest run --locked --workspace --all-features {{args}}

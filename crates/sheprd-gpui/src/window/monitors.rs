@@ -49,6 +49,29 @@ impl SheprdWindow {
         changed
     }
 
+    pub(super) fn poll_system_load(&mut self, cx: &mut Context<Self>) {
+        if self.update_system_load() {
+            self.load_changed(cx);
+        }
+    }
+
+    pub(crate) fn load_changed(&self, cx: &mut Context<Self>) {
+        // These screens also use readings in the body or to rank hosts.
+        if !self.hosted
+            || self.devices_overview_open()
+            || self.overview_shown()
+            || self.dispatch_sampling()
+            || self.orchestrator_sampling
+            || self.menu.page.is_some()
+        {
+            crate::redraw::count(cx, "request.load_window");
+            cx.notify();
+        } else {
+            crate::redraw::count(cx, "request.load_regions");
+            cx.emit(crate::redraw::LoadChanged);
+        }
+    }
+
     /// CPU, memory, GPU and disk space are sampled for every enabled host,
     /// while they are shown, recorded for the capacity history, a Devices
     /// overview is open, or a host picker ranks hosts by them.

@@ -282,6 +282,7 @@ struct ChatScreen: View {
         .onDisappear {
             if !expandedMachine { machineStream.recording.stop() }
             observer.detach()
+            ChatVideos.shared.leave(key)
             if let store { model.fleet.closeChat(store) }
             nearby.stop()
         }

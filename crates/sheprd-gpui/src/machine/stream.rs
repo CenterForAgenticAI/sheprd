@@ -72,9 +72,37 @@ pub(crate) struct StreamSnapshot {
     pub(crate) frame: Option<Arc<StreamFrame>>,
 }
 
-struct ViewerLease {
-    spec: StreamSpec,
-    expires_at: Instant,
+/// A phone consumes the stream without a desktop surface. Desktop viewers
+/// keep only a weak handle so a stream never keeps a window alive.
+pub(crate) struct ViewerLease {
+    pub(crate) spec: StreamSpec,
+    pub(crate) expires_at: Instant,
+    pub(crate) surface: Option<gpui::WeakEntity<crate::window::SurfaceSignal>>,
+}
+
+pub(crate) fn redraw_viewers(
+    cx: &mut App,
+    source: &'static str,
+    viewers: impl FnOnce(&App) -> Option<&HashMap<String, ViewerLease>>,
+) {
+    let Some(viewers) = viewers(cx) else { return };
+    let now = Instant::now();
+    let mut targets = Vec::new();
+    for lease in viewers.values() {
+        if lease.expires_at > now
+            && let Some(surface) = lease.surface.as_ref().and_then(|weak| weak.upgrade())
+            && !targets.contains(&surface.entity_id())
+        {
+            targets.push(surface.entity_id());
+        }
+    }
+    if targets.is_empty() {
+        crate::redraw::count(cx, "skip.stream");
+    }
+    for id in targets {
+        crate::redraw::count(cx, source);
+        cx.notify(id);
+    }
 }
 
 struct SharedState {
@@ -191,6 +219,9 @@ struct MachineStream {
 pub(crate) struct StreamHub {
     streams: HashMap<String, MachineStream>,
     unsupported: HashMap<String, Option<Instant>>,
+    /// Machines tests treat as running; opening their stream fails.
+    #[cfg(test)]
+    running: Vec<String>,
 }
 
 impl Global for StreamHub {}
@@ -221,6 +252,18 @@ pub(crate) fn reset_capability(name: &str, cx: &mut App) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn running(name: &super::Name, _cx: &App) -> bool {
+    #[cfg(test)]
+    if _cx
+        .try_global::<StreamHub>()
+        .is_some_and(|hub| hub.running.iter().any(|running| running == name.as_str()))
+    {
+        return true;
+    }
+    super::status(name) == super::Status::Running
+}
+
 /// Registers or refreshes a viewer lease on local VM `name`, starting or
 /// reconfiguring the shared guest push stream as needed, and returns the
 /// latest stream snapshot.
@@ -229,6 +272,7 @@ pub(crate) fn subscribe(
     name: &str,
     spec: StreamSpec,
     ttl: Duration,
+    surface: Option<gpui::WeakEntity<crate::window::SurfaceSignal>>,
     cx: &mut App,
 ) -> StreamSnapshot {
     let spec = StreamSpec::new(spec.width, spec.quality, spec.max_fps);
@@ -237,7 +281,7 @@ pub(crate) fn subscribe(
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (viewer_id, name, spec, expires_at, cx);
+        let _ = (viewer_id, name, spec, expires_at, surface, cx);
         StreamSnapshot {
             status: StreamStatus::Unsupported,
             frame: None,
@@ -262,7 +306,7 @@ pub(crate) fn subscribe(
                 frame: None,
             };
         };
-        if super::status(&parsed_name) != super::Status::Running {
+        if !running(&parsed_name, cx) {
             return StreamSnapshot {
                 status: StreamStatus::Stopped,
                 frame: None,
@@ -274,9 +318,14 @@ pub(crate) fn subscribe(
         let mut need_spawn: Option<(Arc<SharedState>, StreamSpec)> = None;
         let snapshot = if let Some(entry) = hub.streams.get_mut(name) {
             entry.viewers.retain(|_, lease| lease.expires_at > now);
-            entry
-                .viewers
-                .insert(viewer_id.to_owned(), ViewerLease { spec, expires_at });
+            entry.viewers.insert(
+                viewer_id.to_owned(),
+                ViewerLease {
+                    spec,
+                    expires_at,
+                    surface,
+                },
+            );
             let max_expiry = entry
                 .viewers
                 .values()
@@ -323,7 +372,14 @@ pub(crate) fn subscribe(
         } else {
             let shared = Arc::new(SharedState::new(spec, expires_at));
             let mut viewers = HashMap::new();
-            viewers.insert(viewer_id.to_owned(), ViewerLease { spec, expires_at });
+            viewers.insert(
+                viewer_id.to_owned(),
+                ViewerLease {
+                    spec,
+                    expires_at,
+                    surface,
+                },
+            );
             let snap = shared.snapshot();
             hub.streams.insert(
                 name.to_owned(),
@@ -388,6 +444,7 @@ pub(crate) fn touch_remote_frame(
         name,
         StreamSpec::new(width, quality, 6),
         Duration::from_secs(10),
+        None,
         cx,
     );
     if snap.status == StreamStatus::Streaming {
@@ -412,12 +469,20 @@ fn spawn_macos_stream(
     let connecting = super::vm::connect_agent(&name, wire::PORT, cx);
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
+        let source = Arc::downgrade(&shared);
+        let wake_viewers = |cx: &mut App| {
+            redraw_viewers(cx, "request.vm_stream", |cx| {
+                let stream = cx.try_global::<StreamHub>()?.streams.get(name.as_str())?;
+                std::sync::Weak::ptr_eq(&source, &Arc::downgrade(&stream.shared))
+                    .then_some(&stream.viewers)
+            });
+        };
         let fd = match connecting.await {
             Ok(fd) => fd,
             Err(error) => {
                 *shared.status.lock().unwrap_or_else(PoisonError::into_inner) =
                     StreamStatus::Failed(error.to_string());
-                cx.update(|cx| cx.refresh_windows());
+                cx.update(wake_viewers);
                 return;
             }
         };
@@ -438,7 +503,7 @@ fn spawn_macos_stream(
             .await
         {
             wake_rx = rx;
-            cx.update(|cx| cx.refresh_windows());
+            cx.update(wake_viewers);
         }
     })
     .detach();
@@ -721,4 +786,4 @@ fn set_status(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

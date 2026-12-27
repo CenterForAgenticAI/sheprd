@@ -12,6 +12,7 @@ fn takes_the_required_paths_and_defaults_to_loopback() {
     assert_eq!(options.backend, Backend::Memory);
     assert!(options.listen.ip().is_loopback());
     assert!(!options.behind_proxy);
+    assert_eq!(options.metrics, None);
 }
 
 #[test]
@@ -20,6 +21,8 @@ fn takes_every_option() {
         "--behind-proxy",
         "--listen",
         "0.0.0.0:9000",
+        "--metrics",
+        "127.0.0.1:9090",
         "--secrets",
         "/s",
         "--store",
@@ -28,6 +31,7 @@ fn takes_every_option() {
     .unwrap()
     .unwrap();
     assert!(options.behind_proxy);
+    assert_eq!(options.metrics, Some("127.0.0.1:9090".parse().unwrap()));
     assert_eq!(options.backend, Backend::Sqlite(PathBuf::from("/d")));
     assert_eq!(
         options.listen,
@@ -48,6 +52,9 @@ fn bad_arguments_are_refused() {
         &["--secrets"],
         &["--nope"],
         &["--secrets", "/s", "--listen", "here"],
+        // It asks for no token, so only this machine may reach it.
+        &["--secrets", "/s", "--metrics", "0.0.0.0:9090"],
+        &["--secrets", "/s", "--metrics", "10.0.0.2:9090"],
         &["--secrets", "/s", "--store", "redis"],
         &["--secrets", "/s", "--store", "sqlite:"],
         &["--secrets", "/s", "--store", "memory:/d"],

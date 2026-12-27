@@ -161,6 +161,26 @@ fn bad_values_are_refused_with_their_name() {
 }
 
 #[test]
+fn a_metrics_token_in_its_variable_is_not_replaced_from_the_file() {
+    let dir = std::env::temp_dir().join(format!("sheprd-relay-token-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("metrics-token");
+    std::fs::write(&file, "a token kept in a file\n").unwrap();
+    let path = file.to_str().unwrap();
+    let from_file = [("RELAY_METRICS_TOKEN_FILE", path)];
+    let options = parse(&[], &from_file).unwrap().unwrap();
+    assert_eq!(options.metrics_token_file.as_deref(), Some(file.as_path()));
+    assert!(!options.metrics_unauthenticated);
+    let both = [
+        ("RELAY_METRICS_TOKEN_FILE", path),
+        ("RELAY_METRICS_TOKEN", "a token in a variable"),
+    ];
+    let options = parse(&[], &both).unwrap().unwrap();
+    assert_eq!(options.metrics_token_file, None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn help_asks_for_usage() {
     assert!(parse(&["--help"], &[]).unwrap().is_none());
 }

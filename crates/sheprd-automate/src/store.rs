@@ -137,6 +137,7 @@ impl Store {
             .open(path)
             .map_err(crate::Error::io(path))?;
         let mut connection = Connection::open(path)?;
+        sheprd_client::profile_sql!(connection, "automations", false);
         wal::configure_read_write(&mut connection)?;
         // Fast path: already at SCHEMA_VERSION; verify WAL without taking a write lock.
         match read_schema_version(&connection) {
@@ -175,6 +176,7 @@ impl Store {
             }
             Err(error) => return Err(error.into()),
         };
+        sheprd_client::profile_sql!(connection, "automations", true);
         wal::configure_read_only(&mut connection)?;
         match read_schema_version(&connection)? {
             Some(SCHEMA_VERSION) => Ok(Some(Self { connection })),

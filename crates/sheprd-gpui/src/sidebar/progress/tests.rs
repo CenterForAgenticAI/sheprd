@@ -1,5 +1,6 @@
 use super::*;
 use core::prelude::v1::test;
+use gpui::TestAppContext;
 
 #[test]
 fn the_filled_share_follows_the_state() {
@@ -60,4 +61,22 @@ fn a_busy_segment_sweeps_the_track_from_where_it_rests() {
 fn a_busy_ring_turns_within_one_round() {
     let turn = turned();
     assert!((0. ..1.).contains(&turn));
+}
+
+/// On a 250 Hz display for 200 ms, a mark moves at the shared rate, not once
+/// for each of the 50 frames.
+#[gpui::test]
+fn repeating_marks_render_at_a_capped_rate(cx: &mut TestAppContext) {
+    let marks: [fn() -> AnyElement; 2] = [
+        || swept("w1", "bar", div().size(px(4.))),
+        || {
+            let config = crate::config::Config::default();
+            super::super::row::removing_dot("removing", &config.ui, &Theme::default())
+                .into_any_element()
+        },
+    ];
+    for draw in marks {
+        let renders = crate::sidebar::layout_tests::mark_renders(draw, cx);
+        assert!((2..=8).contains(&renders), "{renders} renders");
+    }
 }

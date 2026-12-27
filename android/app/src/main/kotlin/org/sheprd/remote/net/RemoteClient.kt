@@ -45,6 +45,7 @@ import org.sheprd.model.Home
 import org.sheprd.model.ChatInbox
 import org.sheprd.model.InstallLink
 import org.sheprd.model.LabelEdit
+import org.sheprd.model.ByteRange
 import org.sheprd.model.ChatVideoRequest
 import org.sheprd.model.LibraryCursor
 import org.sheprd.model.LibraryItem
@@ -335,6 +336,37 @@ class RemoteClient(
             LibraryItem.decode(SheprdJson.parseToJsonElement(text))
         } catch (e: RemoteStatusException) {
             if (e.statusCode == 404) null else throw e
+        }
+    }
+
+    /**
+     * The bytes from [start], [count] of them, of a video at [path], and the
+     * file's whole size. Null from a computer too old to send a part, without
+     * taking the whole file from it. Blocks, as a player's own thread waits.
+     */
+    fun videoPart(path: VideoPath, start: Long, count: Int, bearer: String): Pair<ByteArray, Long>? {
+        val route = when (path) {
+            is VideoPath.Library -> "/api/v2/library/${seg(path.id)}/file"
+            is VideoPath.Shared -> "/api/v2/files/${seg(path.id)}"
+        }
+        val req = Request.Builder().url(origin + route)
+            .header("Authorization", "Bearer $bearer")
+            .header("Range", "bytes=$start-${start + count - 1}")
+            // Compressed, a part would not be the bytes asked for.
+            .header("Accept-Encoding", "identity")
+            .build()
+        client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build().newCall(req).execute().use { res ->
+            if (res.code == 200) return null
+            if (res.code == 404 || res.code == 410) throw RemoteStatusException(res.code, "This video is no longer on the computer.")
+            val part = res.header("Content-Range")?.let(ByteRange::parse)
+            if (res.code != 206 || part == null || part.start != start) {
+                throw RemoteStatusException(res.code, "The computer couldn’t send this video (HTTP ${res.code}).")
+            }
+            val length = part.last - part.start + 1
+            if (length > count) throw IOException("More of the video than asked for")
+            val bytes = (res.body ?: throw IOException("Empty response body")).bytes()
+            if (bytes.size.toLong() != length) throw IOException("The video was cut short")
+            return bytes to part.total
         }
     }
 
@@ -999,4 +1031,10 @@ internal fun OkHttpClient.Builder.jsonRequest(
         override fun contentLength() = bytes.size.toLong()
         override fun writeTo(sink: okio.BufferedSink) { sink.write(bytes) }
     }).build()
+}
+
+/** Where a computer keeps a video the phone plays. */
+sealed interface VideoPath {
+    data class Library(val id: String) : VideoPath
+    data class Shared(val id: String) : VideoPath
 }

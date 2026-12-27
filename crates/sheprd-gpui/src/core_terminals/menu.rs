@@ -45,7 +45,7 @@ impl Target {
 pub(crate) enum Action {
     NewTab,
     Rename,
-    /// Stars or unstars the pane's agent on its host (`agent_favorites`).
+    /// Stars or unstars the pane's or tab's agent on its host (`agent_favorites`).
     Favorite {
         favorite: bool,
     },
@@ -138,6 +138,7 @@ impl SheprdWindow {
         match target {
             Target::Tab(tab) => {
                 let mut actions = vec![Action::NewTab, Action::Rename];
+                actions.extend(self.core_favorite_action(target));
                 if !self.core_tab_moves(*tab, cx).is_empty() {
                     actions.push(Action::MoveToWorkspace);
                 }
@@ -153,11 +154,7 @@ impl SheprdWindow {
                 if !shown.observe {
                     actions.push(Action::Rename);
                 }
-                if let Some(star) = self.core_pane_favorite(target.tab(), terminal) {
-                    actions.push(Action::Favorite {
-                        favorite: star.favorite,
-                    });
-                }
+                actions.extend(self.core_favorite_action(target));
                 if !shown.observe {
                     actions.extend([Action::SplitRight, Action::SplitDown]);
                 }
@@ -178,6 +175,21 @@ impl SheprdWindow {
                 actions
             }
         }
+    }
+
+    /// The agent `target`'s menu stars, if it runs one.
+    fn core_starred(&self, target: &Target) -> Option<crate::agent_favorites::Starred> {
+        match target {
+            Target::Tab(tab) => self.core_tab_favorite(*tab),
+            Target::Pane { tab, terminal } => self.core_pane_favorite(*tab, terminal),
+        }
+    }
+
+    /// The row that stars or unstars `target`'s agent, if it runs one.
+    fn core_favorite_action(&self, target: &Target) -> Option<Action> {
+        self.core_starred(target).map(|star| Action::Favorite {
+            favorite: star.favorite,
+        })
     }
 
     /// Opens the menu of `target` at `anchor`, as a right-click on a
@@ -210,22 +222,19 @@ impl SheprdWindow {
     }
 
     /// [`Self::core_menu_actions`] of one of the Herdr desktop app's tabs:
-    /// muting and closing the tab, which only hides it, and favoriting,
-    /// zooming, and looking into a pane.
+    /// favoriting, muting, and closing the tab, which only hides it, and
+    /// favoriting, zooming, and looking into a pane.
     fn herdr_app_menu_actions(&self, target: &Target, cx: &App) -> Vec<Action> {
         let tab = target.tab();
         let mut actions = Vec::new();
         match target {
             Target::Tab(_) => {
+                actions.extend(self.core_favorite_action(target));
                 actions.push(Action::Mute(self.core_mute_row(tab, cx)));
                 actions.push(Action::Close);
             }
             Target::Pane { terminal, .. } => {
-                if let Some(star) = self.core_pane_favorite(tab, terminal) {
-                    actions.push(Action::Favorite {
-                        favorite: star.favorite,
-                    });
-                }
+                actions.extend(self.core_favorite_action(target));
                 if let Some(shown) = self.core_terminals.tabs.get(&tab)
                     && shown.panes.count() > 1
                 {
@@ -316,13 +325,13 @@ impl SheprdWindow {
         match (action.clone(), target) {
             (Action::NewTab, _) => self.new_core_terminal(window, cx),
             (Action::Mute(row), _) => self.apply_core_mute_row(tab, row, cx),
-            (Action::Favorite { .. }, Target::Pane { terminal, .. }) => {
-                if let Some(star) = self.core_pane_favorite(tab, &terminal) {
+            (Action::Favorite { favorite }, target) => {
+                if let Some(star) = self.core_starred(&target) {
                     crate::agent_favorites::AgentFavorites::set(
                         cx,
                         &star.endpoint,
                         star.key,
-                        !star.favorite,
+                        !favorite,
                     );
                 }
             }

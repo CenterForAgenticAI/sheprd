@@ -78,6 +78,9 @@ pub struct Sizes {
     /// The device picker's height, or zero while it is hidden.
     pub devices: f32,
     pub header: f32,
+    /// Where the sidebar header's own controls end: the traffic lights'
+    /// clearance, the toggle, and Back and Forward where they fit.
+    pub header_lead: f32,
     /// Room kept on the main view's right for the mod or changes panel, so
     /// the floated title bar end stays over the tab strip instead of covering it.
     pub header_right: f32,
@@ -128,6 +131,7 @@ impl SheprdWindow {
                 0.
             },
             header: crate::titlebar::HEIGHT,
+            header_lead: self.sidebar_header_lead(width),
             // The panel is the host's then, beside the main view, not in it.
             header_right: if self.hosted_panel {
                 0.
@@ -327,7 +331,7 @@ impl SheprdWindow {
                     let _ = view.update(cx, |this, cx| {
                         if this.titlebar_width != width {
                             this.titlebar_width = width;
-                            cx.notify();
+                            Self::hosted_layout_changed(cx);
                         }
                     });
                 },
@@ -377,16 +381,20 @@ impl SheprdWindow {
         seen.set(true);
         if !*hosted {
             *hosted = true;
-            cx.notify();
+            Self::hosted_layout_changed(cx);
         }
     }
 
-    /// Per-frame hosted sweeps: forget chats that left the screen, and clear
-    /// `hosted_menu_bar` or `hosted_panel` if a reloaded layout stopped
-    /// rendering `Region::MenuBar` or `Region::Panel`.
-    pub(super) fn hosted_frame_sweeps(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
+    // During paint GPUI marks the window dirty but does not run its observers.
+    // Notify after the frame so the body and the layout both see new geometry.
+    pub(crate) fn hosted_layout_changed(cx: &mut Context<Self>) {
+        let id = cx.entity_id();
+        cx.defer(move |cx| cx.notify(id));
+    }
+
+    /// A layout can unmount the menu or panel while reusing the body.
+    pub(super) fn hosted_frame_sweeps(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
         [
-            self.chat_turns_sweep(cx).into_any_element(),
             self.hosted_sweep(Hosted::MenuBar, cx).into_any_element(),
             self.hosted_sweep(Hosted::Panel, cx).into_any_element(),
         ]
@@ -406,7 +414,7 @@ impl SheprdWindow {
                     let (hosted, _) = region.of(this);
                     if *hosted != mounted {
                         *hosted = mounted;
-                        cx.notify();
+                        Self::hosted_layout_changed(cx);
                     }
                 });
             },

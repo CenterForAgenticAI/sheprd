@@ -139,7 +139,7 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "$tmp/SheprdVMMenuBar.zip"
 # Build, sign, notarize, and staple the drag-to-Applications DMG.
 ln -s /Applications "$tmp/image/Applications"
 for attempt in 1 2 3 4 5; do
-    hdiutil create -volname "Sheprd VM" -srcfolder "$tmp/image" -format UDZO -imagekey zlib-level=9 -ov "$tmp/SheprdVMMenuBar.dmg" && break
+    hdiutil create -volname "Sheprd VM" -srcfolder "$tmp/image" -format ULMO -ov "$tmp/SheprdVMMenuBar.dmg" && break
     ((attempt < 5)) || fail 'hdiutil could not create the disk image'
     echo "hdiutil create failed (attempt $attempt of 5); retrying in ${apple_retry_delay}s" >&2
     sleep "$apple_retry_delay"

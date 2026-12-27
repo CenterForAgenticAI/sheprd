@@ -87,6 +87,8 @@ pub(crate) struct ChatPane {
     /// Auto: follows the Next suggestions until the pull request is ready.
     pub(crate) autopilot: sheprd_remote_control::control::autopilot::Autopilot,
     pub(crate) composer: Option<Entity<MultilineInput>>,
+    /// Inputs to the localized placeholder already installed on the composer.
+    pub(in crate::chat) composer_hint: Option<(bool, Option<String>)>,
     /// The composer grown into a long-form Markdown editor.
     pub(crate) long_form: super::long_form::LongForm,
     /// When the current connection was started, and the snapshots applied
@@ -304,6 +306,7 @@ impl ChatPane {
             next: Default::default(),
             autopilot: Default::default(),
             composer: None,
+            composer_hint: None,
             long_form: Default::default(),
             composer_typed: None,
             dialed: None,
@@ -478,6 +481,7 @@ impl ChatPane {
         } else {
             sheprd_chat_protocol::mux::Priority::Background
         });
+        self.prepared.visuals.trim_images(now, shown);
         self.check_seek();
         let caught_up = shown && std::mem::take(&mut self.view_stale);
         if caught_up {
@@ -704,14 +708,16 @@ pub(crate) struct Chats {
     /// Chats being continued in the panes Herdr restored.
     pub(super) restore: super::restore::Restore,
     pub(super) age_clock: super::text::AgeClock,
-    /// The second a running turn's timer last redrew at.
-    pub(crate) ticked: u64,
+    /// The last body render or check of visible elapsed-time labels.
+    pub(crate) clock_checked: Option<Instant>,
     /// What the sidebar and tabs last showed of the chats
     /// (`SheprdWindow::chat_marks_stamp`), times included, which move on
     /// with no change from any chat.
     pub(crate) marks: u64,
     /// A new chat whose tab is being made.
     pub(crate) starting: Option<super::start::Starting>,
+    /// New chats whose line was typed, until they show in their panes.
+    pub(crate) launched: Vec<super::start::Launched>,
     /// The visible pane offered a worker next, so busy splits take turns.
     pub(crate) visual_cursor: usize,
 }
@@ -788,19 +794,24 @@ impl Chats {
         shown: impl Fn(&Target) -> bool,
         connect: &mut Connect<'_>,
     ) -> bool {
-        let mut changed = self.detach_unmatched(&targets, known, now);
-        let mut panes = Vec::with_capacity(targets.len());
-        for target in targets {
-            let index = self.panes.iter().position(|pane| pane.target == target);
-            panes.push(match index {
-                Some(index) => self.panes.swap_remove(index),
-                None => {
-                    changed = true;
-                    self.revive(target, now)
-                }
-            });
+        // Most ticks have exactly the same targets in the same order. Keep
+        // their panes in place, but still service priority changes and retries.
+        let mut changed = false;
+        if !self.panes.iter().map(|pane| &pane.target).eq(&targets) {
+            changed = self.detach_unmatched(&targets, known, now);
+            let mut panes = Vec::with_capacity(targets.len());
+            for target in targets {
+                let index = self.panes.iter().position(|pane| pane.target == target);
+                panes.push(match index {
+                    Some(index) => self.panes.swap_remove(index),
+                    None => {
+                        changed = true;
+                        self.revive(target, now)
+                    }
+                });
+            }
+            self.panes = panes;
         }
-        self.panes = panes;
         self.resting.retain(known);
         self.raw.retain(|target| known.contains(target));
         self.parked.retain(|target, _| known.contains(target));

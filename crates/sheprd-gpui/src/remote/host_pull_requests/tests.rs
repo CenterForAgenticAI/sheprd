@@ -66,6 +66,47 @@ fn a_window_with_fewer_devices_keeps_anothers_asks() {
     assert!(!hosts.links.contains_key("ssh:studio"));
 }
 
+#[test]
+fn only_changed_reports_wake_subscribers_and_equal_answers_renew_freshness() {
+    let mut hosts = HostPullRequests::default();
+    let window = EntityId::from(1_u64);
+    let now = Instant::now();
+    let reach = BTreeMap::from([(
+        "host".into(),
+        ConnectTarget::Ssh {
+            target: "host".into(),
+            session: "default".into(),
+        },
+    )]);
+    hosts.reach_at(window, reach.clone(), now);
+    hosts.reach_at(EntityId::from(2_u64), BTreeMap::new(), now);
+    let report = PullRequests {
+        boot_id: "one".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        hosts.accept("host", Ok(Some(report.clone())), now),
+        [window]
+    );
+    let later = now + Duration::from_secs(1);
+    assert!(
+        hosts
+            .accept("host", Ok(Some(report.clone())), later)
+            .is_empty()
+    );
+    assert_eq!(hosts.reports["host"].at, later);
+    assert!(
+        hosts
+            .accept("host", Err(Error::Unsupported), later)
+            .is_empty()
+    );
+    let stale = later + FRESH;
+    hosts.reach_at(window, reach, stale);
+    assert_eq!(hosts.accept("host", Ok(Some(report)), stale), [window]);
+    assert_eq!(hosts.accept("host", Ok(None), stale), [window]);
+    assert!(hosts.accept("host", Ok(None), stale).is_empty());
+}
+
 mod window {
     use super::*;
     use crate::pull_request::{Input, Origin, Tone, View};

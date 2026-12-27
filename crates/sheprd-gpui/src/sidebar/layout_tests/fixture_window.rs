@@ -19,7 +19,13 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
             )
         })
     };
-    let hosts = vec![cx.entity_id(), sidebar_view.entity_id()];
+    let owner = cx.weak_entity();
+    let surface_signal = cx.new(|_| crate::window::SurfaceSignal { window: owner });
+    let hosts = vec![
+        cx.entity_id(),
+        sidebar_view.entity_id(),
+        surface_signal.entity_id(),
+    ];
     let mark_layer = cx.new(|cx| crate::mark_layer::MarkLayer::new(window, hosts, cx));
     let update_window = crate::update_panel::Panel::new(window, cx);
     let focus = cx.focus_handle();
@@ -199,6 +205,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         last_queued_options: None,
         last_typed: None,
         pending_resize: None,
+        last_body_render: None,
         last_input: None,
         last_pointer: None,
         active: false,
@@ -301,13 +308,15 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         sidebar_slide: Default::default(),
         _poll: Task::ready(()),
         _activation: cx.observe_window_activation(window, |_, _, _| {}),
+        _visibility: SheprdWindow::observe_visibility(window, cx),
+        window_visible: window.is_visible(),
         _window_closed: SheprdWindow::give_back_torn_tabs(cx),
         _appearance: cx.observe_window_appearance(window, |this, _, cx| {
             this.apply_shared_theme(cx);
             cx.notify();
         }),
         sidebar_view,
-        surface_signal: cx.new(|_| crate::window::SurfaceSignal),
+        surface_signal,
         _sidebar_invalidation: SheprdWindow::invalidate_sidebar(cx),
         _host_theme: SheprdWindow::observe_host_theme(cx),
         _notification_mutes: SheprdWindow::observe_notification_mutes(cx),

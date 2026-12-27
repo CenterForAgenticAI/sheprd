@@ -8,11 +8,11 @@
 //! On macOS and Linux a signal such as `SIGSEGV` leaves no report here; the
 //! system's own crash reporter, if any, still sees it.
 
+mod trace;
 #[cfg(windows)]
 mod windows;
 
 use std::{
-    backtrace::Backtrace,
     fmt::Write as _,
     fs,
     io::{self, Write as _},
@@ -56,7 +56,7 @@ pub fn install(version: &'static str) {
 
 fn record(dir: &Path, version: &str, info: &PanicHookInfo<'_>) {
     let now = chrono::Local::now();
-    let backtrace = Backtrace::force_capture();
+    let backtrace = trace::trace();
     let thread = std::thread::current();
     let thread = thread.name().unwrap_or("unnamed");
     let message = message(info.payload());
@@ -70,7 +70,7 @@ fn record(dir: &Path, version: &str, info: &PanicHookInfo<'_>) {
         thread,
         message,
         &location,
-        &backtrace.to_string(),
+        &backtrace,
     );
     let name = file_name(now.to_utc(), std::process::id(), REPORT_EXTENSION);
     let written = write_new(&dir.join(&name), &text);

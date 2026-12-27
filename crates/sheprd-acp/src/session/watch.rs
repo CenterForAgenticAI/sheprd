@@ -1,11 +1,11 @@
 //! The chat's side of [`crate::watch`]: `sheprd chat watch`, watching the
 //! pull requests the agent opens or pushes to, the rail panel that lists
-//! them, and waking the agent with what changed.
+//! them, waiting for the CPU, and waking the agent with what changed.
 
 use std::time::Instant;
 
 use sheprd_chat_protocol::{
-    CommandId, PullRequest, PullRequestAction, Rejection,
+    Automatic, CommandId, PullRequest, PullRequestAction, Rejection,
     watch::{PANEL_ID, panel},
 };
 
@@ -25,7 +25,25 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
-    /// Stops watching the pull request at `url`, or every one.
+    /// Waits for CPU use to average under `below` percent over `seconds`, as
+    /// `sheprd chat watch cpu` asks.
+    pub(super) fn watch_cpu(&mut self, below: u8, seconds: u32) -> Result<(), Rejection> {
+        if !self.watch_panel_fits() {
+            return Err(Rejection::TooManyRailPanels);
+        }
+        self.watches.cpu.watch(below, seconds, Instant::now());
+        self.show_watches();
+        Ok(())
+    }
+
+    /// Stops waiting for the CPU.
+    pub(super) fn unwatch_cpu(&mut self) -> Result<(), Rejection> {
+        self.watches.cpu.stop();
+        self.show_watches();
+        Ok(())
+    }
+
+    /// Stops watching the pull request at `url`, or everything, the CPU too.
     pub(super) fn unwatch_pull_request(&mut self, url: Option<&str>) -> Result<(), Rejection> {
         let url = match url.map(str::trim).filter(|url| !url.is_empty()) {
             Some(url) => Some(
@@ -35,12 +53,16 @@ impl<R: FnMut(Update)> Session<R> {
             ),
             None => None,
         };
+        if url.is_none() {
+            self.watches.cpu.stop();
+        }
         self.watches.stop(url.as_deref());
         self.show_watches();
         Ok(())
     }
 
-    /// Watches `pull` when the agent opened it or pushed to it.
+    /// Watches `pull` when the agent opened it or pushed to it, and looks
+    /// sooner at a watched one it commented on.
     pub(super) fn arm_watch(&mut self, pull: &PullRequest) {
         let touched = pull.actions.iter().any(|action| {
             matches!(
@@ -50,6 +72,8 @@ impl<R: FnMut(Update)> Session<R> {
         });
         if touched && self.watch_panel_fits() {
             self.watches.arm(pull, Instant::now());
+        } else if pull.actions.contains(&PullRequestAction::Commented) {
+            self.watches.expect_review(pull, Instant::now());
         }
     }
 
@@ -57,7 +81,17 @@ impl<R: FnMut(Update)> Session<R> {
     /// the agent with the update due by `now`.
     pub(super) fn poll_watches(&mut self, now: Instant) {
         let update = self.watches.poll(now, &self.config.cwd);
+        let cpu = self.watches.cpu.poll(now);
         self.show_watches();
+        if let Some(news) = cpu {
+            let words = crate::watch::cpu::words(news);
+            let header = Automatic::Cpu.header();
+            if let Err(Rejection::QueueFull) =
+                self.wake_with(CommandId::random(), header, &words, None)
+            {
+                self.watches.cpu.hold(news, now + crate::watch::RETRY);
+            }
+        }
         let Some(update) = update else {
             return;
         };
@@ -91,7 +125,7 @@ impl<R: FnMut(Update)> Session<R> {
             .rail_panels
             .iter()
             .find(|known| known.id == PANEL_ID);
-        let new = panel(&listed);
+        let new = panel(&listed, self.watches.cpu.listed().as_ref());
         if old == new.as_ref() {
             return;
         }
@@ -102,8 +136,8 @@ impl<R: FnMut(Update)> Session<R> {
         if shown.is_err() && self.watches.clear() {
             self.notice(
                 sheprd_chat_protocol::NoticeLevel::Warning,
-                "Sheprd stopped watching this chat's pull requests: the side rail has no room \
-                 to list them. Remove a panel, then run `sheprd chat watch pr URL`."
+                "Sheprd stopped this chat's watches: the side rail has no room to list them. \
+                 Remove a panel, then run `sheprd chat watch pr URL` or `sheprd chat watch cpu`."
                     .to_owned(),
             );
         }

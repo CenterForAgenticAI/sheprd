@@ -13,6 +13,8 @@ mod fixtures;
 mod overlap;
 mod pi;
 mod profile_roots;
+#[cfg(windows)]
+mod replaced;
 mod resume;
 mod runs;
 mod scan_links;

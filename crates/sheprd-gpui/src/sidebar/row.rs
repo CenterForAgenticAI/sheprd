@@ -455,7 +455,8 @@ pub(super) fn removing_dot(selector: &'static str, font: &FontConfig, theme: &Th
                 .with_animation(
                     SharedString::from(format!("{selector}-pulse")),
                     Animation::new(crate::motion::duration(std::time::Duration::from_secs(1)))
-                        .repeat(),
+                        .repeat()
+                        .with_max_fps(crate::mark_layer::MAX_FPS),
                     |dot, delta| dot.opacity(0.3 + 0.7 * (delta * std::f32::consts::PI).sin()),
                 ),
         )

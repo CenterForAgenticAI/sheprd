@@ -56,6 +56,7 @@ mod missing_fonts;
 mod notification_settings;
 mod omarchy_theme;
 mod preferences;
+mod prometheus;
 mod px0;
 mod quiet_hours;
 mod record_capacity;

@@ -390,7 +390,7 @@ impl SheprdWindow {
     }
 
     /// Hold a session across windows until its new chat attaches.
-    fn with_resume(
+    pub(in crate::chat) fn with_resume(
         &mut self,
         resume: Resume,
         cx: &mut Context<Self>,

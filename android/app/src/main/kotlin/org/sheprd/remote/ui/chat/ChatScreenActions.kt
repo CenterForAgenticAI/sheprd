@@ -151,7 +151,7 @@ internal fun ChatScreenMeta.barActions(
 internal fun UnlistedCreator(name: String) {
     Text(
         "Created by · $name",
-        Modifier.padding(Tokens.Space.s),
+        Modifier.padding(horizontal = Tokens.Space.xl, vertical = Tokens.Space.m),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

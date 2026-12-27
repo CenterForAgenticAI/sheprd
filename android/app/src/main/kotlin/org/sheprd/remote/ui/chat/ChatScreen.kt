@@ -403,12 +403,14 @@ fun ChatScreen(
     LaunchedEffect(flatItems, transcript?.entries?.isEmpty()) {
         heldComponents(transcript?.entries, flatItems, promptsOnly)?.let { ChatComponents.store.retain(key, it) }
     }
+    ChatVideosOf(key)
     // Keep the home feed for notifications, but stream the transcript only while visible.
     LifecycleStartEffect(key, fleet) {
         chatFlow = fleet.observeChat(key)
         ChatComponents.store.enter(key)
         onStopOrDispose {
             fleet.closeChat(key)
+            ChatVideos.pause(key)
             ChatComponents.store.leave(key)
         }
     }
@@ -600,7 +602,7 @@ fun ChatScreen(
                                         row.point, key, transcript, false, ::fork,
                                     ) {
                                         if (row.video != null) {
-                                            PlayChatVideo(row.video, row.entry, fleet, key, chatState.cursor?.epoch)
+                                            PlayChatVideo(row.video, row.entry, fleet, key, chatState.cursor?.epoch, openChatLink)
                                         } else {
                                             MarkdownBlockItem(row.block, openChatLink, ComponentKey(key, row.id), settling = transcript.answering)
                                         }

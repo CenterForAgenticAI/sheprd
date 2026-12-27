@@ -2,19 +2,17 @@
 //! metrics port.
 
 pub(crate) mod capped;
+pub(crate) mod scrape;
 
-use crate::ops::{
-    bearer,
-    metrics::{CONTENT_TYPE, single},
-};
 use crate::{
     Error, Options, Result,
-    dashboard::{self, auth::Account, lockout::Lockout},
+    dashboard::{self, auth::Account},
     endpoint::QuicInfo,
     guard::{Cidr, parse_list},
     hub::{Access, BlockList, Hub},
+    metrics::Fault,
+    ops::Scrapes,
     quic::{self, tls::Identity},
-    secret::Secret,
     web::{self, Shared, Source},
     web_share::{
         Zone,
@@ -22,21 +20,11 @@ use crate::{
         edge::{self, Edge},
     },
 };
-use axum::{
-    Router,
-    extract::{ConnectInfo, State},
-    http::header,
-    response::{IntoResponse, Response},
-    routing::get,
-    serve::ListenerExt,
-};
+use axum::{Router, serve::ListenerExt};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use capped::Capped;
 use secrecy::ExposeSecret;
-use std::{
-    net::{IpAddr, SocketAddr},
-    sync::Arc,
-};
+use std::{net::SocketAddr, sync::Arc};
 use tokio::net::TcpListener;
 
 /// HTTP connections beyond the hub's sockets: plain requests such as
@@ -47,9 +35,19 @@ const HTTP_HEADROOM_PER_CALLER: usize = 16;
 /// The shortest listen or metrics token the relay accepts.
 const MIN_TOKEN: usize = 16;
 
-/// The relay's HTTP routes and, with a token, the dashboard. `quic` is
-/// what `/v1/info` says about QUIC.
+/// The relay's HTTP routes and, with their tokens, the dashboard and
+/// `/metrics`. `quic` is what `/v1/info` says about QUIC.
 pub fn app(options: &Options, quic: Option<QuicInfo>) -> Result<(Router, Arc<Hub>)> {
+    let token = scrape::token(options)?.map(Scrapes::guarded).map(Arc::new);
+    routes(options, quic, token)
+}
+
+/// [`app`], serving `/metrics` to whoever `scrapes` lets in.
+fn routes(
+    options: &Options,
+    quic: Option<QuicInfo>,
+    scrapes: Option<Arc<Scrapes>>,
+) -> Result<(Router, Arc<Hub>)> {
     let share_viewer = options.share_viewer && options.public_host.is_some() && quic.is_some();
     let access = access(options)?;
     if options.install_links && !access.requires_token() {
@@ -82,11 +80,16 @@ pub fn app(options: &Options, quic: Option<QuicInfo>) -> Result<(Router, Arc<Hub
         router = router.merge(dashboard::router(shared.clone(), account));
     }
     hub.guard.set_manual(options.bans.clone());
-    // Bans apply to every route, the dashboard included.
-    let router = router.layer(axum::middleware::from_fn_with_state(
-        shared,
+    // Bans apply to every route, the dashboard included, but `/metrics`:
+    // it has its own limit, and a collector sharing a banned address with
+    // others must still see the relay.
+    let mut router = router.layer(axum::middleware::from_fn_with_state(
+        shared.clone(),
         web::refuse_banned,
     ));
+    if let Some(scrapes) = scrapes {
+        router = router.merge(scrape::public(shared, scrapes));
+    }
     Ok((router, hub))
 }
 
@@ -109,92 +112,6 @@ fn access(options: &Options) -> Result<Access> {
         return Ok(Access::Open);
     };
     Access::tokens(tokens.expose_secret())
-}
-
-/// What the metrics port's routes share.
-#[derive(Clone, Debug)]
-struct MetricsState {
-    hub: Arc<Hub>,
-    /// Wrong tokens per caller, as the dashboard counts them: three block
-    /// the caller for 15 minutes, unchecked, so the token cannot be
-    /// guessed at the port's speed.
-    lockout: Arc<Lockout>,
-    token: Option<Arc<Secret>>,
-}
-
-/// The metrics port's routes.
-pub fn metrics_app(hub: Arc<Hub>, token: Option<Secret>) -> Router {
-    Router::new()
-        .route("/metrics", get(metrics))
-        .with_state(MetricsState {
-            hub,
-            lockout: Arc::default(),
-            token: token.map(Arc::new),
-        })
-}
-
-async fn metrics(State(state): State<MetricsState>, request: axum::extract::Request) -> Response {
-    let MetricsState {
-        hub,
-        lockout,
-        token,
-    } = state;
-    if let Some(token) = token {
-        // Served with the caller's address; a router used without one
-        // counts every caller as one.
-        let caller = request
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map_or(IpAddr::from([0, 0, 0, 0]), |info| info.0.ip());
-        if let Err(status) = bearer(&lockout, caller, request.headers(), |given| {
-            token.matches(given)
-        }) {
-            return status.into_response();
-        }
-    }
-    (
-        [(header::CONTENT_TYPE, CONTENT_TYPE)],
-        crate::metrics::with_neutral_names(
-            &(hub.metrics.render() + &banned_now(&hub) + &web_now(&hub)),
-        ),
-    )
-        .into_response()
-}
-
-/// The gauge of addresses banned now, which only the guard knows.
-fn banned_now(hub: &Hub) -> String {
-    let active = hub.guard.active(std::time::Instant::now());
-    format!(
-        "# HELP sheprd_relay_banned Addresses banned automatically now.\n\
-         # TYPE sheprd_relay_banned gauge\nsheprd_relay_banned {active}\n"
-    )
-}
-
-/// The gauges of web shares, which only the hub knows. They count hosts
-/// and never name one.
-fn web_now(hub: &Hub) -> String {
-    let counts = hub.web_counts();
-    let mut out = String::new();
-    for (name, help, value) in [
-        (
-            "sheprd_relay_web_hosts",
-            "Listeners with web shares on.",
-            counts.hosts,
-        ),
-        (
-            "sheprd_relay_web_blocked_hosts",
-            "Hosts whose web shares the operator turned off.",
-            counts.blocked,
-        ),
-        (
-            "sheprd_relay_web_certificate_hosts",
-            "Distinct hosts that set a DNS-01 value in the last 7 days.",
-            counts.certificates,
-        ),
-    ] {
-        single(&mut out, name, "gauge", help, value);
-    }
-    out
 }
 
 /// Re-reads the web block file every [`BAN_FILE_EVERY`], so a host can be
@@ -237,6 +154,7 @@ pub(crate) fn reload_web_blocks(
         Ok(text) => text,
         Err(error) => {
             tracing::warn!(%error, "could not read the web block file; keeping its last hosts");
+            hub.metrics.signals.fault(Fault::ConfigReload);
             return;
         }
     };
@@ -267,6 +185,7 @@ pub(crate) async fn watch_ban_file(hub: Arc<Hub>, file: std::path::PathBuf, fixe
         let text = match read {
             Ok(Ok(text)) => text,
             Ok(Err(error)) => {
+                hub.metrics.signals.fault(Fault::ConfigReload);
                 if !failing {
                     tracing::warn!(%error, "could not read the ban file; keeping its last bans");
                     failing = true;
@@ -321,6 +240,7 @@ pub(crate) fn reload_token_file(hub: &Hub, file: &std::path::Path, last: &mut Op
         Err(error) => {
             *last = None;
             tracing::warn!(%error, "could not read the listen token file; keeping its last tokens");
+            hub.metrics.signals.fault(Fault::ConfigReload);
             return;
         }
     };
@@ -339,6 +259,7 @@ pub(crate) fn reload_token_file(hub: &Hub, file: &std::path::Path, last: &mut Op
         }
         Err(error) => {
             tracing::warn!(%error, "the listen token file is not usable; keeping its last tokens");
+            hub.metrics.signals.fault(Fault::ConfigReload);
         }
     }
     *last = Some(text);
@@ -372,7 +293,12 @@ pub async fn serve(options: Options) -> Result<()> {
         .quic
         .map(|address| bind_quic(address, options.quic_port, options.quic_identity.as_deref()))
         .transpose()?;
-    let (router, hub) = app(&options, quic.as_ref().map(|(_, info)| info.clone()))?;
+    let guarded = scrape::token(&options)?.map(Scrapes::guarded).map(Arc::new);
+    let (router, hub) = routes(
+        &options,
+        quic.as_ref().map(|(_, info)| info.clone()),
+        guarded.clone(),
+    )?;
     if let Some(file) = options.ban_file.clone() {
         tokio::spawn(watch_ban_file(Arc::clone(&hub), file, options.bans.clone()));
     }
@@ -404,19 +330,13 @@ pub async fn serve(options: Options) -> Result<()> {
     } else {
         tracing::info!("QUIC is off: clients use the WebSocket fallback");
     }
-    let metrics_token = options
-        .metrics_token
-        .as_ref()
-        .map(ExposeSecret::expose_secret)
-        .map(|token| {
-            strong(token, "the metrics token")?;
-            Ok::<_, Error>(Secret::new(token.as_bytes())?)
-        })
-        .transpose()?;
     let listener = bind(options.listen).await?;
     if let Some(address) = options.metrics {
         let metrics = bind(address).await?;
-        let app = metrics_app(Arc::clone(&hub), metrics_token);
+        let scrapes = guarded
+            .clone()
+            .unwrap_or_else(|| Arc::new(scrape::without_token(&options, address)));
+        let app = scrape::port(Arc::clone(&hub), scrapes);
         tokio::spawn(async move {
             let app = app.into_make_service_with_connect_info::<SocketAddr>();
             if let Err(error) = axum::serve(metrics, app)
@@ -427,6 +347,12 @@ pub async fn serve(options: Options) -> Result<()> {
             }
         });
         tracing::info!(%address, "serving /metrics");
+    }
+    if let Some(scrapes) = guarded {
+        tracing::info!("serving /metrics beside the relay's routes, with its token");
+        if let Some(file) = options.metrics_token_file.clone() {
+            tokio::spawn(scrape::watch_token(Arc::clone(&hub), scrapes, file));
+        }
     }
     if let Some(zone) = &options.web_zone {
         serve_web(&options, zone, &hub).await?;

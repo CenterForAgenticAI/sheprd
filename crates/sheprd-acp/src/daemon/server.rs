@@ -544,13 +544,10 @@ impl DaemonHandle {
             chat_events_tx: chat_tx.clone(),
         });
 
-        // Block SIGTERM/SIGINT before spawning worker threads so every thread
-        // inherits the mask and only `daemon-signals` catches them cleanly.
-        #[cfg(unix)]
-        let blocked_signals = if config.in_process {
+        let shutdown_watcher = if config.in_process {
             None
         } else {
-            block_shutdown_signals()
+            sheprd_client::signals::ShutdownWatcher::install().ok()
         };
 
         let supervisor_thread = spawn_supervisor(Arc::clone(&shared), holder_rx, chat_rx)?;
@@ -580,9 +577,8 @@ impl DaemonHandle {
                 })?
         };
 
-        #[cfg(unix)]
-        if let Some(signals) = blocked_signals {
-            spawn_signal_watcher(signals, Arc::clone(&shared));
+        if let Some(watcher) = shutdown_watcher {
+            spawn_signal_watcher(watcher, Arc::clone(&shared));
         }
 
         Ok(Self {
@@ -780,21 +776,17 @@ fn serve_client(connection: Connection, daemon: Arc<SharedDaemon>) -> Result<()>
     Ok(())
 }
 
-#[cfg(unix)]
-fn block_shutdown_signals() -> Option<nix::sys::signal::SigSet> {
-    use nix::sys::signal::{SigSet, Signal};
-    let mut signals = SigSet::empty();
-    signals.add(Signal::SIGINT);
-    signals.add(Signal::SIGTERM);
-    signals.thread_block().ok().map(|()| signals)
-}
-
-#[cfg(unix)]
-fn spawn_signal_watcher(signals: nix::sys::signal::SigSet, daemon: Arc<SharedDaemon>) {
+fn spawn_signal_watcher(
+    watcher: sheprd_client::signals::ShutdownWatcher,
+    daemon: Arc<SharedDaemon>,
+) {
     let _ = thread::Builder::new()
         .name("daemon-signals".to_owned())
         .spawn(move || {
-            if signals.wait().is_ok() {
+            if watcher.wait().is_some() {
+                // Drop the watcher before shutting down so default dispositions
+                // are restored if a second stop signal arrives.
+                drop(watcher);
                 daemon.request_shutdown(ShutdownKind::Graceful);
             }
         });

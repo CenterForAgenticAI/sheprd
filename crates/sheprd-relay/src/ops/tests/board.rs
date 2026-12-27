@@ -1,8 +1,7 @@
-//! The routes over a fake site: the login, the page and stats behind it,
-//! and the bearer check for scrapes.
+//! The routes over a fake site: the login, and the page and stats behind it.
 
 use super::*;
-use crate::ops::{bearer, lockout::Lockout, same_origin};
+use crate::ops::same_origin;
 use axum::http::StatusCode;
 
 #[tokio::test]
@@ -63,36 +62,6 @@ async fn the_sites_script_is_served() {
     )
     .await;
     assert_eq!(text(script).await, PAGE.script);
-}
-
-fn authorization(value: &str) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    headers.insert(header::AUTHORIZATION, value.parse().unwrap());
-    headers
-}
-
-#[test]
-fn a_scrape_needs_the_token_and_three_wrong_ones_block_it() {
-    let lockout = Lockout::default();
-    let caller: IpAddr = "203.0.113.9".parse().unwrap();
-    let check = |given: &[u8]| given == TOKEN.as_bytes();
-    let right = authorization(&format!("Bearer {TOKEN}"));
-    assert_eq!(bearer(&lockout, caller, &right, check), Ok(()));
-    assert_eq!(
-        bearer(&lockout, caller, &HeaderMap::new(), check),
-        Err(StatusCode::UNAUTHORIZED)
-    );
-    let wrong = authorization("Bearer not it");
-    for _ in 0..2 {
-        assert_eq!(
-            bearer(&lockout, caller, &wrong, check),
-            Err(StatusCode::UNAUTHORIZED)
-        );
-    }
-    assert_eq!(
-        bearer(&lockout, caller, &right, check),
-        Err(StatusCode::TOO_MANY_REQUESTS)
-    );
 }
 
 #[test]
