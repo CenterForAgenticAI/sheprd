@@ -88,6 +88,34 @@ fn a_matching_filename_cannot_replace_session_identity() {
 }
 
 #[test]
+fn claude_logs_are_found_among_many_project_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    // The order of directory entries is arbitrary, so every folder has a log.
+    for index in 0..600 {
+        let project = dir.path().join(format!("projects/-work-{index}"));
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join(format!("{SESSION}.jsonl")), "").unwrap();
+    }
+    let logs = identity::claude_logs(dir.path(), SESSION).unwrap();
+    assert_eq!(logs.len(), 600);
+}
+
+#[test]
+fn too_many_project_entries_are_rejected_even_when_a_log_was_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("projects/-work");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join(format!("{SESSION}.jsonl")), "").unwrap();
+    for index in 0..16_384 {
+        fs::write(dir.path().join(format!("projects/filler-{index}")), "").unwrap();
+    }
+    assert!(matches!(
+        identity::claude_logs(dir.path(), SESSION),
+        Err(Error::TooManyProjects)
+    ));
+}
+
+#[test]
 fn claude_closed_log_is_found_by_exact_session_and_verified_header() {
     let dir = tempfile::tempdir().unwrap();
     stat(dir.path(), 456);
