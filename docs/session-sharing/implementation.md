@@ -3,7 +3,7 @@
 The phased build was authorized on 2026-11-22. Host policy, read projection,
 a bounded worker, an encrypted relay gateway, daemon control wiring (`sharing::service`
 over live `Hub` chats and trusted `Relays`), the native **Share this session**
-dialog with live guest preview, chat header Share/Sharing control, and
+dialog with live guest preview, chat header Share control, which turns into a Live pill whose popover copies the link, counts guests and stops the share, and
 `sheprd remote share` / `sheprd remote shares` CLI commands are implemented.
 The iPhone and iPad app offers the same dialog from a chat's Session sheet
 (Share This Session), through the daemon's `/api/v2/chat/{pane}/share` routes

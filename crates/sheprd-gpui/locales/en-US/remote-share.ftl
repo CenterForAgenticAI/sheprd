@@ -99,3 +99,18 @@ remote-share-delete = Delete
 remote-share-stopping = Stopping…
 remote-share-close = Close
 remote-share-retry = Retry
+
+# The popover under a shared chat's Live pill.
+remote-share-live-title = Sharing this chat
+remote-share-live-meta = View only · { $left } left
+remote-share-live-meta-snapshot = Snapshot · { $left } left
+remote-share-live-watching = { $count ->
+    [one] { $count } guest watching
+   *[other] { $count } guests watching
+}
+remote-share-live-nobody = Nobody watching yet
+remote-share-live-loading = Checking who is watching…
+remote-share-live-none = This chat is no longer shared.
+remote-share-live-no-link = This link can't be shown again. Create another in Share settings.
+remote-share-live-settings = Share settings…
+remote-share-live-again = Share again…

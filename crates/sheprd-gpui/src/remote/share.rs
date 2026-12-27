@@ -13,6 +13,7 @@
 mod card;
 mod expiry;
 pub(crate) mod host;
+mod live;
 mod mode;
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
@@ -119,6 +120,7 @@ pub(crate) struct ShareDialog {
     pub(super) busy: BusyState,
     pub(super) error: Option<String>,
     pub(super) preview_scroll: ScrollHandle,
+    live: live::Live,
     client: Option<Client>,
     host_run: host::Run,
     cancelled: Arc<AtomicBool>,
@@ -259,6 +261,7 @@ impl SheprdWindow {
             busy: BusyState::Idle,
             error: None,
             preview_scroll: ScrollHandle::new(),
+            live: live::Live::default(),
             client,
             host_run,
             cancelled,
@@ -338,6 +341,7 @@ impl SheprdWindow {
                             endpoint: remote.endpoint,
                         };
                         dialog.enabled = true;
+                        dialog.live.listed();
                         dialog.relay_static_max =
                             mode::delegated_static_max(&relays, relay_static_max);
                         dialog.relays = relays;
@@ -412,6 +416,8 @@ impl SheprdWindow {
         };
         match event.keystroke.key.as_str() {
             "escape" => self.dismiss_menu(window, cx),
+            // Enter creates a link, which only the whole dialog explains.
+            _ if self.menu.page == Some(Page::ShareLive) => {}
             "enter"
                 if matches!(
                     dialog.backend,
@@ -490,6 +496,8 @@ impl SheprdWindow {
                 if dialog.share_key != share_key {
                     return;
                 }
+                dialog.live.answered(&result);
+                cx.notify();
                 if let Ok(Response::Shares { shares }) = result {
                     dialog.active.retain(|entry| {
                         dialog.active_owners.get(&entry.share) == Some(&ShareOwner::Delegated)
@@ -736,6 +744,7 @@ impl SheprdWindow {
                                     .active_owners
                                     .insert(created.share.share, ShareOwner::Delegated);
                                 dialog.active.push(created.share.clone());
+                                live::remember(&created, cx);
                                 dialog.created = Some(created);
                                 dialog.created_card = sent_card;
                                 Supervisor::set_pane_shared(cx, &share_key, true);
@@ -802,6 +811,7 @@ impl SheprdWindow {
                             .active_owners
                             .insert(created.share.share, ShareOwner::Local);
                         dialog.active.push(created.share.clone());
+                        live::remember(&created, cx);
                         dialog.created = Some(created);
                         dialog.created_card = sent_card;
                         Supervisor::set_pane_shared(cx, &share_key, true);
@@ -931,6 +941,9 @@ impl SheprdWindow {
 fn finish_stop(dialog: &mut ShareDialog, share: Uuid, cx: &mut Context<SheprdWindow>) {
     dialog.active.retain(|entry| entry.share != share);
     dialog.active_owners.remove(&share);
+    // A list read before the stop would bring the share back.
+    dialog._list_task = None;
+    live::forget(share, cx);
     let share_key = dialog.share_key.clone();
     let still_active = !dialog.active.is_empty();
     if dialog

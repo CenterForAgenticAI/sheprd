@@ -33,7 +33,6 @@ chat-status-failed = 실패
 chat-status-exited = 종료됨
 chat-status-elapsed = { $status } { $elapsed }
 chat-needs-input = 입력 필요
-chat-watching = { $count }개 창에서 보는 중
 chat-reconnecting = 다시 연결하는 중…
 chat-syncing = 동기화하는 중…
 chat-show-chat = 채팅
