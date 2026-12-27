@@ -103,6 +103,32 @@ async fn a_browser_and_a_computer_speak_tls_through_the_relay_it_cannot_read() {
     assert_eq!(&reply, b"pong");
     let (_listener, visitor, _tls) = computer.await.unwrap();
     assert_eq!(visitor, local);
+
+    // The browser's bytes are among the relay's totals and counted apart;
+    // neither the share nor the visitor is named.
+    let text = relay.hub.exposition();
+    let has = |line: &str| assert!(text.lines().any(|found| found == line), "missing {line}");
+    has("sheprd_relay_web_sessions 1");
+    has("sheprd_relay_sessions_started_total 1");
+    has("sheprd_relay_handshake_duration_seconds_count{outcome=\"completed\"} 1");
+    has("sheprd_relay_session_setup_duration_seconds_count 1");
+    let bytes = |family: &str| {
+        text.lines()
+            .find_map(|line| {
+                line.strip_prefix(family)?
+                    .strip_prefix("{direction=\"from_dialer\"} ")
+            })
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap()
+    };
+    assert!(bytes("sheprd_relay_web_bytes_total") > 0);
+    assert_eq!(
+        bytes("sheprd_relay_web_bytes_total"),
+        bytes("sheprd_relay_bytes_total")
+    );
+    for private in [host.as_str(), ZONE, "127.0.0.1", "app."] {
+        assert!(!text.contains(private), "{private} is in the metrics");
+    }
 }
 
 #[tokio::test]

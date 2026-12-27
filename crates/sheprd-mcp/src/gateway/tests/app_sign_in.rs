@@ -165,10 +165,10 @@ fn an_app_signs_in_as_itself_and_replaces_a_rejected_token_once_per_request() {
     assert!(cfg.vault().unwrap().1.is_empty());
 }
 
-/// Discovery is the MCP server's word, so once a secret was accepted somewhere
-/// it goes nowhere else until the person types it again.
+/// Discovery is the MCP server's word, so a secret goes only where the person
+/// agreed, and nowhere else until they type it again.
 #[test]
-fn a_client_secret_stays_with_the_endpoint_that_accepted_it() {
+fn a_client_secret_goes_only_to_the_endpoint_the_person_confirmed() {
     for auth in [Auth::ClientCredentials, Auth::Oauth] {
         let moved = Arc::new(AtomicBool::new(false));
         let elsewhere = moved.clone();
@@ -211,7 +211,27 @@ fn a_client_secret_stays_with_the_endpoint_that_accepted_it() {
                 cfg.credential(&r, None).map(|_| ())
             }
         };
+        let unconfirmed = || {
+            assert!(cfg.needs_secret_address(&r).unwrap() && !cfg.signed_in(&r).unwrap());
+            assert!(matches!(
+                connect(),
+                Err(Error::Client(crate::client::Error::SecretUnconfirmed))
+            ));
+        };
         cfg.save_client_secret(&r, secret("my-secret")).unwrap();
+        unconfirmed();
+        let found = cfg.find_secret_address(&r).unwrap();
+        assert_eq!(found.token_endpoint, http.url("/token"));
+        assert_eq!(
+            found.authorization_endpoint,
+            (auth == Auth::Oauth).then(|| http.url("/auth"))
+        );
+        assert!(http.seen("/token").is_empty());
+        cfg.confirm_secret_address(&r, &found.token_endpoint)
+            .unwrap();
+        assert!(!cfg.needs_secret_address(&r).unwrap());
+        // Another address cannot replace the confirmed one.
+        assert!(cfg.confirm_secret_address(&r, &http.url("/other")).is_err());
         connect().unwrap();
         connect().unwrap();
         assert_eq!(http.seen("/token").len(), 2);
@@ -224,9 +244,76 @@ fn a_client_secret_stays_with_the_endpoint_that_accepted_it() {
         assert!(http.seen("/other").is_empty());
 
         cfg.save_client_secret(&r, secret("my-secret")).unwrap();
+        if auth == Auth::ClientCredentials {
+            unconfirmed();
+        }
+        assert!(cfg.needs_secret_address(&r).unwrap());
+        assert!(http.seen("/other").is_empty());
+        cfg.confirm_secret_address(&r, &http.url("/other")).unwrap();
         connect().unwrap();
         assert_eq!(http.seen("/other").len(), 1);
     }
+}
+
+/// Renewing a sign-in sends the secret too, to the address it came from.
+#[test]
+fn a_replaced_secret_waits_for_an_answer_before_it_renews_a_sign_in() {
+    let http = Http::new(|request| {
+        let origin = format!("http://{}", request.headers["host"]);
+        match request.path() {
+            "/token" => reply(
+                200,
+                json!({"access_token":"issued","expires_in":1200,"refresh_token":"refresh"}),
+            ),
+            "/mcp" => reply(401, json!({})),
+            "/.well-known/oauth-authorization-server" => reply(
+                200,
+                json!({
+                    "issuer": origin,
+                    "authorization_endpoint": format!("{origin}/auth"),
+                    "token_endpoint": format!("{origin}/token"),
+                    "code_challenge_methods_supported": ["S256"],
+                }),
+            ),
+            _ => reply(404, json!({})),
+        }
+    });
+    let root = tempfile::tempdir().unwrap();
+    let cfg = config(&root);
+    let mut r = app(&http, Auth::Oauth);
+    r.server.app.authorization_endpoint = None;
+    r.server.app.token_endpoint = None;
+    let r = cfg.put(None, r).unwrap();
+    let confirm = |path| cfg.confirm_secret_address(&r, &http.url(path)).unwrap();
+    cfg.save_client_secret(&r, secret("my-secret")).unwrap();
+    confirm("/token");
+    sign_in(&cfg, &r).unwrap();
+    let used = cfg.credential(&r, None).unwrap().unwrap();
+    let renew = || cfg.credential(&r, Some(TokenId::of(&used)));
+    assert_eq!(http.seen("/token").len(), 1);
+
+    cfg.save_client_secret(&r, secret("newer")).unwrap();
+    assert!(!cfg.signed_in(&r).unwrap());
+    for refused in [cfg.credential(&r, None), renew()] {
+        assert!(matches!(
+            refused,
+            Err(Error::Client(crate::client::Error::SecretUnconfirmed))
+        ));
+    }
+    // An answer for another address does not cover the old sign-in.
+    confirm("/other");
+    assert!(!cfg.signed_in(&r).unwrap());
+    assert!(matches!(renew(), Err(Error::SignIn)));
+    assert_eq!(http.seen("/token").len(), 1);
+
+    cfg.save_client_secret(&r, secret("newer")).unwrap();
+    confirm("/token");
+    assert!(cfg.signed_in(&r).unwrap());
+    renew().unwrap();
+    let sent = http.seen("/token");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].form()["grant_type"], "refresh_token");
+    assert_eq!(sent[1].form()["client_secret"], "newer");
 }
 
 #[test]

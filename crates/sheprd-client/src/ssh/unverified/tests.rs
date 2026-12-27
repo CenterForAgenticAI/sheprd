@@ -23,7 +23,7 @@ fn skipping_overrides_the_strict_policy_and_reads_no_known_hosts() {
 #[test]
 fn commands_for_a_skipped_target_put_the_override_before_the_policy() {
     set_host_keys("command.test", HostKeys::Skip);
-    let command = crate::ssh::command("command.test", "true");
+    let command = crate::ssh::command(crate::SshOrigin::here(), "command.test", "true");
     let args: Vec<_> = command.get_args().filter_map(|arg| arg.to_str()).collect();
     let skip = args
         .iter()
@@ -32,7 +32,7 @@ fn commands_for_a_skipped_target_put_the_override_before_the_policy() {
         .iter()
         .position(|arg| *arg == "StrictHostKeyChecking=yes");
     assert!(skip.is_some_and(|skip| strict.is_some_and(|strict| skip < strict)));
-    let verified = crate::ssh::command("other-command.test", "true");
+    let verified = crate::ssh::command(crate::SshOrigin::here(), "other-command.test", "true");
     assert!(
         !verified
             .get_args()

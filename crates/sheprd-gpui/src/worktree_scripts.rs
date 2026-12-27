@@ -451,7 +451,7 @@ impl SheprdWindow {
                 let open = shown.is_none() && page.is_none();
                 let dismissed = shown.is_some() && page != Some(Page::WorktreeScript);
                 if open {
-                    *shown = Some(std::time::Instant::now());
+                    *shown = Some(cx.background_executor().now());
                 }
                 if open && self.open_menu(window, cx) {
                     self.menu.page = Some(Page::WorktreeScript);
@@ -634,21 +634,9 @@ impl SheprdWindow {
             .as_deref()
     }
 
-    /// Ages an open trust question past its arming delay.
-    #[cfg(test)]
-    pub(crate) fn arm_worktree_script(&mut self) {
-        if let Some(Job {
-            step: Step::Asking { shown, .. },
-            ..
-        }) = &mut self.worktree_script
-        {
-            *shown = std::time::Instant::now().checked_sub(ARMING_DELAY);
-        }
-    }
-
     /// The trust question's primary answer: remember this file and run it.
     pub(crate) fn trust_worktree_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.worktree_script_armed(std::time::Instant::now()) {
+        if !self.worktree_script_armed(cx.background_executor().now()) {
             return;
         }
         let Some(Job {
@@ -676,7 +664,7 @@ impl SheprdWindow {
     /// remove the checkout without its script, as the button says.
     pub(crate) fn skip_worktree_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Removing without the script is consequential too.
-        if !self.worktree_script_armed(std::time::Instant::now()) {
+        if !self.worktree_script_armed(cx.background_executor().now()) {
             return;
         }
         let current = self.worktree_script_current(cx);
@@ -847,7 +835,7 @@ impl SheprdWindow {
 }
 
 /// How long the trust question ignores clicks after it opens by itself.
-const ARMING_DELAY: std::time::Duration = std::time::Duration::from_millis(600);
+pub(crate) const ARMING_DELAY: std::time::Duration = std::time::Duration::from_millis(600);
 
 /// A script as the trust question shows it: every line, since trusting
 /// covers all of it (the file is bounded by `config::MAX_BYTES`), with

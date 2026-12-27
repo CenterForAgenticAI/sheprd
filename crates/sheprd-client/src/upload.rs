@@ -28,6 +28,7 @@ const LINE_LIMIT: usize = 4096;
 /// and macOS clients only; no new runtime, daemon connection, or UI join.
 /// If a successful result is no longer wanted, call [`remove_uploaded_files`]
 /// on a background worker using the original target and unchanged result paths.
+#[track_caller]
 pub fn upload_files(
     target: &str,
     paths: &[PathBuf],
@@ -35,11 +36,13 @@ pub fn upload_files(
     progress: impl FnMut(u64, u64),
 ) -> Result<Vec<String>> {
     validate_target(target)?;
+    let origin = crate::SshOrigin::here();
     let mut active: Option<crate::SshChannel> = None;
     upload_files_with(paths, cancelled, progress, |script| {
         // Free the previous sequential file's channel before claiming the next.
         active = None;
         let (command, channel) = crate::ssh::shared_command_until(
+            origin,
             target,
             script,
             crate::SshLane::Bulk,
@@ -106,12 +109,15 @@ pub fn upload_files_with(
 /// can partially succeed before an I/O/remote error and may be retried with the
 /// same paths. It uses the shared SSH trust policy and a 30-second no-progress
 /// timeout, without a cancellation flag. Empty batches do not spawn SSH.
+#[track_caller]
 pub fn remove_uploaded_files(target: &str, paths: &[String]) -> Result<()> {
     validate_target(target)?;
+    let origin = crate::SshOrigin::here();
     let mut active: Option<crate::SshChannel> = None;
     remove_uploaded_files_with(paths, |script| {
         active = None;
-        let (command, channel) = crate::ssh::shared_command(target, script, crate::SshLane::Quick)?;
+        let (command, channel) =
+            crate::ssh::shared_command(origin, target, script, crate::SshLane::Quick)?;
         active = channel;
         Ok(command)
     })

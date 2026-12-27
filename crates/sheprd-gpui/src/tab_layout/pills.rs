@@ -97,7 +97,9 @@ impl TabLayout for Pills {
             .justify_center()
             .children(status.map(|status| {
                 div()
-                    .group_hover(hover.clone(), |s| s.opacity(0.))
+                    // Skip painting the timed SVG so it cannot keep animating
+                    // behind the close button.
+                    .group_hover(hover.clone(), |s| s.invisible())
                     .child(status)
             }))
             .child(

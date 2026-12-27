@@ -191,6 +191,12 @@ impl Held {
 }
 
 impl Snapshots {
+    /// How many snapshots are held, and the bytes charged for them and for
+    /// uploads under way.
+    pub(super) fn held(&self) -> (usize, usize) {
+        (self.held.len(), self.bytes)
+    }
+
     pub(super) fn prune(&mut self, now: Instant) {
         let expired: Vec<InvitationId> = self
             .held

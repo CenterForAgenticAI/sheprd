@@ -1,5 +1,6 @@
 //! Bounded, non-identifying diagnostics for dials refused as busy.
 
+use crate::metrics::Refusal;
 use std::{
     collections::HashMap,
     sync::{Mutex, PoisonError},
@@ -26,6 +27,18 @@ impl BusyReason {
             Self::PerDialerAddressLimit => "per_dialer_address_limit",
             Self::ListenerQueueFull => "listener_queue_full",
             Self::ListenerUnavailable => "listener_unavailable",
+        }
+    }
+
+    /// The same reason among every refusal the metrics count.
+    pub(super) const fn refusal(self) -> Refusal {
+        match self {
+            Self::PerRouteLimit => Refusal::SessionsPerRoute,
+            Self::TotalSessionLimit => Refusal::SessionsTotal,
+            Self::PerKeyLimit => Refusal::SessionsPerKey,
+            Self::PerDialerAddressLimit => Refusal::SessionsPerAddress,
+            Self::ListenerQueueFull => Refusal::ListenerQueueFull,
+            Self::ListenerUnavailable => Refusal::ListenerUnavailable,
         }
     }
 }

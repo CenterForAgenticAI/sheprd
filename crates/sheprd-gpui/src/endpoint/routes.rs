@@ -195,6 +195,9 @@ pub(crate) struct HostRoutes {
     switched_from: Option<String>,
     /// Relay routes whose last checks went unanswered, checked less often.
     pub(crate) unanswered: unanswered::Unanswered,
+    /// Whether macOS refused this app the local network when a route over
+    /// it was last checked, which leaves the Local route out.
+    pub(crate) local_network_refused: bool,
 }
 
 impl HostRoutes {
@@ -219,6 +222,7 @@ impl HostRoutes {
             answered: false,
             switched_from: None,
             unanswered: Default::default(),
+            local_network_refused: false,
         }
     }
 
@@ -267,6 +271,7 @@ impl HostRoutes {
         self.answered = false;
         self.switched_from = None;
         self.unanswered.clear();
+        self.local_network_refused = false;
     }
 
     /// Reconciles the saved canonical target, resolved SSH user, locally

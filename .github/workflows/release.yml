@@ -21,6 +21,7 @@ on:
       - 'scripts/ci-changes.sh'
       - 'scripts/ci-scope.py'
       - 'scripts/ci-clean-self-hosted.sh'
+      - 'scripts/ci-test-runner.sh'
       - 'scripts/install-linux-deps.sh'
       - 'scripts/install-herdr-windows.py'
       - 'scripts/set-display-resolution.ps1'
@@ -270,7 +271,17 @@ jobs:
       - name: Require Rosetta for the x86_64 executable
         if: matrix.arch == 'x86_64'
         run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
-      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-vm -p sheprd-machine-broker -p sheprd-vm-menubar --target "$TARGET"
+      # Releases ship stripped. Crash reports are written by sheprd, so its
+      # symbols are split off here, before anything runs or packages it, and
+      # kept to read them (scripts/release/README.md, Crash Report Symbols).
+      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-vm -p sheprd-machine-broker -p sheprd-vm-menubar --target "$TARGET" --config 'profile.release.package.sheprd-gpui.strip="none"'
+      - run: bash scripts/release/split-symbols.sh "target/$TARGET/release/sheprd" "$TARGET" symbols
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.target }}
+          path: symbols
+          if-no-files-found: error
+          retention-days: 90
       # Nearby pairing's Bluetooth side, in Swift; the app starts it beside
       # its executable while the pairing dialog is open.
       - run: bash scripts/release/build-nearby.sh "$TARGET"
@@ -364,7 +375,17 @@ jobs:
       - name: Require the declared native target
         run: |
           test "$(rustc -vV | sed -n 's/^host: //p')" = "$TARGET"
-      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-nearby --target "$TARGET"
+      # Releases ship stripped. Crash reports are written by sheprd, so its
+      # symbols are split off here, before anything runs or packages it, and
+      # kept to read them (scripts/release/README.md, Crash Report Symbols).
+      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-nearby --target "$TARGET" --config 'profile.release.package.sheprd-gpui.strip="none"'
+      - run: bash scripts/release/split-symbols.sh "target/$TARGET/release/sheprd" "$TARGET" symbols
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.target }}
+          path: symbols
+          if-no-files-found: error
+          retention-days: 90
       # Herdr 2 terminals run in the pinned herdr-core beside it, fetched
       # and checked against its checksum in herdr-core.json.
       - run: python3 scripts/release/fetch-herdr-core.py "$TARGET" "target/$TARGET/release"
@@ -483,7 +504,17 @@ jobs:
       - name: Require the declared native target
         run: |
           test "$(rustc -vV | sed -n 's/^host: //p')" = "$TARGET"
-      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-launcher -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-nearby --target "$TARGET"
+      # Releases ship stripped. Crash reports are written by sheprd, so its
+      # symbols are split off here, before anything runs or packages it, and
+      # kept to read them (scripts/release/README.md, Crash Report Symbols).
+      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-launcher -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-nearby --target "$TARGET" --config 'profile.release.package.sheprd-gpui.strip="none"'
+      - run: bash scripts/release/split-symbols.sh "target/$TARGET/release/sheprd.exe" "$TARGET" symbols
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.target }}
+          path: symbols
+          if-no-files-found: error
+          retention-days: 90
       # Herdr 2 terminals run in the pinned herdr-core beside it; ARM64 gets
       # the x64 build, which Windows on ARM runs.
       - run: python scripts/release/fetch-herdr-core.py "$TARGET" "target/$TARGET/release"

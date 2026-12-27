@@ -41,6 +41,10 @@ set). Hosts stay separate until `[sidebar] merge_hosts` or **Host grouping**, in
 the menu under the left pane's **Workspaces** title, joins them. The Developer menu and Inspect Element are available in Moonframe
 with either setting.
 
+The layout switcher ends the header's top row with one header row or two. The
+shell measures it and sends `{ header_trailing = width }` to the Sheprd
+provider, so the native title bar or tab strip leaves that room free.
+
 `just run-moonframe` uses your settings and daemon, so quit Sheprd first.
 
 The window layout is defined in `crates/sheprd-gpui/moonframe/app`:
@@ -54,6 +58,7 @@ The window layout is defined in `crates/sheprd-gpui/moonframe/app`:
 | `mods/actions/main.luau` | Hosts the classic New and Menu controls and their click handlers |
 | `mods/agents/main.luau` | Hosts the shared agents list, including favorites, sort, groups and the empty state |
 | `mods/settled_agents/main.luau` | The Agent View layout (`settled_stream`), the phone apps' Home list, by priority (Needs you, starred or not, then Favorites, then the rest), recency, or workspace (both after Favorites). It draws each agent's `row` from `app.sheprd.agents`, which the agent's own daemon sends phones too (`sheprd-remote-control rows`), so both say the same of an agent the window has not opened. A host whose daemon is older falls back to what the window knows. In Three-Pane it is the middle column |
+| `mods/crumbs/main.luau` | The space shown, named in the Agent View's header as project › space with its pull request. The space opens a card with its branch, computer, changes and agents; the project opens a searchable list of spaces. Generated names drop their `worktree/` folder, and a long name is cut in its middle. While the agent list shows, this header sits over the list and the tabs share its row, until the panes are rearranged |
 | `mods/devices/main.luau` | The device picker at the left pane's foot, and the sheet it opens: the agents' activity, every device and the unfolded one's sessions, and Add Device |
 | `mods/details/main.luau` | The optional worktree details pane, opened from the title bar with Moonframe tools enabled |
 | `mods/turns/main.luau` | The optional chat turn timeline in the left gutter, with Moonframe tools enabled, always shown once a prompt is sent (smaller ticks when the gutter is narrow): a tight stack of ticks in the gutter's middle, one per prompt, the prompt and the start of its reply on the card under the pointer, the turn being read marked, and a click back to a prompt. The shell floats it where Sheprd laid the gutter out |
@@ -233,7 +238,7 @@ terminals or chats.
 
 | Field | Holds |
 | --- | --- |
-| `devices` | Each device the sidebar lists, in its order: `id`, `label`, `selected`, `connected`, `enabled`, `removing`, `collapsed`, `wash` (host tint as #rrggbbaa), `opacity` (row opacity for group-dim), `load_lines` (whether the load takes lines of its own under the name, as `sidebar_load` asks, rather than shares beside it), `search` (every workspace, folded or not, with `label`, `branch` and `note`, for the sidebar's search), and `workspaces`, its visible rows (fields as below, plus `endpoint`, `group`, `fold_glyph` and `collapsed` on a checkout that folds its worktrees, `note`, `muted`, `teleported`) |
+| `devices` | Each device the sidebar lists, in its order: `id`, `label`, `selected`, `connected`, `enabled`, `removing`, `collapsed`, `wash` (host tint as #rrggbbaa), `opacity` (row opacity for group-dim), `load_lines` (whether the load takes lines of its own under the name, as `sidebar_load` asks, rather than shares beside it), `search` (every workspace, folded or not, with `label`, `branch`, `note`, `repo` and `linked`, for searches), and `workspaces`, its visible rows (fields as below, plus `endpoint`, `group`, `fold_glyph` and `collapsed` on a checkout that folds its worktrees, `note`, `muted`, `teleported`) |
 | `multi` | Whether several devices are listed, so each shows a header |
 | `device_picker` | The device picker: `footer` (`label`, `initials` beside the activity bar, `hosts`, `connected`, `adding`, `settings` (its tooltip, without the bar), `aria`, `shown`, `width`), `online` and `wash` (the connected dot's and the current line's colors), `open`, and while open `sheet`: `activity` (`heading`, `overview`, `working`, `blocked`, `bars` of `working` and `blocked`, or `false` before a step was seen, and their `peak`), `heading`, `hint`, `selected` (the line the keys are on), `lines` (each `kind`: `all`, `device`, `session`, `add`, `note` or `error`; the lines the keys reach have `ordinal`, `key`, `label`, `detail`, `checked`, `enabled`, and `online`, a device its session `chip` (`word`, `session`, `open`, `hint`), a session `delete` (whether it can be deleted now); a note or error its `text`), and `adding` (cloud machines still being added) |
 | `moonframe_tools` | Whether the stock layout shows the editor, worktree details control and chat turn timeline |
@@ -294,6 +299,8 @@ Send a message with `to = "provider:sheprd"`:
 | `{ toggle_agent_sort = true }` | Switches the agents between grouped and by priority |
 | `{ move_workspace = id, target = id, after = bool }` | Moves a workspace of the selected device before (or after) another, as dropping its row there does; the worktrees mod sends it when a row with `carry` is dropped on one with `accept` |
 | `{ sidebar_width = true }` as a `pointer` | Resizes the sidebar from a drag of its edge (`phase`, `dx`); a double click puts back the default width. The shell draws the edge as a hairline beside the left column, its grip overhanging the main area so it never covers the lists' scrollbars. The shell takes the drag (`hover`), draws the handle as a Moonframe split does (a short pill on hover, a longer one while dragging, as on the rule below New and Menu), and sends the drag on |
+| `{ open_pull_request = id }` | Opens a workspace's pull request in the browser |
+| `{ new_chat = true }` | Starts a chat in the focused workspace with the suggested agent, or opens a tab when no agent can chat |
 | `{ open_build_pr = true }` | Opens the pull request a worktree build came from |
 | `{ device_picker = true }`, `{ device_picker_dismiss = true }` | Opens the device picker or closes it, or only closes it (a click outside, Escape) |
 | `{ device_line = ordinal, key = key, how = "choose" }` | Picks a picker line: a device (with Cmd, Ctrl elsewhere, listed too or no longer, the sheet left open), a session, or Add Device. `how = "sessions"` unfolds a device's sessions or folds them, `how = "delete"` asks to delete a session. A line whose `key` no longer matches its `ordinal` is left alone |

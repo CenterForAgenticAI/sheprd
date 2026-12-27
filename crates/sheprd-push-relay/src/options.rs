@@ -12,6 +12,7 @@ pub const USAGE: &str = "\
 sheprd-push-relay: forwards sealed pushes to APNs and FCM for the iOS and Android apps.
 
 Usage: sheprd-push-relay --secrets DIR [--store STORE] [--listen ADDRESS] [--behind-proxy]
+                         [--metrics ADDRESS]
        sheprd-push-relay --secrets DIR --check
 
   --secrets DIR      Holds relay-key.pem, optionally relay-key-previous.pem,
@@ -36,14 +37,21 @@ Usage: sheprd-push-relay --secrets DIR [--store STORE] [--listen ADDRESS] [--beh
                          All apps are for one environment; credentials issued
                          before the list belong to the first.
                      All files must be private to this user.
-                     With dashboard-token there too (24 or more characters),
-                     /dashboard and /metrics are served behind that token.
+                     Two more turn on what an operator reads, each a token of
+                     24 or more characters: dashboard-token serves /dashboard,
+                     and metrics-token serves /metrics to requests with
+                     `Authorization: Bearer TOKEN`; it is re-read every 30 s,
+                     so it can be changed without a restart. Without a
+                     metrics-token, /metrics takes the dashboard's.
   --store STORE      Where revocations live: memory (default), sqlite:FILE, or
                      postgres, which reads postgres-url from the secrets and
                      trusts postgres-ca.pem there if there is one. Pushes keep
                      working through a restart in any of them; memory forgets
                      revocations, which then lapse with their credentials.
   --listen ADDRESS   Where to listen (default 127.0.0.1:8080).
+  --metrics ADDRESS  Also serve /metrics on this loopback address, without a
+                     token, for a collector on this machine or an SSH tunnel
+                     (default: off).
   --behind-proxy     Take the caller's address from X-Forwarded-For. Use only
                      when nothing can reach the relay except that proxy.
   --check            Load the secrets as the relay would, log each APNs and
@@ -84,6 +92,8 @@ pub struct Options {
     /// Load the secrets and stop, rather than serve.
     pub check: bool,
     pub listen: SocketAddr,
+    /// A loopback address that serves `/metrics` without a token.
+    pub metrics: Option<SocketAddr>,
     pub secrets: PathBuf,
 }
 
@@ -95,6 +105,7 @@ impl Options {
         let mut behind_proxy = false;
         let mut check = false;
         let mut listen = SocketAddr::from(DEFAULT_LISTEN);
+        let mut metrics = None;
         let mut secrets = None;
         while let Some(argument) = arguments.next() {
             let mut value = || {
@@ -113,6 +124,16 @@ impl Options {
                         .and_then(|text| text.parse().ok())
                         .ok_or(Error::Argument { argument: text })?;
                 }
+                Some("--metrics") => {
+                    let text = value()?;
+                    // Loopback alone: it asks for no token.
+                    let address = text
+                        .to_str()
+                        .and_then(|text| text.parse::<SocketAddr>().ok())
+                        .filter(|address| address.ip().to_canonical().is_loopback())
+                        .ok_or(Error::Argument { argument: text })?;
+                    metrics = Some(address);
+                }
                 Some("--secrets") => secrets = Some(PathBuf::from(value()?)),
                 Some("--store") => {
                     let text = value()?;
@@ -129,6 +150,7 @@ impl Options {
             behind_proxy,
             check,
             listen,
+            metrics,
             secrets: secrets.ok_or_else(|| missing("--secrets"))?,
         }))
     }

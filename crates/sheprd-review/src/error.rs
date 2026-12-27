@@ -87,7 +87,8 @@ impl From<sheprd_mcp::client::Error> for Error {
             error @ (Client::ClientIdRequired
             | Client::InvalidCallback
             | Client::CallbackBusy(_)
-            | Client::SignInMoved) => Self::OAuth(error.to_string()),
+            | Client::SignInMoved
+            | Client::SecretUnconfirmed) => Self::OAuth(error.to_string()),
             Client::InsufficientScope(_) => Self::InsufficientScope,
             Client::TokenRejected(v) => Self::TokenRejected(v),
             Client::OAuthTimeout => Self::OAuthTimeout,

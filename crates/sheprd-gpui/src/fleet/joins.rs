@@ -130,11 +130,12 @@ impl Fleet {
                     // An older daemon has no joins to list.
                     _ => return,
                 };
-                let admit = cx.update_global::<Self, _>(|this, _| {
+                let (admit, changed) = cx.update_global::<Self, _>(|this, _| {
                     let fleet = this.member_fleet().map(str::to_owned).unwrap_or_default();
                     let (admit, rest) = settle(&mut this.expected, &fleet, joins, Instant::now());
+                    let changed = this.joins != rest;
                     this.joins = rest;
-                    admit
+                    (admit, changed)
                 });
                 for join in &admit {
                     Self::act(cx, self::admit(join), |failure, cx| {
@@ -143,7 +144,12 @@ impl Fleet {
                         }
                     });
                 }
-                cx.refresh_windows();
+                if changed {
+                    crate::redraw::count(cx, "request.fleet_joins");
+                    cx.refresh_windows();
+                } else {
+                    crate::redraw::count(cx, "skip.fleet_joins");
+                }
             });
         })
         .detach();

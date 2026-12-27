@@ -5,14 +5,11 @@
 //! commit is one refresh now and one after [`HOLD`].
 
 use serde_json::Value;
-use sheprd_chat_protocol::nudge::{Kind, Nudge, Target};
+use sheprd_chat_protocol::nudge::{Kind, Nudge, Target, by_greptile};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Mutex, PoisonError},
 };
-
-/// Greptile's accounts, as webhooks name a GitHub App's.
-const GREPTILE: [&str; 2] = ["greptile-apps[bot]", "greptile[bot]"];
 
 /// Seconds between two equal nudges: as often as the fastest timer.
 const HOLD: i64 = 20;
@@ -44,9 +41,11 @@ pub fn of(event: Option<&str>, data: &Value, expected: Option<&str>) -> Vec<Nudg
     // By the account GitHub signed for, never by what the text says.
     let written = |path: &str, kind| {
         let user = |field: &str| text(&format!("{path}/{field}"));
-        let by_greptile = user("type") == Some("Bot")
-            && user("login").is_some_and(|login| GREPTILE.contains(&login));
-        if by_greptile { Kind::Greptile } else { kind }
+        if by_greptile(user("type"), user("login")) {
+            Kind::Greptile
+        } else {
+            kind
+        }
     };
     let mut found = Vec::new();
     match event.unwrap_or_default() {

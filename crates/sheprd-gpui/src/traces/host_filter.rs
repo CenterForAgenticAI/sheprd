@@ -77,18 +77,23 @@ impl SheprdWindow {
                     return;
                 };
                 let dirty = page.activity_dirty;
-                if page.filter.scope == scope && !dirty {
-                    page.activity = Some(match result {
+                if page.filter.scope == scope {
+                    match result {
                         Ok((activity, cache)) => {
+                            // A change during this read needs another pass, but
+                            // it can reuse the year and refresh just today.
                             page.activity_cache = cache;
-                            Ok(activity)
+                            if !dirty {
+                                page.activity = Some(Ok(activity));
+                            }
                         }
-                        Err(error) => {
+                        Err(error) if !dirty => {
                             page.activity_cache =
                                 service::ActivityCache::unavailable(std::time::Instant::now());
-                            Err(std::sync::Arc::new(error))
+                            page.activity = Some(Err(std::sync::Arc::new(error)));
                         }
-                    });
+                        Err(_) => {}
+                    }
                 }
                 page.activity_task = None;
                 if dirty {

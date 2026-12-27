@@ -112,7 +112,8 @@ pub struct Ledger {
 impl Ledger {
     pub fn open(path: &Path) -> Result<Self> {
         sheprd_client::private_file::prepare(path)?;
-        let db = Connection::open(path)?;
+        let mut db = Connection::open(path)?;
+        sheprd_client::profile_sql!(db, "pods", false);
         db.busy_timeout(Duration::from_millis(15))?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS activity (

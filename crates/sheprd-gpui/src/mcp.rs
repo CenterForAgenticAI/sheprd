@@ -97,6 +97,7 @@ pub(crate) fn command(command: McpCommand) -> crate::Result<Output> {
                     "auth":server.auth, "headers":server.secret_headers().collect::<Vec<_>>(),
                     "params":server.params,
                     "needs_client_secret":config.needs_client_secret(record).map_err(Error::from)?,
+                    "needs_address_confirmation":config.needs_secret_address(record).map_err(Error::from)?,
                     "shared":record.shared, "home":record.home,
                     "agents":server.agents, "tools":server.tools, "policy":settings.policy(record),
                     "gateway_online":cache.is_some(), "inventory":inventory,

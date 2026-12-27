@@ -101,7 +101,7 @@ impl Gallery {
             previous: self.index > 0,
             show: match self.drawn.get(&item.id) {
                 Some(Ok(drawn)) => Show::Ready(drawn),
-                Some(Err(error)) => Show::Failed(error),
+                Some(Err(error)) => Show::Failed(error.to_string()),
                 None => Show::Loading(self.thumbs.get(&item.id)),
             },
         }

@@ -1,4 +1,4 @@
-use super::*;
+use crate::tests::*;
 use crate::{Error, Settings, StoreWriter, index_paths_with_writer};
 
 fn journal(store: &Store) -> i64 {
@@ -221,6 +221,38 @@ fn a_stale_replacement_cannot_erase_a_newer_scan() {
         store.session(&cursor.session_id).unwrap().unwrap().messages,
         4
     );
+}
+
+#[test]
+fn session_ownership_avoids_full_scans_on_new_and_existing_indexes() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("traces/traces.sqlite3");
+    let file = claude_file(home.path());
+    write(&file, fixtures::CLAUDE);
+    write(&file.with_file_name("second.jsonl"), fixtures::CLAUDE);
+    let mut store = Store::open(&path).unwrap();
+    index(&mut store, &host(), &roots(home.path()), &redactor(), NOW).unwrap();
+    let sessions = store.sessions(None, 10).unwrap();
+    assert_eq!(sessions.len(), 2);
+
+    let check = |store: &Store| {
+        let mut query = store
+            .connection
+            .prepare(crate::sync::storage::OWNS_SESSION)
+            .unwrap();
+        for (id, expected) in [(sessions[0].id.as_str(), true), ("remote", false)] {
+            let owned: bool = query.query_row([id], |row| row.get(0)).unwrap();
+            assert_eq!(owned, expected);
+        }
+        assert_eq!(query.get_status(rusqlite::StatementStatus::FullscanStep), 0);
+    };
+    check(&store);
+    store
+        .connection
+        .execute_batch("DROP INDEX file_cursors_session")
+        .unwrap();
+    drop(store);
+    check(&Store::open(&path).unwrap());
 }
 
 #[test]

@@ -444,8 +444,11 @@ carry.
 - Stored responses use connection slots. Unflushed HTTP writes time out after
   30 seconds. Shutdown waits up to three seconds for HTTP and one for QUIC.
 - The image binds metrics to container loopback by default. Compose explicitly
-  listens inside the container and publishes only on host loopback. Set a
-  metrics token before exposing this port elsewhere.
+  listens inside the container and publishes only on host loopback, and the
+  `.env` made for it sets `RELAY_METRICS_UNAUTHENTICATED=1` so that port
+  answers without a token. Remove that line before publishing it elsewhere.
+  Anywhere else, a metrics port off loopback with no token refuses every
+  scrape. Set a metrics token before exposing this port elsewhere.
 - Proxy and isolation flags take only `on|off|true|false|1|0`. A custom IP
   header uses its last value. Check the actual source IP on dual-stack Docker
   deployments: a userland proxy can collapse IPv6 callers to a bridge address.
@@ -528,10 +531,11 @@ read from standard input. Paired phones learn the relay from the computer.
 
 ## Monitoring
 
-- `/metrics` is on port 9090, published on the droplet's `127.0.0.1` only.
-  Scrape it from the droplet, through `ssh -L 9090:127.0.0.1:9090`, or over
-  a private network with `RELAY_METRICS_TOKEN` set and the port published
-  there.
+- `/metrics` is on port 9090, published on the droplet's `127.0.0.1` only,
+  for a collector there or through `ssh -L 9090:127.0.0.1:9090`.
+- `https://DOMAIN/metrics` serves the same to a Prometheus elsewhere, once
+  the relay has a metrics token (next section). Without one it answers 404.
+  What each series means is in [docs/metrics.md](../../docs/metrics.md).
 - `https://DOMAIN/dashboard` shows sessions, listeners, throughput, and
   refusals, live and read-only, when `RELAY_DASHBOARD_TOKEN` is set. Sign in
   with the token; three wrong tries block that address for 15 minutes.
@@ -544,6 +548,42 @@ read from standard input. Paired phones learn the relay from the computer.
   build_info` on the droplet), as do the dashboard's title and the
   relay's first log line. `/v1/info` names only the major and minor
   version, as anyone may read it.
+
+### Prometheus over HTTPS
+
+Give each relay a token of its own, made on the droplet and used for nothing
+else (not the dashboard's or the listen token):
+
+```sh
+cd /opt/sheprd-relay
+(umask 077; mkdir -p metrics; openssl rand -hex 32 > metrics/token)
+chown -R 65532:65532 metrics
+echo 'RELAY_METRICS_TOKEN_FILE=/metrics/token' >> .env
+./start.sh
+```
+
+Copy `metrics/token` to the Prometheus server's own secrets, then check from
+there, without putting the token on a command line:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://DOMAIN/metrics      # 401
+printf 'header = "Authorization: Bearer %s"\n' "$(cat relay-token)" |
+  curl -sS -K - https://DOMAIN/metrics | promtool check metrics
+```
+
+- From then on port 9090 asks for the token too.
+- To change the token, write a new one over `metrics/token`; the relay reads
+  it within 30 seconds, without a restart. An empty or short file keeps the
+  last token.
+- A wrong or missing token gets 401, and an address that keeps trying gets
+  429; the right token is always let in, whoever else shares its address.
+- With Docker secrets, point `RELAY_METRICS_TOKEN_FILE` at
+  `/run/secrets/NAME`. The file must be readable by the image's user, 65532.
+- On App Platform, where files cannot be mounted, set `RELAY_METRICS_TOKEN`
+  as an encrypted variable; `RELAY_METRICS=off` turns only port 9090 off.
+
+A droplet made before this lacks the `metrics` mount: see
+[Existing droplets](#existing-droplets).
 
 Busy dial refusals produce structured warnings with a reason and a
 process-local count at doubling milestones (1, 2, 4, 8, …). Reasons identify
@@ -594,6 +634,21 @@ last verified; without it, compose falls back to `:latest`, unverified.
 Older bootstraps already accept the monorepo signer. No migration is needed.
 If the login script also trusts the former proposed second signer, narrow the
 identity expression in `/opt/sheprd-relay/start.sh` to the one above.
+
+On a droplet made before `/metrics` could be served over HTTPS, new images
+answer every scrape of port 9090 with 401, until the relay has a metrics token
+or is told the port is private. Before its next update, tell it so; the port
+stays published on the droplet's loopback only:
+
+```sh
+echo 'RELAY_METRICS_UNAUTHENTICATED=1' >> /opt/sheprd-relay/.env
+```
+
+A metrics token file also needs the `metrics` mount of the new `compose.yml`:
+
+```sh
+scp deploy/relay/compose.yml root@HOST:/opt/sheprd-relay/compose.yml
+```
 
 Restarting drops open sessions, live invitations and any static snapshots.
 Sheprd reconnects and registers its keys again. Keep the `quic/` directory

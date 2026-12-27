@@ -61,6 +61,9 @@ chat-files-copying = 파일을 아직 복사하는 중입니다. 첨부가 끝�
 chat-prompt-too-long = 프롬프트가 에이전트가 받을 수 있는 길이보다 깁니다
 chat-select-less = 복사하려면 글을 더 적게 선택하세요
 chat-start-failed = 채팅을 시작하지 못했습니다: { $error }
+chat-start-silent = { $agent }이(가) 시작되지 않았습니다
+chat-start-silent-detail = 탭에 채팅이 나타나지 않았습니다. 다시 시도하면 새 탭이 열립니다.
+chat-start-retry = 다시 시도
 chat-convert-failed = 에이전트를 채팅으로 옮기지 못했습니다: { $error }
 
 # 터미널에 표시된 채팅 아래의 에이전트 터미널 입력입니다.

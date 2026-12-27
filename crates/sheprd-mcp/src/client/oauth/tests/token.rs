@@ -58,7 +58,15 @@ fn an_app_proves_itself_at_exchange_and_refresh() {
     for auth in [ClientAuth::None, ClientAuth::Basic, ClientAuth::Post] {
         let site = usual(json!({}));
         let endpoint = format!("{}?project=1", site.mcp());
-        let pending = sign_in(&endpoint, &secret_app(auth), None).unwrap();
+        let mut app = secret_app(auth);
+        if auth != ClientAuth::None {
+            assert!(matches!(
+                sign_in(&endpoint, &app, None),
+                Err(Error::SecretUnconfirmed)
+            ));
+            app.secret_endpoint = Some(format!("{}/token", site.base));
+        }
+        let pending = sign_in(&endpoint, &app, None).unwrap();
         assert!(!format!("{pending:?}").contains(SECRET));
         assert!(!pending.authorize_url.contains(&encode(SECRET)));
         let mut credential = finish(pending, "code=c").unwrap();
@@ -169,6 +177,7 @@ fn client_credentials_need_no_browser_or_registration() {
             let endpoint = format!("{}?project=1", site.mcp());
             let app = App {
                 token_endpoint: configured.then(|| format!("{}/token", site.base)),
+                secret_endpoint: (!configured).then(|| format!("{}/token", site.base)),
                 ..secret_app(auth)
             };
             let credential = client_credentials(&endpoint, &app).unwrap();

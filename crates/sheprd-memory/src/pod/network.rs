@@ -163,7 +163,8 @@ impl Network {
 
     pub fn at(path: &Path) -> Result<Self> {
         sheprd_client::private_file::prepare(path)?;
-        let db = Connection::open(path)?;
+        let mut db = Connection::open(path)?;
+        sheprd_client::profile_sql!(db, "pod_network", false);
         db.busy_timeout(Duration::from_millis(15))?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS identity (id TEXT PRIMARY KEY, serial INTEGER NOT NULL);

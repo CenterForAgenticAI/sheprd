@@ -46,6 +46,7 @@ changed() {
 # Scripts the native jobs run, or that crate tests read, beside the crates.
 native_scripts=(
   scripts/ci-changes.sh scripts/ci-scope.py scripts/ci-clean-self-hosted.sh
+  scripts/ci-test-runner.sh
   scripts/install-linux-deps.sh scripts/install-herdr-windows.py
   scripts/set-display-resolution.ps1 scripts/capture-native-x11.py
   scripts/test-share-viewer.py scripts/test-updater.py scripts/update-manifest.py

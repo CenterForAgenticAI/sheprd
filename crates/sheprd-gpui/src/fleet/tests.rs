@@ -403,6 +403,28 @@ fn a_removed_host_shared_again_or_another_fleet_is_synced_again() {
 }
 
 #[test]
+fn fleet_refresh_only_redraws_for_visible_changes() {
+    let mut fleet = Fleet::default();
+    let status = || Ok((None, Some("local".into())));
+    assert_eq!(fleet.status_update(0, status()), (true, true));
+    assert_eq!(fleet.status_update(0, status()), (false, false));
+    assert_eq!(
+        fleet.status_update(0, Err(Some("offline".into()))),
+        (false, true)
+    );
+    assert_eq!(
+        fleet.status_update(0, Err(Some("offline".into()))),
+        (false, false)
+    );
+    assert_eq!(fleet.status_update(0, status()), (false, true));
+    assert_eq!(
+        fleet.status_update(0, Ok((None, Some("other".into())))),
+        (false, true)
+    );
+    assert_eq!(fleet.status_update(1, status()), (false, false));
+}
+
+#[test]
 fn a_successful_read_clears_an_earlier_failure() {
     let mut fleet = Fleet {
         reads: 1,

@@ -97,6 +97,8 @@ pub enum Error {
     },
     #[error("{provider} has no sign-in on this host that can be read without asking")]
     UsageNotSignedIn { provider: String },
+    #[error("could not read {provider} usage a moment ago; it is tried again within a minute")]
+    UsageRecentlyFailed { provider: String },
     #[error("could not start the usage read: {0}")]
     UsageThread(#[source] std::io::Error),
     #[error("the usage read was stopped on request")]

@@ -173,6 +173,7 @@ esac
     let (registry, fixture) = fake_with("identities", "exit 255", resolve, READY, IDLE);
 
     let Open::Shared(first) = registry.open_with_keys(
+        Origin::here(),
         "m4",
         HostKeys::Verify,
         Lane::Quick,
@@ -182,6 +183,7 @@ esac
         panic!("expected shared channel for m4");
     };
     let Open::Shared(same_alias) = registry.open_with_keys(
+        Origin::here(),
         "penso@m4",
         HostKeys::Verify,
         Lane::Stream,
@@ -195,6 +197,7 @@ esac
 
     // Different account on the same host gets its own master and ControlPath.
     let Open::Shared(other_user) = registry.open_with_keys(
+        Origin::here(),
         "bob@m4",
         HostKeys::Verify,
         Lane::Quick,
@@ -208,6 +211,7 @@ esac
 
     // Same host & account with a different key gets its own master and ControlPath.
     let Open::Shared(other_key) = registry.open_with_keys(
+        Origin::here(),
         "m4-altkey",
         HostKeys::Verify,
         Lane::Quick,
@@ -222,6 +226,7 @@ esac
 
     // Different host-key policy on the same host stays isolated.
     let Open::Shared(unverified) = registry.open_with_keys(
+        Origin::here(),
         "m4",
         HostKeys::Skip,
         Lane::Quick,

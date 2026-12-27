@@ -1,7 +1,7 @@
 //! Every layout shows, under the conversation, that the agent is still on
 //! a turn, and stops once the turn ends.
 
-use super::{
+use crate::chat::tests::{
     overlay::{attach_with, open, poll},
     timeline::conversation,
     *,
@@ -184,8 +184,7 @@ fn a_step_that_waits_shows_how_far_along_it_is(cx: &mut TestAppContext) {
     }
 }
 
-/// The working pulse is a view of its own: its beats redraw it, not the
-/// window, whose every notification rebuilds the cached sidebar.
+/// The pulse animates in the scene without notifying a view.
 #[gpui::test]
 fn the_pulse_beats_without_rebuilding_the_sidebar(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
@@ -194,8 +193,8 @@ fn the_pulse_beats_without_rebuilding_the_sidebar(cx: &mut TestAppContext) {
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-working").is_some());
     let sidebar = cx.update(|_, cx| view.read(cx).sidebar_view.clone());
-    // Frame-sized steps: the pulse beats on each, the window's slower clocks
-    // (an elapsed time) on none. The first settle what attaching started.
+    assert!(cx.debug_bounds("chat-working-sign").is_some());
+    // Stay below the elapsed-time tick while settling the attachment.
     let frames = |count: usize, cx: &mut gpui::VisualTestContext| {
         for _ in 0..count {
             cx.executor().advance_clock(Duration::from_millis(16));

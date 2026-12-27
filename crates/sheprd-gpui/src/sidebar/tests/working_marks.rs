@@ -1,5 +1,5 @@
-use super::*;
 use crate::sidebar::layout_tests::run_frames;
+use crate::sidebar::tests::*;
 use gpui::{IntoElement, ParentElement, Render, TestAppContext, div};
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -86,11 +86,10 @@ fn every_set_moves_while_working_and_rests_when_settled(cx: &mut TestAppContext)
     }
 }
 
-/// A moving mark keeps asking for its next frame as the clock runs, and a
-/// settled one never does. Under reduced motion nothing asks: GPUI holds
-/// every animation on its first frame.
+/// Only frame-by-frame marks need view notifications. Smooth SVG spinners
+/// move in the scene. Reduced motion suppresses both kinds of motion.
 #[gpui::test]
-fn moving_marks_redraw_as_time_passes_and_rest_under_reduced_motion(cx: &mut TestAppContext) {
+fn only_frame_based_marks_notify_views_and_rest_under_reduced_motion(cx: &mut TestAppContext) {
     for reduced in [false, true] {
         cx.update(|cx| cx.set_reduce_motion(reduced));
         for &icons in StatusIcons::ALL {
@@ -106,7 +105,11 @@ fn moving_marks_redraw_as_time_passes_and_rest_under_reduced_motion(cx: &mut Tes
                 cx.update(|window, cx| window.draw(cx).clear(cx));
                 // Long enough for the slowest mark's next frame, each time.
                 run_frames(cx, 4, Duration::from_millis(150));
-                let moves = expected(icons, status).is_some() && !reduced;
+                let moves = matches!(
+                    icons,
+                    StatusIcons::Wave | StatusIcons::Braille | StatusIcons::Orca
+                ) && expected(icons, status).is_some()
+                    && !reduced;
                 let asked = frames.get();
                 if moves {
                     assert!(asked >= 4, "{icons:?} {status:?} asked for {asked} frames");

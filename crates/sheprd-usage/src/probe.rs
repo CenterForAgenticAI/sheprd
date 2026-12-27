@@ -10,6 +10,8 @@ use super::{cookies::CookieJar, model::Provider, service::Setting, settings::Pro
 use crate::{Error, Result};
 use secrecy::{ExposeSecret, SecretString};
 use std::{
+    cell::RefCell,
+    collections::BTreeSet,
     io::Read,
     process::{Command, Stdio},
     sync::mpsc,
@@ -265,6 +267,16 @@ pub struct Probe<'a> {
     cookies: &'a mut CookieJar,
     consent: Consent,
     prompt: Prompt,
+    consulted: RefCell<Consulted>,
+}
+
+/// What of this machine's environment an answer came from, so it is reused
+/// only where that is the same: it can choose whose account is read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Consulted {
+    pub variables: BTreeSet<&'static str>,
+    /// A command ran, which may read any variable it inherits.
+    pub commands: bool,
 }
 
 /// What a probe may do that the user would notice. Reading another app's
@@ -312,7 +324,23 @@ impl<'a> Probe<'a> {
             cookies,
             consent,
             prompt: Prompt::None,
+            consulted: RefCell::default(),
         }
+    }
+
+    pub(crate) fn consulted(self) -> Consulted {
+        self.consulted.into_inner()
+    }
+
+    fn note(&self, variable: &'static str) {
+        self.consulted.borrow_mut().variables.insert(variable);
+    }
+
+    fn local(&self, path: &HostPath) -> Option<std::path::PathBuf> {
+        if let Some(variable) = path.variable {
+            self.note(variable);
+        }
+        path.local()
     }
 
     /// Whether the config lists this provider in `show_providers`, rather
@@ -344,6 +372,7 @@ impl<'a> Probe<'a> {
             .or_else(|| {
                 let setting = self.declared(name)?;
                 setting.env.iter().find_map(|variable| {
+                    self.note(variable);
                     std::env::var(variable)
                         .ok()
                         .filter(|value| !value.trim().is_empty())
@@ -371,7 +400,8 @@ impl<'a> Probe<'a> {
     }
 
     /// An environment variable on the probed host.
-    pub fn env(&mut self, name: &str) -> Option<Secret> {
+    pub fn env(&mut self, name: &'static str) -> Option<Secret> {
+        self.note(name);
         match self.exec {
             Exec::Local => std::env::var(name)
                 .ok()
@@ -386,7 +416,7 @@ impl<'a> Probe<'a> {
     /// can go straight into a header.
     pub fn file(&mut self, path: &HostPath) -> Option<Secret> {
         match self.exec {
-            Exec::Local => read_local(&path.local()?)
+            Exec::Local => read_local(&self.local(path)?)
                 .and_then(|bytes| String::from_utf8(bytes.to_vec()).ok())
                 .map(|text| text.trim_end_matches(['\n', '\r']).to_owned())
                 .filter(|text| !text.is_empty())
@@ -397,7 +427,7 @@ impl<'a> Probe<'a> {
 
     pub fn exists(&mut self, path: &HostPath) -> bool {
         match self.exec {
-            Exec::Local => path.local().is_some_and(|path| path.exists()),
+            Exec::Local => self.local(path).is_some_and(|path| path.exists()),
             Exec::Remote(shell) => shell
                 .run(&format!("[ -e {} ]", path.remote()), STEP_TIMEOUT)
                 .is_ok_and(|output| output.success),
@@ -407,9 +437,8 @@ impl<'a> Probe<'a> {
     /// A file that holds nothing secret, such as a quota report, brought back.
     pub fn read(&mut self, path: &HostPath) -> Option<String> {
         match self.exec {
-            Exec::Local => {
-                read_local(&path.local()?).and_then(|bytes| String::from_utf8(bytes.to_vec()).ok())
-            }
+            Exec::Local => read_local(&self.local(path)?)
+                .and_then(|bytes| String::from_utf8(bytes.to_vec()).ok()),
             Exec::Remote(shell) => shell
                 .run(&format!("cat -- {}", path.remote()), STEP_TIMEOUT)
                 .ok()
@@ -612,6 +641,7 @@ impl<'a> Probe<'a> {
     pub fn command(&mut self, program: &str, args: &[&str], timeout: Duration) -> Result<Output> {
         match self.exec {
             Exec::Local => {
+                self.consulted.borrow_mut().commands = true;
                 let mut command = sheprd_client::new_command(program);
                 command
                     .args(args)
@@ -708,14 +738,14 @@ impl<'a> Probe<'a> {
 
     /// A host environment variable that is not secret, such as a local
     /// server address.
-    pub fn env_text(&mut self, name: &str) -> Option<String> {
+    pub fn env_text(&mut self, name: &'static str) -> Option<String> {
         let value = self.env(name)?;
         self.reveal(&value)
     }
 
     /// A host environment variable naming a path, kept byte for byte: a
     /// directory may end in a space, and trimming would name another one.
-    pub fn env_path(&mut self, name: &str) -> Option<String> {
+    pub fn env_path(&mut self, name: &'static str) -> Option<String> {
         let value = self.env(name)?;
         self.reveal_exact(&value)
     }

@@ -74,6 +74,7 @@ pub struct Cache {
 }
 
 fn configure_connection(connection: &mut Connection, read_only: bool) -> Result<()> {
+    sheprd_client::profile_sql!(connection, "cache", read_only);
     connection.set_transaction_behavior(if read_only {
         TransactionBehavior::Deferred
     } else {

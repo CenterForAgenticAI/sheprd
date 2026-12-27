@@ -11,7 +11,7 @@ use super::{
     READY_TIMEOUT, RELAY_BACKOFF,
     identity::{self, Key, RESOLVE_TIMEOUT, ResolveOutcome},
 };
-use crate::ssh::{HostKeys, SshFailure};
+use crate::ssh::{HostKeys, SshFailure, calls::Origin};
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
@@ -285,7 +285,14 @@ impl Registry {
         deadline: Instant,
         cancelled: impl Fn() -> bool,
     ) -> Open {
-        self.open_with_keys(target, HostKeys::of(target), lane, deadline, cancelled)
+        self.open_with_keys(
+            Origin::here(),
+            target,
+            HostKeys::of(target),
+            lane,
+            deadline,
+            cancelled,
+        )
     }
 
     /// A channel on the canonical master for `(target, host_keys)`, starting
@@ -293,6 +300,7 @@ impl Registry {
     /// momentarily busy rather than opening an extra un-multiplexed login.
     pub(crate) fn open_with_keys(
         self: &Arc<Self>,
+        origin: Origin,
         target: &str,
         host_keys: HostKeys,
         lane: Lane,
@@ -320,6 +328,7 @@ impl Registry {
                 tracing::debug!(
                     category = "ssh_mux",
                     ?lane,
+                    feature = %origin,
                     reason = "cancelled",
                     wait_ms = elapsed_ms(asked),
                     resolve_ms,
@@ -347,6 +356,7 @@ impl Registry {
                 tracing::debug!(
                     category = "ssh_mux",
                     ?lane,
+                    feature = %origin,
                     wait_ms = elapsed_ms(asked),
                     resolve_ms,
                     waited,
@@ -369,6 +379,7 @@ impl Registry {
                         tracing::debug!(
                             category = "ssh_mux",
                             ?lane,
+                            feature = %origin,
                             reason = "backoff",
                             wait_ms = elapsed_ms(asked),
                             resolve_ms,
@@ -386,6 +397,7 @@ impl Registry {
                         tracing::debug!(
                             category = "ssh_mux",
                             ?lane,
+                            feature = %origin,
                             reason = "failed_backoff",
                             wait_ms = elapsed_ms(asked),
                             resolve_ms,
@@ -407,6 +419,7 @@ impl Registry {
                             tracing::debug!(
                                 category = "ssh_mux",
                                 ?lane,
+                                feature = %origin,
                                 reason = "spawn_failed",
                                 wait_ms = elapsed_ms(asked),
                                 resolve_ms,
@@ -421,6 +434,7 @@ impl Registry {
                 tracing::debug!(
                     category = "ssh_mux",
                     ?lane,
+                    feature = %origin,
                     reason = "cancelled",
                     wait_ms = elapsed_ms(asked),
                     resolve_ms,
@@ -433,6 +447,7 @@ impl Registry {
                 tracing::info!(
                     category = "ssh_mux",
                     ?lane,
+                    feature = %origin,
                     reason = "timeout",
                     wait_ms = elapsed_ms(asked),
                     resolve_ms,

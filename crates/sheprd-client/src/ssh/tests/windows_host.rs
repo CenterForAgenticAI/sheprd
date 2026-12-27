@@ -195,7 +195,11 @@ fn a_powershell_script_connects_on_its_own_and_rejects_option_targets() {
 #[ignore = "needs a Windows SSH host named in SHEPRD_TEST_WINDOWS_SSH"]
 fn a_windows_host_answers_the_whole_probe() {
     let target = std::env::var("SHEPRD_TEST_WINDOWS_SSH").unwrap();
-    let mut probe = command(&target, &powershell::probe_command("default"));
+    let mut probe = command(
+        Origin::here(),
+        &target,
+        &powershell::probe_command("default"),
+    );
     probe.stderr(Stdio::piped());
     let (_, output, _) = run_with_stderr(&mut probe, PROBE_TIMEOUT, || false).unwrap();
     assert!(

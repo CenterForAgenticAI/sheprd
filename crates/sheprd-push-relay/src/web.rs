@@ -1,10 +1,11 @@
 //! The HTTP API. Bodies are bounded and parsed here, so that a parse error's
 //! text, which can quote the request, never reaches a response or a log.
-//! With a dashboard token, the dashboard and `/metrics` are merged in from
-//! [`crate::dashboard`].
+//! What the operator asked for, the dashboard or `/metrics`, is merged in
+//! from [`crate::dashboard`].
 
 use crate::{
-    dashboard,
+    dashboard::{self, Operator},
+    handle::Platform,
     relay::{
         AndroidAttestRequest, AttestRequest, Gateway, Issued, PushRequest, Relay, Reply,
         RevokeRequest,
@@ -20,7 +21,6 @@ use axum::{
     routing::{get, post},
 };
 use serde::{Serialize, de::DeserializeOwned};
-use sheprd_relay::ops::auth::Account;
 use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
@@ -72,23 +72,20 @@ impl IntoResponse for Reply {
     }
 }
 
-/// The relay's routes, and with `dashboard`, the dashboard and `/metrics`
-/// behind its token. Without it, neither exists.
+/// The relay's routes, and those `operator` turned on: the dashboard and
+/// `/metrics`, each behind its token. Without one, neither exists.
 pub fn router<G: Gateway, S: Store>(
     relay: Relay<G, S>,
     source: Source,
-    dashboard: Option<Account>,
+    operator: Operator,
 ) -> Router {
-    let board = dashboard.map(|account| {
-        let metrics = Arc::clone(relay.metrics());
-        dashboard::router(
-            metrics,
-            relay.environment(),
-            relay.platforms(),
-            source,
-            account,
-        )
-    });
+    let board = dashboard::router(
+        Arc::clone(relay.metrics()),
+        relay.environment(),
+        relay.platforms(),
+        source,
+        operator,
+    );
     let state = Arc::new(Shared { relay, source });
     let android_attest = Router::new()
         .route("/v1/attest/android", post(attest_android::<G, S>))
@@ -101,12 +98,8 @@ pub fn router<G: Gateway, S: Store>(
         .route("/v1/push", post(push::<G, S>))
         .route("/v1/revoke", post(revoke::<G, S>))
         .layer(DefaultBodyLimit::max(MAX_BODY))
-        .with_state(state)
-        .merge(android_attest);
-    match board {
-        Some(board) => api.merge(board),
-        None => api,
-    }
+        .with_state(state);
+    api.merge(android_attest).merge(board)
 }
 
 async fn push<G: Gateway, S: Store>(
@@ -144,8 +137,14 @@ async fn attest<G: Gateway, S: Store>(
 ) -> Result<Json<Issued>, Reply> {
     let source = source(shared.source, peer, &headers);
     let now_ms = now_ms();
-    let request = parsed::<AttestRequest, G, S>(&shared.relay, source, &body, now_ms)
-        .inspect_err(|reply| shared.relay.metrics().attestation((*reply).into()))?;
+    let request = parsed::<AttestRequest, G, S>(&shared.relay, source, &body, now_ms).inspect_err(
+        |reply| {
+            shared
+                .relay
+                .metrics()
+                .attestation(Platform::Apns, (*reply).into())
+        },
+    )?;
     shared.relay.attest(source, &request, now_ms).map(Json)
 }
 
@@ -158,7 +157,12 @@ async fn attest_android<G: Gateway, S: Store>(
     let source = source(shared.source, peer, &headers);
     let now_ms = now_ms();
     let request = parsed::<AndroidAttestRequest, G, S>(&shared.relay, source, &body, now_ms)
-        .inspect_err(|reply| shared.relay.metrics().attestation((*reply).into()))?;
+        .inspect_err(|reply| {
+            shared
+                .relay
+                .metrics()
+                .attestation(Platform::Fcm, (*reply).into())
+        })?;
     shared
         .relay
         .attest_android(source, &request, now_ms)

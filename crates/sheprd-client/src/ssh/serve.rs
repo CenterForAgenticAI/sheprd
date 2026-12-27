@@ -2,7 +2,11 @@
 //! script listens on a Unix socket, and the same `ssh` child forwards a
 //! loopback port here to it. Ending the child closes both the forward and
 //! the script's standard input, which is how such a script learns to stop.
-use super::{HostKeys, noninteractive, quote};
+use super::{
+    HostKeys,
+    calls::{self, Origin, Outcome},
+    noninteractive, quote,
+};
 use crate::{Result, catalog::validate_target};
 use std::process::Command;
 
@@ -26,6 +30,7 @@ pub fn remote_socket(name: &str) -> String {
 /// means this child holds the port. `ControlPath=none` keeps the forward in
 /// this child, so killing it closes the forward. The caller owns the child:
 /// its streams, readiness, and reaping.
+#[track_caller]
 pub fn serve_command(target: &str, local: u16, name: &str, script: &str) -> Result<Command> {
     validate_target(target)?;
     let valid = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
@@ -34,6 +39,7 @@ pub fn serve_command(target: &str, local: u16, name: &str, script: &str) -> Resu
     }
     let socket = remote_socket(name);
     let script = format!("socket={}\n{script}", quote(&socket));
+    calls::record(target, Origin::here(), Outcome::Unknown);
     let mut command = noninteractive(target, HostKeys::of(target));
     command.args([
         "-o",

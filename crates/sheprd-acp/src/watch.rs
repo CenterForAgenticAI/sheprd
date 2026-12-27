@@ -5,6 +5,7 @@
 //! that runs between turns and spends none of the agent's tokens; only the
 //! update itself is a prompt.
 
+pub(crate) mod cpu;
 mod github;
 mod inert;
 #[cfg(test)]
@@ -36,6 +37,9 @@ const FAST: Duration = Duration::from_secs(20);
 const SLOW: Duration = Duration::from_secs(120);
 /// How long after a push checks may take to show up before it slows down.
 const STARTING: Duration = Duration::from_secs(15 * 60);
+/// How long after a push or a comment of the agent's, which may ask for a
+/// review, one is looked for as often as running checks are.
+const REVIEWING: Duration = Duration::from_secs(10 * 60);
 /// How long a watch lasts after it was last asked for or pushed to.
 const LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 /// The longest wait after failing looks.
@@ -47,7 +51,7 @@ const MAX_UPDATE: usize = 8 * 1024;
 /// The most lines told of one pull request in an update.
 const MAX_LINES: usize = 12;
 /// How long an update the chat could not take waits to be sent again.
-const RETRY: Duration = Duration::from_secs(10);
+pub(crate) const RETRY: Duration = Duration::from_secs(10);
 /// How often a look under way is checked on.
 const CHECK: Duration = Duration::from_millis(500);
 /// Pull requests remembered as stopped.
@@ -58,7 +62,8 @@ const FOOTER: &str = "Look closer with `gh pr checks` or `gh run view --log-fail
 `sheprd chat watch stop URL` stops these updates.";
 
 /// How a look is made: [`github::fetch`] outside tests.
-pub(crate) type Fetch = Arc<dyn Fn(&PullRequest, &Path) -> Result<Snapshot, String> + Send + Sync>;
+pub(crate) type Fetch =
+    Arc<dyn Fn(&PullRequest, &Path, Option<&[String]>) -> Result<Snapshot, String> + Send + Sync>;
 
 type Answer = (String, u64, Result<Snapshot, String>);
 
@@ -81,6 +86,8 @@ pub(crate) struct Watches {
     pending: Vec<(String, Event)>,
     due: Option<Instant>,
     next_generation: u64,
+    /// The computer being less busy, which the chat may wait for as well.
+    pub(crate) cpu: cpu::CpuWatch,
     /// What webhooks say changed, read while there is something to watch.
     nudges: nudge::Reader,
 }
@@ -97,6 +104,8 @@ struct Watch {
     /// When a look under way is checked on next.
     asking: Option<Instant>,
     armed: Instant,
+    /// A review may come until then.
+    reviewing: Instant,
     failures: u32,
     error: Option<String>,
     generation: u64,
@@ -117,7 +126,8 @@ impl Default for Watches {
         let fetch: Fetch = Arc::new(github::fetch);
         // Tests never reach GitHub unless they say how.
         #[cfg(test)]
-        let fetch: Fetch = Arc::new(|_: &PullRequest, _: &Path| Err("offline".to_owned()));
+        let fetch: Fetch =
+            Arc::new(|_: &PullRequest, _: &Path, _: Option<&[String]>| Err("offline".to_owned()));
         Self::new(fetch)
     }
 }
@@ -134,6 +144,7 @@ impl Watches {
             pending: Vec::new(),
             due: None,
             next_generation: 0,
+            cpu: cpu::CpuWatch::new(cpu::system()),
             nudges: nudge::Reader::default(),
         }
     }
@@ -190,10 +201,23 @@ impl Watches {
         }
         if let Some(watch) = self.find(&pull.url) {
             watch.armed = now;
+            watch.reviewing = now + REVIEWING;
             watch.next = watch.next.min(now + CHECK);
             return;
         }
         let _ = self.add(pull, false, now);
+    }
+
+    /// Looks more often for a while at `pull`, if it is watched: the agent
+    /// commented on it, which may ask for a review. After a failed look its
+    /// own wait stands.
+    pub(crate) fn expect_review(&mut self, pull: &PullRequest, now: Instant) {
+        if let Some(watch) = self.find(&pull.url) {
+            watch.reviewing = now + REVIEWING;
+            if watch.failures == 0 {
+                watch.next = watch.next.min(now + FAST);
+            }
+        }
     }
 
     /// Stops watching `url`, or every pull request; whether any was.
@@ -228,7 +252,7 @@ impl Watches {
     /// Stops every watch without marking any as stopped, so a push watches
     /// it again; whether any was.
     pub(crate) fn clear(&mut self) -> bool {
-        let any = !self.entries.is_empty();
+        let any = self.cpu.stop() || !self.entries.is_empty();
         self.entries.clear();
         self.pending.clear();
         self.due = None;
@@ -256,6 +280,7 @@ impl Watches {
             again: false,
             asking: None,
             armed: now,
+            reviewing: now + REVIEWING,
             failures: 0,
             error: None,
             generation: self.next_generation,
@@ -270,7 +295,11 @@ impl Watches {
             .iter()
             .map(|watch| watch.asking.unwrap_or(watch.next));
         let nudges = self.nudges.next_look().filter(|_| !self.entries.is_empty());
-        looks.chain(self.due).chain(nudges).min()
+        looks
+            .chain(self.due)
+            .chain(nudges)
+            .chain(self.cpu.deadline())
+            .min()
     }
 
     /// Takes the answers that came, starts the looks that are due from
@@ -326,6 +355,7 @@ impl Watches {
         let each = watch.each;
         let events = watch.tracker.observe(snapshot);
         let running = starting
+            || now < watch.reviewing
             || watch.tracker.settling()
             || watch
                 .tracker
@@ -429,10 +459,14 @@ fn look(fetch: &Fetch, sender: &Sender<Answer>, watch: &Watch, cwd: PathBuf) {
     let tx = sender.clone();
     let pull = watch.pull.clone();
     let generation = watch.generation;
+    let known: Option<Vec<String>> = watch.tracker.last().map(|last| {
+        let ids = last.summaries.iter().map(|summary| summary.id.clone());
+        ids.collect()
+    });
     let spawned = std::thread::Builder::new()
         .name("sheprd-watch".into())
         .spawn(move || {
-            let answer = fetch(&pull, &cwd);
+            let answer = fetch(&pull, &cwd, known.as_deref());
             // A chat that ended has nobody to tell.
             let _ = tx.send((pull.url, generation, answer));
         });

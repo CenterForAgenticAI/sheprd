@@ -290,3 +290,44 @@ three quarters of `SHEPRD_CI_TARGET_LIMIT_GB`, or the disk has less than
 Set them in the runner's `.env` (`~/actions-runner/.env`) and restart it.
 In a fresh VM per job there is no `target/` to keep and the step is
 harmless.
+
+## A host kept for overflow
+
+A host that should help only when the others fall behind, such as a laptop,
+sets `"min_queued"` in its `config.json`: it wakes a VM only while at least
+that many jobs wait, across the repositories (1 by default). A VM it already
+has awake still takes jobs. The XPS 14 runs with 4.
+
+## The compile cache on a Mac
+
+The runners build through `sccache` on a cache on the LAN, which
+`SCCACHE_ENDPOINT` names. On a Mac, Local Network privacy gets in the way:
+
+- A tool a login agent starts, unsigned like `sccache` or Homebrew's
+  binaries, cannot reach a LAN address. Apple's own `python3`, `ssh` and
+  `curl` can, and `127.0.0.1` is never blocked.
+- On some hosts it also blocks Tart's NAT: the VMs reach the internet but no
+  private address, not even their gateway or the host.
+
+`scripts/ci-runners/macos/install.sh`, run on the Mac, puts the cache at
+`127.0.0.1:3900` either way, and the runners' `SCCACHE_ENDPOINT` names that:
+
+- `install.sh forward` for runners on the Mac itself: a login agent runs
+  `sccache-lan-forward` under Apple's Python, which forwards the port to
+  the cache.
+- `install.sh tunnel VM...` for runners in Tart VMs: a login agent per VM
+  runs `tart-cache-tunnel`, which holds a reverse SSH tunnel from the host
+  into the VM, with Apple's `ssh` and the key `~/.ssh/tart_tunnel` that the
+  VM's `admin` user must accept. Start each VM with Remote Login and its
+  Tart guest agent enabled before installing. Use VM names starting with a
+  letter or digit and containing only letters, digits, dots, underscores and
+  hyphens. The installer reads each VM's Ed25519 host key via `tart exec`
+  and pins it in `~/.ssh/tart-host-VM` so IP changes are safe. Ensure cloned
+  VMs have distinct host keys. After replacing a VM or rotating its host key,
+  rerun the installer for that VM. Add the printed public key to the guest's
+  `~admin/.ssh/authorized_keys` if needed.
+
+Both name the cache by host name (`garage.localdomain:3900` unless given),
+so a new address on the LAN needs no change. A Mac mini whose VMs reach the
+LAN directly needs neither. Should the cache not answer at all, the runners
+compile without it (`SCCACHE_IGNORE_SERVER_IO_ERROR=1`).

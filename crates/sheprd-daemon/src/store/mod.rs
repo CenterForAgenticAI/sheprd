@@ -123,6 +123,7 @@ impl Store {
     }
 
     fn init(mut connection: Connection, file_backed: bool) -> Result<Self> {
+        sheprd_client::profile_sql!(connection, "daemon", false);
         connection.set_transaction_behavior(TransactionBehavior::Immediate);
         connection.busy_timeout(BUSY_TIMEOUT)?;
         if file_backed {

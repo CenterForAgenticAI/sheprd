@@ -3,7 +3,7 @@
 //! Walk the live index by key, keeping one retryable page per recovering peer.
 //! Replay the tail from the position captured before the walk, including any
 //! changes to sessions already visited.
-use super::{
+use crate::sync::{
     BATCH_BYTES, Batch, Error, MAX_EVENTS, MAX_RECORDS, MAX_USAGE, Record, Stamp,
     journal::{self, Entry},
     storage,
@@ -23,6 +23,34 @@ struct Walk {
     clock: i64,
     target: i64,
     page: Vec<Entry>,
+}
+
+impl Walk {
+    // Only the sequence and clock change across a run of metadata records.
+    // Reuse the session and host instead of fetching both for every tick.
+    fn push_witnesses(
+        &mut self,
+        mut record: Record,
+        ack: i64,
+        through: i64,
+        bytes: &mut usize,
+    ) -> Result<()> {
+        while self.page.len() < MAX_RECORDS && self.clock < through {
+            record.sequence = ack + self.page.len() as i64 + 1;
+            record.version.clock = self.clock + 1;
+            let size = serde_json::to_vec(&record).map_err(Error::Json)?.len();
+            if size > BATCH_BYTES {
+                return Err(Error::Limit.into());
+            }
+            if *bytes + size > BATCH_BYTES {
+                break;
+            }
+            *bytes += size;
+            self.clock += 1;
+            self.page.push(Entry::frozen(record.clone()));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -79,7 +107,7 @@ impl Stream {
 
     pub(super) fn start(tx: &Transaction<'_>) -> Result<Self> {
         let mut stream = Self::direct(0);
-        if super::retention::floor(tx)? > 0 {
+        if crate::sync::retention::floor(tx)? > 0 {
             stream.position = storage::journal_end(tx)?;
             stream.origin = Some(origin(uuid::Uuid::new_v4()));
             stream.walk = Some(Walk {
@@ -194,16 +222,7 @@ impl Stream {
                             serde_json::from_str(&raw).map_err(Error::Json)?;
                         witness.origin.clone_from(origin);
                         witness.version.replica.clone_from(origin);
-                        while walk.page.len() < MAX_RECORDS && walk.clock < walk.target {
-                            witness.sequence = self.ack + walk.page.len() as i64 + 1;
-                            witness.version.clock = walk.clock + 1;
-                            bytes += serde_json::to_vec(&witness).map_err(Error::Json)?.len();
-                            if bytes > BATCH_BYTES {
-                                break;
-                            }
-                            walk.clock += 1;
-                            walk.page.push(Entry::frozen(witness.clone()));
-                        }
+                        walk.push_witnesses(witness, self.ack, walk.target, &mut bytes)?;
                     }
                     break;
                 };
@@ -238,39 +257,42 @@ impl Stream {
             };
             let mut events = walk.events;
             let mut usage = walk.usage;
-            let mut clock = walk.clock;
-            if clock < walk.target.max(version.clock) - 1
-                || (clock < walk.target && version.clock < walk.target)
-            {
-                // A metadata-only, strictly older generation advances legacy
-                // clock validation without introducing a fictitious session.
-                clock += 1;
+            // The real record can supply the last tick if it reaches the target.
+            let through = if version.clock < walk.target {
+                walk.target
+            } else {
+                version.clock.saturating_sub(1)
+            };
+            if walk.clock < through {
                 record.generation = Stamp {
                     clock: 1,
                     replica: uuid::Uuid::nil().to_string(),
                 };
-                record.version.clock = clock;
-            } else {
-                clock = clock.max(version.clock);
-                if let Some(from) = events {
-                    record.events = events_on(tx, &walk.id, from, MAX_EVENTS)?;
-                    events = if record.events.len() == MAX_EVENTS {
-                        record.events.last().and_then(|e| e.seq.checked_add(1))
-                    } else {
-                        None
-                    };
+                walk.push_witnesses(record.without_nul(), self.ack, through, &mut bytes)?;
+                if walk.clock < through {
+                    break;
                 }
-                if events.is_none()
-                    && record.events.is_empty()
-                    && let Some(from) = usage
-                {
-                    record.usage = usage_on(tx, &walk.id, from, MAX_USAGE)?;
-                    usage = if record.usage.len() == MAX_USAGE {
-                        record.usage.last().and_then(|u| u.seq.checked_add(1))
-                    } else {
-                        None
-                    };
-                }
+                continue;
+            }
+            let clock = walk.clock.max(version.clock);
+            if let Some(from) = events {
+                record.events = events_on(tx, &walk.id, from, MAX_EVENTS)?;
+                events = if record.events.len() == MAX_EVENTS {
+                    record.events.last().and_then(|e| e.seq.checked_add(1))
+                } else {
+                    None
+                };
+            }
+            if events.is_none()
+                && record.events.is_empty()
+                && let Some(from) = usage
+            {
+                record.usage = usage_on(tx, &walk.id, from, MAX_USAGE)?;
+                usage = if record.usage.len() == MAX_USAGE {
+                    record.usage.last().and_then(|u| u.seq.checked_add(1))
+                } else {
+                    None
+                };
             }
             // An exact multiple of the chunk size needs a lookahead, but
             // no extra metadata record once this session has been sent.

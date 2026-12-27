@@ -448,8 +448,10 @@ fn an_observer_draws_at_the_size_the_active_viewer_set() {
         SurfaceUpdate::Frame(frame) if (frame.width, frame.height) == (20, 4))));
     // The active viewer widened the terminal; the observer follows.
     thread::sleep(Duration::from_millis(600));
+    let started = std::time::Instant::now();
     let resized = thread::scope(|scope| {
-        let next = scope.spawn(|| observer.next(Duration::from_millis(50)));
+        // It shows the new size at once, though no output ends the wait.
+        let next = scope.spawn(|| observer.next(2 * WAIT));
         let request = mock.request();
         assert_eq!(request["method"], "terminal.list");
         let mut t1 = terminal("t1");
@@ -459,6 +461,7 @@ fn an_observer_draws_at_the_size_the_active_viewer_set() {
     });
     assert!(resized.iter().any(|update| matches!(update,
         SurfaceUpdate::Frame(frame) if (frame.width, frame.height) == (30, 6))));
+    assert!(started.elapsed() < WAIT, "{:?}", started.elapsed());
 }
 
 #[test]

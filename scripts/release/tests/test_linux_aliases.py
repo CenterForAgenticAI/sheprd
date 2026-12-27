@@ -28,8 +28,9 @@ class LinuxAliasTests(unittest.TestCase):
             for relative in sorted(DISTRO.TREE):
                 entry = tarfile.TarInfo("release/" + relative)
                 entry.mode = 0o755 if relative.startswith("bin/") else 0o644
-                kind, link = changes.get(relative, (tarfile.SYMTYPE, "sheprd")
-                                         if relative == "bin/herdr-gpui" else (tarfile.REGTYPE, ""))
+                links = {"bin/herdr-gpui": "sheprd", **DISTRO.HELPER_LINKS}
+                kind, link = changes.get(relative, (tarfile.SYMTYPE, links[relative])
+                                         if relative in links else (tarfile.REGTYPE, ""))
                 entry.type, entry.linkname = kind, link
                 data = b"canonical executable" if relative == "bin/sheprd" else b"fixture"
                 entry.size = len(data) if entry.isfile() else 0
@@ -50,7 +51,19 @@ class LinuxAliasTests(unittest.TestCase):
         self.assertEqual(entry["type"], "file")
         self.assertEqual((entry["file_info"]["owner"], entry["file_info"]["group"]), ("root", "root"))
 
-    def test_only_exact_relative_main_symlink_is_accepted(self):
+    def test_helper_aliases_stay_links(self):
+        root = DISTRO.extract(self.archive(), "release", self.work / "tree")
+        config = DISTRO.config("20261103.1", "x86_64-unknown-linux-gnu", root, "2026-11-03T00:00:00Z")
+        entries = {entry["dst"]: entry for entry in config["contents"]}
+        self.assertEqual(len(entries), len(config["contents"]))
+        for relative, program in DISTRO.HELPER_LINKS.items():
+            with self.subTest(alias=relative):
+                self.assertFalse((root / relative).is_symlink() or (root / relative).exists())
+                entry = entries[f"/usr/{relative}"]
+                self.assertEqual((entry["type"], entry["src"]), ("symlink", program))
+                self.assertEqual(entries[f"/usr/bin/{program}"]["type"], "file")
+
+    def test_only_the_exact_relative_links_are_accepted(self):
         cases = [
             {"bin/herdr-gpui": (tarfile.SYMTYPE, target)}
             for target in ("/usr/bin/sheprd", "../bin/sheprd", "../../outside", "./sheprd",
@@ -59,7 +72,11 @@ class LinuxAliasTests(unittest.TestCase):
         cases += [
             {"bin/herdr-gpui": (tarfile.LNKTYPE, "release/bin/sheprd")},
             {"bin/sheprd": (tarfile.SYMTYPE, "sheprd-acp")},
-            {"bin/herdr-acp": (tarfile.SYMTYPE, "sheprd-acp")},
+            {"bin/herdr-acp": (tarfile.SYMTYPE, "sheprd-automate")},
+            {"bin/herdr-acp": (tarfile.SYMTYPE, "/usr/bin/sheprd-acp")},
+            {"bin/herdr-acp": (tarfile.LNKTYPE, "release/bin/sheprd-acp")},
+            {"bin/herdr-acp": (tarfile.REGTYPE, "")},
+            {"bin/sheprd-acp": (tarfile.SYMTYPE, "herdr-acp")},
             {"bin/sheprd": (tarfile.DIRTYPE, "")},
         ]
         for changes in cases:
