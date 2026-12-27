@@ -280,7 +280,14 @@ The runners build through `sccache` on a cache on the LAN, which
 - `install.sh tunnel VM...` for runners in Tart VMs: a login agent per VM
   runs `tart-cache-tunnel`, which holds a reverse SSH tunnel from the host
   into the VM, with Apple's `ssh` and the key `~/.ssh/tart_tunnel` that the
-  VM's `admin` user must accept.
+  VM's `admin` user must accept. Start each VM with Remote Login and its
+  Tart guest agent enabled before installing. Use VM names starting with a
+  letter or digit and containing only letters, digits, dots, underscores and
+  hyphens. The installer reads each VM's Ed25519 host key via `tart exec`
+  and pins it in `~/.ssh/tart-host-VM` so IP changes are safe. Ensure cloned
+  VMs have distinct host keys. After replacing a VM or rotating its host key,
+  rerun the installer for that VM. Add the printed public key to the guest's
+  `~admin/.ssh/authorized_keys` if needed.
 
 Both name the cache by host name (`garage.localdomain:3900` unless given),
 so a new address on the LAN needs no change. A Mac mini whose VMs reach the

@@ -21,25 +21,52 @@ for arg in "$@"; do
 done
 
 agents=$HOME/Library/LaunchAgents
-mkdir -p "$HOME/.local/bin" "$agents"
+mkdir -p "$HOME/.local/bin" "$agents" "$HOME/Library/Logs"
 
 # plist LABEL PROGRAM ARG...: writes and (re)loads a login agent kept alive.
 plist() {
-  local label=$1 file="$agents/$1.plist" arg
+  local label=$1 file="$agents/$1.plist" domain attempt
+  domain="gui/$(id -u)"
   shift
-  {
-    echo '<?xml version="1.0" encoding="UTF-8"?>'
-    echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
-    echo "<plist version=\"1.0\"><dict><key>Label</key><string>$label</string>"
-    printf '<key>ProgramArguments</key><array>'
-    for arg in "$@"; do printf '<string>%s</string>' "$arg"; done
-    echo '</array>'
-    echo '<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>'
-    echo "<key>StandardErrorPath</key><string>/tmp/$label.log</string></dict></plist>"
-  } > "$file"
-  launchctl bootout "gui/$(id -u)" "$file" 2>/dev/null || true
-  launchctl bootstrap "gui/$(id -u)" "$file"
-  echo "loaded $label"
+  /usr/bin/python3 - "$file" "$label" "$@" <<'PYTHON'
+import os
+import plistlib
+import sys
+import tempfile
+
+file, label, *args = sys.argv[1:]
+agent = dict(Label=label, ProgramArguments=args, RunAtLoad=True, KeepAlive=True,
+             StandardErrorPath=os.path.expanduser(f"~/Library/Logs/{label}.log"))
+with tempfile.NamedTemporaryFile(dir=os.path.dirname(file), delete=False) as tmp:
+    plistlib.dump(agent, tmp)
+os.replace(tmp.name, file)
+PYTHON
+  launchctl bootout "$domain/$label" 2>/dev/null || true
+  # bootout can return while the previous instance is still exiting.
+  for attempt in {1..10}; do
+    if launchctl bootstrap "$domain" "$file"; then
+      echo "loaded $label"
+      return 0
+    fi
+    if (( attempt < 10 )); then sleep 1; fi
+  done
+  echo "failed to load $label after 10 attempts" >&2
+  return 1
+}
+
+# Obtain the key over Tart's guest channel, independent of the VM's LAN address.
+pin_host() {
+  local vm=$1 key type data file="$HOME/.ssh/tart-host-$1" tmp
+  key=$(tart exec "$vm" /bin/cat /etc/ssh/ssh_host_ed25519_key.pub)
+  read -r type data _ <<< "$key"
+  if [[ $type != ssh-ed25519 || -z $data ]] ||
+      ! ssh-keygen -lf - <<< "$type $data" >/dev/null; then
+    echo "invalid SSH host key for $vm" >&2
+    return 1
+  fi
+  tmp=$(mktemp "$file.XXXXXX")
+  printf 'tart-%s %s %s\n' "$vm" "$type" "$data" > "$tmp"
+  mv -f "$tmp" "$file"
 }
 
 case $mode in
@@ -50,6 +77,12 @@ case $mode in
     ;;
   tunnel)
     [[ ${#vms[@]} -gt 0 ]] || { echo "usage: $0 tunnel VM... [HOST:PORT]" >&2; exit 2; }
+    mkdir -p "$HOME/.ssh"
+    chmod 700 "$HOME/.ssh"
+    for vm in "${vms[@]}"; do
+      [[ $vm =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || { echo "invalid VM name: $vm" >&2; exit 2; }
+      pin_host "$vm"
+    done
     install -m 755 "$here/tart-cache-tunnel" "$HOME/.local/bin/tart-cache-tunnel"
     [[ -f $HOME/.ssh/tart_tunnel ]] ||
       ssh-keygen -q -t ed25519 -N '' -C tart-cache-tunnel -f "$HOME/.ssh/tart_tunnel"
