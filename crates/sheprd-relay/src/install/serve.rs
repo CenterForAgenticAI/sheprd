@@ -428,10 +428,11 @@ async fn package(
             Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
         };
     let (mut ours, theirs) = tokio::io::duplex(PIPE);
-    let held = (permit, accepted.permit, accepted.window);
+    let held = (permit, accepted.permit);
+    let windows = [None, accepted.window];
     tokio::spawn(async move {
         let _held = held;
-        splice(Peer::Pipe(theirs), accepted.peer, session).await;
+        splice(Peer::Pipe(theirs), accepted.peer, session, windows).await;
     });
     let mut length = [0; 8];
     let wait = shared.hub.limits.accept_timeout;

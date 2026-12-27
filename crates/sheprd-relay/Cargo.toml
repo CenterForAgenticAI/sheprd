@@ -82,6 +82,10 @@ name              = "probe"
 required-features = ["client"]
 
 [[example]]
+name              = "punch"
+required-features = ["client"]
+
+[[example]]
 name              = "web_share"
 required-features = ["client"]
 
@@ -120,7 +124,7 @@ rcgen.workspace             = true
 serde_json.workspace        = true
 snow                        = { features = ["std"], workspace = true }
 time.workspace              = true
-tokio                       = { features = ["test-util"], workspace = true }
+tokio                       = { features = ["io-std", "process", "test-util"], workspace = true }
 tokio-rustls.workspace      = true
 tokio-tungstenite.workspace = true
 tower.workspace             = true

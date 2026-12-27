@@ -102,6 +102,7 @@ fn status_names_each_relay_with_its_label() {
             state: Status::Listening { rtt_ms: None },
             token: false,
             static_share_max_secs: None,
+            websocket: false,
         }
     );
     assert_eq!(

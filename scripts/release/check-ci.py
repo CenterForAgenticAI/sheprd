@@ -18,16 +18,16 @@ REPO = "sheprd-labs/sheprd"
 WATCH_RETRIES = 10
 WATCH_RETRY_DELAY = 10
 # Job names are the API contract with ci.yml. Missing/renamed jobs fail closed.
-# Windows packaging is path-selected and also runs in the release workflow;
+# Windows packaging is path-selected and also runs in the release workflow,
+# the only one that builds Windows ARM64;
 # the macOS release builds run before merge only, since the release
 # workflow builds those targets itself.
 REQUIRED_JOBS = frozenset({
     "Workflow Security", "Commit messages", "Source and script checks", "Format, lint, and test",
     *(f"Format, lint, and test ({runner}, {features})" for runner in
       ("macos-15", "ubuntu-24.04", "ubuntu-24.04-arm") for features in ("default", "all")),
-    *(f"Windows check ({runner}, {features})" for runner in ("windows-2025", "windows-11-arm")
-      for features in ("default", "all")),
-    *(f"Windows native GUI ({runner})" for runner in ("windows-2025", "windows-11-arm")),
+    *(f"Windows check (windows-2025, {features})" for features in ("default", "all")),
+    "Windows native GUI (windows-2025)",
     *(f"Release ({target})" for target in
       ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")),
 })

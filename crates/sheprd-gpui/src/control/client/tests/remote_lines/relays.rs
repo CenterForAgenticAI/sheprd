@@ -122,3 +122,27 @@ fn status_names_the_web_share_and_why_it_waits() {
         format!("Web share: {url} — failed: the ACME CA refused or failed")
     );
 }
+
+#[test]
+fn status_says_when_a_relay_is_reached_without_udp() {
+    let mut status = status();
+    let mut relay: sheprd_remote_control::control::RelayStatus =
+        RelayState::Listening { rtt_ms: None }.into();
+    relay.websocket = true;
+    status
+        .relays
+        .insert("https://fra1.relay.example.org".into(), relay);
+    let output = remote::output(&Reply::Status {
+        enabled: true,
+        status: Some(Box::new(status)),
+        error: None,
+    })
+    .unwrap();
+    assert!(output.text.contains(
+        "Relay: https://fra1.relay.example.org — listening, over WebSockets as QUIC does not get through, checking its web certificate but no pin"
+    ));
+    assert_eq!(
+        output.json["status"]["relays"]["https://fra1.relay.example.org"]["websocket"],
+        true
+    );
+}

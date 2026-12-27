@@ -374,8 +374,8 @@ class CiPolicy(unittest.TestCase):
                               "        run: bash scripts/ci-clean-self-hosted.sh", JOBS[name])
         self.assertEqual(re.findall(r"^        runner: (.+)$", WORKFLOW, re.M), [
             "[macos-15, ubuntu-24.04, ubuntu-24.04-arm]",
-            "[windows-2025, windows-11-arm]",
-            "[windows-2025, windows-11-arm]",
+            "[windows-2025]",
+            "[windows-2025]",
             "[ubuntu-24.04, ubuntu-24.04-arm, macos-15]",
         ])
         self.assertEqual(re.findall(r"^          - runner: (.+)$", WORKFLOW, re.M),

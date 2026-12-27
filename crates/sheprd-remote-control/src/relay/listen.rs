@@ -1,6 +1,9 @@
-//! One relay: connect over QUIC, listen on this computer's route, name the
+//! One relay: connect over QUIC, or its WebSocket API where UDP is blocked
+//! ([`socket`]), listen on this computer's route, name the
 //! paired devices' dial keys, and hand each dial to [`super::serve`];
 //! reconnect with backoff when anything breaks.
+
+mod socket;
 
 use super::{Error, Relays, Result, Served, Status, serve};
 use crate::control::WebShareState;
@@ -8,19 +11,26 @@ use crate::web::Shared;
 use crate::web_share::AcmeCall;
 use sheprd_relay::{
     Endpoint,
-    client::{self, Arrival, Listener},
+    client::{self, Arrival, Listener, Reached},
+    client_ws::Unreachable,
     endpoint::Info,
     web_share::{HostLabel, Zone},
     wire::{Key, MAX_DIAL_KEYS},
 };
 use std::{sync::Arc, time::Duration};
-use tokio::sync::{mpsc, watch};
+use tokio::{
+    io::join,
+    sync::{mpsc, watch},
+};
 
 /// Reconnects wait this long at first, doubling to [`LONGEST`].
 const FIRST: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(60);
 /// Longest wait honored from a relay's ban duration.
 const MAX_BAN_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long to wait after a relay refused the listen token or proof over a
+/// WebSocket: each refusal is a strike toward a ban.
+const REFUSED_WAIT: Duration = Duration::from_secs(60 * 60);
 /// How often a listening relay's round trip is read again.
 const RTT_EVERY: Duration = Duration::from_secs(30);
 /// How often to retry `set_web(true)` when a relay refused web shares (e.g.
@@ -48,6 +58,8 @@ pub(super) enum NextAttempt {
 /// `/v1/info` pre-check before dialing QUIC; it stays retryable at [`LONGEST`]
 /// so a forged or transient `/v1/info` response cannot permanently stop a
 /// listener, while an honest private relay receives zero QUIC dials or strikes.
+/// A refusal over a WebSocket, whose TLS is not pinned either, is retried
+/// too, but only every [`REFUSED_WAIT`].
 pub(super) fn next_attempt(error: &Error, wait: Duration) -> NextAttempt {
     match error {
         Error::Client(client::Error::Refused(sheprd_relay::wire::Status::Forbidden)) => {
@@ -60,6 +72,10 @@ pub(super) fn next_attempt(error: &Error, wait: Duration) -> NextAttempt {
             let delay = ban.remaining.unwrap_or(LONGEST).clamp(FIRST, MAX_BAN_WAIT);
             NextAttempt::Wait(delay)
         }
+        Error::Socket(Unreachable::Closed(Some(sheprd_relay::socket::code::REFUSED))) => {
+            NextAttempt::Wait(REFUSED_WAIT)
+        }
+        Error::Socket(Unreachable::Banned) => NextAttempt::Wait(LONGEST),
         _ => NextAttempt::Wait(wait),
     }
 }
@@ -118,20 +134,42 @@ fn rand_byte() -> u8 {
     byte[0]
 }
 
-/// One connection's life: listen, name keys, serve dials, until it ends.
+/// Listens over QUIC, or over a WebSocket until QUIC gets through.
 async fn session(
     relays: &Arc<Relays>,
     endpoint: &Endpoint,
     served: &Served,
     wait: &mut Duration,
 ) -> Result<()> {
+    let (connection, info) = match reach(relays, endpoint).await? {
+        Reached::Quic(connection, info) => (connection, info),
+        Reached::Socket(_) => {
+            let _shown = socket::Shown::new(relays, endpoint);
+            socket::session(relays, endpoint, served, wait).await?
+        }
+    };
+    quic(relays, endpoint, served, wait, connection, info).await
+}
+
+async fn reach(relays: &Relays, endpoint: &Endpoint) -> Result<Reached> {
+    let has_token = relays.token(endpoint).is_some();
+    Ok(client::reach_listen_or_socket(endpoint, relays.pin(endpoint), has_token).await?)
+}
+
+/// One connection's life: listen, name keys, serve dials, until it ends.
+async fn quic(
+    relays: &Arc<Relays>,
+    endpoint: &Endpoint,
+    served: &Served,
+    wait: &mut Duration,
+    connection: quinn::Connection,
+    info: Info,
+) -> Result<()> {
     let state = &served.state;
     let token = relays.token(endpoint);
     let token = token
         .as_ref()
         .map_or(&[][..], |token| token.expose().as_bytes());
-    let (connection, info) =
-        client::reach_listen_info(endpoint, relays.pin(endpoint), !token.is_empty()).await?;
     let mut listener = Listener::listen(connection, &relays.keys.route, token).await?;
     let mut changed = relays.changed.subscribe();
     let mut pairing = relays.pairing_changed.subscribe();
@@ -183,7 +221,8 @@ async fn session(
                             tracing::debug!("a relay sent a browser where the web share is off");
                         }
                         Ok(Arrival::Dial(incoming)) => {
-                            serve::session(relays, relay_endpoint, incoming, route, served).await;
+                            let io = join(incoming.recv, incoming.send);
+                            serve::session(relays, relay_endpoint, incoming.key, io, route, served).await;
                         }
                         // Only a listener that turned web shares on hears
                         // of browsers.
