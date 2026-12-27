@@ -153,7 +153,7 @@ fn a_finders_file_may_have_any_path_in_a_chat_line() {
         );
     }
     assert_eq!(
-        powershell_quote(r"C:\Jane's Temp\f"),
+        command_line::powershell_quote(r"C:\Jane's Temp\f"),
         r"'C:\Jane''s Temp\f'"
     );
 }

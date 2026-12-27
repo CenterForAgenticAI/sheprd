@@ -782,7 +782,7 @@ fn owner_with_bots_root(
         }
     };
     view.providers = creds.statuses();
-    view.agents = acp::installed_agents()?;
+    view.agents = acp::installed_agents();
     Ok(view)
 }
 

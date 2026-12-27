@@ -129,6 +129,10 @@ pub(crate) trait ChatLauncher: Send + Sync {
     fn spawn(&self, spec: &SpawnChatSpec) -> Result<AttachedChat>;
     fn probe_and_attach(&self, endpoint_id: &EndpointId) -> Result<Option<AttachedChat>>;
     fn stop_worker(&self, pid: Option<u32>, endpoint_id: &EndpointId);
+    /// The pi-family program a Pi worker spawned with `selection` runs.
+    fn pi_program(&self, selection: Option<PiProgram>) -> Option<PiProgram> {
+        selection
+    }
 }
 
 /// Production launcher that starts detached `sheprd-acp --headless` workers.
@@ -142,6 +146,15 @@ impl ProcessChatLauncher {
 }
 
 impl ChatLauncher for ProcessChatLauncher {
+    fn pi_program(&self, selection: Option<PiProgram>) -> Option<PiProgram> {
+        // The worker inherits this environment, so it searches the same path.
+        let path = crate::agents::search_path(
+            std::env::var_os("PATH").as_deref(),
+            std::env::home_dir().as_deref(),
+        );
+        crate::pi::installed(selection, Some(&path)).or(selection)
+    }
+
     fn spawn(&self, spec: &SpawnChatSpec) -> Result<AttachedChat> {
         let exe = std::env::current_exe().map_err(|source| Error::ChatLaunch { source })?;
         let mut command = sheprd_client::new_command(exe);

@@ -44,7 +44,7 @@ teleport-too-many-tabs = Открыто слишком много вкладок
 # Что запускает панель на месте назначения. $program — имя программы,
 # $agent — агент, который продолжит работу, $command — командная строка.
 teleport-pane-shell = Оболочка
-teleport-pane-resume = { $agent }: возобновить сессию
+teleport-pane-resume = { $program }: возобновить сессию
 teleport-pane-handoff-again = { $program }: заметка передачи, затем запуск заново
 teleport-pane-handoff-to = { $program }: заметка передачи, продолжит { $agent }
 teleport-pane-start = Запустить { $command }
@@ -79,7 +79,7 @@ teleport-cancel = Отмена
 # Что не перенеслось при переносе, который в остальном завершился; показывается
 # после него как $first. $agent и $program — имена программ, $pane — ID панели,
 # $host — место назначения, а $error — причина.
-teleport-warning-started-afresh = { $agent } запущен заново: { $error }
+teleport-warning-started-afresh = { $program } запущен заново: { $error }
 teleport-warning-envrc = Репозиторий отслеживает .envrc, поэтому GH_TOKEN не был добавлен; git pull и push всё равно работают
 teleport-warning-github = Доступ к GitHub не был настроен: { $error }
 teleport-warning-no-note-from = Нет заметки передачи от { $pane }: { $error }

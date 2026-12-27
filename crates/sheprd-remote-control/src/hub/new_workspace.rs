@@ -11,8 +11,8 @@
 //! workspace for either way, or to Herdr 1 when no core answers.
 
 use super::{
-    ApiMethod, CreatedWorkspace, Error, Hub, Launcher, Layout, Result, command_line, core,
-    created_tab, direct_command_line, on_core, sessions, tab_params,
+    ApiMethod, CreatedWorkspace, Error, Hub, Launcher, Layout, Result, command_line,
+    command_line_with_pi, core, created_tab, direct_command_line, on_core, sessions, tab_params,
 };
 use crate::native::changes::local::git;
 use serde_json::{Value, json};
@@ -121,7 +121,7 @@ fn agent_command_line(agent: AgentKind, pi_program: Option<PiProgram>) -> String
     match agent.selected_pi_program(pi_program) {
         Some(selected) => {
             let name = selected.name();
-            super::command_line_with_pi(name, Some(name), "")
+            command_line_with_pi(name, Some(name), "")
         }
         None => agent.binary().to_owned(),
     }
@@ -203,7 +203,7 @@ impl Hub {
         start: super::Continuation,
     ) -> Result<String> {
         let core = self.active_core().ok_or(Error::NotConnected)?;
-        let mut launcher = self.launcher().await?;
+        let mut launcher = self.launcher(agent).await?;
         launcher.continuation = Some(start);
         let new = NewWorkspace {
             agent,
@@ -251,11 +251,17 @@ impl Hub {
                 token,
             }
         } else if let Some(agent) = terminal {
-            Landing::Agent(agent, sheprd_client::settings_files::chat_pi_program()?)
+            // Only Pi has a choice; unreadable settings stop no other agent.
+            let pi_program = if agent == AgentKind::Pi {
+                sheprd_client::settings_files::chat_pi_program()?
+            } else {
+                None
+            };
+            Landing::Agent(agent, pi_program)
         } else if new.shell {
             Landing::Shell
         } else {
-            Landing::Chat(new.agent, self.finder(find).await?)
+            Landing::Chat(new.agent, self.finder(new.agent, find).await?)
         };
         // An explicit choice takes precedence over the repository owner and
         // host preference. Never start a different daemon on a failed choice.

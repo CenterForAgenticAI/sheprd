@@ -1,5 +1,5 @@
 error-teleport-session-configuration = { $agent } использует нестандартный путь конфигурации сессии; для Teleport нужно явно указать сопоставление на стороне назначения.
-error-teleport-session-resume-unconfirmed = { $agent } не подтвердил перенос сессии на { $host }; исходная сессия продолжает работать.
+error-teleport-session-resume-unconfirmed = { $program } не подтвердил перенос сессии на { $host }; исходная сессия продолжает работать.
 error-teleport-session-destination-tabs-open = Старая вкладка на стороне назначения осталась открытой: { $error }
 error-teleport-session-arrival =
     { $reason ->

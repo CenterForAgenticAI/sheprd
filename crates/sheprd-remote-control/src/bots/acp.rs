@@ -13,14 +13,18 @@
 //! staged into the turn's ephemeral `HOME` only for tool-disabled CLIs or
 //! owner-only turns — never for tool-capable guest turns.
 
+mod launch;
+
 use super::{
     AgentInfo, Backend, Error, Result, Runtime, Turn,
     credentials::Credentials,
     proxy::AuthProxy,
     sandbox::{self, ChildGuard, DeadlineWriter, NetworkPolicy, TurnSandbox},
 };
+use launch::host_pi_program;
+pub(super) use launch::{is_installed, launch_command};
 use serde_json::{Value, json};
-use sheprd_chat_protocol::{Agent, PiProgram};
+use sheprd_chat_protocol::Agent;
 use sheprd_client::agent_manage::{find_program, search_path};
 use std::{
     ffi::{OsStr, OsString},
@@ -36,20 +40,17 @@ use std::{
 const TIMEOUT: Duration = Duration::from_secs(55);
 const MAX_LINE_BYTES: usize = 256 * 1024;
 const MAX_REPLY_BYTES: usize = 16 * 1024;
-const FETCHER: &str = "npx";
-/// The variable the external `pi-acp` adapter reads for the pi command it
-/// runs, stock `pi` by default: a Pi bot carries its resolved build here.
-const PI_ACP_PI_COMMAND: &str = "PI_ACP_PI_COMMAND";
-/// A built-in agent turn's launch spec: program, arguments, child env.
-type Launch = (OsString, Vec<OsString>, Vec<(String, String)>);
 
 /// Returns every built-in Sheprd agent and whether a local binary (never `npx`)
-/// is installed on this computer. [`Error::Settings`] when the host's pi
-/// program choice cannot be read, rather than reporting a program absent.
-pub(super) fn installed_agents() -> Result<Vec<AgentInfo>> {
+/// is installed on this computer. A pi program choice that cannot be read
+/// counts as unset, so it hides no agent; a Pi bot's turn reports the error.
+pub(super) fn installed_agents() -> Vec<AgentInfo> {
     let path = host_search_path();
-    let pi_program = sheprd_client::settings_files::chat_pi_program()?;
-    Ok(Agent::ALL
+    let pi_program = sheprd_client::settings_files::chat_pi_program().unwrap_or_else(|error| {
+        tracing::warn!(%error, "Could not read the pi program choice for bots");
+        None
+    });
+    Agent::ALL
         .iter()
         .copied()
         .map(|agent| AgentInfo {
@@ -57,106 +58,12 @@ pub(super) fn installed_agents() -> Result<Vec<AgentInfo>> {
             name: agent.display_name().to_owned(),
             installed: is_installed(agent, pi_program, Some(&path)),
         })
-        .collect())
+        .collect()
 }
 
 pub(super) fn host_search_path() -> OsString {
     let home = sheprd_client::local_path::home_dir();
     search_path(std::env::var_os("PATH").as_deref(), home.as_deref())
-}
-
-pub(super) fn is_installed(
-    agent: Agent,
-    selection: Option<PiProgram>,
-    path: Option<&OsStr>,
-) -> bool {
-    if matches!(agent, Agent::Claude) && find_program("claude", path).is_some() {
-        return true;
-    }
-    if matches!(agent, Agent::Codex) && find_program("codex", path).is_some() {
-        return true;
-    }
-    // A Pi bot counts as installed when it would actually start: `pi-bolt
-    // --acp` where the host's choice resolves to Pi-Bolt, otherwise the
-    // external `pi-acp` adapter.
-    if path.is_some_and(|path| pi_bolt_acp(agent, selection, path).is_some()) {
-        return true;
-    }
-    agent
-        .candidates()
-        .iter()
-        .filter(|(program, _)| *program != FETCHER)
-        .any(|(program, _)| find_program(program, path).is_some())
-}
-
-/// The pi-family program a Pi bot starts: the host's `[chat] pi_program`
-/// choice first, then the rest in table order, and the first one found on
-/// `path` wins — the same resolution Pi chats give, whether the choice
-/// names a program or not: a selection naming an uninstalled program falls
-/// through to the next installed one instead of refusing.
-fn resolved_pi_program(selection: Option<PiProgram>, path: &OsStr) -> Option<PiProgram> {
-    let mut order: Vec<PiProgram> = selection.into_iter().collect();
-    for program in PiProgram::ALL {
-        if !order.contains(program) {
-            order.push(*program);
-        }
-    }
-    order
-        .into_iter()
-        .find(|program| find_program(program.name(), Some(path)).is_some())
-}
-
-/// `pi-bolt --acp` when a Pi bot would run Pi-Bolt: the host's choice
-/// (unset: the first installed pi-family program, as Pi chats resolve) names
-/// Pi-Bolt and it is on `path`. pi-bolt serves ACP through its own `--acp`;
-/// stock pi and pig have no native ACP mode and keep the external `pi-acp` adapter.
-fn pi_bolt_acp(
-    agent: Agent,
-    selection: Option<PiProgram>,
-    path: &OsStr,
-) -> Option<(OsString, Vec<OsString>)> {
-    if agent != Agent::Pi || resolved_pi_program(selection, path) != Some(PiProgram::PiBolt) {
-        return None;
-    }
-    find_program("pi-bolt", Some(path))
-        .map(|found| (found.into_os_string(), vec![OsString::from("--acp")]))
-}
-
-/// The program, arguments, and child environment a built-in agent turn
-/// starts: `pi-bolt --acp` where a Pi bot resolves to Pi-Bolt, otherwise the
-/// agent's first ACP candidate on `path`. [`Error::Model`] when neither can
-/// start. A Pi bot on the external adapter carries its resolved build in
-/// `PI_ACP_PI_COMMAND`, which the adapter runs instead of `pi`.
-pub(super) fn launch_command(
-    agent: Agent,
-    selection: Option<PiProgram>,
-    path: &OsStr,
-) -> Result<Launch> {
-    let (program, args) = pi_bolt_acp(agent, selection, path)
-        .or_else(|| {
-            agent
-                .candidates()
-                .iter()
-                .filter(|(program, _)| *program != FETCHER)
-                .find_map(|(program, args)| {
-                    find_program(program, Some(path)).map(|found| {
-                        (
-                            found.into_os_string(),
-                            args.iter().map(OsString::from).collect::<Vec<_>>(),
-                        )
-                    })
-                })
-        })
-        .ok_or(Error::Model)?;
-    let env = if agent == Agent::Pi {
-        resolved_pi_program(selection, path)
-            .filter(|program| *program != PiProgram::PiBolt)
-            .map(|program| vec![(PI_ACP_PI_COMMAND.to_owned(), program.name().to_owned())])
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    Ok((program, args, env))
 }
 
 pub(super) fn answer(
@@ -238,7 +145,7 @@ pub(super) fn answer(
         _ => {}
     }
 
-    let pi_program = sheprd_client::settings_files::chat_pi_program()?;
+    let pi_program = host_pi_program(agent, sheprd_client::settings_files::chat_pi_program)?;
     let (program, args, pi_env) = launch_command(agent, pi_program, &path)?;
     let auth = prepare_agent_auth(agent, &turn_sandbox, creds, runtime.is_guest, false)?;
     let network = auth.network_policy();

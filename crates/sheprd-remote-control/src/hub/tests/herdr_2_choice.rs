@@ -42,6 +42,33 @@ fn the_overrides_decide_then_the_settings_and_otherwise_herdr_1_stays() {
 }
 
 #[test]
+fn a_broken_settings_file_does_not_hide_the_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("config-gpui.toml");
+    let overrides = dir.path().join("config-gpui.local.toml");
+    std::fs::write(&settings, "terminal_backend = [\n").unwrap();
+    std::fs::write(
+        &overrides,
+        "terminal_backend = \"herdr-core\"\nherdr_2_scrollback = 25000\n",
+    )
+    .unwrap();
+    assert_eq!(chosen(&settings), TerminalBackend::Core);
+    #[cfg(feature = "tmux")]
+    assert_eq!(crate::hub::wake::scrollback(&settings), 25_000);
+
+    // And the other way round: broken overrides leave the file's own choice.
+    std::fs::write(&overrides, "terminal_backend = [\n").unwrap();
+    std::fs::write(
+        &settings,
+        "terminal_backend = \"herdr-core\"\nherdr_2_scrollback = 25000\n",
+    )
+    .unwrap();
+    assert_eq!(chosen(&settings), TerminalBackend::Core);
+    #[cfg(feature = "tmux")]
+    assert_eq!(crate::hub::wake::scrollback(&settings), 25_000);
+}
+
+#[test]
 fn the_phone_and_desktop_resolve_the_same_backend_setting() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config-gpui.toml");

@@ -8,6 +8,7 @@ mod api;
 mod attach;
 mod chat;
 pub(crate) mod chat_title;
+mod command_line;
 mod convert;
 mod core;
 mod daemon;
@@ -27,6 +28,7 @@ mod wake;
 pub(crate) use api::ApiMethod;
 pub(crate) use attach::TermHold;
 pub(crate) use chat::{Chat, Event, PushGate, Summary, View};
+use command_line::{command_line, command_line_with_pi, direct_command_line};
 pub(crate) use convert::Error as ConvertError;
 #[cfg(test)]
 pub(crate) use core::project_spaces;
@@ -424,7 +426,7 @@ impl Hub {
         if sessions::in_wsl(workspace) {
             return Err(Error::WslChat);
         }
-        let mut launcher = self.launcher().await?;
+        let mut launcher = self.launcher(agent).await?;
         launcher.continuation = continuation;
         let layout = self.layout();
         let folder = layout
@@ -495,7 +497,7 @@ impl Hub {
         thread: sheprd_chat_protocol::thread::ThreadId,
     ) -> Result<String> {
         let core = self.active_core().ok_or(Error::NotConnected)?;
-        let launcher = self.launcher().await?;
+        let launcher = self.launcher(agent).await?;
         on_core(move || core.receive_chat(agent, &launcher, &cwd, thread)).await
     }
 
@@ -912,61 +914,6 @@ async fn chat_listed_and_linked(
             // The daemon watcher is gone, so the chat never appears.
             std::future::pending::<()>().await;
         }
-    }
-}
-
-/// The line typed into a new chat tab, the same as Sheprd types: the
-/// program comes from the tab's environment, so nothing typed depends on
-/// where it is installed.
-fn command_line(launcher: &Launcher, agent: Agent) -> String {
-    if cfg!(windows) {
-        let args = launcher.words(agent, powershell_quote);
-        format!("& $env:{PROGRAM_ENV} {args}")
-    } else {
-        // `sh` reads the words, and the pane's shell the whole script.
-        let args = launcher.words(agent, sheprd_client::shell_quote);
-        let script = format!("exec \"${PROGRAM_ENV}\" {args}");
-        format!(" sh -c {}", sheprd_client::shell_quote(&script))
-    }
-}
-
-fn powershell_quote(word: &str) -> String {
-    format!("'{}'", word.replace('\'', "''"))
-}
-
-/// The line for a pane made without the program in its environment: the
-/// pi choice travels in the line, as the desktop's worktree root pane does.
-fn direct_command_line(launcher: &Launcher, agent: Agent) -> String {
-    let program = launcher.program.to_string_lossy();
-    let pi = launcher.pi_program.map(|program| program.name());
-    let args = if cfg!(windows) {
-        launcher.words(agent, powershell_quote)
-    } else {
-        launcher.words(agent, sheprd_client::shell_quote)
-    };
-    command_line_with_pi(&program, pi, &args)
-}
-
-/// A terminal line that runs `program` with `args` appended (empty for
-/// none), exporting the chat's pi choice as `PI_PROGRAM_ENV=name` first
-/// when `pi` names it. The program is quoted for the shell running the
-/// line, and the name too under PowerShell.
-pub(super) fn command_line_with_pi(program: &str, pi: Option<&str>, args: &str) -> String {
-    let args = if args.is_empty() {
-        String::new()
-    } else {
-        format!(" {args}")
-    };
-    if cfg!(windows) {
-        let head = pi
-            .map(|name| format!("$env:{PI_PROGRAM_ENV}={}; & ", powershell_quote(name)))
-            .unwrap_or_else(|| "& ".to_owned());
-        format!("{head}{}{args}", powershell_quote(program))
-    } else {
-        let head = pi
-            .map(|name| format!(" env {PI_PROGRAM_ENV}={name} "))
-            .unwrap_or_else(|| " ".to_owned());
-        format!("{head}{}{args}", sheprd_client::shell_quote(program))
     }
 }
 

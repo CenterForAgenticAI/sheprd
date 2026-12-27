@@ -187,43 +187,55 @@ pub fn chat_pi_program_at(path: &Path) -> Result<Option<PiProgram>, SettingsErro
         .and_then(|found| PiProgram::from_name(&found)))
 }
 
-/// The settings at `path` and the overrides beside it. When neither exists,
-/// a legacy personal config in the old directory stands in. A file that
-/// exists but cannot be read or parsed is an error, not an absence. This is
-/// the one typed reader: [`chat_pi_program_at`] and the hub's wake choices
-/// (`sheprd_remote_control`) both resolve settings through it.
-pub fn settings_tables(
+/// The overrides beside the settings at `path`, then those settings. When
+/// neither exists, a legacy personal config in the old directory stands in.
+/// A file that exists but cannot be read or parsed is an error, not an
+/// absence.
+fn settings_tables(
     path: &Path,
 ) -> Result<(Option<toml::Table>, Option<toml::Table>), SettingsError> {
-    fn parse(path: &Path) -> Result<Option<toml::Table>, SettingsError> {
-        match read(path) {
-            Ok(Some(text)) => {
-                text.parse::<toml::Table>()
-                    .map(Some)
-                    .map_err(|source| SettingsError::Parse {
-                        path: path.to_path_buf(),
-                        source: Box::new(source),
-                    })
-            }
-            Ok(None) => Ok(None),
-            Err(source) => Err(SettingsError::Read {
-                path: path.to_path_buf(),
-                source,
-            }),
-        }
-    }
-    let overrides_file = overrides_path(path);
-    let new_exists =
-        fs::symlink_metadata(&overrides_file).is_ok() || fs::symlink_metadata(path).is_ok();
-    if !new_exists
+    let (overrides, settings) = settings_paths(path);
+    Ok((table(&overrides)?, table(&settings)?))
+}
+
+/// The same two tables for a reader that treats settings it cannot read as
+/// unset: each file is read on its own, so a broken one never hides what the
+/// other says.
+pub fn readable_tables(path: &Path) -> (Option<toml::Table>, Option<toml::Table>) {
+    let (overrides, settings) = settings_paths(path);
+    (
+        table(&overrides).ok().flatten(),
+        table(&settings).ok().flatten(),
+    )
+}
+
+/// The overrides and settings files that apply for the settings at `path`.
+fn settings_paths(path: &Path) -> (PathBuf, PathBuf) {
+    let overrides = overrides_path(path);
+    let exists = fs::symlink_metadata(&overrides).is_ok() || fs::symlink_metadata(path).is_ok();
+    if !exists
         && let Some(legacy_dir) = path
             .parent()
             .and_then(crate::local_path::legacy_config_dir_for)
     {
         let legacy = legacy_dir.join("config-gpui.toml");
-        return Ok((parse(&overrides_path(&legacy))?, parse(&legacy)?));
+        return (overrides_path(&legacy), legacy);
     }
-    Ok((parse(&overrides_file)?, parse(path)?))
+    (overrides, path.to_path_buf())
+}
+
+/// The settings file at `path`, `None` when there is none.
+fn table(path: &Path) -> Result<Option<toml::Table>, SettingsError> {
+    let text = read(path).map_err(|source| SettingsError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    text.map(|text| text.parse::<toml::Table>())
+        .transpose()
+        .map_err(|source| SettingsError::Parse {
+            path: path.to_path_buf(),
+            source: Box::new(source),
+        })
 }
 
 #[cfg(test)]

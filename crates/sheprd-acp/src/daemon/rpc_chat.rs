@@ -72,26 +72,28 @@ impl SharedDaemon {
         }
         // The worker runs on this machine, so a chat that names no pi
         // program starts with the host's own `[chat] pi_program`; a client
-        // on another computer must not decide the build. Persist the resolved
-        // choice on the durable claim before spawning so a crash-and-retry of
-        // the same CreateChat reattaches and records the build the live worker
-        // already runs, even if `[chat] pi_program` changed meanwhile.
-        let pi_program = match claim.pi_program {
-            Some(saved) => Some(saved),
-            None => {
-                let resolved = resolve_new_chat_pi_program(
-                    agent,
-                    pi_program,
-                    sheprd_client::settings_files::chat_pi_program,
-                )?;
-                claim.pi_program = resolved;
-                {
-                    let state = self.lock_state();
-                    let _ = update_pending_chat(&state.store, command_id, &claim);
-                }
-                resolved
-            }
-        };
+        // on another computer must not decide the build. Persist the program
+        // the worker will actually run on the durable claim before spawning,
+        // so a crash-and-retry of the same CreateChat reattaches and records
+        // the build the live worker already runs, even if `[chat] pi_program`
+        // or the installed programs changed meanwhile. Without that record a
+        // retry could name another build, so a failed save starts nothing.
+        if !claim.pi_program_resolved {
+            let selection = resolve_new_chat_pi_program(
+                agent,
+                pi_program,
+                sheprd_client::settings_files::chat_pi_program,
+            )?;
+            claim.pi_program = if agent == Agent::Pi {
+                self.chat_launcher.pi_program(selection)
+            } else {
+                selection
+            };
+            claim.pi_program_resolved = true;
+            let state = self.lock_state();
+            update_pending_chat(&state.store, command_id, &claim)?;
+        }
+        let pi_program = claim.pi_program;
         let spec = SpawnChatSpec {
             thread_id,
             endpoint_id: endpoint_id.clone(),

@@ -12350,6 +12350,7 @@ dependencies = [
  "nucleo-matcher",
  "percent-encoding",
  "ratatui",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",

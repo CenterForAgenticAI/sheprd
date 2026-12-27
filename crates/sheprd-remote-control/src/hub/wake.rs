@@ -163,9 +163,8 @@ pub(super) fn settings_path() -> Option<PathBuf> {
 /// user's overrides first, then the file itself, off when neither says.
 pub(super) fn chosen(path: &std::path::Path) -> sheprd_backend::TerminalBackend {
     use sheprd_backend::TerminalBackend;
-    // Settings that cannot be read leave the choice unset, as before.
-    let (overrides, settings) =
-        sheprd_client::settings_files::settings_tables(path).unwrap_or((None, None));
+    // A file that cannot be read says nothing; the other still counts.
+    let (overrides, settings) = sheprd_client::settings_files::readable_tables(path);
     let value = |key| {
         overrides
             .as_ref()
@@ -183,9 +182,8 @@ pub(super) fn chosen(path: &std::path::Path) -> sheprd_backend::TerminalBackend 
 /// clamped to the desktop's bounds or defaulting to [`DEFAULT_SCROLLBACK`].
 #[cfg(feature = "tmux")]
 pub(super) fn scrollback(path: &std::path::Path) -> usize {
-    // Settings that cannot be read fall back to the default, as before.
-    let (overrides, settings) =
-        sheprd_client::settings_files::settings_tables(path).unwrap_or((None, None));
+    // A file that cannot be read says nothing; the other still counts.
+    let (overrides, settings) = sheprd_client::settings_files::readable_tables(path);
     let value = overrides
         .as_ref()
         .and_then(|table| table.get("herdr_2_scrollback"))

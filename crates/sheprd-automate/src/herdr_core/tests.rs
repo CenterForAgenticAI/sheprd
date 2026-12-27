@@ -4,19 +4,33 @@ use sheprd_chat_protocol::PiProgram;
 
 #[test]
 fn a_known_harness_starts_its_own_program_and_another_runs_as_named() {
-    assert_eq!(argv("claude", None), ["claude"]);
-    assert_eq!(argv("opencode", None), ["opencode"]);
-    assert_eq!(argv("my-agent", None), ["my-agent"]);
+    for (harness, program) in [
+        ("claude", "claude"),
+        ("opencode", "opencode"),
+        ("my-agent", "my-agent"),
+    ] {
+        let argv = argv(harness, || panic!("only the pi agent reads the settings"));
+        assert_eq!(argv.unwrap(), [program]);
+    }
 }
 
 #[test]
-fn a_pi_harness_runs_the_hosts_chosen_build_and_no_other_agent_does() {
-    assert_eq!(argv("pi", Some(PiProgram::PiBolt)), ["pi-bolt"]);
-    assert_eq!(argv("pi", Some(PiProgram::Pig)), ["pig"]);
-    // Unset, and every other agent: the stock program whatever the choice.
-    assert_eq!(argv("pi", None), ["pi"]);
-    assert_eq!(argv("claude", Some(PiProgram::PiBolt)), ["claude"]);
-    assert_eq!(argv("my-agent", Some(PiProgram::PiBolt)), ["my-agent"]);
+fn a_pi_harness_runs_the_hosts_chosen_build() {
+    let pi = |choice| argv("pi", || Ok(choice)).unwrap();
+    assert_eq!(pi(Some(PiProgram::PiBolt)), ["pi-bolt"]);
+    assert_eq!(pi(Some(PiProgram::Pig)), ["pig"]);
+    assert_eq!(pi(None), ["pi"]);
+}
+
+#[test]
+fn a_pi_harness_reports_settings_that_cannot_be_read() {
+    let result = argv("pi", || {
+        Err(SettingsError::Read {
+            path: "/sheprd/config-gpui.toml".into(),
+            source: std::io::Error::other("denied"),
+        })
+    });
+    assert!(matches!(result, Err(Error::Settings(_))));
 }
 
 #[test]

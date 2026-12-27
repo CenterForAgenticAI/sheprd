@@ -30,6 +30,10 @@ pub(super) struct PendingChatClaim {
     /// re-reading the host's `[chat] pi_program`, which may have changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_program: Option<PiProgram>,
+    /// Whether [`Self::pi_program`] was resolved, so a resolved `None` is
+    /// told from a claim whose create crashed before it resolved one.
+    #[serde(default)]
+    pub pi_program_resolved: bool,
     #[serde(default)]
     pub auto_accept_acked: bool,
     #[serde(default)]
@@ -87,6 +91,7 @@ pub(super) fn claim_pending_chat(
         worker_pid: None,
         boot_id: Some(boot_id.clone()),
         pi_program: None,
+        pi_program_resolved: false,
         auto_accept_acked: false,
         mode_acked: false,
         model_acked: false,

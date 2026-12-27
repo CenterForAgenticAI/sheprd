@@ -941,7 +941,8 @@ jobs:
     # Our own Macs when CI_MACOS_RUNNER names them, for members' code only,
     # as in the checks job.
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_MACOS_RUNNER || '"macos-15"') }}
-    timeout-minutes: 60
+    # A hosted runner without a warm cache builds the app twice, over an hour.
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
