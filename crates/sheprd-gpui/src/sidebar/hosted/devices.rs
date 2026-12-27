@@ -567,7 +567,9 @@ fn search_rows(endpoint: &Endpoint, sessions: &Sessions, cx: &App) -> Vec<Value>
                 "endpoint": endpoint.id,
                 "id": workspace.id,
                 "label": workspace_label(workspace, child),
+                "linked": workspace.worktree.as_ref().is_some_and(|tree| tree.linked),
                 "note": workspace_note(workspace, notes, &endpoint.id),
+                "repo": workspace.worktree.as_ref().map(|tree| &tree.label),
             })
         })
         .collect()

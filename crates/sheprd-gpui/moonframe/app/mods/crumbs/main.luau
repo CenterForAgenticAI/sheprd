@@ -99,6 +99,8 @@ local function all_spaces(sheprd)
 	for _, ws in sheprd.workspaces or {} do add(ws, nil) end
 	for _, dev in sheprd.devices or {} do
 		for _, ws in dev.workspaces or {} do add(ws, dev) end
+		-- What the sidebar folds away: fewer fields, so after the full rows.
+		for _, ws in dev.search or {} do add(ws, dev) end
 	end
 	return out
 end
@@ -319,13 +321,21 @@ local function matches(space, host: string, query: string): boolean
 	return true
 end
 
+-- Whether both are of one project. A device's own rows carry no project id,
+-- so those go by its name.
+local function same_project(a, b): boolean
+	if filled(a.project_id) and filled(b.project_id) then return a.project_id == b.project_id end
+	local _, one = project_of(a)
+	local _, other = project_of(b)
+	return one == other
+end
+
 -- The spaces the list shows: the shown one's project first, then the rest.
 local function listed(spaces, current, sheprd, query: string)
 	local mine, others = {}, {}
-	local project = current and (project_of(current.ws))
 	for _, space in ipairs(spaces) do
 		if matches(space, (device_label(sheprd, space.endpoint)), query) then
-			table.insert(if (project_of(space.ws)) == project then mine else others, space)
+			table.insert(if current and same_project(current.ws, space.ws) then mine else others, space)
 		end
 	end
 	return mine, others

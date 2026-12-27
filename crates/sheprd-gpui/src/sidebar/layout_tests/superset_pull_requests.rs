@@ -213,4 +213,24 @@ fn superset_closed_folder_keeps_clickable_pr_link(cx: &mut gpui::TestAppContext)
     let pr_link = cx.debug_bounds("pr-link-memory").unwrap().center();
     cx.simulate_click(pr_link, Default::default());
     assert_eq!(cx.opened_url().as_deref(), Some(url));
+    // A hosted layout's button for the same row opens it too.
+    cx.update(|window, cx| {
+        cx.open_url("about:blank");
+        view.update(cx, |view, cx| {
+            // A closed project is listed under an id of its own.
+            let sessions = view.sidebar_sessions(0, cx);
+            let rows = &sessions.merged().workspaces;
+            let row = rows.iter().find(|row| row.label == "memory").unwrap();
+            let workspace = row.id.clone();
+            view.hosted_action(
+                crate::sidebar::hosted::Action::OpenPullRequest {
+                    endpoint: None,
+                    workspace,
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    assert_eq!(cx.opened_url().as_deref(), Some(url));
 }

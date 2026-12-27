@@ -22,6 +22,10 @@ fn space(id: &str, project: &str, label: &str, branch: &str, focused: bool) -> D
 }
 
 fn agent_view(spaces: Vec<Data>) -> (Workspace, tempfile::TempDir) {
+    agent_view_with(spaces, Vec::new())
+}
+
+fn agent_view_with(spaces: Vec<Data>, devices: Vec<Data>) -> (Workspace, tempfile::TempDir) {
     let (mut workspace, fixture) = open_test_workspace();
     workspace.set_host(
         "sheprd",
@@ -31,6 +35,7 @@ fn agent_view(spaces: Vec<Data>) -> (Workspace, tempfile::TempDir) {
             ("sidebar_visible", true.into()),
             ("agents_list", true.into()),
             ("workspaces", Data::List(spaces)),
+            ("devices", Data::List(devices)),
             (
                 "agents",
                 Data::List(vec![Data::map([
@@ -133,13 +138,21 @@ fn the_agent_view_shares_one_row_while_its_list_shows() {
         (392., false, true),
         (48., false, false),
         (392., true, false),
+        (48., true, false),
     ] {
         workspace.send("shell", "shell", sizes(left, full_header));
         workspace.flush();
-        if !full_header {
+        // A header across the window is native, over a row of the crumbs' own.
+        let header = mounted(&workspace).contains(&"header");
+        assert_eq!(header, !full_header, "left {left}");
+        if header {
             assert_eq!(header_floats(&workspace), one_row, "left {left}");
-            assert!(mounted(&workspace).contains(&"crumbs"), "left {left}");
         }
+        let crumbs = mounted(&workspace)
+            .iter()
+            .filter(|name| **name == "crumbs")
+            .count();
+        assert_eq!(crumbs, 1, "left {left}, full header {full_header}");
     }
     workspace.send("shell", "shell", sizes(392., false));
     workspace.flush();
@@ -264,6 +277,45 @@ fn the_card_and_the_list_say_where_you_are_and_can_go() {
     workspace.flush();
     let list = shown(&workspace);
     assert!(has(&list, "docs") && !has(&list, "tabs"), "{list:?}");
+}
+
+#[test]
+fn the_list_finds_what_the_sidebar_folds_away() {
+    let folded = |id: &str, repo: &str, label: &str| {
+        Data::map([
+            ("id", id.into()),
+            ("endpoint", "ssh:studio".into()),
+            ("label", label.into()),
+            ("branch", label.into()),
+            ("repo", repo.into()),
+        ])
+    };
+    let (mut workspace, _fixture) = agent_view_with(
+        vec![space("w1", "sheprd", "rail", "rail", true)],
+        vec![Data::map([
+            ("id", "ssh:studio".into()),
+            ("label", "studio".into()),
+            ("collapsed", true.into()),
+            ("workspaces", Data::List(Vec::new())),
+            (
+                "search",
+                Data::List(vec![
+                    folded("w8", "sheprd", "hidden-rail"),
+                    folded("w9", "moonframe", "hidden-docs"),
+                ]),
+            ),
+        ])],
+    );
+    crumbs(&mut workspace, 480.);
+    send(&mut workspace, "crumbs", "open", "project".into());
+    let list = shown(&workspace);
+    let at = |text: &str| list.iter().position(|found| found == text);
+    // The same project's come first, though a device's rows name no id.
+    assert!(
+        at("hidden-rail").is_some() && at("hidden-rail") < at("Other projects"),
+        "{list:?}"
+    );
+    assert!(at("Other projects") < at("hidden-docs"), "{list:?}");
 }
 
 #[test]

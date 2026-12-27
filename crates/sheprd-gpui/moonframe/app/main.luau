@@ -1016,6 +1016,15 @@ return mod {
 			-- In one row that header lies over the activity bar and the list,
 			-- as wide as both, and the tabs start beside it.
 			local single_row = one_row(state, layout_id)
+			local function crumbs_at(left: number, width: number)
+				return ui.row {
+					height = state.header,
+					width = width,
+					float = { top = 0, left = left },
+					gap = "none",
+					ui.mount "crumbs",
+				}
+			end
 			local function header_with_crumbs(width: number?)
 				return ui.row {
 					height = state.header, shrink = false, gap = "none",
@@ -1023,13 +1032,9 @@ return mod {
 					width = width,
 					style = { background = theme.sidebar },
 					ui.column { grow = true, gap = "none", ui.mount "header" },
-					if layout_id == "settled_stream" then ui.row {
-						height = state.header,
-						width = math.clamp((width or 640) - state.header_lead, 0, 480),
-						float = { top = 0, left = state.header_lead },
-						gap = "none",
-						ui.mount "crumbs",
-					} else false,
+					if layout_id == "settled_stream" then
+						crumbs_at(state.header_lead, math.clamp((width or 640) - state.header_lead, 0, 480))
+					else false,
 				}
 			end
 
@@ -1099,6 +1104,12 @@ return mod {
 					height = state.header, shrink = false, gap = "none",
 					style = { background = theme.sidebar, border = "bottom", border_color = theme.active },
 					header_with_crumbs(nil),
+				} else false,
+				-- A header across the window is all native: the crumbs go under it.
+				if state.full_header and layout_id == "settled_stream" and sheprd.section ~= true then ui.row {
+					height = state.header, shrink = false, gap = "none",
+					style = { background = theme.sidebar, border = "bottom", border_color = theme.active },
+					crumbs_at(8, 480),
 				} else false,
 				ui.row {
 					grow = true,

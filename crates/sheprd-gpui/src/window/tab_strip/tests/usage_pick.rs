@@ -62,6 +62,24 @@ fn a_short_plan_starts_the_agent_with_room_and_keeps_the_preference(cx: &mut Tes
     });
 }
 
+/// A hosted layout's New agent is the Agent button by another name.
+#[gpui::test]
+fn a_layouts_new_chat_keeps_the_preference_too(cx: &mut TestAppContext) {
+    let (view, cx, mut peer) = strip(cx, ChatLauncher::Agent);
+    view.update_in(cx, |view, window, cx| {
+        view.chats.last_started = Some(Agent::Claude);
+        view.usage = Usage::showing(
+            Host::Local,
+            vec![reading("claude", 92.), reading("codex", 10.)],
+        );
+        view.hosted_action(crate::sidebar::hosted::Action::NewChat, window, cx);
+    });
+    assert_eq!(peer.request()["params"]["label"], "Codex");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.chats.last_started, Some(Agent::Claude));
+    });
+}
+
 #[gpui::test]
 fn a_plan_with_room_keeps_the_agent_last_used(cx: &mut TestAppContext) {
     let (view, cx, mut peer) = strip(cx, ChatLauncher::Agent);
