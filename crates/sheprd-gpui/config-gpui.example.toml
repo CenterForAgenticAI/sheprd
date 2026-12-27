@@ -1095,6 +1095,12 @@ usage_suggestions = true
 # menu and command palette. Off by default in beta; also under Settings > Labs.
 # onboarding_tour = false
 #
+# Serve http://127.0.0.1:9464/metrics for Prometheus: how many devices,
+# workspaces, tabs and agents, what the agents are doing, and plan usage.
+# Only this computer can reach it, with no password, and it names no device,
+# workspace or repository. The port is under [prometheus].
+# prometheus = false
+#
 # Open a space's menu when the pointer rests on its sidebar row, without a
 # right click. Moving the pointer anywhere but into that menu closes it again.
 # sidebar_hover_menu = false
@@ -2006,6 +2012,11 @@ replicate = true
 #   api.xkiro.com; reading usage spends no tokens.
 # api_key = ""  # or XKIRO_API_KEY
 # --- end usage providers ---
+
+# Where `prometheus = true` under [features] serves its metrics, always on
+# 127.0.0.1.
+# [prometheus]
+# port = 9464
 
 [locks]
 # Automatically claim path-scoped file locks from managed agent PreToolUse hooks

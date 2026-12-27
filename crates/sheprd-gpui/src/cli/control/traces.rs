@@ -9,6 +9,9 @@ pub const DEFAULT_LIMIT: usize = 20;
 /// Default day window for `sheprd traces overlap`.
 pub const DEFAULT_DAYS: u32 = 30;
 
+/// Default day window for `sheprd traces runs`.
+pub const DEFAULT_RUN_DAYS: u32 = 7;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TracesCommand {
     /// Which recent sessions in this checkout/worktree edited files (or `paths`).
@@ -31,6 +34,13 @@ pub enum TracesCommand {
         agent: Option<String>,
         host: Option<String>,
         at: Option<i64>,
+    },
+    /// When each session worked over recent days, on every computer indexed.
+    Runs {
+        days: u32,
+        agent: Option<String>,
+        host: Option<String>,
+        remote: bool,
     },
 }
 
@@ -103,6 +113,20 @@ pub(super) fn command(args: &mut Args) -> Result<TracesCommand, CliError> {
                 agent,
                 host,
                 at,
+            })
+        }
+        Some("runs") => {
+            if cwd.is_some() || hours.is_some() || limit.is_some() {
+                return Err(CliError::InvalidValue(
+                    "--cwd, --hours, and --limit do not apply to traces runs",
+                ));
+            }
+            let days = args.number("--days", 1..=30)?;
+            Ok(TracesCommand::Runs {
+                days: days.map_or(DEFAULT_RUN_DAYS, |n| n as u32),
+                agent: args.text_option("--agent")?,
+                host: args.text_option("--host")?,
+                remote: args.flag("--remote"),
             })
         }
         _ => {

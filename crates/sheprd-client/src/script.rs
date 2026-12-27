@@ -4,7 +4,7 @@
 //! This exists for work the endpoint connection cannot express, such as Git
 //! plumbing in a remote checkout or `herdr` CLI queries whose methods are not
 //! advertised to GUI clients. It never touches a daemon connection.
-use crate::{Error, Result, SshLane, catalog::validate_target, wsl};
+use crate::{Error, Result, SshLane, SshOrigin, catalog::validate_target, wsl};
 use std::{
     io::{Read, Write},
     process::Command,
@@ -61,7 +61,30 @@ pub fn quoted_line(words: &[&str]) -> Option<String> {
 /// A failing exit retains a bounded, control-free stderr tail as a diagnostic.
 /// Linux and macOS clients run every host; a Windows client runs only WSL
 /// distributions.
+#[track_caller]
 pub fn run_script(
+    host: ScriptHost<'_>,
+    script: &str,
+    input: impl Read + Send,
+    output: impl Write + Send,
+    limits: ScriptLimits,
+    cancelled: &AtomicBool,
+) -> Result<u64> {
+    run_script_from(
+        SshOrigin::here(),
+        host,
+        script,
+        input,
+        output,
+        limits,
+        cancelled,
+    )
+}
+
+/// [`run_script`] counted for `origin` on an SSH host, for code that runs the
+/// scripts of other features.
+pub fn run_script_from(
+    origin: SshOrigin,
     host: ScriptHost<'_>,
     script: &str,
     input: impl Read + Send,
@@ -88,6 +111,7 @@ pub fn run_script(
                 (command, None)
             }
             ScriptHost::Ssh(target, lane) => crate::ssh::mux::command(
+                origin,
                 target,
                 &format!("/bin/sh -c {}", shell_quote(script)),
                 lane,
@@ -109,9 +133,11 @@ pub fn run_script(
         let command = match host {
             ScriptHost::Local => return Err(Error::ScriptUnsupported),
             // Windows OpenSSH cannot share a connection.
-            ScriptHost::Ssh(target, _) => {
-                crate::ssh::command(target, &format!("/bin/sh -c {}", shell_quote(script)))
-            }
+            ScriptHost::Ssh(target, _) => crate::ssh::command(
+                origin,
+                target,
+                &format!("/bin/sh -c {}", shell_quote(script)),
+            ),
             ScriptHost::Wsl(distro) => wsl::command(distro, script),
         };
         if cancelled.load(std::sync::atomic::Ordering::Acquire) {
@@ -121,7 +147,7 @@ pub fn run_script(
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
-        let _ = (script, input, output, limits, cancelled);
+        let _ = (origin, script, input, output, limits, cancelled);
         Err(Error::ScriptUnsupported)
     }
 }

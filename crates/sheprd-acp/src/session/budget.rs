@@ -1,22 +1,25 @@
 //! A kept thread and the delegated threads it starts share a task budget.
 //! Admission is independent of how the queue is stored.
+pub(super) mod plan;
 mod policy;
 mod store;
 
 use super::{Session, Update};
+use plan::{Plan, View};
 use policy::{Account, BudgetPolicy, Caps, Edit, Limits};
 use sheprd_chat_protocol::{
-    CommandId, EndpointId, NoticeLevel, Rejection, SlashCommand, TurnSummary,
+    Agent, CommandId, EndpointId, NoticeLevel, Rejection, SlashCommand, TurnSummary,
     thread::{self, ThreadId},
 };
 use store::{Error, Store};
 
-const HELP: &str = "/budget [set|extend turns=N tokens=N seconds=N | pause | resume | off]. Use any positive limits. Set replaces them, extend raises totals. Held prompts need Send Now.";
+const HELP: &str = "/budget [set|extend turns=N tokens=N seconds=N plan=N% session=N% weekly=N% | pause | resume | off]. Use any positive limits. Plan limits count everything your account used. Set replaces them, extend raises totals. Held prompts need Send Now.";
 
 #[derive(Default)]
 pub(super) struct State {
     store: Option<Store>,
     active: Option<Reservation>,
+    pub(super) plan: Plan,
 }
 
 struct Reservation {
@@ -38,13 +41,20 @@ fn current(store: &Store) -> Result<Account, Error> {
 pub(crate) fn show(id: ThreadId, json: bool) -> anyhow::Result<()> {
     let dir = thread::threads_dir().ok_or(Error::Invalid)?;
     let account = current(&Store::new(&dir, id))?;
+    // What a chat read last; this command asks no service itself.
+    let plan = thread::Record::read(&thread::record_path(&dir, &id))
+        .ok()
+        .and_then(|record| plan::provider(record.thread.current()?.agent))
+        .and_then(sheprd_usage::recent::last)
+        .map_or(View::Unread, View::Known);
+    let caps = Caps { plan };
     if json {
         println!(
             "{}",
-            serde_json::json!({"budget":account.summary(), "pause_reason":Caps.pause_reason(&account)})
+            serde_json::json!({"budget":account.summary(), "pause_reason":caps.pause_reason(&account)})
         );
     } else {
-        println!("{}", account.report(&Caps));
+        println!("{}", account.report(&caps));
     }
     Ok(())
 }
@@ -54,6 +64,21 @@ impl State {
         Self {
             store: start.map(|s| Store::new(&s.dir, s.id)),
             active: None,
+            plan: Plan::default(),
+        }
+    }
+
+    pub(super) fn deadline(&self) -> Option<std::time::Instant> {
+        self.plan.deadline()
+    }
+
+    fn account(&self) -> Option<Account> {
+        current(self.store.as_ref()?).ok()
+    }
+
+    fn caps(&self, agent: Option<Agent>) -> Caps {
+        Caps {
+            plan: self.plan.view(agent),
         }
     }
 
@@ -61,6 +86,7 @@ impl State {
         &mut self,
         endpoint: Option<&EndpointId>,
         before_usd: Option<u64>,
+        caps: &Caps,
     ) -> Result<Option<Account>, Error> {
         let Some(store) = &self.store else {
             return Ok(None);
@@ -71,7 +97,7 @@ impl State {
         }
         let root = account.thread;
         let (account, reservation) = store.update(root, false, |a| {
-            if Caps.pause_reason(a).is_some() {
+            if caps.pause_reason(a).is_some() {
                 return Ok(None);
             }
             if a.pending().len() >= 64 {
@@ -107,7 +133,7 @@ impl<R: FnMut(Update)> Session<R> {
         if self.budget.store.is_some() && !commands.iter().any(|c| c.name == "budget") {
             commands.push(SlashCommand {
                 name: "budget".into(),
-                description: "View or limit task turns, tokens and time".into(),
+                description: "View or limit task turns, tokens, time and plan use".into(),
                 hint: Some("set | extend | pause | resume | off".into()),
             });
         }
@@ -118,14 +144,14 @@ impl<R: FnMut(Update)> Session<R> {
         if words.next() != Some("/budget") {
             return false;
         }
-        let Some(store) = &self.budget.store else {
+        if self.budget.store.is_none() {
             self.notice(
                 NoticeLevel::Warning,
                 "Task budgets need a kept chat thread.".into(),
             );
             return true;
-        };
-        let words: Vec<_> = words.take(5).collect();
+        }
+        let words: Vec<_> = words.take(8).collect();
         let edit = match words.as_slice() {
             [] => None,
             ["pause"] => Some(Edit::Pause),
@@ -143,6 +169,45 @@ impl<R: FnMut(Update)> Session<R> {
                 return true;
             }
         };
+        let reads = match &edit {
+            Some(Edit::Set(caps) | Edit::Extend(caps)) => caps.plan(),
+            None => self.budget.account().is_some_and(|a| a.limits_plan()),
+            Some(Edit::Pause | Edit::Resume | Edit::Off) => false,
+        };
+        if self.budget.plan.waiting.is_some() {
+            self.notice(
+                NoticeLevel::Info,
+                "Still reading your plan usage. Try again in a moment.".into(),
+            );
+        } else if reads && self.budget.plan.ask(self.config.harness) {
+            self.budget.plan.waiting = Some((id, edit));
+            self.notice(
+                NoticeLevel::Info,
+                format!("Reading your {} plan usage…", self.config.agent),
+            );
+        } else {
+            self.change_budget(id, edit);
+        }
+        true
+    }
+
+    /// Makes the change, or none, and says how the budget stands. A plan cap
+    /// that cannot be judged is refused rather than kept.
+    fn change_budget(&mut self, id: CommandId, edit: Option<Edit>) {
+        let caps = self.budget.caps(self.config.harness);
+        if let Some(Edit::Set(limits) | Edit::Extend(limits)) = &edit
+            && limits.plan()
+            && let Some(why) = limits.unreadable(&caps.plan)
+        {
+            self.notice(
+                NoticeLevel::Warning,
+                format!("Budget unchanged. Your plan usage cannot be limited: {why}."),
+            );
+            return;
+        }
+        let Some(store) = &self.budget.store else {
+            return;
+        };
         let result = current(store).and_then(|account| {
             if let Some(edit) = edit {
                 if account.thread != store.member {
@@ -158,14 +223,13 @@ impl<R: FnMut(Update)> Session<R> {
         });
         match result {
             Ok(a) => {
-                if Caps.pause_reason(&a).is_some() {
+                if caps.pause_reason(&a).is_some() {
                     self.hold_queue();
                 }
-                self.notice(NoticeLevel::Info, format!("{}\n{HELP}", a.report(&Caps)));
+                self.notice(NoticeLevel::Info, format!("{}\n{HELP}", a.report(&caps)));
             }
             Err(error) => self.notice(NoticeLevel::Warning, error.to_string()),
         }
-        true
     }
 
     pub(super) fn inherit_budget(&mut self) -> bool {
@@ -185,19 +249,26 @@ impl<R: FnMut(Update)> Session<R> {
         let Some(store) = &self.budget.store else {
             return Ok(());
         };
-        let result = current(store).map(|a| Caps.pause_reason(&a).map(|_| a));
-        self.budget_result(result)
+        let caps = self.budget.caps(self.config.harness);
+        let result = current(store).map(|a| caps.pause_reason(&a).map(|_| a));
+        self.budget_result(result, &caps)
     }
 
     pub(super) fn reserve_budget(&mut self) -> Result<(), Rejection> {
-        let result = self.budget.admit(self.pod_chat.as_ref(), self.usd());
-        self.budget_result(result)
+        let caps = self.budget.caps(self.config.harness);
+        let usd = self.usd();
+        let result = self.budget.admit(self.pod_chat.as_ref(), usd, &caps);
+        self.budget_result(result, &caps)
     }
 
-    fn budget_result(&mut self, result: Result<Option<Account>, Error>) -> Result<(), Rejection> {
+    fn budget_result(
+        &mut self,
+        result: Result<Option<Account>, Error>,
+        caps: &Caps,
+    ) -> Result<(), Rejection> {
         let text = match result {
             Ok(None) => return Ok(()),
-            Ok(Some(a)) => a.report(&Caps),
+            Ok(Some(a)) => a.report(caps),
             Err(error) => format!("Dispatch paused: {error}"),
         };
         self.hold_queue();
@@ -237,12 +308,16 @@ impl<R: FnMut(Update)> Session<R> {
             .before_usd
             .and_then(|before| self.usd()?.checked_sub(before))
             .filter(|d| *d > 0);
+        let caps = self.budget.caps(self.config.harness);
         let result = store
             .update(active.root, false, |a| {
                 a.finish(store.member, summary, usd);
                 Ok(())
             })
-            .map(|(a, _)| Caps.pause_reason(&a).map(|_| a));
-        let _ = self.budget_result(result);
+            .map(|(a, _)| caps.pause_reason(&a).map(|_| a));
+        if self.budget_result(result, &caps).is_ok() {
+            // Reads what this turn used, so a cap it reached shows now.
+            self.waits_for_plan();
+        }
     }
 }

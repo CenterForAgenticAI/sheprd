@@ -371,6 +371,12 @@ impl Session {
         self.ban.notified().await;
     }
 
+    /// Whether the dialer is a browser reaching a web share.
+    #[must_use]
+    pub fn is_web(&self) -> bool {
+        self.slot.web
+    }
+
     /// The dialer's address, in full.
     #[must_use]
     pub fn dialer(&self) -> IpAddr {
@@ -402,5 +408,6 @@ impl Drop for Session {
         }
         drop(state);
         self.hub.metrics.lower(Gauge::Sessions);
+        self.hub.metrics.signals.session_closed(self.slot.web);
     }
 }

@@ -303,6 +303,13 @@ fn action(message: &Data) -> Option<Action> {
             })
         })
         .or_else(|| flag("open_build_pr").map(|_| Action::OpenBuildPullRequest))
+        .or_else(|| {
+            text("open_pull_request").map(|workspace| Action::OpenPullRequest {
+                endpoint: endpoint.clone(),
+                workspace,
+            })
+        })
+        .or_else(|| flag("new_chat").map(|_| Action::NewChat))
         .or_else(|| main_ci(message))
         .or_else(|| new_worktree::action(message))
         .or_else(|| {
@@ -651,6 +658,7 @@ impl SheprdRegion {
                         ("devices", f64::from(sizes.devices).into()),
                         ("full_header", sizes.full_header.into()),
                         ("header", f64::from(sizes.header).into()),
+                        ("header_lead", f64::from(sizes.header_lead).into()),
                         ("header_right", f64::from(sizes.header_right).into()),
                         ("header_top", f64::from(sizes.header_top).into()),
                         ("height", f64::from(sizes.height).into()),

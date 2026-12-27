@@ -12,6 +12,9 @@ use sheprd_remote_control::control::{
 use std::path::Path;
 use uuid::Uuid;
 
+/// When fixture shares are made: far enough ahead that none has expired.
+const LATER: u64 = 4_000_000_000_000;
+
 fn fixture_status() -> Status {
     let mut relays = BTreeMap::new();
     relays.insert(
@@ -106,8 +109,8 @@ fn mock_daemon(_: &Path, request: &Request) -> Result<Response, control::Error> 
                     mode: *mode,
                     history: *history,
                     include_tools: *include_tools,
-                    created_ms: 1_000,
-                    expires_ms: 1_000 + lifetime_secs * 1_000,
+                    created_ms: LATER + 1_000,
+                    expires_ms: LATER + 1_000 + lifetime_secs * 1_000,
                     grants: 1,
                     relay: relay
                         .clone()
@@ -360,8 +363,8 @@ fn mock_host_delegated(
                     mode: *mode,
                     history: *history,
                     include_tools: *include_tools,
-                    created_ms: 2_000,
-                    expires_ms: 2_000 + lifetime_secs * 1_000,
+                    created_ms: LATER + 2_000,
+                    expires_ms: LATER + 2_000 + lifetime_secs * 1_000,
                     grants: 1,
                     relay: relay
                         .clone()
@@ -508,8 +511,8 @@ fn mock_local_with_fallback_share(_: &Path, request: &Request) -> Result<Respons
                 mode: ShareMode::Live,
                 history: ShareHistory::FromNow,
                 include_tools: false,
-                created_ms: 1_000,
-                expires_ms: 4_600_000,
+                created_ms: LATER + 1_000,
+                expires_ms: LATER + 4_600_000,
                 grants: 1,
                 relay: "https://relay.example.test".into(),
                 card: ShareCard::None,
@@ -542,8 +545,8 @@ fn mock_host_delegated_strict(
                 mode: ShareMode::Live,
                 history: ShareHistory::FromNow,
                 include_tools: false,
-                created_ms: 2_000,
-                expires_ms: 4_602_000,
+                created_ms: LATER + 2_000,
+                expires_ms: LATER + 4_602_000,
                 grants: 1,
                 relay: "https://m4max-relay.example.test".into(),
                 card: ShareCard::None,

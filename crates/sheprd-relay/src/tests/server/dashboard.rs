@@ -1,9 +1,7 @@
 //! The dashboard over HTTP: the login, the cookie it sets, and the stats
-//! and metrics behind it.
+//! behind it.
 
 use super::*;
-use crate::secret::Secret;
-use crate::serve::metrics_app;
 use axum::{
     body::Body,
     extract::connect_info::MockConnectInfo,
@@ -234,41 +232,6 @@ async fn the_dashboard_is_absent_without_a_token() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
-async fn metrics_honour_their_token() {
-    let hub = Arc::new(Hub::new(Limits::default(), crate::hub::Access::Open));
-    let open = metrics_app(Arc::clone(&hub), None)
-        .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(open.status(), StatusCode::OK);
-
-    let token = Secret::new(b"a metrics token!").unwrap();
-    let guarded = metrics_app(Arc::clone(&hub), Some(token));
-    let refused = guarded
-        .clone()
-        .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
-    let allowed = guarded
-        .oneshot(
-            Request::get("/metrics")
-                .header(header::AUTHORIZATION, "Bearer a metrics token!")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(allowed.status(), StatusCode::OK);
-    let body = allowed.into_body().collect().await.unwrap().to_bytes();
-    assert!(
-        std::str::from_utf8(&body)
-            .unwrap()
-            .contains("sheprd_relay_sessions 0")
-    );
-}
-
 #[test]
 fn a_client_ip_header_names_the_caller() {
     use crate::web::{Shared, Source};
@@ -342,30 +305,5 @@ async fn a_blocked_guesser_cannot_use_up_the_operators_logins() {
     assert_eq!(
         location(&login_from(&router, HOME, TOKEN).await),
         "/dashboard"
-    );
-}
-
-#[tokio::test]
-async fn the_metrics_token_cannot_be_guessed_at_the_ports_speed() {
-    let hub = Arc::new(Hub::new(Limits::default(), crate::hub::Access::Open));
-    let token = Secret::new(b"a metrics token!").unwrap();
-    let guarded = metrics_app(hub, Some(token));
-    let scrape = |bearer: &'static str| {
-        let guarded = guarded.clone();
-        async move {
-            let request = Request::get("/metrics")
-                .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
-                .body(Body::empty())
-                .unwrap();
-            guarded.oneshot(request).await.unwrap().status()
-        }
-    };
-    for _ in 0..3 {
-        assert_eq!(scrape("a wrong guess").await, StatusCode::UNAUTHORIZED);
-    }
-    // Blocked now, even for the right token, unchecked.
-    assert_eq!(
-        scrape("a metrics token!").await,
-        StatusCode::TOO_MANY_REQUESTS
     );
 }

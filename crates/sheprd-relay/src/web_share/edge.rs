@@ -12,7 +12,7 @@ use super::{
 use crate::{
     bucket::Outcome,
     hub::{Accepted, DialRefusal, Hub},
-    metrics::{Kind, Refused, Visit},
+    metrics::{Fault, Kind, Refused, Stage, Visit},
     splice::{Peer, splice},
 };
 use axum::body::Bytes;
@@ -24,7 +24,7 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    time::timeout,
+    time::{Instant, timeout},
 };
 
 /// How long a caller has to send its whole ClientHello.
@@ -53,6 +53,7 @@ pub async fn run(listener: TcpListener, edge: Arc<Edge>) {
             Err(error) => {
                 // Out of descriptors, say: wait rather than spin.
                 tracing::warn!(%error, "the web share port could not accept");
+                edge.hub.metrics.signals.fault(Fault::Accept);
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             }
@@ -68,7 +69,7 @@ impl Edge {
         let hub = &self.hub;
         let address = peer.ip();
         if hub.is_banned(address) {
-            hub.metrics.refuse(Refused::Banned);
+            hub.metrics.refuse(Some(Kind::Web), Refused::Banned);
             return;
         }
         let Ok(_permit) = hub.admit(address, Kind::Web) else {
@@ -76,6 +77,7 @@ impl Edge {
         };
         let _ = stream.set_nodelay(true);
         let Ok((read, hello)) = timeout(HELLO_TIMEOUT, read_hello(&mut stream)).await else {
+            hub.metrics.signals.timed_out(Stage::WebHello);
             hub.metrics.visit(Visit::NotTls);
             return;
         };
@@ -109,7 +111,7 @@ impl Edge {
             None => match &self.fallback {
                 Some(fallback) => {
                     hub.metrics.visit(Visit::Fallback);
-                    pass(stream, peer, read, fallback).await;
+                    pass(hub, stream, peer, read, fallback).await;
                 }
                 None => refuse(stream).await,
             },
@@ -119,6 +121,7 @@ impl Edge {
     /// Splices a browser to `route`'s listener, as a dial would be.
     async fn visit(&self, stream: TcpStream, peer: SocketAddr, read: Bytes, route: crate::RouteId) {
         let hub = &self.hub;
+        let arrived = Instant::now();
         match hub.allow_visit(peer.ip()) {
             Outcome::Allowed => {}
             Outcome::Limited | Outcome::Full => {
@@ -135,12 +138,17 @@ impl Edge {
             Ok(Err(DialRefusal::Busy)) => return hub.metrics.visit(Visit::Busy),
             Err(error) => {
                 tracing::error!(error = ?error, "could not allocate a relay session id");
+                hub.metrics.signals.fault(Fault::Random);
                 return hub.metrics.visit(Visit::Busy);
             }
         };
         let accepted = match timeout(hub.limits.accept_timeout, waiting.accepted).await {
             Ok(Ok(accepted)) => accepted,
-            Ok(Err(_)) | Err(_) => return hub.metrics.visit(Visit::Timeout),
+            Ok(Err(_)) => return hub.metrics.visit(Visit::Timeout),
+            Err(_) => {
+                hub.metrics.signals.timed_out(Stage::Accept);
+                return hub.metrics.visit(Visit::Timeout);
+            }
         };
         drop(waiting.pending);
         let Some(session) = hub.open(waiting.slot) else {
@@ -148,6 +156,7 @@ impl Edge {
             return;
         };
         hub.metrics.visit(Visit::Spliced);
+        hub.metrics.signals.session_ready(arrived.elapsed());
         let Accepted {
             peer: listener,
             permit,
@@ -186,9 +195,12 @@ async fn refuse(mut stream: TcpStream) {
 }
 
 /// Hands the connection to `fallback`, first saying who called.
-async fn pass(mut stream: TcpStream, peer: SocketAddr, read: Bytes, fallback: &str) {
-    let Ok(Ok(mut upstream)) = timeout(FALLBACK_TIMEOUT, TcpStream::connect(fallback)).await else {
-        return;
+async fn pass(hub: &Hub, mut stream: TcpStream, peer: SocketAddr, read: Bytes, fallback: &str) {
+    let signals = &hub.metrics.signals;
+    let mut upstream = match timeout(FALLBACK_TIMEOUT, TcpStream::connect(fallback)).await {
+        Ok(Ok(upstream)) => upstream,
+        Ok(Err(_)) => return signals.fault(Fault::WebFallback),
+        Err(_) => return signals.timed_out(Stage::WebFallback),
     };
     let Ok(local) = stream.local_addr() else {
         return;

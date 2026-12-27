@@ -1,7 +1,7 @@
 import Foundation
 
 /// A file explicitly published on the computer that owns this conversation.
-public struct SharedFileLink: Identifiable, Equatable, Sendable {
+public struct SharedFileLink: Identifiable, Hashable, Sendable {
     public let id: String
     public let filename: String
 

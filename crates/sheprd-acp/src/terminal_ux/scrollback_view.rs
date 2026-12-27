@@ -27,8 +27,13 @@ use super::{switcher::model::render_terminal_lines, transport::HostClient};
 const REMOTE_SCROLLBACK_LIMIT: usize = 2 * 1024 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(30);
 
-/// Opens interactive scrollback / copy mode for `terminal_id`.
-pub(crate) fn run(host: &mut HostClient, terminal_id: &TerminalId) -> Result<()> {
+/// Opens interactive scrollback / copy mode for `terminal_id`, until the person
+/// leaves it or `stop_requested` says the process is shutting down.
+pub(crate) fn run(
+    host: &mut HostClient,
+    terminal_id: &TerminalId,
+    stop_requested: impl Fn() -> bool,
+) -> Result<()> {
     let raw = load_scrollback_bytes(host, terminal_id);
     let (cols, rows) = crossterm::terminal::size().unwrap_or((120, 40));
     let lines = render_terminal_lines(&raw, cols, rows, None);
@@ -37,6 +42,9 @@ pub(crate) fn run(host: &mut HostClient, terminal_id: &TerminalId) -> Result<()>
     let mut terminal = ratatui::try_init()?;
 
     let result = loop {
+        if stop_requested() {
+            break Ok(());
+        }
         let viewport_height = usize::from(terminal.size()?.height.saturating_sub(3)).max(1);
         state.clamp(viewport_height);
 

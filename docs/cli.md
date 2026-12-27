@@ -319,7 +319,7 @@ that chat.
 | `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`, or `viewed` for one it only read). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
 | `chat watch [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests the chat watches to wake its agent, each with where its checks stand, and the CPU use it waits for. Exits 4 when there are none (see [Watched pull requests](#watched-pull-requests) and [Waiting for the CPU](#waiting-for-the-cpu)) |
-| `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a review, comment, or conflict, and when it merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
+| `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a review, comment, or conflict, when Greptile edits its review comment, and when it merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
 | `chat watch cpu --below PERCENT [--for DURATION]` | Wake the chat's agent with one prompt when CPU use on the chat's computer averages below `PERCENT` of all cores (1 to 99) over `DURATION` (`10s` to `1h`, default `30s`). A new one replaces the chat's earlier one. Exits 2 for a value out of range (see [Waiting for the CPU](#waiting-for-the-cpu)) |
 | `chat watch stop [URL\|cpu]` | Stop watching a pull request, stop waiting for the CPU, or, with neither named, stop everything; a stopped one is not watched again when the agent pushes to it |
 | `chat rail [list] [TARGET]` | List the panels that were added to a chat's right sidebar. `TARGET` is `--pane ID`, `--cwd PATH`, or `--worktree`, else your own chat (see [Panels in a chat's right sidebar](#panels-in-a-chats-right-sidebar)). Exits 4 when there are none |
@@ -366,6 +366,7 @@ not take it either.
 | Command | What it does |
 | --- | --- |
 | `host [list]`, `host select ID` | The window's hosts, with their tags and, for an SSH or cloud host whose own Sheprd offers a newer release, that release (`update` in `--json`); show another one |
+| `host calls` | How many SSH commands each part of the app ran on each host, busiest first: in about the last minute, since Sheprd started, and how many of those got no connection (refused, timed out, or given up) or opened one of their own instead of sharing one, so whether they connected is unknown. A part is named by the source file that asked, such as `gpui/chat/link`; a host's addresses are added up. Counts are the whole app's, kept in memory only, and say nothing about what the commands did. Port forwards, host key checks, and the remote control daemon's own connections are not counted. Exits 4 when there were none |
 | `host mute\|unmute [HOST]` | Silence a host's notifications as a whole, or let them through again, by ID or label; absent, your host. Works while it is offline |
 | `host pause\|resume HOST \| --tag TAG \| --all` | Pause a saved SSH or cloud host by ID or label, as its menu header's power switch does, every saved host carrying `TAG`, as a sidebar tag section's pause button does, or with `--all` every saved remote host while leaving Local connected, as the sidebar heading's **Pause all but local** button and Local's context menu do: each stays listed, greyed, but Sheprd disconnects from it until it is resumed; its own Herdr and terminals keep running. `host list` shows it as `disabled`. Exits 5 when no host carries `TAG`, or 8 for this computer, a WSL distribution, a tag with no pausable hosts, or `--all` when no remote host can be paused |
 | `host tag ID [TAG...]` | Replace the tags that group a host in the sidebar and on paired phones; with no tags, clear them. Each computer's daemon keeps its own tags, so a host away gets the edit once it is back |
@@ -412,6 +413,7 @@ not take it either.
 | `config list` | List settings by dotted key with descriptions, current file values, and sources (no app needed) |
 | `config search QUERY...` | Match every word in the key or description, ignoring case. An empty search result returns exit code 4 and `[]` under `--json` |
 | `config get\|set\|unset KEY [VALUE]` | Read or change `config-gpui.local.toml`, keeping its comments. Sheprd rejects unknown keys and invalid values without writing to disk. Most changes apply at once (no app needed) |
+| `config set features.prometheus true` | Serve this app's numbers for Prometheus at `http://127.0.0.1:9464/metrics`, on this computer only: devices, workspaces, tabs, agents by state, and plan usage. Defaults to false. `config set prometheus.port 9200` moves it. Scripts can read the same address with `curl`. See [Metrics](metrics.md). |
 | `config set traces.enabled false` | Stop indexing agent sessions and exchanging Traces on this computer. Keeps saved history. Defaults to true. |
 | `config set traces.replicate false` | Keep local search, usage and resume while stopping the replication journal and peer exchanges. Defaults to true. Turning it back on shares indexed history, including changes made while off. See [Traces settings](traces.md#controlling-indexing-and-sharing). |
 | `config set use_xwayland true` | Enable embedded browser tabs on a Linux Wayland desktop with XWayland. Quit and reopen Sheprd to run all its windows through XWayland. Other apps on the same X11 display may see window contents and record keystrokes, including terminal passwords. Set it to `false` and restart to return to native Wayland |
@@ -1304,7 +1306,8 @@ sheprd wait window            # also waits for the app to start
 
 ### Task budgets
 
-Use `/budget set turns=5 tokens=50000` in a kept chat to limit future work.
+Use `/budget set turns=5 tokens=50000` in a kept chat to limit future work, or
+`/budget set plan=80%` to stop at a share of the agent's plan.
 `/budget` shows usage and the thread ID. Read it from the same host with
 `sheprd-acp budget THREAD [--json]`. See [task budgets](acp-budgets.md) for
 delegated chats, unknown usage, pausing and extending limits.
@@ -1432,6 +1435,7 @@ Two paths on the same host conflict when one is equal to or a component-prefix a
 | `traces [files] [PATH...] [--cwd DIR] [--hours N] [--limit N]` | Show which recent agent sessions in the current worktree/checkout edited files (all edited files, or filtered to `PATH...`), newest first, with session title, branch, active status, and edit counts. Default `--hours 6` (1–720). Exits 4 when none match. |
 | `traces list [--cwd DIR \| --all] [--agent AGENT] [--limit N]` | List recent indexed sessions in the current checkout (or everywhere with `--all`). Exits 4 when none match. |
 | `traces overlap [--days N] [--agent AGENT] [--host ID] [--at MS]` | Concurrent active sessions per UTC day, or active sessions at `MS`. |
+| `traces runs [--days N] [--agent AGENT] [--host ID] [--remote]` | When each session worked over the last `N` days (default 7, 1–30), on this computer and those it exchanges traces with; `--remote` leaves this computer's out. [JSON fields](traces.md#host-command-line). Exits 4 when none worked. |
 
 ### Persistent modals & agent interactions
 
@@ -1798,19 +1802,23 @@ to, and any its agent names with `sheprd chat watch pr URL`, and wakes the
 agent with a prompt instead of having the person ask for an update:
 
 - when a check fails, a reviewer approves or requests changes, someone other
-  than the `gh` account reviews, comments, or replies on code lines, or the
-  branch starts to conflict, gathered for 20 seconds;
+  than the `gh` account reviews, comments, or replies on code lines,
+  Greptile edits a comment it already posted (how it reports a new review of
+  the same pull request, told with its confidence score), or the branch
+  starts to conflict, gathered for 20 seconds;
 - at once, when every check of the head commit is done (with how many
   failed), and when the pull request merges or closes.
 
 Passing checks only count toward that summary unless `--each` asks for each.
 The chat asks GitHub itself with the agent's `gh` every 20 seconds while
-checks run, every two minutes after, which spends none of the agent's tokens;
-the side rail lists each watch under **Watching**. The prompt says that the
-person did not write it, and gathers with others while the agent works. It
-names no check or account, so nobody who writes a repository's workflows or
-comments on it words the agent's prompt; the agent reads them with `gh`. A
-watch ends at a merge or close, with `sheprd chat watch stop`, or a day after
+checks run and for ten minutes after the agent pushes or comments, as with
+`@greptileai review`, every two minutes after, which spends none of the
+agent's tokens; the side rail lists each watch under **Watching**. The prompt
+says that the person did not write it, and gathers with others while the
+agent works. It names no check or account, and a score is only a digit, so
+nobody who writes a repository's workflows or comments on it words the
+agent's prompt; the agent reads them with `gh`. A watch ends at a merge or
+close, with `sheprd chat watch stop`, or a day after
 the last push; it lasts as long as the chat's program runs.
 
 ## Waiting for the CPU

@@ -371,4 +371,5 @@ fn waker_backed_terminal_handles_input_without_waiting_for_idle_poll() {
 }
 
 mod history;
+mod idle;
 mod mailbox;

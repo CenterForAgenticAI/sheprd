@@ -1,11 +1,12 @@
-//! What the operator sees: the read-only dashboard and `GET /metrics`,
-//! both served only when the secrets hold a `dashboard-token`, and both
-//! behind it. The dashboard's routes, login, and lockout are
+//! What the operator sees: the read-only dashboard, served only when the
+//! secrets hold a `dashboard-token`, and `GET /metrics`, only when they hold
+//! a `metrics-token`. The dashboard's routes, login, and lockout are
 //! `sheprd_relay::ops`'s, shared with the relay; this is the push relay's
 //! page and the numbers it draws, which are counts alone ([`crate::metrics`]).
 //!
-//! `/metrics` takes the same token as `Authorization: Bearer TOKEN`, and
-//! three wrong ones block the caller for 15 minutes, as the login does.
+//! `/metrics` takes its token as `Authorization: Bearer TOKEN`
+//! ([`sheprd_relay::ops::scrape`]). A relay with a `dashboard-token` alone
+//! takes that one for both, as every relay did before `metrics-token`.
 
 use crate::{
     metrics::{Login, Metrics, Totals},
@@ -14,15 +15,13 @@ use crate::{
 use axum::{
     Router,
     extract::{ConnectInfo, State},
-    http::{HeaderMap, header},
+    http::HeaderMap,
     response::{IntoResponse, Response},
     routing::get,
 };
 use serde::Serialize;
 use sheprd_apns::Host;
-use sheprd_relay::ops::{
-    Page, Site, auth::Account, bearer, lockout::Lockout, metrics::CONTENT_TYPE,
-};
+use sheprd_relay::ops::{Page, Scrapes, Site, auth::Account, scrape::exposition};
 use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
@@ -78,38 +77,56 @@ impl Site for Board {
     }
 }
 
-/// What a scrape needs.
-#[derive(Clone, Debug)]
-struct Scrape {
-    account: Arc<Account>,
-    board: Board,
-    /// Wrong tokens per caller, apart from the login's.
-    lockout: Arc<Lockout>,
+/// What the operator turned on, each by its own secret.
+#[derive(Debug, Default)]
+pub struct Operator {
+    /// Who may sign in to the dashboard.
+    pub dashboard: Option<Account>,
+    /// Who may read `/metrics`.
+    pub scrapes: Option<Arc<Scrapes>>,
 }
 
-/// The dashboard's routes and `/metrics`, for `account`'s token.
+/// The dashboard's routes and `/metrics`, for what `operator` turned on.
 pub fn router(
     metrics: Arc<Metrics>,
     environment: Host,
     platforms: &'static str,
     source: Source,
-    account: Account,
+    operator: Operator,
 ) -> Router {
-    let account = Arc::new(account);
-    let board = Board {
-        environment,
-        metrics,
-        platforms,
-        source,
-    };
-    let scrape = Router::new()
+    let mut router = Router::new();
+    if let Some(scrapes) = operator.scrapes {
+        router = router.merge(self::metrics(Arc::clone(&metrics), scrapes, source));
+    }
+    if let Some(account) = operator.dashboard {
+        let board = Board {
+            environment,
+            metrics,
+            platforms,
+            source,
+        };
+        router = router.merge(sheprd_relay::ops::router(board, Arc::new(account), PAGE));
+    }
+    router
+}
+
+/// What a scrape needs.
+#[derive(Clone, Debug)]
+struct Scrape {
+    metrics: Arc<Metrics>,
+    scrapes: Arc<Scrapes>,
+    source: Source,
+}
+
+/// `/metrics` alone, for whoever `scrapes` lets in.
+pub fn metrics(metrics: Arc<Metrics>, scrapes: Arc<Scrapes>, source: Source) -> Router {
+    Router::new()
         .route("/metrics", get(scrape))
         .with_state(Scrape {
-            account: Arc::clone(&account),
-            board: board.clone(),
-            lockout: Arc::default(),
-        });
-    sheprd_relay::ops::router(board, account, PAGE).merge(scrape)
+            metrics,
+            scrapes,
+            source,
+        })
 }
 
 async fn scrape(
@@ -117,20 +134,10 @@ async fn scrape(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Response {
-    let caller = scrape.board.address(peer, &headers);
-    let checked = bearer(&scrape.lockout, caller, &headers, |given| {
-        std::str::from_utf8(given).is_ok_and(|given| scrape.account.check(given))
-    });
-    if let Err(status) = checked {
-        return status.into_response();
+    let caller = web::source(scrape.source, peer, &headers);
+    if let Err(refusal) = scrape.scrapes.check(caller, &headers) {
+        scrape.metrics.signals.scrape_refused();
+        return refusal.into_response();
     }
-    let text = scrape.board.metrics.render(web::now_ms() / 1000);
-    (
-        [
-            (header::CONTENT_TYPE, CONTENT_TYPE),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        text,
-    )
-        .into_response()
+    exposition(scrape.metrics.render(web::now_ms() / 1000))
 }

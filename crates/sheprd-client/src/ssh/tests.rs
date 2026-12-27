@@ -239,7 +239,7 @@ fn probe_rejects_bad_targets_before_spawning_ssh() {
 
 #[test]
 fn command_is_noninteractive_and_target_is_one_argument() {
-    let command = command("user@host;not-a-command", "agents");
+    let command = command(Origin::here(), "user@host;not-a-command", "agents");
     let args: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
     for option in [
         "BatchMode=yes",

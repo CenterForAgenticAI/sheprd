@@ -336,7 +336,7 @@ impl<R: FnMut(Update)> Session<R> {
             steered: false,
             text,
         };
-        if self.turn.is_some() || !self.ready || self.carrying() {
+        if self.turn.is_some() || !self.ready || self.carrying() || self.waits_for_plan() {
             let mut queued = self.transcript.queued.clone();
             let text_size: usize = queued.iter().map(|queued| queued.text.len()).sum();
             if queued.len() >= MAX_QUEUED || text_size + row.text.len() > MAX_QUEUED_TEXT {
@@ -636,7 +636,7 @@ impl<R: FnMut(Update)> Session<R> {
                 "Queued prompts held because an attachment is missing. Edit or remove the prompt before sending.".into());
             return;
         }
-        if self.reserve_budget().is_err() {
+        if self.waits_for_plan() || self.reserve_budget().is_err() {
             return;
         }
         if self.begin_dispatch(&next, origin.clone(), &queued).is_err() {

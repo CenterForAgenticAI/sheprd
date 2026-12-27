@@ -76,3 +76,9 @@ detail="${verdict#* }"
   refuse "a job whose GITHUB_REPOSITORY is not the event's repository"
 grep -qxF "$detail" "$trusted" 2>/dev/null ||
   refuse "a job of $detail, a repository this runner does not serve"
+
+# Shared Macs keep both repositories' listeners connected. A setup refresh
+# must preserve the job slot installed by macos/install-job-slot.sh.
+if [[ -f "$runner/.shared-mac-slot" ]]; then
+  /usr/bin/python3 -IS "$runner/../.local/bin/mf-job-slot.py"
+fi

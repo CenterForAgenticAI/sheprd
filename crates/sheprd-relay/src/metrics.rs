@@ -5,10 +5,20 @@
 //! `sheprd_relay_*`, a deprecated alias kept so existing scrapes and
 //! dashboards keep working ([`with_neutral_names`]).
 
+mod signals;
+
 pub use crate::ops::metrics::Login;
+pub use signals::{
+    Arrival, AuthFailure, Dropped, Fault, Handshake, HandshakeFailure, RateLimited, Refusal,
+    Signals, Stage,
+};
+
 use crate::{
     labels,
-    ops::metrics::{family, labelled, series, single},
+    ops::{
+        histogram::Histogram,
+        metrics::{family, labelled, series, single},
+    },
 };
 use serde::Serialize;
 use std::{
@@ -121,7 +131,11 @@ labels! {
 }
 
 /// Upper bounds of the session duration histogram, in seconds.
-const DURATION_BUCKETS: [u64; 8] = [1, 10, 60, 300, 1_800, 3_600, 21_600, 86_400];
+/// A bound is never taken out: queries over old samples name them.
+const DURATION_BUCKETS: &[f64] = &[
+    1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1_800.0, 3_600.0, 7_200.0, 14_400.0, 21_600.0,
+    28_800.0, 86_400.0, 604_800.0,
+];
 
 /// Every counter and gauge the relay keeps.
 #[derive(Debug)]
@@ -130,8 +144,7 @@ pub struct Metrics {
     connections: [AtomicU64; Kind::ALL.len()],
     dials: [AtomicU64; Dial::ALL.len()],
     visits: [AtomicU64; Visit::ALL.len()],
-    duration_buckets: [AtomicU64; DURATION_BUCKETS.len()],
-    duration_ms_sum: AtomicU64,
+    durations: Histogram,
     ended: [AtomicU64; End::ALL.len()],
     frames: [AtomicU64; Direction::ALL.len()],
     listeners: AtomicU64,
@@ -142,6 +155,8 @@ pub struct Metrics {
     pending: AtomicU64,
     refused: [AtomicU64; Refused::ALL.len()],
     sessions: AtomicU64,
+    /// Latencies, refusals, timeouts, and failures.
+    pub signals: Signals,
     started: Instant,
     started_unix: u64,
     throttled_us: [AtomicU64; Throttled::ALL.len()],
@@ -154,8 +169,7 @@ impl Default for Metrics {
             connections: Default::default(),
             dials: Default::default(),
             visits: Default::default(),
-            duration_buckets: Default::default(),
-            duration_ms_sum: AtomicU64::default(),
+            durations: Histogram::seconds(DURATION_BUCKETS),
             ended: Default::default(),
             frames: Default::default(),
             listeners: AtomicU64::default(),
@@ -166,6 +180,7 @@ impl Default for Metrics {
             pending: AtomicU64::default(),
             refused: Default::default(),
             sessions: AtomicU64::default(),
+            signals: Signals::default(),
             started: Instant::now(),
             started_unix: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -222,8 +237,26 @@ impl Metrics {
         self.listens[outcome.index()].fetch_add(1, Relaxed);
     }
 
-    pub fn refuse(&self, reason: Refused) {
+    /// A socket for `kind`, when it is known, was refused by a connection
+    /// limit or a ban.
+    pub fn refuse(&self, kind: Option<Kind>, reason: Refused) {
         self.refused[reason.index()].fetch_add(1, Relaxed);
+        let (arrival, refusal) = match reason {
+            Refused::Banned => (Arrival::Banned, Refusal::Banned),
+            Refused::PerAddress => (Arrival::PerAddress, Refusal::ConnectionsPerAddress),
+            Refused::Total => (Arrival::Total, Refusal::ConnectionsTotal),
+        };
+        self.signals.refused(refusal);
+        if let Some(kind) = kind {
+            self.signals.arrived(kind, arrival);
+        }
+    }
+
+    /// A connection was refused because the buffer budget is spent, counted
+    /// as the total limit's in the older family.
+    pub fn refuse_buffer(&self) {
+        self.refused[Refused::Total.index()].fetch_add(1, Relaxed);
+        self.signals.refused(Refusal::BufferFull);
     }
 
     /// An offense counted against an address.
@@ -238,6 +271,9 @@ impl Metrics {
 
     pub fn login(&self, outcome: Login) {
         self.logins[outcome.index()].fetch_add(1, Relaxed);
+        if outcome == Login::Failed {
+            self.signals.auth_failed(AuthFailure::DashboardToken);
+        }
     }
 
     pub fn carried(&self, direction: Direction, bytes: usize) {
@@ -253,13 +289,9 @@ impl Metrics {
     /// Records a session that lasted `length` and why it ended.
     pub fn ended(&self, end: End, length: Duration) {
         self.ended[end.index()].fetch_add(1, Relaxed);
-        let millis = u64::try_from(length.as_millis()).unwrap_or(u64::MAX);
-        self.duration_ms_sum.fetch_add(millis, Relaxed);
-        let seconds = length.as_secs_f64();
-        for (bucket, bound) in self.duration_buckets.iter().zip(DURATION_BUCKETS) {
-            if seconds <= bound as f64 {
-                bucket.fetch_add(1, Relaxed);
-            }
+        self.durations.observe(length);
+        if end == End::Idle {
+            self.signals.timed_out(Stage::SessionIdle);
         }
     }
 
@@ -300,7 +332,7 @@ impl Metrics {
     /// The Prometheus text exposition, format 0.0.4.
     #[must_use]
     pub fn render(&self) -> String {
-        let mut out = String::with_capacity(4096);
+        let mut out = String::with_capacity(16 * 1024);
         let load = |value: &AtomicU64| value.load(Relaxed);
         family(
             &mut out,
@@ -462,30 +494,12 @@ impl Metrics {
             Login::label,
             |outcome| load(&self.logins[outcome.index()]),
         );
-        family(
+        self.durations.render(
             &mut out,
             "sheprd_relay_session_duration_seconds",
-            "histogram",
             "How long sessions lasted.",
         );
-        for (bucket, bound) in self.duration_buckets.iter().zip(DURATION_BUCKETS) {
-            let _ = writeln!(
-                out,
-                "sheprd_relay_session_duration_seconds_bucket{{le=\"{bound}\"}} {}",
-                load(bucket)
-            );
-        }
-        let count: u64 = self.ended.iter().map(load).sum();
-        let _ = writeln!(
-            out,
-            "sheprd_relay_session_duration_seconds_bucket{{le=\"+Inf\"}} {count}"
-        );
-        let _ = writeln!(
-            out,
-            "sheprd_relay_session_duration_seconds_sum {}",
-            load(&self.duration_ms_sum) as f64 / 1000.0
-        );
-        let _ = writeln!(out, "sheprd_relay_session_duration_seconds_count {count}");
+        self.signals.render(&mut out);
         out
     }
 }

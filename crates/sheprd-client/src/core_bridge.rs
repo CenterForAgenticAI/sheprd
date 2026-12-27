@@ -107,7 +107,8 @@ pub fn ssh(target: &str, stop: &AtomicBool) -> Result<Bridge> {
         }
         Err(closed) if ssh::powershell::rejected_posix(closed.code) => {
             tracing::info!(code = ?closed.code, "host cannot run /bin/sh; trying PowerShell");
-            open(ssh::command(target, &powershell_command()), stop)?.map_err(refused)
+            let command = ssh::command(crate::SshOrigin::here(), target, &powershell_command());
+            open(command, stop)?.map_err(refused)
         }
         Err(closed) => Err(refused(closed)),
     }

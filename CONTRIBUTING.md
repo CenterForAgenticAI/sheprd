@@ -56,6 +56,22 @@ including installed identities, saved data and managed skill identifiers.
 On Unix, the tests need `python3` and `jq` on `PATH`. The Linux dependency
 script installs both. On macOS, run `brew install python jq`.
 
+Run Cargo from this checkout so it picks up the workspace test runner. It
+requires Python 3 (`python3` on Unix, `python` on Windows). Each test executable
+gets a temporary home with private config, data, state, cache, and runtime
+directories. Child processes inherit them. Cargo shares this home between
+tests in the same executable, so use explicit temporary paths for tests that
+need independent files. Nextest runs each test in its own process.
+
+The runner removes the profile on exit. Running a test binary directly or
+overriding Cargo's runner bypasses isolation. For a direct run, prefix the
+Cargo-built test executable with `python3 .cargo/test-home.py`.
+
+`just test` runs unit and integration tests in parallel with cargo-nextest,
+then runs doctests with Cargo. Both passes cover default and all features.
+Install nextest with `just setup-ci` or `cargo install --locked cargo-nextest`.
+For one test, use `cargo nextest run -p sheprd-client --test test_home`.
+
 Run the workspace gates before opening a PR:
 
 ```sh

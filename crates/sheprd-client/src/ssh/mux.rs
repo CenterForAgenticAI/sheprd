@@ -15,7 +15,10 @@
 //!
 //! Windows OpenSSH cannot share connections, so there every command connects
 //! directly.
-use super::HostKeys;
+use super::{
+    HostKeys,
+    calls::{self, Origin, Outcome},
+};
 use std::time::{Duration, Instant};
 
 /// Priority class of a channel on a host's shared SSH master. All lanes for
@@ -108,8 +111,10 @@ impl From<Instant> for Wait {
 /// `remote_command` on `target` over the host's shared master (using `target`'s
 /// saved [`HostKeys`] choice), with the channel that must stay alive until the
 /// child is reaped; or a direct connection only when riding the user's own
-/// live master, on Windows, or when local OpenSSH lacks master support.
+/// live master, on Windows, or when local OpenSSH lacks master support. Either
+/// way the command counts as one of `origin`'s; see [`calls`].
 pub(crate) fn command(
+    origin: Origin,
     target: &str,
     remote_command: &str,
     lane: Lane,
@@ -117,6 +122,7 @@ pub(crate) fn command(
     cancelled: impl Fn() -> bool,
 ) -> crate::Result<(std::process::Command, Option<Channel>)> {
     command_with_keys(
+        origin,
         target,
         HostKeys::of(target),
         remote_command,
@@ -128,6 +134,7 @@ pub(crate) fn command(
 
 /// [`command`] under an explicit [`HostKeys`] verification policy.
 pub(crate) fn command_with_keys(
+    origin: Origin,
     target: &str,
     host_keys: HostKeys,
     remote_command: &str,
@@ -136,7 +143,19 @@ pub(crate) fn command_with_keys(
     cancelled: impl Fn() -> bool,
 ) -> crate::Result<(std::process::Command, Option<Channel>)> {
     #[cfg(unix)]
-    match shared::registry().open_with_keys(target, host_keys, lane, deadline, cancelled) {
+    let opened =
+        shared::registry().open_with_keys(origin, target, host_keys, lane, deadline, cancelled);
+    #[cfg(unix)]
+    let outcome = match &opened {
+        Open::Shared(_) => Outcome::Connected,
+        Open::UserMaster | Open::Direct => Outcome::Unknown,
+        Open::Refused(_) | Open::Cancelled | Open::Timeout => Outcome::Failed,
+    };
+    #[cfg(not(unix))]
+    let outcome = Outcome::Unknown;
+    calls::record(target, origin, outcome);
+    #[cfg(unix)]
+    match opened {
         Open::Shared(channel) => {
             let command =
                 shared::channel_command(target, host_keys, remote_command, &channel.socket);

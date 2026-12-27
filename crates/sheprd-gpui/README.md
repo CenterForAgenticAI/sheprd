@@ -3633,7 +3633,9 @@ tabs. Splitting opens nothing new and moves no tab.
   except the ones closed in it, still restores: each tab goes to a group
   that had kept it.
 - Right-click a tab for **New Tab** (opening in that group), **Rename**, and
-  **Close Tab**, as in Herdr's own tab menu. A zoomed tab, where one pane
+  **Close Tab**, as in Herdr's own tab menu, and **Add to Favorites** or
+  **Remove from Favorites** for its agent (the one in use when it runs
+  several). A zoomed tab, where one pane
   fills the tab, shows a corner mark after its title, and the pane menu
   offers **Zoom** or **Unzoom** to match.
 - **…** also offers **Split Right**.
@@ -4735,6 +4737,9 @@ Ctrl+Shift+U is left unbound for
   reloading the window, so the theme being previewed stays on screen. Each
   star is applied to the list the file holds when it is written, so stars
   made in another window's picker stay.
+- Right-click a space that runs one agent for **Add to Favorites** or **Remove
+  from Favorites**. For a space with several, right-click the agent's own row,
+  tab, or pane.
 - Right-click spaces for Rename, Close (Close group on a repository's only
   non-linked parent while linked worktrees sharing its `worktree.key` are open;
   a parent beside another parent closes alone), and New worktree /

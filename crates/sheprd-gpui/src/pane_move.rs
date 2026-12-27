@@ -409,6 +409,7 @@ pub(crate) fn refused(error: &sheprd_client::Error) -> Option<(String, String)> 
 }
 
 /// The Teleport host for `target`, which this move shares.
+#[track_caller]
 pub(crate) fn host_for(target: &sheprd_client::ConnectTarget) -> Result<Host> {
     // Teleport's hosts refuse what its scripts cannot reach: a custom socket
     // has no host, and the CLI cannot name a development session.

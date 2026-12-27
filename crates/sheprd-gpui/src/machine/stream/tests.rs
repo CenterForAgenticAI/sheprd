@@ -246,32 +246,51 @@ fn stream_frames_only_render_live_subscribed_surfaces(cx: &mut gpui::TestAppCont
     assert_eq!(renders(cx), before + 1);
 }
 
-#[gpui::test]
-fn a_static_viewer_renews_its_lease_without_a_new_frame(cx: &mut gpui::TestAppContext) {
-    let (view, _) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
-    let target = view.read_with(cx, |view, _| view.surface_signal.downgrade());
+/// Gives machine `name` a stream at `status` whose viewer `viewer` has let its
+/// lease lapse, and that may reopen after `retry`.
+#[cfg(target_os = "macos")]
+pub(crate) fn seed_lapsed(
+    viewer: &str,
+    name: &str,
+    status: StreamStatus,
+    retry: Option<Instant>,
+    cx: &mut App,
+) {
     let now = Instant::now();
     let spec = StreamSpec::new(960, 65, 20);
     let shared = Arc::new(SharedState::new(spec, now));
+    *shared.status.lock().expect("status lock") = status;
     let lease = ViewerLease {
         spec,
         expires_at: now,
-        surface: Some(target),
+        surface: None,
     };
-    let stream = MachineStream {
-        shared: shared.clone(),
-        viewers: HashMap::from([("chat".to_owned(), lease)]),
-        retry_after: None,
-    };
-    cx.update(|cx| {
-        cx.default_global::<StreamHub>()
-            .streams
-            .insert("guest".into(), stream);
-        let ttl = Duration::from_secs(3);
-        assert_eq!(renew("chat", "guest", ttl, cx), Some(false));
-        assert!(cx.global::<StreamHub>().streams["guest"].viewers["chat"].expires_at >= now + ttl);
-        assert_eq!(renew("missing", "guest", ttl, cx), None);
-        unsubscribe("chat", "guest", cx);
-        assert_eq!(renew("chat", "guest", ttl, cx), None);
-    });
+    let hub = cx.default_global::<StreamHub>();
+    hub.running.push(name.to_owned());
+    hub.streams.insert(
+        name.to_owned(),
+        MachineStream {
+            shared,
+            viewers: HashMap::from([(viewer.to_owned(), lease)]),
+            retry_after: retry,
+        },
+    );
+}
+
+/// The stream's status, and whether `viewer` holds a live lease on it.
+#[cfg(target_os = "macos")]
+pub(crate) fn lease_state(viewer: &str, name: &str, cx: &App) -> Option<(StreamStatus, bool)> {
+    let stream = cx.global::<StreamHub>().streams.get(name)?;
+    let live = stream
+        .viewers
+        .get(viewer)
+        .is_some_and(|lease| lease.expires_at > Instant::now());
+    Some((stream.shared.snapshot().status, live))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn allow_retry(name: &str, cx: &mut App) {
+    if let Some(stream) = cx.global_mut::<StreamHub>().streams.get_mut(name) {
+        stream.retry_after = None;
+    }
 }

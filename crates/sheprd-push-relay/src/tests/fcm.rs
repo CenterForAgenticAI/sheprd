@@ -476,7 +476,7 @@ async fn android_attest_endpoint_issues_credential_that_delivers_fcm_push() {
     assert_eq!(apple.fcm_apps(), [AppId::of(ANDROID_PKG)]);
 
     // Also verify the HTTP route `/v1/attest/android` is wired (bad body -> 400).
-    let app = router(relay, Source::Peer, None);
+    let app = router(relay, Source::Peer, Operator::default());
     let mut http_req = Request::post("/v1/attest/android")
         .header("content-type", "application/json")
         .body(Body::from("{}"))

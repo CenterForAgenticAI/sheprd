@@ -16,6 +16,11 @@ push=${3:-}
 case $arch in amd64 | arm64) ;; *) echo "unknown architecture: $arch" >&2; exit 2 ;; esac
 
 build=(--platform "linux/$arch" -f crates/sheprd-push-relay/Dockerfile --provenance=false)
+# The commit the relay names in /metrics, from this checkout unless set.
+commit=${RELAY_COMMIT:-$(git rev-parse --short=12 HEAD 2>/dev/null || true)}
+if [[ -n $commit ]]; then
+  build+=(--build-arg "RELAY_COMMIT=$commit")
+fi
 # A mirror of the Rust base image, when Docker Hub is out of reach.
 if [[ -n ${RUST_IMAGE:-} ]]; then
   build+=(--build-arg "RUST_IMAGE=$RUST_IMAGE")
@@ -49,6 +54,7 @@ trap cleanup EXIT
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$secrets/relay-key.pem"
   openssl rand -hex 32 > "$secrets/credential-secret"
   openssl rand -hex 32 > "$secrets/dashboard-token"
+  openssl rand -hex 32 > "$secrets/metrics-token"
   printf '{"team_id":"ABCDE12345","key_id":"XYZ9876543","topic":"so.pen.herdr.remote","sandbox":true}\n' \
     > "$secrets/apns/config.json"
 )
@@ -66,17 +72,23 @@ if [[ $(curl -fsS "http://127.0.0.1:$port/healthz") != ok ]]; then
   echo "$arch image did not answer /healthz" >&2
   exit 1
 fi
-# /metrics answers only with the dashboard token.
-status=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/metrics")
-if [[ $status != 401 ]]; then
-  echo "$arch image answered /metrics without its token: HTTP $status" >&2
-  exit 1
-fi
-scrape=$(curl -fsS -H "Authorization: Bearer $(cat "$secrets/dashboard-token")" \
+# /metrics answers only with the metrics token, not the dashboard's.
+for header in "X-No-Token: 1" "Authorization: Bearer $(cat "$secrets/dashboard-token")"; do
+  status=$(curl -s -o /dev/null -w '%{http_code}' -H "$header" "http://127.0.0.1:$port/metrics")
+  if [[ $status != 401 ]]; then
+    echo "$arch image answered /metrics without its token: HTTP $status" >&2
+    exit 1
+  fi
+done
+scrape=$(curl -fsS -H "Authorization: Bearer $(cat "$secrets/metrics-token")" \
   "http://127.0.0.1:$port/metrics") || scrape=""
 if [[ $scrape != *sheprd_push_relay_pushes_total* ]]; then
   docker logs "$container" >&2
   echo "$arch image did not serve /metrics with its token" >&2
+  exit 1
+fi
+if [[ -n $commit && $scrape != *"commit=\"$commit\""* ]]; then
+  echo "the $arch image does not name commit $commit" >&2
   exit 1
 fi
 echo "$arch image starts and answers" >&2

@@ -16,7 +16,9 @@ use std::{
 use tower::ServiceExt as _;
 
 mod board;
+mod histogram;
 mod metrics;
+mod scrape;
 
 const TOKEN: &str = "a dashboard token of enough length";
 
