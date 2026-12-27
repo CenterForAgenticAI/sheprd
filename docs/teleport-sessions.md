@@ -78,10 +78,9 @@ report the same session and thread, idle, before the source stops.
 - A thread coming back replaces the copy left there. Its earlier transcript
   stays as `THREAD.replaced` beside the new one, numbered from the second on.
   The import names the thread it expects and refuses any other.
-- The agent's own arguments go through the same filter as a terminal agent's,
-  which leaves prompts and sessions behind. An agent Teleport has no filter for
-  keeps them all, since one left out could be what restricts it. The review
-  shows them, and arguments that cannot be read exactly refuse the move.
+- The agent's own arguments move whole, with checkout paths rewritten, since
+  one left out could be what restricts it. The review shows them, and
+  arguments that cannot be read exactly refuse the move.
 - The thread is imported before the agent's session is written, so a chat open
   there refuses the move with its files untouched.
 - MCP servers given to one chat with `--mcp-server` stay behind: their commands

@@ -69,7 +69,8 @@ fn arguments_follow_the_checkout_and_stay_with_their_agent() {
         "/ab",
         "--model",
         "opus",
-        "a prompt",
+        "--unknown-flag",
+        "its value",
     ];
     let chat = |agent| Chat::new(EndpointId::random(), launch(&words).unwrap(), &live(agent));
 
@@ -92,7 +93,9 @@ fn arguments_follow_the_checkout_and_stay_with_their_agent() {
             "--mcp-config",
             "/ab",
             "--model",
-            "opus"
+            "opus",
+            "--unknown-flag",
+            "its value"
         ]
     );
 
@@ -116,7 +119,6 @@ fn an_agent_whose_storage_is_unknown_does_not_carry() {
     let launch = launch(&["sheprd-acp", "gemini", "--", "--sandbox", "strict"]).unwrap();
     let chat = Chat::new(EndpointId::random(), launch, &live);
     assert!(!chat.carries());
-    // Its flags are unknown, so none that may restrict it is left out.
     assert_eq!(chat.arguments(), ["--sandbox", "strict"]);
     assert_eq!(
         chat.argv("/p".into(), false, "/a", "/b"),

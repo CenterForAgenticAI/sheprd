@@ -116,17 +116,13 @@ fn server_name(value: Option<&String>) -> String {
 impl Chat {
     fn new(endpoint: EndpointId, mut launch: Launch, live: &Live) -> Self {
         let agent = live.agent.unwrap_or(launch.agent);
+        // They move whole, and the review shows them: a flag or value left
+        // out could be what restricts the agent. One that opens another
+        // session fails the check of the resumed chat.
         if agent != launch.agent {
             // The chat has switched since: these were another agent's.
             launch.args.clear();
-        } else if let Some(kind) = carried(agent) {
-            // What a terminal agent's move keeps: no prompt or session.
-            let mut argv = vec![kind.binary().to_owned()];
-            argv.append(&mut launch.args);
-            launch.args = kind.kept_flags(&argv);
         }
-        // Another agent keeps them all: without knowing its flags, one left
-        // out could be what restricts it. The review shows them.
         Self {
             agent,
             endpoint,
@@ -159,7 +155,7 @@ impl Chat {
     }
 
     fn kind(&self) -> Option<AgentKind> {
-        carried(self.agent)
+        AgentKind::parse(self.agent.name()).filter(|kind| kind.carries())
     }
 
     fn resumable(&self) -> Option<(AgentKind, &str, ThreadId)> {
@@ -190,11 +186,6 @@ impl Chat {
         }
         argv
     }
-}
-
-/// `agent`, when Teleport knows its flags and where it keeps sessions.
-fn carried(agent: Agent) -> Option<AgentKind> {
-    AgentKind::parse(agent.name()).filter(|kind| kind.carries())
 }
 
 /// `arg`, or the path in it, under the destination's checkout.
