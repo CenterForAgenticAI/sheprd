@@ -105,7 +105,6 @@ traces-overlap-agent = { $count } { $agent }
 traces-pods-title = Виртуальные группы
 traces-pods-short = Группы
 traces-pods-open = Показать все группы
-traces-pods-sessions = История сессий
 traces-pods-subtitle = Sheprd группирует недавнюю работу между подключёнными хостами. У каждого агента остаётся своя ветка.
 traces-pods-all = Все
 traces-pods-overlap = Пересечения
