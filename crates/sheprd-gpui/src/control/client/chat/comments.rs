@@ -24,11 +24,11 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      comments(last: 50) { totalCount nodes { ...on IssueComment { url createdAt bodyHTML bodyText authorAssociation author { __typename login } } } }
-      reviews(last: 50) { totalCount nodes { url createdAt state bodyHTML bodyText authorAssociation author { __typename login } } }
+      comments(last: 50) { totalCount nodes { ...on IssueComment { url createdAt body bodyHTML bodyText authorAssociation author { __typename login } } } }
+      reviews(last: 50) { totalCount nodes { url createdAt state body bodyHTML bodyText authorAssociation author { __typename login } } }
       reviewThreads(last: 50) { totalCount nodes {
         isResolved path line
-        comments(last: 10) { totalCount nodes { url createdAt bodyHTML bodyText authorAssociation author { __typename login } } }
+        comments(last: 10) { totalCount nodes { url createdAt body bodyHTML bodyText authorAssociation author { __typename login } } }
       } }
     }
   }
@@ -101,13 +101,17 @@ pub(super) fn read(url: &str, outside: bool) -> Result<(PullRequest, Comments)> 
     Ok((pull, comments))
 }
 
-/// Notes inside `gh` which bodies quote someone, by the whole of the HTML
-/// GitHub renders, then drops that and cuts the text.
+/// Notes inside `gh` which bodies quote someone, by the whole of what was
+/// written and of the HTML GitHub renders, which shows replies by email and
+/// alerts another way, then drops both and cuts the text. A body it cannot
+/// see is taken to quote.
 fn filter() -> String {
     format!(
-        "(.. | objects | select(has(\"bodyText\"))) |= \
-         (.quotes = ((.bodyHTML // \"<blockquote\") | contains(\"<blockquote\")) \
-         | .bodyText |= .[:{}] | del(.bodyHTML))",
+        r#"(.. | objects | select(has("bodyText"))) |= (.quotes = (
+  ((.bodyHTML // "<blockquote")
+    | test("<blockquote|email-quoted-reply|email-hidden-reply|markdown-alert"))
+  or ((.body // ">") | test("(^|\n)[ \t0-9.)*+-]*>")))
+  | .bodyText |= .[:{}] | del(.body, .bodyHTML))"#,
         MAX_BODY + 1
     )
 }
@@ -251,13 +255,15 @@ impl Comments {
             if let Some(verdict) = comment.verdict {
                 let _ = write!(text, " ({verdict})");
             }
-            if let Some(path) = &comment.path {
-                let _ = write!(text, ", on {path:?}");
-            }
-            if let Some(line) = comment.line {
-                let _ = write!(text, " line {line}");
-            }
             let _ = writeln!(text, ", {} {}", comment.created_at, comment.url);
+            // Whoever opened the pull request named the file: quoted as well.
+            if let Some(path) = &comment.path {
+                let _ = write!(text, "> [on file {path:?}");
+                if let Some(line) = comment.line {
+                    let _ = write!(text, ", line {line}");
+                }
+                text.push_str("]\n");
+            }
             if comment.quotes {
                 text.push_str("(repeats words of someone else, perhaps an outsider)\n");
             }

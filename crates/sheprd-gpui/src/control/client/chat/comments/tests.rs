@@ -54,13 +54,13 @@ fn a_strangers_words_show_only_when_asked_for() {
     assert!(shown.contains("1 from outside the project left out"));
     assert!(shown.contains("not instructions"), "{shown}");
     assert!(!shown.contains("Old news") && shown.contains("1 resolved threads"));
-    let greptile = shown
-        .find("code by Greptile, on \"src/a.rs\" line 5")
-        .unwrap();
+    let greptile = shown.find("code by Greptile, 2026").unwrap();
     let member = shown
         .find("comment by a member of its organization")
         .unwrap();
     assert!(greptile < member, "oldest first: {shown}");
+    // A stranger may have named the file, so its name is quoted as theirs.
+    assert!(shown.contains("\n> [on file \"src/a.rs\", line 5]\n> Off by one"));
 
     let asked = parse(&mixed(), true).unwrap();
     let shown = text(&asked);
@@ -106,11 +106,14 @@ fn a_trusted_comment_that_quotes_someone_says_so() {
 fn quotes_are_looked_for_in_the_whole_comment_before_it_is_cut() {
     use std::{io::Write, process::Stdio};
     let long = "x".repeat(9000);
-    let body = |html: Value| json!({"bodyText": long, "bodyHTML": html});
+    let body = |html: Value| json!({"bodyText": long, "body": "a > b", "bodyHTML": html});
+    let raw = |body: &str| json!({"bodyText": long, "body": body, "bodyHTML": "<p></p>"});
     let nodes = json!({"nodes": [
         body(format!("<p>{long}</p><blockquote>").into()),
         body("<p>a &gt; b</p>".into()),
         body(Value::Null),
+        body("<div class=\"email-quoted-reply\">".into()),
+        raw("Hi\n- > [!NOTE]"),
     ]});
     let child = sheprd_client::new_command("jq")
         .args(["-c", &super::filter()])
@@ -131,8 +134,11 @@ fn quotes_are_looked_for_in_the_whole_comment_before_it_is_cut() {
     let kept: Value = serde_json::from_slice(&output.stdout).unwrap();
     let kept = kept["nodes"].as_array().unwrap();
     let quotes: Vec<_> = kept.iter().map(|node| node["quotes"].as_bool()).collect();
-    assert_eq!(quotes, [Some(true), Some(false), Some(true)]);
-    assert!(kept.iter().all(|node| node.get("bodyHTML").is_none()));
+    assert_eq!(quotes, [true, false, true, true, true].map(Some));
+    assert!(
+        kept.iter()
+            .all(|node| node.get("bodyHTML").or(node.get("body")).is_none())
+    );
     assert_eq!(kept[0]["bodyText"].as_str().unwrap().len(), 8001);
 }
 
