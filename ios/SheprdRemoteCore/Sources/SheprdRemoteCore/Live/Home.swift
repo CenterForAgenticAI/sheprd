@@ -598,6 +598,15 @@ public struct Home: Codable, Hashable, Sendable {
         /// The pane a phone opens first: the focused one, else the first.
         public var firstPane: Pane? { panes.first { $0.focused } ?? panes.first }
 
+        /// What to call the pane at `index`: its label, or its number when it
+        /// has none or a blank one.
+        public func paneName(at index: Int) -> String {
+            guard panes.indices.contains(index), let label = panes[index].label,
+                  !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return "Pane \(index + 1)" }
+            return label
+        }
+
         /// What a terminal tab's menu may do with it.
         public enum Action: String, Sendable {
             case rename, split, zoom
