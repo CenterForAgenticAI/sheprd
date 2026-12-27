@@ -442,10 +442,11 @@ The compatibility exceptions are intentional:
   and a real root-owned `/usr/bin/herdr-gpui`. The desktop ID is
   `org.sheprd.Sheprd`, matching the app's Wayland app ID and X11 `WM_CLASS`.
   They also install `/usr/bin/sheprd` and both names of each owned helper.
-  These are regular copies, not shell shims or symlinks.
-  Distro packaging accepts only the standalone tree's exact `bin/herdr-gpui ->
-  sheprd` symlink and materializes it as a regular file; other archive links
-  are rejected. Signed single-executable update archives still reject symlinks.
+  Each helper's legacy name is a symlink to its `sheprd-*` program.
+  Distro packaging accepts only the standalone tree's exact links: `bin/herdr-gpui
+  -> sheprd`, which it materializes as a regular file, and the four
+  `bin/herdr-HELPER -> sheprd-HELPER`, which stay links. Any other archive link
+  is rejected. Signed single-executable update archives still reject symlinks.
   Nix provides legacy main/helper command symlinks in `$out/bin`, with the main
   alias targeting the final wrapped `sheprd`; Nix owns updates to those paths.
 - Windows retains AppId `{7FA70894-4FC0-4923-BDCB-B05F7475610A}`,
