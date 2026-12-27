@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 const PARENT: &str = "w1:p1";
 
-fn target(id: &str) -> Target {
+pub(super) fn target(id: &str) -> Target {
     Target {
         endpoint: EndpointId::random(),
         existing: None,

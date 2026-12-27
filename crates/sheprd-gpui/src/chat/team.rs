@@ -44,20 +44,22 @@ pub(crate) enum Standing {
 }
 
 impl Standing {
-    fn of(transcript: &Transcript, proof: &Proof, merged: bool) -> Self {
+    /// Where it stands whatever its checks say, or `None` when they decide.
+    fn unchecked(transcript: &Transcript, merged: bool) -> Option<Self> {
         match transcript.status {
             Status::Failed { .. }
             | Status::Exited {
                 restarts: false, ..
-            } if !merged => return Self::Failed,
-            _ if !transcript.permissions.is_empty() => return Self::Asks,
-            Status::Working | Status::Starting => return Self::Working,
+            } if !merged => return Some(Self::Failed),
+            _ if !transcript.permissions.is_empty() => return Some(Self::Asks),
+            Status::Working | Status::Starting => return Some(Self::Working),
             _ => {}
         }
-        if merged {
-            return Self::Merged;
-        }
-        match proof.verdict() {
+        merged.then_some(Self::Merged)
+    }
+
+    fn checked(verdict: Verdict) -> Self {
+        match verdict {
             Verdict::Proven => Self::Ready,
             Verdict::NoEdits => Self::Done,
             Verdict::Failed | Verdict::Stale | Verdict::Unproven => Self::NotReady,
@@ -85,6 +87,7 @@ pub(crate) struct Member<'a> {
     /// Whether `pull` is its own checkout's, the only one its checks speak
     /// for, rather than the last one it worked on.
     pub(crate) own_pull: bool,
+    /// What its checks prove, once it stopped.
     pub(crate) proof: Proof,
     pub(crate) pull: Option<PullRequest>,
     pub(crate) request: Option<Request>,
@@ -202,14 +205,20 @@ impl SheprdWindow {
 
     fn chat_member<'a>(&self, chat: &'a ChatPane, cx: &App) -> Member<'a> {
         let transcript = chat.session.transcript();
-        let proof = chat.proof();
         let own = self.chat_own_pull_request(chat);
         let own_pull = own.is_some();
         let pull = own.or_else(|| worked_on(transcript).cloned());
         let merged = pull
             .as_ref()
             .is_some_and(|pull| self.chat_pull_merged(chat, pull));
-        let standing = Standing::of(transcript, &proof, merged);
+        let unchecked = Standing::unchecked(transcript, merged);
+        // Reading the checks of a long chat takes longer than a frame, and one
+        // that works changes with every word: they are read once they count.
+        let proof = match unchecked {
+            None | Some(Standing::Failed) => chat.proof(),
+            Some(_) => Proof::default(),
+        };
+        let standing = unchecked.unwrap_or_else(|| Standing::checked(proof.verdict()));
         Member {
             chat,
             doing: (standing == Standing::Working)
