@@ -64,6 +64,39 @@ for H1. Preserving H1's *same-host* resume commands does not establish that
 their history is available on a different host. Each requires a documented
 storage/export contract before being added to the transferable subset.
 
+## Sheprd chats
+
+A chat's terminal reports no agent session: `sheprd-acp` runs the agent itself.
+`teleport/chat.rs` reads the chat at the endpoint in its terminal's `acp` label
+(Herdr 2), pane token (Herdr 1), or saved report (tmux). It moves the agent's
+session as above, for Claude, Codex, Copilot, OpenCode and Pi, and the thread
+with `sheprd-acp chat-export` and `chat-import`. The destination chat must
+report the same session and thread, idle, before the source stops.
+
+- The chat's newest entry is compared after the copy, before commit, and before
+  retirement, so a turn that started and ended meanwhile refuses the move.
+- A thread coming back replaces the copy left there. Its earlier transcript
+  stays as `THREAD.replaced` beside the new one, numbered from the second on.
+  The import names the thread it expects and refuses any other.
+- The agent's own arguments move whole, with checkout paths rewritten, since
+  one left out could be what restricts it. The review shows them, and
+  arguments that cannot be read exactly refuse the move.
+- The thread is imported before the agent's session is written, so a chat open
+  there refuses the move with its files untouched.
+- MCP servers given to one chat with `--mcp-server` stay behind: their commands
+  and secrets are the source's. The review names them.
+- A move refused after the copy ends the chat it started there. The copied
+  thread and session stay, like the worktree and other agents' sessions, and
+  the next move replaces them.
+- Custom agent configuration roots are not discovered for chats: both hosts use
+  their shell's environment.
+- Sessions of agents the chat used before its current one stay behind.
+  Switching back to one starts it with a handoff.
+
+Deterministic tests cover the move, a working chat, a chat that went on during
+the copy, an outdated destination and an empty chat. Pending: a live move
+between two hosts for each agent, and on Herdr 1 and tmux.
+
 ## Host and return paths
 
 - Local, saved SSH and cloud hosts execute discovery and transfer on the

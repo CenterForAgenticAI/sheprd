@@ -2,7 +2,7 @@
 //! decide what each pane becomes.
 use super::{Candidate, Destination, Keeping, Source};
 use crate::teleport::{
-    core, credentials,
+    chat, core, credentials,
     error::{Error, Result, Step},
     git,
     host::Host,
@@ -14,6 +14,7 @@ use crate::teleport::{
     terminals::{self, tab_backend},
 };
 use sheprd_backend::TerminalBackend;
+use sheprd_chat_protocol::Agent;
 use sheprd_client::shell_quote;
 use sheprd_session::{Keeper, panes::MAX_PANES};
 use std::{collections::HashMap, sync::atomic::AtomicBool};
@@ -25,6 +26,11 @@ pub enum Action {
     Shell,
     /// Move the agent's session and resume it.
     Resume(AgentKind),
+    /// Move the chat's thread and its agent's session, and go on with both.
+    ResumeChat(Agent),
+    /// Start a chat like it afresh: it has no history, or its agent keeps
+    /// one Teleport cannot move.
+    NewChat(Agent),
     /// Ask the source agent for a note, then start `to` with it.
     Handoff { note: String, to: AgentKind },
     /// Start the same program afresh.
@@ -155,6 +161,9 @@ pub(in crate::teleport) fn plan_action(
                 |to| Action::Handoff { note: note(), to },
             ),
         },
+        Work::Chat(chat) if !has(chat.program()) => Action::Missing(chat.program().to_owned()),
+        Work::Chat(chat) if chat.carries() => Action::ResumeChat(chat.agent),
+        Work::Chat(chat) => Action::NewChat(chat.agent),
         Work::Command(argv) => Action::Run(argv.clone()),
     }
 }
@@ -215,9 +224,14 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
                 .and_then(|job| job.cwd.clone())
                 .or_else(|| pane.foreground_cwd.clone())
                 .or_else(|| pane.cwd.clone());
-            Some((id.clone(), Work::classify(pane, &process), cwd))
+            let work = match chat::in_pane(&source.place, pane, &process, cancelled) {
+                Ok(Some((chat, _))) => Work::Chat(Box::new(chat)),
+                Ok(None) => Work::classify(pane, &process),
+                Err(error) => return Some(Err(error)),
+            };
+            Some(Ok((id.clone(), work, cwd)))
         })
-        .collect();
+        .collect::<Result<_>>()?;
     // The app's Herdr 2 and tmux tabs in the workspace, read from the
     // backend that runs each.
     let app_ids = core::ids(&source.core_tabs);
@@ -226,7 +240,10 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
     let (app_terminals, sessions) = terminals::read(host, &app_ids, cancelled)?;
     for id in app_ids {
         let terminal = app_terminals.get(&id).cloned().unwrap_or_default();
-        let work = core::work(&terminal, sessions.sessions.get(&id));
+        let work = match chat::in_terminal(&source.place, &terminal, cancelled)? {
+            Some((chat, _)) => Work::Chat(Box::new(chat)),
+            None => core::work(&terminal, sessions.sessions.get(&id)),
+        };
         let cwd = terminal.cwd();
         works.push((id, work, cwd));
     }
@@ -238,6 +255,13 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
         .place
         .host
         .installed(Step::Review, &programs, cancelled)?;
+
+    if works
+        .iter()
+        .any(|(_, work, _)| matches!(work, Work::Chat(_)))
+    {
+        chat::program(&destination.place, Step::Review, cancelled)?;
+    }
 
     let github = match destination
         .origin
@@ -499,9 +523,12 @@ fn plan_tree(
 fn refuse_joined(action: &Action, host: &str) -> Result<()> {
     let argv = match action {
         Action::Run(argv) | Action::Start(argv) => argv,
-        Action::Shell | Action::Resume(_) | Action::Handoff { .. } | Action::Missing(_) => {
-            return Ok(());
-        }
+        Action::Shell
+        | Action::Resume(_)
+        | Action::ResumeChat(_)
+        | Action::NewChat(_)
+        | Action::Handoff { .. }
+        | Action::Missing(_) => return Ok(()),
     };
     Err(Error::ArgumentsJoined {
         program: argv.first().cloned().unwrap_or_default(),

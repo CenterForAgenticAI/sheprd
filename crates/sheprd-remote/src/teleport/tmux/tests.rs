@@ -401,3 +401,12 @@ fn a_handoff_waits_for_a_fresh_note_to_settle() {
             .any(|c| c.contains("paste-buffer"))
     );
 }
+
+#[test]
+fn a_chat_is_found_by_the_endpoint_it_reported() {
+    let encode = |json: &str| URL_SAFE_NO_PAD.encode(json);
+    let report = encode(r#"{"pid":7,"status":"idle","display":"Claude","endpoint":"ab12"}"#);
+    assert_eq!(reported_endpoint(&report).as_deref(), Some("ab12"));
+    assert_eq!(reported_endpoint(&encode(r#"{"endpoint":null}"#)), None);
+    assert_eq!(reported_endpoint(""), None);
+}

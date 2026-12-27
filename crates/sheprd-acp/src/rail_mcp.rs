@@ -35,7 +35,7 @@ const UPSERT: &str = "rail_upsert";
 const REMOVE: &str = "rail_remove";
 const LIST: &str = "rail_list";
 
-const WAIT: Duration = Duration::from_secs(5);
+pub(crate) const WAIT: Duration = Duration::from_secs(5);
 const MAX_MESSAGES: usize = 4096;
 
 /// Arguments that start the server for chat endpoint `id`.
@@ -288,7 +288,7 @@ impl RailHandler {
     }
 }
 
-fn connect(address: &Path) -> Result<(impl Read, impl Write), String> {
+pub(crate) fn connect(address: &Path) -> Result<(impl Read, impl Write), String> {
     let connection = Connection::connect(address, WAIT)
         .map_err(|error| format!("Cannot reach chat: {error}"))?;
     let (mut reader, writer, _closer) = connection
@@ -316,7 +316,10 @@ fn connect(address: &Path) -> Result<(impl Read, impl Write), String> {
     Ok((BufReader::new(reader), writer))
 }
 
-fn next_message(reader: &mut impl Read, deadline: Instant) -> Result<ServerMessage, String> {
+pub(crate) fn next_message(
+    reader: &mut impl Read,
+    deadline: Instant,
+) -> Result<ServerMessage, String> {
     if Instant::now() >= deadline {
         return Err("Timed out waiting for chat response.".to_owned());
     }
