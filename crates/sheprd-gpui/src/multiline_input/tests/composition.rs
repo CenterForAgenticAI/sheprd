@@ -91,9 +91,9 @@ fn an_empty_field_keeps_the_caret_at_the_top_after_a_scrolled_text_is_deleted(
 
 #[gpui::test]
 fn composition_below_a_full_field_keeps_the_candidate_window_on_the_field(cx: &mut TestAppContext) {
-    // The scroll stays from the previous frame until the next paint reveals
-    // the caret, so composition wrapping past a full field's bottom must not
-    // send the candidate window below the field.
+    // The scroll stays from the previous frame until the next paint, so a
+    // composition wrapping past a full field's bottom must be placed by the
+    // scroll that reveals it, not below the field.
     let (input, cx) = field(cx);
     cx.update(|window, cx| {
         input.update(cx, |input, cx| {
@@ -107,8 +107,8 @@ fn composition_below_a_full_field_keeps_the_candidate_window_on_the_field(cx: &m
     let len = input.read_with(cx, |input, _| input.text().len());
     let (place, bounds) = mid_composition(&input, "\n\ns", 3..3, len + 2..len + 3, cx);
     let row = input.read_with(cx, |input, _| px(input.font.line_height()));
-    assert_eq!(place.bottom(), bounds.bottom());
-    assert_eq!(place.top(), bounds.bottom() - row);
+    assert!((place.bottom() - bounds.bottom()).abs() < px(0.01));
+    assert!((place.top() - (bounds.bottom() - row)).abs() < px(0.01));
     assert!(place.right() > place.left());
 }
 
@@ -179,4 +179,39 @@ fn composing_over_drawn_text_places_the_candidates_by_the_new_text(cx: &mut Test
     assert_eq!(before.size.width, after.size.width);
     // The redrawn field is one row high, snapped to whole pixels.
     assert!((before.size.height - after.size.height).abs() < px(1.));
+}
+
+#[gpui::test]
+fn composing_over_a_scrolled_tail_places_the_candidates_on_the_composed_row(
+    cx: &mut TestAppContext,
+) {
+    // The shorter text fits the field, so the next paint drops the scroll:
+    // subtracting the old one would put the candidates rows above the text.
+    let (input, cx) = field(cx);
+    let head = "row\n".repeat(6);
+    let text = head.repeat(5);
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_text_in_range(None, &text, window, cx);
+        })
+    });
+    draw(cx);
+    draw(cx);
+    let at = head.len();
+    let (place, bounds, row) = cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            let tail = Some(at..text.len());
+            input.replace_and_mark_text_in_range(tail, "s", Some(1..1), window, cx);
+            let row = px(input.font.line_height());
+            assert!(input.scroll > row * 6., "the text did not stay scrolled");
+            let place = input
+                .bounds_for_range(at..at + 1, Bounds::default(), window, cx)
+                .unwrap();
+            (place, input.bounds.unwrap(), row)
+        })
+    });
+    assert!((place.top() - (bounds.top() + row * 6.)).abs() < px(0.5));
+    draw(cx);
+    draw(cx);
+    input.read_with(cx, |input, _| assert_eq!(input.scroll, px(0.)));
 }

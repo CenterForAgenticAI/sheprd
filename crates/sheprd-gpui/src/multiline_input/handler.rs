@@ -123,6 +123,9 @@ impl EntityInputHandler for MultilineInput {
             self.lines_stale = false;
         }
         let lines = self.lines.as_ref()?;
+        // The scroll is the previous text's until the next paint: answer
+        // from the one that paint will use, given the field's height.
+        let scroll = self.scroll_for(lines, bounds.size.height);
         let start = caret_position(lines, line_height, range.start)?;
         let end = caret_position(lines, line_height, range.end)?;
         let abs_x = |spot: CaretSpot| {
@@ -130,12 +133,10 @@ impl EntityInputHandler for MultilineInput {
             let row = &line.rows[spot.row];
             row_left(bounds, row) + px(spot.x - row.start_x)
         };
-        // The scroll is the previous frame's until the next paint reveals the
-        // caret, so a row may fall outside the field: keep a whole row of it
-        // on the field, for the candidate window to open beside.
+        // A row away from the caret may be scrolled out of the field: keep a
+        // whole row on it, for the candidate window to open beside.
         let last_top = (bounds.bottom() - line_height).max(bounds.top());
-        let top =
-            |spot: CaretSpot| (bounds.top() + spot.y - self.scroll).clamp(bounds.top(), last_top);
+        let top = |spot: CaretSpot| (bounds.top() + spot.y - scroll).clamp(bounds.top(), last_top);
         let bottom = |spot: CaretSpot| (top(spot) + line_height).min(bounds.bottom());
         if start.line == end.line && start.row == end.row {
             return Some(Bounds::from_corners(
