@@ -10,13 +10,13 @@ const ENDPOINT: &str = "cb957801fc8043e793ea58ff40fc18b1";
 const CHAT: &str = r#"#!/bin/sh
 set -eu
 case "$1" in
-  --help) echo 'sheprd-acp chat-import FOLDER';;
+  --help) echo 'sheprd-acp chat-import THREAD FOLDER';;
   chat-state) cat "$HOME/state";;
   chat-export)
     cat "$HOME/thread"
     [ ! -f "$HOME/state-after" ] || cp "$HOME/state-after" "$HOME/state"
     ;;
-  chat-import) printf '%s' "$2" > "$HOME/imported-to"; cat > "$HOME/imported";;
+  chat-import) [ "$2" = "$(cat "$HOME/thread-id")" ]; printf '%s' "$3" > "$HOME/imported-to"; cat > "$HOME/imported";;
   *) exit 2;;
 esac
 "#;
@@ -53,6 +53,7 @@ fn chat(source: &Path, destination: &Path) {
     for home in [source, destination] {
         script(home, "sheprd-acp", CHAT);
         write(&home.join("state"), state(true, 7));
+        write(&home.join("thread-id"), THREAD);
     }
 }
 

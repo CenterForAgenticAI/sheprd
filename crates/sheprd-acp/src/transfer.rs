@@ -26,8 +26,8 @@ pub(crate) enum Command {
     State(EndpointId),
     /// Write a kept thread to standard output.
     Export(ThreadId),
-    /// Keep the thread on standard input, for a chat in this folder.
-    Import(PathBuf),
+    /// Keep this thread, on standard input, for a chat in this folder.
+    Import(ThreadId, PathBuf),
 }
 
 pub(crate) fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, cli::Error> {
@@ -47,7 +47,11 @@ pub(crate) fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command,
             let id = value("THREAD")?;
             Command::Export(id.parse().map_err(|_| cli::Error::InvalidThread(id))?)
         }
-        _ => Command::Import(value("FOLDER")?.into()),
+        _ => {
+            let id = value("THREAD")?;
+            let id = id.parse().map_err(|_| cli::Error::InvalidThread(id))?;
+            Command::Import(id, value("FOLDER")?.into())
+        }
     };
     match args.next() {
         Some(extra) => Err(cli::Error::UnknownOption(extra)),
@@ -68,10 +72,10 @@ pub(crate) fn run(command: Command) -> anyhow::Result<()> {
             transfer::export(&dir, id, io::BufWriter::new(io::stdout().lock()))?;
             Ok(())
         }
-        Command::Import(cwd) => {
+        Command::Import(id, cwd) => {
             // The chat finds its own folder canonical, as its records do.
             let cwd = cwd.canonicalize().context("the chat's folder is missing")?;
-            transfer::import(&dir, &cwd, io::stdin().lock())?;
+            transfer::import(&dir, id, &cwd, io::stdin().lock())?;
             Ok(())
         }
     }

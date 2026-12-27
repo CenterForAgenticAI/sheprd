@@ -44,10 +44,7 @@ fn a_thread_arrives_whole_in_its_new_folder() {
     keep(from.path(), id, &entries);
 
     let bytes = packed(from.path(), id);
-    assert_eq!(
-        import(to.path(), Path::new("/there/work"), bytes.as_slice()).unwrap(),
-        id
-    );
+    import(to.path(), id, Path::new("/there/work"), bytes.as_slice()).unwrap();
 
     let record = Record::read(&record_path(to.path(), &id)).unwrap();
     assert_eq!(record.cwd, Path::new("/there/work"));
@@ -70,6 +67,7 @@ fn a_thread_coming_back_replaces_the_copy_left_here_and_keeps_its_transcript() {
 
     import(
         to.path(),
+        id,
         Path::new("/here/work"),
         packed(from.path(), id).as_slice(),
     )
@@ -81,6 +79,37 @@ fn a_thread_coming_back_replaces_the_copy_left_here_and_keeps_its_transcript() {
         fs::read(path.with_extension(REPLACED_EXTENSION)).unwrap(),
         old
     );
+
+    // Again, with more said since: the first copy stays as it was.
+    let newer = fs::read(&path).unwrap();
+    keep(from.path(), id, &[message(3, "newest")]);
+    let bytes = packed(from.path(), id);
+    for _ in 0..2 {
+        import(to.path(), id, Path::new("/here/work"), bytes.as_slice()).unwrap();
+    }
+    assert_eq!(
+        fs::read(path.with_extension(REPLACED_EXTENSION)).unwrap(),
+        old
+    );
+    assert_eq!(fs::read(path.with_extension("replaced-2")).unwrap(), newer);
+}
+
+#[test]
+fn a_thread_other_than_the_one_asked_for_changes_nothing() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (asked, sent) = (ThreadId::random(), ThreadId::random());
+    keep(from.path(), sent, &[message(1, "theirs")]);
+    keep(to.path(), sent, &[message(1, "ours")]);
+    let path = transcript_path(to.path(), &sent);
+    let ours = fs::read(&path).unwrap();
+
+    let bytes = packed(from.path(), sent);
+    assert!(matches!(
+        import(to.path(), asked, Path::new("/there"), bytes.as_slice()),
+        Err(Error::Other)
+    ));
+    assert_eq!(fs::read(&path).unwrap(), ours);
+    assert!(!record_path(to.path(), &asked).exists());
 }
 
 #[test]
@@ -93,7 +122,7 @@ fn a_thread_a_chat_holds_or_another_move_fenced_is_left_alone() {
 
     let lock = Lock::acquire(to.path(), &id).unwrap();
     assert!(matches!(
-        import(to.path(), cwd, bytes.as_slice()),
+        import(to.path(), id, cwd, bytes.as_slice()),
         Err(Error::Locked)
     ));
     drop(lock);
@@ -111,7 +140,7 @@ fn a_thread_a_chat_holds_or_another_move_fenced_is_left_alone() {
         Err(Error::Moving)
     ));
     assert!(matches!(
-        import(to.path(), cwd, bytes.as_slice()),
+        import(to.path(), id, cwd, bytes.as_slice()),
         Err(Error::Moving)
     ));
 }

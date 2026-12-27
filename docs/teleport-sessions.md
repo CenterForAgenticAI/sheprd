@@ -76,7 +76,10 @@ report the same session and thread, idle, before the source stops.
 - The chat's newest entry is compared after the copy, before commit, and before
   retirement, so a turn that started and ended meanwhile refuses the move.
 - A thread coming back replaces the copy left there. Its earlier transcript
-  stays as `THREAD.replaced` beside the new one.
+  stays as `THREAD.replaced` beside the new one, numbered from the second on.
+  The import names the thread it expects and refuses any other.
+- The agent's own arguments go through the same allowlist as a terminal
+  agent's: prompts and flags Teleport does not know stay behind.
 - Custom agent configuration roots are not discovered for chats: both hosts use
   their shell's environment.
 - Sessions of agents the chat used before its current one stay behind.

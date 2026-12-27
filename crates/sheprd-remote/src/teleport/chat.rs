@@ -101,10 +101,17 @@ impl Launch {
 impl Chat {
     fn new(endpoint: EndpointId, mut launch: Launch, live: &Live) -> Self {
         let agent = live.agent.unwrap_or(launch.agent);
-        // Another agent's arguments, when the chat has switched since.
-        if agent != launch.agent {
-            launch.args.clear();
-        }
+        // Another agent's arguments, when the chat has switched since; and
+        // only what a terminal agent's move keeps, never a prompt or a flag
+        // Teleport does not know.
+        launch.args = match AgentKind::parse(agent.name()) {
+            Some(kind) if agent == launch.agent => {
+                let mut argv = vec![kind.binary().to_owned()];
+                argv.append(&mut launch.args);
+                kind.kept_flags(&argv)
+            }
+            _ => Vec::new(),
+        };
         Self {
             agent,
             endpoint,
@@ -347,7 +354,10 @@ pub(super) fn carry(
     move_session(kind, &session, route, cancelled)?;
     let export = format!("exec \"$chat\" chat-export {thread}");
     let packed = call(source, Step::Sessions, &export, &[], cancelled)?;
-    let import = format!("exec \"$chat\" chat-import {}", shell_quote(route.cwd));
+    let import = format!(
+        "exec \"$chat\" chat-import {thread} {}",
+        shell_quote(route.cwd)
+    );
     let packed = repack(packed, route.from, route.to);
     call(destination, Step::Sessions, &import, &packed, cancelled)?;
     Ok(chat.argv(program, true, route.from, route.to))

@@ -56,8 +56,11 @@ fn arguments_follow_the_checkout_and_stay_with_their_agent() {
         "claude",
         "--",
         "--add-dir=/a/docs",
+        "--settings",
         "/a/x",
+        "--mcp-config",
         "/ab",
+        "a prompt",
     ];
     let chat = |agent| Chat::new(EndpointId::random(), launch(&words).unwrap(), &live(agent));
 
@@ -75,7 +78,9 @@ fn arguments_follow_the_checkout_and_stay_with_their_agent() {
             "claude",
             "--",
             "--add-dir=/b/docs",
+            "--settings",
             "/b/x",
+            "--mcp-config",
             "/ab"
         ]
     );
@@ -97,6 +102,9 @@ fn an_agent_whose_storage_is_unknown_does_not_carry() {
         session: Some("s".into()),
         thread: Some(ThreadId::random()),
     };
-    let launch = launch(&["sheprd-acp", "gemini"]).unwrap();
-    assert!(!Chat::new(EndpointId::random(), launch, &live).carries());
+    let launch = launch(&["sheprd-acp", "gemini", "--", "--unknown", "x"]).unwrap();
+    let chat = Chat::new(EndpointId::random(), launch, &live);
+    assert!(!chat.carries());
+    // Nor do arguments nobody reviewed.
+    assert_eq!(chat.argv("/p".into(), false, "/a", "/b"), ["/p", "gemini"]);
 }

@@ -59,8 +59,9 @@ Usage:
                         and whether it is idle, as JSON.
   sheprd-acp chat-export THREAD
                         Write a kept thread to stdout, for chat-import.
-  sheprd-acp chat-import FOLDER
-                        Keep the thread on stdin for a chat in FOLDER.
+  sheprd-acp chat-import THREAD FOLDER
+                        Keep the thread on stdin, which must be THREAD, for a
+                        chat in FOLDER.
   sheprd-acp observe codex|claude SESSION_ID PID START_TICKS [--pane ID]
                         Render the existing Linux agent over stdin/stdout.
                         Starts no agent; input stays in its original terminal.

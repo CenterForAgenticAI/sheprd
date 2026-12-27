@@ -20,7 +20,8 @@ use super::{
 };
 use crate::{Agent, EntryId, Transcript, continuation};
 
-/// The extension an earlier transcript of a thread that comes back keeps.
+/// The extension an earlier transcript of a thread that comes back keeps,
+/// numbered from the second one on.
 const REPLACED_EXTENSION: &str = "replaced";
 
 /// What a live chat says of itself, for a move to continue it.
@@ -82,10 +83,12 @@ pub fn export(dir: &Path, id: ThreadId, mut out: impl Write) -> Result<(), Error
     Ok(())
 }
 
-/// Unpacks a thread into `dir`, for a chat working in `cwd`. Refused while
-/// a chat here holds the thread. A copy that was left here, as when work
-/// comes back, is replaced; its transcript stays beside the new one.
-pub fn import(dir: &Path, cwd: &Path, input: impl Read) -> Result<ThreadId, Error> {
+/// Unpacks thread `id` into `dir`, for a chat working in `cwd`. Refused when
+/// `input` holds another thread, so what the other computer sends cannot
+/// choose which one here is written, and while a chat here holds it. A copy
+/// that was left here, as when work comes back, is replaced; its transcript
+/// stays beside the new one.
+pub fn import(dir: &Path, id: ThreadId, cwd: &Path, input: impl Read) -> Result<(), Error> {
     let mut input = BufReader::new(input);
     let mut line = Vec::new();
     (&mut input)
@@ -95,6 +98,9 @@ pub fn import(dir: &Path, cwd: &Path, input: impl Read) -> Result<ThreadId, Erro
         return Err(Error::Size);
     }
     let mut record = Record::try_from(serde_json::from_slice::<Stored>(&line)?)?;
+    if record.thread.id != id {
+        return Err(Error::Other);
+    }
     record.cwd = cwd.to_owned();
     record.validate()?;
     let mut transcript = Vec::new();
@@ -105,18 +111,35 @@ pub fn import(dir: &Path, cwd: &Path, input: impl Read) -> Result<ThreadId, Erro
     if transcript.len() as u64 > limit {
         return Err(Error::TranscriptSize);
     }
-    let id = record.thread.id;
     let _lock = Lock::acquire(dir, &id)?;
     if continuation::read(dir, id)?.is_some() {
         return Err(Error::Moving);
     }
     let path = transcript_path(dir, &id);
     if path.is_file() {
-        fs::copy(&path, path.with_extension(REPLACED_EXTENSION))?;
+        keep_replaced(&path)?;
     }
     crate::private::write(dir, &path, &transcript)?;
     record.write(dir)?;
-    Ok(id)
+    Ok(())
+}
+
+/// Copies the transcript at `path` beside itself, never over an earlier
+/// copy: a move tried twice must not lose what was here before the first.
+fn keep_replaced(path: &Path) -> Result<(), Error> {
+    let current = fs::read(path)?;
+    let mut copy = path.with_extension(REPLACED_EXTENSION);
+    let mut number = 2;
+    while copy.try_exists()? {
+        if fs::read(&copy)? == current {
+            return Ok(());
+        }
+        copy = path.with_extension(format!("{REPLACED_EXTENSION}-{number}"));
+        number += 1;
+    }
+    let dir = path.parent().ok_or(Error::Path)?;
+    crate::private::write(dir, &copy, &current)?;
+    Ok(())
 }
 
 #[cfg(test)]
