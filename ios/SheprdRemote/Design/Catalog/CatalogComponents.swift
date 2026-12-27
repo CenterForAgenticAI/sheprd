@@ -185,6 +185,18 @@ struct CatalogLists: View {
                 Text("Kind tiles, with a count when it is known; a card in grids and strips; a row in lists. A purged file keeps its preview.")
             }
             Section {
+                VideoPosterCard(title: "Settings tour", detail: "Three scenes", size: 68_682_444, length: 475) {}
+                VideoPosterCard(title: "Settings tour", problem: "This video is no longer on the computer.") {}
+                VideoPlayerCard(
+                    title: "Settings tour", ratio: 16 / 9, seconds: 133, length: 475, playing: true,
+                    toggle: {}, scrub: { _ in }, scrubbing: { _ in }, expand: {}
+                ) { Color.clear }
+            } header: {
+                Text("Video")
+            } footer: {
+                Text("A video in a reply: a poster at rest, the player in its place once tapped.")
+            }
+            Section {
                 HStack {
                     Spacer()
                     EdgeIndexStrip(parts: Self.index) { _ in }

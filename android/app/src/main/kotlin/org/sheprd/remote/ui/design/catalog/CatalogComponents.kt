@@ -97,6 +97,8 @@ import org.sheprd.remote.ui.design.FloatingTab
 import org.sheprd.remote.ui.design.FloatingTabBar
 import org.sheprd.remote.ui.design.IconCircleButton
 import org.sheprd.remote.ui.design.LibraryCard
+import org.sheprd.remote.ui.design.VideoPlayerCard
+import org.sheprd.remote.ui.design.VideoPosterCard
 import org.sheprd.remote.ui.design.LibraryRow
 import org.sheprd.remote.ui.design.LibraryTile
 import org.sheprd.remote.ui.design.Pill
@@ -293,6 +295,12 @@ private fun LibrarySection() {
         }
         LibraryCard(items.first(), null, "22:04", onClick = {}, strip = true)
         CatalogCaption("Without a preview, a tile shows the file's type or the kind's glyph.")
+    }
+    CatalogSection("Video · poster, player") {
+        VideoPosterCard("Settings tour", onPlay = {}, detail = "Three scenes", size = 68_682_444, lengthMillis = 475_000)
+        VideoPosterCard("Settings tour", onPlay = {}, problem = "This video is no longer on the computer.")
+        VideoPlayerCard("Settings tour", 16f / 9, 133_000, 475_000, playing = true, onToggle = {}, onScrub = {}, onScrubbed = {}, onExpand = {}) {}
+        CatalogCaption("A video in a reply: a poster at rest, the player in its place once tapped.")
     }
 }
 

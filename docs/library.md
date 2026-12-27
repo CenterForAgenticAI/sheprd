@@ -40,18 +40,26 @@ terminal is not. The first time the library opens it also takes in the chat
 threads Sheprd already kept; a file they linked that has since been deleted is
 left out.
 
-On iPhone, iPad and Android, tap **Play** on a video in an agent’s reply.
+On iPhone, iPad and Android, a video in an agent’s reply shows as a thumbnail
+with its length. Tap it to play it there; it plays on while you scroll and
+write, and the expand button fills the screen. It stops when you leave the chat.
 Use a Markdown link in its own paragraph, such as
-`[Walkthrough](</Users/me/Movies/short demo.mp4>)`. The app looks up the
-video in the chat computer’s Library and downloads it on tap. Update Sheprd
-on that computer to use Play in chat. The computer matches the conversation,
-reply and path against saved items. It never opens a path supplied by the
-phone. Repeated clips still have one Library item, with a local index of up
-to 50,000 video cards. Older versions kept only the latest reply for each
-item, so earlier links from before the update may need the Library.
+`[Walkthrough](</Users/me/Movies/short demo.mp4> "Three scenes")`. The link’s
+text names the video and the optional quoted title is a line of detail. A
+`sheprd://file` link to a shared video works the same way.
 
-iPhone and iPad open the Library viewer with Save and Share. On Android, choose
-**Play** in the Library or tap the video in chat to watch it inside Sheprd.
+The video streams from the chat computer: the phone fetches the parts it
+plays, and a few to draw the thumbnail. A computer running an older Sheprd
+cannot send parts, so there the whole file downloads on tap and opens in the
+file viewer. The computer matches the conversation, reply and path against
+saved items. It never opens a path supplied by the phone. A video over 25 MB
+is not copied, so it plays only while the original file is unchanged.
+Repeated clips still have one Library item, with a local index of up to 50,000
+video cards. Older versions kept only the latest reply for each item, so
+earlier links from before the update may need the Library.
+
+On iPhone and iPad, hold the video for **Save or Share**. On Android, open it
+from the Library to share it.
 
 Shared video files also open in the player. When web links open in Sheprd,
 direct HTTPS movie and HLS links play there too. Ordinary web pages and

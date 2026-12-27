@@ -10,6 +10,7 @@ use crate::web::{Device, Shared};
 use axum::{
     Json,
     extract::{Path as Param, State},
+    http::HeaderMap,
     response::{IntoResponse as _, Response},
 };
 use serde::{Deserialize, Serialize};
@@ -146,6 +147,7 @@ pub(crate) async fn request(
     State(state): State<Shared>,
     _: Device,
     Param(workspace): Param<String>,
+    headers: HeaderMap,
     Json(req): Json<Request>,
 ) -> Response {
     let slots = if matches!(req.action, Action::Copy | Action::Save) {
@@ -156,7 +158,9 @@ pub(crate) async fn request(
     let Ok(permit) = slots.try_acquire() else {
         return Json(Error::Busy.reply()).into_response();
     };
-    match tokio::task::spawn_blocking(move || serve(&state, &workspace, &req, permit)).await {
+    match tokio::task::spawn_blocking(move || serve(&state, &workspace, &req, &headers, permit))
+        .await
+    {
         Ok(Ok(response)) => response,
         Ok(Err(e)) => Json(e.reply()).into_response(),
         Err(_) => Json(Error::Busy.reply()).into_response(),
@@ -167,6 +171,7 @@ fn serve(
     state: &Shared,
     workspace: &str,
     req: &Request,
+    headers: &HeaderMap,
     permit: tokio::sync::SemaphorePermit<'static>,
 ) -> Result<Response> {
     if state.demo || req.branch.is_empty() || req.branch.len() > MAX_PATH {
@@ -219,6 +224,7 @@ fn serve(
             return Ok(crate::web::attachment(
                 tokio::fs::File::from_std(file),
                 size,
+                headers,
                 permit,
             ));
         }
