@@ -67,11 +67,9 @@ class ReleaseTargets(unittest.TestCase):
         self.assertIn("needs.commits.outputs.scripts == 'true'", jobs["source-checks"])
         for name in ("checks", "windows", "build"):
             self.assertIn("needs.commits.outputs.code == 'true'", jobs[name])
-        # Pull requests may run Linux alone (scripts/ci-scope.py); main and the
-        # merge queue must run every platform, which the gate checks itself
-        # rather than trusting the selection.
-        self.assertIn("    types: [opened, synchronize, reopened, labeled, ready_for_review]\n  # ", workflow)
-        self.assertIn("\n  merge_group:\n", workflow)
+        # Pull requests may run Linux alone (scripts/ci-scope.py); main must
+        # run every platform, which the gate checks itself rather than trusting the selection.
+        self.assertIn("    types: [opened, synchronize, reopened, labeled, ready_for_review]\n  workflow_dispatch:\n", workflow)
         self.assertIn("python3 scripts/ci-scope.py >> \"$GITHUB_OUTPUT\"", jobs["commits"])
         self.assertIn("python3 scripts/test_ci_scope.py", jobs["commits"])
         self.assertIn("FULL: ${{ needs.commits.outputs.full }}", jobs["checks-passed"])
@@ -88,7 +86,7 @@ class ReleaseTargets(unittest.TestCase):
             self.assertIn("needs.commits.outputs.windows == 'true'", jobs[name])
         self.assertIn("needs.commits.outputs.full == 'true'", jobs["build-macos"])
         for name in ("source-checks", "checks", "windows", "windows-native", "checks-passed"):
-            self.assertIn("github.event_name == 'merge_group'", jobs[name])
+            self.assertIn("github.event_name == 'pull_request'", jobs[name])
         self.assertIn("needs.commits.outputs.macos_release == 'true'", jobs["build-macos"])
         self.assertIn("needs.commits.outputs.windows_native == 'true'", jobs["windows-native"])
         for name in ("source-checks", "checks", "windows", "windows-native", "build", "build-macos"):
@@ -107,10 +105,10 @@ class ReleaseTargets(unittest.TestCase):
         self.assertNotIn("github.event_name == 'pull_request'", jobs["build"])
         self.assertNotIn("apple-darwin", jobs["build"])
         # The macOS release builds hold no runner on main, where the release
-        # workflow's macOS builds wait for the account-wide macOS limit; the
-        # merge queue keeps their release-mode CLI suite, and the gate requires it.
+        # workflow's macOS builds wait for the account-wide macOS limit; pull
+        # requests keep their release-mode CLI suite, and the gate requires it.
         macos = jobs["build-macos"]
-        self.assertIn("(github.event_name == 'pull_request' || github.event_name == 'merge_group')", macos)
+        self.assertIn("github.event_name == 'pull_request'\n", macos)
         self.assertNotIn("refs/heads/main", macos)
         self.assertIn("target: [aarch64-apple-darwin, x86_64-apple-darwin]\n", macos)
         for command in ('cargo build --locked --release -p sheprd-gpui --target "$TARGET"',
@@ -126,7 +124,9 @@ class ReleaseTargets(unittest.TestCase):
         # longer runs the update manifest contract itself.
         self.assertIn("python3 -m unittest discover -s scripts -p 'test_*manifest.py' -v", jobs["source-checks"])
         windows = jobs["windows"]
-        self.assertIn("        runner: [windows-2025, windows-11-arm]\n", windows)
+        # The release workflow builds Windows ARM64; CI runs no tests there.
+        self.assertIn("        runner: [windows-2025]\n", windows)
+        self.assertNotIn("windows-11-arm", workflow)
         self.assertIn("    runs-on: ${{ matrix.runner }}\n", windows)
         # Each platform splits into a default-features and an all-features
         # leg that run side by side; every check runs in exactly one of them.
@@ -167,7 +167,7 @@ class ReleaseTargets(unittest.TestCase):
                         "python3 .claude/skills/gpui-mockup/scripts/test_wait.py"):
             self.assertEqual(workflow.count(command), 1, command)
             self.assertIn(command, jobs["source-checks"])
-        # Scripts macOS also runs repeat there, on main and in the merge queue.
+        # Scripts macOS also runs repeat there, on main.
         macos_only = ("        if: github.event_name != 'pull_request' && matrix.runner == 'macos-15'"
                       " && matrix.features == 'default'\n")
         for command in ("python3 -m unittest discover -s scripts/release/tests -v",
@@ -196,12 +196,12 @@ class ReleaseTargets(unittest.TestCase):
             self.assertIn(command, package)
         self.assertIn("windows_package: ${{ steps.changes.outputs.windows_package }}", jobs["commits"])
         # Native Windows GUI tests run with every platform for what the app is
-        # built from (on main and in the merge queue, for any code change),
+        # built from (on main, for any code change),
         # against the pinned daemon only, and the gate requires them then,
         # and their absence otherwise.
         native = jobs["windows-native"]
         self.assertIn("needs.commits.outputs.windows_native == 'true'", native)
-        self.assertIn("        runner: [windows-2025, windows-11-arm]\n", native)
+        self.assertIn("        runner: [windows-2025]\n", native)
         self.assertNotIn("secrets.", native)
         for command in ('python scripts/install-herdr-windows.py "$RUNNER_TEMP/herdr"',
                         "cargo test --locked -p sheprd-gpui --features integration-test --test live_gui -- --ignored",
@@ -213,7 +213,7 @@ class ReleaseTargets(unittest.TestCase):
         self.assertIn("PACKAGE: ${{ needs.windows-package.result }}", jobs["checks-passed"])
         self.assertIn('test "$PACKAGE" = success', jobs["checks-passed"])
         self.assertIn('{ [ "$PACKAGE_INPUTS" = false ] || [ "$WINDOWS_SCOPE" = false ]; } && test "$PACKAGE" = skipped', jobs["checks-passed"])
-        # The optimized performance build waits for the merge queue and main.
+        # The optimized performance build waits for main.
         self.assertIn("      - name: Release-mode performance budget\n        if: github.event_name != 'pull_request'\n", native)
 
     def test_workflow_and_metadata_contract(self):

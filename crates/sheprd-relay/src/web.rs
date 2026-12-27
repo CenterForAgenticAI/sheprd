@@ -716,8 +716,15 @@ async fn serve_dialer(
     {
         return;
     }
-    let _held = (accepted.permit, accepted.window);
-    splice(Peer::Socket(Box::new(socket)), accepted.peer, session).await;
+    let _held = accepted.permit;
+    let windows = [None, accepted.window];
+    splice(
+        Peer::Socket(Box::new(socket)),
+        accepted.peer,
+        session,
+        windows,
+    )
+    .await;
 }
 
 /// Answers a dial that will not go through, then closes.

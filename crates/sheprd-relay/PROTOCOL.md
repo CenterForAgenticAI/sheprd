@@ -505,7 +505,13 @@ Defaults; an operator may change them. A test relay may use shorter ones.
 The default 512 MiB QUIC budget charges the retry-validated address for
 128 KiB per connection plus 512 KiB per session endpoint, including across
 migration. A public address gets 1/16 and its wide block 1/8. This can bind
-before session limits. Pending dials count against session limits. On a relay requiring a listen
+before session limits. A stream may have up to 1 MiB in flight toward the
+relay, and its connection 64 KiB plus 256 KiB per session; the relay raises
+the connection's window by 768 KiB for a session that fills its own over a
+long round trip, while half the budget is free, or whose far side has stopped
+reading. If there is no room for the latter and under 64 KiB a second crosses
+for about 10 seconds, the session ends as idle, so it cannot block the
+others. A browser's session to a web share only ever takes spare budget. Pending dials count against session limits. On a relay requiring a listen
 token, the per-key limit for a key named in `dial_keys` is the larger of
 `max-sessions-per-key` and half `max-sessions-per-route` rounded down.
 Pairing keys use `max-sessions-per-key` on all relays.

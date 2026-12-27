@@ -25,7 +25,7 @@
 //! invalidates and cancels an in-flight background rename before the updated
 //! daemon snapshot arrives.
 
-use crate::naming::{Error, next_request, work};
+use crate::naming::{Error, HerdrSpace, PendingNames, next_request, work};
 use crate::{
     SheprdWindow,
     browser::{Scope, Store},
@@ -267,10 +267,21 @@ struct PendingSpace {
     panes: Vec<usize>,
 }
 
+impl From<HerdrSpace> for SpaceKey {
+    fn from(space: HerdrSpace) -> Self {
+        Self::Herdr {
+            endpoint_id: space.endpoint,
+            boot_id: space.boot_id,
+            workspace_id: space.workspace,
+        }
+    }
+}
+
 impl SheprdWindow {
     /// Records a manual Herdr 1 workspace rename as soon as its request is
     /// queued, before the daemon's updated snapshot arrives, so any in-flight
-    /// automatic rename for that space is cancelled and cannot overwrite it.
+    /// automatic rename for that space is cancelled and cannot overwrite it,
+    /// and no script builds on a name it asked for earlier.
     pub(crate) fn note_manual_herdr_rename(
         &mut self,
         endpoint_id: &str,
@@ -278,14 +289,29 @@ impl SheprdWindow {
         workspace_id: &str,
         cx: &mut App,
     ) {
-        self.note_manual_space_rename(
-            SpaceKey::Herdr {
-                endpoint_id: endpoint_id.to_owned(),
-                boot_id: boot_id.to_owned(),
-                workspace_id: workspace_id.to_owned(),
-            },
-            cx,
-        );
+        let space = HerdrSpace {
+            endpoint: endpoint_id.to_owned(),
+            boot_id: boot_id.to_owned(),
+            workspace: workspace_id.to_owned(),
+        };
+        if cx.has_global::<PendingNames>() {
+            cx.global_mut::<PendingNames>().forget(&space);
+        }
+        self.note_manual_space_rename(space.into(), cx);
+    }
+
+    /// Records that a script asked Herdr 1 to call `space`, shown as `shown`,
+    /// `label`: a manual rename whose name the next script builds on.
+    pub(crate) fn note_asked_herdr_rename(
+        &mut self,
+        space: HerdrSpace,
+        shown: String,
+        label: String,
+        cx: &mut App,
+    ) {
+        self.note_manual_space_rename(space.clone().into(), cx);
+        cx.default_global::<PendingNames>()
+            .asked(space, shown, label);
     }
 
     /// Records a manual kept (Herdr 2 / tmux) workspace rename so any in-flight

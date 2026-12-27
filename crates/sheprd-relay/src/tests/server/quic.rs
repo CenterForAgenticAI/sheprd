@@ -104,7 +104,10 @@ pub(super) async fn quic_message(
 }
 
 /// Dials `route` as [`phone`].
-async fn quic_dial(connection: &Connection, route: RouteId) -> (Status, SendStream, RecvStream) {
+pub(super) async fn quic_dial(
+    connection: &Connection,
+    route: RouteId,
+) -> (Status, SendStream, RecvStream) {
     quic_dial_as(connection, route, &phone()).await
 }
 
@@ -136,7 +139,7 @@ pub(super) async fn quic_accept_from(listener: &Connection) -> (SendStream, Recv
     (send, recv, header[1..].try_into().unwrap())
 }
 
-async fn quic_accept(listener: &Connection) -> (SendStream, RecvStream) {
+pub(super) async fn quic_accept(listener: &Connection) -> (SendStream, RecvStream) {
     let (send, recv, key) = quic_accept_from(listener).await;
     assert_eq!(key, public(&phone()));
     (send, recv)

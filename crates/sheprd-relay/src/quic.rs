@@ -9,7 +9,7 @@ pub mod tls;
 mod window;
 
 pub use error::Error;
-pub use window::{Widened, Window};
+pub use window::{BASE, EXTRA, Need, SESSION, Way, Widened, Window};
 
 use crate::{
     broker,
@@ -51,9 +51,9 @@ pub fn bind(address: SocketAddr, identity: &Identity) -> Result<Endpoint, Error>
         .max_concurrent_uni_streams(VarInt::from_u32(0))
         .datagram_receive_buffer_size(None)
         .max_idle_timeout(IDLE.try_into().ok())
-        .stream_receive_window(VarInt::from_u32(window::SESSION))
-        .receive_window(VarInt::from_u32(window::BASE))
-        .send_window(u64::from(window::BASE));
+        .stream_receive_window(VarInt::from_u32(window::STREAM))
+        .receive_window(VarInt::from_u32(BASE))
+        .send_window(u64::from(BASE));
     let mut config = ServerConfig::with_crypto(Arc::new(identity.server_crypto()?));
     config.transport_config(Arc::new(transport));
     Endpoint::server(config, address).map_err(|source| Error::Bind { address, source })
@@ -207,6 +207,13 @@ async fn stream(
         let _ = send.reset(VarInt::from_u32(wire::code::BANNED));
         return;
     }
+    // Whatever the stream is for, its peer can already fill window that
+    // ended sessions left; without budget for that it is not read at all.
+    let Some(opened) = window.open(&hub) else {
+        hub.metrics.signals.refused(Refusal::BufferFull);
+        drop(recv);
+        return reply_and_end(&mut send, Status::Busy).await;
+    };
     let request = match timeout(REQUEST_TIMEOUT, read_request(&mut recv)).await {
         Ok(Ok(request)) => request,
         // Bytes that are not a request: fishy.
@@ -247,8 +254,10 @@ async fn stream(
             // The session's share of the windows, taken first: a relay
             // out of buffer budget turns dials away before any listener
             // hears of them.
+            drop(opened);
             let Some(widened) = window.widen(&hub) else {
                 hub.metrics.signals.refused(Refusal::BufferFull);
+                drop(recv);
                 return reply_and_end(&mut send, Status::Busy).await;
             };
             let signed = wire::dial_signed(&exported, &route);
@@ -257,10 +266,16 @@ async fn stream(
                     if !reply(&mut send, Status::Ok).await {
                         return;
                     }
-                    let _held = (widened, accepted.permit, accepted.window);
-                    splice(Peer::Stream { recv, send }, accepted.peer, session).await;
+                    let _held = accepted.permit;
+                    let windows = [Some(widened), accepted.window];
+                    splice(Peer::Stream { recv, send }, accepted.peer, session, windows).await;
                 }
-                Err(status) => reply_and_end(&mut send, status).await,
+                Err(status) => {
+                    // Unread bytes go before the room they were let into.
+                    drop(recv);
+                    drop(widened);
+                    reply_and_end(&mut send, status).await;
+                }
             }
         }
         Request::PublishStatic {

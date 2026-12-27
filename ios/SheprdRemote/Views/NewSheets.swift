@@ -146,19 +146,26 @@ struct AgentGrid: View {
     }
 }
 
-/// The folders a workspace may open in, searchable: recent ones, then
-/// each project root's.
+/// The folders a workspace may open in, searchable: the projects last
+/// worked in, the other folders open workspaces use, then each project
+/// root's.
 struct FolderPicker: View {
     @Environment(\.dismiss) private var dismiss
     let options: NewOptions?
+    /// The projects last worked in (`Home.recentFolders`).
+    let recent: [String]
     @Binding var selection: String?
     @State private var query = ""
 
     var body: some View {
         List {
-            let recent = filter(options?.recent ?? [])
-            if !recent.isEmpty {
-                Section("Recent") { ForEach(recent, id: \.self, content: row) }
+            let latest = filter(recent)
+            if !latest.isEmpty {
+                Section("Recent") { ForEach(latest, id: \.self, content: row) }
+            }
+            let open = filter(options?.recent ?? []).filter { !recent.contains($0) }
+            if !open.isEmpty {
+                Section("Open workspaces") { ForEach(open, id: \.self, content: row) }
             }
             ForEach(options?.roots ?? []) { root in
                 let folders = filter(root.folders)

@@ -1,7 +1,7 @@
 # Self-hosted runners
 
 GitHub Team runs at most five hosted macOS jobs at once across the account,
-and a pull request or merge queue entry asks for up to four (`checks` with
+and a pull request asks for up to four (`checks` with
 default and all features, and the two `build-macos` release builds). Runs
 waited one to three hours for a macOS runner while Linux and Windows
 finished in about 35 minutes. Our own Macs take those jobs instead.
@@ -36,7 +36,7 @@ variables follow one rule, members' code only:
 | Run | macOS runner |
 |---|---|
 | Pull request from a branch here, by the owner, a member, or a collaborator | Our Macs |
-| `main`, the merge queue | Our Macs |
+| `main` | Our Macs |
 | Pull request from a fork | Hosted `macos-15` |
 | Pull request a bot opened (Dependabot) | Hosted `macos-15` |
 
@@ -77,12 +77,12 @@ doesn't need Gradle or Maven Central. Release builds, signing and Google
 Play uploads stay on GitHub-hosted Ubuntu.
 
 A members' pull request runs its Linux checks on ARM64 rather than x86_64,
-so they land on our VMs too; x86_64 Linux runs on main and in the merge
-queue. Windows, hosted and the slowest platform, runs on a pull request only
+so they land on our VMs too; x86_64 Linux runs on main.
+Windows, hosted and the slowest platform, runs on a pull request only
 for what a Windows build reads (`scripts/ci-scope.py`).
 
 Every pull request runs the macOS default-features leg. The all-features leg
-runs on `main`, in the merge queue, and on a member's pull request labeled
+runs on `main` and on a member's pull request labeled
 `full-ci`; a fork's never runs it, as its jobs use the account's few hosted
 macOS runners.
 
@@ -103,8 +103,8 @@ of the workflows, so a fork can name these runners' labels in it. Each
 runner therefore has a job-started hook, `~/actions-runner/job-started.sh`
 (`scripts/ci-runners/guest-job-started.sh`, set as
 `ACTIONS_RUNNER_HOOK_JOB_STARTED` in the runner's `.env` by `setup`), which
-fails a job before its first step unless it comes from a push, the merge
-queue, a manual or scheduled run, or a pull request from a branch here by
+fails a job before its first step unless it comes from a push,
+a manual or scheduled run, or a pull request from a branch here by
 the owner, a member, or a collaborator, not a bot. A pull request cannot
 change a file on the runner. The hook reads the event the runner wrote into
 its own work folder rather than trusting the job's `GITHUB_*` variables,
@@ -116,12 +116,8 @@ that the installed hook refuses a fork's pull request and lets a member's
 run; `status` shows whether each runner has loaded the hook and when it
 last ran it.
 
-The merge queue is the one way an outside contributor's code still reaches
-these runners: a merge group's event does not say whose pull requests it
-carries, and its workflow files include their changes. Only someone with
-write access can queue a pull request, and queueing it is merging it: the
-push to `main` that follows runs the same code here anyway. So review an
-outsider's pull request before it enters the queue, as before merging it. Behind it, the repository asks for approval
+Merging an outside contributor's pull request runs its code on these runners,
+in the push to `main`, so review it first. The repository also asks for approval
 before running any outside contributor's workflows (Settings > Actions >
 General > Approval for running fork pull request workflows > Require
 approval for all external contributors).

@@ -91,7 +91,6 @@ class CiChanges(GitFixture):
             self.base = self.git("rev-parse", "HEAD").strip()
             self.commit_path(path)
             self.assertEqual(self.outputs("push")["code"], "true", path)
-            self.assertEqual(self.outputs("merge_group")["code"], "true", path)
 
     def test_tooling_outside_releases_runs_no_native_jobs_on_main(self):
         for path in ("scripts/release/dispatch.sh", "scripts/release/tests/test_release.py",
