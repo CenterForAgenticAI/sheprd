@@ -104,6 +104,12 @@ fn stored(server: Server, secrets: Secrets) -> Option<bool> {
         return None;
     }
     let root = tempfile::tempdir().unwrap();
+    // Secrets are refused in a group-writable folder, which a umask of 002 makes.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let config = Gateway::at(root.path().into());
     // A file in the test's folder, not the Secret Service.
     config
