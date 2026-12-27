@@ -308,6 +308,8 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         sidebar_slide: Default::default(),
         _poll: Task::ready(()),
         _activation: cx.observe_window_activation(window, |_, _, _| {}),
+        _visibility: SheprdWindow::observe_visibility(window, cx),
+        window_visible: window.is_visible(),
         _window_closed: SheprdWindow::give_back_torn_tabs(cx),
         _appearance: cx.observe_window_appearance(window, |this, _, cx| {
             this.apply_shared_theme(cx);

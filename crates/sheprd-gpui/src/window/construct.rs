@@ -45,6 +45,17 @@ pub(super) fn poll_interval(
 }
 
 impl SheprdWindow {
+    /// A cached body may not render at all while hidden. Stop capture on
+    /// the next lease or poll, then redraw once to resubscribe on return.
+    pub(crate) fn observe_visibility(window: &mut Window, cx: &Context<Self>) -> Subscription {
+        cx.observe_window_visibility(window, |view, _, window, cx| {
+            view.window_visible = window.is_visible();
+            if view.window_visible {
+                view.redraw_terminal(cx);
+            }
+        })
+    }
+
     /// Runs [`Self::tick`] at the current activity rate, for as long as the view lives.
     pub(super) fn tick_every_frame(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         let timer = cx.background_executor().clone();
@@ -169,6 +180,7 @@ impl SheprdWindow {
         let space_progress = Self::observe_space_progress(cx);
         let project_groups = Self::observe_project_groups(cx);
         let prefix_interceptor = Self::intercept_prefix(window, cx);
+        let visibility = Self::observe_visibility(window, cx);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             this.active = window.is_window_active();
             if this.active {
@@ -221,6 +233,7 @@ impl SheprdWindow {
             _sidebar_invalidation: sidebar_invalidation,
             _space_progress: space_progress,
             _terminal_focus: terminal_focus,
+            _visibility: visibility,
             _window_closed: window_closed,
             _worktree_notes: worktree_notes,
             activation_deadline: None,
@@ -469,6 +482,7 @@ impl SheprdWindow {
             viewport_width: 0.,
             wake: endpoint::WakeClock::now(),
             wheel: WheelAccumulator::default(),
+            window_visible: window.is_visible(),
             workspace_drag: None,
             worktree_origins: Default::default(),
             worktree_script: None,

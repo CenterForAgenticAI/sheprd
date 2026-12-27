@@ -95,7 +95,11 @@ impl SheprdWindow {
         let polling = watch.polling.clone();
         let mut source = None;
         let mut use_polling = bound.remote.is_some();
-        if bound.remote.is_none() && mode != StreamMode::Paused && bound.state == "running" {
+        if self.window_visible
+            && bound.remote.is_none()
+            && mode != StreamMode::Paused
+            && bound.state == "running"
+        {
             let snap = stream::subscribe(
                 &viewer_id(&pane_id),
                 &bound.name,
@@ -171,7 +175,7 @@ impl SheprdWindow {
             source = Some(polling);
         }
         recorder.bind(source.as_ref());
-        if use_polling && !was_running && mode != StreamMode::Paused {
+        if self.window_visible && use_polling && !was_running && mode != StreamMode::Paused {
             let touch_pane = pane_id.clone();
             let touch_name = bound.name.clone();
             let touch_remote = bound.remote.clone();
