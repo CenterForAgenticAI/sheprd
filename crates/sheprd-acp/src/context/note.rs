@@ -91,7 +91,8 @@ pub(crate) struct Told {
     pub(crate) shortcuts: Option<String>,
     /// What the note last said of the rail's tabs, already [`escape`]d.
     pub(crate) rail_tabs: Option<String>,
-    /// What the note last said of guests reading the chat.
+    /// What the note last said of guests reading the chat; empty when that
+    /// note never reached the agent.
     pub(crate) sharing: Option<String>,
 }
 
@@ -319,6 +320,11 @@ fn chat_of(note: &str) -> Option<&str> {
 fn shortcuts_of(note: &str) -> Option<&str> {
     let (_, rest) = note.split_once(SHORTCUTS)?;
     Some(rest.split_once(SHORTCUTS_END)?.0)
+}
+
+/// Whether `note` says how sharing stands.
+pub(super) fn says_sharing(note: &str) -> bool {
+    sharing_of(note).is_some()
 }
 
 fn sharing_of(note: &str) -> Option<&str> {

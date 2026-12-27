@@ -105,6 +105,36 @@ fn steer_pop_discovers_hook_steering_and_delivers_without_cancelling_turn() {
 }
 
 #[test]
+fn a_sharing_note_dropped_with_its_prompt_goes_with_the_next() {
+    let mut harness = antigravity_ready();
+    let first = prompt(&mut harness, 0, "work");
+    assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
+    let _daemon = harness.subscribe(1, false, None);
+    harness.command(
+        1,
+        Command::SetShared {
+            share: Uuid::new_v4(),
+            on: true,
+            tools: true,
+        },
+    );
+
+    let id = typed(&mut harness, "never mind");
+    harness.command(0, Command::SendNow { id });
+    harness.command(0, Command::Cancel);
+    harness.respond(first, json!({"stopReason": "cancelled"}));
+    harness.command(0, Command::Unqueue { id });
+    assert!(harness.transcript().queued.is_empty());
+
+    typed(&mut harness, "go on");
+    let next = harness.last_request("session/prompt")["params"]["prompt"].to_string();
+    assert!(
+        next.contains("go on") && next.contains("shared live"),
+        "{next}"
+    );
+}
+
+#[test]
 fn steer_pop_rejects_missing_or_child_session_ids() {
     let mut harness = antigravity_ready();
     prompt(&mut harness, 0, "parent task");

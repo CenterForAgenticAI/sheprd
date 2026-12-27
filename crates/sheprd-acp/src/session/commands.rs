@@ -527,6 +527,7 @@ impl<R: FnMut(Update)> Session<R> {
     pub(super) fn send_outgoing(&mut self, outgoing: Outgoing) {
         let Some(session) = self.acp_session.clone() else {
             self.refund_budget();
+            self.context.unsent(outgoing.sent.as_deref());
             if let Some(handoff) = outgoing.handoff {
                 self.thread.restore_handoff(handoff);
             }

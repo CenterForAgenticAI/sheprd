@@ -351,6 +351,14 @@ impl Context {
         Some(block)
     }
 
+    /// Takes back a prompt's `note` that never reached the agent, so what it
+    /// said of sharing is said again, whichever way it stands by then.
+    pub(crate) fn unsent(&mut self, note: Option<&str>) {
+        if note.is_some_and(note::says_sharing) {
+            self.told.sharing = Some(String::new());
+        }
+    }
+
     /// Takes in a note the agent replayed from its saved conversation.
     pub(crate) fn heard(&mut self, note: &str) {
         self.told.heard(note);

@@ -420,6 +420,19 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
+    /// Drops what prompts were prepared with unless `keep` holds for them:
+    /// their notes never reached the agent.
+    pub(super) fn keep_prepared(&mut self, keep: impl Fn(CommandId) -> bool) {
+        let context = &mut self.context;
+        self.steering.retain(|id, outgoing| {
+            let kept = keep(*id);
+            if !kept {
+                context.unsent(outgoing.sent.as_deref());
+            }
+            kept
+        });
+    }
+
     /// The agent took the prompt: it leaves the queue and shows in the
     /// conversation, after what the agent said before taking it.
     fn steered(&mut self, id: CommandId) {
@@ -447,7 +460,7 @@ impl<R: FnMut(Update)> Session<R> {
     fn unsteer(&mut self, id: CommandId) {
         let mut queued = self.transcript.queued.clone();
         let Some(waiting) = queued.iter_mut().find(|queued| queued.id == id) else {
-            self.steering.remove(&id);
+            self.keep_prepared(|kept| kept != id);
             return;
         };
         if !waiting.steered {

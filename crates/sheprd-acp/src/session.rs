@@ -878,8 +878,7 @@ impl<R: FnMut(Update)> Session<R> {
             .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
         // A prompt that left the queue, withdrawn or dropped, keeps nothing
         // it was prepared with.
-        self.steering
-            .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
+        self.keep_prepared(|id| queued.iter().any(|waiting| waiting.id == id));
         self.hook_steer.retain_queued(&queued);
         self.emit(Change::Queue { queued });
     }

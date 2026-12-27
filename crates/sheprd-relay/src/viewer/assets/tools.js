@@ -313,13 +313,16 @@
       fold.setAttribute("aria-expanded", String(open));
       const tally = tallyOf(calls);
       summary.replaceChildren(
-        ...[["running", " running"], ["pending", " waiting"], ["failed", " failed"], ["done", ""]]
+        ...[["running", " running"], ["pending", " waiting"], ["failed", " failed"], ["unfollowed", " not followed"], ["done", ""]]
           .filter(([state]) => tally[state] > 0)
           .map(([state, word]) => {
             const item = el("span", "tools-tally");
             item.dataset.state = state;
             item.append(mark(state, host), `${tally[state]}${word}`);
-            if (!word) item.title = "Done";
+            if (state === "done") item.title = "Done";
+            if (state === "unfollowed") {
+              item.title = "Left the live view before finishing; follow the latest messages for the result";
+            }
             return item;
           })
       );
