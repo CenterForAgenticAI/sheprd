@@ -543,6 +543,7 @@ impl<R: FnMut(Update)> Session<R> {
             sent,
             shown,
         } = outgoing;
+        let note = sent.clone();
         self.show_prompt(&shown, files, sent, images, guest.clone());
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
         if self.config.harness == Some(sheprd_chat_protocol::Agent::Codex) {
@@ -589,6 +590,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.status(Status::Working);
         } else {
             self.refund_budget();
+            self.context.unsent(note.as_deref());
             if let Some(handoff) = handoff {
                 self.thread.restore_handoff(handoff);
             }
