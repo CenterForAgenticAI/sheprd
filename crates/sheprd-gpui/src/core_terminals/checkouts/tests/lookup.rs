@@ -88,3 +88,54 @@ fn a_host_whose_answers_make_no_sense_is_asked_once() {
     assert_eq!(answers.len(), MAX_IDENTITIES + 1);
     assert_eq!(*calls.lock().unwrap(), 1);
 }
+
+#[test]
+fn answers_keep_their_folders_wherever_a_refresh_starts() {
+    for first in 0..5 {
+        let answers = ask_from(first, &folders(4), |batch| Identities {
+            found: batch
+                .iter()
+                .map(|cwd| match cwd.as_str() {
+                    "/src/1" => Found::Unavailable,
+                    _ => Found::Outside,
+                })
+                .collect(),
+            error: None,
+        });
+        assert_eq!(outside(&answers), [true, false, true, true], "{first}");
+    }
+    assert!(ask_from(3, &[], |_| panic!("asked")).is_empty());
+}
+
+#[test]
+fn folders_after_many_blocked_ones_get_their_turn() {
+    const BLOCKED: usize = 40;
+    let folders = folders(BLOCKED + 10);
+    let workers = super::super::MAX_PROBE_WORKERS;
+    let refresh = |first| {
+        // The time allowed runs out after this many blocked folders.
+        let left = Mutex::new(2 * workers);
+        outside(&ask_from(first, &folders, |batch| {
+            let mut found = Vec::new();
+            for cwd in batch {
+                let mut left = left.lock().unwrap();
+                let blocked = folders[..BLOCKED].contains(cwd);
+                if *left == 0 || blocked {
+                    *left = left.saturating_sub(1);
+                    break;
+                }
+                found.push(Found::Outside);
+            }
+            let error = (found.len() < batch.len()).then_some(sheprd_client::Error::ScriptTimeout);
+            Identities { found, error }
+        }))
+    };
+    assert!(!refresh(0)[BLOCKED..].contains(&true));
+    let mut answered = vec![false; folders.len()];
+    for first in (0..folders.len()).step_by(workers) {
+        for (seen, now) in answered.iter_mut().zip(refresh(first)) {
+            *seen |= now;
+        }
+    }
+    assert_eq!(answered[BLOCKED..], [true; 10]);
+}

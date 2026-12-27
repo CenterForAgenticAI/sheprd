@@ -77,6 +77,8 @@ pub(super) struct Checkouts {
     asking: Option<mpsc::Receiver<Answers>>,
     saving: Option<mpsc::Receiver<SaveOutcome>>,
     asked: Option<Instant>,
+    /// Which folder the next refresh of a remote host asks about first.
+    first: usize,
     cache: Option<PathBuf>,
 }
 
@@ -268,6 +270,8 @@ impl Checkouts {
         if folders.is_empty() || !(unasked || stale) {
             return changed;
         }
+        let first = self.first % folders.len();
+        self.first = first + MAX_PROBE_WORKERS;
         let home = self.home.clone();
         // Avoid piling up concurrent SQLite writers if an earlier save is still running;
         // `self.persisted` only advances on confirmed saves, so the next refresh retries.
@@ -294,7 +298,7 @@ impl Checkouts {
             .name("herdr-core-checkouts".into())
             .spawn(move || {
                 let home = home.or_else(|| home_on(&target));
-                let folders = probe_folders(&target, folders);
+                let folders = probe_folders(&target, folders, first);
                 let recovered = renamed::resolve(&target, &folders, snapshot.as_deref());
                 let now_utc = chrono::Utc::now();
                 let updates: Vec<(String, CachedCheckout)> =
@@ -374,11 +378,16 @@ fn probe_local(cwd: &str) -> Answer {
     }
 }
 
-fn probe_folders(target: &sheprd_client::ConnectTarget, folders: Vec<String>) -> Vec<Answer> {
+/// `first` is the folder a remote host is asked about first.
+fn probe_folders(
+    target: &sheprd_client::ConnectTarget,
+    folders: Vec<String>,
+    first: usize,
+) -> Vec<Answer> {
     if !target.is_remote() {
         return in_parallel(&folders, |cwd| probe_local(cwd));
     }
-    let identities = lookup::remote(target, &folders);
+    let identities = lookup::remote(target, &folders, first);
     folders
         .into_iter()
         .zip(identities)

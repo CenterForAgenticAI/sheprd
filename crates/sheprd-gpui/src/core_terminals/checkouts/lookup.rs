@@ -38,15 +38,31 @@ pub(super) fn local(cwd: &str, deadline: Instant) -> Lookup {
     }
 }
 
-/// One answer for each of `folders`, in their order.
-pub(super) fn remote(target: &ConnectTarget, folders: &[String]) -> Vec<Lookup> {
+/// One answer for each of `folders`, in their order. Blocked folders can use
+/// up the time before the last ones are asked, so each refresh passes another
+/// `first` to start from and every folder gets its turn.
+pub(super) fn remote(target: &ConnectTarget, folders: &[String], first: usize) -> Vec<Lookup> {
     let Ok(host) = Host::new(target) else {
         return folders.iter().map(|_| Lookup::Unavailable).collect();
     };
     let deadline = Instant::now() + HOST_DEADLINE;
-    ask(folders, |batch| {
+    ask_from(first, folders, |batch| {
         identities(&host, batch, DEADLINE, deadline)
     })
+}
+
+/// [`ask`], starting with folder `first` and wrapping around.
+fn ask_from(
+    first: usize,
+    folders: &[String],
+    read: impl Fn(&[String]) -> Identities + Sync,
+) -> Vec<Lookup> {
+    let first = first % folders.len().max(1);
+    let mut turned = folders.to_vec();
+    turned.rotate_left(first);
+    let mut answers = ask(&turned, read);
+    answers.rotate_right(first);
+    answers
 }
 
 fn ask(folders: &[String], read: impl Fn(&[String]) -> Identities + Sync) -> Vec<Lookup> {

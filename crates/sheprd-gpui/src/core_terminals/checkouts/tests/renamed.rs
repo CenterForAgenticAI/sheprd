@@ -101,7 +101,7 @@ fn reported_key_changes_only_after_the_original_checkout_disappears() {
             .clone_from(&old_key);
     }
     let target = sheprd_client::ConnectTarget::Local;
-    let answers = probe_folders(&target, folders.clone());
+    let answers = probe_folders(&target, folders.clone(), 0);
     let resolve = || super::super::renamed::resolve(&target, &answers, Some(&snapshot));
     assert!(resolve().is_empty(), "a cd is not a rename");
     std::fs::remove_dir(old).unwrap();
