@@ -368,7 +368,7 @@ fn fresh(old: &Counted, new: &Counted) -> (Vec<Voice>, u64) {
     for note in &new.latest[new.latest.len() - read..] {
         match note.by {
             PullAuthor::Own => {}
-            PullAuthor::Trusted(who) => voices.push(Voice {
+            PullAuthor::Trusted(who) | PullAuthor::Bot(who) => voices.push(Voice {
                 who,
                 verdict: note.verdict,
             }),

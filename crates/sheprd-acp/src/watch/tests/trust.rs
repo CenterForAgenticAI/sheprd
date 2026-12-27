@@ -93,3 +93,18 @@ fn an_update_says_comments_are_data_wherever_it_gathers() {
     let whole = format!("{}\n\n{text}", super::super::HEADER);
     assert!(sheprd_chat_protocol::Automatic::of(&whole).is_some());
 }
+
+#[test]
+fn a_bot_answering_a_stranger_in_a_thread_wakes_nobody() {
+    let by = |kind: &str, login: &str| json!({"authorAssociation": "NONE", "author": {"__typename": kind, "login": login}});
+    let answer = json!({"data": {"viewer": {"login": "me"}, "repository": {"pullRequest": {
+        "state": "OPEN",
+        "reviewThreads": {"nodes": [{"id": "t", "comments": {"totalCount": 2, "nodes": [
+            by("User", "stranger"), by("Bot", "greptile-apps")]}}]},
+    }}}});
+    let mut tracker = Tracker::default();
+    tracker.observe(Snapshot::default());
+    let events = tracker.observe(super::super::github::parse(&answer, "o/r").unwrap());
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(tracker.outside(), 2);
+}

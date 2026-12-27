@@ -1,8 +1,9 @@
 //! `sheprd chat pr comments URL`: what was written on a pull request, for an
 //! agent to read. Only people the project let in and known review bots
 //! ([`PullAuthor`]) show; what anyone else wrote is only counted, until the
-//! person asks for it (`--outside`). Every body is quoted, line by line, and
-//! rid of what GitHub's page would not show, where instructions hide.
+//! person asks for it (`--outside`). Every body is quoted, line by line, from
+//! the text GitHub renders (`bodyText`), as raw Markdown hides instructions in
+//! HTML comments, link definitions, and attributes no reader sees.
 
 use crate::chat::pull_requests::{Error, Result};
 use serde::Serialize;
@@ -23,11 +24,11 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      comments(last: 50) { totalCount nodes { ...on IssueComment { url createdAt body authorAssociation author { __typename login } } } }
-      reviews(last: 50) { totalCount nodes { url createdAt state body authorAssociation author { __typename login } } }
+      comments(last: 50) { totalCount nodes { ...on IssueComment { url createdAt bodyText authorAssociation author { __typename login } } } }
+      reviews(last: 50) { totalCount nodes { url createdAt state bodyText authorAssociation author { __typename login } } }
       reviewThreads(last: 50) { totalCount nodes {
         isResolved path line
-        comments(last: 10) { totalCount nodes { url createdAt body authorAssociation author { __typename login } } }
+        comments(last: 10) { totalCount nodes { url createdAt bodyText authorAssociation author { __typename login } } }
       } }
     }
   }
@@ -85,7 +86,7 @@ pub(super) fn read(url: &str, outside: bool) -> Result<(PullRequest, Comments)> 
         .arg(format!("query={QUERY}"))
         .arg("--jq")
         .arg(format!(
-            "(.. | objects | select(has(\"body\")) | .body) |= .[:{}]",
+            "(.. | objects | select(has(\"bodyText\")) | .bodyText) |= .[:{}]",
             MAX_BODY + 1
         ))
         .arg("-f")
@@ -122,7 +123,7 @@ fn parse(answer: &Value, outside: bool) -> Option<Comments> {
     };
     for (list, kind) in [("comments", "comment"), ("reviews", "review")] {
         for node in found.nodes(pull.get(list)) {
-            found.take(node, kind, None, viewer);
+            found.take(node, kind, None, author(node, viewer));
         }
     }
     for thread in found.nodes(pull.get("reviewThreads")) {
@@ -130,8 +131,15 @@ fn parse(answer: &Value, outside: bool) -> Option<Comments> {
             found.resolved_threads += 1;
             continue;
         }
-        for node in found.nodes(thread.get("comments")) {
-            found.take(node, "code", Some(thread), viewer);
+        let nodes = found.nodes(thread.get("comments"));
+        let total = thread
+            .pointer("/comments/totalCount")
+            .and_then(Value::as_u64);
+        let whole = total.is_some_and(|total| total <= nodes.len() as u64);
+        let mut authors: Vec<_> = nodes.iter().map(|node| author(node, viewer)).collect();
+        PullAuthor::in_thread(&mut authors, whole);
+        for (node, by) in nodes.iter().zip(authors) {
+            found.take(node, "code", Some(thread), by);
         }
     }
     // GitHub writes every time alike, so they order as text.
@@ -153,6 +161,17 @@ fn parse(answer: &Value, outside: bool) -> Option<Comments> {
     Some(found)
 }
 
+/// Who wrote `node`, for the account `viewer`.
+fn author(node: &Value, viewer: Option<&str>) -> PullAuthor {
+    let text = |field: &str| node.pointer(field).and_then(Value::as_str);
+    PullAuthor::of(
+        text("/author/__typename"),
+        text("/author/login"),
+        text("/authorAssociation"),
+        viewer,
+    )
+}
+
 impl Comments {
     /// The nodes of `connection`, noting when it has more.
     fn nodes<'a>(&mut self, connection: Option<&'a Value>) -> &'a [Value] {
@@ -166,32 +185,21 @@ impl Comments {
         nodes
     }
 
-    fn take(
-        &mut self,
-        node: &Value,
-        kind: &'static str,
-        thread: Option<&Value>,
-        viewer: Option<&str>,
-    ) {
+    fn take(&mut self, node: &Value, kind: &'static str, thread: Option<&Value>, by: PullAuthor) {
         let text = |field: &str| node.pointer(field).and_then(Value::as_str);
         let verdict = match text("/state") {
             Some("APPROVED") => Some("approved"),
             Some("CHANGES_REQUESTED") => Some("changes requested"),
             _ => None,
         };
-        let written = text("/body").unwrap_or_default();
+        let written = text("/bodyText").unwrap_or_default();
         // A review of code lines alone has no words of its own.
         if written.trim().is_empty() && verdict.is_none() {
             return;
         }
-        let author = match PullAuthor::of(
-            text("/author/__typename"),
-            text("/author/login"),
-            text("/authorAssociation"),
-            viewer,
-        ) {
+        let author = match by {
             PullAuthor::Own => "the account gh is signed in as",
-            PullAuthor::Trusted(who) => who,
+            PullAuthor::Trusted(who) | PullAuthor::Bot(who) => who,
             PullAuthor::Outside => OUTSIDER,
         };
         if (author == OUTSIDER) != self.outside {
@@ -268,22 +276,13 @@ impl Comments {
     }
 }
 
-const OUTSIDER: &str = "someone outside the project";
+const OUTSIDER: &str = "someone outside the project, or a bot answering one";
 
-/// `text` as GitHub's page shows it: without HTML comments or characters
-/// that are invisible or reorder others, each run of them noted.
+/// `text` without characters that are invisible or reorder others.
 fn visible(text: &str) -> String {
-    let mut shown = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, hidden)) = rest.split_once("<!--") {
-        shown.push_str(before);
-        shown.push_str("[hidden text removed]");
-        rest = hidden.split_once("-->").map_or("", |(_, after)| after);
-    }
-    shown.push_str(rest);
     // Lone carriage returns would start a line that is not quoted.
-    let shown = shown.replace("\r\n", "\n").replace('\r', "\n");
-    shown.chars().filter(|c| shows(*c)).collect()
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    text.chars().filter(|c| shows(*c)).collect()
 }
 
 #[cfg(test)]

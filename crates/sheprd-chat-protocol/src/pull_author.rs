@@ -11,8 +11,10 @@ use crate::nudge::by_greptile;
 pub enum PullAuthor {
     /// The account `gh` is signed in as, which the agent writes with too.
     Own,
-    /// Someone the project let in, or a review bot, in fixed words.
+    /// Someone the project let in, in fixed words.
     Trusted(&'static str),
+    /// A known review bot, by its product's name.
+    Bot(&'static str),
     /// Anyone else, a deleted account and an unknown bot too.
     Outside,
 }
@@ -52,15 +54,30 @@ impl PullAuthor {
                 Some("COLLABORATOR") => Self::Trusted("a collaborator"),
                 _ => Self::Outside,
             },
-            Some("Bot") if by_greptile(kind, Some(login)) => Self::Trusted("Greptile"),
+            Some("Bot") if by_greptile(kind, Some(login)) => Self::Bot("Greptile"),
             Some("Bot") => {
                 let login = login.strip_suffix("[bot]").unwrap_or(login);
                 REVIEW_BOTS
                     .iter()
                     .find(|(known, _)| *known == login)
-                    .map_or(Self::Outside, |(_, name)| Self::Trusted(name))
+                    .map_or(Self::Outside, |(_, name)| Self::Bot(name))
             }
             _ => Self::Outside,
+        }
+    }
+
+    /// The authors of one thread, oldest first, as far as each may be
+    /// trusted there: a bot answers whoever writes to it, so after someone
+    /// from outside its words may be theirs. `whole` is whether the thread
+    /// has no earlier comments than these, which may be an outsider's.
+    pub fn in_thread(authors: &mut [Self], whole: bool) {
+        let mut outsider = !whole;
+        for author in authors {
+            match author {
+                Self::Outside => outsider = true,
+                Self::Bot(_) if outsider => *author = Self::Outside,
+                Self::Own | Self::Trusted(_) | Self::Bot(_) => {}
+            }
         }
     }
 }

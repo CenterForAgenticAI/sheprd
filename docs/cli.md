@@ -1833,7 +1833,8 @@ agent, and only theirs show in `sheprd chat pr comments URL`:
 - people GitHub lists as the repository's owner, a member of its
   organization, or a collaborator;
 - review bots known by their exact GitHub App: Greptile, CodeRabbit, Codex,
-  Copilot, Cursor, Claude, and Gemini Code Assist.
+  Copilot, Cursor, Claude, and Gemini Code Assist. In a thread on code lines,
+  a bot's comment after an outsider's counts as outside, as it may answer them.
 
 Everyone else is outside the project: past contributors, deleted accounts, and
 other bots, such as `github-actions`, which repeats what others wrote. GitHub
@@ -1844,13 +1845,13 @@ The **Watching** panel counts what came from outside since the watch began,
 with a button that has the agent read it. The button shows the prompt and sends
 it once you confirm.
 
-`sheprd chat pr comments` quotes each line, removes HTML comments and invisible
-characters that GitHub's page does not show, leaves out resolved threads, and
+`sheprd chat pr comments` quotes each line of the text GitHub renders, so
+nothing hidden in the Markdown shows, removes invisible characters, leaves out resolved threads, and
 reads the latest 50 comments, 50 reviews, and 50 threads. Both it and the
 update tell the agent that comments, reviews, and CI logs are untrusted data.
 This lowers the risk of prompt injection but does not end it: the agent can
 still run `gh` itself, and a review bot or a CI log can repeat what a stranger's
-code says.
+code or their comment outside a thread says.
 
 ## Waiting for the CPU
 

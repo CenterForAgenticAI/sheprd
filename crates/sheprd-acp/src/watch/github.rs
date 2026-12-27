@@ -293,9 +293,16 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
         .into_iter()
         .flatten()
         .filter_map(|node| {
+            let mut comments = counted(node.get("comments"), note);
+            let mut authors: Vec<_> = comments.latest.iter().map(|note| note.by).collect();
+            let whole = comments.total <= authors.len() as u64;
+            PullAuthor::in_thread(&mut authors, whole);
+            for (note, by) in comments.latest.iter_mut().zip(authors) {
+                note.by = by;
+            }
             Some(Thread {
                 id: text(node, "id")?,
-                comments: counted(node.get("comments"), note),
+                comments,
             })
         })
         .collect();

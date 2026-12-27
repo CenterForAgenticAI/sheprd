@@ -44,7 +44,7 @@ fn snapshot(head: &str, checks: Vec<Check>) -> Snapshot {
     }
 }
 
-const GREPTILE: PullAuthor = PullAuthor::Trusted("Greptile");
+const GREPTILE: PullAuthor = PullAuthor::Bot("Greptile");
 
 /// `total` comments, the latest by `latest`, oldest first.
 fn notes(total: u64, latest: &[PullAuthor]) -> Counted {
