@@ -1,10 +1,11 @@
 //! Settings > MCP: asking where a client secret may go before it is sent.
 use super::*;
-use crate::settings_window::gateway::{Place, Task};
+use crate::settings_window::gateway::{PhoneSignIn, Place, Task};
 use sheprd_mcp::{
     client::oauth::{ClientAuth, SecretAddress},
-    gateway::{App as OauthApp, Auth, Record, Server},
+    gateway::{App as OauthApp, Auth, Record, Server, review::Stage},
 };
+use std::{sync::mpsc, time::Duration};
 
 fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
@@ -137,4 +138,33 @@ fn a_browser_on_another_host_is_pointed_out(cx: &mut TestAppContext) {
     });
     draw(cx);
     assert!(cx.debug_bounds("mcp-address").is_none());
+}
+
+#[gpui::test]
+fn a_phone_waits_for_the_answer_and_hears_when_there_is_none(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    let asked = record(Auth::Oauth);
+    let (send, heard) = mpsc::channel();
+    let phone = PhoneSignIn::with(asked.id, move |stage| {
+        let _ = send.send(stage);
+    });
+    for step in [
+        Task::Login(asked.clone()),
+        Task::Address(asked.clone()),
+        Task::Confirm(asked.clone(), "https://login.example.org/token".into()),
+    ] {
+        assert!(phone.goes_on(&step));
+    }
+    for other in [Task::Load, Task::Login(record(Auth::Oauth))] {
+        assert!(!phone.goes_on(&other));
+    }
+    show(&view, &asked, None, 960., cx);
+    view.update(cx, |view, _| view.gateway.phone_sign_in = Some(phone));
+    assert!(heard.try_recv().is_err(), "the question is still open");
+    let cancel = cx.debug_bounds("mcp-address-cancel").unwrap();
+    cx.simulate_click(cancel.center(), Default::default());
+    let stage = heard.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(stage == Stage::Failed);
+    // Only once.
+    assert!(heard.recv_timeout(Duration::from_secs(10)).is_err());
 }

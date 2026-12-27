@@ -115,6 +115,7 @@ impl SettingsWindow {
                         cx,
                         |v, c| {
                             v.gateway.address = None;
+                            v.gateway.phone_sign_in = None;
                             c.notify();
                         },
                     ),

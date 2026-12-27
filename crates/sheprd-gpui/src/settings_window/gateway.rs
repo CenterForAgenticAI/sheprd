@@ -3,10 +3,13 @@ mod address;
 pub(super) mod auth;
 pub(super) mod callback;
 pub(super) mod form;
+mod phone;
 mod render;
 mod render_auth;
 mod render_form;
 mod render_server;
+
+pub(super) use phone::PhoneSignIn;
 
 use super::SettingsWindow;
 use crate::{
@@ -48,6 +51,8 @@ pub(super) struct Page {
     pub(super) needs_address: BTreeSet<uuid::Uuid>,
     /// The address one of them named, waiting for the person's answer.
     pub(super) address: Option<(Record, SecretAddress)>,
+    /// The phone whose sign-in waits for that answer.
+    pub(super) phone_sign_in: Option<PhoneSignIn>,
     /// The server whose last sign-in found its callback port in use.
     pub(super) busy_port: Option<uuid::Uuid>,
     pub(super) connections: sheprd_mcp::gateway::Connections,
@@ -392,6 +397,9 @@ impl SettingsWindow {
         }
         let task = self.gateway.ask_first(task);
         self.gateway.address = None;
+        // Anything else ends the phone's sign-in along with the question.
+        let held = self.gateway.phone_sign_in.take();
+        let mut phone = held.filter(|phone| phone.goes_on(&task));
         // A finished sign-in is worth little until the server answers.
         let login = match &task {
             Task::Login(r) => Some(r.id),
@@ -414,7 +422,6 @@ impl SettingsWindow {
         }
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let mut browser_review = None;
             let mut in_browser = false;
             // Set when a sign-in stopped before sending the client secret.
             let mut unconfirmed = None;
@@ -429,7 +436,7 @@ impl SettingsWindow {
                         })
                         .await?;
                     if let Some(record) = outcome {
-                        browser_review = Some(item);
+                        phone = Some(PhoneSignIn::new(record.id, item));
                         Task::Login(record)
                     } else {
                         Task::Load
@@ -438,7 +445,7 @@ impl SettingsWindow {
                     task
                 };
                 if let Task::Login(r) = task {
-                    let phone = browser_review.clone();
+                    let opened = phone.as_ref().map(PhoneSignIn::browser);
                     let page = callback::return_page(&r);
                     let record = r.clone();
                     let started = cx
@@ -446,8 +453,8 @@ impl SettingsWindow {
                         .spawn(async move {
                             let config = Config::local()?;
                             let pending = config.start_sign_in(&record)?.with_return_page(page);
-                            if let Some(item) = phone {
-                                item.report(&config, Stage::Browser);
+                            if let Some(opened) = opened {
+                                opened();
                             }
                             Ok::<_, Error>((config, pending))
                         })
@@ -484,18 +491,17 @@ impl SettingsWindow {
                 }
             }
             .await;
-            if let Some(item) = browser_review {
+            // The person still has to answer, or just did.
+            let asking = unconfirmed.is_some()
+                || matches!(&result, Ok(data) if data.address.is_some() || data.confirmed.is_some());
+            if let Some(phone) = phone.take_if(|_| !asking) {
                 let stage = if result.is_ok() {
                     Stage::Completed
                 } else {
                     Stage::Failed
                 };
                 cx.background_executor()
-                    .spawn(async move {
-                        if let Ok(c) = Config::local() {
-                            item.report(&c, stage)
-                        }
-                    })
+                    .spawn(async move { phone.finish(stage) })
                     .await;
             }
             let shown = this.update(cx, |view, cx| {
@@ -505,6 +511,7 @@ impl SettingsWindow {
                 state.busy = false;
                 state.cancel = None;
                 state.status = None;
+                state.phone_sign_in = phone;
                 match result {
                     Ok(data) => {
                         state.phone = data.phone;
