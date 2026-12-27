@@ -14,6 +14,7 @@ the same GitHub sign-in as this script.
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
+import difflib
 import json
 import os
 from pathlib import Path
@@ -55,7 +56,7 @@ WEAKENING = re.compile(
     r"#!?\[\s*(?:ignore|cfg|cfg_attr|should_panic|path|allow|expect)\b|\bcfg!\s*\(|\bcatch_unwind\b"
     r"|\bXCTSkip\w*|\bXCTExpectFailure\b|\bwithKnownIssue\b|\.disabled\(|\.enabled\(|^\s*#if\b"
     r"|@Ignore\b|@Disabled\b|\bassum(?:e|ing)\w*\s*[({]|\bretr(?:y|ies)\b"
-    r"|\breturn\s*(?:;|$|\})|/\*|\bprocess::exit\b|\bexit\(",
+    r"|\breturn\b|/\*|\bprocess::exit\b|\bexit\(",
     re.IGNORECASE,
 )
 
@@ -97,9 +98,18 @@ def state_file():
 # What may merge without a person.
 
 def code_lines(text):
-    """The lines that do something, without indentation or line comments."""
-    lines = (re.sub(r"(?:^|\s)//.*", "", line).strip() for line in text.splitlines())
-    return [line for line in lines if line]
+    """The lines that do something, without indentation or lines that are comments.
+
+    A comment after code stays: telling it from a `//` in a string takes a parser.
+    """
+    lines = (line.strip() for line in text.splitlines())
+    return [line for line in lines if line and not line.startswith("//")]
+
+
+def inserted(old, new):
+    """The lines `new` adds, in place: one moved to another test is added there."""
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    return [line for tag, _, _, start, end in matcher.get_opcodes() if tag != "equal" for line in new[start:end]]
 
 
 def checks(lines):
@@ -134,14 +144,17 @@ def file_reasons(path, before, after):
     new = code_lines(after)
     old = code_lines(before or "")
     reasons = []
-    added = Counter(new) - Counter(old)
-    if weak := next((line for line in added if WEAKENING.search(line)), None):
+    if weak := next((line for line in inserted(old, new) if WEAKENING.search(line)), None):
         reasons.append(f"{path} may skip or loosen a test: `{weak[:120]}`")
     gone = Counter(FUNCTION.findall("\n".join(old))) - Counter(FUNCTION.findall("\n".join(new)))
     if gone:
         reasons.append(f"{path} no longer has `{next(iter(gone))}`")
     if len(TEST_MARK.findall("\n".join(new))) < len(TEST_MARK.findall("\n".join(old))):
         reasons.append(f"{path} has fewer tests")
+    # Attributes carry a test's cases and the values they expect.
+    attributes = Counter(line for line in old if line.startswith(("#[", "@"))) - Counter(new)
+    if attributes:
+        reasons.append(f"{path} changes or removes `{next(iter(attributes))[:120]}`")
     if changed := checks(old) - checks(new):
         reasons.append(f"{path} changes or removes a check: `{next(iter(changed))[:120]}`")
     return reasons

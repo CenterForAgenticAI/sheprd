@@ -25,15 +25,17 @@ Only a commit whose every check passed, and only when, against `main`:
 - every file is a Rust, Swift or Kotlin test file, added or modified: no
   fixtures, scripts, workflows, or test runner settings;
 - no function or test is gone, and every existing check is still there as it
-  was, including the value it expects;
+  was, including a value written in it, and every attribute, such as a case;
 - nothing added can skip a test: `#[ignore]`, `#[cfg]`, `#[should_panic]`,
-  `XCTSkip`, `@Ignore`, retries, an early `return`, and the like;
+  `XCTSkip`, `@Ignore`, retries, any `return`, and the like, even when
+  moved from another test;
 - it changes at most 10 files and 400 lines.
 
 So a test given a longer limit in its setup merges, and one whose assertion
 got a longer limit waits for you. The pull request says why it waits. The rule
 reads text, so it catches mistakes, not an agent set on hiding something: a
-changed helper can still weaken the checks that use it. Ask it about any change with
+changed helper, or a changed variable that an unchanged check compares with, can
+still weaken that check. Ask it about any change with
 `python3 scripts/main-fix.py review BASE HEAD`.
 
 The script merges the exact commit it checked, as the `gh` user. GitHub's

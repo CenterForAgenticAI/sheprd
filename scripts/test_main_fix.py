@@ -99,6 +99,31 @@ class ReviewTest(unittest.TestCase):
                 self.assert_held(self.reasons(text=added + BEFORE), "skip or loosen")
         self.assert_held(self.reasons(text=BEFORE.replace("    let", "    return;\n    let")), "skip or loosen")
 
+    def test_an_early_return_of_a_value_or_a_label_waits(self):
+        for early in ("return Ok(());", "return@runTest", "if slow() { return; }"):
+            with self.subTest(early):
+                self.assert_held(self.reasons(text=BEFORE.replace("    let", f"    {early}\n    let")), "skip or loosen")
+
+    def test_a_return_behind_a_string_with_slashes_waits(self):
+        hidden = '    let _ = " // "; return;\n    let'
+        self.assert_held(self.reasons(text=BEFORE.replace("    let", hidden)), "skip or loosen")
+
+    def test_a_check_cut_off_behind_a_comment_waits(self):
+        cut = BEFORE.replace("    assert_eq!(", "    wait(1); // assert_eq!(")
+        self.assert_held(self.reasons(text=cut), "a check")
+
+    def test_a_skip_moved_from_one_test_to_another_waits(self):
+        other = BEFORE.replace("waits", "other")
+        self.write(TESTS, "#[ignore]\n" + BEFORE + other)
+        self.base = self.commit()
+        self.assert_held(self.reasons(text=BEFORE + "#[ignore]\n" + other), "skip or loosen")
+
+    def test_changed_cases_wait(self):
+        cases = BEFORE.replace("#[test]", "#[rstest]\n#[case(1, 3)]")
+        self.write(TESTS, cases)
+        self.base = self.commit()
+        self.assert_held(self.reasons(text=cases.replace("(1, 3)", "(1, 4)")), "changes or removes `#[case")
+
     def test_a_deleted_moved_or_linked_test_waits(self):
         (self.root / TESTS).unlink()
         self.assert_held(self.reasons(), "deleted")
