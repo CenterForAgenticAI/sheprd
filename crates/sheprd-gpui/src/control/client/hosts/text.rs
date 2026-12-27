@@ -9,6 +9,9 @@ use crate::control::protocol::{
 };
 use std::fmt::Write as _;
 
+mod calls;
+pub(super) use calls::calls;
+
 pub(super) fn pr(pr: &PrInfo) -> String {
     let mut text = format!("#{} {}\n", pr.number, pr.title);
     let _ = writeln!(

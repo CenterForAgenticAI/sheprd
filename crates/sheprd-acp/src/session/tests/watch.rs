@@ -27,9 +27,9 @@ fn checks(outcome: &CheckOutcome) -> Snapshot {
 fn watching(outcome: &Arc<Mutex<CheckOutcome>>) -> Harness {
     let mut harness = ready();
     let outcome = Arc::clone(outcome);
-    harness.session.watches = Watches::new(Arc::new(move |_: &PullRequest, _: &Path| {
-        Ok(checks(&outcome.lock().unwrap()))
-    }));
+    harness.session.watches = Watches::new(Arc::new(
+        move |_: &PullRequest, _: &Path, _: Option<&[String]>| Ok(checks(&outcome.lock().unwrap())),
+    ));
     harness
 }
 
@@ -96,6 +96,34 @@ fn a_pull_request_the_agent_opens_is_watched_and_its_failure_wakes_it() {
     );
     let transcript = harness.transcript();
     assert_eq!(transcript.briefs.len(), 1, "marked as not the person's");
+}
+
+#[test]
+fn a_comment_of_the_agents_is_looked_for_an_answer_to_sooner() {
+    let outcome = Arc::new(Mutex::new(CheckOutcome::Passed));
+    let mut harness = watching(&outcome);
+    create_call(&mut harness);
+    // Long after it was opened, with its checks done, looks are far apart.
+    let quiet = Instant::now() + Duration::from_secs(60 * 60);
+    let slow = quiet + Duration::from_secs(120);
+    for _ in 0..1000 {
+        harness.session.tick(quiet);
+        if harness.session.watches.deadline() == Some(slow) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(harness.session.watches.deadline(), Some(slow));
+    harness.update(json!({
+        "sessionUpdate": "tool_call", "toolCallId": "comment",
+        "title": "`gh pr comment 9 -R o/r --body '@greptileai review'`",
+        "kind": "execute", "status": "completed",
+        "content": [{"type": "content", "content": {"type": "text",
+            "text": "https://github.com/o/r/pull/9#issuecomment-1"}}],
+    }));
+    let next = harness.session.watches.deadline().unwrap();
+    assert!(next <= Instant::now() + Duration::from_secs(20));
+    assert_eq!(harness.session.watches.listed().len(), 1);
 }
 
 #[test]

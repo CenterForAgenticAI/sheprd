@@ -58,6 +58,7 @@ pub use {
 /// The host Teleport, fan-out, and dispatch script for an endpoint, if they
 /// can: each drives the endpoint's session through `herdr_cli`, which cannot
 /// reach a development session.
+#[track_caller]
 pub fn host_for(target: &sheprd_client::ConnectTarget) -> error::Result<Host> {
     let host = Host::new(target)?;
     if !host.scripts_herdr() {

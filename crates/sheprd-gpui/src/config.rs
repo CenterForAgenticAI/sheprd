@@ -51,6 +51,7 @@ mod padding;
 mod power;
 pub(crate) mod preferences;
 mod project_size;
+mod prometheus;
 #[cfg(feature = "reviews")]
 mod reviews;
 pub(crate) use sheprd_remote_control::app::config as remote;
@@ -133,6 +134,7 @@ pub use padding::Padding;
 pub(crate) use padding::{Axis, MAX_PADDING, Side, Sides};
 pub use power::{Power, StillMotion};
 pub(crate) use project_size::{Band, MAX_MB, ProjectSizeScale};
+pub use prometheus::PrometheusConfig;
 pub use remote::RemoteConfig;
 pub(crate) use scrollbar::{ScrollbarGrabWidth, ScrollbarWidth};
 use serde::Deserialize;
@@ -306,6 +308,8 @@ pub struct Config {
     pub(crate) pane_keys: PaneKeys,
     pub power: Power,
     pub project_size: ProjectSizeScale,
+    /// Where `features.prometheus` serves its metrics.
+    pub prometheus: PrometheusConfig,
     pub(crate) px0: crate::px0::Config,
     /// Record each connected host's CPU and memory for the 90 days of history
     /// the Usage section's Machines page shows, keeping hosts sampled even
@@ -514,6 +518,7 @@ impl Default for Config {
             pane_keys: PaneKeys::new(),
             power: Power::default(),
             project_size: ProjectSizeScale::default(),
+            prometheus: PrometheusConfig::default(),
             px0: crate::px0::Config::default(),
             record_capacity: true,
             remote: RemoteConfig::default(),
@@ -947,6 +952,7 @@ impl Config {
         crate::link_handlers::validate_plugins(&settings.link_plugins)?;
         config.link_plugins = settings.link_plugins;
         config.locks = settings.locks.resolved();
+        config.prometheus = settings.prometheus;
         config.machine = settings.machine;
         config.code = settings.code;
         settings.px0.check()?;

@@ -22,6 +22,8 @@ pub(crate) struct Snapshot {
     pub decision: Option<String>,
     pub reviews: Counted,
     pub comments: Counted,
+    /// Greptile's comments, which it edits when it reviews again.
+    pub summaries: Vec<Summary>,
     /// The latest review threads, for replies on code lines.
     pub threads: Vec<Thread>,
     /// The checks of the head commit.
@@ -47,6 +49,17 @@ pub(crate) struct Counted {
     /// The latest few, such as `a person (approved)`, or `None` for the
     /// watching account's own.
     pub latest: Vec<Option<&'static str>>,
+}
+
+/// A comment of Greptile's on the pull request.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Summary {
+    /// GitHub's id for it.
+    pub id: String,
+    /// When it was last edited, as GitHub writes it, only ever compared.
+    pub edited: Option<String>,
+    /// The confidence it gives, out of 5.
+    pub score: Option<u8>,
 }
 
 /// A review thread on code lines.
@@ -98,6 +111,11 @@ pub(crate) enum Event {
     Reviews(Vec<&'static str>),
     /// New comments, each by whom.
     Comments(Vec<&'static str>),
+    /// Greptile edited a comment it had already posted, with the
+    /// confidence it now gives.
+    SummaryEdited(Option<u8>),
+    /// The confidence a new comment of Greptile's gives, out of 5.
+    Scored(u8),
     /// New comments on code lines by others.
     Replies(u64),
     Conflicts,
@@ -148,6 +166,11 @@ impl Event {
             Self::Decision(decision) => format!("Review decision is now {decision}."),
             Self::Reviews(by) => format!("New review from {}.", people(by)),
             Self::Comments(by) => format!("New comment from {}.", people(by)),
+            Self::SummaryEdited(None) => "A review bot updated its comment.".to_owned(),
+            Self::SummaryEdited(Some(score)) => {
+                format!("A review bot updated its comment: confidence {score}/5.")
+            }
+            Self::Scored(score) => format!("A review bot gave confidence {score}/5."),
             Self::Replies(1) => "A new comment on its code lines.".to_owned(),
             Self::Replies(count) => format!("{count} new comments on its code lines."),
             Self::Conflicts => "It now conflicts with its base branch.".to_owned(),
@@ -240,6 +263,7 @@ impl Tracker {
         if !comments.is_empty() {
             events.push(Event::Comments(comments));
         }
+        events.extend(summaries(&old.summaries, &new.summaries));
         let replies = replies(&old.threads, &new.threads);
         if replies > 0 {
             events.push(Event::Replies(replies));
@@ -301,6 +325,26 @@ fn fresh(old: &Counted, new: &Counted) -> Vec<&'static str> {
     let added = usize::try_from(added).unwrap_or(usize::MAX);
     let start = new.latest.len().saturating_sub(added);
     new.latest[start..].iter().flatten().copied().collect()
+}
+
+/// What Greptile's comments say anew: one line for all it edited since
+/// `old`, and the confidence of one `old` did not know, whose posting is
+/// told as any comment's.
+fn summaries(old: &[Summary], new: &[Summary]) -> Vec<Event> {
+    let mut edited = false;
+    let (mut now, mut first) = (None, None);
+    for summary in new {
+        match old.iter().find(|known| known.id == summary.id) {
+            Some(known) if summary.edited.is_some() && known.edited != summary.edited => {
+                edited = true;
+                now = now.or(summary.score);
+            }
+            Some(_) => {}
+            None => first = first.or(summary.score),
+        }
+    }
+    let edited = edited.then_some(Event::SummaryEdited(now));
+    edited.into_iter().chain(first.map(Event::Scored)).collect()
 }
 
 /// Comments on code lines added since `old` to threads whose last comment

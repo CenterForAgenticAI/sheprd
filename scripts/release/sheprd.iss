@@ -108,6 +108,7 @@ ShowLanguageDialog=auto
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl,installer\en-US.isl"
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl,installer\ko.isl"
+Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl,installer\ru.isl"
 
 [Tasks]
 Name: "addtopath"; Description: "{cm:AddToPath}"

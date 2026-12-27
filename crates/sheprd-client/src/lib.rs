@@ -50,6 +50,7 @@ pub mod scrollback;
 mod session;
 pub mod sessions;
 pub mod settings_files;
+pub mod signals;
 pub mod sql_log;
 pub mod ssh;
 pub mod state_migration;
@@ -104,17 +105,19 @@ pub use process::CREATE_NO_WINDOW;
 pub use process::{new_command, seal_commands};
 pub use remote_host::RemoteHost;
 pub use script::{
-    ScriptHost, ScriptLimits, quoted_line, run_script, run_script_command, shell_quote,
+    ScriptHost, ScriptLimits, quoted_line, run_script, run_script_command, run_script_from,
+    shell_quote,
 };
 pub use sessions::{
     LocalSession, RemoteSession, SessionState, delete_local_session, delete_remote_session,
     list_local_sessions, list_remote_sessions, list_running_sessions_in,
 };
+pub use ssh::calls::{CallCount as SshCallCount, Origin as SshOrigin, snapshot as ssh_calls};
 pub use ssh::mux::{Lane as SshLane, forget_failures as forget_ssh_failures};
 pub use ssh::{
     Bridge, SshChannel, connect_command, powershell_command, remote_socket, rides_own_master,
     script_command, serve_command, shared_generation, shared_script_command,
-    shared_script_command_until,
+    shared_script_command_from, shared_script_command_until,
 };
 pub use ssh::{
     Destination, FORWARD_READY, HostKeyFingerprint, HostKeyProof, HostKeyScan, HostKeys, HostProbe,

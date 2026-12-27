@@ -153,6 +153,10 @@ chat-prompt-too-long = The prompt is longer than the agent accepts
 chat-select-less = Select less text to copy
 # $error is why the chat could not start.
 chat-start-failed = The chat did not start: { $error }
+# Shown with a Retry button when a new chat's tab shows no chat after a while. $agent is the agent's name.
+chat-start-silent = { $agent } did not start
+chat-start-silent-detail = No chat appeared in its tab. Retry opens a new tab.
+chat-start-retry = Retry
 # $error is why the terminal agent did not move into a chat.
 chat-convert-failed = The agent did not move into a chat: { $error }
 

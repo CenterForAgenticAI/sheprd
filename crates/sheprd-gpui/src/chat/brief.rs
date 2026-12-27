@@ -18,7 +18,7 @@ pub(crate) use error::Error;
 pub(crate) use remote::{Copy, stage};
 
 use sheprd_chat_protocol::Agent;
-use std::{io::Write as _, path::PathBuf};
+use std::{io::Write as _, path::PathBuf, sync::Arc};
 
 /// The option that names the brief's file to `sheprd-acp`.
 pub(crate) const FILE_OPTION: &str = "--brief-file";
@@ -26,11 +26,23 @@ pub(crate) const FILE_OPTION: &str = "--brief-file";
 /// The variable a Herdr tab's typed line reads the brief's file from.
 pub(crate) const FILE_ENV: &str = "SHEPRD_BRIEF_FILE";
 
+/// What a brief's file holds, kept for a retry: the program that read the
+/// file deleted it, even when its chat never showed. Never printed.
+#[derive(Clone, Default, Eq, PartialEq)]
+pub(crate) struct Text(Arc<[u8]>);
+
+impl std::fmt::Debug for Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Text({} bytes)", self.0.len())
+    }
+}
+
 /// A brief written to its file, for the chat about to start.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Brief {
     /// The private file holding it, which `sheprd-acp` deletes once read.
     pub(crate) file: PathBuf,
+    pub(in crate::chat) text: Text,
     /// The agent of the chat that asked, when it is one.
     pub(crate) from: Option<Agent>,
     pub(crate) endpoint: sheprd_chat_protocol::EndpointId,
@@ -57,6 +69,40 @@ impl Brief {
     }
 
     fn keep(text: &[u8], from: Option<Agent>, find: bool) -> Result<Self, Error> {
+        Ok(Self {
+            file: Self::create(text, find)?,
+            text: Text(text.into()),
+            from,
+            endpoint: sheprd_chat_protocol::EndpointId::random(),
+            parent: None,
+            copy: None,
+            find,
+            no_push: false,
+        })
+    }
+
+    /// The same brief in a new file, for a chat started again on `target`,
+    /// copied there when that is another host. Its earlier files go first, so
+    /// the first chat cannot start on it too, however late. Blocking.
+    pub(crate) fn again(
+        &self,
+        target: &sheprd_client::ConnectTarget,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, Error> {
+        self.remove();
+        let fresh = Self {
+            file: Self::create(&self.text.0, self.find)?,
+            copy: None,
+            ..self.clone()
+        };
+        if !target.is_remote() {
+            return Ok(fresh);
+        }
+        stage(&fresh, target, cancelled).inspect_err(|_| fresh.remove())
+    }
+
+    /// A new private file holding `text`.
+    fn create(text: &[u8], find: bool) -> Result<PathBuf, Error> {
         let mut file = tempfile::Builder::new()
             .prefix(if find {
                 "sheprd-find-"
@@ -69,15 +115,7 @@ impl Brief {
         file.write_all(text).map_err(Error::Write)?;
         file.as_file().sync_all().map_err(Error::Write)?;
         let (_, file) = file.keep().map_err(|error| Error::Keep(error.error))?;
-        Ok(Self {
-            file,
-            from,
-            endpoint: sheprd_chat_protocol::EndpointId::random(),
-            parent: None,
-            copy: None,
-            find,
-            no_push: false,
-        })
+        Ok(file)
     }
 
     /// Whether a chat on `target` can read this brief: its file is on this
@@ -117,6 +155,11 @@ impl Brief {
     /// on another host. Blocking.
     pub(crate) fn discard(&self) {
         self.report_launch(None);
+        self.remove();
+    }
+
+    /// Deletes its file, and its copy on another host. Blocking.
+    pub(in crate::chat) fn remove(&self) {
         if let Some(copy) = &self.copy {
             copy.remove();
         }
@@ -189,11 +232,11 @@ impl Brief {
 /// with its copy on another host, when dropped, unless the start hands it
 /// to the program ([`Self::keep`]).
 #[derive(Debug)]
-pub(crate) struct Unread(Option<Brief>);
+pub(crate) struct Unread(Option<Box<Brief>>);
 
 impl Unread {
     pub(crate) fn new(brief: Brief) -> Self {
-        Self(Some(brief))
+        Self(Some(Box::new(brief)))
     }
 
     /// The program started and reads it now; it deletes the file itself.

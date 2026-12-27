@@ -24,6 +24,7 @@ fn the_program_is_told_the_file_and_who_wrote_it() {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
         find: false,
+        text: Default::default(),
         no_push: false,
         copy: None,
         file: PathBuf::from("/tmp/b.md"),
@@ -64,6 +65,7 @@ fn a_typed_line_reads_the_file_from_the_environment() {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
         find: false,
+        text: Default::default(),
         no_push: false,
         copy: None,
         file: PathBuf::from("/a path/with 'quotes'.md"),
@@ -105,6 +107,7 @@ fn a_brief_is_not_copied_to_this_machine_or_twice() {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
         find: false,
+        text: Default::default(),
         no_push: false,
         copy: None,
         file: PathBuf::from("/tmp/b.md"),
@@ -160,4 +163,25 @@ fn chat_push_mute_reaches_local_and_remote_programs() {
     assert!(brief.remote_words().starts_with("--muted-brief-file "));
     assert!(brief.line_words().starts_with("--muted-brief-file "));
     brief.discard();
+}
+
+/// A retry's brief is the same text for the same chat, whether or not the
+/// first program already read and deleted its file.
+#[test]
+fn a_brief_written_again_replaces_its_file() {
+    let local = sheprd_client::ConnectTarget::Local;
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let unread = Brief::write("do the task", Some(Agent::Claude)).unwrap();
+    let again = unread.again(&local, &stop).unwrap();
+    assert!(
+        !unread.file.exists(),
+        "a late first chat must not start on it"
+    );
+    std::fs::remove_file(&again.file).unwrap();
+    let third = again.again(&local, &stop).unwrap();
+    assert_eq!(std::fs::read(&third.file).unwrap(), b"do the task");
+    assert_eq!(third.endpoint, unread.endpoint);
+    assert_eq!(third.from, Some(Agent::Claude));
+    assert!(!format!("{third:?}").contains("do the task"));
+    std::fs::remove_file(&third.file).unwrap();
 }

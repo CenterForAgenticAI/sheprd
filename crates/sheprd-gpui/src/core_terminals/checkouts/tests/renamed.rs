@@ -101,12 +101,21 @@ fn reported_key_changes_only_after_the_original_checkout_disappears() {
             .clone_from(&old_key);
     }
     let target = sheprd_client::ConnectTarget::Local;
-    let answers = probe_folders(&target, folders.clone());
-    let resolve = || super::super::renamed::resolve(&target, &answers, Some(&snapshot));
+    let deadline = Instant::now() + 4 * HOST_DEADLINE;
+    let (answers, _) = probe_folders(&target, folders.clone(), 0, deadline);
+    let resolve_by = |known: &_, deadline| {
+        super::super::renamed::resolve(&target, &answers, Some(&snapshot), known, deadline)
+    };
+    let resolve = || resolve_by(&HashMap::new(), deadline);
     assert!(resolve().is_empty(), "a cd is not a rename");
     std::fs::remove_dir(old).unwrap();
     let found = resolve();
     assert_eq!(found.len(), 3);
+    assert_eq!(
+        resolve_by(&found, Instant::now()),
+        found,
+        "a check cut off by the deadline disproves nothing"
+    );
     let session = crate::session_model::of_snapshot_with(&snapshot, &found);
     for workspace in &session.workspaces[3..] {
         let tree = workspace.worktree.as_ref().unwrap();

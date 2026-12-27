@@ -214,8 +214,13 @@ const CHAT_PROGRAM: &str = "sheprd-acp";
 
 /// Where the daemon's build of `version` keeps `sheprd-acp` on the host.
 pub(crate) fn chat_path(version: &str) -> String {
+    format!("{}\"/{CHAT_PROGRAM}\"", chat_dir(version)) // i18n: data
+}
+
+/// The folder of [`chat_path`], quoted for a shell as it is.
+pub(crate) fn chat_dir(version: &str) -> String {
     format!(
-        "\"$HOME/.local/share/{PROGRAM}/bin/\"{}\"/{CHAT_PROGRAM}\"", // i18n: data
+        "\"$HOME/.local/share/{PROGRAM}/bin/\"{}", // i18n: data
         shell_quote(version)
     )
 }

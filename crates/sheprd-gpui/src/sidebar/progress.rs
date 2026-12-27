@@ -46,7 +46,9 @@ fn sweep(turn: f32) -> f32 {
 fn swept(key: &str, piece: &str, fill: Div) -> AnyElement {
     fill.with_animation(
         ElementId::Name(format!("progress-{piece}-busy-{key}").into()),
-        Animation::new(crate::motion::duration(SWEEP)).repeat(),
+        Animation::new(crate::motion::duration(SWEEP))
+            .repeat()
+            .with_max_fps(crate::mark_layer::MAX_FPS),
         |fill, turn| fill.inset_s(relative(sweep(turn))),
     )
     .into_any_element()

@@ -5,6 +5,7 @@ use crate::{
     apps::{self, Apps},
     attest::{AndroidVerifier, Verifier},
     credential::Issuer,
+    dashboard::{self, Operator},
     fcm::FcmConfig,
     handle::Keyring,
     limit::Rates,
@@ -16,11 +17,12 @@ use crate::{
 use secrecy::SecretString;
 use secrecy::{ExposeSecret, SecretSlice};
 use sheprd_apns::{Host, is_private, load_secret_key};
-use sheprd_relay::ops::auth::Account;
+use sheprd_relay::ops::{Scrapes, Secret, auth::Account};
 use std::{
     fs,
     net::SocketAddr,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use tokio::net::TcpListener;
@@ -28,6 +30,10 @@ use tokio::net::TcpListener;
 /// How often expired revocations are dropped.
 const PURGE: Duration = Duration::from_secs(60 * 60);
 const MIN_SECRET: usize = 32;
+/// How often the metrics token's file is read again.
+const TOKEN_EVERY: Duration = Duration::from_secs(30);
+/// The shortest metrics token taken, as long as the dashboard's.
+const MIN_TOKEN: usize = 24;
 
 /// Runs the relay until it is told to stop, or with `--check`, loads its
 /// secrets and stops without opening a store or a socket.
@@ -90,7 +96,7 @@ pub(crate) struct Secrets {
     /// Each APNs app, as `TEAM_ID.bundle.id`, in order.
     pub(crate) apps: Vec<String>,
     attestations: Option<Verifier>,
-    /// The dashboard's and `/metrics`'s token, when the operator set one.
+    /// The dashboard's token, when the operator set one.
     dashboard: Option<Account>,
     environment: Host,
     /// Each FCM app, as `(package_name, project_id)`, in order.
@@ -98,6 +104,8 @@ pub(crate) struct Secrets {
     gateway: DualGateway,
     issuer: Issuer,
     keys: Keyring,
+    /// The token `/metrics` takes: its own, or without one the dashboard's.
+    metrics: Option<Secret>,
     platforms: &'static str,
 }
 
@@ -172,6 +180,7 @@ impl Secrets {
             gateway: DualGateway::new(apns_senders, fcm_senders),
             issuer,
             keys,
+            metrics: metrics_token(dir)?,
             platforms,
         })
     }
@@ -188,6 +197,7 @@ async fn run(options: &Options, store: impl Store) -> Result<()> {
         gateway,
         issuer,
         keys,
+        metrics,
         platforms,
     } = Secrets::load(&options.secrets)?;
     let relay = Relay::with_verifiers(
@@ -195,7 +205,7 @@ async fn run(options: &Options, store: impl Store) -> Result<()> {
         environment,
         issuer,
         keys,
-        store.clone(),
+        store,
         Rates::default(),
         attestations,
         android,
@@ -205,7 +215,20 @@ async fn run(options: &Options, store: impl Store) -> Result<()> {
     } else {
         Source::Peer
     };
-    tokio::spawn(purge(store));
+    tokio::spawn(purge(relay.store().clone()));
+    if let Some(address) = options.metrics {
+        serve_metrics(
+            address,
+            dashboard::metrics(
+                Arc::clone(relay.metrics()),
+                Arc::new(Scrapes::open()),
+                Source::Peer,
+            ),
+        )
+        .await?;
+    }
+    let own_token = options.secrets.join(METRICS_TOKEN);
+    let scrapes = metrics.map(Scrapes::guarded).map(Arc::new);
     let listener = TcpListener::bind(options.listen)
         .await
         .map_err(|source| Error::Bind {
@@ -213,10 +236,21 @@ async fn run(options: &Options, store: impl Store) -> Result<()> {
             source,
         })?;
     if dashboard.is_some() {
-        tracing::info!("the dashboard is at /dashboard, and /metrics takes its token");
+        tracing::info!("the dashboard is at /dashboard");
     } else {
-        tracing::info!("the dashboard and /metrics are off: add dashboard-token to the secrets");
+        tracing::info!("the dashboard is off: add dashboard-token to the secrets");
     }
+    match &scrapes {
+        Some(scrapes) if own_token.exists() => {
+            tracing::info!("/metrics takes the metrics token");
+            tokio::spawn(watch_token(Arc::clone(scrapes), own_token));
+        }
+        Some(_) => tracing::warn!(
+            "/metrics takes the dashboard's token: add metrics-token to the secrets to keep them apart"
+        ),
+        None => tracing::info!("/metrics is off: add metrics-token to the secrets"),
+    }
+    let operator = Operator { dashboard, scrapes };
     for app in &apps {
         tracing::info!(platform = "apns", app, "pushes for");
     }
@@ -233,11 +267,105 @@ async fn run(options: &Options, store: impl Store) -> Result<()> {
     );
     axum::serve(
         listener,
-        web::router(relay, source, dashboard).into_make_service_with_connect_info::<SocketAddr>(),
+        web::router(relay, source, operator).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(stopped())
     .await
     .map_err(Error::Serve)
+}
+
+/// Serves `/metrics` alone on `address`, a loopback one.
+async fn serve_metrics(address: SocketAddr, app: axum::Router) -> Result<()> {
+    let listener = TcpListener::bind(address)
+        .await
+        .map_err(|source| Error::Bind { address, source })?;
+    tracing::info!(%address, "serving /metrics to this machine without a token");
+    tokio::spawn(async move {
+        let app = app.into_make_service_with_connect_info::<SocketAddr>();
+        if let Err(error) = axum::serve(listener, app)
+            .with_graceful_shutdown(stopped())
+            .await
+        {
+            tracing::error!(%error, "the metrics server stopped");
+        }
+    });
+    Ok(())
+}
+
+/// The file in the secrets that turns `/metrics` on.
+const METRICS_TOKEN: &str = "metrics-token";
+
+/// The token `/metrics` takes: `metrics-token`, or for a relay set up
+/// before it, `dashboard-token`.
+fn metrics_token(dir: &Path) -> Result<Option<Secret>> {
+    if let Some(token) = read_metrics_token(&dir.join(METRICS_TOKEN))? {
+        return Ok(Some(token));
+    }
+    read_metrics_token(&dir.join("dashboard-token"))
+}
+
+/// The token in the file at `path`, or `None` when there is no file. A file
+/// others can read, or a short token, is refused.
+pub(crate) fn read_metrics_token(path: &Path) -> Result<Option<Secret>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let bytes = read_private(path)?;
+    let token = std::str::from_utf8(bytes.expose_secret()).map_err(|_| Error::NotText {
+        path: path.to_owned(),
+    })?;
+    let token = token.trim();
+    if token.chars().count() < MIN_TOKEN {
+        return Err(sheprd_relay::ops::Error::WeakSecret {
+            min: MIN_TOKEN,
+            name: "the metrics token",
+        }
+        .into());
+    }
+    Ok(Some(Secret::new(token.as_bytes())?))
+}
+
+/// Reads the metrics token's file again every [`TOKEN_EVERY`], so it can be
+/// changed without a restart.
+async fn watch_token(scrapes: Arc<Scrapes>, path: PathBuf) {
+    let mut ticks = tokio::time::interval(TOKEN_EVERY);
+    ticks.tick().await;
+    // Warned once each time reading starts failing, not every turn.
+    let mut failing = false;
+    loop {
+        ticks.tick().await;
+        let (scrapes, path) = (Arc::clone(&scrapes), path.clone());
+        let reloaded =
+            tokio::task::spawn_blocking(move || reload_token(&scrapes, &path, failing)).await;
+        match reloaded {
+            Ok(now) => failing = now,
+            Err(_) => return,
+        }
+    }
+}
+
+/// One look at the metrics token's file, whose token replaces the last. A
+/// file that is gone, short, or open to others keeps the last one; whether
+/// it did.
+pub(crate) fn reload_token(scrapes: &Scrapes, path: &Path, failing: bool) -> bool {
+    match read_metrics_token(path) {
+        Ok(Some(token)) => {
+            scrapes.replace(token);
+            false
+        }
+        Ok(None) => {
+            if !failing {
+                tracing::warn!("the metrics token file is gone; keeping its last token");
+            }
+            true
+        }
+        Err(error) => {
+            if !failing {
+                tracing::warn!(%error, "the metrics token file is not usable; keeping its last token");
+            }
+            true
+        }
+    }
 }
 
 /// A secret file's bytes, refusing one others can read.

@@ -10,7 +10,7 @@ use crate::{
     RouteId, SessionId,
     bucket::Outcome,
     hub::DialRefusal,
-    metrics::Gauge,
+    metrics::{Gauge, RateLimited},
     web_share::{AcmeValue, HostLabel, Zone},
     wire::Status,
 };
@@ -217,18 +217,18 @@ impl Hub {
     /// UDP now. Its source may be forged, so being over it only sends the
     /// asker to TCP (`dns`).
     pub fn allow_lookup(&self, address: std::net::IpAddr) -> Outcome {
-        self.lookups.check(address)
+        self.counted(self.lookups.check(address), RateLimited::DnsLookup)
     }
 
     /// The same over TCP, whose address is proven, from its own allowance:
     /// a UDP flood forged in a resolver's name cannot spend it.
     pub fn allow_tcp_lookup(&self, address: std::net::IpAddr) -> Outcome {
-        self.tcp_lookups.check(address)
+        self.counted(self.tcp_lookups.check(address), RateLimited::DnsLookup)
     }
 
     /// Whether `address` may open another connection to a web share now.
     pub fn allow_visit(&self, address: std::net::IpAddr) -> Outcome {
-        self.visits.check(address)
+        self.counted(self.visits.check(address), RateLimited::WebVisit)
     }
 
     /// Tells `route`'s listener that a browser at `visitor` reached one of

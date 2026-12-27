@@ -211,6 +211,41 @@ fn a_hidden_window_suspends_cached_viewers_and_redraws_on_return(cx: &mut TestAp
     }));
 }
 
+/// The strip learns whether Back and Forward fit while a frame is drawn, so
+/// the cached body must be drawn once more even if nothing else changes.
+#[gpui::test]
+fn a_resize_that_squeezes_the_strip_redraws_back_and_forward(cx: &mut TestAppContext) {
+    let (main, cx) = hosted(Region::Overlay, cx);
+    // With no sidebar the strip leads with the toggle, Back, and Forward.
+    main.update(cx, |view, cx| {
+        view.settings.shared = Some(
+            crate::herdr_settings::Settings::parse_text("[ui]\nsidebar_collapsed_mode = 'hidden'")
+                .expect("valid settings"),
+        );
+        view.toggle_sidebar();
+        cx.notify();
+    });
+    let settle = |width: f32, cx: &mut VisualTestContext| {
+        cx.simulate_resize(size(px(width), px(600.)));
+        for _ in 0..3 {
+            cx.run_until_parked();
+            renders(cx);
+        }
+        (
+            main.read_with(cx, |view, _| view.strip_navigation_fits),
+            cx.debug_bounds("titlebar-back").is_some(),
+        )
+    };
+    assert_eq!(settle(1400., cx), (true, true));
+    let squeezed = (300..1400).rev().step_by(20).any(|width| {
+        let (fits, drawn) = settle(width as f32, cx);
+        assert_eq!(fits, drawn, "at {width}");
+        !fits
+    });
+    assert!(squeezed);
+    assert_eq!(settle(1400., cx), (true, true));
+}
+
 /// A hosted SVG spinner stays in its cached region across frames.
 #[gpui::test]
 fn hosted_spinners_stay_in_their_cached_region(cx: &mut TestAppContext) {

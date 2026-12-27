@@ -168,6 +168,8 @@ mod processes;
 mod progress;
 mod project_activity;
 mod project_size;
+#[cfg(feature = "prometheus")]
+mod prometheus;
 mod pull_request;
 mod px0;
 mod redraw;

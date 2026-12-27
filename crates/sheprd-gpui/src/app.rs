@@ -199,6 +199,8 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
             crate::inbox::shortcut::install(cx);
             crate::cli_updater::CliUpdater::install(cx);
             crate::pods::install(cx);
+            #[cfg(feature = "prometheus")]
+            crate::prometheus::install(cx);
         }
         // Nor do they read the user's agent sessions.
         crate::traces::service::Service::follow_settings(cx);
@@ -258,6 +260,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     // A Dock quit can arrive before any virtual machine has started.
     #[cfg(target_os = "macos")]
     crate::machine::install_quit(cx);
+    install_signal_quit(cx);
     cx.on_action(|_: &Quit, cx| crate::machine::request_quit(cx));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
@@ -287,6 +290,50 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     });
     bind_keys(cx);
     menus::install(cx);
+}
+
+/// Catches `SIGINT`, `SIGTERM`, and non-`nohup` `SIGHUP` on a background OS
+/// thread and dispatches a graceful GPUI quit so `on_app_quit` hooks flush
+/// state, release the control socket, and drain Linux KVM guests cleanly.
+/// Dropping the watcher once the first signal arrives restores default signal
+/// dispositions so a second Ctrl-C terminates immediately if shutdown stalls.
+fn install_signal_quit(cx: &mut App) {
+    #[cfg(test)]
+    {
+        let _ = cx;
+    }
+    #[cfg(not(test))]
+    {
+        let watcher = match sheprd_client::signals::ShutdownWatcher::install() {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                tracing::debug!(%error, "Process shutdown signal watcher not installed");
+                return;
+            }
+        };
+        let (tx, rx) = async_channel::bounded(1);
+        let spawned = std::thread::Builder::new()
+            .name("sheprd-signals".to_owned())
+            .spawn(move || {
+                if let Some(signal) = watcher.wait() {
+                    // Drop the watcher before notifying the UI so default
+                    // dispositions are restored if a second signal arrives.
+                    drop(watcher);
+                    let _ = tx.send_blocking(signal);
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "Could not start shutdown signal watcher thread");
+            return;
+        }
+        cx.spawn(async move |cx| {
+            if let Ok(signal) = rx.recv().await {
+                tracing::info!(%signal, "Received shutdown signal; quitting");
+                cx.update(crate::machine::request_signal_quit);
+            }
+        })
+        .detach();
+    }
 }
 
 /// The app's one sound worker. Each window holds its own connection and the

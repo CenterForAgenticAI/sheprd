@@ -1,4 +1,6 @@
 use super::*;
+
+mod plan;
 use sheprd_chat_protocol::{
     Cost, EndpointId, Usage,
     brief::{DelegatedTask, Delegation},

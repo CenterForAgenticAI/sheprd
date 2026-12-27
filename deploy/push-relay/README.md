@@ -66,7 +66,8 @@ others can read:
 | `relay-key.pem` | The relay's P-256 key (PKCS#8 PEM); phones seal handles to its public half |
 | `relay-key-previous.pem` | Optional: the key before a rotation, so older handles still open |
 | `credential-secret` | 32 random bytes as hex, keying the device credentials |
-| `dashboard-token` | Optional: the token for `/dashboard` and `/metrics` (24 or more characters; `make-secrets.sh` writes 32 random bytes as hex). Without it, neither is served |
+| `dashboard-token` | Optional: the token for `/dashboard` (24 or more characters; `make-secrets.sh` writes 32 random bytes as hex). Without it, the dashboard is not served |
+| `metrics-token` | Optional: the token for `/metrics`, made the same way and given to Prometheus only. Without it, `/metrics` takes the `dashboard-token`, as older relays did, and with neither it is not served |
 
 Make the base APNs + relay secrets on your own machine, once per environment:
 
@@ -280,20 +281,24 @@ so the next one works at once.
 - `https://DOMAIN/dashboard`: a read-only page, live each second, signed in
   to with the `dashboard-token`. Three wrong tokens block that address for
   15 minutes; a sign-in lasts 12 hours, and a restart signs everyone out.
-- `https://DOMAIN/metrics`: the same numbers for Prometheus, with the same
-  token as a bearer token, and the same lockout:
+- `https://DOMAIN/metrics`: the same numbers and more for Prometheus, with
+  the `metrics-token` as a bearer token, read here without putting it on a
+  command line:
 
   ```sh
-  curl -H "Authorization: Bearer $(cat ~/sheprd-push-sandbox/dashboard-token)" \
-    https://push-sandbox.sheprd.org/metrics
+  printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/sheprd-push-sandbox/metrics-token)" |
+    curl -sS -K - https://push-sandbox.sheprd.org/metrics
   ```
 
   A Prometheus job sets `authorization: { credentials_file: … }` and
-  `scheme: https`.
+  `scheme: https` ([docs/metrics.md](../../docs/metrics.md) has one, and
+  every series). A missing or wrong token gets 401, and an address that keeps
+  trying gets 429; the right token is always let in.
 
-Both exist only when the secrets hold `dashboard-token`; without one, they
-answer 404. Caddy passes every path to the relay, which checks the token
-itself. What they count, all since the relay started:
+Each exists only when the secrets hold its token; without one, it answers
+404. For a collector on the same machine, `--metrics 127.0.0.1:PORT` also
+serves `/metrics` alone, with no token, on loopback only. Caddy passes every path to the relay, which checks the token
+itself. The main series, all since the relay started:
 
 | Series | What |
 | --- | --- |
@@ -316,13 +321,18 @@ logged, and at most 131,072 of each kind; a restart starts every count
 again. The 7-day count reaches its full meaning only after a week of
 uptime.
 
-To turn them on for a relay that has none, add the token to the secrets
-directory you keep offline and install it as usual:
+To turn them on for a relay that has none, or to change a token, write it to
+the secrets directory you keep offline and install it as usual, which
+restarts the relay:
 
 ```sh
 (umask 077; openssl rand -hex 32 > ~/sheprd-push-sandbox/dashboard-token)
+(umask 077; openssl rand -hex 32 > ~/sheprd-push-sandbox/metrics-token)
 deploy/push-relay/install-secrets.sh ~/sheprd-push-sandbox root@RESERVED_IP
 ```
+
+Once a relay has started with a `metrics-token`, one written over that file
+where it runs is read within 30 seconds, without a restart.
 
 ## Recovery
 

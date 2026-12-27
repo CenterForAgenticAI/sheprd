@@ -27,6 +27,7 @@ impl Label {
     pub(crate) const EXPAND_GROUP: Self = Self::new("worktree-popover-expand-group");
     pub(crate) const FAN_OUT: Self = Self::new("worktree-popover-fan-out");
     pub(crate) const FAN_OUT_COMPARISON: Self = Self::new("worktree-popover-fan-out-comparison");
+    pub(crate) const FAVORITE: Self = Self::new("agent-favorites-add");
     pub(crate) const GO_TO_TELEPORTED: Self = Self::new("worktree-popover-go-to-teleported");
     pub(crate) const MOVE_TO_GROUP: Self = Self::new("worktree-popover-move-to-group");
     pub(crate) const MUTE: Self = Self::new("worktree-popover-mute");
@@ -47,6 +48,7 @@ impl Label {
     pub(crate) const RUN_SETUP_SCRIPT: Self = Self::new("worktree-popover-run-setup-script");
     pub(crate) const TELEPORT: Self = Self::new("worktree-popover-teleport");
     pub(crate) const TELEPORT_BACK: Self = Self::new("worktree-popover-teleport-back");
+    pub(crate) const UNFAVORITE: Self = Self::new("agent-favorites-remove");
     pub(crate) const UNMUTE: Self = Self::new("worktree-popover-unmute");
     // keep-sorted end
     #[cfg(feature = "cloud")]
@@ -177,9 +179,10 @@ pub(in crate::menu) fn layout(
         .collect();
     rest.sort_by_key(|(action, _)| match action {
         WorkspaceMenuAction::NewChat => 0,
-        WorkspaceMenuAction::FanOut => 1,
-        WorkspaceMenuAction::RevealFolder => 2,
-        _ => 3,
+        WorkspaceMenuAction::Favorite(_) => 1,
+        WorkspaceMenuAction::FanOut => 2,
+        WorkspaceMenuAction::RevealFolder => 3,
+        _ => 4,
     });
     (tiles, rest)
 }

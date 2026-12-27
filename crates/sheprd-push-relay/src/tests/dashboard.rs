@@ -1,5 +1,4 @@
-//! The dashboard and `/metrics` over HTTP: absent without a token, and
-//! behind it with one.
+//! The dashboard over HTTP: absent without a token, and behind it with one.
 
 use super::*;
 use crate::web::{Source, router};
@@ -18,8 +17,11 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
 fn app(token: Option<&str>) -> Router {
     let Fixture { relay, .. } = fixture();
-    let account = token.map(|token| Account::new(token).unwrap());
-    router(relay, Source::Proxy, account)
+    let operator = Operator {
+        dashboard: token.map(|token| Account::new(token).unwrap()),
+        scrapes: None,
+    };
+    router(relay, Source::Proxy, operator)
 }
 
 /// A request from `from`, as Caddy forwards it.
@@ -63,8 +65,6 @@ async fn without_a_token_there_is_no_dashboard_or_metrics() {
 #[tokio::test]
 async fn with_a_token_nothing_is_shown_without_it() {
     let app = app(Some(TOKEN));
-    let (status, _) = send(&app, get("/metrics", "203.0.113.9", &[])).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _) = send(&app, get("/dashboard", "203.0.113.9", &[])).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     for path in ["/dashboard/api/stats", "/dashboard/api/live"] {
@@ -74,35 +74,6 @@ async fn with_a_token_nothing_is_shown_without_it() {
     let (status, page) = send(&app, get("/dashboard/login", "203.0.113.9", &[])).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("Sheprd push relay"));
-}
-
-#[tokio::test]
-async fn the_token_opens_metrics_and_three_wrong_ones_block_the_caller() {
-    let app = app(Some(TOKEN));
-    let right = format!("Bearer {TOKEN}");
-    let (status, text) = send(
-        &app,
-        get(
-            "/metrics",
-            "203.0.113.9",
-            &[(header::AUTHORIZATION, &right)],
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(text.contains("sheprd_push_relay_pushes_total{outcome=\"delivered\"} 0"));
-
-    let wrong = [(header::AUTHORIZATION, "Bearer not the token")];
-    for _ in 0..3 {
-        let (status, _) = send(&app, get("/metrics", "198.51.100.4", &wrong)).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-    }
-    let authorized = [(header::AUTHORIZATION, right.as_str())];
-    let (status, _) = send(&app, get("/metrics", "198.51.100.4", &authorized)).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-    // Keyed by the address Caddy reports, not the proxy's own.
-    let (status, _) = send(&app, get("/metrics", "203.0.113.9", &authorized)).await;
-    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]

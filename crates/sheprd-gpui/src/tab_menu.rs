@@ -2,6 +2,7 @@
 use crate::i18n::{Localize, fl};
 use crate::{
     SheprdWindow,
+    agent_favorites::{AgentFavorites, Starred},
     browser::GroupId,
     controls::Command,
     menu::Page,
@@ -100,6 +101,9 @@ impl Target {
 enum Action {
     NewTab,
     Rename,
+    /// Star the tab's agent on its host, or unstar it.
+    Favorite,
+    Unfavorite,
     MoveToWorkspace,
     /// Continue the tab's terminal agent in a chat, in the same pane.
     MoveToChat,
@@ -118,6 +122,8 @@ impl Action {
         match self {
             Self::NewTab => fl!("tab-menu-new-tab"),
             Self::Rename => fl!("tab-menu-rename"),
+            Self::Favorite => fl!("agent-favorites-add"),
+            Self::Unfavorite => fl!("agent-favorites-remove"),
             Self::MoveToWorkspace => fl!("tab-menu-move-to-workspace"),
             Self::MoveToChat => fl!("tab-menu-move-to-chat"),
             Self::Mute => fl!("tab-menu-mute"),
@@ -157,6 +163,20 @@ impl TabMenu {
         if self.agent_pane.is_some() {
             actions.insert(close, Action::MoveToChat);
         }
+        if let Some(starred) = &self.starred {
+            let rename = actions
+                .iter()
+                .position(|action| *action == Action::Rename)
+                .map_or(0, |rename| rename + 1);
+            actions.insert(
+                rename,
+                if starred.favorite {
+                    Action::Unfavorite
+                } else {
+                    Action::Favorite
+                },
+            );
+        }
         actions
     }
 
@@ -184,6 +204,9 @@ pub(super) struct TabMenu {
     /// The pane whose terminal agent can move into a chat. The move names it
     /// because the tab need not be the focused one.
     agent_pane: Option<String>,
+    /// The tab's agent as favorites knew it when the menu opened, if it
+    /// runs one.
+    starred: Option<Starred>,
     /// The move in flight, which keeps the menu from starting another.
     moving: Option<u64>,
     /// The move picker's panel scroll, so a row the keyboard selects in a
@@ -217,6 +240,7 @@ impl SheprdWindow {
         let connect = &self.endpoints[self.selected_endpoint].connection.target;
         let movable = pane_move::refusal(connect).is_none();
         let agent_pane = self.convertible_pane(&target.workspace, &target.tab);
+        let starred = self.tab_favorite(&target.workspace, &target.tab);
         let mute = if self.selected_host_muted(cx) {
             Action::UnmuteDevice
         } else if self.muted_on_selected(Scope::Workspace, &target.workspace, cx) {
@@ -237,6 +261,7 @@ impl SheprdWindow {
             error: None,
             movable,
             agent_pane,
+            starred,
             moving: None,
             scroll: ScrollHandle::new(),
             mute,
@@ -314,6 +339,18 @@ impl SheprdWindow {
                     _ => (Scope::Tab, &target.tab),
                 };
                 self.set_muted_on_selected(scope, id, &target.boot, action == Action::Mute, cx);
+                self.dismiss_menu(window, cx);
+            }
+            Action::Favorite | Action::Unfavorite => {
+                let starred = self.menu.tab.as_ref().and_then(|tab| tab.starred.clone());
+                if let Some(starred) = starred {
+                    AgentFavorites::set(
+                        cx,
+                        &starred.endpoint,
+                        starred.key,
+                        action == Action::Favorite,
+                    );
+                }
                 self.dismiss_menu(window, cx);
             }
             Action::UnmuteDevice => {

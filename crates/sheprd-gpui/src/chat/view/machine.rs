@@ -19,7 +19,7 @@ use crate::{
     machine::{
         live::{self, BoundMachine, Cadence, StreamMode},
         picture::{self, LivePicture},
-        stream::{self, StreamSpec},
+        stream::{self, StreamSpec, StreamStatus},
     },
     notifications::safe_text,
     teleport::Host,
@@ -66,6 +66,8 @@ struct Watch {
     running: bool,
     lease_running: bool,
     stream_idle: bool,
+    /// What the last render showed of the push stream; `None` when it used none.
+    stream_shown: Option<StreamStatus>,
     last_seen_action_seq: u64,
     last_pill_timer_seq: u64,
 }
@@ -91,6 +93,7 @@ impl Watch {
             running: false,
             lease_running: false,
             stream_idle: false,
+            stream_shown: None,
             last_seen_action_seq: 0,
             last_pill_timer_seq: 0,
         }
@@ -116,6 +119,7 @@ impl Watch {
             self.problem = None;
             self.cadence.unchanged_streak = 0;
             self.stream_idle = false;
+            self.stream_shown = None;
             // Each machine counts its own actions.
             self.last_seen_action_seq = 0;
             self.last_pill_timer_seq = 0;
@@ -158,6 +162,13 @@ fn latest_call(entries: &[Entry]) -> Option<EntryId> {
     call.or(entries.last()).map(|entry| entry.id)
 }
 
+/// Whether a viewer drawn with `shown` must draw again for `now`. A reconnect
+/// keeps the last picture or error up until its outcome is known, which wakes
+/// the viewer by itself.
+fn outdated(shown: &StreamStatus, now: &StreamStatus) -> bool {
+    shown != now && *now != StreamStatus::Connecting
+}
+
 fn viewer_id(pane_id: &str) -> String {
     format!("chat:{pane_id}")
 }
@@ -176,8 +187,10 @@ fn stream_spec(mode: StreamMode, tall: bool) -> StreamSpec {
 }
 
 impl SheprdWindow {
-    /// A static VM can outlive its lease without sending a single frame.
-    /// Only renew while its viewer still belongs to the last rendered body.
+    /// Keeps the drawn viewer subscribed while its chat has no reason to
+    /// render: a static VM sends no frame to renew its lease, and a stream
+    /// that lapsed or failed has to be opened again. Only for a viewer that
+    /// still belongs to the last rendered body.
     fn ensure_machine_lease(&self, pane: &str, cx: &mut Context<Self>) {
         let Some(watch) = cx.default_global::<ChatMachineWatches>().0.get_mut(pane) else {
             return;
@@ -197,20 +210,36 @@ impl SheprdWindow {
                     if watch.remote.is_some() || watch.cadence.mode == StreamMode::Paused {
                         return false;
                     }
+                    let Some(shown) = watch.stream_shown.clone() else {
+                        return false;
+                    };
                     let name = watch.machine.clone();
+                    let spec = watch
+                        .recorder
+                        .spec(stream_spec(watch.cadence.mode, watch.tall));
                     if !view.viewer_drawn(Some(watch.drawn)) {
                         stream::unsubscribe(&id, &name, cx);
                         return false;
                     }
                     let previous = watch.stream_idle;
-                    let Some(idle) = stream::renew(&id, &name, STREAM_LEASE_TTL, cx) else {
-                        return false;
-                    };
-                    if idle != previous {
-                        crate::redraw::count(cx, "request.vm_idle");
+                    let snapshot = stream::subscribe(
+                        &id,
+                        &name,
+                        spec,
+                        STREAM_LEASE_TTL,
+                        Some(view.surface_signal.downgrade()),
+                        cx,
+                    );
+                    let idle_changed = snapshot.status == StreamStatus::Streaming
+                        && snapshot.frame.is_some_and(|frame| {
+                            previous != (frame.received_at.elapsed() > Duration::from_secs(2))
+                        });
+                    if idle_changed || outdated(&shown, &snapshot.status) {
+                        crate::redraw::count(cx, "request.vm_lease");
                         view.redraw_terminal(cx);
                     }
-                    true
+                    // Older guests are polled, which the render starts.
+                    snapshot.status != StreamStatus::Unsupported
                 });
                 if !matches!(keep, Ok(true)) {
                     cx.update(|cx| {

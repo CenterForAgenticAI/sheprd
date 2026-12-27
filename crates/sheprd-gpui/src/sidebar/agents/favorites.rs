@@ -68,6 +68,51 @@ impl SheprdWindow {
             })
     }
 
+    /// The agent a Herdr 1 tab's menu stars, on the selected host: the
+    /// tab's focused one, else its first. `None` when the tab runs none.
+    pub(crate) fn tab_favorite(&self, workspace: &str, tab: &str) -> Option<Starred> {
+        let snapshot = self.live.snapshot.as_ref()?;
+        let agent = snapshot
+            .agents
+            .iter()
+            .filter(|agent| agent.workspace_id == workspace && agent.tab_id == tab)
+            .min_by_key(|agent| !agent.focused)?;
+        self.starred_pane(&agent.pane_id)
+    }
+
+    /// The only agent in `workspace` of the selected host, by name and as
+    /// favorites know it. `None` when it runs none or several.
+    pub(crate) fn workspace_favorite(&self, workspace: &str) -> Option<(String, Starred)> {
+        let index = self.selected_endpoint;
+        let endpoint = self.endpoints.get(index)?.id.clone();
+        // Every agent it runs, not the panel's rows, which a plugin's view
+        // may leave some out of.
+        let herdr_1 = self.live.snapshot.as_deref().into_iter();
+        let herdr_1 = herdr_1.flat_map(|snapshot| {
+            let agents = snapshot.agents.iter();
+            agents.map(move |agent| Listed::Herdr1 { agent, snapshot })
+        });
+        let core = self.listed_core_agents(index).into_iter();
+        let core = core.flat_map(|core| core.agents).map(Listed::Core);
+        let mut agents = herdr_1
+            .chain(core)
+            .filter(|agent| agent.workspace() == workspace);
+        let agent = agents.next()?;
+        if agents.next().is_some() {
+            return None;
+        }
+        let key = agent.favorite_key()?;
+        let favorite = self.agent_favorites.contains(&endpoint, &key);
+        Some((
+            crate::truncate::one_line(agent.name(), 64),
+            Starred {
+                endpoint,
+                key,
+                favorite,
+            },
+        ))
+    }
+
     /// The agent in `pane`, as `chat` keys panes: a Herdr 1 pane of the
     /// selected host, or a herdr-core terminal of this computer (`core:t7`)
     /// or another host (`core@…`). `None` when no agent runs there, or its
