@@ -379,6 +379,18 @@ impl MacLaunchTools {
         })
     }
 
+    fn config(&self) -> apply::MacLaunch<'_> {
+        apply::MacLaunch {
+            bundle_id: "so.pen.herdr-gpui.test",
+            open: &self.open,
+            lsappinfo: &self.lsappinfo,
+            dock_release: Duration::ZERO,
+            retry_delay: Duration::ZERO,
+            lsappinfo_timeout: Duration::from_secs(5),
+            open_timeout: Duration::from_secs(5),
+        }
+    }
+
     fn events(&self) -> Vec<String> {
         fs::read_to_string(&self.events)
             .unwrap_or_default()
@@ -392,19 +404,10 @@ impl MacLaunchTools {
 fn mac_relaunch_opens_bundle_via_launch_services_without_locale() -> anyhow::Result<()> {
     let tools = MacLaunchTools::new()?;
     let mut waited = false;
-    apply::launch_mac_with(
-        &tools.bundle,
-        &[],
-        "so.pen.herdr-gpui.test",
-        &tools.open,
-        &tools.lsappinfo,
-        || {
-            waited = true;
-            true
-        },
-        Duration::ZERO,
-        Duration::ZERO,
-    )?;
+    apply::launch_mac_with(&tools.bundle, &[], Path::new("/"), &tools.config(), || {
+        waited = true;
+        true
+    })?;
     assert!(waited);
     let events = tools.events();
     assert_eq!(
@@ -419,30 +422,49 @@ fn mac_relaunch_opens_bundle_via_launch_services_without_locale() -> anyhow::Res
 }
 
 #[test]
-fn mac_relaunch_passes_new_instance_flag_and_args_when_needed() -> anyhow::Result<()> {
+fn mac_relaunch_resolves_relative_socket_paths_and_forwards_args() -> anyhow::Result<()> {
     let tools = MacLaunchTools::new()?;
     fs::write(&tools.running, "ASN:0x0-0x1-\"Sheprd\":\n")?;
     let args = vec![
-        OsString::from("--config"),
-        OsString::from("/tmp/my config.toml"),
+        OsString::from("--socket"),
+        OsString::from("./herdr client.sock"),
+        OsString::from("--classic"),
     ];
     apply::launch_mac_with(
         &tools.bundle,
         &args,
-        "so.pen.herdr-gpui.test",
-        &tools.open,
-        &tools.lsappinfo,
+        Path::new("/Users/example/work"),
+        &tools.config(),
         || false,
-        Duration::ZERO,
-        Duration::ZERO,
     )?;
     let events = tools.events();
     assert!(
         events.contains(&format!(
-            "open: [-n] [-a] [{}] [--args] [--config] [/tmp/my config.toml]",
+            "open: [-n] [-a] [{}] [--args] [--socket] [/Users/example/work/./herdr client.sock] [--classic]",
             tools.bundle.display()
         )),
         "unexpected open invocation: {events:?}"
+    );
+
+    let abs_tools = MacLaunchTools::new()?;
+    let abs_args = vec![
+        OsString::from("--socket"),
+        OsString::from("/var/run/herdr.sock"),
+    ];
+    apply::launch_mac_with(
+        &abs_tools.bundle,
+        &abs_args,
+        Path::new("/Users/example/work"),
+        &abs_tools.config(),
+        || true,
+    )?;
+    assert!(
+        abs_tools.events().contains(&format!(
+            "open: [-a] [{}] [--args] [--socket] [/var/run/herdr.sock]",
+            abs_tools.bundle.display()
+        )),
+        "absolute --socket path should not be altered: {:?}",
+        abs_tools.events()
     );
     Ok(())
 }
@@ -452,16 +474,7 @@ fn mac_relaunch_retries_transient_open_failures_and_rolls_back_when_exhausted() 
 {
     let tools = MacLaunchTools::new()?;
     fs::write(&tools.fail_count, "2")?;
-    apply::launch_mac_with(
-        &tools.bundle,
-        &[],
-        "so.pen.herdr-gpui.test",
-        &tools.open,
-        &tools.lsappinfo,
-        || true,
-        Duration::ZERO,
-        Duration::ZERO,
-    )?;
+    apply::launch_mac_with(&tools.bundle, &[], Path::new("/"), &tools.config(), || true)?;
     let open_calls = tools
         .events()
         .iter()
@@ -483,22 +496,60 @@ fn mac_relaunch_retries_transient_open_failures_and_rolls_back_when_exhausted() 
         &candidate,
         &backup,
         Mode::Mac,
-        || {
-            apply::launch_mac_with(
-                &destination,
-                &[],
-                "so.pen.herdr-gpui.test",
-                &tools.open,
-                &tools.lsappinfo,
-                || true,
-                Duration::ZERO,
-                Duration::ZERO,
-            )
-        },
+        || apply::launch_mac_with(&destination, &[], Path::new("/"), &tools.config(), || true),
     );
     assert!(
         matches!(result, Err(Error::RelaunchFailed(_))),
         "expected RelaunchFailed, got {result:?}"
+    );
+    assert_eq!(fs::read(destination.join("version"))?, b"old");
+    assert_eq!(fs::read(candidate.join("version"))?, b"new");
+    assert!(!backup.exists());
+    Ok(())
+}
+
+#[test]
+fn mac_relaunch_bounds_hung_lsappinfo_and_open_children() -> anyhow::Result<()> {
+    let tools = MacLaunchTools::new()?;
+    let sleeper = tools.root.path().join("bin/hang");
+    fs::write(&sleeper, "#!/bin/sh\nexec /bin/sleep 30\n")?;
+    fs::set_permissions(&sleeper, fs::Permissions::from_mode(0o755))?;
+
+    // A hung lsappinfo times out and falls back to plain open without wedging.
+    let mut lsappinfo_hung = tools.config();
+    lsappinfo_hung.lsappinfo = &sleeper;
+    lsappinfo_hung.lsappinfo_timeout = Duration::from_millis(100);
+    apply::launch_mac_with(&tools.bundle, &[], Path::new("/"), &lsappinfo_hung, || true)?;
+    assert!(
+        tools
+            .events()
+            .contains(&format!("open: [--] [{}]", tools.bundle.display())),
+        "expected open to run after lsappinfo timeout: {:?}",
+        tools.events()
+    );
+
+    // A hung open times out on every attempt and rolls back the replacement.
+    let destination = tools.root.path().join("Herdr.app");
+    let candidate = tools.root.path().join("candidate.app");
+    let backup = tools.root.path().join("previous.app");
+    fs::create_dir(&destination)?;
+    fs::create_dir(&candidate)?;
+    fs::write(destination.join("version"), b"old")?;
+    fs::write(candidate.join("version"), b"new")?;
+    let mut open_hung = tools.config();
+    open_hung.open = &sleeper;
+    open_hung.open_timeout = Duration::from_millis(100);
+    let result = replace(
+        &destination,
+        &destination,
+        &candidate,
+        &backup,
+        Mode::Mac,
+        || apply::launch_mac_with(&destination, &[], Path::new("/"), &open_hung, || true),
+    );
+    assert!(
+        matches!(result, Err(Error::Io(ref error)) if error.kind() == std::io::ErrorKind::TimedOut),
+        "expected TimedOut, got {result:?}"
     );
     assert_eq!(fs::read(destination.join("version"))?, b"old");
     assert_eq!(fs::read(candidate.join("version"))?, b"new");

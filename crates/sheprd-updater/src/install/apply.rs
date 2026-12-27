@@ -17,7 +17,7 @@ use std::{
         process::parent_id,
     },
     path::{Path, PathBuf},
-    process::{ExitCode, Stdio},
+    process::{Command, ExitCode, ExitStatus, Stdio},
     sync::{atomic::AtomicBool, mpsc},
     thread,
     time::{Duration, Instant},
@@ -32,6 +32,12 @@ const MAC_DOCK_RELEASE: Duration = Duration::from_millis(200);
 /// LaunchServices can briefly refuse a bundle that was just replaced.
 const MAC_OPEN_ATTEMPTS: usize = 3;
 const MAC_OPEN_RETRY_DELAY: Duration = Duration::from_secs(1);
+/// Per-child deadlines so a hung LaunchServices call cannot wedge the helper
+/// while holding the update locks.
+const MAC_LSAPPINFO_TIMEOUT: Duration = Duration::from_secs(5);
+const MAC_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+const MAC_CHILD_POLL: Duration = Duration::from_millis(20);
+const MAC_LSAPPINFO_OUTPUT_LIMIT: u64 = 4096;
 const MAC_OPEN: &str = "/usr/bin/open";
 const MAC_LSAPPINFO: &str = "/usr/bin/lsappinfo";
 const MAC_PATH: &str = "/usr/bin:/bin";
@@ -280,7 +286,7 @@ fn helper(stage: &Path) -> Result<()> {
             installation.mode,
             || match installation.mode {
                 Mode::Linux => launch_linux(&executable, &args, &cwd),
-                Mode::Mac => launch_mac(&target, &args, parent),
+                Mode::Mac => launch_mac(&target, &args, &cwd, parent),
             },
         );
         // Retain failed candidate as well as old installation for manual recovery.
@@ -327,6 +333,16 @@ fn launch_linux(executable: &Path, args: &[OsString], cwd: &Path) -> Result<()> 
     Ok(())
 }
 
+pub(super) struct MacLaunch<'a> {
+    pub(super) bundle_id: &'a str,
+    pub(super) open: &'a Path,
+    pub(super) lsappinfo: &'a Path,
+    pub(super) dock_release: Duration,
+    pub(super) retry_delay: Duration,
+    pub(super) lsappinfo_timeout: Duration,
+    pub(super) open_timeout: Duration,
+}
+
 /// Launch the replaced macOS `.app` bundle through LaunchServices (`open`).
 ///
 /// Spawning `Contents/MacOS/sheprd` directly from this helper leaves the new
@@ -335,44 +351,48 @@ fn launch_linux(executable: &Path, args: &[OsString], cwd: &Path) -> Result<()> 
 /// privacy after an update even when the app remains enabled in System
 /// Settings. Waiting for the old instance to exit first lets a plain `open`
 /// reuse the pinned Dock tile unless another copy still holds the bundle ID.
-fn launch_mac(bundle: &Path, args: &[OsString], parent: u32) -> Result<()> {
-    launch_mac_with(
-        bundle,
-        args,
-        crate::APP_ID,
-        Path::new(MAC_OPEN),
-        Path::new(MAC_LSAPPINFO),
-        || wait_for_parent_exit(parent, MAC_PARENT_EXIT_WAIT, MAC_PARENT_POLL),
-        MAC_DOCK_RELEASE,
-        MAC_OPEN_RETRY_DELAY,
-    )
+fn launch_mac(bundle: &Path, args: &[OsString], cwd: &Path, parent: u32) -> Result<()> {
+    let config = MacLaunch {
+        bundle_id: crate::APP_ID,
+        open: Path::new(MAC_OPEN),
+        lsappinfo: Path::new(MAC_LSAPPINFO),
+        dock_release: MAC_DOCK_RELEASE,
+        retry_delay: MAC_OPEN_RETRY_DELAY,
+        lsappinfo_timeout: MAC_LSAPPINFO_TIMEOUT,
+        open_timeout: MAC_OPEN_TIMEOUT,
+    };
+    launch_mac_with(bundle, args, cwd, &config, || {
+        wait_for_parent_exit(parent, MAC_PARENT_EXIT_WAIT, MAC_PARENT_POLL)
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn launch_mac_with(
     bundle: &Path,
     args: &[OsString],
-    bundle_id: &str,
-    open: &Path,
-    lsappinfo: &Path,
+    cwd: &Path,
+    config: &MacLaunch<'_>,
     wait_parent: impl FnOnce() -> bool,
-    dock_release: Duration,
-    retry_delay: Duration,
 ) -> Result<()> {
-    if wait_parent() && !dock_release.is_zero() {
-        thread::sleep(dock_release);
+    if wait_parent() && !config.dock_release.is_zero() {
+        thread::sleep(config.dock_release);
     }
-    let another_running = another_instance_running(lsappinfo, bundle_id);
+    let resolved_args = resolve_mac_args(args, cwd);
+    let another_running =
+        another_instance_running(config.lsappinfo, config.bundle_id, config.lsappinfo_timeout);
     let mut attempt = 1usize;
     loop {
-        let mut command = sheprd_client::new_command(open);
+        let mut command = sheprd_client::new_command(config.open);
         if another_running {
             command.arg("-n");
         }
-        if args.is_empty() {
+        if resolved_args.is_empty() {
             command.arg("--").arg(bundle);
         } else {
-            command.arg("-a").arg(bundle).arg("--args").args(args);
+            command
+                .arg("-a")
+                .arg(bundle)
+                .arg("--args")
+                .args(&resolved_args);
         }
         // LaunchServices passes `open`'s environment to the launched app and on
         // to the server and its terminals, so clear it rather than leaking a
@@ -383,19 +403,44 @@ pub(super) fn launch_mac_with(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let error = match command.status() {
+        let error = match wait_status_bounded(&mut command, config.open_timeout) {
             Ok(status) if status.success() => return Ok(()),
             Ok(status) => Error::RelaunchFailed(status),
-            Err(error) => io(error),
+            Err(error) => error,
         };
         if attempt >= MAC_OPEN_ATTEMPTS {
             return Err(error);
         }
         attempt += 1;
-        if !retry_delay.is_zero() {
-            thread::sleep(retry_delay);
+        if !config.retry_delay.is_zero() {
+            thread::sleep(config.retry_delay);
         }
     }
+}
+
+/// Resolve relative path arguments against the saved working directory before
+/// handing them to LaunchServices (`open`), which starts GUI apps with `cwd = /`.
+fn resolve_mac_args(args: &[OsString], cwd: &Path) -> Vec<OsString> {
+    let mut resolved = Vec::with_capacity(args.len());
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        resolved.push(arg.clone());
+        if arg == "--socket"
+            && let Some(value) = iter.next()
+        {
+            let path = Path::new(value);
+            if !value.is_empty()
+                && !value.as_encoded_bytes().starts_with(b"-")
+                && !path.is_absolute()
+                && !cwd.as_os_str().is_empty()
+            {
+                resolved.push(cwd.join(path).into_os_string());
+            } else {
+                resolved.push(value.clone());
+            }
+        }
+    }
+    resolved
 }
 
 fn wait_for_parent_exit(parent: u32, limit: Duration, poll: Duration) -> bool {
@@ -412,7 +457,31 @@ fn wait_for_parent_exit(parent: u32, limit: Duration, poll: Duration) -> bool {
     parent_id() != parent
 }
 
-fn another_instance_running(lsappinfo: &Path, bundle_id: &str) -> bool {
+fn wait_status_bounded(command: &mut Command, timeout: Duration) -> Result<ExitStatus> {
+    let mut child = command.spawn().map_err(io)?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if start.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "macOS relaunch timed out",
+                )));
+            }
+            Ok(None) => thread::sleep(MAC_CHILD_POLL.min(timeout.saturating_sub(start.elapsed()))),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io(error));
+            }
+        }
+    }
+}
+
+fn another_instance_running(lsappinfo: &Path, bundle_id: &str, timeout: Duration) -> bool {
     let mut command = sheprd_client::new_command(lsappinfo);
     command
         .arg("find")
@@ -422,9 +491,47 @@ fn another_instance_running(lsappinfo: &Path, bundle_id: &str) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    command
-        .output()
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return false;
+    };
+    let (tx, rx) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout
+            .take(MAC_LSAPPINFO_OUTPUT_LIMIT)
+            .read_to_end(&mut bytes);
+        let _ = tx.send(bytes);
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if start.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => thread::sleep(MAC_CHILD_POLL.min(timeout.saturating_sub(start.elapsed()))),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let Some(status) = status.filter(ExitStatus::success) else {
+        return false;
+    };
+    let _ = status;
+    let remaining = timeout
+        .saturating_sub(start.elapsed())
+        .max(Duration::from_millis(50));
+    rx.recv_timeout(remaining)
         .ok()
-        .filter(|out| out.status.success())
-        .is_some_and(|out| !String::from_utf8_lossy(&out.stdout).trim().is_empty())
+        .is_some_and(|bytes| !String::from_utf8_lossy(&bytes).trim().is_empty())
 }
