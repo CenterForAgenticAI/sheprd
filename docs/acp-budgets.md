@@ -9,6 +9,7 @@ limit reached pauses new work. Budgets are off by default.
 | --- | --- |
 | `/budget` | Show the root thread ID, limits, status, usage and delegated turn count. |
 | `/budget set turns=10` | Replace all limits, keeping usage and any manual pause. Omitted limits are removed. |
+| `/budget set plan=80%` | Pause once 80% of any window of the agent's plan is used. See [plan limits](#plan-limits). |
 | `/budget extend turns=15` | Raise an existing ceiling to **15 total**. Other limits stay in place. |
 | `/budget pause` | Hold waiting prompts and block further dispatch. |
 | `/budget resume` | Clear a manual pause. Spent limits still apply. |
@@ -24,6 +25,38 @@ with the UUID from `/budget`. Omit `--json` for text. The JSON object has
 `budget` (including `thread`, `limits`, manual `paused` and `usage`) and
 `pause_reason`, which includes exhausted limits. A thread without a ledger
 shows an off budget with no measured work. Only the root chat changes limits.
+
+## Plan limits
+
+`plan=80` stops new work once the agent's plan reaches 80% of its session,
+daily, weekly or monthly limit, whichever comes first. The `%` is optional.
+`session=80` and `weekly=60` limit one window each and replace `plan` for it.
+A limit the provider sets for a single model is not counted. For example,
+send `/budget set plan=80 weekly=60 turns=20`.
+
+- The percentage is everything the account used, in any chat, app or computer,
+  not this task's share. Two chats with the same limit stop together.
+- The running turn always finishes, so a long turn can end past the limit.
+- After a window resets, new prompts go again. Held ones still need
+  **Send Now**.
+- A delegated chat inherits the limit and checks its own agent's plan.
+- Usage is read on the chat's host with the agent's own sign-in, only when a
+  budget needs it, and never with a permission prompt. Chats and
+  automations on a host share one reading for up to five minutes, kept in
+  `usage-v1` in Sheprd's state directory with percentages and times only.
+  A prompt that needs a new reading waits in the queue for it.
+- A window the plan does not report counts as unused. Claude can leave out
+  a session that has not started.
+- A limit is refused when the plan cannot be read: no sign-in, a Claude API
+  key, no reported plan limits, or OpenCode and Pi, which use many providers. If
+  reading fails later, the last reading stands for 15 minutes. After that,
+  new work pauses until usage can be read or you choose other limits.
+- An older `sheprd-acp` that shares a task with a plan limit cannot read its
+  record, and pauses instead of ignoring the limit.
+
+`sheprd-acp budget THREAD` reads no service. It judges a plan limit by the
+last shared reading. In `--json`, `limits` has `plan`, `session` and `weekly`
+only when they are set.
 
 ## What counts
 

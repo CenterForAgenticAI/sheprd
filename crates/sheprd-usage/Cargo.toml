@@ -13,6 +13,7 @@ workspace = true
 aes.workspace                   = true
 cbc.workspace                   = true
 chrono.workspace                = true
+sheprd-chat-protocol.workspace   = true
 sheprd-client.workspace          = true
 pbkdf2.workspace                = true
 # Reads the cookie databases of the browsers a provider signs in through.

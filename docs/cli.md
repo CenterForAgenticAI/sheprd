@@ -1304,7 +1304,8 @@ sheprd wait window            # also waits for the app to start
 
 ### Task budgets
 
-Use `/budget set turns=5 tokens=50000` in a kept chat to limit future work.
+Use `/budget set turns=5 tokens=50000` in a kept chat to limit future work, or
+`/budget set plan=80%` to stop at a share of the agent's plan.
 `/budget` shows usage and the thread ID. Read it from the same host with
 `sheprd-acp budget THREAD [--json]`. See [task budgets](acp-budgets.md) for
 delegated chats, unknown usage, pausing and extending limits.

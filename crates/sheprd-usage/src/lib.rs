@@ -15,6 +15,7 @@ pub mod model;
 pub mod pick;
 pub mod probe;
 mod providers;
+pub mod recent;
 pub mod registry;
 pub mod service;
 pub mod settings;
