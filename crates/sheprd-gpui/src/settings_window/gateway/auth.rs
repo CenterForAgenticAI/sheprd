@@ -436,7 +436,7 @@ impl SettingsWindow {
             self.fill_gateway(Some(record), server, None, cx);
             self.gateway.form.advanced = true;
         } else {
-            self.gateway_task(super::Task::Login(record), cx);
+            self.gateway_task(Self::gateway_connect_task(record), cx);
         }
     }
 }

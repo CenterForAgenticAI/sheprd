@@ -114,6 +114,12 @@ fn stored(server: Server, secrets: Secrets) -> Option<bool> {
         .unwrap();
     let record = config.put(None, Record::new(server)).unwrap();
     secrets.save(&config, &record).unwrap();
+    if config.needs_secret_address(&record).unwrap() {
+        assert!(!config.signed_in(&record).unwrap());
+        config
+            .confirm_secret_address(&record, "https://login.example.com/token")
+            .unwrap();
+    }
     let text = std::fs::read_to_string(config.path()).unwrap();
     assert!(!text.contains("s3cret"), "{text}");
     assert!(!config.needs_client_secret(&record).unwrap());

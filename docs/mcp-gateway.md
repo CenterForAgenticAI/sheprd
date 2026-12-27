@@ -114,9 +114,16 @@ again. A server showing **Client secret required** does not have it on this
 computer. A tool can need more access than your sign-in has. The server then
 asks you to sign in again, and the new sign-in requests the missing scopes.
 
-Sheprd remembers the token URL that first accepted the client secret. If the
-server later names another one, Sheprd does not send the secret there. Check the
-new address, then enter the secret again.
+If you leave the token URL empty, the MCP server names it. Before Sheprd sends
+the client secret there for the first time, it shows the address in
+**Settings > MCP**. Choose **Send secret** only if the address belongs to the
+provider where you registered your app. Until then, the server shows **Confirm
+the sign-in address** and agents cannot use it. A token URL you entered yourself
+needs no confirmation.
+
+Sheprd remembers the address you confirmed. If the server later names another
+one, Sheprd does not send the secret there. Check the new address, then enter
+the secret again to confirm it.
 
 ### Finish in the browser
 

@@ -1197,6 +1197,8 @@ action there and check the result with `status`. Keep secrets out of arguments:
 no option takes one, and a URL with a secret parameter is refused. With
 `--json`, `status` also lists the names of secret `headers` and `params`, and
 `needs_client_secret` if the client secret is missing on this computer.
+`needs_address_confirmation` is true until you
+[confirm where the secret goes](mcp-gateway.md#use-your-own-oauth-app).
 
 ```sh
 sheprd mcp servers add issues https://example.org/mcp
