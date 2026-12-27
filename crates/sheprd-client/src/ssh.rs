@@ -35,12 +35,13 @@ pub use check::TailscaleCheck;
 pub use error::Error;
 pub use failure::SshFailure;
 pub use host_key::{
-    HostKeyFingerprint, HostKeyScan, NewHostKey, confirm_host_key, known_host_keys, scan_host_key,
-    trust_host_key,
+    HostKeyFingerprint, HostKeyProof, HostKeyScan, NewHostKey, check_host_key, confirm_host_key,
+    known_host_keys, scan_host_key, trust_host_key,
 };
 pub use route::{
     RouteKind, RouteProbeOutcome, classify_host, classify_ssh_target, probe_ssh_route_rtt,
-    register_verified_route, relay_region, target_host_name, write_verified_route_known_hosts,
+    reaches_over_local_network, register_verified_route, relay_region, target_host_name,
+    write_verified_route_known_hosts,
 };
 pub use unverified::{HostKeys, MAX_UNVERIFIED_HOSTS, set_host_keys, set_unverified_hosts};
 pub(crate) mod powershell;
