@@ -840,14 +840,17 @@ fn sheprd_comments(command: &Run<'_>) -> Option<Work> {
     let words = &command.words;
     let at = words.iter().position(|word| runs(word, "sheprd"))?;
     let args = words[at + 1..].strip_prefix(&["chat", "pr", "comments"])?;
-    if !runs_here(words, "sheprd") {
-        return None;
-    }
-    let url = args.iter().find(|word| !word.starts_with('-'))?;
+    // A read even when its address cannot be told, as from a variable: what
+    // it prints must never name a pull request a change beside it made.
+    let named = args
+        .iter()
+        .find(|word| !word.starts_with('-'))
+        .filter(|_| runs_here(words, "sheprd"))
+        .and_then(|url| PullRequest::parse(url));
     Some(Work {
         action: Action::Viewed,
         dir: None,
-        named: Some(PullRequest::parse(url)?),
+        named,
         number: None,
         piped: command.piped,
         prints: Prints::Text,
