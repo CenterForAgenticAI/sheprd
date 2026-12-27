@@ -21,7 +21,8 @@ gh run download RUN_ID -n symbols-aarch64-apple-darwin -D symbols
 python3 scripts/release/symbolicate.py crash-….txt symbols/sheprd-aarch64-apple-darwin.dSYM
 ```
 
-Linux symbols are `sheprd-TARGET.debug`. On Windows, open the crash's `.dmp`
+Symbols of another build are refused in nearly every case, but check the
+version and platform yourself. Linux symbols are `sheprd-TARGET.debug`. On Windows, open the crash's `.dmp`
 against `sheprd-TARGET.pdb`, renamed `sheprd.pdb`, in WinDbg or Visual Studio
 instead. A promoted beta keeps the symbols of the run that built it.
 

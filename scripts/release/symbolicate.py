@@ -12,6 +12,8 @@ import re
 import subprocess
 import sys
 
+# The smallest memory page of any release's platform.
+PAGE = 4096
 # What crates/sheprd-diagnostics/src/crash/trace.rs writes: where `trace` was loaded.
 ANCHOR = re.compile(r"^trace at: 0x([0-9a-f]+)$", re.M)
 TRACE = re.compile(r"sheprd_diagnostics(\[\w+\])?::crash::trace::trace(::h[0-9a-f]{16})?")
@@ -41,6 +43,11 @@ def symbolicate(report, table):
     if len(linked) != 1:
         sys.exit("these symbols are not of a Sheprd release")
     slide = int(anchor[1], 16) - linked[0]
+    # A program is loaded a whole number of pages from where it was linked.
+    # Another build has `trace` elsewhere, which almost never leaves one, and
+    # its names would look right and be wrong.
+    if slide % PAGE:
+        sys.exit("these symbols are of another build: use the report's own version and platform")
     addresses = [address for address, _ in table]
 
     def named(frame):

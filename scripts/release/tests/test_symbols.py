@@ -41,6 +41,14 @@ class SymbolsTests(unittest.TestCase):
             (work / "report.txt").write_text(report)
             read = subprocess.check_output([sys.executable, "-B", SCRIPTS / "symbolicate.py", "report.txt",
                                             done.stdout.strip()], cwd=work, text=True)
+            # Another build's symbols put the program at an impossible address.
+            moved = re.sub(r"(?<=trace at: 0x)[0-9a-f]+", lambda at: f"{int(at[0], 16) + 16:x}", report)
+            (work / "other.txt").write_text(moved)
+            other = subprocess.run([sys.executable, "-B", SCRIPTS / "symbolicate.py", "other.txt",
+                                    done.stdout.strip()], cwd=work, capture_output=True, text=True)
+            self.assertNotEqual(other.returncode, 0)
+            self.assertIn("another build", other.stderr)
+            self.assertEqual(other.stdout, "")
             again = split("again")
             self.assertNotEqual(again.returncode, 0)
             self.assertIn("has no symbols", again.stderr)
