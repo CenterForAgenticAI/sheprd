@@ -332,6 +332,10 @@ mod window {
                 );
                 // Said to have none: none.
                 assert!(cache.found_none(&reported(), &input(long)));
+                // Facts of a checkout the host leaves out come from this
+                // computer's own lookup; of one it answers, only from it.
+                assert_eq!(view.reported_pr_facts(1, &input("develop")), None);
+                assert_eq!(view.reported_pr_facts(1, &input(long)), Some(None));
                 // Its link is off the forges: unanswered, not "none".
                 assert!(!cache.holds(&reported(), [input("develop")].iter()));
                 assert!(!cache.found_none(&reported(), &input("develop")));

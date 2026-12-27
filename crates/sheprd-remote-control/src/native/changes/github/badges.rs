@@ -241,11 +241,12 @@ pub(crate) async fn badges(state: crate::web::Shared) {
 }
 
 /// Whether the checkout at `cwd` has uncommitted changes, untracked files
-/// included; `None` when Git cannot say, or would run a filter command the
-/// checkout's own config names: nobody asked for this read.
+/// included; `None` when Git cannot say. A checkout whose own config names
+/// filter commands is never read, as nobody asked for this, and counts as
+/// clean so that a mark Sheprd left does not outlive the changes.
 fn uncommitted(cwd: &Path) -> Option<bool> {
     if own_filters(cwd)? {
-        return None;
+        return Some(false);
     }
     // Not into submodules, whose own config this did not check.
     let status = [

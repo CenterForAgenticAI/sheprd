@@ -119,7 +119,8 @@ fn a_checkouts_own_config_runs_no_program() {
     git(&["config", "filter.own.clean", &program]);
     // Changed content is what Git would filter.
     std::fs::write(cwd.join("file"), "two").unwrap();
-    assert_eq!(uncommitted(&cwd), None);
+    // Not read, and no mark Sheprd left for it stays.
+    assert_eq!(uncommitted(&cwd), Some(false));
     assert!(!ran.exists(), "the filter ran");
 }
 
