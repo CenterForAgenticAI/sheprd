@@ -523,6 +523,7 @@ fn hidden_and_scrolled_images_release_pixels_then_reload_on_demand() {
         let Shown::Ready(drawn) = visuals.shown(id) else {
             panic!("cache miss")
         };
+        assert_eq!(visuals.evicted_size(id), None);
         let texture = Arc::downgrade(&drawn.texture);
         for _ in 0..3 {
             now += Duration::from_secs(10);
@@ -538,6 +539,7 @@ fn hidden_and_scrolled_images_release_pixels_then_reload_on_demand() {
         visuals.trim_images(now + Duration::from_secs(5), shown);
         assert_eq!(visuals.take_released().len(), 1);
         assert!(texture.upgrade().is_none());
+        assert_eq!(visuals.evicted_size(id), Some((64., 48.)));
         assert!(matches!(visuals.shown(id), Shown::Pending));
         assert!(visuals.pending_remote_media().is_empty());
     }

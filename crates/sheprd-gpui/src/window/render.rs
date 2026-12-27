@@ -22,6 +22,7 @@ pub(super) use super::notices::{Notice, NoticeCard};
 
 impl Render for SheprdWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::count(cx, "render.root");
         if !self.hosted {
             return self.render_contents(window, cx);
         }
@@ -58,11 +59,16 @@ impl Render for crate::window::SurfaceSignal {
 }
 
 impl SheprdWindow {
+    /// Replaying a cached body preserves its viewers. A newer render that
+    /// did not visit a viewer means it was scrolled away or closed.
+    pub(crate) fn viewer_drawn(&self, drawn: Option<std::time::Instant>) -> bool {
+        drawn.is_some_and(|at| self.last_body_render.is_none_or(|render| at >= render))
+    }
+
     fn render_contents(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        #[cfg(test)]
-        {
-            cx.default_global::<crate::embed::BodyRenders>().0 += 1;
-        }
+        crate::redraw::count(cx, "render.body");
+        self.last_body_render = Some(std::time::Instant::now());
+        self.chats.clock_checked = self.last_body_render;
         self.core_terminals.start_frame();
         self.tour.anchors.start_frame();
         self.chat_turns.next_frame();

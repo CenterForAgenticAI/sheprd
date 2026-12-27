@@ -160,6 +160,7 @@ fn build_window(
 pub(crate) fn install_services(personal: bool, cx: &mut App) {
     // Only the user's own app answers agents; native test modes stay private.
     if personal {
+        crate::redraw::Counters::install(cx);
         crate::control::install(cx);
         // Nor do they read the user's voice accounts, which can unlock a
         // keyring: their composers offer no microphone.

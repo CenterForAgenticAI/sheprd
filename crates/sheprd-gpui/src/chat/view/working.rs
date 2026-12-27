@@ -408,6 +408,7 @@ pub(super) fn sign(phase: Phase, look: &Look<'_>) -> AnyElement {
 /// A single sprite keeps pulsing without scheduling a chat layout.
 pub(super) fn pulse(key: &'static str, color: u32, look: &Look<'_>) -> impl IntoElement {
     svg()
+        // i18n: data
         .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8"/></svg>"#)
         .debug_selector(move || key.into())
         .flex_none()

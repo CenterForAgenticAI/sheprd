@@ -24,6 +24,19 @@ pub(super) mod space_title;
 mod submit;
 pub(super) mod visuals;
 
+// A normal body render already drew current times. Check once per second
+// even when no turn is running, and catch up when a hidden window returns.
+fn clock_due(last: &mut Option<Instant>, now: Instant, visible: bool) -> bool {
+    if !visible
+        || last
+            .is_some_and(|at| now.saturating_duration_since(at) < std::time::Duration::from_secs(1))
+    {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
 impl SheprdWindow {
     /// Runs every tick: attaches to the selected daemon's chat panes when it
     /// is local, applies what their programs sent, and keeps each composer
@@ -374,17 +387,19 @@ impl SheprdWindow {
         self.follow_shared_drafts(cx);
         // A running turn's timer moves once a second, and so does the time
         // of a shell that outlives its turn.
-        let now_ms = super::now_ms();
-        changed |= self.chats.age_clock.refresh_due(now_ms);
-        let second = now_ms / 1000;
-        if self.chats.ticked != second
+        let visible = window.is_visible();
+        if visible {
+            changed |= self.chats.age_clock.refresh_due(super::now_ms());
+        }
+        if clock_due(&mut self.chats.clock_checked, now, visible)
+            && !changed
             && self.chats.panes().any(|pane| {
                 let transcript = pane.session.transcript();
                 shown_target(&pane.target)
                     && (transcript.turn.is_some() || transcript.running().total() > 0)
             })
         {
-            self.chats.ticked = second;
+            crate::redraw::count(cx, "request.chat_timer");
             changed = true;
         }
         self.follow_chat_focus(window, cx);
@@ -400,6 +415,7 @@ impl SheprdWindow {
         // The views are drawn with the terminal, so a surface redraw shows
         // them without rebuilding the cached sidebar.
         if changed {
+            crate::redraw::count(cx, "request.chat");
             self.redraw_terminal(cx);
         }
     }
@@ -946,5 +962,26 @@ impl SheprdWindow {
         self.follow_chat_focus(window, cx);
         cx.notify();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::chat::window::clock_due;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn clock_coalesces_with_rendering_and_catches_up_when_visible() {
+        let now = Instant::now();
+        let mut last = Some(now);
+        assert!(!clock_due(
+            &mut last,
+            now + Duration::from_millis(999),
+            true
+        ));
+        assert!(!clock_due(&mut last, now + Duration::from_secs(5), false));
+        assert!(clock_due(&mut last, now + Duration::from_secs(5), true));
+        assert!(!clock_due(&mut last, now + Duration::from_secs(5), true));
+        assert!(clock_due(&mut last, now + Duration::from_secs(6), true));
     }
 }

@@ -39,7 +39,7 @@ const SHOWN_TIMEOUT: Duration = Duration::from_secs(2);
 fn watch_visibility_timeout(last_delay: Duration) -> Duration {
     last_delay.saturating_add(SHOWN_TIMEOUT)
 }
-/// Lease TTL refreshed on each draw for the persistent guest push stream.
+/// Lease renewed while the pushed VM picture is on screen.
 const STREAM_LEASE_TTL: Duration = Duration::from_secs(3);
 /// How recently an agent action must have happened to auto-surface the viewer.
 const AUTO_SURFACE_WINDOW: Duration = Duration::from_secs(6);
@@ -64,6 +64,8 @@ struct Watch {
     problem: Option<String>,
     drawn: Instant,
     running: bool,
+    lease_running: bool,
+    stream_idle: bool,
     last_seen_action_seq: u64,
     last_pill_timer_seq: u64,
 }
@@ -87,6 +89,8 @@ impl Watch {
             problem: None,
             drawn: Instant::now(),
             running: false,
+            lease_running: false,
+            stream_idle: false,
             last_seen_action_seq: 0,
             last_pill_timer_seq: 0,
         }
@@ -111,6 +115,7 @@ impl Watch {
             self.frame_bytes = 0;
             self.problem = None;
             self.cadence.unchanged_streak = 0;
+            self.stream_idle = false;
             // Each machine counts its own actions.
             self.last_seen_action_seq = 0;
             self.last_pill_timer_seq = 0;
@@ -171,6 +176,56 @@ fn stream_spec(mode: StreamMode, tall: bool) -> StreamSpec {
 }
 
 impl SheprdWindow {
+    /// A static VM can outlive its lease without sending a single frame.
+    /// Only renew while its viewer still belongs to the last rendered body.
+    fn ensure_machine_lease(&self, pane: &str, cx: &mut Context<Self>) {
+        let Some(watch) = cx.default_global::<ChatMachineWatches>().0.get_mut(pane) else {
+            return;
+        };
+        if std::mem::replace(&mut watch.lease_running, true) {
+            return;
+        }
+        let pane = pane.to_owned();
+        let id = viewer_id(&pane);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(STREAM_LEASE_TTL / 2).await;
+                let keep = this.update(cx, |view, cx| {
+                    let Some(watch) = open_watch(&pane, cx) else {
+                        return false;
+                    };
+                    if watch.remote.is_some()
+                        || watch.cadence.mode == StreamMode::Paused
+                        || !view.viewer_drawn(Some(watch.drawn))
+                    {
+                        return false;
+                    }
+                    let name = watch.machine.clone();
+                    let previous = watch.stream_idle;
+                    let Some(idle) = stream::renew(&id, &name, STREAM_LEASE_TTL, cx) else {
+                        return false;
+                    };
+                    if idle != previous {
+                        crate::redraw::count(cx, "request.vm_idle");
+                        view.redraw_terminal(cx);
+                    }
+                    true
+                });
+                if !matches!(keep, Ok(true)) {
+                    cx.update(|cx| {
+                        if let Some(watch) =
+                            cx.default_global::<ChatMachineWatches>().0.get_mut(&pane)
+                        {
+                            watch.lease_running = false;
+                        }
+                    });
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn machine_recorder(
         &self,
         pane_id: &str,
@@ -533,7 +588,8 @@ impl SheprdWindow {
                     let watch = watches.0.get_mut(&pane_id)?;
                     if !watch.open
                         || watch.cadence.mode == StreamMode::Paused
-                        || watch.drawn.elapsed() > visibility_timeout
+                        || (watch.drawn.elapsed() > visibility_timeout
+                            && !view.viewer_drawn(Some(watch.drawn)))
                     {
                         watch.running = false;
                         return None;
@@ -591,7 +647,7 @@ impl SheprdWindow {
                 };
                 let took = started.elapsed();
 
-                let delay = this.update(cx, |_, cx| {
+                let delay = this.update(cx, |view, cx| {
                     let seq = live::activity_seq(&name, remote_id.as_deref(), cx);
                     let watches = cx.default_global::<ChatMachineWatches>();
                     let watch = watches.0.get_mut(&pane_id)?;
@@ -607,6 +663,8 @@ impl SheprdWindow {
                         cx.notify();
                         return next;
                     }
+                    let previous_problem = watch.problem.take();
+                    let idle = watch.cadence.unchanged_streak >= 2;
                     let mut retired = None;
                     let changed = match result {
                         Ok((captured, decoded)) => {
@@ -634,8 +692,16 @@ impl SheprdWindow {
                         watch.running = false;
                         None
                     };
+                    let redraw = changed
+                        || previous_problem != watch.problem
+                        || idle != (watch.cadence.unchanged_streak >= 2);
                     picture::release(retired, cx);
-                    cx.notify();
+                    if redraw {
+                        crate::redraw::count(cx, "request.vm_poll");
+                        view.redraw_terminal(cx);
+                    } else {
+                        crate::redraw::count(cx, "skip.vm_poll");
+                    }
                     next
                 });
 
