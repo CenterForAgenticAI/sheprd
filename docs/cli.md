@@ -1736,8 +1736,8 @@ agent's finished commands: `gh pr create`, `edit`, `merge`, `comment`,
 request. Only `https://github.com/OWNER/REPO/pull/N` addresses are kept, at
 most 64 a chat.
 
-`gh pr view`, `diff`, `checks`, and `checkout`, and a `gh api` `GET` of
-`repos/OWNER/REPO/pulls/N`, list a pull request as `viewed`, while the chat
+`gh pr view`, `diff`, `checks`, and `checkout`, a `gh api` `GET` of
+`repos/OWNER/REPO/pulls/N`, and `sheprd chat pr comments` list a pull request as `viewed`, while the chat
 has fewer than 32. Reading one the chat already lists changes nothing.
 Automations, Greptile, and the phone's "finished" notification leave out one
 only read.
