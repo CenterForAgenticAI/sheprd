@@ -15,7 +15,10 @@ use crate::hub::Window;
 use crate::quic::{Need, SESSION, Way};
 use std::{
     pin::pin,
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::Duration,
 };
 use tokio::time::Instant;
@@ -48,10 +51,9 @@ pub(super) struct Flow {
     hungry: AtomicBool,
     /// It finds nothing to read now.
     waiting: AtomicBool,
-    /// One of the relay's own limits held it back since the last turn.
-    held: AtomicBool,
-    /// One holds it back now.
-    holding: AtomicBool,
+    /// How long writes to the far side took since the last turn, and when
+    /// the one under way began.
+    writing: Mutex<(Duration, Option<Instant>)>,
 }
 
 impl Flow {
@@ -71,22 +73,32 @@ impl Flow {
         .await
     }
 
-    /// Runs `limit`, a wait on one of the relay's own bandwidth limits: what
-    /// is slow for that reason is not the peer's doing.
-    pub(super) async fn hold(&self, limit: impl Future<Output = Duration>) -> Duration {
-        self.holding.store(true, Relaxed);
-        let wait = limit.await;
-        self.holding.store(false, Relaxed);
-        if !wait.is_zero() {
-            self.held.store(true, Relaxed);
+    /// Runs `write` to the far side, noting how long it took: that is the
+    /// peer's doing, unlike a wait on the relay's own bandwidth limits.
+    pub(super) async fn write<T>(&self, write: impl Future<Output = T>) -> T {
+        self.writing().1 = Some(Instant::now());
+        let written = write.await;
+        let mut writing = self.writing();
+        if let Some(began) = writing.1.take() {
+            writing.0 += began.elapsed();
         }
-        wait
+        written
     }
 
-    /// Whether the relay's own limits held the pump back since the last call.
+    /// How long writes took since the last call, one under way included.
     #[cfg_attr(not(feature = "quic-server"), allow(dead_code))]
-    fn limited(&self) -> bool {
-        self.held.swap(false, Relaxed) || self.holding.load(Relaxed)
+    fn blocked(&self) -> Duration {
+        let mut writing = self.writing();
+        let mut blocked = std::mem::take(&mut writing.0);
+        if let Some(began) = &mut writing.1 {
+            blocked += began.elapsed();
+            *began = Instant::now();
+        }
+        blocked
+    }
+
+    fn writing(&self) -> MutexGuard<'_, (Duration, Option<Instant>)> {
+        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the source always had more than the pump took since the last
@@ -146,7 +158,7 @@ impl Stretch {
         for (from, flow) in flows.iter().enumerate() {
             let moved = carried[from].saturating_sub(self.carried[from]);
             self.carried[from] = carried[from];
-            let (backlogged, limited) = (flow.backlogged(), flow.limited());
+            let (backlogged, blocked) = (flow.backlogged(), flow.blocked());
             let quiet = &mut self.quiet[from];
             let mut held_up = false;
             if let Some(source) = &mut self.windows[from] {
@@ -158,7 +170,7 @@ impl Stretch {
                 };
                 size(source, Way::Receive, need, &mut quiet[0]);
                 held_up = backlogged
-                    && !limited
+                    && blocked >= elapsed / 2
                     && trickles(moved, elapsed)
                     && !source.is_stretched(Way::Receive);
             }
@@ -214,7 +226,9 @@ fn fills(moved: u64, elapsed: Duration, round_trip: Duration) -> bool {
 
 #[cfg(all(test, feature = "quic-server"))]
 mod tests {
-    use super::{STUCK, strike};
+    use super::{Flow, STUCK, strike};
+    use std::time::Duration;
+    use tokio::time::sleep;
 
     /// Whether a session whose turns repeat `pattern` is ended in a while.
     fn ends(pattern: &[bool]) -> bool {
@@ -232,5 +246,26 @@ mod tests {
         assert!(ends(&[true, false]));
         assert!(!ends(&[true, false, false]));
         assert!(!ends(&[false]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_time_the_peer_took_counts_as_blocked() {
+        let flow = Flow::default();
+        // A wait on the relay's own limit beside a slow peer hides nothing.
+        sleep(Duration::from_millis(100)).await;
+        flow.write(sleep(Duration::from_millis(900))).await;
+        assert_eq!(flow.blocked(), Duration::from_millis(900));
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(flow.blocked(), Duration::ZERO);
+        // A write under way counts in each turn it spans, once.
+        let write = flow.write(sleep(Duration::from_millis(2_500)));
+        let turns = async {
+            for _ in 0..2 {
+                sleep(Duration::from_secs(1)).await;
+                assert_eq!(flow.blocked(), Duration::from_secs(1));
+            }
+        };
+        tokio::join!(write, turns);
+        assert_eq!(flow.blocked(), Duration::from_millis(500));
     }
 }
