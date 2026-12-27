@@ -58,6 +58,7 @@ pub struct Auth {
     quota: Option<crate::quota::Quota>,
     quota_minutes: Option<u64>,
     quota_token: Option<std::sync::Weak<SecretString>>,
+    idle: crate::idle::Idle,
     pub message: Option<String>,
     pub failed: bool,
     pub(super) credential_cleanup: bool,
@@ -611,6 +612,7 @@ impl Auth {
         {
             self.quota = quota;
         }
+        self.idle.observe(self.profile.as_ref(), Instant::now());
         let minutes = self
             .quota
             .and_then(|quota| quota.retry_after(chrono::Utc::now()))
@@ -622,6 +624,12 @@ impl Auth {
             previous.is_some() != self.quota.is_some()
         };
         changed || quota || previous_minutes != minutes
+    }
+
+    /// Whether the signed-in account went [`crate::idle::UNUSED_AFTER`]
+    /// without a request sent with it.
+    pub fn unused(&self, now: Instant) -> bool {
+        self.connected() && self.idle.unused(now)
     }
 
     pub fn quota(&self) -> Option<crate::quota::Quota> {
@@ -644,6 +652,14 @@ impl Auth {
             .as_ref()
             .map(|profile| Arc::downgrade(&profile.token));
     }
+
+    /// Has the signed-in account seen at `since` and unused from then on.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed_unused(&mut self, since: Instant) {
+        self.idle = Default::default();
+        self.idle.observe(self.profile.as_ref(), since);
+    }
+
     /// Credential backend chosen for this build and configuration.
     pub fn store(&self) -> Store {
         self.store

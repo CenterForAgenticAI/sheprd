@@ -29,6 +29,26 @@ settings-providers-github-token-description = Paste a GitHub personal access tok
 settings-providers-github-token-placeholder = ghp_… or github_pat_…
 settings-providers-github-token-save = Save token
 settings-providers-github-env-notice = Using a token from GH_TOKEN or GITHUB_TOKEN in the environment.
+# Rate limits. $used, $limit, and $remaining are counts; $time is a clock time.
+settings-providers-github-limits-section = API rate limits
+settings-providers-github-limits-ok = Not limited
+settings-providers-github-limits-blocked = Rate limited
+settings-providers-github-limits-unknown = GitHub has not reported usage yet.
+settings-providers-github-limits-points = { $used } of { $limit } GraphQL points used · { $remaining } remaining
+settings-providers-github-limits-requests = { $used } of { $limit } requests used · { $remaining } remaining
+# $usage is one of the two lines above.
+settings-providers-github-limits-reset = { $usage } · resets at { $time }
+settings-providers-github-limits-retry = GitHub is refusing requests for this account. Retrying in { $minutes } min.
+settings-providers-github-limits-updates = Update checks (no account)
+settings-providers-github-limits-updates-blocked = GitHub is refusing update checks from this network until the reset. Your accounts are not affected.
+settings-providers-github-limits-updates-note = Sheprd checks for updates without signing in. GitHub counts these requests by public IP address, shared with everything on your network.
+# $names lists sign-ins, joined by commas; $place is a device or server.
+settings-providers-github-unused-title = Unused sign-ins
+settings-providers-github-unused-note = No request has used these for at least an hour: { $names }. Signing out removes the saved sign-in from this computer; repositories they covered are read with your main account.
+settings-providers-github-unused-place = @{ $login } ({ $place })
+settings-providers-github-unused-sign-out = Sign out unused ({ $count })
+settings-providers-github-unused-confirm = Confirm sign out ({ $count })
+settings-providers-github-unused-cancel = Cancel
 
 ## GitLab
 settings-providers-gitlab-section = GitLab instances
