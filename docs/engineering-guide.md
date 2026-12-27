@@ -243,7 +243,8 @@ what was deferred to CI.
   then it leaves the Windows ARM64 and macOS all-features legs to the merge
   queue and `main`, unless it carries the `full-ci` label (a fork's never
   runs the macOS one). A merge does not cancel the CI run in progress on
-  `main`; the newest commit runs after it. The
+  `main`; the newest commit runs after it. An automation can fix `main` when
+  it fails ([how](fix-main-ci.md)). The
   Android release APK and Play bundle build on `main`, not on pull requests.
   The full dependency advisory check runs there and weekly; a pull request
   fails only for advisories its base does not have

@@ -1,0 +1,60 @@
+# Fixing a failed main
+
+Merges reach `main` before every platform has checked them, so `main` fails
+now and then. The `fix-main-ci` automation
+([script](../.herdr/automations/fix-main-ci.luau)) starts an agent when CI, iOS
+or Android fails on a push to `main`, and lands its fix.
+
+1. GitHub's `workflow_run` webhook starts it. Failures of the same commit
+   within ten minutes are one run.
+2. `scripts/main-fix.py needed` ends the run, at no token cost, when a fix is
+   already open, when the newest finished runs passed, or when a merged fix
+   has not been through CI on `main` yet.
+3. An agent fixes the cause in a worktree of its own and commits. It changes
+   nothing when a newer commit already fixes it, or a runner or the network
+   was at fault.
+4. `scripts/main-fix.py land` pushes, opens a pull request labeled `main-fix`
+   and `full-ci`, so it runs every platform, and waits for every check.
+5. It merges the pull request, or leaves it for you, by the rule below. When a
+   check fails, the agent gets one more try, then a notification asks for you.
+
+## What merges by itself
+
+Only a commit whose every check passed, and only when, against `main`:
+
+- every file is a Rust, Swift or Kotlin test file, added or modified: no
+  fixtures, scripts, workflows, or test runner settings;
+- no function or test is gone, and every existing check is still there as it
+  was, including the value it expects;
+- nothing added can skip a test: `#[ignore]`, `#[cfg]`, `#[should_panic]`,
+  `XCTSkip`, `@Ignore`, retries, an early `return`, and the like;
+- it changes at most 10 files and 400 lines.
+
+So a test given a longer limit in its setup merges, and one whose assertion
+got a longer limit waits for you. The pull request says why it waits. The rule
+reads text, so it catches mistakes, not an agent set on hiding something: a
+changed helper can still weaken the checks that use it. Ask it about any change with
+`python3 scripts/main-fix.py review BASE HEAD`.
+
+The script merges the exact commit it checked, as the `gh` user. GitHub's
+auto-merge would also take a commit pushed later, and a merge by a workflow's
+own token starts no CI on `main`.
+
+## Turning it on
+
+On one computer that stays on, signed in to `gh` as the owner (CI on `main`
+runs only for the owner's pushes), with a Sheprd that has `sheprd-automate
+hooks` and with **Settings > Remote control > Receive webhooks** on:
+
+```sh
+cd ~/code/herdr-gpui   # the main checkout, on an up-to-date main
+sheprd-automate repo add .
+sheprd-automate caps tokens-per-day 30000000   # the default, 10 million, may stop a long fix
+sheprd-automate install-service
+sheprd-automate approve .herdr/automations/fix-main-ci.luau
+sheprd-automate hooks github add .herdr/automations/fix-main-ci.luau --trigger main-failed --yes
+```
+
+`sheprd-automate run-now .herdr/automations/fix-main-ci.luau` starts it by hand.
+`sheprd-automate pause .herdr/automations/fix-main-ci.luau` stops it. A change
+to the script waits for a new approval; a change to `scripts/main-fix.py` does not.

@@ -1,0 +1,202 @@
+"""What scripts/main-fix.py merges by itself, and when it starts an agent."""
+
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+spec = importlib.util.spec_from_file_location("main_fix", Path(__file__).with_name("main-fix.py"))
+main_fix = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(main_fix)
+
+TESTS = "crates/app/src/tests.rs"
+BEFORE = """#[test]
+fn waits() {
+    let limit = 1;
+    assert_eq!(
+        wait(limit),
+        3,
+    );
+}
+"""
+
+
+class ReviewTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.git("init", "-q")
+        self.write(TESTS, BEFORE)
+        self.write("crates/app/src/lib.rs", "pub fn wait() {}\n")
+        self.base = self.commit()
+
+    def git(self, *args):
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+            env.pop(name, None)
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              cwd=self.root, env=env, check=True, capture_output=True, text=True).stdout
+
+    def write(self, path, text):
+        file = self.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "change")
+        return self.git("rev-parse", "HEAD").strip()
+
+    def reasons(self, path=TESTS, text=None):
+        if text is not None:
+            self.write(path, text)
+        return main_fix.review(self.root, self.base, self.commit())
+
+    def assert_held(self, reasons, says):
+        self.assertTrue(any(says in reason for reason in reasons), reasons)
+
+    def test_a_test_with_the_same_checks_may_merge(self):
+        self.assertEqual(self.reasons(text=BEFORE.replace("limit = 1", "limit = 60")), [])
+
+    def test_a_new_test_file_may_merge(self):
+        self.assertEqual(self.reasons("crates/app/src/view/tests/more.rs", BEFORE), [])
+
+    def test_anything_but_a_test_file_waits(self):
+        for path in ("crates/app/src/lib.rs", ".github/workflows/ci.yml", ".config/nextest.toml", "Cargo.lock",
+                     "scripts/test_ci_scope.py", "crates/app/src/testing.rs", "crates/app/src/contests.rs",
+                     "crates/app/src/tests/golden.json", "ios/SheprdRemote/Tests.swift"):
+            with self.subTest(path):
+                self.assertIsNone(main_fix.TEST_FILE.fullmatch(path))
+        self.assert_held(self.reasons("crates/app/src/lib.rs", "pub fn wait() { }\n"), "not a test file")
+
+    def test_test_files_of_every_platform_are_known(self):
+        for path in (TESTS, "crates/app/src/upload_tests.rs", "crates/app/src/script_tests/wsl.rs",
+                     "crates/app/tests/cli.rs", "ios/SheprdRemoteCore/Tests/SheprdGitHubTests/ATests.swift",
+                     "ios/SheprdRemoteTests/ATests.swift", "ios/SheprdRemoteUITests/ATests.swift",
+                     "android/app/src/test/kotlin/org/ATest.kt",
+                     "android/app/src/testDirectDebug/kotlin/org/ATest.kt"):
+            with self.subTest(path):
+                self.assertIsNotNone(main_fix.TEST_FILE.fullmatch(path))
+
+    def test_a_changed_value_in_a_check_over_several_lines_waits(self):
+        self.assert_held(self.reasons(text=BEFORE.replace("        3,", "        4,")), "a check")
+
+    def test_a_removed_check_waits_even_when_commented_out(self):
+        commented = "\n".join(f"// {line}" if line.startswith("    ") else line for line in BEFORE.split("\n"))
+        self.assert_held(self.reasons(text=commented), "a check")
+
+    def test_a_removed_or_renamed_test_waits(self):
+        self.assert_held(self.reasons(text=BEFORE.replace("fn waits", "fn other")), "no longer has `waits`")
+        self.assert_held(self.reasons(text=BEFORE.replace("#[test]\n", "")), "fewer tests")
+
+    def test_a_skipped_test_waits(self):
+        for added in ("#[ignore]\n", "#[ignore = \"flaky\"]\n", "#[cfg(unix)]\n", "#[should_panic]\n"):
+            with self.subTest(added):
+                self.assert_held(self.reasons(text=added + BEFORE), "skip or loosen")
+        self.assert_held(self.reasons(text=BEFORE.replace("    let", "    return;\n    let")), "skip or loosen")
+
+    def test_a_deleted_moved_or_linked_test_waits(self):
+        (self.root / TESTS).unlink()
+        self.assert_held(self.reasons(), "deleted")
+        (self.root / TESTS).symlink_to("lib.rs")
+        self.assert_held(self.reasons(), "replaced")
+
+    def test_a_test_made_executable_waits(self):
+        (self.root / TESTS).chmod(0o755)
+        self.assert_held(self.reasons(), "plain file")
+
+    def test_a_large_or_empty_change_waits(self):
+        self.assertEqual(main_fix.review(self.root, self.base, self.base), ["it changes nothing"])
+        self.assert_held(self.reasons(text=BEFORE + "// more\n" * 401), "401 lines")
+
+
+class NeededTest(unittest.TestCase):
+    def run_of(self, conclusion, created="2026-12-27T10:00:00Z", sha="bad"):
+        return {"conclusion": conclusion, "createdAt": created, "headSha": sha, "url": f"https://x/{sha}"}
+
+    def test_only_the_newest_finished_run_counts(self):
+        runs = {"CI": [self.run_of("failure"), self.run_of("success", "2026-12-27T11:00:00Z"),
+                       self.run_of("cancelled", "2026-12-27T12:00:00Z"), self.run_of("", "2026-12-27T13:00:00Z")]}
+        self.assertEqual(main_fix.broken(runs, [], None), [])
+        runs["CI"].append(self.run_of("timed_out", "2026-12-27T12:30:00Z", "worse"))
+        self.assertEqual([item["sha"] for item in main_fix.broken(runs, [], None)], ["worse"])
+
+    def test_a_merged_fix_is_waited_for_until_main_ran_with_it(self):
+        runs = {"CI": [self.run_of("failure")], "iOS": [self.run_of("failure")]}
+        fix = {"body": "x\n<!-- main-fix: CI -->\n", "mergeCommit": {"oid": "fix"}}
+        self.assertEqual([item["workflow"] for item in main_fix.broken(runs, [fix], lambda *_: False)], ["iOS"])
+        self.assertEqual(len(main_fix.broken(runs, [fix], lambda *_: True)), 2)
+
+    def test_the_body_names_the_workflows_it_fixes(self):
+        failed = [{"workflow": "CI", "sha": "a" * 40, "url": "u"}, {"workflow": "iOS", "sha": "b" * 40, "url": "u"}]
+        self.assertEqual(main_fix.fixed_workflows(main_fix.body(failed, [])), ["CI", "iOS"])
+        self.assertIn("Needs a person", main_fix.body(failed, ["why"]))
+
+
+class CheckoutTest(unittest.TestCase):
+    LISTED = ("worktree /a\nHEAD 1\nbranch refs/heads/main\n\n"
+              "worktree /b\nHEAD 1\nbranch refs/heads/automate/fix-main-ci-9-2\n\n"
+              "worktree /c\nHEAD 1\nbranch refs/heads/automate/fix-main-ci-10-2\n")
+
+    def checkout(self, run):
+        with mock.patch.object(main_fix, "git", return_value=self.LISTED), \
+                mock.patch.dict(os.environ, {"HERDR_AUTOMATION_RUN": run}):
+            return main_fix.agent_checkout()
+
+    def test_only_this_runs_worktree_is_landed(self):
+        self.assertEqual(self.checkout("10"), ("/c", "automate/fix-main-ci-10-2"))
+        with self.assertRaises(main_fix.Stop):
+            self.checkout("11")
+
+
+def check(name, conclusion, started="1", workflow="CI"):
+    return {"__typename": "CheckRun", "workflowName": workflow, "name": name, "startedAt": started,
+            "status": "COMPLETED" if conclusion else "IN_PROGRESS", "conclusion": conclusion}
+
+
+GATE = check(main_fix.REQUIRED_CHECK, "SUCCESS")
+
+
+class WaitTest(unittest.TestCase):
+    def wait(self, *reads):
+        reads = [{"state": "OPEN", "headRefOid": "h", "mergeable": "MERGEABLE", "url": "u", **read} for read in reads]
+        served = iter(reads)
+        main_fix.wait_for_checks(1, "h", len(reads), lambda _: next(served), lambda _: None)
+        return next(served, None)
+
+    def test_it_needs_the_required_check(self):
+        self.assertEqual(main_fix.summarize([]), ([main_fix.REQUIRED_CHECK], []))
+        self.assertEqual(main_fix.summarize([GATE]), ([], []))
+
+    def test_the_newest_attempt_counts_and_a_cancelled_one_is_pending(self):
+        pending, failed = main_fix.summarize([GATE, check("iOS", "FAILURE"), check("iOS", "SUCCESS", "2"),
+                                              check("Lint", "CANCELLED")])
+        self.assertEqual((pending, failed), (["Lint"], []))
+
+    def test_it_returns_after_several_green_reads(self):
+        green = {"statusCheckRollup": [GATE]}
+        self.assertIsNone(self.wait(green, green, green))
+        late = {"statusCheckRollup": [GATE, check("Build", None, workflow="Android")]}
+        self.assertIsNone(self.wait(green, green, late, green, green, green))
+
+    def test_it_stops_for_a_failure_a_new_commit_or_a_conflict(self):
+        green = {"statusCheckRollup": [GATE]}
+        for read, says in (({"statusCheckRollup": [GATE, check("Build", "FAILURE")]}, "failed: Build"),
+                           ({**green, "headRefOid": "other"}, "another commit"),
+                           ({**green, "mergeable": "CONFLICTING"}, "conflicts"),
+                           ({**green, "state": "CLOSED"}, "is closed")):
+            with self.subTest(says), self.assertRaisesRegex(main_fix.Stop, says):
+                self.wait(read)
+
+    def test_it_hears_of_every_failure_at_once(self):
+        with self.assertRaisesRegex(main_fix.Stop, "failed: A, B"):
+            self.wait({"statusCheckRollup": [GATE, check("A", "FAILURE"), check("B", None)]},
+                      {"statusCheckRollup": [GATE, check("A", "FAILURE"), check("B", "FAILURE", "2")]})
+
+
+if __name__ == "__main__":
+    unittest.main()
