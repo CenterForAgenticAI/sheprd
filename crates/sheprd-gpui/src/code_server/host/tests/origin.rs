@@ -127,6 +127,16 @@ fn a_hosts_address_carries_its_page_name() {
         "{:?}",
         address.url.origin()
     );
-    assert!(!matches!(server.report().status, Status::Failed { .. }));
+    // Another process can take the port once the address is out. The worker
+    // then retries on another port, so only other failures count.
+    if let Status::Failed { error, .. } = server.report().status {
+        assert!(
+            matches!(
+                &*error,
+                crate::Error::Code(crate::code_server::Error::PortTaken { .. })
+            ),
+            "{error:?}"
+        );
+    }
     server.shutdown(Duration::from_secs(1));
 }

@@ -716,6 +716,8 @@ pub(crate) struct Chats {
     pub(crate) marks: u64,
     /// A new chat whose tab is being made.
     pub(crate) starting: Option<super::start::Starting>,
+    /// New chats whose line was typed, until they show in their panes.
+    pub(crate) launched: Vec<super::start::Launched>,
     /// The visible pane offered a worker next, so busy splits take turns.
     pub(crate) visual_cursor: usize,
 }

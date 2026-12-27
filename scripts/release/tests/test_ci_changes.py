@@ -63,7 +63,8 @@ class CiChanges(GitFixture):
         for path in ("crates/sheprd-gpui/src/main.rs", "Cargo.lock", "Cargo.toml",
                      "assets/icon.png", "assets/icons/sheprd-icon-clean.png",
                      ".cargo/config.toml", "rust-toolchain.toml",
-                     "scripts/install-linux-deps.sh", ".github/workflows/ci.yml"):
+                     "scripts/install-linux-deps.sh", "scripts/ci-test-runner.sh",
+                     ".github/workflows/ci.yml"):
             self.base = self.git("rev-parse", "HEAD").strip()
             self.commit_path(path)
             self.assertEqual(self.detect(), "code=true", path)

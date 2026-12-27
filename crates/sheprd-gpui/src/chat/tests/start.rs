@@ -167,13 +167,45 @@ fn a_remote_line_finds_the_hosts_own_program() {
     let line = start::remote_command_line(Agent::Opencode, None, PiProgram::PiBolt);
     assert!(line.starts_with(" env SHEPRD_PI_PROGRAM=pi-bolt sh -c '"));
     assert!(line.ends_with("exit 127'"));
-    assert!(line.contains("$HOME/.herdr/bin/herdr-acp"));
+    assert!(line.contains("for n in sheprd-acp herdr-acp;"));
+    assert!(line.contains("\"$HOME/.herdr/bin\""));
     assert!(line.contains("exec \"$p\" opencode"));
     // The host's program may predate switching agents.
     assert!(!line.contains("--choose"));
     // The matched-version remote install path is quoted inside the script;
     // the outer shell must preserve that quoting rather than terminate it.
     assert!(line.contains("herdr-remote-control/bin/"));
+}
+
+/// macOS cuts a line typed before the pane's shell reads keys, and a cut line
+/// starts nothing. Leaves room for a longer user name in the brief's path.
+#[test]
+fn every_remote_line_survives_being_typed_before_the_shell_is_ready() {
+    let brief = brief::Brief {
+        endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
+        parent: None,
+        find: false,
+        text: Default::default(),
+        no_push: false,
+        copy: Some(brief::Copy {
+            target: sheprd_client::ConnectTarget::Local,
+            path: format!("/Users/{}/sheprd-brief-1.md", "n".repeat(120)),
+        }),
+        file: "/tmp/sheprd-brief-1.md".into(),
+        from: Some(Agent::Antigravity),
+    };
+    for agent in Agent::ALL.iter().copied() {
+        let plain = start::remote_command_line(agent, None, PiProgram::PiBolt);
+        let asked = start::remote_command_line(agent, Some(&brief), PiProgram::PiBolt);
+        let landed = start::with_brief_file(&asked, &brief);
+        for line in [plain, asked, landed] {
+            assert!(
+                line.len() < start::MAX_TYPED_LINE,
+                "{} bytes: {line}",
+                line.len()
+            );
+        }
+    }
 }
 
 /// A window on a local daemon this user owns, with `program` found.

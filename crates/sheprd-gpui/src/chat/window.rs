@@ -161,6 +161,7 @@ impl SheprdWindow {
         }
         self.poll_chat_restore(enabled, route.as_ref(), cx);
         self.poll_chat_start(cx);
+        self.poll_launched_chats(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
         self.poll_chat_autopilot(now, cx);
