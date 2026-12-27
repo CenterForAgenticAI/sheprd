@@ -524,10 +524,9 @@ fn peer_matching_matches_label_or_short_hostname() {
     assert_eq!(found[0].target, "m4-pro-1.local");
 }
 
-/// A key check over the local network that macOS refused is remembered, so
-/// the picker can say why the Local route is missing; a check that went
-/// over the local network without a refusal clears it, and one that never
-/// touched it says nothing either way.
+/// A check macOS refused the local network is remembered, so the picker can
+/// say why the Local route does not answer; a check through no relay without
+/// a refusal clears it, and one only through a relay says nothing.
 #[test]
 fn a_refused_local_network_is_noted_only_from_checks_over_it() {
     use super::discover::LocalNetwork;
@@ -552,6 +551,13 @@ fn a_refused_local_network_is_noted_only_from_checks_over_it() {
     let verified = LocalNetwork::default();
     verified.note_probe(direct, sheprd_client::RouteProbeOutcome::LocalNetworkDenied);
     assert_eq!(verified.refused(), Some(true));
+    // An alias resolving to a LAN address clears the warning once it answers.
+    let alias = LocalNetwork::default();
+    alias.note_probe(
+        "me@studio",
+        sheprd_client::RouteProbeOutcome::Reachable(Duration::from_millis(1)),
+    );
+    assert_eq!(alias.refused(), Some(false));
     let proxied = LocalNetwork::default();
     proxied.note_probe(direct, sheprd_client::RouteProbeOutcome::Unsupported);
     assert_eq!(proxied.refused(), None);
