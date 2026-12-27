@@ -40,7 +40,7 @@ settings-providers-github-limits-requests = { $used } of { $limit } requests use
 settings-providers-github-limits-reset = { $usage } · resets at { $time }
 settings-providers-github-limits-retry = GitHub is refusing requests for this account. Retrying in { $minutes } min.
 settings-providers-github-limits-updates = Update checks (no account)
-settings-providers-github-limits-updates-blocked = GitHub is refusing update checks from this network until the reset. Your accounts are not affected.
+settings-providers-github-limits-updates-blocked = GitHub is refusing update checks from this network until the reset. Your accounts have their own limits.
 settings-providers-github-limits-updates-note = Sheprd checks for updates without signing in. GitHub counts these requests by public IP address, shared with everything on your network.
 # $names lists sign-ins, joined by commas; $place is a device or server.
 settings-providers-github-unused-title = Unused sign-ins
