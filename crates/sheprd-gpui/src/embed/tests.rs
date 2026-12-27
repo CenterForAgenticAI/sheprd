@@ -105,6 +105,47 @@ fn a_cached_region_skips_terminal_frames_and_follows_the_window(cx: &mut TestApp
     );
 }
 
+#[gpui::test]
+fn braille_frames_reuse_the_body_but_terminal_and_window_changes_redraw_it(
+    cx: &mut TestAppContext,
+) {
+    let (main, cx) = hosted(Region::Agents, cx);
+    main.update(cx, |view, cx| {
+        view.config.status_icons = crate::config::StatusIcons::Braille;
+        cx.notify();
+    });
+    run_frames(cx, 2, Duration::from_millis(100));
+    let counts = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            (
+                cx.default_global::<BodyRenders>().0,
+                main.read(cx).mark_layer.read(cx).renders,
+            )
+        })
+    };
+    let (initial, marks) = counts(cx);
+    assert!(initial > 0);
+    assert!(cx.debug_bounds("status-braille").is_some());
+    run_frames(cx, 5, Duration::from_millis(100));
+    let (body, animated) = counts(cx);
+    assert!(animated >= marks + 5);
+    assert_eq!(body, initial);
+    assert!(cx.debug_bounds("status-braille").is_some());
+    main.update(cx, |view, cx| view.redraw_terminal(cx));
+    renders(cx);
+    let (surface, _) = counts(cx);
+    assert!(surface > body);
+    main.update(cx, |_, cx| cx.notify());
+    renders(cx);
+    let (changed, _) = counts(cx);
+    assert!(changed > surface);
+
+    cx.simulate_resize(size(px(1040.), px(650.)));
+    renders(cx);
+    assert!(counts(cx).0 > changed);
+    assert!(cx.debug_bounds("window-body").is_some());
+}
+
 /// A hosted SVG spinner stays in its cached region across frames.
 #[gpui::test]
 fn hosted_spinners_stay_in_their_cached_region(cx: &mut TestAppContext) {

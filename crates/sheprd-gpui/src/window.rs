@@ -543,8 +543,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) strip_navigation_fits: bool,
     /// What the window shows of the app's suggestions.
     pub(crate) suggestions: crate::suggestions::Shown,
-    /// Notified in place of this view by a surface-only update, which redraws
-    /// the window while the cached sidebar keeps its layout.
+    /// Terminal-only updates invalidate this surface without touching the sidebar.
     pub(crate) surface_signal: Entity<SurfaceSignal>,
     /// Room a host's layout switcher takes at the header's end.
     pub(crate) switcher_room: f32,
@@ -609,8 +608,10 @@ pub(crate) struct SheprdWindow {
     // keep-sorted end
 }
 
-/// See `SheprdWindow::surface_signal`.
-pub(crate) struct SurfaceSignal;
+/// A redraw signal in classic windows and the cached body in hosted windows.
+pub(crate) struct SurfaceSignal {
+    pub(crate) window: WeakEntity<SheprdWindow>,
+}
 
 impl SheprdWindow {
     /// Redraws for a surface-only update. Notifying this view instead would
@@ -620,10 +621,12 @@ impl SheprdWindow {
         self.surface_signal.update(cx, |_, cx| cx.notify());
     }
 
-    /// Every notification of this view reaches the cached sidebar, so it
-    /// redraws exactly when it did as part of this view.
+    /// A window-wide change also invalidates both cached regions.
     pub(crate) fn invalidate_sidebar(cx: &mut Context<Self>) -> Subscription {
         cx.observe_self(|this, cx| {
+            if this.hosted {
+                this.redraw_terminal(cx);
+            }
             let indicators = sidebar::Indicators::new(
                 this.settings.shared.as_ref(),
                 this.config.status_icons,

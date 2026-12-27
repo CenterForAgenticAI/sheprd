@@ -19,7 +19,13 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
             )
         })
     };
-    let hosts = vec![cx.entity_id(), sidebar_view.entity_id()];
+    let owner = cx.weak_entity();
+    let surface_signal = cx.new(|_| crate::window::SurfaceSignal { window: owner });
+    let hosts = vec![
+        cx.entity_id(),
+        sidebar_view.entity_id(),
+        surface_signal.entity_id(),
+    ];
     let mark_layer = cx.new(|cx| crate::mark_layer::MarkLayer::new(window, hosts, cx));
     let update_window = crate::update_panel::Panel::new(window, cx);
     let focus = cx.focus_handle();
@@ -307,7 +313,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
             cx.notify();
         }),
         sidebar_view,
-        surface_signal: cx.new(|_| crate::window::SurfaceSignal),
+        surface_signal,
         _sidebar_invalidation: SheprdWindow::invalidate_sidebar(cx),
         _host_theme: SheprdWindow::observe_host_theme(cx),
         _notification_mutes: SheprdWindow::observe_notification_mutes(cx),
