@@ -198,3 +198,32 @@ fn recovery_accepts_the_resolved_agent_and_legacy_name_with_the_same_arguments()
         }
     }
 }
+
+#[test]
+fn a_pi_build_run_as_a_script_is_still_the_lanes_agent() {
+    use crate::teleport::AgentKind;
+    for build in ["pi-bolt", "pig"] {
+        let inspect = |script: &str| {
+            let owned = serde_json::json!({
+                "address": "t7", "cwd": "/work/a", "argv": [format!("/bin/{build}")],
+                "state": "live",
+                "foreground": {"name": "node", "argv": ["node", script], "pid": 42},
+                "labels": {OWNER: "lane-a", PROGRAM_LABEL: format!("/bin/{build}")},
+            });
+            super::select(
+                list(serde_json::json!([owned])),
+                "/work/a",
+                Owner {
+                    key: OWNER,
+                    value: "lane-a",
+                },
+                &[build.into()],
+                Some("t7"),
+                Purpose::Message,
+                AgentKind::Pi,
+            )
+        };
+        assert!(inspect(&format!("/x/{build}.js")).is_ok(), "{build}");
+        assert!(matches!(inspect("/x/server.js"), Err(Error::Uncertain)));
+    }
+}

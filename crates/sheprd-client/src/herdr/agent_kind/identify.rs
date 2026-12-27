@@ -4,6 +4,7 @@
 //! (`detect::lookup_agent`), so both generations agree on what an agent is.
 
 use super::AgentKind;
+use sheprd_chat_protocol::PiProgram;
 
 /// Runtimes that run an agent's script rather than being one.
 const RUNTIMES: &[&str] = &["bun", "deno", "node", "nodejs"];
@@ -45,7 +46,8 @@ impl AgentKind {
             "claude" | "claude-code" => Self::Claude,
             "codex" => Self::Codex,
             "opencode" | "opencode2" | "open-code" => Self::Opencode,
-            "pi" => Self::Pi,
+            // pi itself, and each build of it under its own name.
+            name if PiProgram::from_name(name).is_some() => Self::Pi,
             "omp" => Self::Omp,
             "copilot" | "github-copilot" | "ghcs" => Self::Copilot,
             "devin" | "devin-cli" => Self::Devin,
@@ -75,15 +77,40 @@ impl AgentKind {
         if let Some(kind) = Self::lookup(program).or_else(|| Self::lookup(name)) {
             return Some(kind);
         }
-        let runtime = base(program).to_ascii_lowercase();
-        if !RUNTIMES.contains(&runtime.as_str()) {
-            return None;
-        }
-        // `bun run x.js` and `deno run x.js`; to Node, `run` is a script.
-        let subcommand = !matches!(runtime.as_str(), "node" | "nodejs");
-        let script = script(argv, subcommand)?;
+        let script = runtime_script(argv)?;
         package(script).or_else(|| Self::lookup(script))
     }
+}
+
+/// Whether `argv` runs the program named `program`: itself, the script a
+/// runtime such as `node` runs, or the next argument of another wrapper,
+/// such as `sh /usr/local/bin/claude`. Folders and extensions do not count.
+pub fn runs_program(argv: &[String], program: &str) -> bool {
+    programs(argv).any(|name| name == program)
+}
+
+/// The names of what `argv` may run, the program itself first.
+pub(super) fn programs(argv: &[String]) -> impl Iterator<Item = &str> {
+    let wrapped = runtime_script(argv).or_else(|| {
+        argv.get(1)
+            .map(String::as_str)
+            .filter(|arg| !arg.starts_with('-'))
+    });
+    argv.first()
+        .map(String::as_str)
+        .into_iter()
+        .chain(wrapped)
+        .map(base)
+}
+
+/// The script `argv` runs when its program is a runtime.
+fn runtime_script(argv: &[String]) -> Option<&str> {
+    let runtime = base(argv.first()?).to_ascii_lowercase();
+    if !RUNTIMES.contains(&runtime.as_str()) {
+        return None;
+    }
+    // `bun run x.js` and `deno run x.js`; to Node, `run` is a script.
+    script(argv, !matches!(runtime.as_str(), "node" | "nodejs"))
 }
 
 /// The script a runtime's command line runs: the first argument that is
@@ -121,7 +148,7 @@ fn package(script: &str) -> Option<AgentKind> {
 
 /// A program's name without its folder, a login shell's leading dash, or a
 /// Windows or script extension.
-pub(super) fn base(name: &str) -> &str {
+fn base(name: &str) -> &str {
     let name = name.trim();
     let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let name = name.trim_start_matches('-');

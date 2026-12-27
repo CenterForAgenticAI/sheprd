@@ -237,6 +237,10 @@ fn pi_family_builds_are_detected_past_wrappers() {
         Some(PiProgram::Pig)
     );
     assert_eq!(
+        AgentKind::Pi.pi_program(&strings(&["node", "--no-warnings", "/x/pig.js"])),
+        Some(PiProgram::Pig)
+    );
+    assert_eq!(
         AgentKind::Pi.pi_program(&strings(&["sh", "-c", "pi-bolt"])),
         None
     );

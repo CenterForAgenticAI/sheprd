@@ -112,6 +112,10 @@ impl Terminal {
             let app = self.status.as_ref()?.app.as_deref()?;
             AgentKind::parse(app).or_else(|| AgentKind::parse(app.strip_suffix("-code")?))
         });
+        // A pi build runs under its own name, or as a script of it.
+        let agent = agent.or_else(|| {
+            AgentKind::identify(None, program, argv).filter(|kind| *kind == AgentKind::Pi)
+        });
         match agent {
             Some(agent) => Work::Agent {
                 name: agent.name().to_owned(),

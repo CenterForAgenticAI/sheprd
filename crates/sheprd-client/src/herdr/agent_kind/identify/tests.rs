@@ -179,3 +179,43 @@ fn shells_and_other_programs_are_not_agents() {
     );
     assert_eq!(AgentKind::identify(None, "", &[]), None);
 }
+
+#[test]
+fn a_pi_build_is_pi_by_its_own_name_or_its_script() {
+    for line in [
+        &["pi-bolt"][..],
+        &["/usr/local/bin/pig", "--model", "m"],
+        &["node", "/x/pi-bolt.js"],
+        &["node", "--no-warnings", "/x/pig.js"],
+        &["bun", "run", "/x/pi-bolt.mjs"],
+    ] {
+        assert_eq!(
+            AgentKind::identify(None, line[0], &argv(line)),
+            Some(AgentKind::Pi),
+            "{line:?}"
+        );
+    }
+}
+
+#[test]
+fn a_program_runs_directly_as_a_script_or_past_a_wrapper() {
+    for line in [
+        &["pi-bolt"][..],
+        &["/usr/local/bin/pi-bolt", "--session", "s"],
+        &["node", "/x/pi-bolt.js"],
+        &["node", "--require", "/x/setup.js", "/x/pi-bolt.js"],
+        &["sh", "/usr/local/bin/pi-bolt"],
+    ] {
+        assert!(runs_program(&argv(line), "pi-bolt"), "{line:?}");
+        assert!(!runs_program(&argv(line), "pi"), "{line:?}");
+    }
+    for line in [
+        &["sh"][..],
+        &["sh", "-c", "pi-bolt"],
+        &["node", "-e", "pi-bolt"],
+        &["node", "/x/server.js", "pi-bolt"],
+    ] {
+        assert!(!runs_program(&argv(line), "pi-bolt"), "{line:?}");
+    }
+    assert!(!runs_program(&[], "pi-bolt"));
+}

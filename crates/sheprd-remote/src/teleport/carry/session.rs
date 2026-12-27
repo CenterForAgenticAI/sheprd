@@ -4,12 +4,12 @@
 use super::*;
 use crate::teleport::{
     Host,
-    launch::basename,
     snapshot::{ProcessInfoResult, WorkspaceCreated},
 };
 // Only the window-test fixtures name the program type.
 #[cfg(any(test, feature = "test-support"))]
 use crate::teleport::launch::Program;
+use sheprd_client::herdr::runs_program;
 use std::{
     sync::atomic::Ordering,
     time::{Duration, Instant},
@@ -342,8 +342,7 @@ pub(super) fn run(
 
 /// Wait until `program` is the foreground program of `pane` on `host`.
 /// Agents often run through an interpreter (`node .../claude`,
-/// `sh .../claude`), so the program name may be the first or second
-/// argument.
+/// `sh .../claude`), which [`runs_program`] looks past.
 fn wait_for_program(
     host: &Host,
     pane: &str,
@@ -361,7 +360,7 @@ fn wait_for_program(
         let started = info
             .process_info
             .foreground_job()
-            .is_some_and(|job| job.argv.iter().take(2).any(|arg| basename(arg) == program));
+            .is_some_and(|job| runs_program(&job.argv, program));
         if started {
             return Ok(());
         }

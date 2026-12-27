@@ -3,6 +3,7 @@
 //! or resume them.
 
 mod identify;
+pub use identify::runs_program;
 
 use sheprd_chat_protocol::{PI_PROGRAM_ENV, PiProgram};
 
@@ -141,20 +142,13 @@ impl AgentKind {
     }
 
     /// The pi-family program `argv` runs: the one it names directly, or the
-    /// one a wrapper (`npx`, an interpreter) holds as its next argument.
+    /// one a wrapper (`npx`, an interpreter) runs, unless a flag hides it.
     /// Pi itself runs as [`PiProgram::Pi`]; other agents have no pi program.
     pub fn pi_program(self, argv: &[String]) -> Option<PiProgram> {
         if self != Self::Pi {
             return None;
         }
-        if let Some(program) = PiProgram::from_name(identify::base(argv.first()?)) {
-            return Some(program);
-        }
-        // The first argument names a wrapper (`npx`, an interpreter) rather
-        // than a pi program; the real one may be its next argument, unless a
-        // flag sits there.
-        let second = argv.get(1).filter(|arg| !arg.starts_with('-'))?;
-        PiProgram::from_name(identify::base(second))
+        identify::programs(argv).find_map(PiProgram::from_name)
     }
 
     /// The program that runs this agent from `argv`: its pi-family program

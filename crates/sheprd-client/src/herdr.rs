@@ -12,6 +12,6 @@ pub mod sessions;
 pub mod snapshot;
 pub mod worktree;
 
-pub use agent_kind::{AgentKind, Program};
+pub use agent_kind::{AgentKind, Program, runs_program};
 // `Program::Pi` holds a `PiProgram`, so the herdr view names it too.
 pub use sheprd_chat_protocol::PiProgram;
