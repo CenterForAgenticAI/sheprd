@@ -14,6 +14,7 @@ mod api;
 mod assets;
 pub(crate) mod attention;
 mod bots;
+mod byte_range;
 mod chat;
 mod chat_credit;
 pub(crate) mod delivery;

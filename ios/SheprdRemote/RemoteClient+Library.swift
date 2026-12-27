@@ -36,6 +36,52 @@ extension RemoteClient {
         return temporary
     }
 
+    /// A video's size, when this computer sends parts of files. `nil` from
+    /// one too old to, without taking the whole file from it.
+    func videoSize(_ file: VideoFile, bearer: String) async throws -> Int64? {
+        let (bytes, response) = try await session.bytes(for: Self.tagged(videoRequest(file, 0..<2, bearer: bearer)))
+        bytes.task.cancel()
+        if (response as? HTTPURLResponse)?.statusCode == 200 { return nil }
+        return try Self.part(response).total
+    }
+
+    /// The bytes `range` of a video of `size` bytes.
+    func videoPart(_ file: VideoFile, _ range: Range<Int64>, of size: Int64, bearer: String) async throws -> Data {
+        let (data, response) = try await session.data(for: Self.tagged(videoRequest(file, range, bearer: bearer)))
+        let part = try Self.part(response)
+        guard part.total == size else { throw RemoteError.status(410, "This video changed on the computer.") }
+        guard part.start == range.lowerBound, part.last == range.upperBound - 1, data.count == range.count else {
+            throw URLError(.networkConnectionLost)
+        }
+        return data
+    }
+
+    private func videoRequest(_ file: VideoFile, _ range: Range<Int64>, bearer: String) throws -> URLRequest {
+        let path = switch file {
+        case let .library(id): "/api/v2/library/\(Self.segment(id))/file"
+        case let .shared(link): "/api/v2/files/\(link.id)"
+        }
+        guard let url = URL(string: origin + path) else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        request.setValue(ByteRange.header(range), forHTTPHeaderField: "Range")
+        return request
+    }
+
+    private static func part(_ response: URLResponse) throws -> ByteRange {
+        guard let http = response as? HTTPURLResponse else { throw RemoteError.notHTTP }
+        guard http.statusCode == 206 else {
+            throw RemoteError.status(http.statusCode, http.statusCode == 404 || http.statusCode == 410
+                ? "This video is no longer on the computer."
+                : "The computer couldn’t send this video (HTTP \(http.statusCode)).")
+        }
+        guard let part = http.value(forHTTPHeaderField: "Content-Range").flatMap(ByteRange.init(contentRange:)) else {
+            throw RemoteError.notHTTP
+        }
+        return part
+    }
+
     /// Removes this computer's copies of what was sent before a time, or
     /// only says what that would remove.
     func purgeLibrary(_ purge: LibraryPurgeRequest, bearer: String) async throws -> LibraryPurged {
@@ -49,4 +95,10 @@ extension RemoteClient {
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         return request
     }
+}
+
+/// Where a computer keeps a video the phone plays.
+enum VideoFile: Hashable, Sendable {
+    case library(String)
+    case shared(SharedFileLink)
 }

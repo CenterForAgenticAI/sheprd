@@ -296,7 +296,7 @@ extension ChatTurns {
                         for part in message.parts {
                             if case let .markdown(blocks) = part {
                                 for block in blocks {
-                                    // Only the Play button needs a hosted row. Keep adjacent
+                                    // Only a video's card needs a hosted row. Keep adjacent
                                     // text, code and interactive fences in their usual cells.
                                     let kind: ChatTurnRow.Kind
                                     if case let .paragraph(line) = block, ChatVideo(block) != nil {

@@ -62,9 +62,13 @@ impl SheprdWindow {
     /// room on Linux/Windows, but not beside macOS's traffic-light clearance.
     /// The activity bar's column holds the toggle in its own title instead.
     fn sidebar_header_has_toggle(&self, window: &Window) -> bool {
+        self.toggle_fits_sidebar(f32::from(window.viewport_size().width))
+    }
+
+    fn toggle_fits_sidebar(&self, window_width: f32) -> bool {
         !self.activity_bar_leads()
             && self
-                .sidebar_column_width(f32::from(window.viewport_size().width))
+                .sidebar_column_width(window_width)
                 .is_some_and(|width| width >= LEADING + SIDEBAR_TOGGLE_SIZE)
     }
 
@@ -94,6 +98,20 @@ impl SheprdWindow {
         let column = self.sidebar_column_width(window_width).unwrap_or(0.);
         mode == SidebarMode::Expanded
             && column >= LEADING + self.header_lead() + Style::NATIVE.width() + SIDEBAR_END
+    }
+
+    /// The width [`Self::sidebar_header`]'s controls take from its start, for
+    /// a window `window_width` wide: a host draws beside them.
+    pub(crate) fn sidebar_header_lead(&self, window_width: f32) -> f32 {
+        let toggle = if self.toggle_fits_sidebar(window_width) {
+            SIDEBAR_TOGGLE_SIZE
+        } else {
+            0.
+        };
+        if !self.navigation_fits_sidebar(window_width) {
+            return LEADING + toggle;
+        }
+        LEADING + self.header_lead() + Style::NATIVE.width()
     }
 
     /// The sidebar column's first row, level with the strips beside it. It
