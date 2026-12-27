@@ -218,6 +218,7 @@ fn configure_connection(connection: &mut Connection, read_only: bool) -> Result<
     } else {
         connection.pragma_update(None, "foreign_keys", true)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
+        connection.pragma_update(None, "journal_size_limit", rebuild::WAL_LIMIT as i64)?;
         connection.pragma_update(None, "cache_size", -8000)?;
     }
     Ok(())
@@ -266,6 +267,17 @@ impl Store {
         Ok(self
             .connection
             .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
+    /// Brings an existing index up to date and returns its unused disk space,
+    /// for when Traces is off and nothing else opens it. Keeps its history,
+    /// creates nothing, and queues nothing for other computers.
+    pub fn tidy(path: &Path) -> Result<()> {
+        if path.is_file() {
+            sheprd_client::private_file::prepare(path)?;
+            Self::with(Connection::open(path)?, false)?;
+        }
+        Ok(())
     }
 
     /// Opens an existing, migrated index for reads without taking a write lock

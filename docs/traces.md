@@ -164,6 +164,11 @@ streams. Eviction or an expired cursor starts a fresh handshake.
   rebuilds what remains. The rebuild needs free disk space for two copies of
   the remaining index plus 1 GiB; without it, the index keeps working at its
   current size and the rebuild is tried again on the next writable open.
+- An index that already had that upgrade is rebuilt under the same conditions
+  when at least 256 MiB and a quarter of the file are empty. A write-ahead log
+  over 64 MiB is cut back when the index opens, and after later checkpoints.
+- With `traces.enabled false`, starting Sheprd still upgrades and shrinks an
+  existing index. It keeps the history and does not index or share.
   Failed journal conversions roll back and retry on the next writable open.
 
 Event text and titles pass through the diagnostics redactor before storage.

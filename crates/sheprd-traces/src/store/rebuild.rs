@@ -1,28 +1,61 @@
-//! The one full rebuild an index made before incremental vacuum needs, so the
-//! file can shrink.
+//! Returns disk space an older version left in the index: pages it freed but
+//! kept in the file, and a write-ahead log that once held the whole index.
 use rusqlite::Connection;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What a rebuild leaves free beside the space it uses.
 const SPARE: u64 = 1024 * 1024 * 1024;
+/// The least empty space worth a rebuild. Incremental passes return less.
+const EMPTY: u64 = 256 * 1024 * 1024;
+/// The size a write-ahead log is cut back to once its contents are saved.
+/// Above what a checkpoint is due at, so ordinary use reuses the file.
+pub(super) const WAL_LIMIT: u64 = 64 * 1024 * 1024;
 
-/// Rebuilds the file so later passes can return free pages to the disk.
+/// Shrinks the file when enough of it is empty, then the log beside it.
 ///
 /// The index works without it, so a rebuild that does not fit or fails is
 /// left for the next writable open instead of keeping Traces from opening.
 pub(super) fn run(connection: &Connection) {
-    let pragma = |name: &str| connection.pragma_query_value(None, name, |row| row.get::<_, i64>(0));
-    if !pragma("auto_vacuum").is_ok_and(|mode| mode == 0) {
-        return;
+    rebuild(connection, EMPTY);
+    let oversized = connection
+        .path()
+        .filter(|path| !path.is_empty())
+        .and_then(|path| std::fs::metadata(log(path)).ok())
+        .is_some_and(|log| log.len() > WAL_LIMIT);
+    if oversized {
+        truncate(connection);
     }
-    let (Ok(pages), Ok(free), Ok(size)) = (
+}
+
+fn log(path: &str) -> PathBuf {
+    PathBuf::from(format!("{path}-wal"))
+}
+
+fn truncate(connection: &Connection) {
+    let _ = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+}
+
+fn rebuild(connection: &Connection, least: u64) {
+    let pragma = |name: &str| {
+        connection
+            .pragma_query_value(None, name, |row| row.get::<_, i64>(0))
+            .ok()
+            .and_then(|value| u64::try_from(value).ok())
+    };
+    let (Some(mode), Some(pages), Some(free), Some(size)) = (
+        pragma("auto_vacuum"),
         pragma("page_count"),
         pragma("freelist_count"),
         pragma("page_size"),
     ) else {
         return;
     };
-    let live = u64::try_from((pages - free).max(0).saturating_mul(size)).unwrap_or(u64::MAX);
+    // Without a rebuild, an index from before incremental vacuum never
+    // shrinks, and one with this much empty space takes weeks to.
+    if mode != 0 && !worthwhile(pages, free, size, least) {
+        return;
+    }
+    let live = pages.saturating_sub(free).saturating_mul(size);
     let room = connection.path().map(Path::new).and_then(available);
     if !fits(live, room) {
         tracing::warn!(
@@ -40,7 +73,12 @@ pub(super) fn run(connection: &Connection) {
     }
     let _ = connection.pragma_update(None, "temp_store", "MEMORY");
     // The write-ahead log now holds the whole index too.
-    let _ = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    truncate(connection);
+}
+
+/// Whether at least `least` bytes and a quarter of the file are empty.
+fn worthwhile(pages: u64, free: u64, size: u64, least: u64) -> bool {
+    free.saturating_mul(size) >= least && free.saturating_mul(4) >= pages
 }
 
 /// Whether a rebuild of `live` bytes fits in `room`: it writes them to a
@@ -62,8 +100,11 @@ fn available(_: &Path) -> Option<u64> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::{SPARE, fits};
+    use super::{SPARE, WAL_LIMIT, fits, log, rebuild, worthwhile};
+    use crate::Store;
+    use rusqlite::Connection;
 
     #[test]
     fn a_rebuild_needs_room_for_two_copies_and_some_spare() {
@@ -71,5 +112,88 @@ mod tests {
         assert!(!fits(10, Some(SPARE + 19)));
         assert!(!fits(u64::MAX, Some(u64::MAX - 1)));
         assert!(fits(u64::MAX, None));
+    }
+
+    #[test]
+    fn only_a_file_with_much_empty_space_is_rebuilt() {
+        assert!(worthwhile(400, 100, 4096, 100 * 4096));
+        assert!(!worthwhile(401, 100, 4096, 100 * 4096));
+        assert!(!worthwhile(400, 100, 4096, 100 * 4096 + 1));
+    }
+
+    fn filler(connection: &Connection, bytes: u64) {
+        connection
+            .execute_batch(&format!(
+                "CREATE TABLE filler(data BLOB); INSERT INTO filler VALUES(zeroblob({bytes}));"
+            ))
+            .unwrap();
+    }
+
+    #[test]
+    fn an_upgraded_index_gives_back_its_empty_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private/db");
+        let store = Store::open(&path).unwrap();
+        let pages = || -> i64 {
+            store
+                .connection
+                .query_row("PRAGMA page_count", [], |row| row.get(0))
+                .unwrap()
+        };
+        let before = pages();
+        filler(&store.connection, 8 << 20);
+        store.connection.execute_batch("DROP TABLE filler").unwrap();
+        assert!(pages() > before + 1000);
+        rebuild(&store.connection, 16 << 20);
+        assert!(pages() > before + 1000);
+        rebuild(&store.connection, 1 << 20);
+        assert!(pages() <= before);
+        assert_eq!(store.sessions(None, 1).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn opening_cuts_back_an_oversized_log_and_writes_keep_it_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private/db");
+        let log = log(path.to_str().unwrap());
+        let size = || std::fs::metadata(&log).map_or(0, |log| log.len());
+        let first = Store::open(&path).unwrap();
+        filler(&first.connection, WAL_LIMIT + (8 << 20));
+        assert!(size() > WAL_LIMIT);
+        let second = Store::open(&path).unwrap();
+        assert!(size() <= WAL_LIMIT);
+
+        // A log that outgrows the limit later is cut back by the first
+        // write after its contents are saved.
+        second
+            .connection
+            .execute_batch("UPDATE filler SET data=randomblob(length(data))")
+            .unwrap();
+        assert!(size() > WAL_LIMIT);
+        second.wal_checkpoint_passive().unwrap();
+        second
+            .connection
+            .execute_batch("CREATE TABLE after(id INTEGER)")
+            .unwrap();
+        assert!(size() <= WAL_LIMIT);
+    }
+
+    #[test]
+    fn tidying_upgrades_an_index_but_never_creates_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private/db");
+        Store::tidy(&path).unwrap();
+        assert!(!path.exists());
+        drop(Store::open(&path).unwrap());
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA auto_vacuum=NONE; PRAGMA journal_mode=DELETE; VACUUM;")
+            .unwrap();
+        drop(db);
+        Store::tidy(&path).unwrap();
+        let db = Connection::open(&path).unwrap();
+        let mode: i64 = db
+            .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, 2);
     }
 }

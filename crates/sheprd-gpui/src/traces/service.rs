@@ -123,6 +123,7 @@ impl Service {
             cx.remove_global::<Self>();
         }
         if !settings.enabled {
+            Self::tidy();
             return;
         }
         // Pure environment/path resolution; opening the file stays on workers.
@@ -196,6 +197,27 @@ impl Service {
         .detach();
     }
 
+    /// Nothing opens the index while Traces is off, so an oversized one from
+    /// an older version is cleaned up here instead.
+    fn tidy() {
+        let Some(path) = sheprd_traces::path() else {
+            return;
+        };
+        let started = thread::Builder::new()
+            .name("sheprd-traces-tidy".into())
+            .spawn(move || {
+                let _watcher = WATCHER
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Err(error) = Store::tidy(&path) {
+                    tracing::warn!(%error, "could not clean up the Traces index");
+                }
+            });
+        if let Err(error) = started {
+            tracing::warn!(%error, "could not start cleaning up the Traces index");
+        }
+    }
+
     /// Changes each time the status does.
     pub(crate) fn generation(&self) -> u64 {
         self.mailbox.generation.load(Ordering::Acquire)
@@ -250,6 +272,9 @@ impl Service {
     }
 }
 
+/// Held by whichever thread has the index open for writing.
+static WATCHER: Mutex<()> = Mutex::new(());
+
 fn run(
     mailbox: &Mailbox,
     stop: &WatchControl,
@@ -259,7 +284,6 @@ fn run(
 ) -> sheprd_traces::Result<()> {
     // A config reload cancels the previous watcher without joining on the UI
     // thread. Let it release its writer before a replacement reads cursors.
-    static WATCHER: Mutex<()> = Mutex::new(());
     let _watcher = WATCHER
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
