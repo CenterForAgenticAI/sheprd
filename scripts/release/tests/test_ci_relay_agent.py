@@ -66,9 +66,9 @@ class RelayAgentJob(unittest.TestCase):
             ).returncode == 0
 
         for event, inputs, result in itertools.product(
-                ("pull_request", "merge_group", "push"), ("true", "false", ""),
+                ("pull_request", "push"), ("true", "false", ""),
                 ("success", "failure", "cancelled", "skipped")):
-            runs = inputs == "true" and event in ("pull_request", "merge_group")
+            runs = inputs == "true" and event == "pull_request"
             expected = result == ("success" if runs else "skipped")
             self.assertEqual(gate(event, inputs, result), expected, (event, inputs, result))
 

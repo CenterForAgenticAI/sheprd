@@ -99,6 +99,7 @@ fn remote_control_status_row_and_failed_relay_offer_restart(cx: &mut TestAppCont
             },
             token: false,
             static_share_max_secs: None,
+            websocket: false,
         },
     );
     cx.update(|_, cx| Supervisor::set_health(cx, Health::Running(Box::new(status)), None));

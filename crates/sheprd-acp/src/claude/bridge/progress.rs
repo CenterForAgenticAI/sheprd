@@ -221,7 +221,12 @@ impl Bridge {
         } else if self.progress.tasks.len() >= MAX_TASKS {
             return Vec::new();
         }
-        let row = format!("claude-task:{}:{id}:{}", id.len(), run.unwrap_or_default());
+        let row = format!(
+            "{}{}:{id}:{}",
+            sheprd_chat_protocol::BACKGROUND_ROW,
+            id.len(),
+            run.unwrap_or_default()
+        );
         if !self.progress.active.insert(&row, Activity::default()) {
             return Vec::new();
         }

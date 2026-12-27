@@ -51,7 +51,22 @@ struct Phone {
     seq: u64,
 }
 
+fn blank() -> Emulator {
+    Emulator::new(Size::new(COLS, ROWS).unwrap(), 0)
+}
+
 impl Phone {
+    /// Attaches as a newly opened window does, with nothing shown yet.
+    async fn attach(&mut self) {
+        self.emulator = blank();
+        let attach = ClientMessage::TermAttach {
+            pane: PANE.into(),
+            columns: COLS,
+            rows: ROWS,
+        };
+        self.session.send(attach).await;
+    }
+
     /// The next bytes, applied; whether they were a fresh paint.
     async fn next(&mut self) -> bool {
         match self.session.next().await {
@@ -120,17 +135,10 @@ async fn a_tmux_pane_streams_its_screen_and_scrolls_its_history() {
     let (state, tmux) = with_tmux(dir.path());
     let mut phone = Phone {
         session: Session::start(state),
-        emulator: Emulator::new(Size::new(COLS, ROWS).unwrap(), 0),
+        emulator: blank(),
         seq: 0,
     };
-    phone
-        .session
-        .send(ClientMessage::TermAttach {
-            pane: PANE.into(),
-            columns: COLS,
-            rows: ROWS,
-        })
-        .await;
+    phone.attach().await;
     assert!(phone.next().await, "the first paint resets");
     assert_eq!(phone.rows(), lines(16..=20));
     phone.quiet().await;
@@ -157,5 +165,11 @@ async fn a_tmux_pane_streams_its_screen_and_scrolls_its_history() {
     let session = &phone.session;
     session.state.typed.typed_by(PANE, &session.device);
     phone.next().await;
+    assert_eq!(phone.rows(), lines(18..=22));
+
+    // A second window on the phone attaches again at the size the first
+    // holds, and has only this paint to show the whole screen from.
+    phone.attach().await;
+    assert!(phone.next().await, "attaching again always paints afresh");
     assert_eq!(phone.rows(), lines(18..=22));
 }

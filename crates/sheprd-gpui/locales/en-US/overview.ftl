@@ -23,6 +23,7 @@ overview-main-checkout = main checkout
 # The switch beside the summary between the list and the board.
 overview-mode-list = List
 overview-mode-board = Board
+overview-board-merged = Merged
 # Under the board's columns; clicking it shows the list, which has them.
 overview-board-idle = { $count ->
         [one] { $count } idle agent · show in the list

@@ -44,6 +44,30 @@ pub(super) fn poll_interval(
     }
 }
 
+/// The timer and daemon share one poll. After a quiet spell, data wakes
+/// the window immediately. During a burst the inbox keeps draining while
+/// the UI takes at most one snapshot per frame.
+pub(super) async fn wait_for_poll(
+    timer: &BackgroundExecutor,
+    wake: &crate::wake::WakeReceiver,
+    interval: Duration,
+) {
+    if interval == FRAME {
+        timer.timer(FRAME).await;
+    } else {
+        let start = timer.now();
+        if let Ok(received) = wake.recv().with_timeout(interval, timer).await {
+            // Losing the last sender must not stop periodic work or spin.
+            let delay = if received { FRAME } else { interval };
+            let elapsed = timer.now().saturating_duration_since(start);
+            timer.timer(delay.saturating_sub(elapsed)).await;
+        }
+    }
+    // Fold in any signals that arrived during the frame wait. Clear before
+    // reading the inbox so an update racing the read gets another poll.
+    wake.take_pending();
+}
+
 impl SheprdWindow {
     /// A cached body may not render at all while hidden. Stop capture on
     /// the next lease or poll, then redraw once to resubscribe on return.
@@ -57,12 +81,16 @@ impl SheprdWindow {
     }
 
     /// Runs [`Self::tick`] at the current activity rate, for as long as the view lives.
-    pub(super) fn tick_every_frame(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+    pub(super) fn tick_every_frame(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        wake: crate::wake::WakeReceiver,
+    ) -> Task<()> {
         let timer = cx.background_executor().clone();
         cx.spawn_in(window, async move |this, cx| {
             let mut interval = FRAME;
             loop {
-                timer.timer(interval).await;
+                wait_for_poll(&timer, &wake, interval).await;
                 // An update also fails while the window or app is busy, as in
                 // a nested run loop: skip that tick, and stop only once the
                 // view is gone.
@@ -136,7 +164,8 @@ impl SheprdWindow {
             surface_signal.entity_id(),
         ];
         let mark_layer = cx.new(|cx| crate::mark_layer::MarkLayer::new(window, hosts, cx));
-        let poll = Self::tick_every_frame(window, cx);
+        let (wake_tx, wake_rx) = crate::wake::pair();
+        let poll = Self::tick_every_frame(window, cx, wake_rx);
         let appearance = cx
             .try_global::<crate::app::InitialAppearance>()
             .cloned()
@@ -523,30 +552,8 @@ impl SheprdWindow {
         // GPUI's `TestScheduler` rejects waking a foreground task from an
         // OS thread; tests drive endpoint updates explicitly via `tick()`.
         if !cx.is_test() {
-            let (wake_tx, wake_rx) = crate::wake::pair();
             this.catalog.set_surface_wake(wake_tx.clone());
             this.endpoints[0].connection.set_notifier(wake_tx);
-            cx.spawn_in(window, async move |this, cx| {
-                while wake_rx.recv().await {
-                    if this
-                        .update_in(cx, |this, window, cx| {
-                            if this
-                                .endpoints
-                                .iter()
-                                .any(|endpoint| endpoint.connection.has_update())
-                                || this.group_terminals_updated()
-                            {
-                                crate::redraw::tick(cx, Instant::now());
-                                this.tick(window, cx);
-                            }
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
         }
         this.sidebar_preferences = this.endpoints[0]
             .connection

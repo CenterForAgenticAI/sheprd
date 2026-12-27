@@ -34,7 +34,9 @@ mod machines;
 mod pull_requests;
 mod push_status;
 mod secrets;
+mod shares;
 pub(crate) use secrets::Take;
+pub(crate) use shares::Expiries;
 mod update;
 mod usage;
 pub(crate) use links::Links;
@@ -198,7 +200,7 @@ pub(crate) struct Supervisor {
     secrets: secrets::Secrets,
     send: Send,
     /// Local chat panes known to have an active read-only share.
-    shared_panes: std::collections::BTreeSet<String>,
+    shares: shares::Shares,
     /// The settings the service was last brought in line with.
     synced: Option<RemoteConfig>,
     /// Where the app's updater stands, and a phone's update running.
@@ -261,7 +263,7 @@ impl Default for Supervisor {
             restart: host::restart_host,
             secrets: secrets::Secrets::default(),
             send: control::request,
-            shared_panes: std::collections::BTreeSet::new(),
+            shares: shares::Shares::default(),
             synced: None,
             updates: Updates::default(),
             usage: None,
@@ -493,6 +495,7 @@ impl Supervisor {
             return;
         };
         supervisor.polling = true;
+        supervisor.shares.asked();
         supervisor.poke = false;
         supervisor.last_poll = Some(Instant::now());
         let send = supervisor.send;
@@ -690,6 +693,7 @@ impl Supervisor {
                 if supervisor.polled(status, devices) || push_changed || usage_refresh_asked {
                     cx.refresh_windows();
                 }
+                Self::forget_ended_shares(cx);
                 if let Some(hosts) = hosts {
                     Self::take_incoming(cx, hosts);
                 }
@@ -766,7 +770,8 @@ impl Supervisor {
             None if matches!(health, Health::Running(_)) => self.devices.clone(),
             _ => None,
         };
-        let changed = health != self.health || devices != self.devices;
+        let ended = self.shares.answered(&health);
+        let changed = ended || health != self.health || devices != self.devices;
         self.health = health;
         self.devices = devices;
         changed
@@ -777,37 +782,6 @@ impl Supervisor {
     pub(crate) fn health(cx: &App) -> Health {
         cx.try_global::<Self>()
             .map_or(Health::Off, |supervisor| supervisor.health.clone())
-    }
-
-    pub(crate) fn is_pane_shared(pane: &str, cx: &App) -> bool {
-        cx.try_global::<Self>().is_some_and(|supervisor| {
-            supervisor.shared_panes.contains(pane) || supervisor.viewers(pane).is_some()
-        })
-    }
-
-    /// How many guests read `pane`'s share now, from this computer's
-    /// daemon's last status; `None` when it does not share the pane, or is
-    /// older than the count. A share hosted on another computer has none.
-    pub(crate) fn pane_viewers(pane: &str, cx: &App) -> Option<usize> {
-        cx.try_global::<Self>()?.viewers(pane)
-    }
-
-    fn viewers(&self, pane: &str) -> Option<usize> {
-        match &self.health {
-            Health::Running(status) => status.shares.get(pane).copied(),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn set_pane_shared(cx: &mut App, pane: &str, active: bool) {
-        if cx.has_global::<Self>() {
-            let supervisor = cx.global_mut::<Self>();
-            if active {
-                supervisor.shared_panes.insert(pane.to_owned());
-            } else {
-                supervisor.shared_panes.remove(pane);
-            }
-        }
     }
 
     pub(crate) fn devices(cx: &App) -> Option<&[Device]> {

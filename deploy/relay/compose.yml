@@ -20,9 +20,10 @@ services:
       RELAY_BEHIND_PROXY: "1"
       RELAY_METRICS: "${RELAY_METRICS:-0.0.0.0:9090}"
       # That address is the container's, published below on the host's
-      # loopback only. With no metrics token it answers only while .env has
-      # RELAY_METRICS_UNAUTHENTICATED=1; remove that line before publishing
-      # the port anywhere else. Not set here: this would override .env.
+      # loopback only. It asks for the metrics token .env names; with none,
+      # it refuses every scrape unless .env has
+      # RELAY_METRICS_UNAUTHENTICATED=1. Neither is set here: that would
+      # override .env.
       # The name WebSocket proofs must cover; without it the fallback is off.
       RELAY_PUBLIC_HOST: ${RELAY_DOMAIN:?set RELAY_DOMAIN}
       # Clients reach QUIC on 443, mapped to the container's 8443.
@@ -44,7 +45,7 @@ services:
     volumes:
       - ./bans:/bans:ro
       - ./quic:/quic
-      # The metrics token, when RELAY_METRICS_TOKEN_FILE=/metrics/token.
+      # The metrics token, for RELAY_METRICS_TOKEN_FILE=/metrics/token.
       - ./metrics:/metrics:ro
     read_only: true
     cap_drop: [ALL]

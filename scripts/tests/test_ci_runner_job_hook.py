@@ -66,8 +66,7 @@ class JobStartedHook(unittest.TestCase):
         self.assertIn(reason, result.stderr)
 
     def test_members_code_runs(self):
-        for event, payload in (("push", PUSH), ("merge_group", MERGE_GROUP),
-                               ("workflow_dispatch", DISPATCH), ("schedule", SCHEDULE)):
+        for event, payload in (("push", PUSH), ("workflow_dispatch", DISPATCH), ("schedule", SCHEDULE)):
             self.assert_runs(event, payload)
         for association in ("OWNER", "MEMBER", "COLLABORATOR"):
             self.assert_runs("pull_request", pull_request(association=association))
@@ -86,17 +85,19 @@ class JobStartedHook(unittest.TestCase):
 
     def test_the_event_name_cannot_vouch_for_a_pull_request(self):
         # A fork's job claiming another event still carries its pull request.
-        for event in ("push", "merge_group", "workflow_dispatch", "schedule"):
+        for event in ("push", "workflow_dispatch", "schedule"):
             self.assert_refused(event, pull_request(head="attacker/sheprd"), "attacker/sheprd")
         # And a member's pull request is not a push.
         self.assert_refused("push", pull_request(), "a push event whose payload is a pull_request")
-        self.assert_refused("merge_group", PUSH, "a merge_group event whose payload is a push")
+        self.assert_refused("schedule", PUSH, "a schedule event whose payload is a push")
 
     def test_other_events_are_refused(self):
         for event in ("pull_request_target", "pull_request_review"):
             self.assert_refused(event, pull_request(), f"a {event} event whose payload is a pull_request")
         self.assert_refused("issue_comment", {"issue": {"number": 1}, "comment": {}, "repository": REPOSITORY},
                             "no allowed kind")
+        # The repository has no merge queue.
+        self.assert_refused("merge_group", MERGE_GROUP, "no allowed kind")
         self.assert_refused("workflow_run", {"workflow_run": {}, "repository": REPOSITORY}, "no allowed kind")
 
     def test_the_environment_cannot_point_elsewhere(self):

@@ -20,6 +20,7 @@ pub(in crate::menu) fn leaves(page: Page) -> bool {
             | Page::PrComment
             | Page::PrMerge
             | Page::PrQueue
+            | Page::ShareLive
             | Page::ShareSession
     )
 }

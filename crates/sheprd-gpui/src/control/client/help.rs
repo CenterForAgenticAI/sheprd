@@ -195,11 +195,17 @@ sheprd traces list [--cwd DIR | --all] [--agent AGENT] [--limit N]
     List recent indexed sessions in this checkout (or every checkout with --all).
 sheprd traces overlap [--days N] [--agent AGENT] [--host ID] [--at MS]
     Concurrent active session counts per UTC day, or active sessions at MS.
+sheprd traces runs [--days N] [--agent AGENT] [--host ID] [--remote]
+    When each session worked over the last N days (default 7, at most 30), on
+    this computer and those it exchanges traces with, or with --remote only on
+    those. --json gives each run's start and end in Unix milliseconds, the end
+    null while it goes on, and `truncated` when more than the 5,000
+    sessions updated last matched.
     These run here against the local traces index; Sheprd need not run.
     sheprd config set traces.enabled false stops indexing and replication.
     sheprd config set traces.replicate false keeps only local indexing.
     Both default to true. Re-enabling replication shares indexed history.
-    `files` and `list` exit 4 when nothing matches."
+    `files`, `list`, and `runs` exit 4 when nothing matches."
         }
         "demo" => {
             "sheprd demo [status]\n    Every demo profile, newest first, and whether a demo runs in it.\nsheprd demo start [--preset starter|team|warrior|stress] [--scenario NAME|PATH] [--seed N] [--hosts N] [--agents N] [--tps N] [--clock auto|manual] [--bare] [--profile DIR] [--phone [--lan]]\n    Open a demo: a second Sheprd with made-up projects, terminals, chats,\n    PRs, issues, security alerts, Beads tasks, traces, memory, automations,\n    and a sample mod in a profile of its own. starter shows one computer,\n    two projects, and a chat beside a terminal agent; team (the default)\n    three hosts; warrior eight hosts and dozens of agents; stress twelve\n    hosts and ~300 agents. --scenario accepts a built-in name (tour,\n    pr-failing-checks) or a TOML scenario file. --clock manual holds the\n    clock until `sheprd demo tick`. --bare hides the demo banner for\n    screenshots. --profile reuses an explicit directory. --phone also serves\n    the demo to Sheprd mobile apps.\nsheprd demo stop\n    Ask every running demo to quit. Exits 4 when none runs.\nsheprd demo reset [--preset NAME] [start options...]\n    Stop running demos and open a fresh one, inheriting the newest demo's\n    options unless overridden.\nsheprd demo pair [--simulator|--emulator|--device]\n    Print a pairing link for the newest demo started with --phone and\n    approve the phone that claims it.\nsheprd demo journal [--lines N] [--follow] [--kind EFFECT]\n    What the newest demo's requests would have done instead of doing it:\n    commands run, prompts sent, keys typed, PR/Beads/automation actions\n    (default 50 entries). --follow streams new entries as they arrive.\nsheprd demo tick [N]\n    Advance the newest running demo's simulation clock by N ticks (default 1).\nsheprd demo set AGENT working|blocked|done|idle|failed\n    Force agents matching AGENT (terminal address, app name, or `all`) into\n    a deterministic state.\nsheprd demo stats [--json]\n    Print runtime metrics for the newest running demo (hosts, terminals,\n    agents, chats, streams in flight, ticks, events sent/missed, journal).\n    These run here; your own Sheprd need not run."
@@ -233,6 +239,12 @@ sheprd space close ID... [--force] [--dry-run]
     with --force. --dry-run prints what would close. One line per ID: ID,
     outcome, label. Exits 1 when any stays open. Herdr 1 workspaces close
     with `herdr workspace close`.
+sheprd space rename LABEL
+sheprd space rename --prefix TEXT | --remove-prefix TEXT
+    Rename the caller's own space in the sidebar, on any backend. --prefix
+    puts TEXT, such as 'auto: ', before its name, once however often it
+    runs; --remove-prefix takes it off again, leaving a name without it as
+    it is. Prints its ID and name. Works from SSH hosts' Herdr 2 terminals.
 sheprd space closed [list] [--repo PATH] [--gone] [--merged]
     The closed spaces the window's hosts keep: the dotted Spaces rows of
     folders whose last tab closed, kept so they can reopen. One line each:

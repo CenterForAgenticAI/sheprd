@@ -4,11 +4,16 @@ mod activity;
 mod files;
 mod habits;
 mod overlap;
+mod rebuild;
 mod resume;
+mod runs;
 mod search;
 pub(crate) mod usage;
 pub use files::{FileActivityQuery, FileTouch, SessionFileActivity};
 pub use overlap::{Overlap, OverlapCache, OverlapPoint};
+#[cfg(test)]
+pub(crate) use runs::MOST as MOST_RUNS;
+pub use runs::{FoundRuns, Run, RunsQuery, SessionRuns};
 pub use search::{SearchQuery, SessionMatch};
 
 use crate::{
@@ -381,17 +386,11 @@ impl Store {
             && activity::installed(&connection)?
         {
             connection.execute_batch(CURSOR_INDEX)?;
+            rebuild::run(&connection);
             return Ok(Self {
                 connection,
                 replicate,
             });
-        }
-        // SQLite needs one rebuild to install pointer maps on legacy files.
-        // Do it before advancing user_version so interruption can be retried.
-        if found < 5 && connection.query_row("PRAGMA auto_vacuum", [], |r| r.get::<_, i64>(0))? == 0
-        {
-            connection.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")?;
-            connection.execute_batch("VACUUM;")?;
         }
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -426,6 +425,8 @@ impl Store {
         }
         activity::install(&transaction)?;
         transaction.commit()?;
+        // After the migration, which can free most of an old index.
+        rebuild::run(&connection);
         crate::sync::retention::reclaim(&connection);
         Ok(Self {
             connection,

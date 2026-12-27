@@ -111,16 +111,25 @@ curl -fsS https://<REGION>.relay.sheprd.org/v1/info | jq -r .quic.pin
 ./start.sh
 ```
 
+Define this in each shell on a droplet that runs a `metrics` command below; it
+sends the relay's metrics token without putting it on a command line:
+
+```sh
+metrics() {
+  printf 'header = "Authorization: Bearer %s"\n' "$(cat /opt/sheprd-relay/metrics/token)" |
+    curl -sS -K - http://127.0.0.1:9090/metrics
+}
+```
+
 Check, waiting about a minute for computers to come back:
 
 ```sh
 curl -fsS https://<REGION>.relay.sheprd.org/v1/info | jq '{pin: .quic.pin, web}'
-curl -s 127.0.0.1:9090/metrics | grep -E '^relay_(build_info|listeners|web_blocked_hosts)'
+metrics | grep -E '^relay_(build_info|listeners|web_blocked_hosts)'
 ```
 
-A 401 from port 9090 means the droplet's `.env` predates HTTPS scraping
-([Existing droplets](../deploy/relay/README.md#existing-droplets)), or the
-relay has a metrics token, which every command here must then send.
+A 401 means the droplet has no metrics token yet
+([Existing droplets](../deploy/relay/README.md#existing-droplets)).
 
 The pin must be the one from before, `web` must be `null`, `build_info` must
 name the merged commit, and `relay_web_blocked_hosts` must be `0`.
@@ -272,7 +281,7 @@ week, then do `ams3`.
 Watch, on each droplet:
 
 ```sh
-curl -s 127.0.0.1:9090/metrics |
+metrics |
   grep -E '^relay_(web_|refused_connections|bans_total|bytes_total)'
 ```
 
@@ -292,7 +301,7 @@ On the relay the name gives, with a label, a name, or a pasted URL:
 echo '<URL OR HOST LABEL>  # <REPORT NUMBER>' >> /opt/sheprd-relay/bans/web-hosts
 sleep 35
 cd /opt/sheprd-relay && docker compose --env-file compose.env logs --since 2m relay | grep 'web block file'
-curl -s 127.0.0.1:9090/metrics | grep '^relay_web_blocked_hosts'
+metrics | grep '^relay_web_blocked_hosts'
 ```
 
 A `lines=[N]` warning means that line named no host in this relay's zone.

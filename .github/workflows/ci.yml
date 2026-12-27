@@ -19,7 +19,6 @@ on:
       - 'scripts/ci-changes.sh'
       - 'scripts/ci-scope.py'
       - 'scripts/ci-clean-self-hosted.sh'
-      - 'scripts/ci-test-runner.sh'
       - 'scripts/install-linux-deps.sh'
       - 'scripts/install-herdr-windows.py'
       - 'scripts/set-display-resolution.ps1'
@@ -64,8 +63,6 @@ on:
   # ready_for_review starts the run a draft skipped.
   pull_request:
     types: [opened, synchronize, reopened, labeled, ready_for_review]
-  # The merge queue checks every platform before a change reaches main.
-  merge_group:
   workflow_dispatch:
 
 # Deny by default; every job below declares the scopes it actually needs.
@@ -103,7 +100,7 @@ jobs:
     if: >-
       github.event.pull_request.draft != true &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
@@ -129,7 +126,7 @@ jobs:
     if: >-
       github.event.pull_request.draft != true &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
@@ -161,7 +158,7 @@ jobs:
           persist-credentials: false
       - name: Check every commit subject the changelog will publish
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
@@ -175,6 +172,10 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/test_close_low_confidence_prs.py
+      - name: Test what may merge to fix main by itself
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/test_main_fix.py
       - name: Test the relay list editor
         env:
           PYTHONDONTWRITEBYTECODE: '1'
@@ -195,25 +196,21 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/tests/test_ci_runner_job_hook.py
-      - name: Test the Linux CI test runner
-        env:
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 scripts/tests/test_ci_test_runner.py
       - name: Detect build and test inputs
         id: changes
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash scripts/ci-changes.sh >> "$GITHUB_OUTPUT"
-      # Pull requests run Linux and the crates they reach; the merge queue and
-      # main run every platform over the workspace, as releases require.
+      # Pull requests run Linux and the crates they reach; main
+      # runs every platform over the workspace, as releases require.
       - name: Select platforms and crates
         id: scope
         env:
           PYTHONDONTWRITEBYTECODE: '1'
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: python3 scripts/ci-scope.py >> "$GITHUB_OUTPUT"
@@ -221,12 +218,12 @@ jobs:
   # What no platform changes, once, on hosted Ubuntu, beside the builds: a long
   # file or a formatting slip fails in a minute or two instead of on every
   # platform. The steps that run scripts macOS also runs repeat in the checks
-  # job's macOS leg on main and in the merge queue.
+  # job's macOS leg on main.
   source-checks:
     if: >-
       needs.commits.outputs.scripts == 'true' &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
@@ -307,7 +304,7 @@ jobs:
     if: >-
       needs.commits.outputs.code == 'true' &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
@@ -326,22 +323,21 @@ jobs:
         features: [default, all]
         # Every pull request runs the macOS default-features leg, as nothing
         # checks macOS between it and main. The macOS all-features leg was
-        # never the only one to fail in 50 failed pull request runs, so it waits for main and the merge
-        # queue, leaving our Macs to other jobs; the `full-ci` label brings
+        # never the only one to fail in 50 failed pull request runs, so it waits for main,
+        # leaving our Macs to other jobs; the `full-ci` label brings
         # it back for members. A members' pull request runs its Linux legs on
-        # ARM64, which our own machines take; x86_64 Linux is left to main
-        # and the merge queue. Any other pull request runs x86_64 Linux,
+        # ARM64, which our own machines take; x86_64 Linux is left to
+        # main. Any other pull request runs x86_64 Linux,
         # adding ARM64 when it needs every platform (scripts/ci-scope.py), and
         # never the macOS all-features leg, which would hold one of the
-        # account's few hosted macOS runners. Main and the merge queue run
-        # every leg.
+        # account's few hosted macOS runners. Main runs every leg.
         exclude: ${{ fromJSON(github.event_name != 'pull_request' && '[]' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)) && (needs.commits.outputs.every_leg != 'true' && '[{"runner":"ubuntu-24.04"},{"runner":"macos-15","features":"all"}]' || '[{"runner":"ubuntu-24.04"}]') || needs.commits.outputs.full != 'true' && '[{"runner":"macos-15","features":"all"},{"runner":"ubuntu-24.04-arm"}]' || '[{"runner":"macos-15","features":"all"}]') }}
     # The repository variables CI_MACOS_RUNNER, CI_LINUX_ARM_RUNNER and
     # CI_LINUX_RUNNER, JSON label lists such as
     # '["self-hosted", "macOS", "ARM64", "tart"]', move the macOS, ARM64 Linux
     # and x86_64 Linux legs to our own machines, past the account's
     # five hosted macOS jobs and onto warm build directories, for code only
-    # members wrote: main, the merge queue, and pull requests from branches of
+    # members wrote: main, and pull requests from branches of
     # this repository opened by its owner, members, or collaborators. A
     # fork's pull request, or a bot's such as Dependabot's, which brings in
     # new dependencies' build scripts, stays on hosted runners.
@@ -407,8 +403,8 @@ jobs:
       # Linux runners (both hosted 16 GB VMs and self-hosted runners running
       # default/all legs concurrently) can OOM or lose runner heartbeats when
       # GNU ld links the workspace test targets in parallel. Use lld and bound
-      # Cargo jobs. sheprd-gpui's tests outgrow those machines in one process, so
-      # scripts/ci-test-runner.sh runs them in several.
+      # Cargo jobs. Set no CARGO_TARGET_*_RUNNER here: it would replace the one in
+      # .cargo/config.toml, which gives each test a private home.
       - name: Bound Cargo memory on Linux builds
         if: runner.os == 'Linux'
         run: |
@@ -421,11 +417,9 @@ jobs:
             case "$(uname -m)" in
               aarch64|arm64)
                 echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld"
-                echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER=$GITHUB_WORKSPACE/scripts/ci-test-runner.sh"
                 ;;
               x86_64)
                 echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld"
-                echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$GITHUB_WORKSPACE/scripts/ci-test-runner.sh"
                 ;;
               *)
                 echo "unsupported Linux arch for lld RUSTFLAGS: $(uname -m)" >&2
@@ -486,14 +480,15 @@ jobs:
         run: ./target/debug/sheprd --check
 
   # Match the other platforms' Rust checks without an extra optimized build,
-  # in the merge queue, on main, and on pull requests that need every platform.
+  # on main and on pull requests that need every platform.
   # Native GUI tests run in windows-native; the Windows release builds run in
-  # the release workflow.
+  # the release workflow. Windows ARM64 is only built, not tested: the release
+  # workflow builds, installs and smoke-tests it on every merge to main.
   windows:
     if: >-
       needs.commits.outputs.code == 'true' && needs.commits.outputs.windows == 'true' &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
@@ -502,14 +497,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, windows-11-arm]
+        runner: [windows-2025]
         # Split as in the checks job: each test pass with one of the lints.
         features: [default, all]
-        # Windows ARM64, the slowest leg, was never the only one to fail in 50
-        # failed pull request runs: it waits for main and the merge queue, or the `full-ci` label.
-        exclude: ${{ fromJSON(needs.commits.outputs.every_leg != 'true' && '[{"runner":"windows-11-arm"}]' || '[]') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.runner == 'windows-11-arm' && matrix.features == 'all' && 90 || 60 }}
+    # One process per test: a green run on main took 58 minutes.
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
@@ -555,7 +548,7 @@ jobs:
     if: >-
       needs.commits.outputs.windows_native == 'true' && needs.commits.outputs.windows == 'true' &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
@@ -564,9 +557,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, windows-11-arm]
-        # As in the windows job.
-        exclude: ${{ fromJSON(needs.commits.outputs.every_leg != 'true' && '[{"runner":"windows-11-arm"}]' || '[]') }}
+        runner: [windows-2025]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -590,25 +581,16 @@ jobs:
       # window size the display cannot hold if this is refused.
       - name: Raise the desktop resolution
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/set-display-resolution.ps1
-      # Herdr publishes no ARM64 Windows build. Under x64 emulation on
-      # windows-11-arm its panes echo typed text but never act on Enter, so
-      # the live-daemon test runs on x64; the native fixtures run on both.
       - name: Native window, input, and live-daemon tests
-        env:
-          RUNNER: ${{ matrix.runner }}
-        run: |
-          skip=()
-          if [[ $RUNNER == windows-11-arm ]]; then skip=(--skip native_gui_live); fi
-          cargo test --locked -p sheprd-gpui --features integration-test --test live_gui -- --ignored --nocapture --test-threads=1 "${skip[@]}"
+        run: cargo test --locked -p sheprd-gpui --features integration-test --test live_gui -- --ignored --nocapture --test-threads=1
       # The updater's Authenticode check against a real signature: the pinned
       # archive's Microsoft-signed OpenConsole.exe, compared with PowerShell.
       - name: Update installer signer check
         run: |
           HERDR_TEST_SIGNED_FILE="$(dirname "$HERDR_TEST_BINARY")/conpty/x64/OpenConsole.exe" \
             cargo test --locked -p sheprd-gpui signer_matches_what_powershell_reports -- --ignored --nocapture
-      # An optimized build, too slow for a pull request: the merge queue and
-      # main run it, and a labeled pull request asking for every platform
-      # leaves it to them.
+      # An optimized build, too slow for a pull request: main runs it, and
+      # a labeled pull request asking for every platform leaves it to main.
       - name: Release-mode performance budget
         if: github.event_name != 'pull_request'
         env:
@@ -618,16 +600,16 @@ jobs:
           target/release/sheprd.exe --performance-test
 
   # The optimized Windows build, its zip, and its installer, made and installed
-  # as the release workflow does, so a packaging or installer mistake fails the
-  # merge queue rather than a release. A release build is too slow for every
+  # as the release workflow does, so a packaging or installer mistake fails CI
+  # rather than a release. A release build is too slow for every
   # change, so this runs only when what those artifacts are made from changes,
-  # and with every platform: in the merge queue, on main, and on a pull
-  # request labeled for it.
+  # and with every platform: on main, and on a pull request labeled
+  # for it.
   windows-package:
     if: >-
       needs.commits.outputs.windows_package == 'true' && needs.commits.outputs.windows == 'true' &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
@@ -688,7 +670,7 @@ jobs:
     if: >-
       needs.commits.outputs.website == 'true' &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
@@ -733,7 +715,7 @@ jobs:
       always() &&
       github.event.pull_request.draft != true &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
@@ -767,8 +749,7 @@ jobs:
           ZIZMOR: ${{ needs.zizmor.result }}
         run: |
           test "$COMMITS" = success && test "$ZIZMOR" = success || exit 1
-          # Only a pull request may skip platforms; main and the merge queue
-          # check every one.
+          # Only a pull request may skip platforms; main checks every one.
           if [ "$EVENT" != pull_request ]; then
             test "$FULL" = true && test "$WINDOWS_SCOPE" = true || exit 1
           fi
@@ -788,8 +769,8 @@ jobs:
               test "$SCRIPTS" = false && test "$SOURCE" = skipped || exit 1
             fi
           fi
-          # The GUI tests run with every platform: on main and in the merge
-          # queue with code changes, on pull requests when their inputs
+          # The GUI tests run with every platform: on main with code
+          # changes, on pull requests when their inputs
           # change; missing detection fails.
           if [ "$NATIVE_INPUTS" = true ] && [ "$WINDOWS_SCOPE" = true ]; then
             test "$NATIVE" = success || exit 1
@@ -799,14 +780,14 @@ jobs:
           # The macOS release builds run before merge, with every platform,
           # when their inputs change.
           if [ "$CODE" = true ] && [ "$MACOS_INPUTS" = true ] && [ "$FULL" = true ] &&
-             { [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; }; then
+             [ "$EVENT" = pull_request ]; then
             test "$MACOS_RELEASE" = success || exit 1
           else
             test "$MACOS_RELEASE" = skipped || exit 1
           fi
           # The relay agent builds run before merge when their inputs change.
           if [ "$RELAY_AGENT_INPUTS" = true ] &&
-             { [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; }; then
+             [ "$EVENT" = pull_request ]; then
             test "$RELAY_AGENT" = success || exit 1
           else
             test "$RELAY_AGENT" = skipped || exit 1
@@ -877,13 +858,13 @@ jobs:
   # shares as a fleet's plain host (scripts/release/build-agent.sh), before
   # merge only and when what it is built from changes (`scripts/ci-changes.sh`).
   # A pull request builds the x86_64 Linux one; one that needs every
-  # platform, and the merge queue, also build the aarch64 Linux one and both
+  # platform also builds the aarch64 Linux one and both
   # Macs' on one macOS runner. The release workflow builds all four anyway.
   relay-agent:
     if: >-
       needs.commits.outputs.relay_agent == 'true' &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+      github.event_name == 'pull_request'
     name: Relay agent (${{ matrix.runner }})
     needs: commits
     strategy:
@@ -920,8 +901,8 @@ jobs:
           done
 
   # The macOS release builds and their release-mode CLI suite, before merge
-  # only and when what they depend on changes (`scripts/ci-changes.sh`): in
-  # the merge queue and on pull requests that need every platform. On main
+  # only and when what they depend on changes (`scripts/ci-changes.sh`): on
+  # pull requests that need every platform. On main
   # they would hold two of the account-wide macOS runners the release
   # workflow's own macOS builds wait for. With no main run to save a cache,
   # there is nothing to restore, so they build cold.
@@ -929,7 +910,7 @@ jobs:
     if: >-
       needs.commits.outputs.macos_release == 'true' && needs.commits.outputs.full == 'true' &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+      github.event_name == 'pull_request'
     name: Release (${{ matrix.target }})
     needs: commits
     strategy:

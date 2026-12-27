@@ -190,15 +190,6 @@ impl SheprdWindow {
         }
     }
 
-    /// Cheap enough for every display frame.
-    pub(crate) fn group_terminals_updated(&self) -> bool {
-        self.browser
-            .terminals
-            .parked
-            .iter()
-            .any(|parked| parked.connection.has_update())
-    }
-
     /// Settles which group holds the window's connection and which hold
     /// parked ones, after a tick or a group being used.
     pub(crate) fn reconcile_group_terminals(&mut self, cx: &mut Context<Self>) {

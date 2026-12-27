@@ -90,7 +90,8 @@ ports 22, 80, and 443 open. A few minutes later the relay answers at
 Let's Encrypt certificate. The script ends by printing each relay's
 address, its listen token, and its `sheprd://relay?…` link (see "Who may use
 it"). The dashboard's access token and the listen token are in
-`/root/sheprd-relay-login.txt` on the droplet.
+`/root/sheprd-relay-login.txt` on the droplet, and the token Prometheus needs
+is in `/opt/sheprd-relay/metrics/token` ([Monitoring](#prometheus-over-https)).
 
 To use your own names, set `RELAY_DOMAIN_SUFFIX=relay.example.org`, then point
 `nyc3.relay.example.org` and the rest at the droplets. Set `RELAY_SSH_KEYS` to
@@ -145,10 +146,11 @@ doctl apps create --spec deploy/relay/app.yaml
 
 App Platform carries HTTP but not UDP, so the relay runs there without QUIC.
 Phones and other dialers use its WebSocket fallback: slower to connect and
-with no connection migration, but it works from any network. Computers,
-though, listen on relays over QUIC only
-(`crates/sheprd-remote-control/src/relay.rs`), so none can listen on an App
-Platform relay yet: deploy a droplet for a relay Sheprd can use. The spec wires up what
+with no connection migration, but it works from any network. Computers
+listen there over WebSockets too
+(`crates/sheprd-remote-control/src/relay/listen/socket.rs`), but web shares,
+install links, shared sessions, and one computer connecting to another still
+need QUIC: prefer a droplet. The spec wires up what
 the platform provides (below); add `RELAY_DASHBOARD_TOKEN` as an encrypted
 variable in the app's settings for the dashboard.
 
@@ -285,12 +287,12 @@ sudo docker compose up -d
 curl -fsS https://relay.example.org/v1/info
 ```
 
-Initialization creates a mode-0600 `.env` with a listen token, the ban list,
-and a persistent `quic/` directory writable by UID 65532. Rerunning preserves
-keys and settings. `--open` on first run allows anyone to listen. Give the
+Initialization creates a mode-0600 `.env` with a listen token, a metrics token
+in `metrics/token`, the ban list, and a persistent `quic/` directory writable
+by UID 65532. Rerunning preserves keys and settings. `--open` on first run allows anyone to listen. Give the
 listen token only to listeners. The dashboard stays off unless you set a separate
-`RELAY_DASHBOARD_TOKEN` in `.env`; metrics stay on loopback. Unset overriding
-`RELAY_IMAGE` and `RELAY_DOMAIN` shell variables. Without a pin Compose defaults
+`RELAY_DASHBOARD_TOKEN` in `.env`; `/metrics` answers only to its token.
+Unset overriding `RELAY_IMAGE` and `RELAY_DOMAIN` shell variables. Without a pin Compose defaults
 to unverified `:latest`.
 
 For upgrades, keep a private backup of `.env` and the old Compose files.
@@ -329,7 +331,7 @@ lists every option. Flags override environment variables.
 | `RELAY_MAX_LISTENERS` | 5000 |
 | `RELAY_MAX_LISTENERS_PER_IP` | 16 |
 | `RELAY_MAX_SESSIONS` | 5000 (includes waiting dials; QUIC is also buffer-limited) |
-| `RELAY_MAX_BUFFER` | 512 MiB. Each QUIC connection costs 128 KiB, each QUIC session endpoint another 512 KiB (256 KiB each way, down from 2 MiB). A public IPv4 or IPv6 /64 gets 1/16; a /24 or /48 gets 1/8. |
+| `RELAY_MAX_BUFFER` | 512 MiB. Each QUIC connection costs 128 KiB, each QUIC session endpoint another 512 KiB (256 KiB each way). A session that fills its window over a long round trip takes 768 KiB more that way while the budget is half free, and gives it back after about 10 quiet seconds. A public IPv4 or IPv6 /64 gets 1/16; a /24 or /48 gets 1/8. |
 | `RELAY_MAX_SESSIONS_PER_IP` | 64 per dialing IPv4 address or IPv6 /64 |
 | `RELAY_MAX_SESSIONS_PER_ROUTE` | 32 shared by all devices dialing one listener |
 | `RELAY_MAX_SESSIONS_PER_KEY` | 4 across the relay; 16 for a paired key on a private relay with default limits (see below) |
@@ -435,8 +437,9 @@ carry.
 ## Capacity and deployment notes
 
 - Budget about 1 MiB per two-sided QUIC session **plus** connection costs,
-  not 5000 QUIC sessions on a 512 MiB budget. Smaller windows can reduce
-  throughput on long round trips. Migration keeps the initial address's charges.
+  not 5000 QUIC sessions on a 512 MiB budget. A distant session can
+  take up to 768 KiB more each way on each side, but only for speed while half
+  the budget is free, so a nearly full relay is slower over long round trips. Migration keeps the initial address's charges.
 - Static uploads have a separate 16 MiB read budget, at most four per source.
   Live cards and invitations need the viewer and get 1/16 of each store per
   source. Web hosts and new weekly certificate names get a quarter each per
@@ -444,11 +447,10 @@ carry.
 - Stored responses use connection slots. Unflushed HTTP writes time out after
   30 seconds. Shutdown waits up to three seconds for HTTP and one for QUIC.
 - The image binds metrics to container loopback by default. Compose explicitly
-  listens inside the container and publishes only on host loopback, and the
-  `.env` made for it sets `RELAY_METRICS_UNAUTHENTICATED=1` so that port
-  answers without a token. Remove that line before publishing it elsewhere.
-  Anywhere else, a metrics port off loopback with no token refuses every
-  scrape. Set a metrics token before exposing this port elsewhere.
+  listens inside the container and publishes only on host loopback. A new
+  relay's setup makes a metrics token, which that port then asks for. A metrics
+  port off loopback with no token refuses every scrape, unless
+  `RELAY_METRICS_UNAUTHENTICATED=1` opens it to anyone who reaches it.
 - Proxy and isolation flags take only `on|off|true|false|1|0`. A custom IP
   header uses its last value. Check the actual source IP on dual-stack Docker
   deployments: a userland proxy can collapse IPv6 callers to a bridge address.
@@ -533,8 +535,9 @@ read from standard input. Paired phones learn the relay from the computer.
 
 - `/metrics` is on port 9090, published on the droplet's `127.0.0.1` only,
   for a collector there or through `ssh -L 9090:127.0.0.1:9090`.
-- `https://DOMAIN/metrics` serves the same to a Prometheus elsewhere, once
-  the relay has a metrics token (next section). Without one it answers 404.
+  It asks for the relay's metrics token (next section).
+- `https://DOMAIN/metrics` serves the same to a Prometheus elsewhere, with
+  that token. A relay that has none answers 404.
   What each series means is in [docs/metrics.md](../../docs/metrics.md).
 - `https://DOMAIN/dashboard` shows sessions, listeners, throughput, and
   refusals, live and read-only, when `RELAY_DASHBOARD_TOKEN` is set. Sign in
@@ -544,20 +547,31 @@ read from standard input. Paired phones learn the relay from the computer.
   host, a share, or a visitor, and the relay cannot see paths.
 - `https://DOMAIN/healthz` answers `ok` for an uptime check.
 - Which build runs: `sheprd_relay_build_info` in `/metrics` names the commit
-  the image was built from (`curl -s 127.0.0.1:9090/metrics | grep
-  build_info` on the droplet), as do the dashboard's title and the
-  relay's first log line. `/v1/info` names only the major and minor
+  the image was built from (on the droplet, the command
+  [below](#prometheus-over-https) piped to `grep build_info`), as do the
+  dashboard's title and the relay's first log line. `/v1/info` names only the major and minor
   version, as anyone may read it.
 
 ### Prometheus over HTTPS
 
-Give each relay a token of its own, made on the droplet and used for nothing
-else (not the dashboard's or the listen token):
+Each relay has a token of its own, used for nothing else (not the dashboard's
+or the listen token). A new droplet, and `init.sh`, make it as `metrics/token`
+beside `compose.yml`. On the droplet, this reads the metrics with it, without
+putting it on a command line:
+
+```sh
+printf 'header = "Authorization: Bearer %s"\n' "$(cat /opt/sheprd-relay/metrics/token)" |
+  curl -sS -K - http://127.0.0.1:9090/metrics
+```
+
+A relay set up before that needs one made (and first, on an older droplet, the
+[new `compose.yml`](#existing-droplets)):
 
 ```sh
 cd /opt/sheprd-relay
 (umask 077; mkdir -p metrics; openssl rand -hex 32 > metrics/token)
 chown -R 65532:65532 metrics
+sed -i '/^RELAY_METRICS_UNAUTHENTICATED=/d' .env
 echo 'RELAY_METRICS_TOKEN_FILE=/metrics/token' >> .env
 ./start.sh
 ```
@@ -571,7 +585,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$(cat relay-token)" |
   curl -sS -K - https://DOMAIN/metrics | promtool check metrics
 ```
 
-- From then on port 9090 asks for the token too.
+- Port 9090 asks for the token too.
 - To change the token, write a new one over `metrics/token`; the relay reads
   it within 30 seconds, without a restart. An empty or short file keeps the
   last token.
@@ -636,19 +650,16 @@ If the login script also trusts the former proposed second signer, narrow the
 identity expression in `/opt/sheprd-relay/start.sh` to the one above.
 
 On a droplet made before `/metrics` could be served over HTTPS, new images
-answer every scrape of port 9090 with 401, until the relay has a metrics token
-or is told the port is private. Before its next update, tell it so; the port
-stays published on the droplet's loopback only:
-
-```sh
-echo 'RELAY_METRICS_UNAUTHENTICATED=1' >> /opt/sheprd-relay/.env
-```
-
-A metrics token file also needs the `metrics` mount of the new `compose.yml`:
+answer every scrape of port 9090 with 401, until the relay has a metrics token.
+Its file needs the `metrics` mount of the new `compose.yml`:
 
 ```sh
 scp deploy/relay/compose.yml root@HOST:/opt/sheprd-relay/compose.yml
 ```
+
+Then make the token as in [Prometheus over HTTPS](#prometheus-over-https). To
+let anything on the droplet scrape port 9090 without one instead, add
+`RELAY_METRICS_UNAUTHENTICATED=1` to `.env`; the port stays on its loopback.
 
 Restarting drops open sessions, live invitations and any static snapshots.
 Sheprd reconnects and registers its keys again. Keep the `quic/` directory

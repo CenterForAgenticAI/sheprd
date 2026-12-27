@@ -17,6 +17,7 @@ overview-main-checkout = 기본 체크아웃
 # 요약 옆의 목록/보드 전환입니다.
 overview-mode-list = 목록
 overview-mode-board = 보드
+overview-board-merged = 병합됨
 # 보드 열 아래 문구입니다. 누르면 유휴 에이전트가 있는 목록을 보여 줍니다.
 overview-board-idle = 유휴 에이전트 { $count }개 · 목록에서 보기
 overview-filter-all = 전체

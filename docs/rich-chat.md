@@ -1028,7 +1028,8 @@ delete them in Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot o
 the popover; `sheprd chat shortcuts` lists them. New installs start with a
 built-in set of starter shortcuts showcasing Sheprd workflows (such as starting
 a steerable review or security review agent tab, interactive explainers, sidebar
-panels, worktree agents, shared memory, and automations), and **Add defaults**
+panels, worktree agents, shared memory, automations, and getting pull requests
+ready to merge), and **Add defaults**
 in Settings merges any missing built-in shortcuts without changing your custom
 ones. Longer reusable Markdown prompts live in `~/.config/sheprd/prompts/`
 (seeded with `review.md` and `security-review.md` without overwriting your

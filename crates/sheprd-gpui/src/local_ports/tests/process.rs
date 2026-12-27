@@ -58,9 +58,11 @@ fn another_users_process_is_refused() {
     );
 }
 
-fn spawn(script: &str) -> Child {
-    std::process::Command::new("/bin/sh")
-        .args(["-c", script])
+/// A process already running its final program. A shell's `exec sleep` would
+/// not do: macOS loses a SIGSTOP that arrives while a process is in `exec`.
+fn sleeper() -> Child {
+    std::process::Command::new("sleep")
+        .arg("30")
         .spawn()
         .unwrap()
 }
@@ -105,7 +107,7 @@ fn reaches(system: &mut System, child: &Child, stopped: bool) -> bool {
 #[test]
 fn pausing_resuming_and_stopping_a_real_process() {
     let mut system = System::new();
-    let mut child = spawn("exec sleep 30");
+    let mut child = sleeper();
     let victim = identity(&mut system, &child);
     let user = user();
     let grace = Duration::from_secs(3);
@@ -166,7 +168,7 @@ fn a_process_ignoring_sigterm_is_killed_after_its_grace() {
 #[test]
 fn a_stale_start_time_is_never_signalled() {
     let mut system = System::new();
-    let mut child = spawn("exec sleep 30");
+    let mut child = sleeper();
     let mut victim = identity(&mut system, &child);
     victim.started -= 1;
     assert_eq!(

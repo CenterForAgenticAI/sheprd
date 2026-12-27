@@ -46,7 +46,6 @@ changed() {
 # Scripts the native jobs run, or that crate tests read, beside the crates.
 native_scripts=(
   scripts/ci-changes.sh scripts/ci-scope.py scripts/ci-clean-self-hosted.sh
-  scripts/ci-test-runner.sh
   scripts/install-linux-deps.sh scripts/install-herdr-windows.py
   scripts/set-display-resolution.ps1 scripts/capture-native-x11.py
   scripts/test-share-viewer.py scripts/test-updater.py scripts/update-manifest.py
@@ -60,8 +59,8 @@ code=$(changed \
   ':(exclude)assets/social-preview-*' \
   ':(exclude)assets/icons/sheprd-icon-badge.*')
 # What a release builds, packages and publishes with. A merge that changes it
-# publishes a beta, which needs CI on main, so main and the merge queue run
-# the native jobs for it; a pull request runs only the script checks, which
+# publishes a beta, which needs CI on main, so main runs the native
+# jobs for it; a pull request runs only the script checks, which
 # test these without a build. The scripts run by hand or only by tests are not
 # release inputs.
 release=$(changed \

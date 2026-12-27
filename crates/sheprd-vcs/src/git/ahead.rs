@@ -42,14 +42,13 @@ pub(super) struct Cache {
 }
 
 impl Cache {
-    /// Forget checkouts no longer listed and queue the ones that are due.
-    pub(super) fn schedule(&mut self, listed: &[Input], refresh: bool, now: Instant) {
-        self.entries.retain(|entry| listed.contains(&entry.input));
-        self.queue.retain(|input| listed.contains(input));
-        if !refresh {
-            return;
-        }
-        for input in listed.iter().take(CACHE_LIMIT) {
+    pub(super) fn retain(&mut self, tracked: impl Fn(&Input) -> bool) {
+        self.entries.retain(|entry| tracked(&entry.input));
+        self.queue.retain(tracked);
+    }
+
+    pub(super) fn schedule<'a>(&mut self, listed: impl Iterator<Item = &'a Input>, now: Instant) {
+        for input in listed.take(CACHE_LIMIT) {
             let due = self
                 .entries
                 .iter()

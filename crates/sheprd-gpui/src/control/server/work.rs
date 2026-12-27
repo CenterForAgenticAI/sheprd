@@ -1,4 +1,5 @@
-//! `notes`, `progress`, `worktree`, `space list`, `space close`, `space closed`, `checkpoint restore`,
+//! `notes`, `progress`, `worktree`, `space list`, `space close`, `space closed`,
+//! `space rename`, `checkpoint restore`,
 //! `scripts`, `teleport`, and `fan-out`.
 //!
 //! Every command acts on the caller's checkout: the workspace of the caller's
@@ -16,6 +17,7 @@ mod notes;
 mod progress;
 mod protect;
 mod remote;
+mod rename;
 pub(super) mod spaces;
 #[cfg(test)]
 mod tests;
@@ -170,6 +172,9 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
         WorkOp::SpaceList {} => {
             in_window(&caller, cx, |view, _, cx| close::list(view, &caller, cx))
         }
+        WorkOp::SpaceRename { naming } => in_window(&caller, cx, |view, _, cx| {
+            rename::rename(view, &caller, &naming, cx)
+        }),
         WorkOp::KeptCreate {
             agent,
             prompt,

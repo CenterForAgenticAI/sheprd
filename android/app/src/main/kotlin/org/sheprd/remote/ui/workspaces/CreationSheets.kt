@@ -91,6 +91,7 @@ import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.remote.system.prepareSharedImage
 import org.sheprd.remote.ui.chat.ClipboardPictures
 import org.sheprd.model.RecentWorkspace
+import org.sheprd.model.recentFolders
 import org.sheprd.remote.data.CreationPictures
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
@@ -205,6 +206,8 @@ fun NewWorkspaceSheet(
 
     var selectedDevice by remember { mutableStateOf(defaultComputer(initialDevice, recent, state.machines)) }
     var options by remember(selectedDevice) { mutableStateOf<NewOptions?>(null) }
+    // Read once per computer, so the picker does not reorder under the person as agents work.
+    var recentFolders by remember(selectedDevice) { mutableStateOf<List<String>>(emptyList()) }
     // The computer [options] came from, which has proven it answers.
     var loadedFrom by remember { mutableStateOf<String?>(null) }
     var loadingOptions by remember { mutableStateOf(false) }
@@ -296,8 +299,8 @@ fun NewWorkspaceSheet(
                 .onSuccess { opt ->
                     options = opt
                     loadedFrom = selectedDevice
+                    val home = fleet.state.value.machines.firstOrNull { it.computer.device == selectedDevice }?.home
                     if (folder.isEmpty() || (initialFolder == null && folder !in opt.folders)) {
-                        val home = fleet.state.value.machines.firstOrNull { it.computer.device == selectedDevice }?.home
                         folder = recent?.folder(selectedDevice, opt, home) ?: FolderPaths.defaultFolder(opt)
                     }
                     selectedAgent = opt.startingAgent(selectedAgent, recent, fleet.settings.value.recentAgent)?.id.orEmpty()
@@ -307,6 +310,15 @@ fun NewWorkspaceSheet(
                 }
             loadingOptions = false
         }
+    }
+
+    // [options] can load before the computer's first home.
+    val homeArrived = state.machines.any { it.computer.device == selectedDevice && it.home != null }
+    LaunchedEffect(options, homeArrived) {
+        val loaded = options ?: return@LaunchedEffect
+        val home = fleet.state.value.machines.firstOrNull { it.computer.device == selectedDevice }?.home
+        val own = fleet.repository.recentWorkspace?.takeIf { it.device == selectedDevice }?.workspace
+        recentFolders = home?.recentFolders(loaded, own).orEmpty()
     }
 
     val ready = !busy && loadedFrom == selectedDevice && folder.isNotBlank() && !reading &&
@@ -461,6 +473,7 @@ fun NewWorkspaceSheet(
 
                 NewWorkspaceStep.PROJECT -> FolderPickerView(
                     options = options,
+                    recent = recentFolders,
                     selectedFolder = folder,
                     onSelect = { chosen ->
                         folder = chosen
