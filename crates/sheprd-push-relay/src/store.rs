@@ -19,11 +19,13 @@ use std::{
 };
 
 mod error;
+mod observed;
 #[cfg(feature = "postgres")]
 mod postgres;
 mod sqlite;
 
 pub use error::{Error, Result};
+pub use observed::Observed;
 #[cfg(feature = "postgres")]
 pub use postgres::Postgres;
 pub use sqlite::Sqlite;

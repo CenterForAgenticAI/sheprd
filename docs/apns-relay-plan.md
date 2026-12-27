@@ -407,7 +407,7 @@ DigitalOcean droplet.
   size the smallest instance is plenty. Measure it in phase 4 rather than trust
   this estimate.
 - `GET /healthz` for an uptime monitor, and counters with no per-user labels:
-  `GET /metrics` and a read-only dashboard, both behind the operator's token.
+  `GET /metrics` and a read-only dashboard, each behind a token of its own.
 
 ## Changes by component
 
@@ -482,8 +482,9 @@ that no token or payload reaches disk or logs. `POST /v1/challenge` and
 and against an attestation from an iPhone. The counters are built: pushes by reply and type,
 attestations, challenges, revocations, and rate-limit refusals, with no
 per-user labels, and devices attested and active in the last day and week,
-counted in memory by credential device id and never named. `/metrics` and a
-read-only dashboard serve them behind the operator's `dashboard-token`
+counted in memory by credential device id and never named. `/metrics`, behind
+its own `metrics-token` ([metrics.md](metrics.md)), and a read-only dashboard,
+behind the operator's `dashboard-token`, serve them
 (`deploy/push-relay/README.md`, Monitoring), on the dashboard the relay
 shares through `sheprd-relay`'s `ops` module. Still to build: the relay key signed by
 the offline root, and renewal by assertion with the `devices` table (until

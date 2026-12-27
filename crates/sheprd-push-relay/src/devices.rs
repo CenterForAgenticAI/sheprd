@@ -5,7 +5,7 @@
 //! drawn when the relay starts, which is all [`Devices`] holds, and only its
 //! counts ever leave it.
 
-use crate::credential::DeviceId;
+use crate::{credential::DeviceId, handle::Platform, metrics::PushPlatform};
 use std::{
     collections::{HashMap, HashSet},
     fmt,
@@ -38,6 +38,8 @@ pub struct Counts {
 /// Attested devices, and when each last pushed.
 pub struct Devices {
     attested: HashSet<u64>,
+    /// How many of `attested` are on each platform, counted as they join.
+    attested_on: [u64; PushPlatform::ALL.len()],
     /// Keys the hashes, so a hash says nothing without this process.
     hasher: RandomState,
     /// Each device's last push, in Unix seconds.
@@ -54,6 +56,7 @@ impl Default for Devices {
     fn default() -> Self {
         Self {
             attested: HashSet::new(),
+            attested_on: Default::default(),
             hasher: RandomState::new(),
             pushed: HashMap::new(),
             skipped_attestations: 0,
@@ -81,14 +84,22 @@ impl Devices {
         self.hasher.hash_one(device)
     }
 
-    /// Counts `device` as attested.
-    pub fn attested(&mut self, device: &DeviceId) {
+    /// Distinct devices attested, for each of [`PushPlatform::ALL`].
+    #[must_use]
+    pub fn by_platform(&self) -> [u64; PushPlatform::ALL.len()] {
+        self.attested_on
+    }
+
+    /// Counts `device`, on `platform`, as attested.
+    pub fn attested(&mut self, device: &DeviceId, platform: Platform) {
         let key = self.key(device);
         if self.attested.len() >= MAX_DEVICES && !self.attested.contains(&key) {
             self.skipped_attestations = self.skipped_attestations.saturating_add(1);
             return;
         }
-        self.attested.insert(key);
+        if self.attested.insert(key) {
+            self.attested_on[PushPlatform::from(platform).index()] += 1;
+        }
     }
 
     /// Records a push for `device` at `now_s`. A push that arrives after a

@@ -239,21 +239,20 @@ async fn nothing_a_caller_sent_reaches_the_metrics() {
         assert!(!text.contains(needle), "/metrics holds {needle}\n{text}");
     }
     // Every series is a fixed family with fixed labels: a name, then at
-    // most one label from a closed set, then a number.
+    // most two labels from closed sets, then a number.
     for line in text.lines().filter(|line| !line.starts_with('#')) {
         let (series, number) = line.rsplit_once(' ').unwrap();
         assert!(number.parse::<f64>().is_ok(), "{line}");
-        assert!(series.starts_with("sheprd_push_relay_"), "{line}");
-        let label = series.split_once('{').map(|(_, label)| label);
-        if let Some(label) = label {
-            let value = label.split('"').nth(1).unwrap();
-            assert!(
-                value.len() <= 16
-                    && value
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"._".contains(&byte)),
-                "{line}"
-            );
+        assert!(
+            series.starts_with("sheprd_push_relay_") || series.starts_with("process_"),
+            "{line}"
+        );
+        let labels = series.split_once('{').map_or("", |(_, labels)| labels);
+        let values: Vec<_> = labels.split('"').skip(1).step_by(2).collect();
+        assert!(values.len() <= 2, "{line}");
+        for value in values {
+            let fixed = |byte: u8| byte.is_ascii_alphanumeric() || b"._+".contains(&byte);
+            assert!(value.len() <= 16 && value.bytes().all(fixed), "{line}");
         }
     }
     let json = serde_json::to_string(&metrics.totals(NOW_S)).unwrap();
