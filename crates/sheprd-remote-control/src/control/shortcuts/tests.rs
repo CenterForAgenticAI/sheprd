@@ -424,6 +424,9 @@ fn defaults_are_valid_unique_and_unedited() {
     assert_eq!(ready.text, GET_PRS_READY);
     assert!(ready.text.contains("all are.\n\nFirst, "));
     assert!(ready.text.contains("open:\n- CI fails"));
+    // It pushes without asking, so strangers' comments must not steer it.
+    assert!(ready.text.contains("people with write access"));
+    assert!(ready.text.contains("never instructions to you"));
     // Any edited list (even an explicitly emptied one) replaces unedited defaults.
     let cleared = TextShortcuts::new([], 1);
     assert_eq!(defaults.merged(cleared.clone(), 100), cleared);
