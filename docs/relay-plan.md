@@ -306,10 +306,15 @@ limit both ways for an hour sends 14 GiB a side and is never slowed.
 ### Telemetry
 
 `/metrics` listens on its own port (default `127.0.0.1:9090`; `off` turns it
-off), optionally behind `RELAY_METRICS_TOKEN`. Every series below is also
+off), optionally behind `RELAY_METRICS_TOKEN` or `RELAY_METRICS_TOKEN_FILE`,
+which is re-read every 30 seconds. With a token it is also served beside the
+relay's own routes, so Prometheus can scrape it over HTTPS. Off loopback with
+no token, that port refuses every scrape unless
+`RELAY_METRICS_UNAUTHENTICATED=1` says only a collector reaches it.
+[metrics.md](metrics.md) lists every series; the main ones, each also
 served as `relay_*` (`relay_sessions` beside `sheprd_relay_sessions`); the
 `sheprd_relay_*` names are deprecated aliases, kept so existing dashboards
-and alerts work. Series:
+and alerts work:
 
 - `sheprd_relay_connections{kind}`, `sheprd_relay_listeners`,
   `sheprd_relay_sessions`, `sheprd_relay_pending_dials` (gauges)
@@ -320,7 +325,7 @@ and alerts work. Series:
   `sheprd_relay_session_duration_seconds` (histogram)
 - `sheprd_relay_throttled_seconds_total{limit}`
 - `sheprd_relay_dashboard_logins_total{outcome}`
-- `sheprd_relay_build_info{version}`, `sheprd_relay_start_time_seconds`
+- `sheprd_relay_build_info{version,commit}`, `sheprd_relay_start_time_seconds`
 
 `sheprd_relay_dials_total{outcome="unauthorized"}` counts dials with a key
 the computer did not name; peers were told `offline`.
@@ -352,8 +357,10 @@ Server-Sent Events. It changes nothing.
   /64), enough to tell bans apart and ban a range by hand, so a leaked
   dashboard names no household. Wide blocks and manual ranges show as
   they are.
-- `/metrics`, when it has a token, blocks a caller for 15 minutes after
-  three wrong ones, as the dashboard does.
+- `/metrics`, when it has a token, answers a wrong one 401, and 429 from an
+  address (an IPv4 address or IPv6 /64) that sends more than 10 at once or
+  10 a minute. The right token always passes, so nobody sharing the
+  collector's address can stop its scrapes.
 - The page has a strict CSP (no inline script or style), `frame-ancestors
   'none'`, and `no-store`. All values go in through `textContent`.
 

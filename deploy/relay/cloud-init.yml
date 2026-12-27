@@ -103,6 +103,11 @@ write_files:
       mkdir -p quic
       chown 65532:65532 quic
       chmod 700 quic
+      # The metrics token, once the operator makes one (README.md,
+      # Monitoring), is private to the same user.
+      mkdir -p metrics
+      chown -R 65532:65532 metrics
+      chmod -R u=rwX,go= metrics
       # cosign, pinned to the release relay-image.yml signs with, and checked
       # against the SHA-256 in that release's signed cosign_checksums.txt.
       cosign_version=v2.6.5

@@ -7,7 +7,7 @@ use crate::{
     RouteId,
     bucket::Outcome,
     hub::{Accepted, DialRefusal, Hub, ListenRefusal, Registration, Session},
-    metrics::{Dial, Listen, Offense},
+    metrics::{AuthFailure, Dial, Fault, Listen, Offense, RateLimited, Refusal, Stage},
     route::prove,
     wire::{Key, Message, Status},
 };
@@ -17,7 +17,7 @@ use crate::{
     wire::{DeleteToken, InvitationId},
 };
 use std::{net::IpAddr, sync::Arc, time::Duration};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 fn warn_proof() {
     static WARN: std::sync::Once = std::sync::Once::new();
@@ -50,20 +50,30 @@ pub fn listen(
         return Err(refuse(Status::Limited, Listen::Limited, offense));
     }
     let Some(admitted) = hub.access.admit((!token.is_empty()).then_some(token)) else {
+        hub.metrics.signals.auth_failed(AuthFailure::ListenToken);
         return Err(refuse(Status::Forbidden, Listen::Forbidden, None));
     };
     let Ok(route) = prove(key, signature, signed) else {
         warn_proof();
+        hub.metrics.signals.auth_failed(AuthFailure::ListenProof);
         return Err(refuse(Status::Refused, Listen::BadProof, None));
     };
     let registration =
         hub.register_with(route, address, admitted)
             .map_err(|refusal| match refusal {
                 ListenRefusal::Banned | ListenRefusal::Full => {
+                    hub.metrics.signals.refused(match refusal {
+                        ListenRefusal::Banned => Refusal::Banned,
+                        _ => Refusal::ListenersTotal,
+                    });
                     refuse(Status::Full, Listen::Full, None)
                 }
-                ListenRefusal::Revoked => refuse(Status::Forbidden, Listen::Forbidden, None),
+                ListenRefusal::Revoked => {
+                    hub.metrics.signals.auth_failed(AuthFailure::ListenToken);
+                    refuse(Status::Forbidden, Listen::Forbidden, None)
+                }
                 ListenRefusal::TooMany => {
+                    hub.metrics.signals.refused(Refusal::ListenersPerAddress);
                     refuse(Status::TooMany, Listen::Full, Some(Offense::Limited))
                 }
             })?;
@@ -86,6 +96,9 @@ fn limited(outcome: Outcome) -> Option<Option<Offense>> {
 /// asks the relay to hold, unless it says too much too fast.
 pub fn apply(hub: &Arc<Hub>, registration: &Registration, message: Message) -> Status {
     if !registration.allow_message() {
+        hub.metrics
+            .signals
+            .rate_limited(RateLimited::ListenerMessage);
         hub.offend(registration.address, Offense::Limited);
         return Status::Limited;
     }
@@ -143,8 +156,13 @@ pub async fn dial(
     signature: &[u8],
     signed: &[u8],
 ) -> Result<(Accepted, Session), Status> {
+    let arrived = Instant::now();
+    let signals = &hub.metrics.signals;
     let refuse = |status, outcome, offense: Option<Offense>| {
         hub.metrics.dial(outcome);
+        if outcome == Dial::Limited {
+            signals.rate_limited(RateLimited::Dial);
+        }
         if let Some(offense) = offense {
             hub.offend(address, offense);
         }
@@ -188,6 +206,7 @@ pub async fn dial(
     };
     if prove(key, signature, signed).is_err() {
         warn_proof();
+        signals.auth_failed(AuthFailure::DialProof);
         return Err(unproven(Status::Offline, Dial::Unauthorized, None));
     }
     let waiting = match hub.dial(route, *key, address) {
@@ -206,6 +225,7 @@ pub async fn dial(
             return Err(unproven(Status::Offline, Dial::Offline, None));
         }
         Ok(Err(DialRefusal::Unauthorized)) => {
+            signals.auth_failed(AuthFailure::DialKey);
             return Err(unproven(Status::Offline, Dial::Unauthorized, None));
         }
         Ok(Err(DialRefusal::Busy)) => {
@@ -213,20 +233,26 @@ pub async fn dial(
         }
         Err(error) => {
             tracing::error!(error = ?error, "could not allocate a relay session id");
+            signals.fault(Fault::Random);
             return Err(unproven(Status::Busy, Dial::Busy, None));
         }
     };
     let accepted = match timeout(hub.limits.accept_timeout, waiting.accepted).await {
         Ok(Ok(accepted)) => accepted,
         Ok(Err(_)) => return Err(refuse(Status::Busy, Dial::Busy, None)),
-        Err(_) => return Err(refuse(Status::Timeout, Dial::Timeout, None)),
+        Err(_) => {
+            signals.timed_out(Stage::Accept);
+            return Err(refuse(Status::Timeout, Dial::Timeout, None));
+        }
     };
     drop(waiting.pending);
     let Some(session) = hub.open(waiting.slot) else {
         // Revoked while it waited: the device may not know yet.
+        signals.auth_failed(AuthFailure::DialKey);
         return Err(refuse(Status::Offline, Dial::Unauthorized, None));
     };
     hub.metrics.dial(Dial::Spliced);
+    signals.session_ready(arrived.elapsed());
     Ok((accepted, session))
 }
 
@@ -255,6 +281,7 @@ pub fn check_publish_static(
         .admit((!token.is_empty()).then_some(token))
         .is_none()
     {
+        hub.metrics.signals.auth_failed(AuthFailure::ListenToken);
         return Err(Status::Forbidden);
     }
     let max_secs = hub.static_share_max_secs();
@@ -287,12 +314,14 @@ pub fn delete_static(
         .admit((!token.is_empty()).then_some(token))
         .is_none()
     {
+        hub.metrics.signals.auth_failed(AuthFailure::ListenToken);
         return Status::Forbidden;
     }
     match hub.delete_static(id, delete_token) {
         DeleteOutcome::Deleted => Status::Ok,
         DeleteOutcome::NotFound => Status::Offline,
         DeleteOutcome::Denied => {
+            hub.metrics.signals.auth_failed(AuthFailure::DeleteToken);
             hub.offend(address, Offense::BadProof);
             Status::Refused
         }

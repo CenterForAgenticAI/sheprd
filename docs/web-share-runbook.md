@@ -118,6 +118,10 @@ curl -fsS https://<REGION>.relay.sheprd.org/v1/info | jq '{pin: .quic.pin, web}'
 curl -s 127.0.0.1:9090/metrics | grep -E '^relay_(build_info|listeners|web_blocked_hosts)'
 ```
 
+A 401 from port 9090 means the droplet's `compose.yml` predates HTTPS scraping
+([Existing droplets](../deploy/relay/README.md#existing-droplets)), or the
+relay has a metrics token, which every command here must then send.
+
 The pin must be the one from before, `web` must be `null`, `build_info` must
 name the merged commit, and `relay_web_blocked_hosts` must be `0`.
 

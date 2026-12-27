@@ -42,6 +42,7 @@ docker run --rm "$check" --help >/dev/null
 # but publish the test ports only on host loopback.
 container=$(docker run -d --read-only --cap-drop ALL \
   -e RELAY_PUBLIC_HOST=relay.test -e RELAY_METRICS=0.0.0.0:9090 \
+  -e RELAY_METRICS_UNAUTHENTICATED=1 \
   -p 127.0.0.1::8080 -p 127.0.0.1::9090 "$check")
 trap 'docker rm -f "$container" >/dev/null' EXIT
 port=$(docker port "$container" 8080/tcp | head -n 1 | sed 's/.*://')
