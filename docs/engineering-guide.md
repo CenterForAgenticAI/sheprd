@@ -219,11 +219,10 @@ what was deferred to CI.
   runs workspace tests with default and all features, including headless UI and
   CLI tests, split like `checks` into parallel `default` and `all` legs. The
   `windows-native` job runs `live_gui` (the `test-gui` and `test-sidebar`
-  equivalents) against a pinned `herdr.exe` on both Windows runners, with
-  every platform, when what the app is built from changes
-  (`scripts/ci-changes.sh`), except the live-daemon test on ARM64, where the
-  emulated daemon ignores Enter; its release-mode performance budget runs
-  on main and in the merge queue only. The optimized Windows build and its
+  equivalents) against a pinned `herdr.exe`, with every platform, when what
+  the app is built from changes (`scripts/ci-changes.sh`); its release-mode
+  performance budget runs on main and in the merge queue only. Both jobs run
+  on x64. The optimized Windows build and its
   installer run in `windows-package` when their inputs change, with every
   platform, and in
   the release workflow, which only smoke-tests the CLI of the bytes it ships
