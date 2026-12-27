@@ -44,6 +44,23 @@ fn the_menu_stars_the_spaces_only_agent(cx: &mut gpui::TestAppContext) {
             assert_eq!(row(view), None, "several agents");
             view.dismiss_menu(window, cx);
 
+            // A plugin's view lists what it likes; the space still runs two.
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.agent_view_label = Some("mine".into());
+            snapshot.agent_order = vec!["second".into()];
+            view.open_workspace_menu(&agent.workspace_id, Default::default(), window, cx);
+            assert_eq!(row(view), None, "several agents, one listed");
+            view.dismiss_menu(window, cx);
+
+            // And one it leaves out still runs.
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.agents.retain(|kept| kept.pane_id == agent.pane_id);
+            snapshot.agent_order.clear();
+            view.open_workspace_menu(&agent.workspace_id, Default::default(), window, cx);
+            let offered = (WorkspaceMenuAction::Favorite(true), Label::FAVORITE);
+            assert_eq!(row(view), Some(offered), "one agent, not listed");
+            view.dismiss_menu(window, cx);
+
             Arc::make_mut(view.live.snapshot.as_mut().unwrap())
                 .agents
                 .clear();

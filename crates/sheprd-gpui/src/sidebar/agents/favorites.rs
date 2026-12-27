@@ -2,7 +2,7 @@
 //! their own heading, with a star. Each host's daemon keeps its own
 //! (`crate::agent_favorites`).
 
-use super::listed::{Listed, listed_agents};
+use super::listed::Listed;
 use crate::direction::Logical;
 use crate::i18n::fl;
 use crate::sidebar::layout::SidebarLook;
@@ -85,14 +85,19 @@ impl SheprdWindow {
     pub(crate) fn workspace_favorite(&self, workspace: &str) -> Option<(String, Starred)> {
         let index = self.selected_endpoint;
         let endpoint = self.endpoints.get(index)?.id.clone();
-        let mut agents = listed_agents(
-            vec![(index, &self.live)],
-            self.listed_core_agents(index),
-            self.agent_sort,
-        )
-        .into_iter()
-        .filter(|(_, agent)| agent.workspace() == workspace);
-        let (_, agent) = agents.next()?;
+        // Every agent it runs, not the panel's rows, which a plugin's view
+        // may leave some out of.
+        let herdr_1 = self.live.snapshot.as_deref().into_iter();
+        let herdr_1 = herdr_1.flat_map(|snapshot| {
+            let agents = snapshot.agents.iter();
+            agents.map(move |agent| Listed::Herdr1 { agent, snapshot })
+        });
+        let core = self.listed_core_agents(index).into_iter();
+        let core = core.flat_map(|core| core.agents).map(Listed::Core);
+        let mut agents = herdr_1
+            .chain(core)
+            .filter(|agent| agent.workspace() == workspace);
+        let agent = agents.next()?;
         if agents.next().is_some() {
             return None;
         }
