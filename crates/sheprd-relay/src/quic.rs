@@ -207,6 +207,13 @@ async fn stream(
         let _ = send.reset(VarInt::from_u32(wire::code::BANNED));
         return;
     }
+    // Whatever the stream is for, its peer can already fill window that
+    // ended sessions left; without budget for that it is not read at all.
+    let Some(opened) = window.open(&hub) else {
+        hub.metrics.signals.refused(Refusal::BufferFull);
+        drop(recv);
+        return reply_and_end(&mut send, Status::Busy).await;
+    };
     let request = match timeout(REQUEST_TIMEOUT, read_request(&mut recv)).await {
         Ok(Ok(request)) => request,
         // Bytes that are not a request: fishy.
@@ -247,8 +254,10 @@ async fn stream(
             // The session's share of the windows, taken first: a relay
             // out of buffer budget turns dials away before any listener
             // hears of them.
+            drop(opened);
             let Some(widened) = window.widen(&hub) else {
                 hub.metrics.signals.refused(Refusal::BufferFull);
+                drop(recv);
                 return reply_and_end(&mut send, Status::Busy).await;
             };
             let signed = wire::dial_signed(&exported, &route);
@@ -261,7 +270,12 @@ async fn stream(
                     let windows = [Some(widened), accepted.window];
                     splice(Peer::Stream { recv, send }, accepted.peer, session, windows).await;
                 }
-                Err(status) => reply_and_end(&mut send, status).await,
+                Err(status) => {
+                    // Unread bytes go before the room they were let into.
+                    drop(recv);
+                    drop(widened);
+                    reply_and_end(&mut send, status).await;
+                }
             }
         }
         Request::PublishStatic {

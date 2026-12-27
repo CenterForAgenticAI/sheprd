@@ -17,8 +17,9 @@
 //!
 //! QUIC cannot take back what it let a peer send, so a session that ends
 //! leaves its receive window behind. The next one takes that over rather
-//! than add to it. Until then a stream may only use it past its own
-//! session's share, by [`EXTRA`] at most, and only that is still charged.
+//! than add to it. Until then any open stream may fill it, a session's by
+//! [`EXTRA`] past its own share and any other by [`STREAM`], and as much as
+//! those open could use is still charged.
 
 use crate::hub::{Buffer, Hub};
 use quinn::{Connection, VarInt};
@@ -70,6 +71,8 @@ const EXTRA_UNITS: usize = (EXTRA / SESSION) as usize;
 #[derive(Clone, Copy, Debug, Default)]
 struct Sizes {
     sessions: u32,
+    /// Open streams that are not sessions: requests, and a listener's own.
+    streams: u32,
     receive_extra: u32,
     send_extra: u32,
     /// Receive window that ended sessions left, for the next to take over.
@@ -89,11 +92,13 @@ impl Sizes {
     }
 
     /// How many [`SESSION`]s of what is left over the open streams could
-    /// still fill: one that is not stretched can hold [`EXTRA`] of it. A
-    /// stream without a session is always being read.
+    /// still fill. Reading a stream does not empty it: a peer may leave a
+    /// gap, and all that follows waits for it.
     fn exposed(&self) -> usize {
-        let streams = self.sessions.saturating_sub(self.receive_extra);
-        let bytes = (self.spare + self.debt).min(u64::from(streams) * u64::from(EXTRA));
+        let small = self.sessions.saturating_sub(self.receive_extra);
+        let room =
+            u64::from(small) * u64::from(EXTRA) + u64::from(self.streams) * u64::from(STREAM);
+        let bytes = (self.spare + self.debt).min(room);
         usize::try_from(bytes.div_ceil(u64::from(SESSION))).unwrap_or(usize::MAX)
     }
 
@@ -177,6 +182,20 @@ impl Window {
         })
     }
 
+    /// Counts one more stream that is not a session, while the result
+    /// lives; `None` when the budget cannot cover what it could fill.
+    pub fn open(self: &Arc<Self>, hub: &Arc<Hub>) -> Option<Opened> {
+        let mut state = self.state();
+        let mut next = state.sizes;
+        next.streams = next.streams.saturating_add(1);
+        state.fund(&next, 0, || {
+            hub.reserve_buffer(self.address, SESSION.into())
+        })?;
+        self.apply(&mut state, next);
+        drop(state);
+        Some(Opened(Arc::clone(self)))
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -225,6 +244,18 @@ impl Window {
         if next.send() != before.send() {
             self.connection.set_send_window(next.send());
         }
+    }
+}
+
+/// An open stream that is not a session.
+#[derive(Debug)]
+pub struct Opened(Arc<Window>);
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        self.0.leave(Vec::new(), |sizes| {
+            sizes.streams = sizes.streams.saturating_sub(1);
+        });
     }
 }
 

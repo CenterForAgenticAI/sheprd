@@ -300,6 +300,35 @@ async fn window_left_behind_is_charged_while_a_session_could_use_it() {
     assert_eq!(charged(&relay, address), 0);
 }
 
+#[tokio::test]
+async fn window_left_behind_is_charged_to_any_open_stream() {
+    let relay = start_both(&options(Limits::default())).await;
+    let connection = connect_with(relay.quic, relay.pin, client_transport())
+        .await
+        .unwrap();
+    let address = "203.0.113.11".parse().unwrap();
+    let window = Window::new(connection, address);
+    let sessions: Vec<_> = (0..10).map(|_| window.widen(&relay.hub).unwrap()).collect();
+    drop(sessions);
+    assert_eq!(charged(&relay, address), 0);
+
+    // A request, or a listener's own stream, could fill one stream's worth.
+    let opened = window.open(&relay.hub).unwrap();
+    assert_eq!(charged(&relay, address), u64::from(SESSION + EXTRA));
+    drop(opened);
+    assert_eq!(charged(&relay, address), 0);
+
+    // It is refused when the budget has no room for that.
+    let share = Limits::default().max_buffer / 16;
+    let others = relay
+        .hub
+        .reserve_buffer(address, share - u64::from(EXTRA))
+        .unwrap();
+    assert!(window.open(&relay.hub).is_none());
+    drop(others);
+    assert_eq!(charged(&relay, address), 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn dials_that_came_to_nothing_leave_a_stream_no_more_room() {
     // Three connections and one session's two ends, and less than a stretch.
