@@ -371,9 +371,13 @@ impl SheprdWindow {
             })
             .when(page.popover_sized(), |panel| {
                 panel
-                    .w((viewport.width - px(24.))
-                        .max(px(0.))
-                        .min(px(if page == Page::Git { 340. } else { 420. })))
+                    .w((viewport.width - px(24.)).max(px(0.)).min(px(
+                        if matches!(page, Page::Git | Page::ShareLive) {
+                            340.
+                        } else {
+                            420.
+                        },
+                    )))
                     .max_h((viewport.height - px(24.)).max(px(0.)))
                     .when(page == Page::Git, |panel| {
                         let top = crate::titlebar::HEIGHT + 6.;
@@ -381,6 +385,7 @@ impl SheprdWindow {
                             .max_h((viewport.height - px(top + 12.)).max(px(0.)))
                             .shadow_lg()
                     })
+                    .when(page == Page::ShareLive, |panel| panel.shadow_lg())
                     // Its lists scroll inside; the panel never outgrows the window.
                     .when(page == Page::PrReview, |panel| panel.overflow_hidden())
             })
@@ -799,11 +804,14 @@ impl SheprdWindow {
                 .position(position)
                 // A menu hangs toward the end from the pointer, and toward
                 // the start from a button at the end: the remote indicator,
+                // a shared chat's Live pill,
                 // or the "…" at a strip's right end, which stays there
                 // because strips never mirror.
                 .anchor(match page {
                     Page::Group => Anchor::TopRight,
-                    Page::RemoteDevices => crate::direction::anchor(Anchor::TopRight),
+                    Page::RemoteDevices | Page::ShareLive => {
+                        crate::direction::anchor(Anchor::TopRight)
+                    }
                     _ => crate::direction::anchor(Anchor::TopLeft),
                 })
                 .snap_to_window_with_margin(Edges::all(px(12.)))

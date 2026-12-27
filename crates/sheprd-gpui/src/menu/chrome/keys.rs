@@ -218,7 +218,7 @@ impl SheprdWindow {
             self.fan_out_key(event, window, cx);
             return;
         }
-        if self.menu.page == Some(Page::ShareSession) {
+        if matches!(self.menu.page, Some(Page::ShareLive | Page::ShareSession)) {
             self.share_session_key(event, window, cx);
             return;
         }

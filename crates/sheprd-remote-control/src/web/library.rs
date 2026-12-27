@@ -204,7 +204,7 @@ pub(super) async fn file(
     let file = tokio::fs::File::open(path).await.map_err(gone)?;
     let size = file.metadata().await.map_err(gone)?.len();
     // Always a download: a page an agent wrote must not run as this server's.
-    let mut response = super::shared_files::attachment(file, size, &headers, ());
+    let mut response = super::attachment(file, size, &headers, ());
     let mime = item
         .mime
         .filter(|mime| mime.bytes().all(|byte| byte.is_ascii_graphic()))

@@ -136,6 +136,8 @@ pub(crate) enum Page {
     RenameTab,
     /// Confirming a paired remote control device should be revoked.
     RevokeDevice,
+    /// The popover under a shared chat's Live pill.
+    ShareLive,
     /// Read-only session sharing dialog for a local chat pane.
     ShareSession,
     /// The automations that run once per space, for the spaces picked in
@@ -263,6 +265,7 @@ impl Page {
                 | Self::CoreMenu
                 | Self::CoreMove
                 | Self::RenameCore
+                | Self::ShareLive
                 | Self::SpaceAutomations
                 | Self::SpaceGroupMenu
                 | Self::SpaceGroups
@@ -297,8 +300,8 @@ impl Page {
         )
     }
 
-    /// The Git popover, its dialogs, and the Overview's reply, which share a
-    /// width that follows the window.
+    /// The Git popover, its dialogs, the Live share popover, and the
+    /// Overview's reply, which share a width that follows the window.
     pub(crate) fn popover_sized(self) -> bool {
         matches!(
             self,
@@ -310,6 +313,7 @@ impl Page {
                 | Self::PrMerge
                 | Self::PrQueue
                 | Self::OverviewReply
+                | Self::ShareLive
         )
     }
 
