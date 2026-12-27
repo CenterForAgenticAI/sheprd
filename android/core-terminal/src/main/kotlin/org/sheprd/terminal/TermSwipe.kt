@@ -45,6 +45,10 @@ object TermStops {
         tab.panes.map { TermStop(it.pane, it.label?.takeIf(String::isNotBlank) ?: tab.label) }
     }
 
+    /** What to call the pane at [index] of its tab: its label, or its number when it has none or a blank one. */
+    fun paneName(panes: List<Home.TerminalRow.Pane>, index: Int): String =
+        panes.getOrNull(index)?.label?.takeIf(String::isNotBlank) ?: "Pane ${index + 1}"
+
     /** The pane [step] away from [pane], without wrapping; null at either end, or when [pane] is gone. */
     fun next(terminals: List<Home.TerminalRow>, pane: String, step: Int): TermStop? {
         val stops = of(terminals)

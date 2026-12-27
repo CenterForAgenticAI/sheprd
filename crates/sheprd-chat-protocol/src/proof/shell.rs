@@ -1,7 +1,6 @@
 //! Splits a shell script into its commands, as far as telling what each one
 //! runs needs: quotes, here-documents, redirections, and substitutions.
 //! What it cannot follow it says it cannot, never that nothing is there.
-// i18n: migrated
 
 use std::{iter::Peekable, str::Chars};
 
@@ -64,6 +63,59 @@ pub(super) fn split(script: &str) -> Vec<Part> {
         documents: Vec::new(),
     }
     .list(0)
+}
+
+/// The script in `sh -c 'script'`, the way Codex runs every command, or
+/// `None` for any other command, one with arguments after it included.
+pub(super) fn wrapped(command: &str) -> Option<String> {
+    let mut chars = command.trim().chars().peekable();
+    let shell = argument(&mut chars)?;
+    if !matches!(
+        shell.rsplit('/').next(),
+        Some("bash" | "dash" | "sh" | "zsh")
+    ) {
+        return None;
+    }
+    let flags = argument(&mut chars)?;
+    if !matches!(flags.as_str(), "-c" | "-lc") {
+        return None;
+    }
+    let script = argument(&mut chars)?;
+    chars.next().is_none().then_some(script)
+}
+
+/// The next argument as the program gets it, or `None` when there is none, a
+/// quote in it never closes, or the shell would work part of it out first.
+fn argument(chars: &mut Peekable<Chars<'_>>) -> Option<String> {
+    while chars.next_if(|c| c.is_whitespace()).is_some() {}
+    chars.peek()?;
+    let mut word = String::new();
+    while let Some(c) = chars.next_if(|c| !c.is_whitespace()) {
+        match c {
+            '\'' => loop {
+                match chars.next()? {
+                    '\'' => break,
+                    c => word.push(c),
+                }
+            },
+            '"' => loop {
+                match chars.next()? {
+                    '"' => break,
+                    '$' | '`' => return None,
+                    '\\' => match chars.next()? {
+                        '\n' => {}
+                        c @ ('"' | '$' | '\\' | '`') => word.push(c),
+                        c => word.extend(['\\', c]),
+                    },
+                    c => word.push(c),
+                }
+            },
+            '\\' => word.push(chars.next()?),
+            '$' | '`' | ';' | '&' | '|' | '<' | '>' | '(' | ')' => return None,
+            c => word.push(c),
+        }
+    }
+    Some(word)
 }
 
 struct Reader<'a> {

@@ -8,16 +8,16 @@ use crate::{
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use sheprd_chat_protocol::{
-    Cursor, EndpointId, Entry, EntryId, EntryKind, Permission, PermissionId, PermissionKind,
-    PermissionOption, PlanEntry, PlanStatus, PullRequest, PullRequestAction, ServerMessage, Status,
-    Tool, ToolKind, ToolStatus, Transcript,
+    ClientMessage, Command, Cursor, EndpointId, Entry, EntryId, EntryKind, Permission,
+    PermissionId, PermissionKind, PermissionOption, PlanEntry, PlanStatus, PullRequest,
+    PullRequestAction, ServerMessage, Status, Tool, ToolKind, ToolStatus, Transcript,
 };
 use sheprd_client::ConnectTarget;
 use std::sync::Arc;
 
 const PARENT: &str = "w1:p1";
 
-fn target(id: &str) -> Target {
+pub(super) fn target(id: &str) -> Target {
     Target {
         endpoint: EndpointId::random(),
         existing: None,
@@ -272,4 +272,75 @@ fn only_the_pull_request_of_its_own_checkout_can_be_merged(cx: &mut TestAppConte
     });
     draw(cx);
     assert!(cx.debug_bounds("chat-team-merge-board-quiet").is_some());
+}
+
+#[gpui::test]
+fn a_chat_that_is_not_ready_is_sent_back_once_with_what_is_missing(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    view.update(cx, |view, cx| {
+        let creator = view.chats.pane(PARENT).unwrap().chat_target.clone();
+        let mut failed = tested(creator, "https://github.com/acme/ledger/pull/418");
+        if let EntryKind::Tool(tool) = &mut failed.entries[1].kind {
+            tool.status = ToolStatus::Failed;
+        }
+        hold(view, "quiet", failed);
+        view.show_chat_board(PARENT, cx);
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("chat-team-send-back-board-asks").is_none(),
+        "a question is answered, not sent back"
+    );
+    click(cx, "chat-team-send-back-board-quiet");
+    // Its press shows at once, and a second one sends nothing more.
+    click(cx, "chat-team-send-back-board-quiet");
+    view.update(cx, |view, _| {
+        let session = &mut view.chats.pane_mut("quiet").unwrap().session;
+        assert!(session.sending_prompt());
+        let sent: Vec<String> = session
+            .resend()
+            .into_iter()
+            .filter_map(|message| match message {
+                ClientMessage::Command {
+                    command: Command::Prompt { text, .. },
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].contains("failed: tests."), "{sent:?}");
+    });
+}
+
+#[gpui::test]
+fn a_row_keeps_the_name_of_its_task_whatever_the_chat_is_told_next(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    let said = |id, text: &str| Entry {
+        id: EntryId(id),
+        kind: EntryKind::User {
+            text: text.into(),
+            files: 0,
+            guest: None,
+            note: None,
+        },
+    };
+    view.update(cx, |view, cx| {
+        let creator = view.chats.pane(PARENT).unwrap().chat_target.clone();
+        let mut worker = tested(creator, "https://github.com/acme/ledger/pull/418");
+        worker.entries.insert(0, said(20, "Dark theme\nAdd one."));
+        worker.entries.push(said(21, "You changed code."));
+        let named = |view: &SheprdWindow, cx: &gpui::App| {
+            view.chat_member(view.chats.pane("quiet").unwrap(), cx)
+                .title
+        };
+        hold(view, "quiet", worker.clone());
+        assert_ne!(named(view, cx), "Dark theme", "the person's own prompt");
+        worker.briefs = vec![sheprd_chat_protocol::Brief {
+            entry: EntryId(20),
+            from: None,
+        }];
+        hold(view, "quiet", worker);
+        assert_eq!(named(view, cx), "Dark theme");
+    });
 }

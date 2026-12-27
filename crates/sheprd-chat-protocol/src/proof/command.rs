@@ -3,7 +3,6 @@
 //! A command counts as a check only when it surely ran and its status is the
 //! line's, and as harmless only when it is known to be: any other one may
 //! have changed the code an earlier check looked at.
-// i18n: migrated
 
 use super::{
     Check, is_prose,
@@ -37,6 +36,8 @@ pub(super) struct Found {
 
 /// What `script` does. `cut` is whether more of it follows, unseen.
 pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
+    let inner = shell::wrapped(script);
+    let script = inner.as_deref().unwrap_or(script);
     let parts = shell::split(script);
     let pipefail = parts.first().is_some_and(sets_pipefail);
     let mut steps = Vec::new();
@@ -92,7 +93,6 @@ fn moves(words: &[&str], sure: bool) -> Option<Step> {
     if assigns(first) {
         return moves(rest, sure);
     }
-    // i18n: data
     let folder = match *first {
         "builtin" | "command" | "time" => return moves(rest, sure),
         // It may be skipped, or run more than once.
@@ -112,8 +112,27 @@ fn moves(words: &[&str], sure: bool) -> Option<Step> {
     Some(Step::Move(folder.map(str::to_owned)))
 }
 
+/// The words of `part`, a quoted one whole, with its quotes.
 fn words(part: &Part) -> Vec<&str> {
-    part.text.split_whitespace().collect()
+    let mut quote = None;
+    let mut escaped = false;
+    part.text
+        .split(|c: char| {
+            if escaped {
+                escaped = false;
+                return false;
+            }
+            match quote {
+                Some(open) if c == open => quote = None,
+                Some('"') | None if c == '\\' => escaped = true,
+                Some(_) => {}
+                None if matches!(c, '\'' | '"') => quote = Some(c),
+                None => return c.is_whitespace(),
+            }
+            false
+        })
+        .filter(|word| !word.is_empty())
+        .collect()
 }
 
 /// `set -o pipefail`, or flags that end in `o` such as `set -euo pipefail`.
@@ -165,9 +184,9 @@ fn classify(words: &[&str]) -> Option<Check> {
         return classify(rest);
     }
     let program = program(first);
-    // i18n: data
     match program {
         "time" | "nice" | "command" | "exec" | "npx" | "bunx" | "env" => return classify(rest),
+        "timeout" | "gtimeout" => return classify(timed(rest)),
         // `sheprd chat rail run --name Tests -- cargo test`
         "sheprd" | "herdr-gpui" => {
             let at = rest.iter().position(|word| *word == "--")?;
@@ -178,7 +197,6 @@ fn classify(words: &[&str]) -> Option<Check> {
     if rest.iter().any(|word| checks_nothing(unquoted(word))) {
         return None;
     }
-    // i18n: data
     match program {
         "cargo" => {
             let rest = match rest.split_first() {
@@ -209,11 +227,13 @@ fn classify(words: &[&str]) -> Option<Check> {
             }
             names().find_map(|word| task(word))
         }
-        "go" | "swift" | "deno" | "dotnet" | "mix" | "gradle" | "gradlew" | "mvn" => {
+        "gradle" | "gradlew" => gradle(rest),
+        "go" | "swift" | "deno" | "dotnet" | "mix" | "mvn" => {
             if rest.get(1) == Some(&"list") {
                 return None;
             }
-            match *rest.first()? {
+            let task = rest.first()?;
+            match *task {
                 // `go test -c` only compiles them.
                 "test" if program == "go" && rest.contains(&"-c") => Some(Check::Build),
                 "test" => Some(Check::Tests),
@@ -229,10 +249,11 @@ fn classify(words: &[&str]) -> Option<Check> {
                 .or_else(|| rest.strip_prefix(&["run"]))?;
             classify(rest)
         }
-        "pytest" | "vitest" | "jest" | "rspec" | "ctest" => Some(Check::Tests),
+        "pytest" | "unittest" | "vitest" | "jest" | "rspec" | "ctest" => Some(Check::Tests),
         "ruff" | "biome" if rest.first() == Some(&"format") => {
             rest.contains(&"--check").then_some(Check::Lint)
         }
+        "rustfmt" => rest.contains(&"--check").then_some(Check::Lint),
         "eslint" | "ruff" | "biome" | "clippy-driver" | "swiftlint" | "shellcheck" => {
             Some(Check::Lint)
         }
@@ -241,10 +262,80 @@ fn classify(words: &[&str]) -> Option<Check> {
     }
 }
 
+/// What Gradle checks, by the first task it is given. Only tasks known to run
+/// a check count: many that open alike only compile (`testClasses`), only
+/// print (`buildEnvironment`), or change code (`lintFix`).
+fn gradle(words: &[&str]) -> Option<Check> {
+    let mut tasks = Vec::new();
+    let mut words = words.iter().map(|word| unquoted(word));
+    while let Some(word) = words.next() {
+        match word {
+            // These print what would run, or the version, and run nothing.
+            "-m" | "--dry-run" | "--test-dry-run" | "-v" => return None,
+            // Their value is no task, least of all one left out by `-x`.
+            "-I"
+            | "-b"
+            | "-c"
+            | "-g"
+            | "-p"
+            | "-x"
+            | "--build-file"
+            | "--console"
+            | "--exclude-task"
+            | "--gradle-user-home"
+            | "--include-build"
+            | "--init-script"
+            | "--max-workers"
+            | "--priority"
+            | "--project-cache-dir"
+            | "--project-dir"
+            | "--settings-file"
+            | "--tests"
+            | "--warning-mode" => {
+                words.next();
+            }
+            flag if flag.starts_with('-') => {}
+            // It names what it is of too: `:app:testDebugUnitTest`.
+            task => tasks.push(task.rsplit(':').next().unwrap_or(task)),
+        }
+    }
+    if tasks
+        .iter()
+        .any(|task| task.contains("Fix") || task.ends_with("Apply") || task.ends_with("Format"))
+    {
+        return None;
+    }
+    match *tasks.first()? {
+        "test" => Some(Check::Tests),
+        "build" | "classes" | "testClasses" => Some(Check::Build),
+        "check" => Some(Check::Checks),
+        "lint" => Some(Check::Lint),
+        // Android names one for each variant.
+        task if task.starts_with("test") && task.ends_with("UnitTest") => Some(Check::Tests),
+        task if task.starts_with("connected") && task.ends_with("AndroidTest") => {
+            Some(Check::Tests)
+        }
+        task => task
+            .strip_prefix("lint")
+            .is_some_and(|variant| variant.ends_with("Debug") || variant.ends_with("Release"))
+            .then_some(Check::Lint),
+    }
+}
+
+/// The command `timeout` runs: past its flags and how long it may take. One
+/// with a flag that takes a value of its own is not looked through.
+fn timed<'a, 'w>(words: &'a [&'w str]) -> &'a [&'w str] {
+    let flags = words.iter().take_while(|word| word.starts_with('-'));
+    let after = flags.count();
+    let timed = words
+        .get(after)
+        .is_some_and(|word| word.starts_with(|c: char| c.is_ascii_digit()));
+    words.get(after + 1..).filter(|_| timed).unwrap_or_default()
+}
+
 /// Whether a check given `flag` checks nothing, or changes what it checks.
 fn checks_nothing(flag: &str) -> bool {
     let flag = flag.split_once('=').map_or(flag, |(name, _)| name);
-    // i18n: data
     matches!(
         flag,
         "--apply"
@@ -278,7 +369,6 @@ fn checks_nothing(flag: &str) -> bool {
 /// What a repository's own task checks, by its name.
 fn task(name: &str) -> Option<Check> {
     let has = |word: &str| name.split([':', '-', '_', '.']).any(|part| part == word);
-    // i18n: data
     if has("test") || has("tests") {
         return Some(Check::Tests);
     }
@@ -294,7 +384,6 @@ fn task(name: &str) -> Option<Check> {
 /// Whether a repository's own task changes code, by its name.
 fn rewrites(name: &str) -> bool {
     let has = |word: &str| name.split([':', '-', '_', '.']).any(|part| part == word);
-    // i18n: data
     has("bless")
         || has("fix")
         || has("generate")
@@ -311,7 +400,6 @@ fn change(words: &[&str]) -> Option<Step> {
     }
     let any = |flags: &[&str]| rest.iter().any(|word| flags.contains(word));
     let program = program(first);
-    // i18n: data
     match program {
         // What only wraps a command, or a part of the shell's own grammar.
         "time" | "builtin" | "command" | "exec" | "npx" | "env" | "if" | "then" | "else"
@@ -320,6 +408,10 @@ fn change(words: &[&str]) -> Option<Step> {
             let at = rest.iter().position(|word| *word == "--")?;
             change_or_check(&rest[at + 1..])
         }
+        "timeout" | "gtimeout" => match timed(rest) {
+            [] => Some(Step::Unknown),
+            timed => change_or_check(timed),
+        },
         "xargs" => change_or_check(rest),
         "()" | "}" | "fi" | "done" | "for" | ":" | "[" | "[[" | "basename" | "break" | "cat"
         | "cd" | "cmp" | "continue" | "cut" | "date" | "df" | "diff" | "dirname" | "du"
@@ -415,7 +507,6 @@ fn git(words: &[&str]) -> Option<Step> {
             command => break command,
         }
     };
-    // i18n: data
     match command {
         "am" | "apply" => Some(Step::Edit),
         "add" | "blame" | "branch" | "cat-file" | "check-ignore" | "commit" | "commit-tree"
@@ -436,7 +527,6 @@ fn is_report(write: &Write) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
-    // i18n: data
     !write.appends
         && matches!(
             extension,
