@@ -124,6 +124,7 @@ mod stop;
 mod streaming;
 mod subagents;
 mod suggestions;
+mod team;
 mod terminal_input;
 mod timeline;
 mod titlebar_remote;

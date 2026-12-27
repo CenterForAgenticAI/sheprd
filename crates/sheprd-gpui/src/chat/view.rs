@@ -57,6 +57,7 @@ pub(super) mod sign_in;
 mod spoken;
 mod suggestions;
 mod summary;
+pub(crate) mod team;
 mod text;
 mod tool_pane;
 mod uploads;
@@ -64,6 +65,7 @@ pub(crate) mod viewer;
 mod webhook;
 mod widgets;
 mod working;
+pub(super) use working::command as tool_command;
 
 #[cfg(test)]
 pub(super) use drafts::badge_label as draft_badge_label;
@@ -549,6 +551,10 @@ impl SheprdWindow {
                             .children(
                                 self.render_chat_permissions(chat, cx)
                                     .into_iter()
+                                    .map(|content| self.chat_column(content)),
+                            )
+                            .children(
+                                self.render_chat_team(chat, rail_shows, cx)
                                     .map(|content| self.chat_column(content)),
                             )
                             .children(

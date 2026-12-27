@@ -3,6 +3,7 @@
 
 mod arrival;
 mod cache_sync;
+mod children;
 mod connect;
 mod diagnostics;
 #[cfg(feature = "diagram")]
@@ -167,6 +168,8 @@ pub(crate) struct ChatPane {
     retry_at: Option<Instant>,
     /// Whether the table of running sub-agents and shells is open.
     pub(crate) running: crate::motion::Toggle,
+    /// The chats it started, and what its own checks prove.
+    pub(crate) team: super::team::Ui,
     /// The prompt the view is paging back to ([`Self::seek`]).
     seek: Option<EntryId>,
     /// Oldest entry before an explicit history page and pages left for this click.
@@ -348,6 +351,7 @@ impl ChatPane {
             read_only_focus: None,
             retry_at: None,
             running: Default::default(),
+            team: Default::default(),
             seek: None,
             prompt_page: None,
             selection: Default::default(),

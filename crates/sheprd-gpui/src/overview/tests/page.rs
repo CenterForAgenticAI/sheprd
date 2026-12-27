@@ -258,3 +258,39 @@ fn nothing_shows_for_groups_with_nothing_in_them(cx: &mut gpui::TestAppContext) 
     assert!(cx.debug_bounds("overview-needs").is_none());
     assert!(cx.debug_bounds("overview").is_some());
 }
+
+/// The board lists merged work in a column of its own, so its Ready pill
+/// neither counts nor shows it.
+#[gpui::test]
+fn the_boards_ready_pill_shows_what_it_counts(cx: &mut gpui::TestAppContext) {
+    use crate::overview::filter::StatusFilter;
+    use sheprd_chat_protocol::{Cursor, PullRequest, PullRequestAction, ServerMessage, Transcript};
+
+    let (view, cx) = fixture(cx);
+    view.update(cx, |view, cx| {
+        super::answers::attach(view, "p2", crate::chat::Surface::Herdr, Vec::new());
+        let mut pull = PullRequest::parse("https://github.com/acme/ledger/pull/412").unwrap();
+        pull.actions = vec![PullRequestAction::Created, PullRequestAction::Merged];
+        let transcript = Transcript {
+            pull_requests: vec![pull],
+            ..Transcript::default()
+        };
+        let session = &mut view.chats.pane_mut("p2").unwrap().session;
+        session
+            .receive(ServerMessage::Snapshot {
+                cursor: Cursor::new_epoch(),
+                transcript: Box::new(transcript),
+            })
+            .unwrap();
+        view.poll_overview(cx);
+
+        let shown = |view: &mut SheprdWindow, board: bool, cx: &gpui::App| {
+            view.overview.board = board;
+            view.overview.status_filter = StatusFilter::Ready;
+            let counted = view.overview_ready_count(&view.overview_base_sections(cx));
+            (counted, view.overview_page_sections(cx).active_count())
+        };
+        assert_eq!(shown(view, false, cx), (1, 1));
+        assert_eq!(shown(view, true, cx), (0, 0));
+    });
+}
