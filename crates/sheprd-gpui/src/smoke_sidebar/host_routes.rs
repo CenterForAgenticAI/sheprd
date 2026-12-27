@@ -95,11 +95,43 @@ fn seed_hosts(view: &mut SheprdWindow) {
 
 pub(super) async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()> {
     for (theme, label) in [("Catppuccin Mocha", "dark"), ("Catppuccin Latte", "light")] {
-        for (mode, open_picker) in [("host-menu", false), ("route-picker", true)] {
+        // `blocked`: Local stopped answering and Auto fell back to the
+        // relay; `refused`: the check found macOS refusing the local network.
+        for (mode, open_picker, blocked, refused) in [
+            ("host-menu", false, false, false),
+            ("route-picker", true, false, false),
+            ("route-picker-local-offline", true, true, false),
+            ("route-picker-local-network", true, true, true),
+        ] {
             handle.update(cx, |view, window, cx| -> Result<()> {
                 view.config.theme = theme.into();
                 view.theme = view.config.theme(label == "light")?;
                 seed_hosts(view);
+                // macOS refused the app the local network on the last check:
+                // Local does not answer, and Auto fell back to the relay.
+                if blocked
+                    && let Some(studio) = view
+                        .endpoints
+                        .iter_mut()
+                        .find(|endpoint| endpoint.id == HOST_A)
+                    && let Some(routes) = studio.routes.as_mut()
+                {
+                    let relay = "dev@r-73d6e8be8c302847.sheprd.invalid";
+                    routes.local_network_refused = refused;
+                    routes.apply_probe(
+                        vec![ProbeResult {
+                            target: "dev@studio-1.local".into(),
+                            probe: RouteProbe::Unreachable,
+                            detail: None,
+                        }],
+                        Instant::now(),
+                    );
+                    routes.active = relay.into();
+                    studio.connection.target = ConnectTarget::Ssh {
+                        target: relay.into(),
+                        session: "default".into(),
+                    };
+                }
                 window.resize(size(px(760.), px(560.)));
                 view.menu.reset();
                 view.open_host_menu(HOST_A, point(px(210.), px(120.)), window, cx);
@@ -131,6 +163,17 @@ pub(super) async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -
                         image.save(&path).context("save native host routes capture")
                     })
                     .await?;
+            }
+            // Where the window cannot render itself to an image (Linux), an
+            // outside tool captures each state while it is held on screen.
+            if let Some(hold) = std::env::var("HERDR_TEST_HOST_ROUTES_HOLD_MS")
+                .ok()
+                .and_then(|ms| ms.parse().ok())
+            {
+                eprintln!("HOST ROUTES READY {mode}-{label}");
+                cx.background_executor()
+                    .timer(Duration::from_millis(hold))
+                    .await;
             }
         }
     }

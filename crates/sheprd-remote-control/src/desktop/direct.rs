@@ -13,6 +13,7 @@
 use crate::desktop::{Error, Keys, Result, connect, record::Record};
 use sheprd_relay::RouteId;
 use std::{
+    io::ErrorKind,
     net::{IpAddr, SocketAddr},
     path::Path,
     time::Duration,
@@ -76,15 +77,26 @@ pub(crate) async fn open_at(
     let identity = record.tunnel_identity()?;
     let route = RouteId::parse(&record.route).ok_or(Error::RelayInfo)?;
     let mut failure = Error::DirectTimeout;
+    let mut no_route = false;
     let opened = connect::race(
         addresses.len(),
         HEAD_START,
         DEADLINE,
         |index| attempt(addresses[index], route, &keys, &identity),
-        |_, error| failure = error,
+        |_, error| {
+            no_route |= matches!(&error, Error::Direct(error) if error.kind() == ErrorKind::HostUnreachable);
+            failure = error;
+        },
     )
     .await;
     let Some((_, mut tunnel)) = opened else {
+        // macOS refuses a connection its Local Network privacy blocks as
+        // "no route to host", which an offline machine causes too. This
+        // process is the one macOS judged, so ask it here, where the
+        // answer is about this connection.
+        if no_route && refused().await {
+            return Err(Error::LocalNetwork);
+        }
         return Err(failure);
     };
     if record.opening {
@@ -111,6 +123,13 @@ async fn attempt(
     tokio::time::timeout(ATTEMPT, opened)
         .await
         .unwrap_or(Err(Error::DirectTimeout))
+}
+
+/// Whether macOS refuses this process the local network.
+async fn refused() -> bool {
+    tokio::task::spawn_blocking(sheprd_client::local_network_access)
+        .await
+        .is_ok_and(|access| access == sheprd_client::LocalNetworkAccess::Denied)
 }
 
 /// This computer's networks: each interface address and its netmask.
