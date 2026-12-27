@@ -5,10 +5,15 @@
 use super::{Health, Supervisor};
 use gpui::{App, Task};
 use std::{collections::BTreeMap, time::Duration};
+use uuid::Uuid;
 
-/// A share this computer's daemon hosts, as the dialog last read it.
+/// Shares of one pane, and when each expires.
+pub(crate) type Expiries = BTreeMap<Uuid, u64>;
+
+/// A pane's shares this computer's daemon hosts, as the dialog last read them.
+#[derive(Default)]
 struct Here {
-    expires_ms: u64,
+    shares: Expiries,
     /// A status was asked for since, so its answer settles this one.
     asked: bool,
 }
@@ -17,8 +22,8 @@ struct Here {
 #[derive(Default)]
 pub(super) struct Shares {
     here: BTreeMap<String, Here>,
-    /// When the last share each pane has on another computer expires.
-    elsewhere: BTreeMap<String, u64>,
+    /// Each pane's shares on another computer.
+    elsewhere: BTreeMap<String, Expiries>,
     /// Panes the daemon stopped sharing, whose links are yet to go.
     ended: Vec<String>,
     expiry: Option<Task<()>>,
@@ -57,16 +62,14 @@ impl Supervisor {
         cx.try_global::<Self>().is_some_and(|supervisor| {
             let now = crate::remote::now_ms();
             let shares = &supervisor.shares;
+            let lasts = |shares: &Expiries| shares.values().any(|expires| *expires > now);
             supervisor.viewers(pane).is_some()
                 || (supervisor.config.enabled
                     && shares
                         .here
                         .get(pane)
-                        .is_some_and(|share| share.expires_ms > now))
-                || shares
-                    .elsewhere
-                    .get(pane)
-                    .is_some_and(|expires| *expires > now)
+                        .is_some_and(|here| lasts(&here.shares)))
+                || shares.elsewhere.get(pane).is_some_and(lasts)
         })
     }
 
@@ -84,40 +87,83 @@ impl Supervisor {
         }
     }
 
-    /// Notes when `pane`'s last shares hosted here and elsewhere expire;
-    /// `None` for those it has none of.
-    pub(crate) fn set_pane_shares(
-        cx: &mut App,
-        pane: &str,
-        here: Option<u64>,
-        elsewhere: Option<u64>,
-    ) {
+    /// Replaces what is known of `pane`'s shares, hosted here and elsewhere,
+    /// with what their hosts just listed.
+    pub(crate) fn set_pane_shares(cx: &mut App, pane: &str, here: Expiries, elsewhere: Expiries) {
         if !cx.has_global::<Self>() {
             return;
         }
         let supervisor = cx.global_mut::<Self>();
-        if here.is_none()
-            && let Health::Running(status) = &mut supervisor.health
+        if here.is_empty() {
+            supervisor.shares.here.remove(pane);
+            supervisor.unshare(pane);
+        } else {
+            let here = Here {
+                shares: here,
+                asked: false,
+            };
+            supervisor.shares.here.insert(pane.to_owned(), here);
+        }
+        if elsewhere.is_empty() {
+            supervisor.shares.elsewhere.remove(pane);
+        } else {
+            let known = &mut supervisor.shares.elsewhere;
+            known.insert(pane.to_owned(), elsewhere);
+        }
+        Self::arm_share_expiry(cx);
+    }
+
+    /// Adds a share just made to those `pane` has.
+    pub(crate) fn share_started(
+        cx: &mut App,
+        pane: &str,
+        share: Uuid,
+        expires_ms: u64,
+        is_here: bool,
+    ) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let shares = &mut cx.global_mut::<Self>().shares;
+        if is_here {
+            let here = shares.here.entry(pane.to_owned()).or_default();
+            here.shares.insert(share, expires_ms);
+            here.asked = false;
+        } else {
+            let elsewhere = shares.elsewhere.entry(pane.to_owned()).or_default();
+            elsewhere.insert(share, expires_ms);
+        }
+        Self::arm_share_expiry(cx);
+    }
+
+    /// Takes away one stopped share, leaving any other `pane` has by now.
+    pub(crate) fn share_stopped(cx: &mut App, pane: &str, share: Uuid) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let supervisor = cx.global_mut::<Self>();
+        if let Some(here) = supervisor.shares.here.get_mut(pane)
+            && here.shares.remove(&share).is_some()
+            && here.shares.is_empty()
         {
-            // Stopped since the last status, which would show it until the next.
+            supervisor.shares.here.remove(pane);
+            supervisor.unshare(pane);
+        }
+        if let Some(elsewhere) = supervisor.shares.elsewhere.get_mut(pane) {
+            elsewhere.remove(&share);
+            if elsewhere.is_empty() {
+                supervisor.shares.elsewhere.remove(pane);
+            }
+        }
+        Self::arm_share_expiry(cx);
+    }
+
+    /// Forgets that the last status had `pane` shared, which would show it
+    /// until the next.
+    fn unshare(&mut self, pane: &str) {
+        if let Health::Running(status) = &mut self.health {
             status.shares.remove(pane);
         }
-        let shares = &mut supervisor.shares;
-        match here {
-            Some(expires_ms) => shares.here.insert(
-                pane.to_owned(),
-                Here {
-                    expires_ms,
-                    asked: false,
-                },
-            ),
-            None => shares.here.remove(pane),
-        };
-        match elsewhere {
-            Some(expires_ms) => shares.elsewhere.insert(pane.to_owned(), expires_ms),
-            None => shares.elsewhere.remove(pane),
-        };
-        Self::arm_share_expiry(cx);
     }
 
     /// Drops the links of the chats a status just said are shared no more.
@@ -130,7 +176,8 @@ impl Supervisor {
     /// Redraws when the next share hosted elsewhere expires: no status from
     /// here will say so.
     fn arm_share_expiry(cx: &mut App) {
-        let next = cx.global::<Self>().shares.elsewhere.values().min().copied();
+        let elsewhere = &cx.global::<Self>().shares.elsewhere;
+        let next = elsewhere.values().flat_map(Expiries::values).min().copied();
         let task = next.map(|at| {
             let left = Duration::from_millis(at.saturating_sub(crate::remote::now_ms()));
             cx.spawn(async move |cx| {
@@ -139,7 +186,10 @@ impl Supervisor {
                     cx.global_mut::<Self>()
                         .shares
                         .elsewhere
-                        .retain(|_, expires| *expires > at);
+                        .retain(|_, shares| {
+                            shares.retain(|_, expires| *expires > at);
+                            !shares.is_empty()
+                        });
                     cx.refresh_windows();
                     Self::arm_share_expiry(cx);
                 });

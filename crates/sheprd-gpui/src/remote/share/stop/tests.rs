@@ -4,7 +4,7 @@ use crate::{
     config::RemoteConfig, menu::Page, remote::Health, sidebar::layout_tests::fixture_window,
 };
 use core::prelude::v1::test;
-use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
+use gpui::{Entity, Point, TestAppContext, VisualTestContext, point, px};
 use sheprd_chat_protocol::EndpointId;
 use sheprd_client::ConnectTarget;
 use sheprd_remote_control::control::{self, ErrorCode, sharing::*};
@@ -151,6 +151,57 @@ fn a_stop_that_fails_after_closing_says_so_and_stays_live(cx: &mut TestAppContex
     cx.update(|_, cx| {
         assert!(Supervisor::is_pane_shared("w1:p1", cx));
         // It can be asked for again.
-        assert!(cx.default_global::<Stopping>().0.is_empty());
+        assert!(cx.default_global::<Stops>().running.is_empty());
     });
+}
+
+/// Another window with the popover open on the same chat.
+fn open_another(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Entity<SheprdWindow> {
+    let config = view.read_with(cx, |view, _| view.config.remote.clone());
+    let (other, cx) = cx.cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        other.update(cx, |view, cx| {
+            view.config.remote = config;
+            assert!(view.open_share_session("w1:p1".into(), "Claude".into(), window, cx));
+            view.show_live_share(Point::default(), cx);
+        });
+    });
+    other
+}
+
+fn dialog<R>(
+    view: &Entity<SheprdWindow>,
+    cx: &mut VisualTestContext,
+    read: impl FnOnce(&ShareDialog) -> R,
+) -> R {
+    view.read_with(cx, |view, _| read(view.menu.remote_share.as_ref().unwrap()))
+}
+
+#[gpui::test]
+fn a_stop_settles_every_window_showing_the_chat(cx: &mut TestAppContext) {
+    for (daemon, stops) in [(daemon as Daemon, true), (broken as Daemon, false)] {
+        let (view, cx) = open(cx, daemon, None);
+        let other = open_another(&view, cx);
+        cx.run_until_parked();
+        view.update(cx, |view, cx| view.stop_share(Uuid::from_u128(7), cx));
+        // The other window lists the share again while it is being stopped.
+        other.update(cx, |view, cx| {
+            view.menu.remote_share.as_mut().unwrap().note_active(cx);
+        });
+        assert!(dialog(&other, cx, |it| it.busy == BusyState::Stopping));
+        cx.run_until_parked();
+        for view in [&view, &other] {
+            assert!(dialog(view, cx, |it| it.busy == BusyState::Idle));
+            assert_eq!(dialog(view, cx, |it| it.active.is_empty()), stops);
+            assert_eq!(dialog(view, cx, |it| it.error.is_none()), stops);
+        }
+        // An answer from before the stop does not bring the share back.
+        other.update(cx, |view, cx| view.refresh_share_list(cx));
+        cx.run_until_parked();
+        assert_eq!(dialog(&other, cx, |it| it.active.is_empty()), stops);
+        cx.update(|_, cx| {
+            assert_eq!(Supervisor::is_pane_shared("w1:p1", cx), !stops);
+            cx.default_global::<Stops>().done.clear();
+        });
+    }
 }

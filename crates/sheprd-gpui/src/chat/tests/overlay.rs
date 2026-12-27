@@ -160,8 +160,8 @@ fn a_shared_chats_live_pill_opens_its_popover(cx: &mut TestAppContext) {
     let _stream = attach(&view, &program, cx);
     assert!(cx.debug_bounds("chat-share-live").is_none());
     cx.update(|_, cx| {
-        let later = Some(crate::remote::now_ms() + 60_000);
-        crate::remote::Supervisor::set_pane_shares(cx, "w1:p1", later, None);
+        let later = crate::remote::now_ms() + 60_000;
+        crate::remote::Supervisor::share_started(cx, "w1:p1", uuid::Uuid::nil(), later, true);
     });
     view.update(cx, |_, cx| cx.notify());
     poll(&view, &program, cx);

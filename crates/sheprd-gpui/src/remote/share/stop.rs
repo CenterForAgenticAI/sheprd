@@ -3,7 +3,12 @@
 // i18n: migrated
 
 use super::{BusyState, ShareBackend, ShareDialog, ShareOwner, live};
-use crate::{SheprdWindow, i18n::fl, remote::Supervisor};
+use crate::{
+    SheprdWindow,
+    i18n::fl,
+    remote::supervisor::{Expiries, Supervisor},
+    window::main_window::MainWindow,
+};
 use gpui::{App, Context, Global};
 use sheprd_remote_control::control::{
     Request, Response,
@@ -12,35 +17,37 @@ use sheprd_remote_control::control::{
 use std::{collections::BTreeSet, sync::atomic::AtomicBool};
 use uuid::Uuid;
 
-/// The shares being stopped now, whichever window asked.
+/// The shares being stopped and those that were, whichever window asked.
 #[derive(Default)]
-struct Stopping(BTreeSet<Uuid>);
+struct Stops {
+    running: BTreeSet<Uuid>,
+    /// Those stopped, until they would have expired: a list read before the
+    /// stop may still answer with them.
+    done: Expiries,
+}
 
-impl Global for Stopping {}
-
-/// When the last shares of the dialog's chat expire: those this computer's
-/// daemon hosts, then those another's does.
-type Expiries = (Option<u64>, Option<u64>);
+impl Global for Stops {}
 
 impl ShareDialog {
-    fn expiries(&self, without: Option<Uuid>) -> Expiries {
-        let latest = |owner| {
+    /// Tells the title bar what the hosts just listed.
+    pub(super) fn note_active(&mut self, cx: &mut App) {
+        let done = &cx.default_global::<Stops>().done;
+        self.active.retain(|entry| !done.contains_key(&entry.share));
+        let of = |owner| -> Expiries {
             self.active
                 .iter()
-                .filter(|entry| Some(entry.share) != without)
                 .filter(|entry| self.active_owners.get(&entry.share) == Some(&owner))
-                .map(|entry| entry.expires_ms)
-                .max()
+                .map(|entry| (entry.share, entry.expires_ms))
+                .collect()
         };
-        (latest(ShareOwner::Local), latest(ShareOwner::Delegated))
+        let (here, elsewhere) = (of(ShareOwner::Local), of(ShareOwner::Delegated));
+        Supervisor::set_pane_shares(cx, &self.share_key, here, elsewhere);
+        self.show_stopping(cx);
     }
 
-    /// Tells the title bar what the dialog knows is shared, and shows a stop
-    /// asked for before this dialog opened.
-    pub(super) fn note_active(&mut self, cx: &mut App) {
-        let (here, elsewhere) = self.expiries(None);
-        Supervisor::set_pane_shares(cx, &self.share_key, here, elsewhere);
-        let stopping = &cx.default_global::<Stopping>().0;
+    /// Shows a stop asked for before this dialog opened, or in another window.
+    fn show_stopping(&mut self, cx: &mut App) {
+        let stopping = &cx.default_global::<Stops>().running;
         if self.busy == BusyState::Idle
             && self
                 .active
@@ -63,11 +70,15 @@ impl SheprdWindow {
         let Some(dialog) = self.menu.remote_share.as_mut() else {
             return;
         };
-        if dialog.busy != BusyState::Idle || cx.default_global::<Stopping>().0.contains(&share) {
+        if dialog.busy != BusyState::Idle || cx.default_global::<Stops>().running.contains(&share) {
             return;
         }
         let share_key = dialog.share_key.clone();
-        let rest = dialog.expiries(Some(share));
+        let expires_ms = dialog
+            .active
+            .iter()
+            .find(|entry| entry.share == share)
+            .map_or(0, |entry| entry.expires_ms);
         let owner = dialog.active_owners.get(&share).copied().unwrap_or(
             if matches!(dialog.backend, ShareBackend::Delegated { .. }) {
                 ShareOwner::Delegated
@@ -112,44 +123,82 @@ impl SheprdWindow {
         };
         dialog.busy = BusyState::Stopping;
         dialog.error = None;
-        cx.default_global::<Stopping>().0.insert(share);
+        cx.default_global::<Stops>().running.insert(share);
         cx.spawn(async move |this, cx| {
             let result = revoke.await;
             cx.update(|cx| {
-                cx.default_global::<Stopping>().0.remove(&share);
+                let stops = cx.default_global::<Stops>();
+                stops.running.remove(&share);
                 if result.is_ok() {
+                    let now = crate::remote::now_ms();
+                    stops.done.retain(|_, expires| *expires > now);
+                    stops.done.insert(share, expires_ms);
                     live::forget(share, cx);
-                    Supervisor::set_pane_shares(cx, &share_key, rest.0, rest.1);
+                    Supervisor::share_stopped(cx, &share_key, share);
                 }
                 cx.refresh_windows();
-            });
-            let _ = this.update(cx, |view, cx| {
-                view.share_stopped(&share_key, share, result, cx);
+                let windows = MainWindow::all(cx);
+                let mut shown = false;
+                for window in &windows {
+                    shown |= window
+                        .update(cx, |view, _, cx| {
+                            view.share_stopped(&share_key, share, &result, cx)
+                        })
+                        .unwrap_or(false);
+                }
+                let Err(error) = result else {
+                    return;
+                };
+                if shown {
+                    return;
+                }
+                // Every dialog closed meanwhile: the window that asked says
+                // so, or another when that closed too.
+                let error = fl!(
+                    "remote-share-stop-failed",
+                    error = crate::notifications::safe_text(&error, 240)
+                );
+                let told = this.update(cx, |view, cx| {
+                    view.local_error = Some(error.clone());
+                    cx.notify();
+                });
+                if told.is_err()
+                    && let Some(window) = windows.first()
+                {
+                    let _ = window.update(cx, |view, _, cx| {
+                        view.local_error = Some(error);
+                        cx.notify();
+                    });
+                }
             });
         })
         .detach();
         cx.notify();
     }
 
-    /// Shows how a stop ended in the open dialog, or, when that closed
-    /// meanwhile, a failure in the window.
+    /// Settles this window's dialog, if it shows the share's chat, once a
+    /// stop asked for in any window ended. Returns whether it does.
     fn share_stopped(
         &mut self,
         share_key: &str,
         share: Uuid,
-        result: Result<(), String>,
+        result: &Result<(), String>,
         cx: &mut Context<Self>,
-    ) {
-        let dialog = self
+    ) -> bool {
+        let Some(dialog) = self
             .menu
             .remote_share
             .as_mut()
-            .filter(|dialog| dialog.share_key == share_key);
-        match (dialog, result) {
-            (Some(dialog), Ok(())) => {
-                dialog.busy = BusyState::Idle;
-                // A list read before the stop would bring the share back.
-                dialog.drop_list();
+            .filter(|dialog| dialog.share_key == share_key)
+        else {
+            return false;
+        };
+        // It may be creating a share, or stopping another.
+        if dialog.busy == BusyState::Stopping {
+            dialog.busy = BusyState::Idle;
+        }
+        match result {
+            Ok(()) => {
                 dialog.active.retain(|entry| entry.share != share);
                 dialog.active_owners.remove(&share);
                 if dialog
@@ -160,26 +209,12 @@ impl SheprdWindow {
                     dialog.created = None;
                     dialog.copied = false;
                 }
-                // One reopened while this ran may not have its list yet.
-                if dialog.live.is_listed() {
-                    dialog.note_active(cx);
-                } else {
-                    self.refresh_share_list(cx);
-                }
             }
-            (Some(dialog), Err(error)) => {
-                dialog.busy = BusyState::Idle;
-                dialog.error = Some(error);
-            }
-            (None, Err(error)) => {
-                self.local_error = Some(fl!(
-                    "remote-share-stop-failed",
-                    error = crate::notifications::safe_text(&error, 240)
-                ));
-            }
-            (None, Ok(())) => {}
+            Err(error) => dialog.error = Some(error.clone()),
         }
+        dialog.show_stopping(cx);
         cx.notify();
+        true
     }
 }
 

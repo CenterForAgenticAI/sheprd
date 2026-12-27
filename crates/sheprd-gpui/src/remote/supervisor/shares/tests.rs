@@ -13,8 +13,8 @@ fn install(cx: &mut App) {
     Supervisor::fixture(cx, config, |_, _| Ok(Response::Done));
 }
 
-fn soon() -> Option<u64> {
-    Some(crate::remote::now_ms() + 60_000)
+fn soon() -> Expiries {
+    Expiries::from([(Uuid::from_u128(1), crate::remote::now_ms() + 60_000)])
 }
 
 fn answer(cx: &mut App, shared: bool) {
@@ -30,7 +30,7 @@ fn answer(cx: &mut App, shared: bool) {
 fn a_status_asked_for_after_the_share_settles_it(cx: &mut TestAppContext) {
     cx.update(|cx| {
         install(cx);
-        Supervisor::set_pane_shares(cx, "w1:p1", soon(), None);
+        Supervisor::set_pane_shares(cx, "w1:p1", soon(), Expiries::new());
         // This status may have been read before the share was made.
         answer(cx, false);
         assert!(Supervisor::is_pane_shared("w1:p1", cx));
@@ -48,9 +48,9 @@ fn a_status_asked_for_after_the_share_settles_it(cx: &mut TestAppContext) {
 fn stopping_does_not_wait_for_the_next_status(cx: &mut TestAppContext) {
     cx.update(|cx| {
         install(cx);
-        Supervisor::set_pane_shares(cx, "w1:p1", soon(), None);
+        Supervisor::set_pane_shares(cx, "w1:p1", soon(), Expiries::new());
         answer(cx, true);
-        Supervisor::set_pane_shares(cx, "w1:p1", None, None);
+        Supervisor::set_pane_shares(cx, "w1:p1", Expiries::new(), Expiries::new());
         assert!(!Supervisor::is_pane_shared("w1:p1", cx));
     });
 }
@@ -59,7 +59,7 @@ fn stopping_does_not_wait_for_the_next_status(cx: &mut TestAppContext) {
 fn a_share_elsewhere_ends_when_it_expires(cx: &mut TestAppContext) {
     cx.update(|cx| {
         install(cx);
-        Supervisor::set_pane_shares(cx, "ssh:a/w1:p1", None, soon());
+        Supervisor::set_pane_shares(cx, "ssh:a/w1:p1", Expiries::new(), soon());
         // This computer's daemon knows nothing of it.
         cx.global_mut::<Supervisor>().shares.asked();
         answer(cx, false);
@@ -68,4 +68,25 @@ fn a_share_elsewhere_ends_when_it_expires(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(61));
     cx.run_until_parked();
     cx.update(|cx| assert!(!Supervisor::is_pane_shared("ssh:a/w1:p1", cx)));
+}
+
+#[gpui::test]
+fn stops_that_overlap_and_a_share_made_meanwhile_leave_what_is_shared(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        install(cx);
+        let later = crate::remote::now_ms() + 60_000;
+        for (pane, is_here) in [("w1:p1", true), ("ssh:a/w1:p1", false)] {
+            let [first, second, third] = [1, 2, 3].map(Uuid::from_u128);
+            Supervisor::share_started(cx, pane, first, later, is_here);
+            Supervisor::share_started(cx, pane, second, later, is_here);
+            Supervisor::share_stopped(cx, pane, first);
+            assert!(Supervisor::is_pane_shared(pane, cx));
+            // Made while the second was being stopped.
+            Supervisor::share_started(cx, pane, third, later, is_here);
+            Supervisor::share_stopped(cx, pane, second);
+            assert!(Supervisor::is_pane_shared(pane, cx));
+            Supervisor::share_stopped(cx, pane, third);
+            assert!(!Supervisor::is_pane_shared(pane, cx));
+        }
+    });
 }

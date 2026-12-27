@@ -136,10 +136,6 @@ impl Live {
         self.failed = None;
     }
 
-    pub(super) fn is_listed(&self) -> bool {
-        self.listed
-    }
-
     pub(super) fn answered(&mut self, answer: &Result<Response, control::Error>) {
         self.asking = false;
         match answer {

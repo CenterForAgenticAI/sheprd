@@ -36,6 +36,7 @@ mod push_status;
 mod secrets;
 mod shares;
 pub(crate) use secrets::Take;
+pub(crate) use shares::Expiries;
 mod update;
 mod usage;
 pub(crate) use links::Links;

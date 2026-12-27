@@ -749,9 +749,11 @@ impl SheprdWindow {
                                 dialog.active.push(created.share.clone());
                                 dialog.drop_list();
                                 live::remember(&share_key, ShareOwner::Delegated, &created, cx);
+                                let (share, expires) =
+                                    (created.share.share, created.share.expires_ms);
+                                Supervisor::share_started(cx, &share_key, share, expires, false);
                                 dialog.created = Some(created);
                                 dialog.created_card = sent_card;
-                                dialog.note_active(cx);
                             }
                             Ok(Some(HostResponse::Error(error))) => {
                                 dialog.error = Some(error.message);
@@ -817,9 +819,10 @@ impl SheprdWindow {
                         dialog.active.push(created.share.clone());
                         dialog.drop_list();
                         live::remember(&share_key, ShareOwner::Local, &created, cx);
+                        let (share, expires) = (created.share.share, created.share.expires_ms);
+                        Supervisor::share_started(cx, &share_key, share, expires, true);
                         dialog.created = Some(created);
                         dialog.created_card = sent_card;
-                        dialog.note_active(cx);
                     }
                     Ok(_) => {
                         dialog.error = Some(crate::remote::Error::Unexpected.to_string());
