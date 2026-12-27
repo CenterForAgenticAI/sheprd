@@ -78,6 +78,9 @@ pub struct Sizes {
     /// The device picker's height, or zero while it is hidden.
     pub devices: f32,
     pub header: f32,
+    /// Where the sidebar header's own controls end: the traffic lights'
+    /// clearance, the toggle, and Back and Forward where they fit.
+    pub header_lead: f32,
     /// Room kept on the main view's right for the mod or changes panel, so
     /// the floated title bar end stays over the tab strip instead of covering it.
     pub header_right: f32,
@@ -128,6 +131,7 @@ impl SheprdWindow {
                 0.
             },
             header: crate::titlebar::HEIGHT,
+            header_lead: self.sidebar_header_lead(width),
             // The panel is the host's then, beside the main view, not in it.
             header_right: if self.hosted_panel {
                 0.

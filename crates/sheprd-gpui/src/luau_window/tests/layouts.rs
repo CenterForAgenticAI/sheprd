@@ -4,6 +4,7 @@
 use super::Data;
 use moonframe::moonframe_core::{Node, Roots, Workspace};
 
+mod crumbs;
 mod offered;
 mod pane_drag;
 

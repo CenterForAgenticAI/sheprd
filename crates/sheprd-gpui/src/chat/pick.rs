@@ -50,8 +50,22 @@ impl SheprdWindow {
         group: crate::browser::GroupId,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.keeping_preferred_agent(|view| view.start_chat_in(agent, group, cx));
+    }
+
+    /// [`Self::start_suggested_chat_in`] where a new chat opens by itself:
+    /// a tab of the workspace shown.
+    pub(crate) fn start_suggested_chat_or_flash(
+        &mut self,
+        agent: Agent,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.keeping_preferred_agent(|view| view.start_chat_or_flash(agent, cx));
+    }
+
+    fn keeping_preferred_agent(&mut self, start: impl FnOnce(&mut Self)) {
         let preferred = self.chats.last_started;
-        self.start_chat_in(agent, group, cx);
+        start(self);
         if preferred.is_some() {
             self.chats.last_started = preferred;
         }

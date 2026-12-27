@@ -57,6 +57,7 @@ const RESERVED_MOD_NAMES: &[&str] = &[
     "actions",
     "activity",
     "build",
+    "crumbs",
     "devices",
     "full_header",
     "header",
