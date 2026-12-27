@@ -216,7 +216,8 @@ fn herdrs_spaces_show_a_read_only_badge_in_every_sidebar_layout(cx: &mut TestApp
     ] {
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.set_layout(mode, cx);
+                view.config.layout.mode = mode;
+                cx.notify();
             });
         });
         draw(cx);

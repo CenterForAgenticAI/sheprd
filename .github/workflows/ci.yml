@@ -447,18 +447,24 @@ jobs:
       - name: Lint without default features
         if: matrix.features == 'default' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo clippy --locked "${scope[@]}" --all-targets --no-default-features -- -D warnings
-      - name: Test default features and executable CLI
-        if: matrix.features == 'default' && env.SCOPE != ''
-        run: read -ra scope <<< "$SCOPE" && cargo test --locked "${scope[@]}"
+      - name: Install cargo-nextest
+        if: env.SCOPE != ''
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       # Hosted Linux runners (16 GB RAM) OOM or starve the runner process when
       # Cargo compiles and links sheprd-gpui's lib, bin, and integration-test
       # targets in parallel.
       - name: Limit build jobs on hosted Linux all-features
         if: runner.environment != 'self-hosted' && runner.os == 'Linux' && matrix.features == 'all'
         run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
-      - name: Test integration-feature build and executable CLI
-        if: matrix.features == 'all' && env.SCOPE != ''
-        run: read -ra scope <<< "$SCOPE" && cargo test --locked "${scope[@]}" --all-features
+      - name: Run isolated tests and doctests
+        if: env.SCOPE != ''
+        shell: bash
+        env:
+          FEATURES: ${{ matrix.features }}
+        run: bash .cargo/ci-tests.sh
       # The `moonframe` feature's Luau layout loads only at run time: load every
       # module and report what fails, without a window. The CLI integration
       # tests already build `sheprd` with this matrix's features: the default
@@ -510,12 +516,17 @@ jobs:
       - name: Lint without default features
         if: matrix.features == 'default'
         run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
-      - name: Test default features and executable CLI
-        if: matrix.features == 'default'
-        run: cargo test --locked --workspace
-      - name: Test integration-feature build and executable CLI
-        if: matrix.features == 'all'
-        run: cargo test --locked --workspace --all-features
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
+      - name: Run isolated tests and doctests
+        shell: bash
+        env:
+          FEATURES: ${{ matrix.features }}
+          SCOPE: --workspace
+        run: bash .cargo/ci-tests.sh
       # The CLI integration tests already build sheprd.exe with this matrix's features.
       - name: Check the Moonframe layout
         shell: bash
