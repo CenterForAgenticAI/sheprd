@@ -109,6 +109,14 @@ reply before any guest copy of it is built (`sharing/redact.rs`), wherever in
 the block they sit, so live and static shares, history pages, link cards, and
 the reply text a guest copies never hold them.
 
+Tool calls gather in the same [tool activity pane](../rich-chat.md#tool-calls)
+as the desktop chat (`tools.js`): above the footer while the agent works, then
+folded to its count where the turn ends, with **Timeline** and **By tool**.
+Selecting a call shows its card at its place in the conversation, and selecting
+it again hides it. The host shares no start times or file locations, so rows
+show neither. Titles are read in the page with the desktop's rules for naming a
+command's program and folder (`chat/tool_pane/command.rs`); change both together.
+
 **Continue in Sheprd** in the page's header opens
 `sheprd://share?link=…` with the whole link, fragment included. To offer it
 after joining, the page keeps its own copy of the link in memory, and drops it
