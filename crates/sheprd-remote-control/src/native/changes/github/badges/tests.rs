@@ -153,6 +153,36 @@ fn a_submodules_own_config_runs_no_program() {
     assert!(!ran.exists(), "the submodule's filter ran");
 }
 
+/// A partial clone fetches what it left out when a read needs it. One asked
+/// for may; the unattended check must not.
+#[cfg(unix)]
+#[test]
+fn only_a_read_someone_asked_for_downloads_missing_objects() {
+    use super::super::super::local::{git, git_unattended};
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = (dir.path().join("origin"), dir.path().join("clone"));
+    std::fs::create_dir(&origin).unwrap();
+    git(&origin, &["init", "-b", "main"]).unwrap();
+    git(&origin, &["config", "uploadpack.allowFilter", "true"]).unwrap();
+    git(
+        &origin,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+    )
+    .unwrap();
+    std::fs::write(origin.join("file"), "one").unwrap();
+    git(&origin, &["add", "."]).unwrap();
+    let identity = ["-c", "user.name=f", "-c", "user.email=f@example.com"];
+    let commit = ["-c", "commit.gpgsign=false", "commit", "-m", "one"];
+    git(&origin, &[&identity[..], &commit].concat()).unwrap();
+    let url = format!("file://{}", origin.display());
+    let into = clone.display().to_string();
+    let partial = ["clone", "--no-checkout", "--filter=blob:none", &url, &into];
+    git(dir.path(), &partial).unwrap();
+    let read = ["cat-file", "-p", "HEAD:file"];
+    assert!(git_unattended(&clone, &read).is_err());
+    assert_eq!(git(&clone, &read).unwrap(), "one");
+}
+
 #[test]
 fn uncommitted_marks_follow_the_checkout() {
     let dir = tempfile::tempdir().unwrap();

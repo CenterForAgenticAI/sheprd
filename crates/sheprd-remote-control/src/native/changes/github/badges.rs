@@ -255,7 +255,7 @@ fn uncommitted(cwd: &Path) -> Option<bool> {
         "--untracked-files=normal",
         "--ignore-submodules=dirty",
     ];
-    super::super::local::git(cwd, &status)
+    super::super::local::git_unattended(cwd, &status)
         .ok()
         .map(|status| !status.is_empty())
 }

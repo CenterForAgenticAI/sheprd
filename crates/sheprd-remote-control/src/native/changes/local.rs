@@ -473,8 +473,6 @@ fn command(cwd: &Path, args: &[&str]) -> Command {
         .args(["--no-optional-locks", "--literal-pathspecs"])
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
-        // Nor may a partial clone's remote: these reads need no network.
-        .env("GIT_NO_LAZY_FETCH", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -484,6 +482,18 @@ fn command(cwd: &Path, args: &[&str]) -> Command {
 /// Git's output for `args` in `cwd`, when it succeeded.
 pub(crate) fn git(cwd: &Path, args: &[&str]) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&git_bytes(cwd, args)?).into_owned())
+}
+
+/// [`git`] for a read nobody asked for: it never downloads what a partial
+/// clone left out, which would run the transport the checkout's config names.
+pub(crate) fn git_unattended(cwd: &Path, args: &[&str]) -> std::io::Result<String> {
+    let mut command = command(cwd, args);
+    command.env("GIT_NO_LAZY_FETCH", "1");
+    let (bytes, cut) = run_bounded(command, MAX_LISTING)?;
+    if cut {
+        return Err(std::io::Error::other("Git's answer is too long"));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Git's output for `args` in `cwd` as it wrote it, when it succeeded.
@@ -498,7 +508,11 @@ pub(crate) fn git_bytes(cwd: &Path, args: &[&str]) -> std::io::Result<Vec<u8>> {
 /// At most `limit` bytes of Git's output for `args`, and whether it was
 /// cut there; Git stops once nothing reads the rest.
 fn git_bounded(cwd: &Path, args: &[&str], limit: u64) -> std::io::Result<(Vec<u8>, bool)> {
-    let mut child = command(cwd, args).spawn()?;
+    run_bounded(command(cwd, args), limit)
+}
+
+fn run_bounded(mut command: Command, limit: u64) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut child = command.spawn()?;
     let stdout = child.stdout.take();
     // Read beside the wait, so a Git that never ends is ended at the limit.
     let (sender, read) = std::sync::mpsc::channel();
