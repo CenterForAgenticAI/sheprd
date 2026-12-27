@@ -28,7 +28,12 @@ const QUIET: u8 = 10;
 /// Turns a session may hold up its connection with no room to make up for
 /// it before it is ended.
 #[cfg(feature = "quic-server")]
-const STUCK: u8 = if cfg!(test) { 3 } else { 10 };
+const STUCK: u8 = STRIKE * if cfg!(test) { 3 } else { 10 };
+/// What such a turn counts, where any other takes one off: pausing for one
+/// turn, or draining for one, does not clear a session that is slow again
+/// next.
+#[cfg(feature = "quic-server")]
+const STRIKE: u8 = 2;
 /// Bytes a second below which a backlogged session holds up its connection:
 /// under the pace of one over its hourly budget ([`crate::guard::SLOW`]).
 #[cfg(feature = "quic-server")]
@@ -83,7 +88,7 @@ pub(super) struct Stretch {
     at: Instant,
     /// Quiet turns of each direction, toward the relay and from it.
     quiet: [[u8; 2]; 2],
-    /// Turns each direction hardly moved and had no room.
+    /// How long each direction hardly moved and had no room ([`strike`]).
     stuck: [u8; 2],
 }
 
@@ -138,17 +143,22 @@ impl Stretch {
                 let need = fills(moved, elapsed, sink.round_trip()).then_some(Need::Speed);
                 size(sink, Way::Send, need, &mut quiet[1]);
             }
-            // One quick turn does not clear a session that is slow again next.
-            self.stuck[from] = match (held_up, backlogged) {
-                (true, _) => self.stuck[from] + 1,
-                (false, true) => self.stuck[from].saturating_sub(1),
-                (false, false) => 0,
-            };
+            self.stuck[from] = strike(self.stuck[from], held_up);
             if self.stuck[from] >= STUCK {
                 return false;
             }
         }
         true
+    }
+}
+
+/// Counts one more turn toward [`STUCK`], or away from it.
+#[cfg(feature = "quic-server")]
+const fn strike(stuck: u8, held_up: bool) -> u8 {
+    if held_up {
+        stuck.saturating_add(STRIKE)
+    } else {
+        stuck.saturating_sub(1)
     }
 }
 
@@ -177,4 +187,27 @@ fn trickles(moved: u64, elapsed: Duration) -> bool {
 fn fills(moved: u64, elapsed: Duration, round_trip: Duration) -> bool {
     let in_flight = u128::from(moved) * round_trip.as_micros() / elapsed.as_micros().max(1);
     in_flight >= u128::from(SESSION / 2)
+}
+
+#[cfg(all(test, feature = "quic-server"))]
+mod tests {
+    use super::{STUCK, strike};
+
+    /// Whether a session whose turns repeat `pattern` is ended in a while.
+    fn ends(pattern: &[bool]) -> bool {
+        let mut stuck = 0;
+        pattern.iter().cycle().take(100).any(|held_up| {
+            stuck = strike(stuck, *held_up);
+            stuck >= STUCK
+        })
+    }
+
+    #[test]
+    fn a_quick_turn_now_and_then_does_not_save_a_stuck_session() {
+        assert!(ends(&[true]));
+        assert!(ends(&[true, true, true, false]));
+        assert!(ends(&[true, false]));
+        assert!(!ends(&[true, false, false]));
+        assert!(!ends(&[false]));
+    }
 }
