@@ -71,16 +71,27 @@ pub(crate) fn pane(work: &Work, action: &Action) -> String {
     }
 }
 
-/// A chat's `line` with the arguments its agent starts with, if any.
-fn with_arguments(work: &Work, line: String) -> String {
-    match work {
-        Work::Chat(chat) if !chat.arguments().is_empty() => fl!(
+/// A chat's `line` with the arguments its agent starts with, and the tools
+/// that stay behind, if any.
+fn with_arguments(work: &Work, mut line: String) -> String {
+    let Work::Chat(chat) = work else {
+        return line;
+    };
+    if !chat.arguments().is_empty() {
+        line = fl!(
             "teleport-pane-chat-arguments",
             chat = line,
             arguments = command_line(chat.arguments())
-        ),
-        _ => line,
+        );
     }
+    if !chat.tools().is_empty() {
+        line = fl!(
+            "teleport-pane-chat-tools",
+            chat = line,
+            tools = chat.tools().join(", ")
+        );
+    }
+    line
 }
 
 /// The step a move is on, or that it is starting.

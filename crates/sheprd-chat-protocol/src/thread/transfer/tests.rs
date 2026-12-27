@@ -173,3 +173,39 @@ fn a_chat_is_idle_only_with_nothing_left_to_lose() {
     assert_eq!(live.session.as_deref(), Some("session-1"));
     assert_eq!(live.thread, Some(id));
 }
+
+#[test]
+fn a_thread_grown_past_what_a_chat_reads_is_trimmed_on_arrival() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let id = ThreadId::random();
+    let prompt = Entry {
+        id: EntryId(1),
+        kind: EntryKind::User {
+            files: 0,
+            guest: None,
+            note: None,
+            text: "go".into(),
+        },
+    };
+    keep(from.path(), id, &[prompt]);
+    let mut bytes = packed(from.path(), id);
+    let mut line = |entry: Entry| {
+        bytes.extend(
+            serde_json::to_vec(&serde_json::json!({"line": "entry", "entry": entry})).unwrap(),
+        );
+        bytes.push(b'\n');
+    };
+    // One line too long, then more of them than the file holds.
+    line(message(2, &"x".repeat(file::MAX_LINE)));
+    let text = "x".repeat(file::MAX_LINE - 1024);
+    let last = 3 + MAX_FILE / text.len() as u64;
+    for number in 3..=last {
+        line(message(number, &text));
+    }
+
+    import(to.path(), id, Path::new("/there"), bytes.as_slice()).unwrap();
+    let kept = file::Contents::read(&transcript_path(to.path(), &id)).unwrap();
+    assert_eq!(kept.entries.first().unwrap().id, EntryId(1));
+    assert_eq!(kept.entries.last().unwrap().id, EntryId(last));
+    assert!(kept.is_trimmed(EntryId(2)) && kept.is_trimmed(EntryId(3)));
+}

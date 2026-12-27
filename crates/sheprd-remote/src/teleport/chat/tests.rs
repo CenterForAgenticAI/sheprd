@@ -31,6 +31,13 @@ fn a_chat_is_read_from_its_command_line() {
     assert_eq!((resumed.agent, resumed.adapter), (Agent::Claude, true));
     assert_eq!(resumed.args, ["--model", "opus"]);
 
+    let server = r#"{"name":"bot","command":"/apps/x","args":[],"env":[]}"#;
+    let tools = launch(&["sheprd-acp", "--mcp-server", server, "codex"]).unwrap();
+    assert_eq!(
+        (tools.agent, tools.tools),
+        (Agent::Codex, vec!["bot".to_owned()])
+    );
+
     for other in [
         &["claude"][..],
         &["sheprd-acp"],

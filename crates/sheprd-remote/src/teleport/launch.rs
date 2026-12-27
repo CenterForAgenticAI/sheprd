@@ -107,6 +107,18 @@ pub fn rewrite_paths(text: &[u8], from: &str, to: &str) -> Vec<u8> {
     out
 }
 
+/// [`rewrite_paths`] in JSON or JSON lines, where a quote or backslash in
+/// either path is escaped: written plain, it would break the line it is in.
+pub fn rewrite_json_paths(text: &[u8], from: &str, to: &str) -> Vec<u8> {
+    rewrite_paths(text, &json_escaped(from), &json_escaped(to))
+}
+
+/// `text` as it reads inside a JSON string.
+fn json_escaped(text: &str) -> String {
+    let quoted = serde_json::Value::from(text).to_string();
+    quoted[1..quoted.len() - 1].to_owned()
+}
+
 /// A command line re-targeted at the destination: paths under the source
 /// checkout move with it, and an absolute program outside the checkout is
 /// found on the destination's `PATH` instead.

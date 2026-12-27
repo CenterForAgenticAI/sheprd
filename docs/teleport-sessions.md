@@ -82,6 +82,13 @@ report the same session and thread, idle, before the source stops.
   which leaves prompts and sessions behind. An agent Teleport has no filter for
   keeps them all, since one left out could be what restricts it. The review
   shows them, and arguments that cannot be read exactly refuse the move.
+- The thread is imported before the agent's session is written, so a chat open
+  there refuses the move with its files untouched.
+- MCP servers given to one chat with `--mcp-server` stay behind: their commands
+  and secrets are the source's. The review names them.
+- A move refused after the copy ends the chat it started there. The copied
+  thread and session stay, like the worktree and other agents' sessions, and
+  the next move replaces them.
 - Custom agent configuration roots are not discovered for chats: both hosts use
   their shell's environment.
 - Sessions of agents the chat used before its current one stay behind.

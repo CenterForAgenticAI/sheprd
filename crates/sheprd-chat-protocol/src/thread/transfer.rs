@@ -15,8 +15,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Error, Lock, MAX_RECORD_SIZE, Record, Stored, ThreadId, file::MAX_FILE, record_path,
-    transcript_path,
+    Error, Lock, MAX_RECORD_SIZE, Record, Stored, ThreadId,
+    file::{self, MAX_FILE},
+    record_path, transcript_path,
 };
 use crate::{Agent, EntryId, Transcript, continuation};
 
@@ -104,13 +105,13 @@ pub fn import(dir: &Path, id: ThreadId, cwd: &Path, input: impl Read) -> Result<
     record.cwd = cwd.to_owned();
     record.validate()?;
     let mut transcript = Vec::new();
-    // Longer paths there may have grown it a little past what a chat keeps,
-    // which the next append trims.
+    // Longer paths there may have grown it past what a chat reads.
     let limit = MAX_FILE * 2;
     input.take(limit + 1).read_to_end(&mut transcript)?;
     if transcript.len() as u64 > limit {
         return Err(Error::TranscriptSize);
     }
+    let transcript = file::fit(transcript)?;
     let _lock = Lock::acquire(dir, &id)?;
     if continuation::read(dir, id)?.is_some() {
         return Err(Error::Moving);

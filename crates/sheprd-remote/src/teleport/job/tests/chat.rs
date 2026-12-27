@@ -16,7 +16,7 @@ case "$1" in
     cat "$HOME/thread"
     [ ! -f "$HOME/state-after" ] || cp "$HOME/state-after" "$HOME/state"
     ;;
-  chat-import) [ "$2" = "$(cat "$HOME/thread-id")" ]; printf '%s' "$3" > "$HOME/imported-to"; cat > "$HOME/imported";;
+  chat-import) [ ! -f "$HOME/locked" ] || exit 1; [ "$2" = "$(cat "$HOME/thread-id")" ]; printf '%s' "$3" > "$HOME/imported-to"; cat > "$HOME/imported";;
   *) exit 2;;
 esac
 "#;
@@ -126,6 +126,16 @@ fn a_chat_that_went_on_while_it_was_copied_stays() {
     assert!(matches!(start(&fixture), Err(Error::SourceSessionChanged)));
     assert!(!fixture.source_stopped());
     assert!(fixture.destination_stopped());
+}
+
+#[test]
+fn a_chat_open_on_the_destination_keeps_its_session() {
+    let fixture = Fixture::prepared(chat).unwrap();
+    let home = &fixture.destination_home;
+    write(&home.join("locked"), "");
+    assert!(start(&fixture).is_err());
+    assert!(!fixture.source_stopped());
+    assert!(!home.join(".codex/sessions").exists());
 }
 
 #[test]

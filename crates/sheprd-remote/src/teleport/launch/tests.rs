@@ -165,6 +165,16 @@ fn paths_move_only_at_boundaries() {
 }
 
 #[test]
+fn paths_in_json_keep_it_readable() {
+    let (from, to) = (r#"/w/"a"\b"#, r#"/h/say "hi"\now"#);
+    let line = |path: &str| serde_json::json!({"text": format!("edited {path}/x.rs")}).to_string();
+    assert_eq!(
+        String::from_utf8(rewrite_json_paths(line(from).as_bytes(), from, to)).unwrap(),
+        line(to)
+    );
+}
+
+#[test]
 fn remapped_commands_find_programs_on_the_destination() {
     assert_eq!(
         remap_argv(

@@ -9,7 +9,7 @@ use super::{
     error::{Error, Result, Step, decode},
     host::{Host, TRANSFER_IDLE, TRANSFER_OUTPUT},
     job::Place,
-    launch::{AgentKind, remap, rewrite_paths},
+    launch::{AgentKind, remap, rewrite_json_paths},
     sessions::{Route, move_session},
     snapshot::{Pane, ProcessInfo, SessionKind, SnapshotResult},
     terminals,
@@ -59,6 +59,10 @@ struct Launch {
     agent: Agent,
     /// The agent's own arguments, after `--`.
     args: Vec<String>,
+    /// The names of the MCP servers it was given with `--mcp-server`. Their
+    /// commands and secrets are this computer's, so they do not move; the
+    /// review names them.
+    tools: Vec<String>,
 }
 
 impl Launch {
@@ -82,11 +86,13 @@ impl Launch {
             None => (options, &[][..]),
         };
         let mut agent = None;
+        let mut tools = Vec::new();
         let mut words = options.iter();
         while let Some(word) = words.next() {
             match word.as_str() {
                 // These take a value that may itself be an agent's name.
                 "--brief-from" | "--name" => drop(words.next()),
+                "--mcp-server" => tools.push(server_name(words.next())),
                 word => agent = agent.or_else(|| word.parse::<Agent>().ok()),
             }
         }
@@ -94,8 +100,17 @@ impl Launch {
             adapter: options.iter().any(|word| word == "--acp"),
             agent: agent?,
             args: args.to_vec(),
+            tools,
         })
     }
+}
+
+/// The name in a `--mcp-server` value, or the option's own when it has none.
+fn server_name(value: Option<&String>) -> String {
+    value
+        .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
+        .and_then(|server| server.get("name")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "--mcp-server".to_owned())
 }
 
 impl Chat {
@@ -136,6 +151,11 @@ impl Chat {
     /// The arguments its agent starts with again, for the review.
     pub fn arguments(&self) -> &[String] {
         &self.launch.args
+    }
+
+    /// The MCP servers given to this chat alone, which stay behind.
+    pub fn tools(&self) -> &[String] {
+        &self.launch.tools
     }
 
     fn kind(&self) -> Option<AgentKind> {
@@ -365,7 +385,6 @@ pub(super) fn carry(
     let program = program(destination, Step::Sessions, cancelled)?;
     let session = reference(kind, SessionKind::Id, session.to_owned())
         .map_err(|_| Error::SourceSessionChanged)?;
-    move_session(kind, &session, route, cancelled)?;
     let export = format!("exec \"$chat\" chat-export {thread}");
     let packed = call(source, Step::Sessions, &export, &[], cancelled)?;
     let import = format!(
@@ -373,7 +392,10 @@ pub(super) fn carry(
         shell_quote(route.cwd)
     );
     let packed = repack(packed, route.from, route.to);
+    // First, since it is refused while a chat there holds the thread: that
+    // chat's agent must not find its session replaced under it.
     call(destination, Step::Sessions, &import, &packed, cancelled)?;
+    move_session(kind, &session, route, cancelled)?;
     Ok(chat.argv(program, true, route.from, route.to))
 }
 
@@ -385,7 +407,7 @@ fn repack(packed: Vec<u8>, from: &str, to: &str) -> Vec<u8> {
     };
     let (record, transcript) = packed.split_at(end + 1);
     let mut moved = record.to_vec();
-    moved.extend(rewrite_paths(transcript, from, to));
+    moved.extend(rewrite_json_paths(transcript, from, to));
     moved
 }
 
