@@ -60,7 +60,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.sheprd.github.GitHubPullSummary
 import org.sheprd.github.GitHubTextSanitizer
-import org.sheprd.github.PullRequestLists
 import org.sheprd.model.AgentActivity
 import org.sheprd.model.AgentActivityGroup
 import org.sheprd.model.AgentActivityKind
@@ -119,22 +118,22 @@ internal enum class ActivitySection(val title: String, val kind: AgentActivityKi
     }
 }
 
-/** What the phone's own lists know of [this], or null for a pull request in none of them. */
-internal fun ChatPullRequest.listed(lists: PullRequestLists?): GitHubPullSummary? =
-    (lists?.mine.orEmpty() + lists?.reviewRequested.orEmpty()).firstOrNull {
+/** What the phone read of [this] from GitHub, or null for a pull request not among [known]. */
+internal fun ChatPullRequest.listed(known: List<GitHubPullSummary>): GitHubPullSummary? =
+    known.firstOrNull {
         it.host == "github.com" && it.number == number && it.fullRepo.equals(repo, ignoreCase = true)
     }
 
 /**
  * The pull request to open for [this], or null when its repository name is
  * malformed. Merged once the agent merged it, as a merge is never undone and
- * the phone's lists may predate it; else as those lists know it; else unknown.
+ * the phone's reads may predate it; else as those reads know it; else unknown.
  */
-internal fun ChatPullRequest.summary(lists: PullRequestLists?): GitHubPullSummary? {
+internal fun ChatPullRequest.summary(known: List<GitHubPullSummary>): GitHubPullSummary? {
     val (rawOwner, rawName) = ownerAndName ?: return null
     val owner = GitHubTextSanitizer.validName(rawOwner) ?: return null
     val name = GitHubTextSanitizer.validName(rawName) ?: return null
-    val known = listed(lists) ?: GitHubPullSummary(
+    val found = listed(known) ?: GitHubPullSummary(
         owner = owner,
         repo = name,
         number = number,
@@ -143,7 +142,7 @@ internal fun ChatPullRequest.summary(lists: PullRequestLists?): GitHubPullSummar
         url = "https://github.com/$owner/$name/pull/$number",
         tone = Home.PullRequest.Tone.OTHER,
     )
-    return if (ChatPullRequest.Action.MERGED in actions) known.copy(state = "MERGED", tone = Home.PullRequest.Tone.MERGED) else known
+    return if (ChatPullRequest.Action.MERGED in actions) found.copy(state = "MERGED", tone = Home.PullRequest.Tone.MERGED) else found
 }
 
 /** The repository, then what the agent did to the pull request. */
@@ -164,14 +163,14 @@ internal fun ChatPullRequest.caption(): String {
 internal fun AgentActivitySheet(
     transcript: Transcript,
     branchPullRequest: String?,
-    pullRequests: PullRequestLists?,
+    knownPulls: List<GitHubPullSummary>,
     onDismiss: () -> Unit,
     onWatch: (ChatPullRequest) -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
     onStopActivity: suspend (String) -> String?,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        AgentActivityContent(transcript, pullRequests, onOpenPullRequest, onStopActivity, branchPullRequest = branchPullRequest, onWatch = onWatch)
+        AgentActivityContent(transcript, knownPulls, onOpenPullRequest, onStopActivity, branchPullRequest = branchPullRequest, onWatch = onWatch)
     }
 }
 
@@ -183,7 +182,7 @@ internal fun AgentActivitySheet(
 @Composable
 internal fun AgentActivityContent(
     transcript: Transcript,
-    pullRequests: PullRequestLists?,
+    knownPulls: List<GitHubPullSummary>,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
     onStopActivity: suspend (String) -> String?,
     modifier: Modifier = Modifier,
@@ -250,7 +249,7 @@ internal fun AgentActivityContent(
                     ActivitySection.PULL_REQUESTS -> {
                         val (own, mentioned) = shown.pullRequests(branchPullRequest)
                         if (own != null) {
-                            item(key = "pulls") { PullRequestCard(listOf(own), pullRequests, mentioned = false, onOpenPullRequest) }
+                            item(key = "pulls") { PullRequestCard(listOf(own), knownPulls, mentioned = false, onOpenPullRequest) }
                             if (!transcript.readOnly && onWatch != null) item(key = "watch") {
                                 androidx.compose.material3.TextButton(onClick = { onWatch(own) }) {
                                     Text("Watch for changes · #${own.number}")
@@ -266,7 +265,7 @@ internal fun AgentActivityContent(
                                 )
                             }
                             item(key = "mentioned-pulls") {
-                                PullRequestCard(mentioned, pullRequests, mentioned = true, onOpenPullRequest)
+                                PullRequestCard(mentioned, knownPulls, mentioned = true, onOpenPullRequest)
                             }
                         }
                     }
@@ -313,18 +312,19 @@ private fun SheetCard(modifier: Modifier = Modifier, content: @Composable () -> 
     )
 }
 
-/** [pulls] in their order, dimmed when the chat only mentions them; each pill keeps its state color. */
+/** [pulls] in their order, titles dimmed when the chat only mentions them; each pill has its state color once that is known. */
 @Composable
 private fun PullRequestCard(
     pulls: List<ChatPullRequest>,
-    lists: PullRequestLists?,
+    known: List<GitHubPullSummary>,
     mentioned: Boolean,
     onOpen: (GitHubPullSummary) -> Unit,
 ) {
     SheetCard {
         Column {
             pulls.forEach { pull ->
-                val summary = pull.summary(lists)
+                val summary = pull.summary(known)
+                val title = pull.listed(known)?.title
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -336,10 +336,10 @@ private fun PullRequestCard(
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
                         Text(
-                            pull.listed(lists)?.title ?: "Pull request #${pull.number}",
+                            title ?: "Pull request #${pull.number}",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (mentioned) FontWeight.Normal else FontWeight.Medium,
-                            color = if (mentioned) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+                            color = if (mentioned && title != null) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -351,8 +351,10 @@ private fun PullRequestCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    val tone = summary?.tone ?: Home.PullRequest.Tone.OTHER
-                    PullRequestPill(Home.PullRequest(pull.number, pull.url, tone))
+                    // A gray pill would read as a state: until it is known, the title alone names the number.
+                    summary?.tone?.takeIf { it != Home.PullRequest.Tone.OTHER }?.let { tone ->
+                        PullRequestPill(Home.PullRequest(pull.number, pull.url, tone))
+                    }
                     if (summary != null) Chevron()
                 }
             }

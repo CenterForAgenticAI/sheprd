@@ -278,6 +278,10 @@ def assign(waiting, status):
         if repo and left[repo] > 0:
             serve[vm] = [repo]
             left[repo] -= 1
+    # A host kept for overflow, such as a laptop, wakes VMs only for a
+    # backlog of `min_queued` jobs; the VMs it has awake still take jobs.
+    if sum(waiting.values()) < CONFIG.get("min_queued", 1):
+        left = {}
     return serve, {repo: count for repo, count in left.items() if count > 0}
 
 

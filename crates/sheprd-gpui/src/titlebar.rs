@@ -354,6 +354,9 @@ impl SheprdWindow {
                 }),
         )
         .child(self.titlebar_end(window, cx))
+        .when(self.hosted && self.switcher_room > 0., |bar| {
+            bar.child(div().flex_none().w(px(self.switcher_room)))
+        })
     }
 
     pub(crate) fn sidebar_toggle(&self, cx: &mut Context<Self>) -> AnyElement {

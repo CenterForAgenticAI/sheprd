@@ -23,10 +23,7 @@ use std::{
 use uuid::Uuid;
 
 mod backfill;
-mod identity;
 mod open;
-
-use identity::{file_id, ident, replaced};
 
 /// The most bytes read from one file in one scan; the rest waits.
 const CHUNK: u64 = 32 * 1024 * 1024;
@@ -178,14 +175,11 @@ fn prepare_file(
         Some(cursor) => Some((cursor.ident.clone(), cursor.offset)),
         None => cursor_head(&reader.connection, &host.id, &key)?,
     };
-    let unchanged = |stat: &Metadata| {
+    let unchanged = |id: &str, len: u64| {
         head.as_ref()
-            .is_some_and(|(id, offset)| *offset == stat.len() && *id == ident(stat))
+            .is_some_and(|(head, offset)| *offset == len && head == id)
     };
-    if let Ok(stat) = fs::symlink_metadata(path)
-        && stat.is_file()
-        && unchanged(&stat)
-    {
+    if stat_unchanged(path, unchanged) {
         return Ok(None);
     }
     let Some(mut handle) = open::file(&root.dir, path).map_err(io)? else {
@@ -193,11 +187,10 @@ fn prepare_file(
     };
     let agent = root.agent;
     let metadata = handle.metadata().map_err(io)?;
-    if unchanged(&metadata) {
+    let ident = ident(&handle, &metadata);
+    if unchanged(&ident, metadata.len()) {
         return Ok(None);
     }
-    let ident = ident(&metadata);
-    let file_id = file_id(&handle);
     let saved = match pending {
         Some(cursor) => Some(cursor.clone()),
         None => reader.cursor(&host.id, &key)?,
@@ -208,16 +201,12 @@ fn prepare_file(
         .map(|cursor| (cursor.ident.clone(), cursor.offset));
     let restart = saved
         .as_ref()
-        .is_some_and(|c| replaced(c, &ident, file_id.as_deref()) || c.offset > metadata.len());
+        .is_some_and(|cursor| cursor.ident != ident || cursor.offset > metadata.len());
     let mut cursor = match saved {
-        Some(cursor) if !restart => Cursor {
-            file_id: file_id.or(cursor.file_id),
-            ..cursor
-        },
+        Some(cursor) if !restart => cursor,
         _ => Cursor {
             session_id: session_id(&host.id, agent, path),
             ident,
-            file_id,
             offset: 0,
             parser: Parser::new(),
             counted: true,
@@ -477,6 +466,51 @@ fn session_id(host_id: &str, agent: AgentKind, path: &Path) -> String {
     )
     .hyphenated()
     .to_string()
+}
+
+/// Whether `path`'s identity and length match the cursor, judged without
+/// opening it. Only Unix can tell from a path alone; elsewhere it opens.
+#[cfg(unix)]
+fn stat_unchanged(path: &Path, unchanged: impl Fn(&str, u64) -> bool) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|stat| stat.is_file() && unchanged(&ident_of(&stat), stat.len()))
+}
+
+#[cfg(not(unix))]
+fn stat_unchanged(_: &Path, _: impl Fn(&str, u64) -> bool) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn ident(_: &fs::File, metadata: &Metadata) -> String {
+    ident_of(metadata)
+}
+
+#[cfg(unix)]
+fn ident_of(metadata: &Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    format!("{}:{}", metadata.dev(), metadata.ino())
+}
+
+/// The volume and NTFS file index, what an inode is on Unix. Not the
+/// creation time: NTFS tunnelling gives a file written under a name just
+/// deleted or renamed away that file's creation time, so an agent rewriting
+/// a session in place would look unchanged.
+#[cfg(windows)]
+fn ident(file: &fs::File, _: &Metadata) -> String {
+    winapi_util::file::information(file).map_or_else(
+        |_| String::new(),
+        |info| format!("{}:{}", info.volume_serial_number(), info.file_index()),
+    )
+}
+
+#[cfg(not(any(unix, windows)))]
+fn ident(_: &fs::File, metadata: &Metadata) -> String {
+    metadata
+        .created()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or_else(String::new, |time| time.as_nanos().to_string())
 }
 
 /// Collects `*.jsonl` files under `dir`, `depth` levels down, never

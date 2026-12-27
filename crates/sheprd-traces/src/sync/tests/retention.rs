@@ -300,10 +300,8 @@ fn recovery_forwards_usage_and_handles_an_empty_replacement() {
 fn legacy_clock_and_sequence_checks_hold_across_snapshot_and_tail() {
     let mut a = Store::in_memory().unwrap();
     let (dir, host, root) = source(&mut a, "A", 1);
-    // Windows notices a replacement of the very same length only later.
-    let revision = |i: usize| format!("revision-{i:0width$}", width = 8 + i % 2);
     for i in 0..MAX_RECORDS + 2 {
-        replace(&mut a, &dir, &host, &root, &revision(i));
+        replace(&mut a, &dir, &host, &root, &format!("revision-{i}"));
     }
     expire(&mut a, 0, 0);
     let tx = a.connection.transaction().unwrap();
@@ -338,7 +336,7 @@ fn legacy_clock_and_sequence_checks_hold_across_snapshot_and_tail() {
             break;
         }
     }
-    assert_eq!(texts, [revision(MAX_RECORDS + 1)]);
+    assert_eq!(texts, [format!("revision-{}", MAX_RECORDS + 1)]);
     assert_eq!(first(&downstream), texts[0]);
     tx.commit().unwrap();
     replace(&mut a, &dir, &host, &root, "tail");

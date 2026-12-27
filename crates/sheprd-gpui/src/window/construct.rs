@@ -400,6 +400,7 @@ impl SheprdWindow {
             strip_navigation_fits: true,
             suggestions: Default::default(),
             surface_signal,
+            switcher_room: 0.,
             system_load: Default::default(),
             tab_drag: None,
             teleport: None,

@@ -311,6 +311,7 @@ internal fun GitHubSettingsPage(
                                             githubTokenExpiresAtMs = 0L,
                                         )
                                     }
+                                    fleet.forgetMentionedPulls()
                                     fleet.refreshPullRequests()
                                     fleet.refreshIssues()
                                 },

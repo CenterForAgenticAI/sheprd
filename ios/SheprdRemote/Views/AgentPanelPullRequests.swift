@@ -3,14 +3,16 @@ import SheprdRemoteCore
 import SwiftUI
 
 /// The panel's Pull requests section, as the desktop rail's: the pull request
-/// of the branch the chat's workspace has out, then, dimmed under Mentioned,
+/// of the branch the chat's workspace has out, then, under Mentioned,
 /// every other the agent worked on or read, newest first. A tap opens it
-/// in the app's pull request screen. Its title and state come from the
-/// phone's own lists when they know it: what the agent did says it was
-/// merged, but not whether a pull request it closed or reopened is closed
-/// now. Each carries the `#number` pill the workspace rows show, in the
-/// color of whether it can merge.
+/// in the app's pull request screen. Its title and state are read from
+/// GitHub while the list shows: what the agent did says it was merged, but
+/// not whether a pull request it closed or reopened is closed now. Each
+/// icon and `#number` pill takes the color the workspace rows give where
+/// it stands, and the text color, never gray, until that is known.
 struct ChatPullRequestList: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     let own: ChatPullRequest?
     /// The state the computer's badge gives the branch's pull request,
     /// which knows its merge state as a search does not.
@@ -27,6 +29,8 @@ struct ChatPullRequestList: View {
                 card(mentioned, isOwn: false)
             }
         }
+        .onAppear { direct.watchSignIn() }
+        .task(id: Reading(routes: routes, active: phase == .active, login: direct.ownLogin)) { await keepRead() }
         #if DEBUG
         // `-gitHubDemo YES` lists the sample chat's pull requests, so each
         // shows its status without visiting the Pull Requests tab first.
@@ -34,6 +38,28 @@ struct ChatPullRequestList: View {
         #endif
         .navigationDestination(for: PullRequestRoute.self) { route in
             PullRequestDetailScreen(route: route, title: direct.title(for: route))
+        }
+    }
+
+    /// What the states are read for: another pull request mentioned, the
+    /// app back in front, or another account reads them at once.
+    private struct Reading: Equatable {
+        var routes: [PullRequestRoute]
+        var active: Bool
+        var login: String?
+    }
+
+    private var routes: [PullRequestRoute] { ((own.map { [$0] } ?? []) + mentioned).compactMap(Self.route) }
+
+    /// Reads the states now, then every minute while the list shows.
+    private func keepRead() async {
+        guard phase == .active else { return }
+        #if DEBUG
+        if GitHubSample.enabled { return }
+        #endif
+        while !Task.isCancelled {
+            await direct.refreshMentioned(routes, source: model.fleet.gitHubLenders)
+            try? await Task.sleep(for: GitHubDirect.refresh)
         }
     }
 
@@ -58,13 +84,13 @@ struct ChatPullRequestList: View {
         let tone = Self.tone(pull, listed: listed, computer: isOwn ? ownTone : nil)
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: look.symbol)
-                .foregroundStyle(isOwn ? AnyShapeStyle(look.color) : AnyShapeStyle(.secondary))
+                .foregroundStyle(tone?.color ?? .primary)
                 .accessibilityLabel(look.label)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title ?? "#\(pull.number)")
                     .font(.subheadline.weight(isOwn ? .medium : .regular))
-                    .foregroundStyle(isOwn ? .primary : .secondary)
+                    .foregroundStyle(isOwn || title == nil ? .primary : .secondary)
                     .lineLimit(2)
                 Text(Self.caption(pull, numbered: title != nil && tone == nil))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)

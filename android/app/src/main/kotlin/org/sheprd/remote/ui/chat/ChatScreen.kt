@@ -956,13 +956,23 @@ fun ChatScreen(
     }
 
     if (showActivityPanel && transcript != null) {
-        val pullRequests by remember(fleet) {
-            fleet.state.map { it.pullRequests }.distinctUntilChanged()
-        }.collectAsState(initial = fleet.state.value.pullRequests)
+        val knownPulls by remember(fleet) {
+            fleet.state.map { it.knownPulls }.distinctUntilChanged()
+        }.collectAsState(initial = fleet.state.value.knownPulls)
+        val branchPull = workspace?.pullRequest?.url
+        val listedPulls = remember(transcript.pullRequests, branchPull) { transcript.withPullRequest(branchPull).pullRequests }
+        LaunchedEffect(listedPulls, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    fleet.refreshMentionedPulls(listedPulls.mapNotNull { it.summary(fleet.state.value.knownPulls) })
+                    kotlinx.coroutines.delay(FleetController.MENTIONED_PULLS_REFRESH_MS)
+                }
+            }
+        }
         AgentActivitySheet(
             transcript = transcript,
-            branchPullRequest = workspace?.pullRequest?.url,
-            pullRequests = pullRequests,
+            branchPullRequest = branchPull,
+            knownPulls = knownPulls,
             onDismiss = { showActivityPanel = false },
             onWatch = { showActivityPanel = false; onWatch(it) },
             onOpenPullRequest = { pull ->
