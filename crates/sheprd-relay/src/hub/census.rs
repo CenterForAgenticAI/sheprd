@@ -126,14 +126,14 @@ impl Hub {
         };
         for (resource, most) in [
             // keep-sorted start
-            ("bandwidth_bytes_per_second", limits.total_bandwidth),
-            ("buffered_bytes", limits.max_buffer),
-            ("connections", count(limits.max_connections)),
-            ("listeners", count(limits.max_listeners)),
             (
                 "session_bandwidth_bytes_per_second",
                 limits.session_bandwidth,
             ),
+            ("bandwidth_bytes_per_second", limits.total_bandwidth),
+            ("buffered_bytes", limits.max_buffer),
+            ("connections", count(limits.max_connections)),
+            ("listeners", count(limits.max_listeners)),
             ("sessions", count(limits.max_sessions)),
             ("snapshot_bytes", self.snapshot_room()),
             ("web_certificate_hosts", web(limits.max_acme_hosts_per_week)),
