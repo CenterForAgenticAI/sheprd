@@ -4,7 +4,7 @@
 //! It sits outside the list, so it shows however far the conversation is
 //! scrolled back.
 
-use super::{
+use crate::chat::view::{
     Hues,
     layout::Look,
     poll::{Poll, span},
@@ -405,61 +405,15 @@ pub(super) fn sign(phase: Phase, look: &Look<'_>) -> AnyElement {
     pulse("chat-working-sign", color, look).into_any_element()
 }
 
-/// A dot of `color` that pulses while something runs. `key` tells apart the
-/// pulses one chat shows; each chat's own id keeps them apart from another's.
+/// A single sprite keeps pulsing without scheduling a chat layout.
 pub(super) fn pulse(key: &'static str, color: u32, look: &Look<'_>) -> impl IntoElement {
-    Pulse {
-        key,
-        color,
-        size: (look.text * 0.42).max(6.),
-    }
-}
-
-/// The pulse as a view of its own. An animation notifies the view drawing
-/// it on every frame: drawn by the window, each beat notified the window,
-/// whose every notification rebuilds the sidebar regions too.
-#[derive(Clone, Copy, PartialEq, IntoElement)]
-pub(super) struct Pulse {
-    key: &'static str,
-    color: u32,
-    size: f32,
-}
-
-impl RenderOnce for Pulse {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Retained without being observed, as the edge light's layer is.
-        window.with_global_id(self.key.into(), |id, window| {
-            window.with_element_state(id, |state: Option<Entity<Self>>, _| {
-                let pulse = state.unwrap_or_else(|| cx.new(|_| self));
-                if *pulse.read(cx) != self {
-                    pulse.update(cx, |pulse, _| *pulse = self);
-                }
-                (pulse.clone(), pulse)
-            })
-        })
-    }
-}
-
-impl Render for Pulse {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex_none()
-            .size(px(self.size))
-            .rounded_full()
-            .bg(rgb(self.color))
-            .with_animation(
-                "chat-working-pulse",
-                Animation::new(motion::duration(PULSE))
-                    .repeat()
-                    .with_max_fps(crate::mark_layer::MAX_FPS),
-                |dot, k| {
-                    // Brightest mid-beat, never quite gone.
-                    let k = if cfg!(test) { 0.5 } else { k };
-                    let wave = 1. - (2. * k - 1.).powi(2);
-                    dot.opacity(0.3 + 0.7 * wave)
-                },
-            )
-    }
+    svg()
+        .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8"/></svg>"#)
+        .debug_selector(move || key.into())
+        .flex_none()
+        .size(px((look.text * 0.42).max(6.)))
+        .text_color(rgb(color))
+        .with_timed_transformation(motion::pulse(PULSE, 0.3))
 }
 
 /// How far a bounded wait is through its longest, as a short bar.
@@ -505,7 +459,7 @@ pub(super) fn row(working: Option<&Working>, look: &Look<'_>) -> Div {
                         .debug_selector(|| "chat-waiting".into())
                         .min_w_0()
                         .truncate()
-                        .text_color(rgb(super::text_ink(
+                        .text_color(rgb(crate::chat::view::text_ink(
                             working.phase.color(look),
                             theme.background,
                         )))

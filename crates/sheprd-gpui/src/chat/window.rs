@@ -224,7 +224,7 @@ impl SheprdWindow {
         }
         self.prepare_chat_visuals(window, cx);
         let font = self.chat_font();
-        let theme = self.theme.clone();
+        let theme = &self.theme;
         let shortcuts = crate::text_shortcuts::Store::current(cx);
         let resume = self.can_resume_chat();
         // What a composer about to be made starts with: the draft its chat
@@ -300,6 +300,7 @@ impl SheprdWindow {
                             this.close_chat_menu_on_typing(&pane_id, window, cx);
                         },
                     ));
+                    pane.composer_hint = None;
                     pane.composer = Some(composer.clone());
                     composer
                 }
@@ -312,13 +313,13 @@ impl SheprdWindow {
             )
             .then(|| pane.session.transcript().agent.clone());
             // The selected command shows as ghost text after the typed name.
-            let text = composer.read(cx).text().to_owned();
+            let text = composer.read(cx).text();
             if pane.long_form.open {
                 changed |= pane
                     .long_form
-                    .sync(&text, super::drafts::Drafts::kept(cx, &text));
+                    .sync(text, super::drafts::Drafts::kept(cx, text));
             }
-            let send = pane.send_button(&text);
+            let send = pane.send_button(text);
             if pane.send != send {
                 pane.send = send;
                 changed = true;
@@ -339,9 +340,23 @@ impl SheprdWindow {
             if pane.completion >= count {
                 pane.completion = 0;
             }
+            let hint = (accepts, restarts);
+            let new_hint = pane.composer_hint.as_ref() != Some(&hint);
+            if !new_hint
+                && composer
+                    .read(cx)
+                    .presentation_matches(&font, theme, ghost.as_deref())
+            {
+                continue;
+            }
             composer.update(cx, |input, cx| {
                 input.set_completion(ghost, cx);
                 input.set_appearance(font.clone(), theme.clone(), cx);
+                if !new_hint {
+                    return;
+                }
+                pane.composer_hint = Some(hint.clone());
+                let (_, restarts) = hint;
                 input.set_placeholder_with(
                     move || {
                         if let Some(agent) = &restarts {

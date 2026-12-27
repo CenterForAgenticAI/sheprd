@@ -107,6 +107,11 @@ CREATE TABLE IF NOT EXISTS file_cursors (
 );
 ";
 
+// Replication checks every incoming record against local sessions. The
+// (host_id, path) primary key cannot answer that lookup.
+const CURSOR_INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS file_cursors_session ON file_cursors(session_id);";
+
 /// Daily activity and overlap use the time prefix. Session reads already
 /// have UNIQUE(session_id, seq), and appends no longer recount by kind.
 const PERF_INDEXES: &str = "
@@ -370,6 +375,7 @@ impl Store {
             });
         }
         if found == SCHEMA_VERSION && has_perf_indexes(&connection)? {
+            connection.execute_batch(CURSOR_INDEX)?;
             return Ok(Self {
                 connection,
                 replicate,
@@ -408,6 +414,7 @@ impl Store {
             crate::sync::tags::migrate(&transaction)?;
         }
         transaction.execute_batch(PERF_INDEXES)?;
+        transaction.execute_batch(CURSOR_INDEX)?;
         if found < SCHEMA_VERSION {
             crate::sync::retention::maintain(&transaction)?;
             transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;

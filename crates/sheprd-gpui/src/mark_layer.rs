@@ -1,4 +1,5 @@
-//! Moving status marks, drawn in a layer of their own.
+//! Frame-by-frame status marks, drawn in a layer of their own. SVGs that
+//! only rotate or pulse use GPUI's timed transformations directly.
 //!
 //! An animation asks GPUI to re-render the view drawing it on every frame,
 //! and GPUI re-renders that view's ancestors with it. A working agent's
@@ -567,7 +568,7 @@ impl Element for Layered {
 mod tests {
     #![allow(clippy::expect_used)]
 
-    use super::{Marks, Slot};
+    use crate::mark_layer::{Marks, Slot};
     use crate::sidebar::layout_tests::{fixture_window, run_frames};
     use gpui::{Bounds, ContentMask, EntityId, IntoElement as _, point, px, size};
     use std::{rc::Rc, time::Duration};
@@ -625,11 +626,15 @@ mod tests {
         assert_eq!(marks.uncovered(list, mask), mask);
     }
 
-    /// Working agents spin in the layer: time passing redraws the layer
+    /// Working agents animate their wave in the layer: time passing redraws the layer
     /// and never the cached sidebar, and the marks still draw.
     #[gpui::test]
     fn moving_marks_redraw_the_layer_and_not_the_sidebar(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(fixture_window);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = fixture_window(window, cx);
+            view.config.status_icons = crate::config::StatusIcons::Wave;
+            view
+        });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let (sidebar, layer) = cx.update(|_, cx| {
             let view = view.read(cx);
@@ -643,12 +648,12 @@ mod tests {
             );
             (sidebar.read(cx).renders, layer.read(cx).renders)
         });
-        assert!(cx.debug_bounds("status-orbit").is_some());
+        assert!(cx.debug_bounds("status-wave").is_some());
         run_frames(cx, 4, Duration::from_millis(150));
         cx.update(|_, cx| {
             assert_eq!(sidebar.read(cx).renders, renders);
             assert!(layer.read(cx).renders >= layer_renders + 4);
         });
-        assert!(cx.debug_bounds("status-orbit").is_some());
+        assert!(cx.debug_bounds("status-wave").is_some());
     }
 }

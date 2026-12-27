@@ -14,11 +14,7 @@ pub(crate) fn spinner(name: &'static str, size: f32, color: Rgba) -> AnyElement 
         .size(px(size))
         .flex_none()
         .text_color(color)
-        .with_animation(
-            ElementId::Name(format!("{name}-spin").into()),
-            Animation::new(crate::motion::duration(SPIN)).repeat(),
-            |icon, delta| icon.with_transformation(Transformation::rotate(percentage(delta))),
-        )
+        .with_timed_transformation(crate::motion::rotation(SPIN))
         .into_any_element()
 }
 
@@ -47,7 +43,9 @@ pub(crate) fn bar(name: &'static str, progress: Progress, accent: Hsla, track: H
             .w(relative(fraction.clamp(0., 1.)))
             .with_animation(
                 ElementId::Name(format!("{name}-pulse").into()),
-                Animation::new(crate::motion::duration(Duration::from_millis(1600))).repeat(),
+                Animation::new(crate::motion::duration(Duration::from_millis(1600)))
+                    .repeat()
+                    .with_max_fps(crate::mark_layer::MAX_FPS),
                 |fill, delta| fill.opacity(0.7 + 0.3 * (delta * std::f32::consts::TAU).cos()),
             )
             .into_any_element(),
@@ -56,7 +54,9 @@ pub(crate) fn bar(name: &'static str, progress: Progress, accent: Hsla, track: H
             .w(relative(0.3))
             .with_animation(
                 ElementId::Name(format!("{name}-busy").into()),
-                Animation::new(crate::motion::duration(Duration::from_secs(2))).repeat(),
+                Animation::new(crate::motion::duration(Duration::from_secs(2)))
+                    .repeat()
+                    .with_max_fps(crate::mark_layer::MAX_FPS),
                 |fill, delta| {
                     fill.left(relative(
                         0.35 * (1. - (delta * std::f32::consts::TAU).cos()),

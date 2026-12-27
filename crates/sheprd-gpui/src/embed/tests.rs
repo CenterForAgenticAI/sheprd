@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used)]
 
-use super::*;
+use crate::embed::*;
 use crate::sidebar::layout_tests::{fixture_window, run_frames};
 use gpui::{
     AnchoredPositionMode, FocusHandle, InteractiveElement as _, IntoElement, Modifiers,
@@ -105,30 +105,20 @@ fn a_cached_region_skips_terminal_frames_and_follows_the_window(cx: &mut TestApp
     );
 }
 
-/// Working agents spin in the overlay's mark layer: their marks stay drawn
-/// across animation-only frames, which redraw the layer and never rebuild
-/// the cached region holding their rows.
+/// A hosted SVG spinner stays in its cached region across frames.
 #[gpui::test]
-fn hosted_spinners_draw_in_the_overlay_without_rebuilding_their_region(cx: &mut TestAppContext) {
-    let (main, cx) = hosted(Region::Agents, cx);
-    let layer = cx.update(|_, cx| main.read(cx).mark_layer.clone());
-    let (first, layer_renders) = cx.update(|window, cx| {
+fn hosted_spinners_stay_in_their_cached_region(cx: &mut TestAppContext) {
+    let (_main, cx) = hosted(Region::Agents, cx);
+    let first = renders(cx);
+    cx.update(|window, cx| {
         let marks = Marks::of(window, cx).expect("the window has a layer");
-        assert!(
-            marks.len() > 0,
-            "the fixture's working agents reserve slots from the region"
-        );
-        (
-            cx.default_global::<RegionRenders>().0,
-            layer.read(cx).renders,
-        )
+        assert_eq!(marks.len(), 0);
     });
     assert!(cx.debug_bounds("status-orbit").is_some());
 
     run_frames(cx, 4, Duration::from_millis(150));
     cx.update(|_, cx| {
         assert_eq!(cx.default_global::<RegionRenders>().0, first);
-        assert!(layer.read(cx).renders >= layer_renders + 4);
     });
     assert!(cx.debug_bounds("status-orbit").is_some());
 }

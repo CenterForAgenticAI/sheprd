@@ -15,25 +15,49 @@ use gpui::{prelude::*, *};
 use sheprd_client::{ConnectOptions, ConnectTarget};
 #[cfg(feature = "integration-test")]
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const FRAME: Duration = Duration::from_millis(16);
+
+/// Input events and GPUI animations have their own wakeups. Poll external
+/// work less often in a background or still window, keeping typing responsive.
+pub(super) fn poll_interval(
+    active: bool,
+    reduced: bool,
+    last_input: Option<Instant>,
+    now: Instant,
+) -> Duration {
+    if active && (!reduced || crate::window::lifecycle::reasserts(last_input, now)) {
+        FRAME
+    } else {
+        Duration::from_millis(32)
+    }
+}
 
 impl SheprdWindow {
     /// Runs [`Self::tick`] about once per frame, for as long as the view lives.
     pub(super) fn tick_every_frame(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         let timer = cx.background_executor().clone();
         cx.spawn_in(window, async move |this, cx| {
+            let mut interval = FRAME;
             loop {
-                timer.timer(Duration::from_millis(16)).await;
+                timer.timer(interval).await;
                 // An update also fails while the window or app is busy, as in
                 // a nested run loop: skip that tick, and stop only once the
                 // view is gone.
-                if this
-                    .update_in(cx, |this, window, cx| this.tick(window, cx))
-                    .is_err()
-                    && this.upgrade().is_none()
-                {
-                    break;
-                }
+                interval = match this.update_in(cx, |this, window, cx| {
+                    this.tick(window, cx);
+                    poll_interval(
+                        window.is_window_active(),
+                        cx.reduce_motion(),
+                        this.last_input,
+                        Instant::now(),
+                    )
+                }) {
+                    Ok(next) => next,
+                    Err(_) if this.upgrade().is_none() => break,
+                    Err(_) => FRAME,
+                };
             }
         })
     }

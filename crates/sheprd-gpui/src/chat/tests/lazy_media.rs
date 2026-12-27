@@ -168,22 +168,23 @@ fn lazy_image_pipeline_caches_deduplicates_and_prioritizes_visible() {
         "distinct lazy media must have distinct VisualIds"
     );
 
-    // Mark entry 3 (image B) as visible in the viewport.
-    prepared.visuals.begin_frame();
-    prepared.request_visible(EntryId(3), false);
-
-    // Run local blob cache lookup jobs: both miss on cold cache.
+    // Only the image in the viewport gets a lookup. Scroll back to A, then
+    // return to B before the pending remote requests go out.
     let style = MathStyle::of(&Theme::default(), &Config::default().terminal);
-    let jobs = prepared.visuals.jobs(&style);
-    assert_eq!(jobs.len(), 2);
-    // Visible image B is scheduled first.
-    assert_eq!(jobs[0].id, vis_b);
-    for job in jobs {
+    for (entry, expected) in [(EntryId(3), vis_b), (EntryId(1), vis_a1)] {
+        prepared.visuals.begin_frame();
+        prepared.request_visible(entry, false);
+        let mut jobs = prepared.visuals.jobs(&style);
+        assert_eq!(jobs.len(), 1);
+        let job = jobs.pop().unwrap();
+        assert_eq!(job.id, expected);
         let (id, ticket, out) = job.run_with_cache(Some(&cache));
         assert!(!prepared.visuals.finish(id, ticket, out));
         assert!(matches!(prepared.visuals.shown(id), Shown::Pending));
     }
 
+    prepared.visuals.begin_frame();
+    prepared.request_visible(EntryId(3), false);
     // Pending remote media prioritizes visible image B ahead of off-screen A.
     let pending = prepared.visuals.pending_remote_media();
     assert_eq!(pending, vec![id_b.clone(), id_a.clone()]);
@@ -292,6 +293,8 @@ fn lazy_image_pipeline_caches_deduplicates_and_prioritizes_visible() {
     let Body::Image(fresh_vis) = *fresh.body(EntryId(1)).unwrap() else {
         panic!("expected image");
     };
+    assert!(fresh.visuals.jobs(&style).is_empty());
+    fresh.request_visible(EntryId(1), false);
     let jobs = fresh.visuals.jobs(&style);
     assert_eq!(jobs.len(), 1);
     let (id, ticket, out) = jobs
@@ -408,6 +411,9 @@ fn busy_remote_media_queue_defers_excess_pictures_instead_of_failing_them() {
         ids.push((media_id, vis));
     }
 
+    for (_, id) in ids.iter().take(MAX_PENDING_REMOTE_MEDIA) {
+        visuals.mark_image_visible(*id);
+    }
     // Fill `needs_remote` to capacity by completing cache misses. Any extra
     // in-flight lookups finishing once capacity is reached must re-queue instead
     // of failing with `Error::MediaUnavailable`.
@@ -436,6 +442,7 @@ fn busy_remote_media_queue_defers_excess_pictures_instead_of_failing_them() {
         MAX_PENDING_REMOTE_MEDIA
     );
 
+    visuals.begin_frame();
     // Every remaining off-screen visual stays Pending (never MediaUnavailable)
     // and `jobs()` does not busy-spin while `needs_remote` is full.
     for (_, vis) in &ids {
@@ -478,6 +485,11 @@ fn busy_remote_media_queue_defers_excess_pictures_instead_of_failing_them() {
         visuals.pending_remote_media().len(),
         MAX_PENDING_REMOTE_MEDIA - 1
     );
+    let deferred = ids
+        .iter()
+        .find(|(media_id, _)| !pending.contains(media_id))
+        .unwrap();
+    visuals.mark_image_visible(deferred.1);
     let resumed_jobs = visuals.jobs(&style);
     assert!(
         resumed_jobs.len() >= 2,
@@ -485,5 +497,48 @@ fn busy_remote_media_queue_defers_excess_pictures_instead_of_failing_them() {
     );
     for (_, vis) in &ids {
         assert!(!matches!(visuals.shown(*vis), Shown::Failed(_)));
+    }
+}
+
+#[test]
+fn hidden_and_scrolled_images_release_pixels_then_reload_on_demand() {
+    use crate::chat::visual::Visuals;
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let cache = MediaCache::new(dir.path().join("media"), 1024 * 1024);
+    let (full, bytes, key) = png_image(64, 48, [2, 5, 9, 255]);
+    assert!(cache.put(&key, &bytes));
+    let style = MathStyle::of(&Theme::default(), &Config::default().terminal);
+    let mut visuals = Visuals::default();
+    let id = visuals.want_image(&full.to_lazy_ref().unwrap());
+    let mut now = Instant::now();
+    for shown in [true, false] {
+        visuals.begin_frame();
+        assert!(visuals.browsable(id));
+        assert!(visuals.jobs(&style).is_empty());
+        visuals.mark_image_visible(id);
+        let job = visuals.jobs(&style).pop().unwrap();
+        let (item, ticket, result) = job.run_with_cache(Some(&cache));
+        assert!(visuals.finish(item, ticket, result));
+        let Shown::Ready(drawn) = visuals.shown(id) else {
+            panic!("cache miss")
+        };
+        let texture = Arc::downgrade(&drawn.texture);
+        for _ in 0..3 {
+            now += Duration::from_secs(10);
+            visuals.trim_images(now, true);
+            assert!(visuals.take_released().is_empty());
+        }
+        if shown {
+            visuals.begin_frame();
+        }
+        now += Duration::from_secs(10);
+        visuals.trim_images(now, shown);
+        assert!(matches!(visuals.shown(id), Shown::Ready(_)));
+        visuals.trim_images(now + Duration::from_secs(5), shown);
+        assert_eq!(visuals.take_released().len(), 1);
+        assert!(texture.upgrade().is_none());
+        assert!(matches!(visuals.shown(id), Shown::Pending));
+        assert!(visuals.pending_remote_media().is_empty());
     }
 }

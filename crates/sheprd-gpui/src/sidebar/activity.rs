@@ -18,10 +18,10 @@
 //! sidebar toggle sits at the end of the Workspaces title, and collapsing the
 //! sidebar keeps the bar, with the compact rail and the toggle beside it.
 
-use super::{SidebarMode, agents::Indicators, line_height};
 use crate::direction::Logical;
 use crate::fonts::StyledFont;
 use crate::i18n::fl;
+use crate::sidebar::{SidebarMode, agents::Indicators, line_height};
 use crate::{
     Command, SheprdWindow,
     orchestrator::{List, OrchestratorView, ViewId},
@@ -591,59 +591,30 @@ impl SheprdWindow {
             BarState::Idle => theme.muted,
         };
         let bubble = bubble.filter(|bubble| bubble.count > 0);
-        let style = bubble.map(|bubble| self.count_bubble(bubble));
-        let symbol = move || {
-            svg()
-                .path(icon)
-                .size(px(ICON))
-                .flex_none()
-                .text_color(rgb(ink))
-        };
-        let with_count = move |mark: AnyElement| {
-            div()
-                .debug_selector(move || format!("{id}-glyph"))
-                .relative()
-                .child(mark)
-                .when_some(style, |glyph, style| {
-                    // Held by its right edge, inside the bar's border, so a wider
-                    // count such as `99+` grows over the icon rather than past the
-                    // bar into the column beside it.
-                    glyph.child(
-                        div()
-                            .debug_selector(move || format!("{id}-bubble"))
-                            .absolute()
-                            .top(px(-8.))
-                            .inset_e(px(BUBBLE_END))
-                            .child(style.element()),
-                    )
-                })
-        };
-        // The bar sits in the cached sidebar, so a pulse drawn in place would
-        // rebuild every row on every display frame. A busy glyph pulses in the
-        // window's mark layer instead, its count with it, as the layer paints
-        // over everything left in place. Its clock is the synced one: the
-        // layer keys a mark's state by its slot's order, which shifts as other
-        // marks come and go.
-        let glyph = if busy {
-            let pulse = SharedString::from(format!("{id}-busy"));
-            crate::mark_layer::layered(ICON, 1., move || {
-                let mark = symbol()
-                    .debug_selector(move || format!("{id}-busy"))
-                    .with_animation(
-                        pulse.clone(),
-                        Animation::new(crate::motion::duration(BUSY_PULSE))
-                            .repeat_synced()
-                            .with_max_fps(crate::mark_layer::MAX_FPS),
-                        |mark, delta| {
-                            mark.opacity(0.35 + 0.65 * (delta * std::f32::consts::PI).sin())
-                        },
-                    );
-                with_count(mark.into_any_element()).into_any_element()
-            })
-            .into_any_element()
-        } else {
-            with_count(symbol().into_any_element()).into_any_element()
-        };
+        let mark = svg()
+            .path(icon)
+            .size(px(ICON))
+            .flex_none()
+            .text_color(rgb(ink))
+            .when(busy, |mark| {
+                mark.debug_selector(move || format!("{id}-busy"))
+                    .with_timed_transformation(crate::motion::pulse(BUSY_PULSE, 0.35))
+            });
+        let glyph = div()
+            .debug_selector(move || format!("{id}-glyph"))
+            .relative()
+            .child(mark)
+            .when_some(bubble, |glyph, bubble| {
+                // Keep wide counts inside the bar, over the pulsing icon.
+                glyph.child(
+                    div()
+                        .debug_selector(move || format!("{id}-bubble"))
+                        .absolute()
+                        .top(px(-8.))
+                        .inset_e(px(BUBBLE_END))
+                        .child(self.count_bubble(bubble)),
+                )
+            });
         let spoken = match bubble {
             Some(Bubble {
                 count,
@@ -701,17 +672,31 @@ impl SheprdWindow {
     }
 
     /// A count in the accent while it holds something unseen, else muted.
-    fn count_bubble(&self, Bubble { count, unseen }: Bubble) -> BubbleStyle {
+    fn count_bubble(&self, Bubble { count, unseen }: Bubble) -> Div {
         let fill = if unseen {
             self.theme.primary()
         } else {
             self.theme.muted
         };
-        BubbleStyle {
-            count,
-            fill,
-            ink: self.theme.text_on(fill),
-        }
+        let text = if count > 99 {
+            "99+".to_owned()
+        } else {
+            count.to_string()
+        };
+        div()
+            .min_w(px(14.))
+            .h(px(14.))
+            .px(px(3.))
+            .row()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(rgb(fill))
+            .text_color(rgb(self.theme.text_on(fill)))
+            .text_size(px(9.))
+            .line_height(px(12.))
+            .whitespace_nowrap()
+            .child(text)
     }
 
     /// The section's name over the sidebar, across its width, ended by the
@@ -775,39 +760,6 @@ enum BarState {
 struct Bubble {
     count: usize,
     unseen: bool,
-}
-
-/// A bubble's count and colors, read from the theme up front, so the mark
-/// layer can draw it again on frames that do not render the bar.
-#[derive(Clone, Copy)]
-struct BubbleStyle {
-    count: usize,
-    fill: u32,
-    ink: u32,
-}
-
-impl BubbleStyle {
-    fn element(self) -> Div {
-        let text = if self.count > 99 {
-            "99+".to_owned()
-        } else {
-            self.count.to_string()
-        };
-        div()
-            .min_w(px(14.))
-            .h(px(14.))
-            .px(px(3.))
-            .row()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(rgb(self.fill))
-            .text_color(rgb(self.ink))
-            .text_size(px(9.))
-            .line_height(px(12.))
-            .whitespace_nowrap()
-            .child(text)
-    }
 }
 
 fn panel_selector(panel: ActivityPanel) -> &'static str {

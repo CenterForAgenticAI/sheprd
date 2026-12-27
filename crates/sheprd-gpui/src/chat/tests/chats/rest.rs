@@ -134,3 +134,26 @@ fn hidden_streaming_text_needs_no_redraw_until_shown_but_status_does() {
         Status::Working
     );
 }
+
+#[test]
+fn unchanged_targets_keep_their_panes_in_place_and_update_priority() {
+    use sheprd_chat_protocol::mux::Priority;
+    let mut harness = Harness::new();
+    let targets = vec![target("p1", A), target("p2", B)];
+    harness.reconcile(targets.clone());
+    let before = std::ptr::from_ref(harness.chats.pane("p1").unwrap());
+    assert!(!harness.chats.reconcile_prioritized(
+        targets.clone(),
+        &targets,
+        harness.now,
+        |t| t.pane_id == "p2",
+        &mut |_, _, _| panic!("unexpected reconnect"),
+    ));
+    let pane = harness.chats.pane("p1").unwrap();
+    assert_eq!(before, std::ptr::from_ref(pane));
+    assert_eq!(pane.stream_priority(), Priority::Background);
+    assert_eq!(
+        harness.chats.pane("p2").unwrap().stream_priority(),
+        Priority::High
+    );
+}

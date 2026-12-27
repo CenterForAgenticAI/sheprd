@@ -18,6 +18,7 @@ use sheprd_chat_protocol::{Image, ImageType};
 mod gif;
 pub(crate) mod media_cache;
 mod remote;
+mod residency;
 pub(crate) mod thumbnail;
 
 use std::{
@@ -398,7 +399,7 @@ struct Item {
     /// What is drawn now; a formula keeps its old texture while it redraws.
     shown: Option<Result<Output>>,
     /// Kept for a formula, which redraws with the theme; an image's bytes
-    /// leave with its job.
+    /// leave with its job, but lazy images keep their small reload key.
     source: Option<Source>,
     /// Bytes of a valid formula the texture budget refused. It is drawn again
     /// once it is on screen and that much room exists, never every frame.
@@ -422,6 +423,7 @@ pub(crate) struct Visuals {
     /// target, whose tickets start over. Survives reconnects, unlike a pane.
     pub(crate) generation: Rc<()>,
     items: HashMap<VisualId, Item>,
+    next_image_sweep: Option<Instant>,
     /// A preparation pass requests new visuals before it knows which old
     /// ones remain. Stage bounded overflow until retain frees those slots.
     deferred: HashMap<VisualId, Source>,
@@ -803,14 +805,20 @@ impl Visuals {
                 if jobs.len() >= capacity {
                     return jobs;
                 }
-                let is_on_screen = visible.contains_key(id) || visible_images.contains(id);
-                if is_on_screen != on_screen || !matches!(item.phase, Phase::Queued) {
+                if !matches!(item.phase, Phase::Queued) {
                     continue;
                 }
-                if remote_full
-                    && let Some(Source::LazyImage { ref media_id, .. }) = item.source
-                    && !self.needs_remote.contains_key(media_id)
-                    && !(is_on_screen && can_displace_offscreen)
+                let is_on_screen = visible.contains_key(id) || visible_images.contains(id);
+                if is_on_screen != on_screen {
+                    continue;
+                }
+                // Never walk the history decoding screenshots speculatively.
+                // Already delivered bytes still need verification and caching.
+                if let Some(Source::LazyImage { ref media_id, .. }) = item.source
+                    && (!is_on_screen
+                        || (remote_full
+                            && !can_displace_offscreen
+                            && !self.needs_remote.contains_key(media_id)))
                 {
                     continue;
                 }
@@ -831,9 +839,17 @@ impl Visuals {
                     Some(Source::Code { language, source }) => Work::Code(language, source),
                     Some(Source::Image(image)) => Work::Image(image),
                     Some(Source::LazyImage { media_id, kind }) => {
+                        item.source = Some(Source::LazyImage {
+                            media_id: media_id.clone(),
+                            kind,
+                        });
                         Work::LazyImageLookup(media_id, kind)
                     }
                     Some(Source::LazyImageData { media_id, image }) => {
+                        item.source = Some(Source::LazyImage {
+                            media_id: media_id.clone(),
+                            kind: image.kind,
+                        });
                         Work::LazyImageDecode(media_id, image)
                     }
                     Some(Source::Remote(url)) => Work::Remote(url),
@@ -944,6 +960,11 @@ impl Visuals {
             item.phase = Phase::Queued;
             item.source = Some(Source::LazyImage { kind, media_id });
             return false;
+        }
+        if matches!(item.source, Some(Source::LazyImage { .. }))
+            && matches!(drawn, Ok(Output::Image(_)))
+        {
+            self.next_image_sweep.get_or_insert_with(Instant::now);
         }
         if item.kind == Kind::Thumbnail {
             item.checked_at = Some(Instant::now());
