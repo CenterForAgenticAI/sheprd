@@ -102,34 +102,27 @@ impl EntityInputHandler for MultilineInput {
             };
             return Some(Bounds::from_corners(
                 point(x, bounds.top()),
-                point(x, bounds.bottom()),
+                point(x, (bounds.top() + line_height).min(bounds.bottom())),
             ));
         }
         // The platform can ask mid-composition, right after the marked
-        // text arrived and before the next frame relaid the field: the
-        // laid-out lines may be gone, or too short for the new offsets.
-        // Shape the display text now instead of answering nothing, which
-        // the platform reads as the screen's origin and opens the
-        // candidate window there.
-        let covers = |lines: &Vec<crate::multiline_input::LineShape>| {
-            caret_position(lines, line_height, range.start).is_some()
-                && caret_position(lines, line_height, range.end).is_some()
-        };
-        let shaped;
-        let lines = match self.lines.as_ref().filter(|lines| covers(lines)) {
-            Some(lines) => lines.as_slice(),
-            None => {
-                shaped = shape_lines(
-                    &self.edit.text,
-                    self.theme.foreground,
-                    self.edit.marked.clone(),
-                    &self.font,
-                    bounds.size.width,
-                    window,
-                )?;
-                shaped.as_slice()
-            }
-        };
+        // text arrived and before the next frame relaid the field. Shape
+        // the current text then: the old lines would place the candidate
+        // window by the previous text, or give no answer, which the
+        // platform reads as the screen's origin. Keep the result, as
+        // Wayland asks once per composed character.
+        if self.lines_stale || self.lines.is_none() {
+            self.lines = Some(shape_lines(
+                &self.edit.text,
+                self.theme.foreground,
+                self.edit.marked.clone(),
+                &self.font,
+                bounds.size.width,
+                window,
+            )?);
+            self.lines_stale = false;
+        }
+        let lines = self.lines.as_ref()?;
         let start = caret_position(lines, line_height, range.start)?;
         let end = caret_position(lines, line_height, range.end)?;
         let abs_x = |spot: CaretSpot| {
@@ -137,18 +130,13 @@ impl EntityInputHandler for MultilineInput {
             let row = &line.rows[spot.row];
             row_left(bounds, row) + px(spot.x - row.start_x)
         };
-        let line_height_f = self.font.line_height();
-        // The scroll stays from the previous frame until the next paint
-        // reveals the caret, so composition wrapping past a full field's
-        // bottom would place the caret row outside the field. Clamp the
-        // rectangle into the field so the candidate window stays on it.
-        let top = |spot: CaretSpot| {
-            (bounds.top() + spot.y - self.scroll).clamp(bounds.top(), bounds.bottom())
-        };
-        let bottom = |spot: CaretSpot| {
-            let top = top(spot);
-            (top + px(line_height_f)).clamp(top, bounds.bottom())
-        };
+        // The scroll is the previous frame's until the next paint reveals the
+        // caret, so a row may fall outside the field: keep a whole row of it
+        // on the field, for the candidate window to open beside.
+        let last_top = (bounds.bottom() - line_height).max(bounds.top());
+        let top =
+            |spot: CaretSpot| (bounds.top() + spot.y - self.scroll).clamp(bounds.top(), last_top);
+        let bottom = |spot: CaretSpot| (top(spot) + line_height).min(bounds.bottom());
         if start.line == end.line && start.row == end.row {
             return Some(Bounds::from_corners(
                 point(abs_x(start), top(start)),

@@ -272,6 +272,27 @@ impl SearchInput {
         cx.notify();
     }
 
+    /// The scroll that keeps `caret` in view in a field `width` wide, for a
+    /// shaped line of `line_width`.
+    fn scroll_for(&self, caret: Pixels, line_width: Pixels, width: Pixels) -> Pixels {
+        let visible_width = (width - px(1.)).max(px(0.));
+        let empty = self.text().is_empty();
+        // Right to left, a line that fits sets against the field's right, its
+        // start, and so does a placeholder however long, so the caret after
+        // it stays at that edge.
+        if crate::direction::is_rtl() && (empty || line_width < visible_width) {
+            return line_width - visible_width;
+        }
+        if empty {
+            return px(0.);
+        }
+        self.scroll
+            .min((line_width - visible_width).max(px(0.)))
+            .min(caret)
+            .max(caret - visible_width)
+            .max(px(0.))
+    }
+
     fn mouse_index(&self, position: Point<Pixels>) -> usize {
         match (&self.layout, self.bounds) {
             (Some(line), Some(bounds)) if !self.edit.text.is_empty() => {
@@ -513,9 +534,9 @@ impl EntityInputHandler for SearchInput {
         // text arrived and before the next frame relaid the field, so the
         // laid-out carets may be gone; shape the display text now instead
         // of answering nothing, which the platform reads as the screen's
-        // origin and opens the candidate window there.
-        let shaped;
-        let carets = match self.layout.as_ref() {
+        // origin and opens the candidate window there. The layout is kept
+        // until the next edit, as Wayland asks once per composed character.
+        let carets = match self.layout.take() {
             Some(carets) => carets,
             None => {
                 let text = if self.masked {
@@ -525,21 +546,24 @@ impl EntityInputHandler for SearchInput {
                 };
                 let run = TextRun {
                     len: text.len(),
-                    // The field's own face, not the window's default, so the
-                    // measured glyph widths match what the field draws.
                     font: self.font.font(),
                     color: rgb(self.theme.foreground).into(),
                     ..Default::default()
                 };
-                let line = window
-                    .text_system()
-                    .shape_line(text.into(), px(self.font.size), &[run], None);
-                shaped = Carets::new(&line.text, &line);
-                &shaped
+                let line =
+                    window
+                        .text_system()
+                        .shape_line(text.into(), px(self.font.size), &[run], None);
+                let carets = Carets::new(&line.text, &line);
+                // The scroll is still the previous text's, or placeholder's.
+                let caret = carets.x(self.shown(self.edit.cursor));
+                self.scroll = self.scroll_for(caret, line.width, bounds.size.width);
+                carets
             }
         };
         let range = byte_range(self.text(), range);
         let extent = carets.extent(self.shown(range.start)..self.shown(range.end));
+        self.layout = Some(carets);
         let x = |x| {
             (bounds.left() + x - self.scroll)
                 .max(bounds.left())
@@ -679,7 +703,7 @@ impl Render for SearchInput {
                         };
                         let run = TextRun {
                             len: text.len(),
-                            font: window.text_style().font(),
+                            font: input.font.font(),
                             color: rgb(if placeholder {
                                 input.theme.muted
                             } else {
@@ -743,7 +767,6 @@ impl Render for SearchInput {
                     },
                     move |bounds, line, window, cx| {
                         painter.update(cx, |input, cx| {
-                            let visible_width = (bounds.size.width - px(1.)).max(px(0.));
                             let carets = Carets::new(&line.text, &line);
                             let rtl = crate::direction::is_rtl();
                             // An empty field's caret waits where text starts.
@@ -752,22 +775,7 @@ impl Render for SearchInput {
                                 (true, true) => line.width,
                                 (false, _) => carets.x(input.shown(input.edit.cursor)),
                             };
-                            input.scroll = input
-                                .scroll
-                                .min((line.width - visible_width).max(px(0.)))
-                                .min(caret)
-                                .max(caret - visible_width)
-                                .max(px(0.));
-                            if input.text().is_empty() {
-                                input.scroll = px(0.);
-                            }
-                            // Right to left, a line that fits sets against
-                            // the field's right, its start, and so does a
-                            // placeholder however long, so the caret after
-                            // it stays at that edge.
-                            if rtl && (input.text().is_empty() || line.width < visible_width) {
-                                input.scroll = line.width - visible_width;
-                            }
+                            input.scroll = input.scroll_for(caret, line.width, bounds.size.width);
                             let origin = point(bounds.left() - input.scroll, bounds.top());
                             window.handle_input(
                                 &input.focus,

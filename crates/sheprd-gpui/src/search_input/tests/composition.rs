@@ -136,17 +136,24 @@ fn the_candidate_window_stays_on_the_field_when_the_platform_asks_mid_compositio
     let (place, bounds) = cx.update(|window, cx| {
         input.update(cx, |input, cx| {
             input.replace_and_mark_text_in_range(None, "s", Some(1..1), window, cx);
-            assert!(input.layout.is_none(), "the field was relaid before the query");
+            assert!(
+                input.layout.is_none(),
+                "the field was relaid before the query"
+            );
             let place = input
                 .bounds_for_range(0..1, Bounds::default(), window, cx)
                 .unwrap();
+            assert!(input.layout.is_some(), "the next query would shape again");
             (place, input.bounds.unwrap())
         })
     });
     assert!(place.left() >= bounds.left(), "{place:?} in {bounds:?}");
     assert!(place.right() <= bounds.right(), "{place:?} in {bounds:?}");
     assert!(place.right() > place.left());
-    assert_eq!((place.top(), place.bottom()), (bounds.top(), bounds.bottom()));
+    assert_eq!(
+        (place.top(), place.bottom()),
+        (bounds.top(), bounds.bottom())
+    );
 }
 
 #[gpui::test]

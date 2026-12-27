@@ -42,9 +42,11 @@ pub struct MultilineInput {
     theme: Theme,
     /// The width the last paint wrapped at, for sizing the next frame.
     wrap_width: Option<Pixels>,
-    /// What the last paint shaped: one entry per logical line, for clicks,
-    /// the input method, and scrolling.
+    /// What was last shaped, by a paint or for the input method: one entry
+    /// per logical line, for clicks, the input method, and scrolling.
     lines: Option<Vec<LineShape>>,
+    /// The text or font changed since `lines` was shaped.
+    lines_stale: bool,
     bounds: Option<Bounds<Pixels>>,
     scroll: Pixels,
     /// Edits and caret moves reveal the caret; wheel scrolling must not.
@@ -336,6 +338,7 @@ impl MultilineInput {
             theme: Theme::default(),
             wrap_width: None,
             lines: None,
+            lines_stale: false,
             bounds: None,
             scroll: px(0.),
             reveal_caret: true,
@@ -504,6 +507,7 @@ impl MultilineInput {
             return;
         }
         self.reveal_caret |= self.font != font;
+        self.lines_stale |= self.font != font;
         self.font = font;
         self.theme = theme;
         cx.notify();
@@ -512,6 +516,7 @@ impl MultilineInput {
     fn did_edit(&mut self, changed: bool, cx: &mut Context<Self>) {
         self.goal_x = None;
         self.reveal_caret = true;
+        self.lines_stale = true;
         if changed {
             cx.emit(Changed);
         }
@@ -805,7 +810,7 @@ fn paint_field(
             if !placeholder.is_empty() {
                 let run = TextRun {
                     len: placeholder.len(),
-                    font: window.text_style().font(),
+                    font: input.font.font(),
                     color: rgb(input.theme.muted).into(),
                     background_color: None,
                     underline: None,
@@ -855,7 +860,7 @@ fn paint_field(
                 let top = bounds.top() + spot.y - scroll;
                 let run = TextRun {
                     len: completion.len(),
-                    font: window.text_style().font(),
+                    font: input.font.font(),
                     color: rgb(input.theme.muted).into(),
                     background_color: None,
                     underline: None,
@@ -906,6 +911,7 @@ fn paint_field(
 
     input.bounds = Some(bounds);
     input.lines = Some(shape);
+    input.lines_stale = false;
 }
 
 #[cfg(test)]
