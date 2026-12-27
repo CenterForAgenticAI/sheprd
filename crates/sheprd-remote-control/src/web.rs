@@ -67,7 +67,6 @@ pub(crate) use origins::Origins;
 pub(crate) use pace::{OwnTyping, Pace, Typed};
 pub(crate) use recent_workspace::RecentWorkspaces;
 pub(crate) use render::{Folders, now_ms};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use shared_files::attachment;
 pub(crate) use shortcuts::Shortcuts;
 pub(crate) use stream::Connected;

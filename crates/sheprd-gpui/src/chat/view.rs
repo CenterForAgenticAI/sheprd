@@ -775,12 +775,6 @@ impl SheprdWindow {
                 .hover(|button| button.bg(rgb(theme.active)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
-        let watching = (transcript.clients > 1).then(|| {
-            div()
-                .flex_none()
-                .text_color(rgb(theme.subtext()))
-                .child(fl!("chat-watching", count = transcript.clients))
-        });
         let reconnecting = (!chat.attached()).then(|| {
             if chat.syncing() {
                 div()
@@ -897,7 +891,6 @@ impl SheprdWindow {
                     )
                     .child(div().flex_1())
                     .children(reconnecting)
-                    .children(watching)
                     .children(usage)
                     .children(self.render_chat_machine_control(chat, cx))
                     .children(self.render_chat_display_control(chat, cx))

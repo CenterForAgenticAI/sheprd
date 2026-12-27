@@ -133,6 +133,7 @@ impl SheprdWindow {
             }));
         Some(
             div()
+                .debug_selector(|| "titlebar-chat".into())
                 .flex_none()
                 .flex()
                 .items_center()
@@ -142,29 +143,17 @@ impl SheprdWindow {
                 .text_size(px(self.config.ui.size))
                 .text_color(rgb(theme.subtext()))
                 .when(!open, |row| {
-                    row.when(transcript.clients > 1, |row| {
-                        row.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(3.))
-                                .child(
-                                    svg()
-                                        .path("icons/user.svg")
-                                        .size(px(12.))
-                                        .text_color(rgb(theme.subtext())),
-                                )
-                                .child(transcript.clients.to_string()),
-                        )
-                    })
-                    .children(self.render_chat_machine_control(chat, cx))
-                    .children(self.render_chat_display_control(chat, cx))
-                    .children(self.chat_share_button(
-                        chat,
-                        self.config.header_layout == HeaderLayout::OneRow,
-                        cx,
-                    ))
-                    .children(self.render_chat_rail_controls(chat, rail::fits(bounds), cx))
+                    // No count of `transcript.clients`: those are connections, the
+                    // remote control daemon's among them, not people. Guests
+                    // watching a share are counted on its button.
+                    row.children(self.render_chat_machine_control(chat, cx))
+                        .children(self.render_chat_display_control(chat, cx))
+                        .children(self.chat_share_button(
+                            chat,
+                            self.config.header_layout == HeaderLayout::OneRow,
+                            cx,
+                        ))
+                        .children(self.render_chat_rail_controls(chat, rail::fits(bounds), cx))
                 })
                 .child(toggle),
         )
@@ -190,6 +179,7 @@ impl SheprdWindow {
         } else {
             rgb(theme.subtext())
         };
+        let wash = |share| rgb(crate::config::mix(theme.surface, theme.palette[4], share));
         let label = match (sharing, viewers) {
             (true, 0) => fl!("chat-sharing"),
             (true, count) => fl!("chat-sharing-watching", count = count),
@@ -210,20 +200,35 @@ impl SheprdWindow {
                 .h(px(22.))
                 .rounded(px(corners::CONTROL))
                 .cursor_pointer()
-                .hover(|button| button.bg(rgb(theme.active)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .when(sharing, |btn| btn.bg(rgb(theme.active)))
                 .text_color(ink)
-                .child(
-                    svg()
-                        .path("icons/external.svg")
-                        .size(px(12.))
-                        .text_color(ink),
-                )
+                .map(|button| match sharing {
+                    true => button
+                        .debug_selector(|| "chat-share-live".into())
+                        .px(px(9.))
+                        .rounded_full()
+                        .bg(wash(16))
+                        .hover(|button| button.bg(wash(26)))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(crate::menu::accent(theme)),
+                        ),
+                    false => button
+                        .hover(|button| button.bg(rgb(theme.active)))
+                        .child(svg().path("icons/share.svg").size(px(13.)).text_color(ink)),
+                })
                 .when(!compact || sharing, |button| button.child(label))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_share_session_for(&target, agent.clone(), window, cx);
+                    if sharing {
+                        let anchor = event.position() + point(px(0.), px(18.));
+                        this.open_live_share(&target, agent.clone(), anchor, window, cx);
+                    } else {
+                        this.open_share_session_for(&target, agent.clone(), window, cx);
+                    }
                 })),
         )
     }
