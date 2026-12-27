@@ -12906,6 +12906,7 @@ dependencies = [
  "getrandom 0.4.3",
  "httparse",
  "image",
+ "libc",
  "objc2-foundation 0.3.2",
  "rcgen",
  "rusqlite",

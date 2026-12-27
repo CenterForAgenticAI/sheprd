@@ -12,6 +12,7 @@ mod notifier;
 pub(crate) use notifier::forget;
 mod options;
 pub(crate) mod port;
+mod signals;
 pub(crate) mod watchdog;
 
 pub use crate::push::Privacy;
@@ -373,6 +374,7 @@ pub async fn run(options: Options) -> Result<()> {
         "Remote control started"
     );
     let (stop, stopped) = watch::channel(false);
+    let signals = signals::watch(stop.clone());
     let control_alive = control::serve(&options.state_dir, state.clone(), stop.clone())?;
     #[cfg(unix)]
     if options.exit_with_parent {
@@ -467,6 +469,7 @@ pub async fn run(options: Options) -> Result<()> {
         })
         .into_future();
     let served = until_stopped(serve, stopped, SHUTDOWN_GRACE).await;
+    drop(signals);
     if let Some(sharing) = &state.sharing {
         sharing.shutdown_routes();
     }

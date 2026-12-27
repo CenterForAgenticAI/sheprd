@@ -50,6 +50,7 @@ pub mod scrollback;
 mod session;
 pub mod sessions;
 pub mod settings_files;
+pub mod signals;
 pub mod sql_log;
 pub mod ssh;
 pub mod state_migration;
