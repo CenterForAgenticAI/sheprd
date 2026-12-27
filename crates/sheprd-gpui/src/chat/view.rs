@@ -65,6 +65,7 @@ pub(crate) mod viewer;
 mod webhook;
 mod widgets;
 mod working;
+pub(super) use working::command as tool_command;
 
 #[cfg(test)]
 pub(super) use drafts::badge_label as draft_badge_label;

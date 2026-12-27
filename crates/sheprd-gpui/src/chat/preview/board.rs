@@ -16,6 +16,8 @@ use sheprd_chat_protocol::{
 use std::sync::Arc;
 
 const REPO: &str = "acme/ledger"; // i18n: data
+/// Which of [`children`] is ready to merge.
+const READY: usize = 1;
 
 fn said(id: u64, user: bool, text: &str) -> Entry {
     let text = text.to_owned();
@@ -207,6 +209,20 @@ pub(super) fn seed(view: &mut SheprdWindow, case: &str) -> anyhow::Result<()> {
             pane.pane_id = pane_id.clone();
             pane.label = Some(name.into());
             pane.focused = false;
+            // The ready one works in a checkout of its own, whose pull
+            // request is the only one it can merge from here.
+            if index == READY
+                && let Some(mut workspace) = snapshot.workspaces.first().cloned()
+            {
+                workspace.workspace_id = pane_id.clone();
+                workspace.new_workspace_cwd = "/preview/ledger-pdf".into();
+                workspace.branch = Some("feat/pdf-export".into());
+                workspace.worktree = None;
+                workspace.focused = false;
+                pane.workspace_id = pane_id.clone();
+                agent.workspace_id = pane_id.clone();
+                snapshot.workspaces.push(workspace);
+            }
             snapshot.agents.push(agent);
             snapshot.panes.push(pane);
         }
@@ -249,6 +265,7 @@ fn seed_pull(view: &mut SheprdWindow) -> anyhow::Result<()> {
         repo_key: Some("/preview/.git".into()),
         branch: "preview-418".into(),
     };
+    view.seed_chat_own_pull_request(&format!("board-{READY}"), pr.clone());
     view.menu
         .pr_cache
         .seed(input, pr, std::time::Instant::now());

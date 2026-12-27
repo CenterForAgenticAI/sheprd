@@ -1,131 +1,187 @@
-//! Finds the checks in a shell command, as a tool call's title quotes it.
+//! Finds in a shell command the checks it runs, and what may change code.
+//!
+//! A command counts as a check only when it surely ran and its status is the
+//! line's, and as harmless only when it is known to be: any other one may
+//! have changed the code an earlier check looked at.
 // i18n: migrated
 
-use super::Check;
+use super::{
+    Check, is_prose,
+    shell::{self, Part, Then},
+};
 
-/// A check in a command line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One thing a command did, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    Check(Found),
+    /// It changed code.
+    Edit,
+    /// It may have changed code.
+    Unknown,
+}
+
+/// A check in a command.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Found {
     pub(super) check: Check,
-    /// Whether the line can only succeed when the check does: no pipe, `;`,
-    /// or `||` after it swallows its exit status.
+    /// Whether the command can only succeed when the check does: it surely
+    /// ran, and no pipe, `;`, `&`, or `||` swallows its exit status.
     pub(super) decides: bool,
-    /// Whether nothing runs after it, so the line's failure is its own.
+    /// Whether nothing runs after it, so the command's failure is its own.
     pub(super) last: bool,
+    /// What it ran and where, to tell a run of the same check again from one
+    /// of other code.
+    pub(super) scope: String,
 }
 
-/// What stands between two commands of a line.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Then {
-    And,
-    End,
-    Or,
-    Pipe,
-    Sequence,
-}
-
-/// The checks `title` runs, in order. It quotes its command's first line in
-/// backticks, then says how many more there are.
-pub(super) fn checks(title: &str) -> Vec<Found> {
-    let title = title.trim();
-    let (line, cut) = match title.strip_prefix('`').and_then(|t| t.rsplit_once('`')) {
-        Some((line, rest)) => (line, !rest.trim().is_empty()),
-        None => (title, false),
-    };
-    let parts = split(line);
-    let pipefail = parts.iter().any(|(part, _)| part.contains("pipefail"));
-    parts
-        .iter()
-        .enumerate()
-        .filter_map(|(index, (part, _))| {
-            let words: Vec<&str> = part.split_whitespace().collect();
-            let check = classify(&words)?;
+/// What `script` does. `cut` is whether more of it follows, unseen.
+pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
+    let parts = shell::split(script);
+    let pipefail = parts.first().is_some_and(sets_pipefail);
+    let mut steps = Vec::new();
+    let mut folder = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        for inner in &part.inner {
+            steps.extend(changes(inner));
+        }
+        if part.unread {
+            steps.push(Step::Unknown);
+        }
+        let words = words(part);
+        if words.first() == Some(&"cd") {
+            folder = part.text.trim().to_owned();
+        }
+        if let Some(check) = classify(&words) {
+            // After a `||` it may never have run.
+            let ran = parts[..index].iter().all(|part| part.then != Then::Or);
             let decides = !cut
-                && parts[index..].iter().all(|(_, then)| match then {
+                && ran
+                && parts[index..].iter().all(|part| match part.then {
                     Then::And | Then::End => true,
                     Then::Pipe => pipefail,
-                    Then::Or | Then::Sequence => false,
+                    Then::Background | Then::Or | Then::Sequence => false,
                 });
-            Some(Found {
+            steps.push(Step::Check(Found {
                 check,
                 decides,
                 last: !cut && index + 1 == parts.len(),
-            })
-        })
-        .collect()
+                scope: format!("{folder}\n{}", words.join(" ")),
+            }));
+        } else if !words.is_empty() {
+            steps.extend(change(&words));
+        }
+        steps.extend(part.writes.iter().filter_map(|path| written(path)));
+    }
+    if cut {
+        steps.push(Step::Unknown);
+    }
+    steps
 }
 
-/// `line`'s commands, each with what follows it. Quoted separators are text.
-fn split(line: &str) -> Vec<(String, Then)> {
-    let mut parts = Vec::new();
-    let mut part = String::new();
-    let mut quote = None;
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if let Some(open) = quote {
-            if c == open {
-                quote = None;
-            }
-            part.push(c);
-            continue;
-        }
-        let then = match c {
-            '\'' | '"' => {
-                quote = Some(c);
-                part.push(c);
-                continue;
-            }
-            '&' if chars.next_if_eq(&'&').is_some() => Then::And,
-            '|' if chars.next_if_eq(&'|').is_some() => Then::Or,
-            '|' => Then::Pipe,
-            ';' => Then::Sequence,
-            _ => {
-                part.push(c);
-                continue;
-            }
-        };
-        parts.push((std::mem::take(&mut part), then));
+fn words(part: &Part) -> Vec<&str> {
+    part.text.split_whitespace().collect()
+}
+
+/// `set -o pipefail`, or flags that end in `o` such as `set -euo pipefail`.
+fn sets_pipefail(part: &Part) -> bool {
+    let words = words(part);
+    words.first() == Some(&"set")
+        && matches!(part.then, Then::And | Then::Sequence)
+        && words
+            .windows(2)
+            .any(|pair| pair[0].starts_with('-') && pair[0].ends_with('o') && pair[1] == "pipefail")
+}
+
+/// What `part` changes, whatever it checks.
+fn changes(part: &Part) -> Vec<Step> {
+    let mut steps: Vec<_> = part.inner.iter().flat_map(changes).collect();
+    if part.unread {
+        steps.push(Step::Unknown);
     }
-    // A trailing separator, as in `cargo test;`, is followed by nothing.
-    if part.trim().is_empty() {
-        if let Some((_, then)) = parts.last_mut() {
-            *then = Then::End;
-        }
-        return parts;
+    let words = words(part);
+    if !words.is_empty() && classify(&words).is_none() {
+        steps.extend(change(&words));
     }
-    parts.push((part, Then::End));
-    parts
+    steps.extend(part.writes.iter().filter_map(|path| written(path)));
+    steps
+}
+
+/// The program a word names, without its folder.
+fn program(word: &str) -> &str {
+    let word = unquoted(word);
+    word.rsplit('/').next().unwrap_or(word)
+}
+
+fn unquoted(word: &str) -> &str {
+    word.trim_matches(['\'', '"'])
+}
+
+/// `NAME=value` ahead of a command.
+fn assigns(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 /// What `words` checks, looking through what only wraps the command.
 fn classify(words: &[&str]) -> Option<Check> {
     let (first, rest) = words.split_first()?;
-    let program = first.rsplit('/').next().unwrap_or(first);
     // An assignment ahead of the command, as in `RUST_LOG=debug cargo test`.
-    if program.contains('=') {
+    if assigns(first) {
         return classify(rest);
     }
+    let program = program(first);
     // i18n: data
     match program {
-        "time" | "nice" | "command" | "exec" | "npx" | "bunx" | "env" => classify(rest),
+        "time" | "nice" | "command" | "exec" | "npx" | "bunx" | "env" => return classify(rest),
         // `sheprd chat rail run --name Tests -- cargo test`
         "sheprd" | "herdr-gpui" => {
             let at = rest.iter().position(|word| *word == "--")?;
-            classify(&rest[at + 1..])
+            return classify(&rest[at + 1..]);
         }
-        "cargo" => match *rest.iter().find(|word| !word.starts_with('+'))? {
-            "test" | "nextest" | "t" => Some(Check::Tests),
-            "clippy" => Some(Check::Lint),
-            "fmt" => rest.contains(&"--check").then_some(Check::Lint),
-            "build" | "check" | "b" | "c" => Some(Check::Build),
-            _ => None,
-        },
-        "just" | "make" | "npm" | "pnpm" | "yarn" | "bun" => rest
-            .iter()
-            .filter(|word| !word.starts_with('-') && **word != "run")
-            .find_map(|word| task(word)),
-        "go" | "swift" | "deno" | "dotnet" | "mix" | "gradle" | "gradlew" | "mvn" => {
+        _ => {}
+    }
+    if rest.iter().any(|word| checks_nothing(unquoted(word))) {
+        return None;
+    }
+    // i18n: data
+    match program {
+        "cargo" => {
+            let rest = match rest.split_first() {
+                Some((toolchain, rest)) if toolchain.starts_with('+') => rest,
+                _ => rest,
+            };
             match *rest.first()? {
+                "nextest" if rest.get(1) != Some(&"run") => None,
+                // Compiles the tests without running them.
+                "test" | "nextest" | "t" if rest.contains(&"--no-run") => Some(Check::Build),
+                "test" | "nextest" | "t" => Some(Check::Tests),
+                "clippy" => Some(Check::Lint),
+                "fmt" => rest.contains(&"--check").then_some(Check::Lint),
+                "build" | "check" | "b" | "c" => Some(Check::Build),
+                _ => None,
+            }
+        }
+        "just" | "make" | "npm" | "pnpm" | "yarn" | "bun" => {
+            if rest.iter().any(|word| matches!(*word, "-n" | "--dry-run")) {
+                return None;
+            }
+            let names = || {
+                rest.iter()
+                    .filter(|word| !word.starts_with('-') && **word != "run")
+            };
+            if names().any(|word| rewrites(word)) {
+                return None;
+            }
+            names().find_map(|word| task(word))
+        }
+        "go" | "swift" | "deno" | "dotnet" | "mix" | "gradle" | "gradlew" | "mvn" => {
+            if rest.get(1) == Some(&"list") {
+                return None;
+            }
+            match *rest.first()? {
+                // `go test -c` only compiles them.
+                "test" if program == "go" && rest.contains(&"-c") => Some(Check::Build),
                 "test" => Some(Check::Tests),
                 "build" => Some(Check::Build),
                 "vet" | "lint" => Some(Check::Lint),
@@ -140,12 +196,49 @@ fn classify(words: &[&str]) -> Option<Check> {
             classify(rest)
         }
         "pytest" | "vitest" | "jest" | "rspec" | "ctest" => Some(Check::Tests),
+        "ruff" | "biome" if rest.first() == Some(&"format") => {
+            rest.contains(&"--check").then_some(Check::Lint)
+        }
         "eslint" | "ruff" | "biome" | "clippy-driver" | "swiftlint" | "shellcheck" => {
             Some(Check::Lint)
         }
         "tsc" | "mypy" | "pyright" => Some(Check::Build),
         _ => None,
     }
+}
+
+/// Whether a check given `flag` checks nothing, or changes what it checks.
+fn checks_nothing(flag: &str) -> bool {
+    let flag = flag.split_once('=').map_or(flag, |(name, _)| name);
+    // i18n: data
+    matches!(
+        flag,
+        "--apply"
+            | "--co"
+            | "--collect-only"
+            | "--explain"
+            | "--fix"
+            | "--fix-dry-run"
+            | "--help"
+            | "--init"
+            | "--list"
+            | "--listTests"
+            | "--list-tests"
+            | "--show-config"
+            | "--showConfig"
+            | "--show-only"
+            | "--unsafe-fixes"
+            | "--update"
+            | "--updateSnapshot"
+            | "--version"
+            | "--write"
+            | "-N"
+            | "-h"
+            | "-help"
+            | "-list"
+            | "-u"
+            | "-version"
+    )
 }
 
 /// What a repository's own task checks, by its name.
@@ -162,4 +255,166 @@ fn task(name: &str) -> Option<Check> {
         return Some(Check::Build);
     }
     (has("ci") || has("check") || has("verify")).then_some(Check::Checks)
+}
+
+/// Whether a repository's own task changes code, by its name.
+fn rewrites(name: &str) -> bool {
+    let has = |word: &str| name.split([':', '-', '_', '.']).any(|part| part == word);
+    // i18n: data
+    has("bless")
+        || has("fix")
+        || has("generate")
+        || has("update")
+        || has("write")
+        || ((has("fmt") || has("format")) && !has("check"))
+}
+
+/// What a command that checks nothing may have changed.
+fn change(words: &[&str]) -> Option<Step> {
+    let (first, rest) = words.split_first()?;
+    if assigns(first) {
+        return change(rest);
+    }
+    let any = |flags: &[&str]| rest.iter().any(|word| flags.contains(word));
+    let program = program(first);
+    // i18n: data
+    match program {
+        // What only wraps a command, or a part of the shell's own grammar.
+        "time" | "command" | "exec" | "npx" | "env" | "if" | "then" | "else" | "elif" | "do"
+        | "while" | "until" | "!" | "{" => change_or_check(rest),
+        "sheprd" | "herdr-gpui" => {
+            let at = rest.iter().position(|word| *word == "--")?;
+            change_or_check(&rest[at + 1..])
+        }
+        "xargs" => change_or_check(rest),
+        "()" | "}" | "fi" | "done" | "for" | ":" | "[" | "[[" | "basename" | "break" | "cat"
+        | "cd" | "cmp" | "continue" | "cut" | "date" | "df" | "diff" | "dirname" | "du"
+        | "echo" | "egrep" | "exit" | "export" | "false" | "file" | "grep" | "head"
+        | "hostname" | "id" | "jq" | "kill" | "less" | "ls" | "lsof" | "md5" | "mkdir" | "nl"
+        | "pgrep" | "pkill" | "popd" | "printf" | "ps" | "pushd" | "pwd" | "read" | "readlink"
+        | "realpath" | "return" | "rg" | "seq" | "set" | "shasum" | "sleep" | "sort" | "stat"
+        | "tail" | "test" | "tr" | "tree" | "true" | "type" | "uname" | "uniq" | "unset"
+        | "uptime" | "wait" | "wc" | "which" | "whoami" => {
+            // `sort -o file` writes one.
+            (program == "sort" && rest.iter().any(|word| word.starts_with("-o")))
+                .then_some(Step::Unknown)
+        }
+        "awk" => rest
+            .iter()
+            .any(|word| word.contains('>') || word.starts_with("-i"))
+            .then_some(Step::Unknown),
+        "find" => rest
+            .iter()
+            .any(|word| {
+                *word == "-delete"
+                    || ["-exec", "-fls", "-fprint", "-ok"]
+                        .iter()
+                        .any(|flag| word.starts_with(flag))
+            })
+            .then_some(Step::Unknown),
+        "sed" | "perl" if in_place(rest) => Some(Step::Edit),
+        "sed" => None,
+        "patch" => Some(Step::Edit),
+        "tee" => rest
+            .iter()
+            .filter(|word| !word.starts_with('-'))
+            .find_map(|path| written(path)),
+        "cp" => rest.last().and_then(|path| written(path)).map(unsure),
+        "mv" | "rm" | "touch" => rest
+            .iter()
+            .filter(|word| !word.starts_with('-'))
+            .find_map(|path| written(path))
+            .map(unsure),
+        "curl" => rest
+            .iter()
+            .position(|word| word.starts_with("-o") || word.starts_with("-O"))
+            .map(|at| rest.get(at + 1).copied().unwrap_or_default())
+            .and_then(written)
+            .or_else(|| any(&["--output", "--remote-name"]).then_some(Step::Unknown))
+            .map(unsure),
+        "gh" => any(&["checkout", "clone", "download", "sync"]).then_some(Step::Unknown),
+        "git" => git(rest),
+        "cargo" => {
+            let reads = matches!(
+                rest.first(),
+                Some(&("audit" | "bench" | "deny" | "doc" | "fetch" | "metadata" | "tree"))
+            );
+            (!reads && !any(&["--help", "--list", "--version", "-V", "-h"]))
+                .then_some(Step::Unknown)
+        }
+        _ => Some(Step::Unknown),
+    }
+}
+
+fn unsure(_: Step) -> Step {
+    Step::Unknown
+}
+
+/// What a wrapped command changes; a check changes nothing.
+fn change_or_check(words: &[&str]) -> Option<Step> {
+    if classify(words).is_some() {
+        return None;
+    }
+    change(words)
+}
+
+/// Whether `sed` or `perl` was told to edit its files.
+fn in_place(flags: &[&str]) -> bool {
+    flags.iter().any(|flag| {
+        flag.starts_with("--in-place")
+            || flag.strip_prefix('-').is_some_and(|letters| {
+                // The letters before one that takes a value.
+                let end = letters.find(['e', 'f', 'l']).unwrap_or(letters.len());
+                !letters.starts_with('-') && letters[..end].contains('i')
+            })
+    })
+}
+
+fn git(words: &[&str]) -> Option<Step> {
+    let mut rest = words.iter();
+    let command = loop {
+        match *rest.next()? {
+            "-C" | "-c" => {
+                rest.next();
+            }
+            flag if flag.starts_with('-') => {}
+            command => break command,
+        }
+    };
+    // i18n: data
+    match command {
+        "am" | "apply" => Some(Step::Edit),
+        "add" | "blame" | "branch" | "cat-file" | "check-ignore" | "commit" | "commit-tree"
+        | "config" | "describe" | "diff" | "diff-tree" | "fetch" | "for-each-ref" | "grep"
+        | "hash-object" | "log" | "ls-files" | "ls-remote" | "ls-tree" | "merge-base"
+        | "merge-tree" | "push" | "range-diff" | "reflog" | "remote" | "rev-list" | "rev-parse"
+        | "shortlog" | "show" | "show-ref" | "status" | "tag" | "version" | "worktree" => None,
+        "stash" if matches!(rest.next(), Some(&("list" | "show"))) => None,
+        _ => Some(Step::Unknown),
+    }
+}
+
+/// What writing to `path` changes: nothing for prose, logs, and scratch
+/// files, and there is no saying where a variable points.
+fn written(path: &str) -> Option<Step> {
+    let path = unquoted(path);
+    let scratch = !path.contains("..")
+        && [
+            "/dev/",
+            "/tmp/",
+            "/private/tmp/",
+            "/var/folders/",
+            "$TMPDIR/",
+            "${TMPDIR}/",
+        ]
+        .iter()
+        .any(|folder| path.starts_with(folder));
+    if scratch || is_prose(path) || path.ends_with(".log") {
+        return None;
+    }
+    Some(if path.contains('$') || path.is_empty() {
+        Step::Unknown
+    } else {
+        Step::Edit
+    })
 }

@@ -8,10 +8,12 @@ use crate::{
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use sheprd_chat_protocol::{
-    Cursor, EndpointId, Permission, PermissionId, PermissionKind, PermissionOption, PlanEntry,
-    PlanStatus, ServerMessage, Status, Transcript,
+    Cursor, EndpointId, Entry, EntryId, EntryKind, Permission, PermissionId, PermissionKind,
+    PermissionOption, PlanEntry, PlanStatus, PullRequest, PullRequestAction, ServerMessage, Status,
+    Tool, ToolKind, ToolStatus, Transcript,
 };
 use sheprd_client::ConnectTarget;
+use std::sync::Arc;
 
 const PARENT: &str = "w1:p1";
 
@@ -193,4 +195,81 @@ fn the_board_gives_way_to_the_context_without_chats(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-board").is_none());
     assert!(cx.debug_bounds("chat-rail-tab-board").is_none());
     assert!(cx.debug_bounds("chat-rail-tab-context").is_some());
+}
+
+/// A chat that edited code and tested it, then opened `url`.
+fn tested(creator: String, url: &str) -> Transcript {
+    let call = |id, kind, title: &str| Entry {
+        id: EntryId(id),
+        kind: EntryKind::Tool(Tool {
+            call_id: format!("call-{id}"),
+            content: Vec::new(),
+            kind,
+            locations: Vec::new(),
+            parent: None,
+            started_ms: None,
+            status: ToolStatus::Completed,
+            title: title.into(),
+        }),
+    };
+    let mut pull = PullRequest::parse(url).unwrap();
+    pull.actions = vec![PullRequestAction::Created];
+    Transcript {
+        creator: Some(creator),
+        entries: vec![
+            call(1, ToolKind::Edit, "Edit a.rs"),
+            call(2, ToolKind::Execute, "`cargo test`"),
+        ],
+        pull_requests: vec![pull],
+        ..idle()
+    }
+}
+
+#[gpui::test]
+fn only_the_pull_request_of_its_own_checkout_can_be_merged(cx: &mut TestAppContext) {
+    const URL: &str = "https://github.com/acme/ledger/pull/418";
+    let (view, _peer, cx) = family(cx);
+    let mut green = crate::pull_request::green_fixture().unwrap();
+    green.url = URL.into();
+    green.number = 418;
+    view.update(cx, |view, cx| {
+        let creator = view.chats.pane(PARENT).unwrap().chat_target.clone();
+        hold(view, "quiet", tested(creator, URL));
+        // GitHub would merge it, but it is of a branch checked out elsewhere.
+        let input = crate::pull_request::Input {
+            checkout: None,
+            repo_key: Some("/elsewhere/.git".into()),
+            branch: "other".into(),
+        };
+        view.seed_pr(input, green.clone(), std::time::Instant::now());
+        view.show_chat_board(PARENT, cx);
+    });
+    draw(cx);
+    let member = |view: &SheprdWindow, cx: &gpui::App| {
+        let team = view.chat_team(view.chats.pane(PARENT).unwrap(), cx);
+        let quiet = team
+            .iter()
+            .find(|member| member.chat.target.pane_id == "quiet")
+            .unwrap();
+        (quiet.standing, quiet.own_pull, quiet.pull.is_some())
+    };
+    view.update(cx, |view, cx| {
+        assert_eq!(member(view, cx), (Standing::Ready, false, true));
+    });
+    assert!(cx.debug_bounds("chat-team-merge-board-quiet").is_none());
+
+    view.update(cx, |view, cx| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot.workspaces[0].worktree.as_mut().unwrap().key =
+            crate::sidebar::layout_tests::REPO_KEY.into();
+        let mut pane = snapshot.panes[0].clone();
+        pane.pane_id = "quiet".into();
+        pane.focused = false;
+        snapshot.panes.push(pane);
+        view.seed_chat_own_pull_request("quiet", green);
+        assert_eq!(member(view, cx), (Standing::Ready, true, true));
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-team-merge-board-quiet").is_some());
 }

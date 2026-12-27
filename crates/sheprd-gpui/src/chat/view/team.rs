@@ -405,7 +405,7 @@ impl SheprdWindow {
             member
                 .pull
                 .as_ref()
-                .filter(|_| member.standing == Standing::Ready)
+                .filter(|_| member.standing == Standing::Ready && member.own_pull)
                 .and_then(|pull| {
                     let label = fl!("chat-board-merge");
                     let (state, label) = self.rail_merge_button(pane, MERGE_NOW, &pull.url, &label);

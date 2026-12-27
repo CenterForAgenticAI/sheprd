@@ -84,6 +84,9 @@ pub(crate) struct Member<'a> {
     pub(crate) chat: &'a ChatPane,
     /// What it runs now, while it works.
     pub(crate) doing: Option<String>,
+    /// Whether `pull` is its own checkout's, the only one its checks speak
+    /// for, rather than the last one it worked on.
+    pub(crate) own_pull: bool,
     pub(crate) proof: Proof,
     pub(crate) pull: Option<PullRequest>,
     pub(crate) request: Option<Request>,
@@ -202,9 +205,9 @@ impl SheprdWindow {
     fn chat_member<'a>(&self, chat: &'a ChatPane, cx: &App) -> Member<'a> {
         let transcript = chat.session.transcript();
         let proof = chat.proof();
-        let pull = self
-            .chat_own_pull_request(chat)
-            .or_else(|| worked_on(transcript).cloned());
+        let own = self.chat_own_pull_request(chat);
+        let own_pull = own.is_some();
+        let pull = own.or_else(|| worked_on(transcript).cloned());
         let merged = pull
             .as_ref()
             .is_some_and(|pull| self.chat_pull_merged(chat, pull));
@@ -214,6 +217,7 @@ impl SheprdWindow {
             doing: (standing == Standing::Working)
                 .then(|| doing(transcript))
                 .flatten(),
+            own_pull,
             proof,
             pull,
             request: (standing == Standing::Asks)

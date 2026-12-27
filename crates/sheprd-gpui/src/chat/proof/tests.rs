@@ -140,9 +140,12 @@ fn a_check_left_in_the_background_proves_nothing() {
 #[test]
 fn commands_name_what_they_check() {
     let found = |command: &str| {
-        command::checks(&format!("`{command}`"))
+        command::steps(command, false)
             .into_iter()
-            .map(|found| found.check)
+            .filter_map(|step| match step {
+                Step::Check(found) => Some(found.check),
+                Step::Edit | Step::Unknown => None,
+            })
             .collect::<Vec<_>>()
     };
     for (command, check) in [
@@ -169,4 +172,184 @@ fn commands_name_what_they_check() {
     ] {
         assert!(found(command).is_empty(), "{command}");
     }
+}
+
+/// Whether tests that passed still count after `command` ran.
+fn kept_after(command: &str) -> bool {
+    let tools = vec![edit("a.rs"), run("cargo test", OK), run(command, OK)];
+    match verdict(tools) {
+        Verdict::Proven => true,
+        Verdict::Stale => false,
+        other => panic!("{command}: {other:?}"),
+    }
+}
+
+#[test]
+fn a_command_that_may_change_code_makes_an_earlier_check_stale() {
+    for command in [
+        "sed -i '' 's/a/b/' src/a.rs",
+        "sed -Ei.bak s/a/b/ src/a.rs",
+        "perl -pi -e 's/a/b/' src/a.rs",
+        "git apply fix.patch",
+        "git checkout main -- src",
+        "git -C . merge origin/main",
+        "git stash pop",
+        "cargo fmt",
+        "cargo clippy --fix",
+        "npx eslint --fix .",
+        "just format",
+        "npm run lint:fix",
+        "echo 'fn a() {}' > src/a.rs",
+        "echo b >>src/a.rs",
+        "cat x | tee src/a.rs",
+        "echo \"$(sed -i s/a/b/ a.rs)\"",
+        "(cd src && git apply x)",
+        "echo `./generate`",
+        "find . -name '*.rs' -exec rm {} +",
+        "python3 scripts/rewrite.py",
+        "true && ./generate",
+        "sleep 1 & ./generate",
+        "if true; then ./generate; fi",
+        "git status > /tmp/../src/a.rs",
+    ] {
+        assert!(!kept_after(command), "{command}");
+    }
+}
+
+#[test]
+fn a_command_known_to_change_nothing_keeps_a_check() {
+    for command in [
+        "git status && git diff | head -20",
+        "git add -A && git commit -m 'fix: a > b; rm it'",
+        "git -c user.name=a push origin HEAD 2>&1 | tail -3",
+        "gh pr create --title a --body-file /tmp/body.md",
+        "rg -n 'sed -i' src 2>/dev/null",
+        "sed -n '1,5p' src/a.rs",
+        "cat src/a.rs > /tmp/a.rs",
+        "echo done &> $TMPDIR/x",
+        "ls # ; ./generate",
+        "cargo clippy --help",
+    ] {
+        assert!(kept_after(command), "{command}");
+    }
+}
+
+/// A call as a bridge shows one of several lines: its title quotes the first
+/// and its content starts with them all.
+fn script(text: &str, status: ToolStatus) -> Tool {
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default();
+    let more = lines.count();
+    Tool {
+        title: format!("`{first}` (+{more} more lines)"),
+        ..printed(first, status, text)
+    }
+}
+
+#[test]
+fn a_script_is_read_whole() {
+    let after = |text| verdict(vec![edit("a.rs"), run("cargo test", OK), script(text, OK)]);
+    let commit = "git commit -m \"$(cat <<'EOF'\nfix: it's \"done\"\n\nRun `x`; sed -i y\nEOF\n)\"\ngit push";
+    assert_eq!(after(commit), Verdict::Proven);
+    assert_eq!(
+        after("git commit -F - <<EOF\nfix: a\nEOF\nsed -i s/a/b/ a.rs"),
+        Verdict::Stale
+    );
+    assert_eq!(after("cat <<EOF\n$(./generate)\nEOF"), Verdict::Stale);
+    // Without its text, there is no saying what the rest does.
+    let unseen = run("ls", OK);
+    let unseen = Tool {
+        title: "`ls` (+2 more lines)".into(),
+        ..unseen
+    };
+    assert_eq!(
+        verdict(vec![edit("a.rs"), run("cargo test", OK), unseen]),
+        Verdict::Stale
+    );
+    // The last line's status is the script's.
+    let last = script("cd app\ncargo test", OK);
+    assert_eq!(verdict(vec![edit("a.rs"), last]), Verdict::Proven);
+    let hidden = script("cargo test\necho 5 passed", OK);
+    assert_eq!(verdict(vec![edit("a.rs"), hidden]), Verdict::Unproven);
+}
+
+#[test]
+fn an_edit_in_a_command_counts_in_its_order() {
+    assert_eq!(
+        verdict(vec![run("sed -i s/a/b/ a.rs && cargo test", OK)]),
+        Verdict::Proven
+    );
+    assert_eq!(
+        verdict(vec![run("cargo test && sed -i s/a/b/ a.rs", OK)]),
+        Verdict::Stale
+    );
+}
+
+#[test]
+fn a_check_that_may_not_have_run_proves_nothing() {
+    for command in [
+        "git diff --quiet || cargo test",
+        "true || cargo test",
+        "cargo test &",
+        "cargo test & true",
+        "echo pipefail; cargo test | tail",
+        "cargo test | tail; set -o pipefail",
+        "cargo test --help",
+        "cargo test -- --list",
+        "cargo build '--help'",
+        "cargo nextest list",
+        "just -n test",
+        "pytest --collect-only",
+        "echo ok # && cargo test",
+    ] {
+        assert_eq!(
+            verdict(vec![edit("a.rs"), run(command, OK)]),
+            Verdict::Unproven,
+            "{command}"
+        );
+    }
+    let proof = Proof::of(&transcript(vec![
+        edit("a.rs"),
+        run("cargo test --no-run", OK),
+    ]));
+    assert_eq!(proof.checks, [(Check::Build, Outcome::Passed)]);
+    let strict = run("set -euo pipefail; cargo test 2>&1 | tail", OK);
+    assert_eq!(verdict(vec![edit("a.rs"), strict]), Verdict::Proven);
+}
+
+#[test]
+fn a_failure_stands_until_the_same_command_passes() {
+    let failed = |then: Vec<Tool>| {
+        let mut tools = vec![edit("a.rs"), run("cargo test -p a", FAILED)];
+        tools.extend(then);
+        verdict(tools)
+    };
+    assert_eq!(failed(vec![run("cargo test -p b", OK)]), Verdict::Failed);
+    assert_eq!(
+        failed(vec![run("cd other && cargo test -p a", OK)]),
+        Verdict::Failed
+    );
+    assert_eq!(
+        failed(vec![run("cargo test -p b", OK), run("cargo test -p a", OK)]),
+        Verdict::Proven
+    );
+    // One of these failed, and a pass elsewhere does not say which.
+    assert_eq!(
+        verdict(vec![
+            edit("a.rs"),
+            run("cargo test -p a && cargo clippy", FAILED),
+            run("cargo test -p b", OK),
+            run("cargo clippy", OK),
+        ]),
+        Verdict::Unproven
+    );
+}
+
+#[test]
+fn a_failure_printed_early_is_not_missed() {
+    let mut tool = printed("cargo test | tail", OK, "test result: FAILED. 2 failed");
+    tool.content.push(ToolContent::Text {
+        text: "test result: ok. 9 passed".into(),
+    });
+    assert_eq!(verdict(vec![edit("a.rs"), tool]), Verdict::Failed);
 }

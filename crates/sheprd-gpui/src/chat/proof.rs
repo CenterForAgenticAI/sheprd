@@ -2,14 +2,19 @@
 //! after its last code edit, and how they ended.
 //!
 //! An agent saying "tests pass" proves nothing, so only commands it ran are
-//! read. A check from before the last code edit is stale, and one whose exit
-//! status a pipe hid counts only when its output says how it ended. The rules
+//! read. A check from before the last code edit is stale, as is one followed
+//! by a command that may have changed code, and one whose exit status a pipe
+//! hid counts only when its output says how it ended. A failure stands until
+//! the same command passes: other code passing says nothing of it. The rules
 //! follow the ones Superego's Lead reads a lane's transcript by (MIT,
 //! Copyright GitHub, Inc.).
 // i18n: migrated
 
 mod command;
+mod shell;
 
+use self::command::{Found, Step};
+use super::view::tool_command;
 use sheprd_chat_protocol::{EntryKind, Tool, ToolContent, ToolKind, ToolStatus, Transcript};
 
 /// What a check looks at.
@@ -49,37 +54,72 @@ pub(crate) enum Verdict {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Proof {
-    /// Each check run since the last code edit, by its newest run.
+    /// Each check run since the last code edit, by its newest run, or by one
+    /// that failed and was not run again.
     pub(crate) checks: Vec<(Check, Outcome)>,
     edited: bool,
     /// Whether a check ran before that edit.
     earlier: bool,
 }
 
+/// How one command's newest run of a check ended.
+struct Run {
+    check: Check,
+    outcome: Outcome,
+    scope: String,
+    /// Its call failed, though maybe not over this check.
+    suspect: bool,
+}
+
 impl Proof {
     pub(crate) fn of(transcript: &Transcript) -> Self {
         let mut proof = Self::default();
-        for entry in transcript.entries.iter().rev() {
+        let mut runs: Vec<Run> = Vec::new();
+        // Whether what comes before may not be the code as it stands.
+        let mut changed = false;
+        'calls: for entry in transcript.entries.iter().rev() {
             let EntryKind::Tool(tool) = &entry.kind else {
                 continue;
             };
             if edits_code(tool) {
                 proof.edited = true;
+                changed = true;
                 continue;
             }
             if tool.kind != ToolKind::Execute {
                 continue;
             }
-            for (check, outcome) in ran(tool) {
-                if proof.edited {
-                    proof.earlier = true;
-                    return proof;
+            let steps = steps(tool);
+            let alone = steps
+                .iter()
+                .filter(|step| matches!(step, Step::Check(_)))
+                .count()
+                == 1;
+            for step in steps.into_iter().rev() {
+                match step {
+                    Step::Edit => {
+                        proof.edited = true;
+                        changed = true;
+                    }
+                    Step::Unknown => changed = true,
+                    Step::Check(_) if changed => proof.earlier = true,
+                    Step::Check(found) => {
+                        if !runs.iter().any(|run| run.scope == found.scope) {
+                            runs.push(Run {
+                                check: found.check,
+                                outcome: ended(tool, &found, alone),
+                                scope: found.scope,
+                                suspect: tool.status == ToolStatus::Failed,
+                            });
+                        }
+                    }
                 }
-                if !proof.checks.iter().any(|(kind, _)| *kind == check) {
-                    proof.checks.push((check, outcome));
+                if proof.edited && proof.earlier {
+                    break 'calls;
                 }
             }
         }
+        proof.checks = summed(&runs);
         proof
     }
 
@@ -130,6 +170,10 @@ fn edits_code(tool: &Tool) -> bool {
 fn is_prose(path: &str) -> bool {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let name = name.to_ascii_lowercase();
+    // These say what is built and with what.
+    if matches!(name.as_str(), "cmakelists.txt" | "requirements.txt") {
+        return false;
+    }
     if let Some((_, extension)) = name.rsplit_once('.') {
         return matches!(extension, "adoc" | "md" | "mdx" | "rst" | "txt");
     }
@@ -139,34 +183,69 @@ fn is_prose(path: &str) -> bool {
     )
 }
 
-/// The checks `tool`'s command ran, and how each ended.
-fn ran(tool: &Tool) -> Vec<(Check, Outcome)> {
-    let found = command::checks(&tool.title);
-    let alone = found.len() == 1;
-    let output = || {
-        tool.content.iter().rev().find_map(|content| match content {
-            ToolContent::Text { text } => said(text),
-            _ => None,
-        })
-    };
-    found
-        .into_iter()
-        .map(|found| {
-            let outcome = match tool.status {
-                ToolStatus::Pending | ToolStatus::InProgress => Outcome::Running,
-                // Left in the background, its status is only that it started.
-                _ if in_background(tool) => Outcome::Unknown,
-                ToolStatus::Completed if found.decides => Outcome::Passed,
-                // One of several failed, or what followed the check did.
-                ToolStatus::Failed if alone && found.last => Outcome::Failed,
-                ToolStatus::Completed | ToolStatus::Failed if alone => {
-                    output().unwrap_or(Outcome::Unknown)
-                }
-                ToolStatus::Completed | ToolStatus::Failed => Outcome::Unknown,
-            };
-            (found.check, outcome)
-        })
-        .collect()
+/// How each kind of check ended, from the newest run of each command.
+fn summed(runs: &[Run]) -> Vec<(Check, Outcome)> {
+    let mut checks: Vec<(Check, Outcome)> = Vec::new();
+    for run in runs {
+        let kept = checks.iter_mut().find(|(check, _)| *check == run.check);
+        match kept {
+            None => checks.push((run.check, run.outcome)),
+            Some((_, outcome)) => match (run.outcome, *outcome) {
+                (_, Outcome::Failed) => {}
+                (Outcome::Failed, _) => *outcome = Outcome::Failed,
+                (Outcome::Unknown, _) if run.suspect => *outcome = Outcome::Unknown,
+                _ => {}
+            },
+        }
+    }
+    checks
+}
+
+/// What `tool`'s command did. Its title quotes only the first line of a
+/// longer one, whose whole text its content keeps.
+fn steps(tool: &Tool) -> Vec<Step> {
+    let script = tool_command(tool);
+    // i18n: data
+    let cut = ["more line)", "more lines)"]
+        .iter()
+        .any(|end| tool.title.trim_end().ends_with(end))
+        && !script.contains('\n');
+    command::steps(script, cut)
+}
+
+/// How `found` ended; `alone` when `tool` ran no other check.
+fn ended(tool: &Tool, found: &Found, alone: bool) -> Outcome {
+    match tool.status {
+        ToolStatus::Pending | ToolStatus::InProgress => Outcome::Running,
+        // Left in the background, its status is only that it started.
+        _ if in_background(tool) => Outcome::Unknown,
+        ToolStatus::Completed if found.decides => Outcome::Passed,
+        // One of several failed, or what followed the check did.
+        ToolStatus::Failed if alone && found.last => Outcome::Failed,
+        ToolStatus::Completed | ToolStatus::Failed if alone => printed(tool),
+        ToolStatus::Completed | ToolStatus::Failed => Outcome::Unknown,
+    }
+}
+
+/// How `tool`'s output says its check ended, a failure in any of it first.
+fn printed(tool: &Tool) -> Outcome {
+    let script = tool_command(tool);
+    let mut outcome = Outcome::Unknown;
+    for content in &tool.content {
+        // The command itself may lead its output.
+        let ToolContent::Text { text } = content else {
+            continue;
+        };
+        if text == script {
+            continue;
+        }
+        match said(text) {
+            Some(Outcome::Failed) => return Outcome::Failed,
+            Some(said) => outcome = said,
+            None => {}
+        }
+    }
+    outcome
 }
 
 fn in_background(tool: &Tool) -> bool {
