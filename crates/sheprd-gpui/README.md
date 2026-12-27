@@ -4565,7 +4565,9 @@ before it exits. The report has the version, platform, thread, panic message,
 source location, and a backtrace. The app also writes a `Sheprd panicked`
 error record to the log, naming the report, and waits up to two seconds for the
 log writer to save it. Release builds ship without debug symbols, so their
-backtraces are mostly addresses; the message and location are exact. On Windows
+backtraces are addresses; the message and location are exact, and the release's
+[kept symbols](../../scripts/release/README.md#crash-report-symbols) turn the
+addresses back into function names. On Windows
 it also writes a minidump, `crash-….dmp`, for a panic and for a crash Rust never
 sees, such as an access violation or a stack overflow (an unhandled-exception
 filter; `src/crash/windows.rs`). Such a crash gets a short `.txt` report with the

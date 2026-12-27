@@ -7,6 +7,24 @@ eight-digit UTC date (the commit's) and a counter, without `v`,
 prerelease/build suffixes, or leading zeros. The counter is the release
 workflow's run number, which a rerun keeps, so no two runs pick the same version.
 
+## Crash Report Symbols
+
+Releases ship without symbols, so a crash report's backtrace holds addresses
+alone. The release workflow links `sheprd`, the only program that writes crash
+reports, with its symbols, and `split-symbols.sh` moves them out before the
+executable is tested or packaged. They are never published: each release run
+keeps them for 90 days as its `symbols-TARGET` artifacts. Download those of the
+report's version and platform, then name the functions:
+
+```sh
+gh run download RUN_ID -n symbols-aarch64-apple-darwin -D symbols
+python3 scripts/release/symbolicate.py crash-….txt symbols/sheprd-aarch64-apple-darwin.dSYM
+```
+
+Linux symbols are `sheprd-TARGET.debug`. On Windows, open the crash's `.dmp`
+against `sheprd-TARGET.pdb`, renamed `sheprd.pdb`, in WinDbg or Visual Studio
+instead. A promoted beta keeps the symbols of the run that built it.
+
 ## Build Identity
 
 Packaging and `just bundle` require Python 3 and read a versioned identity record
