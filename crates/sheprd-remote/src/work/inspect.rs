@@ -69,6 +69,16 @@ pub fn identity(
         }) if status.code() == Some(1) => None,
         Err(error) => return Err(error),
     };
+    Ok(describe(common, own, root, branch))
+}
+
+/// The identity of a checkout from the paths Git gave for it.
+pub(super) fn describe(
+    common: &str,
+    own: &str,
+    root: &str,
+    branch: Option<String>,
+) -> sheprd_vcs::git::Identity {
     let label = common
         .trim_end_matches('/')
         .strip_suffix("/.git")
@@ -78,13 +88,13 @@ pub fn identity(
         .unwrap_or_default()
         .trim_end_matches(".git")
         .to_owned();
-    Ok(sheprd_vcs::git::Identity {
+    sheprd_vcs::git::Identity {
         branch,
         key: common.to_owned(),
         label,
         linked: common != own,
         root: root.to_owned(),
-    })
+    }
 }
 
 /// Resolve an existing checkout and prove it belongs to the requested
