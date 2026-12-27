@@ -1429,6 +1429,7 @@ Two paths on the same host conflict when one is equal to or a component-prefix a
 | `traces [files] [PATH...] [--cwd DIR] [--hours N] [--limit N]` | Show which recent agent sessions in the current worktree/checkout edited files (all edited files, or filtered to `PATH...`), newest first, with session title, branch, active status, and edit counts. Default `--hours 6` (1–720). Exits 4 when none match. |
 | `traces list [--cwd DIR \| --all] [--agent AGENT] [--limit N]` | List recent indexed sessions in the current checkout (or everywhere with `--all`). Exits 4 when none match. |
 | `traces overlap [--days N] [--agent AGENT] [--host ID] [--at MS]` | Concurrent active sessions per UTC day, or active sessions at `MS`. |
+| `traces runs [--days N] [--agent AGENT] [--host ID] [--remote]` | When each session worked over the last `N` days (default 7, 1–30), on this computer and those it exchanges traces with; `--remote` leaves this computer's out. [JSON fields](traces.md#host-command-line). Exits 4 when none worked. |
 
 ### Persistent modals & agent interactions
 

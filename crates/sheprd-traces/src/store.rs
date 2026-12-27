@@ -4,10 +4,12 @@ mod files;
 mod habits;
 mod overlap;
 mod resume;
+mod runs;
 mod search;
 pub(crate) mod usage;
 pub use files::{FileActivityQuery, FileTouch, SessionFileActivity};
 pub use overlap::{Overlap, OverlapCache, OverlapPoint};
+pub use runs::{Run, RunsQuery, SessionRuns};
 pub use search::{SearchQuery, SessionMatch};
 
 use crate::{
