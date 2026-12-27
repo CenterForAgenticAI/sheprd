@@ -200,14 +200,15 @@ fn recovery_accepts_the_resolved_agent_and_legacy_name_with_the_same_arguments()
 }
 
 #[test]
-fn a_pi_build_run_as_a_script_is_still_the_lanes_agent() {
+fn a_pi_lane_is_only_the_build_it_started() {
     use crate::teleport::AgentKind;
-    for build in ["pi-bolt", "pig"] {
-        let inspect = |script: &str| {
+    let builds = ["pi", "pi-bolt", "pig"];
+    for build in builds {
+        let inspect = |foreground: &[&str], purpose| {
             let owned = serde_json::json!({
                 "address": "t7", "cwd": "/work/a", "argv": [format!("/bin/{build}")],
                 "state": "live",
-                "foreground": {"name": "node", "argv": ["node", script], "pid": 42},
+                "foreground": {"name": foreground[0], "argv": foreground, "pid": 42},
                 "labels": {OWNER: "lane-a", PROGRAM_LABEL: format!("/bin/{build}")},
             });
             super::select(
@@ -219,11 +220,27 @@ fn a_pi_build_run_as_a_script_is_still_the_lanes_agent() {
                 },
                 &[build.into()],
                 Some("t7"),
-                Purpose::Message,
+                purpose,
                 AgentKind::Pi,
             )
         };
-        assert!(inspect(&format!("/x/{build}.js")).is_ok(), "{build}");
-        assert!(matches!(inspect("/x/server.js"), Err(Error::Uncertain)));
+        for purpose in [Purpose::Message, Purpose::End] {
+            // Another build is one the user started in the lane's kept shell:
+            // neither typed into nor ended.
+            for running in builds {
+                let script = format!("/x/{running}.js");
+                for foreground in [&[running][..], &["node", &script]] {
+                    assert_eq!(
+                        inspect(foreground, purpose).is_ok(),
+                        running == build,
+                        "{build}: {foreground:?}"
+                    );
+                }
+            }
+            assert!(matches!(
+                inspect(&["node", "/x/server.js"], purpose),
+                Err(Error::Uncertain)
+            ));
+        }
     }
 }

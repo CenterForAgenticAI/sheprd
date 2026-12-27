@@ -80,6 +80,20 @@ impl AgentKind {
         let script = runtime_script(argv)?;
         package(script).or_else(|| Self::lookup(script))
     }
+
+    /// Whether the process `name` with `argv` is this agent started as
+    /// `program`. Every pi build is Pi, so for Pi the build must match too:
+    /// another one in the same terminal is someone else's.
+    pub fn is_process(self, program: &str, name: &str, argv: &[String]) -> bool {
+        if Self::identify(None, name, argv) != Some(self) {
+            return false;
+        }
+        self != Self::Pi
+            || self
+                .pi_program(argv)
+                .or_else(|| PiProgram::from_name(base(name)))
+                == PiProgram::from_name(base(program))
+    }
 }
 
 /// Whether `argv` runs the program named `program`: itself, the script a

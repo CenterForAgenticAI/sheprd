@@ -171,8 +171,9 @@ fn select(
         // the agent exited; a program started there since is the user's.
         || (terminal.state == TerminalState::Live
             && !terminal.foreground.as_ref().is_some_and(|foreground| {
-                crate::teleport::AgentKind::identify(None, &foreground.name, &foreground.argv)
-                    == Some(kind)
+                argv.first().is_some_and(|program| {
+                    kind.is_process(program, &foreground.name, &foreground.argv)
+                })
                     || foreground.argv == terminal.argv
                     || (purpose == Purpose::End && at_prompt(&foreground.name, &foreground.argv))
             }))

@@ -219,3 +219,18 @@ fn a_program_runs_directly_as_a_script_or_past_a_wrapper() {
     }
     assert!(!runs_program(&[], "pi-bolt"));
 }
+
+#[test]
+fn a_process_is_an_agent_started_as_its_own_pi_build() {
+    let node = argv(&["node", "/x/pig.js"]);
+    assert!(AgentKind::Pi.is_process("/bin/pig", "node", &node));
+    assert!(!AgentKind::Pi.is_process("pi-bolt", "node", &node));
+    assert!(!AgentKind::Pi.is_process("pi", "node", &node));
+    // Without arguments, the name says which build it is.
+    assert!(AgentKind::Pi.is_process("pig", "pig", &[]));
+    assert!(!AgentKind::Pi.is_process("pi", "pig", &[]));
+    // Other agents have one program, whatever it is started as.
+    let claude = argv(&["claude"]);
+    assert!(AgentKind::Claude.is_process("claude", "claude", &claude));
+    assert!(!AgentKind::Codex.is_process("codex", "claude", &claude));
+}
