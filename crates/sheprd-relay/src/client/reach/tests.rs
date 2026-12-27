@@ -158,11 +158,9 @@ async fn a_listener_uses_websockets_only_where_quic_gets_no_answer() {
         reach_listen_or_socket(&relay, Some(PIN), true),
         reach_listen_or_socket(&quic_only, None, false),
     );
-    for reached in [open, pinned, with_token] {
-        assert!(matches!(reached, Ok(Reached::Socket(_))), "{reached:?}");
-    }
-    // The pin protects the token, and a WebSocket cannot check it.
-    for failed in [pinned_token, no_websocket] {
+    assert!(matches!(open, Ok(Reached::Socket(_))), "{open:?}");
+    // Plain `http` protects neither a token nor a relay with a pin.
+    for failed in [pinned, with_token, pinned_token, no_websocket] {
         assert!(matches!(failed, Err(Error::Connection(_))), "{failed:?}");
     }
     // A relay that names another certificate is not trusted either way.
@@ -194,4 +192,17 @@ async fn a_relay_without_quic_is_listened_on_over_websockets_unless_pinned() {
         reach_listen_or_socket(&private, None, false).await,
         Err(Error::ListenTokenRequired)
     ));
+}
+
+#[test]
+fn a_websocket_stands_in_only_where_it_protects_enough() {
+    // Secure, pinned, with a token.
+    assert!(socket_will_do(true, false, false));
+    assert!(socket_will_do(true, true, false));
+    assert!(socket_will_do(true, false, true));
+    assert!(!socket_will_do(true, true, true));
+    assert!(socket_will_do(false, false, false));
+    assert!(!socket_will_do(false, true, false));
+    assert!(!socket_will_do(false, false, true));
+    assert!(!socket_will_do(false, true, true));
 }

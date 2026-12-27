@@ -18,8 +18,8 @@
 use crate::hub::{Buffer, Hub};
 use quinn::{Connection, VarInt};
 use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 /// A connection's window each way while it carries no session.
@@ -64,6 +64,18 @@ struct Sizes {
     sessions: u32,
     receive_extra: u32,
     send_extra: u32,
+    /// Extra room given back that the peer may still fill.
+    owed: Vec<Owed>,
+}
+
+/// QUIC cannot take back what it let a peer send: a smaller receive window
+/// counts only once that many bytes more were read. Until then the memory
+/// is still promised, so the budget stays charged.
+#[derive(Debug)]
+struct Owed {
+    _buffer: Buffer,
+    left: u64,
+    since: Instant,
 }
 
 /// One connection's windows, sized to the sessions it carries.
@@ -100,13 +112,28 @@ impl Window {
         })
     }
 
+    fn sizes(&self) -> MutexGuard<'_, Sizes> {
+        self.sizes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts `bytes` the relay read from the peer since `from` against the
+    /// room it was still owed by then, freeing what is paid off.
+    fn read(&self, mut bytes: u64, from: Instant) {
+        let mut sizes = self.sizes();
+        for owed in &mut sizes.owed {
+            if owed.since <= from {
+                let paid = owed.left.min(bytes);
+                owed.left -= paid;
+                bytes -= paid;
+            }
+        }
+        sizes.owed.retain(|owed| owed.left > 0);
+    }
+
     /// Applies `change` and sizes the windows to the result, under one lock
     /// so concurrent changes apply in order.
     fn change(&self, change: impl FnOnce(&mut Sizes)) {
-        let mut sizes = match self.sizes.lock() {
-            Ok(sizes) => sizes,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let mut sizes = self.sizes();
         let before = (bytes(&sizes, Way::Receive), bytes(&sizes, Way::Send));
         change(&mut sizes);
         let (receive, send) = (bytes(&sizes, Way::Receive), bytes(&sizes, Way::Send));
@@ -181,18 +208,32 @@ impl Widened {
         true
     }
 
-    /// Gives back what [`Self::stretch`] took one way.
+    /// Notes `bytes` the relay read from this session since `from`.
+    pub fn read(&self, bytes: u64, from: Instant) {
+        self.window.read(bytes, from);
+    }
+
+    /// Gives back what [`Self::stretch`] took one way. What the peer may
+    /// still send stays charged until as much was read ([`Self::read`]).
     pub fn relax(&mut self, way: Way) {
         let held = match way {
             Way::Receive => self.receive.take(),
             Way::Send => self.send.take(),
         };
-        if held.is_some() {
-            self.window.change(|sizes| {
-                let extra = extra_mut(sizes, way);
-                *extra = extra.saturating_sub(1);
-            });
-        }
+        let Some(buffer) = held else {
+            return;
+        };
+        self.window.change(|sizes| {
+            let extra = extra_mut(sizes, way);
+            *extra = extra.saturating_sub(1);
+            if way == Way::Receive {
+                sizes.owed.push(Owed {
+                    _buffer: buffer,
+                    left: u64::from(EXTRA),
+                    since: Instant::now(),
+                });
+            }
+        });
     }
 }
 

@@ -161,12 +161,13 @@ fn standing(status: &ListenerStatus) -> Result<Standing> {
 }
 
 /// Names who may dial in. While the socket is lost, the listener keeps the
-/// keys and names them once it is back.
+/// keys and names them once it is back. Install links stay on QUIC, so
+/// their keys are left out.
 async fn name_keys(relays: &Relays, served: &Served, listener: &Listener) -> Result<()> {
-    match listener
-        .set_dial_keys(dial_keys(relays, &served.state))
-        .await
-    {
+    let install = relays.install_keys();
+    let mut keys = dial_keys(relays, &served.state);
+    keys.retain(|key| !install.contains(key));
+    match listener.set_dial_keys(keys).await {
         Ok(Applied::Queued | Applied::Answered(wire::Status::Ok)) => Ok(()),
         Ok(Applied::Answered(refused)) => Err(client::Error::Refused(refused).into()),
         Err(_) => Err(client::Error::ListenEnded.into()),

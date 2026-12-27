@@ -223,7 +223,9 @@ One caller must not be able to fill a pool every caller shares:
   1 MiB in flight and only the connection's window holds it to less. A
   session whose far side stops reading could then take its neighbours'
   window; it gets the same 768 KiB to make up for it, or is ended after about
-  10 seconds when there is none.
+  10 seconds when there is none. A browser's session takes only spare budget
+  for this too. Room given back stays charged until the peer sent as much
+  more, since QUIC cannot take back credit it granted.
 - The HTTP listener holds at most `max-connections` plus 1,024 connections,
   and, when callers connect directly, `max-connections-per-ip` plus 16 per
   public address and 16 times that per wide block. Behind a proxy every
@@ -906,7 +908,8 @@ last uses its own domain.
   it listens over the WebSocket fallback instead
   (`relay::listen::socket`), and tries QUIC again every five minutes. A
   relay whose pin does not match never falls back, nor does a pinned relay
-  with a listen token, which the pin protects. Web shares and install links
+  with a listen token, which the pin protects. Over plain `http` neither a
+  token nor a pinned relay does. Web shares and install links
   stay on QUIC. Reconnects back off from 1 s to 60 s
   with jitter, so a relay restart does not cause a stampede.
 - Each accepted stream runs the Noise responder, then serves the existing

@@ -44,7 +44,7 @@ addresses.
 | | Home and a phone hotspot | to do | |
 | | Home and an office | to do | |
 
-### Home (San Francisco area) to New York, 2026-12-26
+### Home (US West Coast) to New York, 2026-12-26
 
 A real path and a real home router. The far side was a temporary cloud
 server, with each kind of network set up in front of it. Ours ran 5 times

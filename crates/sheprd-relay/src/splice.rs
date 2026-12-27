@@ -297,7 +297,7 @@ async fn watchdog(
             session.traffic.from_dialer.load(Relaxed),
             session.traffic.from_listener.load(Relaxed),
         ];
-        if !stretch.turn(carried, flows) {
+        if !stretch.turn(carried, flows, session.is_web()) {
             return End::Idle;
         }
         sleep_until(idle_at.min(deadline).min(Instant::now() + WATCH)).await;

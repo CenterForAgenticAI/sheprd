@@ -6,8 +6,9 @@
 //! A side that stops reading leaves the other side's bytes unread here, up
 //! to a whole stream's window of its connection's. That session takes the
 //! same room to make up for it, so the others on the connection keep
-//! theirs. When there is no room left, a session that moves nothing at all
-//! is ended rather than let it block its neighbours.
+//! theirs. When there is no room left, a session that hardly moves is ended
+//! rather than let it block its neighbours. A browser reaching a web share
+//! may be anyone, so it never takes more than what is spare.
 
 use crate::hub::Window;
 #[cfg(feature = "quic-server")]
@@ -28,6 +29,10 @@ const QUIET: u8 = 10;
 /// it before it is ended.
 #[cfg(feature = "quic-server")]
 const STUCK: u8 = if cfg!(test) { 3 } else { 10 };
+/// Bytes a second below which a backlogged session holds up its connection:
+/// under the pace of one over its hourly budget ([`crate::guard::SLOW`]).
+#[cfg(feature = "quic-server")]
+const TRICKLE: u128 = 64 * 1024;
 /// The least time a turn can say anything about.
 #[cfg(feature = "quic-server")]
 const LEAST: Duration = Duration::from_millis(500);
@@ -78,7 +83,7 @@ pub(super) struct Stretch {
     at: Instant,
     /// Quiet turns of each direction, toward the relay and from it.
     quiet: [[u8; 2]; 2],
-    /// Turns each direction moved nothing and had no room.
+    /// Turns each direction hardly moved and had no room.
     stuck: [u8; 2],
 }
 
@@ -95,20 +100,22 @@ impl Stretch {
 
     /// Without QUIC there is no window to size.
     #[cfg(not(feature = "quic-server"))]
-    pub(super) fn turn(&mut self, _carried: [u64; 2], _flows: &[Flow; 2]) -> bool {
+    pub(super) fn turn(&mut self, _carried: [u64; 2], _flows: &[Flow; 2], _web: bool) -> bool {
         true
     }
 
     /// Sizes the windows to what crossed since the last turn, of `carried`
-    /// from the dialer and from the listener. `false` when the session
+    /// from the dialer and from the listener; `web` when the dialer is a
+    /// browser reaching a web share. `false` when the session
     /// holds up its connection and should end.
     #[cfg(feature = "quic-server")]
-    pub(super) fn turn(&mut self, carried: [u64; 2], flows: &[Flow; 2]) -> bool {
+    pub(super) fn turn(&mut self, carried: [u64; 2], flows: &[Flow; 2], web: bool) -> bool {
         let elapsed = self.at.elapsed();
         // The first turn comes before either pump has run.
         if elapsed < LEAST {
             return true;
         }
+        let from_when = self.at.into_std();
         self.at = Instant::now();
         for (from, flow) in flows.iter().enumerate() {
             let moved = carried[from].saturating_sub(self.carried[from]);
@@ -117,19 +124,26 @@ impl Stretch {
             let quiet = &mut self.quiet[from];
             let mut held_up = false;
             if let Some(source) = &mut self.windows[from] {
+                source.read(moved, from_when);
                 let need = if backlogged {
-                    Some(Need::Room)
+                    Some(if web { Need::Speed } else { Need::Room })
                 } else {
                     fills(moved, elapsed, source.round_trip()).then_some(Need::Speed)
                 };
                 size(source, Way::Receive, need, &mut quiet[0]);
-                held_up = backlogged && moved == 0 && !source.is_stretched(Way::Receive);
+                held_up =
+                    backlogged && trickles(moved, elapsed) && !source.is_stretched(Way::Receive);
             }
             if let Some(sink) = &mut self.windows[1 - from] {
                 let need = fills(moved, elapsed, sink.round_trip()).then_some(Need::Speed);
                 size(sink, Way::Send, need, &mut quiet[1]);
             }
-            self.stuck[from] = if held_up { self.stuck[from] + 1 } else { 0 };
+            // One quick turn does not clear a session that is slow again next.
+            self.stuck[from] = match (held_up, backlogged) {
+                (true, _) => self.stuck[from] + 1,
+                (false, true) => self.stuck[from].saturating_sub(1),
+                (false, false) => 0,
+            };
             if self.stuck[from] >= STUCK {
                 return false;
             }
@@ -149,6 +163,12 @@ fn size(window: &mut Window, way: Way, need: Option<Need>, quiet: &mut u8) {
         None if *quiet < QUIET => *quiet += 1,
         None => window.relax(way),
     }
+}
+
+/// Whether `moved` bytes in `elapsed` are next to nothing.
+#[cfg(feature = "quic-server")]
+fn trickles(moved: u64, elapsed: Duration) -> bool {
+    u128::from(moved) * 1_000 / elapsed.as_millis().max(1) < TRICKLE
 }
 
 /// Whether `moved` bytes in `elapsed` keep at least half a session's window

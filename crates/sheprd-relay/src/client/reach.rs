@@ -83,7 +83,9 @@ pub enum Reached {
 /// only silence, no UDP socket, or a relay without QUIC falls back. With
 /// `expected`, a relay must still name that pin in `/v1/info`, and a
 /// listener with a token never falls back: a WebSocket cannot check the
-/// pin, which is what protects the token.
+/// pin, which is what protects the token. Over plain `http`, which only a
+/// local address may use, a WebSocket protects nothing: neither a token nor
+/// a relay with a pin goes over one.
 pub async fn reach_listen_or_socket(
     endpoint: &Endpoint,
     expected: Option<Pin>,
@@ -91,8 +93,10 @@ pub async fn reach_listen_or_socket(
 ) -> Result<Reached> {
     let info = fetch_info(endpoint).await?;
     check_listen_token(&info, has_token)?;
+    let socket =
+        info.websocket && socket_will_do(endpoint.is_secure(), expected.is_some(), has_token);
     let Some(quic) = &info.quic else {
-        return if info.websocket && expected.is_none() {
+        return if socket && expected.is_none() {
             Ok(Reached::Socket(info))
         } else {
             Err(Error::NoQuic)
@@ -108,10 +112,19 @@ pub async fn reach_listen_or_socket(
     .await;
     match reached {
         Ok(connection) => Ok(Reached::Quic(connection, info)),
-        Err(error) if blocked(&error) && info.websocket && !(expected.is_some() && has_token) => {
-            Ok(Reached::Socket(info))
-        }
+        Err(error) if blocked(&error) && socket => Ok(Reached::Socket(info)),
         Err(error) => Err(error),
+    }
+}
+
+/// Whether a WebSocket protects enough to stand in for QUIC. A pinned
+/// relay's token needs the pin, which only QUIC checks; a token or a pin
+/// alone needs at least TLS.
+const fn socket_will_do(secure: bool, pinned: bool, has_token: bool) -> bool {
+    match (pinned, has_token) {
+        (true, true) => false,
+        (true, false) | (false, true) => secure,
+        (false, false) => true,
     }
 }
 

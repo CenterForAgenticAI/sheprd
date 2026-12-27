@@ -509,8 +509,9 @@ before session limits. A stream may have up to 1 MiB in flight toward the
 relay, and its connection 64 KiB plus 256 KiB per session; the relay raises
 the connection's window by 768 KiB for a session that fills its own over a
 long round trip, while half the budget is free, or whose far side has stopped
-reading. If there is no room for the latter and nothing crosses for about 10
-seconds, the session ends as idle, so it cannot block the others. Pending dials count against session limits. On a relay requiring a listen
+reading. If there is no room for the latter and under 64 KiB a second crosses
+for about 10 seconds, the session ends as idle, so it cannot block the
+others. A browser's session to a web share only ever takes spare budget. Pending dials count against session limits. On a relay requiring a listen
 token, the per-key limit for a key named in `dial_keys` is the larger of
 `max-sessions-per-key` and half `max-sessions-per-route` rounded down.
 Pairing keys use `max-sessions-per-key` on all relays.

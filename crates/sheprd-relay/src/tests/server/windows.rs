@@ -137,7 +137,9 @@ async fn a_distant_session_outgrows_the_small_window() {
 }
 
 /// A computer with one phone that stopped reading and one that did not.
-async fn stalled(max_buffer: u64) -> (usize, bool) {
+///
+/// `trickle` has the stopped one still read a little.
+async fn stalled(max_buffer: u64, trickle: bool) -> (usize, bool) {
     let relay = start_both(&options(Limits {
         max_buffer,
         session_bandwidth: 0,
@@ -155,6 +157,15 @@ async fn stalled(max_buffer: u64) -> (usize, bool) {
     assert_eq!(dialed, Status::Ok);
 
     let written = fill(&mut asleep.0).await;
+    let (_status, _sleeper, mut sip) = dial;
+    let sipping = tokio::spawn(async move {
+        let mut little = [0; 1024];
+        while trickle && matches!(sip.read(&mut little).await, Ok(Some(_))) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        std::future::pending::<()>().await;
+        drop(sip);
+    });
     tokio::time::sleep(Duration::from_secs(5)).await;
     let ended = matches!(asleep.0.write(&[7]).now_or_never(), Some(Err(_)));
 
@@ -175,12 +186,13 @@ async fn stalled(max_buffer: u64) -> (usize, bool) {
     .await
     .expect("a stalled session blocked its neighbours");
     assert_eq!(received, payload);
+    sipping.abort();
     (written, ended)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stalled_session_gets_room_rather_than_block_its_neighbours() {
-    let (written, ended) = stalled(Limits::default().max_buffer).await;
+    let (written, ended) = stalled(Limits::default().max_buffer, false).await;
     assert!(written > SESSION as usize, "{written}");
     assert!(!ended);
 }
@@ -189,8 +201,9 @@ async fn a_stalled_session_gets_room_rather_than_block_its_neighbours() {
 async fn a_stalled_session_ends_when_the_relay_has_no_room_for_it() {
     // Three connections and two sessions, and less than one stretch.
     let max = u64::from(3 * 2 * BASE + 4 * 2 * SESSION + EXTRA / 2);
-    let (_, ended) = stalled(max).await;
-    assert!(ended);
+    let ((_, asleep), (_, trickling)) = tokio::join!(stalled(max, false), stalled(max, true));
+    assert!(asleep);
+    assert!(trickling);
 }
 
 #[tokio::test]
@@ -216,4 +229,33 @@ async fn speed_takes_only_spare_budget_and_gives_it_back() {
     );
     drop(session);
     assert!(relay.hub.reserve_buffer(address, share).is_some());
+}
+
+#[tokio::test]
+async fn room_given_back_stays_charged_until_the_peer_used_it() {
+    let relay = start_both(&options(Limits::default())).await;
+    let connection = connect_with(relay.quic, relay.pin, client_transport())
+        .await
+        .unwrap();
+    let address = "203.0.113.10".parse().unwrap();
+    let share = Limits::default().max_buffer / 16;
+    let extra = u64::from(EXTRA);
+    let window = Window::new(connection, address);
+    let mut stretched = window.widen(&relay.hub).unwrap();
+    assert!(stretched.stretch(Way::Receive, Need::Speed));
+    let before = std::time::Instant::now();
+    drop(stretched);
+    // The session is gone, but its peer may still send what it was let.
+    assert!(relay.hub.reserve_buffer(address, share).is_none());
+    assert!(relay.hub.reserve_buffer(address, share - extra).is_some());
+
+    let session = window.widen(&relay.hub).unwrap();
+    let rest = share - 2 * u64::from(SESSION);
+    // Bytes from before it was given back pay nothing.
+    session.read(extra, before);
+    assert!(relay.hub.reserve_buffer(address, rest).is_none());
+    session.read(extra - 1, std::time::Instant::now());
+    assert!(relay.hub.reserve_buffer(address, rest).is_none());
+    session.read(1, std::time::Instant::now());
+    assert!(relay.hub.reserve_buffer(address, rest).is_some());
 }
