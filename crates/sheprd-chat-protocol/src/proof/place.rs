@@ -1,6 +1,5 @@
 //! Where a command ran, as far as telling two runs in one folder from runs in
 //! two.
-// i18n: migrated
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Base {

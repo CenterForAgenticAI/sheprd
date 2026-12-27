@@ -9,7 +9,6 @@ use crate::{
     agent_answers::{Answer, Outbox, Request},
     chat::{
         chats::ChatPane,
-        proof::{Check, Outcome, Proof, Verdict},
         rail_merge::{MERGE_NOW, MergeButton},
         rail_tabs::Front,
         team::{self, Member, Standing},
@@ -22,6 +21,7 @@ use crate::{
     window::Flash,
 };
 use gpui::{prelude::*, *};
+use sheprd_chat_protocol::proof::{Check, Outcome, Proof, Verdict};
 use std::time::Instant;
 
 /// Rows shown before the strip scrolls.

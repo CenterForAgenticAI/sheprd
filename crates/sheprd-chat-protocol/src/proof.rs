@@ -8,7 +8,6 @@
 //! the same command passes: other code passing says nothing of it. The rules
 //! follow the ones Superego's Lead reads a lane's transcript by (MIT,
 //! Copyright GitHub, Inc.).
-// i18n: migrated
 
 mod command;
 mod place;
@@ -18,14 +17,16 @@ use self::{
     command::{Found, Step},
     place::Place,
 };
-use super::view::tool_command;
 use std::collections::HashMap;
 
-use sheprd_chat_protocol::{EntryKind, Tool, ToolContent, ToolKind, ToolStatus, Transcript};
+use serde::{Deserialize, Serialize};
+
+use crate::{EntryKind, Tool, ToolContent, ToolKind, ToolStatus, Transcript};
 
 /// What a check looks at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Check {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Check {
     /// Compiling or checking types.
     Build,
     /// A repository's own gate, such as `just ci`.
@@ -34,8 +35,9 @@ pub(crate) enum Check {
     Tests,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Outcome {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
     Failed,
     Passed,
     Running,
@@ -45,7 +47,7 @@ pub(crate) enum Outcome {
 
 /// Where the work stands, by its checks alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Verdict {
+pub enum Verdict {
     /// A check failed after the last code edit.
     Failed,
     /// No code was edited, so there is nothing to prove.
@@ -58,11 +60,11 @@ pub(crate) enum Verdict {
     Unproven,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Proof {
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proof {
     /// Each check run since the last code edit, by its newest run, or by one
     /// that failed and was not run again.
-    pub(crate) checks: Vec<(Check, Outcome)>,
+    pub checks: Vec<(Check, Outcome)>,
     edited: bool,
     /// Whether a check ran before that edit.
     earlier: bool,
@@ -86,7 +88,7 @@ enum Event<'a> {
 }
 
 impl Proof {
-    pub(crate) fn of(transcript: &Transcript) -> Self {
+    pub fn of(transcript: &Transcript) -> Self {
         let mut proof = Self::default();
         // Newest first, back to the last change of code.
         let mut events = Vec::new();
@@ -104,7 +106,7 @@ impl Proof {
                 changed = true;
                 continue;
             }
-            if tool.kind != ToolKind::Execute {
+            if tool.kind != ToolKind::Execute || tool.is_background_row() {
                 continue;
             }
             let steps = steps(tool);
@@ -136,7 +138,7 @@ impl Proof {
         proof
     }
 
-    pub(crate) fn verdict(&self) -> Verdict {
+    pub fn verdict(&self) -> Verdict {
         let any = |outcome| self.checks.iter().any(|(_, ended)| *ended == outcome);
         if any(Outcome::Failed) {
             return Verdict::Failed;
@@ -250,8 +252,7 @@ fn summed(runs: &[Run]) -> Vec<(Check, Outcome)> {
 /// What `tool`'s command did. Its title quotes only the first line of a
 /// longer one, whose whole text its content keeps.
 fn steps(tool: &Tool) -> Vec<Step> {
-    let script = tool_command(tool);
-    // i18n: data
+    let script = tool.command();
     let cut = ["more line)", "more lines)"]
         .iter()
         .any(|end| tool.title.trim_end().ends_with(end))
@@ -275,7 +276,7 @@ fn ended(tool: &Tool, found: &Found, alone: bool) -> Outcome {
 
 /// How `tool`'s output says its check ended, a failure in any of it first.
 fn printed(tool: &Tool) -> Outcome {
-    let script = tool_command(tool);
+    let script = tool.command();
     let mut outcome = Outcome::Unknown;
     for content in &tool.content {
         // The command itself may lead its output.
@@ -297,7 +298,7 @@ fn printed(tool: &Tool) -> Outcome {
 fn in_background(tool: &Tool) -> bool {
     tool.content.iter().any(|content| {
         matches!(content, ToolContent::Text { text }
-            if text.contains("running in background")) // i18n: data
+            if text.contains("running in background"))
     })
 }
 
@@ -306,7 +307,6 @@ fn said(output: &str) -> Option<Outcome> {
     let mut passed = false;
     for line in output.lines().rev().take(200) {
         let line = line.trim().to_ascii_lowercase();
-        // i18n: data
         let failed = line.starts_with("test result: failed")
             || line.starts_with("error:")
             || line.starts_with("error[")
@@ -316,7 +316,6 @@ fn said(output: &str) -> Option<Outcome> {
         if failed {
             return Some(Outcome::Failed);
         }
-        // i18n: data
         passed |= line.starts_with("test result: ok")
             || count_before(&line, "passed").is_some_and(|count| count > 0)
             || count_before(&line, "passing").is_some_and(|count| count > 0);

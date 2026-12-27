@@ -11,12 +11,10 @@ use gpui::App;
 use sheprd_chat_protocol::{
     EntryKind, PermissionId, PlanStatus, PullRequest, PullRequestAction, Status, ToolStatus,
     Transcript,
-};
-
-use super::{
-    chats::ChatPane,
     proof::{Proof, Verdict},
 };
+
+use super::chats::ChatPane;
 use crate::{
     SheprdWindow, agent_answers::Request, i18n::fl, motion::Toggle, notifications::safe_text,
     pull_request::Tone,

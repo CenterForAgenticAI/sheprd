@@ -1,5 +1,5 @@
 use super::*;
-use sheprd_chat_protocol::{Entry, EntryId};
+use crate::{Entry, EntryId};
 
 fn transcript(tools: Vec<Tool>) -> Transcript {
     Transcript {
@@ -154,6 +154,8 @@ fn commands_name_what_they_check() {
         ("just format-check", Check::Checks),
         ("npx tsc --noEmit", Check::Build),
         ("python3 -m pytest tests", Check::Tests),
+        ("rustfmt --check src/lib.rs", Check::Lint),
+        ("./gradlew --offline :app:testDebugUnitTest", Check::Tests),
         (
             "/Applications/Sheprd.app/Contents/MacOS/sheprd chat rail run --name T -- just lint",
             Check::Lint,
@@ -167,6 +169,7 @@ fn commands_name_what_they_check() {
     );
     for command in [
         "cargo fmt",
+        "rustfmt src/lib.rs",
         "echo 'cargo test; just ci'",
         "git commit -m test",
     ] {
@@ -473,4 +476,71 @@ fn saving_a_checks_output_does_not_make_it_stale() {
             "{command}"
         );
     }
+}
+
+#[test]
+fn a_command_codex_wraps_in_a_shell_is_read_through() {
+    let after = |command: &str, status| verdict(vec![edit("a.rs"), run(command, status)]);
+    assert_eq!(after("/bin/zsh -lc 'cargo test -p a'", OK), Verdict::Proven);
+    assert_eq!(after("bash -lc \"cargo test 'a b'\"", OK), Verdict::Proven);
+    assert_eq!(after("/bin/zsh -lc 'cargo test'", FAILED), Verdict::Failed);
+    // Quoted the way Codex joins a script with quotes of both kinds.
+    assert_eq!(
+        after(r#"/bin/zsh -lc 'cargo test '"'"'a b'"'"''"#, OK),
+        Verdict::Proven
+    );
+    let kept = |command| kept_after(&format!("/bin/zsh -lc '{command}'"));
+    assert!(kept("git status --short && rg foo src"));
+    assert!(!kept("sed -i s/a/b/ src/a.rs"));
+    assert!(!kept("python3 fix.py"));
+}
+
+#[test]
+fn a_shell_command_not_read_for_sure_proves_nothing() {
+    for command in [
+        "/bin/zsh -lc 'cargo test | tail -3'",
+        "/bin/zsh -lc 'cargo test; true'",
+        "/bin/zsh -lc 'cargo test' extra",
+        "/bin/zsh -lc \"$SCRIPT\"",
+        "/bin/zsh script.sh",
+        "/bin/zsh -lc 'cargo test",
+    ] {
+        assert_ne!(
+            verdict(vec![edit("a.rs"), run(command, OK)]),
+            Verdict::Proven,
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn a_background_tasks_own_row_is_not_a_command() {
+    let row = Tool {
+        call_id: format!("{}4:abcd:1", crate::BACKGROUND_ROW),
+        ..tool(ToolKind::Execute, "Task: Watch the checks", OK)
+    };
+    let tools = vec![edit("a.rs"), run("cargo test", OK), row];
+    assert_eq!(verdict(tools), Verdict::Proven);
+}
+
+#[test]
+fn a_time_limit_is_looked_through() {
+    let tools = |command| vec![edit("a.rs"), run(command, OK)];
+    assert_eq!(verdict(tools("timeout 300 cargo test")), Verdict::Proven);
+    assert_eq!(verdict(tools("timeout -v 5m cargo test")), Verdict::Proven);
+    assert!(kept_after("timeout 30 git fetch"));
+    assert!(!kept_after("timeout 30 ./fix.sh"));
+    assert!(!kept_after("timeout -s KILL 30 ./fix.sh"));
+}
+
+#[test]
+fn a_quoted_word_is_one_word() {
+    assert!(kept_after(
+        "git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin HEAD"
+    ));
+    assert!(kept_after(r#"git -C "/tmp/a folder" status"#));
+    assert!(!kept_after("git -C '/tmp/a folder' checkout main"));
+    // What only a quoted word says is no flag of the check.
+    let tools = vec![edit("a.rs"), run("pytest -k 'not --help or slow'", OK)];
+    assert_eq!(verdict(tools), Verdict::Proven);
 }

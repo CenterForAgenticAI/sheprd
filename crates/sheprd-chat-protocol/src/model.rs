@@ -12,6 +12,7 @@ mod pull_request;
 mod question;
 mod question_answers;
 mod standing;
+mod tool_command;
 pub use activity::{
     Activity, ActivityKind, ActivityState, MAX_ACTIVITIES, MAX_ACTIVITY_TEXT, MAX_HIDDEN_STEPS,
     Running,
@@ -20,6 +21,7 @@ pub use pull_request::{MAX_PULL_REQUESTS, PullRequest, PullRequestAction};
 pub use question::{MAX_ANSWER_TEXT, MAX_QUESTION_CHOICES, Question, QuestionOption};
 pub use question_answers::{MAX_QUESTION_ANSWERS, MAX_QUESTION_TEXT, valid_question_answers};
 pub use standing::Standing;
+pub use tool_command::BACKGROUND_ROW;
 
 /// An entry's identity, assigned by the program in increasing order.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]

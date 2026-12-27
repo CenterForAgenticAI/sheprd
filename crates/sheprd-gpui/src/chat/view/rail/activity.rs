@@ -28,7 +28,7 @@ pub(crate) fn running_detail(activity: &Activity, transcript: &Transcript) -> Op
                 .rev()
                 .find_map(|entry| match &entry.kind {
                     EntryKind::Tool(tool) if tool.call_id == activity.call_id => {
-                        super::super::poll::Poll::of(super::super::working::command(tool))
+                        super::super::poll::Poll::of(tool.command())
                     }
                     _ => None,
                 });
