@@ -8,7 +8,8 @@
 //! `sheprd-remote-control pull-requests`, which asks the daemon running
 //! there. Nothing is installed to ask: a host without the program, with one
 //! too old to know the verb, or without a daemon prints nothing, and its
-//! rows keep this computer's own lookups. Windows copy each fresh report
+//! rows keep this computer's own lookups. So do those of a host whose report
+//! nothing keeps current (`PullRequests::stands`). Windows copy each fresh report
 //! into the pull request store (`apply`).
 
 pub(crate) mod apply;
@@ -228,6 +229,9 @@ impl HostPullRequests {
         let link = self.links.entry(id.to_owned()).or_default();
         link.running = false;
         link.quiet = matches!(answer, Ok(None));
+        // A report nothing there keeps current would hide the pull requests
+        // this computer can read itself.
+        let answer = answer.map(|shown| shown.filter(PullRequests::stands));
         let changed = match answer {
             Ok(Some(shown)) => {
                 if let Some(old) = self.reports.get_mut(id)

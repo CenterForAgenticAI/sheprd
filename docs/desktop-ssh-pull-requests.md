@@ -46,7 +46,9 @@ While a host's report is fresh (five minutes) and names the host's current
 Herdr boot, its checkouts' answers come from it under their own view, the
 selected host's lookups stop, and its GitHub page says so. A host without the
 program, with an older one, or without a daemon prints nothing, and its rows
-keep this computer's own lookups. Pull request actions still need an account
+keep this computer's own lookups. A report nothing keeps current there (Sheprd is
+closed and the daemon has no `gh` sign-in to read with), or one in which no
+lookup finished, is not used either. Pull request actions still need an account
 here, but a host's reported badges and links stay with no account signed in
 here.
 
