@@ -2,8 +2,9 @@ use crate::{Automatic, News};
 
 fn pulls() -> String {
     format!(
-        "{}\n\nacme/app#662 (https://github.com/acme/app/pull/662):\n- New review from a bot, a bot.\n- 2 new comments on its code lines.\n- A check failed. Log: https://github.com/acme/app/actions/runs/1\n\nLook closer with `gh pr checks`.",
-        Automatic::PullRequests.header()
+        "{}\n\nacme/app#662 (https://github.com/acme/app/pull/662):\n- New review from a bot, a bot.\n- 2 new comments on its code lines.\n- A check failed. Log: https://github.com/acme/app/actions/runs/1\n\n{}",
+        Automatic::PullRequests.header(),
+        crate::watch::FOOTER
     )
 }
 

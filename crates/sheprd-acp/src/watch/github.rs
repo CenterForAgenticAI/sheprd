@@ -6,31 +6,23 @@
 // Tests answer for GitHub (`super::Watches::new`).
 #![cfg_attr(test, allow(dead_code))]
 
-use std::{
-    io::Read,
-    path::Path,
-    process::Stdio,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{path::Path, time::Duration};
 
 use serde_json::Value;
 use sheprd_chat_protocol::{
-    PullRequest,
+    PullAuthor, PullRequest,
     nudge::{GREPTILE, by_greptile},
 };
 
 use super::{
     inert,
-    track::{Check, Counted, Outcome, Snapshot, State, Summary, Thread},
+    track::{Check, Counted, Note, Outcome, Snapshot, State, Summary, Thread},
 };
 
 /// The longest one look may take.
 const DEADLINE: Duration = Duration::from_secs(30);
-/// The most a look reads of `gh`'s answer, or of its error.
+/// The most a look reads of `gh`'s answer.
 const MAX_OUTPUT: u64 = 1024 * 1024;
-const MAX_ERROR: u64 = 4 * 1024;
-const POLL: Duration = Duration::from_millis(50);
 
 /// The most pages of checks a look reads, 100 each.
 const MAX_PAGES: usize = 5;
@@ -53,10 +45,10 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $af
       state headRefOid mergeable reviewDecision
       comments(last: 20) {
         totalCount pageInfo { hasPreviousPage startCursor }
-        nodes { id lastEditedAt body author { __typename login } }
+        nodes { id lastEditedAt body authorAssociation author { __typename login } }
       }
-      reviews(last: 20) { totalCount nodes { author { __typename login } state } }
-      reviewThreads(last: 50) { nodes { id comments(last: 1) { totalCount nodes { author { login } } } } }
+      reviews(last: 20) { totalCount nodes { authorAssociation author { __typename login } state } }
+      reviewThreads(last: 50) { nodes { id comments(last: 10) { totalCount nodes { authorAssociation author { __typename login } } } } }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
@@ -243,40 +235,9 @@ fn ask(
     for (name, value) in variables {
         command.arg("-f").arg(format!("{name}={value}"));
     }
-    let mut child = command
-        .current_dir(cwd)
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("cannot run gh: {error}"))?;
-    let stdout = child.stdout.take().map(|out| read(out, MAX_OUTPUT));
-    let stderr = child.stderr.take().map(|err| read(err, MAX_ERROR));
-    let deadline = Instant::now() + DEADLINE;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("GitHub took too long to answer".to_owned());
-            }
-            Err(error) => return Err(format!("gh: {error}")),
-        }
-    };
-    let output = stdout.and_then(|out| out.join().ok()).unwrap_or_default();
-    if !status.success() {
-        let error = stderr.and_then(|err| err.join().ok()).unwrap_or_default();
-        let error = String::from_utf8_lossy(&error);
-        let error = error.lines().find(|line| !line.trim().is_empty());
-        return Err(sheprd_chat_protocol::excerpt::one_line(
-            error.unwrap_or("gh failed"),
-            200,
-        ));
-    }
+    command.current_dir(cwd);
+    let output = sheprd_client::gh::run(&mut command, DEADLINE, MAX_OUTPUT)
+        .map_err(|error| error.to_string())?;
     serde_json::from_slice(&output).map_err(|_| "GitHub's answer is not JSON".to_owned())
 }
 
@@ -292,22 +253,9 @@ fn nodes(page: &Value) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
-/// Reads at most `limit` bytes of `from` on a thread of its own, so a full
-/// pipe never blocks `gh`.
-fn read(from: impl Read + Send + 'static, limit: u64) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let mut from = from;
-        let _ = from.by_ref().take(limit).read_to_end(&mut bytes);
-        // Whatever is past the limit is drained, so `gh` can exit.
-        let _ = std::io::copy(&mut from, &mut std::io::sink());
-        bytes
-    })
-}
-
 /// The snapshot the first page of an answer describes, for `repo`
 /// (`OWNER/REPO`), whose own run links alone are kept. Who wrote a review or
-/// comment is told only as a person or a bot, never by name.
+/// comment is told only in [`PullAuthor`]'s words, never by an account's name.
 pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
     let data = value.get("data")?;
     let viewer = data.pointer("/viewer/login").and_then(Value::as_str);
@@ -321,42 +269,33 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
         "CLOSED" => State::Closed,
         _ => State::Open,
     };
-    let theirs = |node: &Value| {
-        let login = node.pointer("/author/login").and_then(Value::as_str);
-        // A deleted account shows as no author: still someone else.
-        login.is_none() || login != viewer
-    };
-    let bot =
-        |node: &Value| node.pointer("/author/__typename").and_then(Value::as_str) == Some("Bot");
-    let comments = counted(pull.get("comments"), |node| {
-        theirs(node).then_some(if bot(node) { "a bot" } else { "a person" })
-    });
-    let reviews = counted(pull.get("reviews"), |node| {
-        if !theirs(node) {
-            return None;
+    let note = |node: &Value| {
+        let text = |field: &str| node.pointer(field).and_then(Value::as_str);
+        Note {
+            by: PullAuthor::of(
+                text("/author/__typename"),
+                text("/author/login"),
+                text("/authorAssociation"),
+                viewer,
+            ),
+            verdict: match text("/state") {
+                Some("APPROVED") => Some("approved"),
+                Some("CHANGES_REQUESTED") => Some("changes requested"),
+                _ => None,
+            },
         }
-        let state = node.get("state").and_then(Value::as_str);
-        Some(match (bot(node), state) {
-            (false, Some("APPROVED")) => "a person (approved)",
-            (false, Some("CHANGES_REQUESTED")) => "a person (changes requested)",
-            (false, _) => "a person",
-            (true, Some("APPROVED")) => "a bot (approved)",
-            (true, Some("CHANGES_REQUESTED")) => "a bot (changes requested)",
-            (true, _) => "a bot",
-        })
-    });
+    };
+    let comments = counted(pull.get("comments"), note);
+    let reviews = counted(pull.get("reviews"), note);
     let threads = pull
         .pointer("/reviewThreads/nodes")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|node| {
-            let comments = node.get("comments")?;
-            let last = comments.pointer("/nodes/0")?;
             Some(Thread {
                 id: text(node, "id")?,
-                comments: comments.get("totalCount").and_then(Value::as_u64)?,
-                last_by_other: theirs(last),
+                comments: counted(node.get("comments"), note),
             })
         })
         .collect();
@@ -379,7 +318,7 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
     })
 }
 
-fn counted(connection: Option<&Value>, who: impl Fn(&Value) -> Option<&'static str>) -> Counted {
+fn counted(connection: Option<&Value>, note: impl Fn(&Value) -> Note) -> Counted {
     let Some(connection) = connection else {
         return Counted::default();
     };
@@ -393,7 +332,7 @@ fn counted(connection: Option<&Value>, who: impl Fn(&Value) -> Option<&'static s
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .map(who)
+            .map(note)
             .collect(),
     }
 }

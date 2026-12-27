@@ -37,6 +37,7 @@ mod origin;
 pub mod outline;
 pub mod picks;
 mod private;
+mod pull_author;
 pub mod rail;
 pub mod rail_tab;
 pub mod restore;
@@ -72,7 +73,7 @@ pub use frame::{
 };
 pub use guest::{
     GUEST_ALLOW, GUEST_DENY, Guest, GuestPrompt, MAX_GUEST_NAME, MAX_GUEST_PROMPT_SIZE,
-    MAX_GUEST_TOOL, MAX_GUESTS_WAITING, shows_as_written,
+    MAX_GUEST_TOOL, MAX_GUESTS_WAITING, shows, shows_as_written,
 };
 pub use harnesses::Harnesses;
 pub use inventory::{AgentInfo, HostAgents, MAX_INVENTORY_BYTES};
@@ -82,6 +83,7 @@ pub use media::{
 pub use model::*;
 pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
 pub use outline::{OutlineGap, OutlineTurn};
+pub use pull_author::PullAuthor;
 pub use rail::{
     MAX_RAIL_PANELS, MAX_WORKTREE_RAIL_PANELS, RailAction, RailBadge, RailButton, RailCell,
     RailCheckItem, RailComponent, RailError, RailKvRow, RailListItem, RailLogLine, RailMetric,
