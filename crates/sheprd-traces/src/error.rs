@@ -42,3 +42,11 @@ pub enum Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+impl Error {
+    /// Whether another connection held the index for longer than this one
+    /// waits, as rebuilding a large one can. The same call can work later.
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Database(error) if crate::store::is_busy(error))
+    }
+}

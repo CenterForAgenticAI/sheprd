@@ -196,4 +196,41 @@ mod tests {
             .unwrap();
         assert_eq!(mode, 2);
     }
+
+    #[test]
+    fn a_watcher_outlasts_another_process_holding_the_index() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("traces/traces.sqlite3");
+        let store = Store::open(&path).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        store
+            .connection
+            .busy_timeout(std::time::Duration::ZERO)
+            .unwrap();
+        let write = || store.connection.execute_batch("BEGIN IMMEDIATE; COMMIT;");
+        let error = crate::Error::from(write().unwrap_err());
+        assert!(error.is_busy());
+        assert!(!crate::Error::WriterStopped.is_busy());
+
+        let mut tries = 0;
+        let control = crate::WatchControl::default();
+        control
+            .while_busy(|| {
+                tries += 1;
+                if tries == 2 {
+                    other.execute_batch("COMMIT").unwrap();
+                }
+                Ok(write()?)
+            })
+            .unwrap();
+        assert_eq!(tries, 2);
+
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let stopped = control.while_busy(|| {
+            control.shutdown();
+            Ok(write()?)
+        });
+        assert!(stopped.unwrap_err().is_busy());
+    }
 }

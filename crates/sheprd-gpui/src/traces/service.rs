@@ -17,7 +17,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -140,13 +140,16 @@ impl Service {
         let started = thread::Builder::new()
             .name("sheprd-traces".into())
             .spawn(move || {
-                if let Err(error) = run(
-                    &shared,
-                    &flag,
-                    worker_path.as_deref(),
-                    &writer_slot,
-                    settings,
-                ) {
+                let watched = flag.while_busy(|| {
+                    run(
+                        &shared,
+                        &flag,
+                        worker_path.as_deref(),
+                        &writer_slot,
+                        settings,
+                    )
+                });
+                if let Err(error) = watched {
                     tracing::warn!(%error, "traces watcher stopped");
                     shared.put(Status::Failed(error.to_string()));
                 }
@@ -198,8 +201,13 @@ impl Service {
     }
 
     /// Nothing opens the index while Traces is off, so an oversized one from
-    /// an older version is cleaned up here instead.
+    /// an older version is cleaned up here instead. Once per run is enough:
+    /// settings reload often, and turning Traces on cleans up as it opens.
     fn tidy() {
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        if STARTED.swap(true, Ordering::Relaxed) {
+            return;
+        }
         let Some(path) = sheprd_traces::path() else {
             return;
         };

@@ -167,6 +167,8 @@ streams. Eviction or an expired cursor starts a fresh handshake.
 - An index that already had that upgrade is rebuilt under the same conditions
   when at least 256 MiB and a quarter of the file are empty. A write-ahead log
   over 64 MiB is cut back when the index opens, and after later checkpoints.
+- A rebuild by another Sheprd process can hold the index longer than a write
+  waits. The app's watcher then keeps trying instead of stopping.
 - With `traces.enabled false`, starting Sheprd still upgrades and shrinks an
   existing index. It keeps the history and does not index or share.
   Failed journal conversions roll back and retry on the next writable open.
