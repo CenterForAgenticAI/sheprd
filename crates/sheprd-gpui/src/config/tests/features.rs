@@ -79,6 +79,7 @@ const SWITCHED: &[(&str, &str, bool)] = &[
         "cloud_opensandbox",
         cfg!(feature = "opensandbox"),
     ),
+    ("prometheus", "prometheus", cfg!(feature = "prometheus")),
     ("railway", "cloud_railway", cfg!(feature = "railway")),
     ("reviews", "review_services", cfg!(feature = "reviews")),
     ("rex", "rex", cfg!(feature = "rex")),

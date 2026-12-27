@@ -21,9 +21,10 @@
 }
 
 {$RELAY_DOMAIN} {
-	# Compress the dashboard's pages only: never the WebSocket fallback.
-	@dashboard path /dashboard*
-	encode @dashboard zstd gzip
+	# Compress the dashboard's pages and /metrics only: never the WebSocket
+	# fallback.
+	@text path /dashboard* /metrics
+	encode @text zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		-Server
@@ -31,6 +32,8 @@
 	# sheprd.org/relay reads `ok` here to tell a new relay is ready.
 	header /healthz Access-Control-Allow-Origin "*"
 	# /v1/info, the dashboard, and the WebSocket fallback for networks
-	# that block UDP. The relay sees ciphertext only.
+	# that block UDP. The relay sees ciphertext only. /metrics too, which
+	# the relay serves here only once it has a metrics token, and only to
+	# its holder; its own port, 9090, is never proxied.
 	reverse_proxy relay:8080
 }

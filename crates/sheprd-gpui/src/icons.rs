@@ -27,6 +27,16 @@ macro_rules! agent_icons {
                 }
             }
 
+            /// Herdr's name for the agent, or `generic` for one it has none for.
+            #[cfg(feature = "prometheus")]
+            pub(crate) fn label(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $label,)+
+                    Self::Coordinator => "coordinator",
+                    Self::Generic => "generic",
+                }
+            }
+
             pub(crate) fn path(self) -> &'static str {
                 match self {
                     $(Self::$variant => concat!("icons/agent-", $label, ".", $extension),)+

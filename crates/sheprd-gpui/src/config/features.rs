@@ -145,6 +145,11 @@ features! {
         "features-moonframe-window-description";
     onboarding_tour: OnboardingTour = false, "features-onboarding-tour",
         "features-onboarding-tour-description";
+    // `http://127.0.0.1:PORT/metrics` (`crate::prometheus`), on the port under
+    // `[prometheus]`. Off, no port is open and nothing is counted.
+    #[cfg(feature = "prometheus")]
+    prometheus: Prometheus = false, "features-prometheus",
+        "features-prometheus-description";
     qa_menu: QaMenu = false, "features-qa-menu",
         "features-qa-menu-description";
     // Review services (Greptile, a self-hosted reviewer, or any compatible

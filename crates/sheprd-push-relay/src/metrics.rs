@@ -4,6 +4,10 @@
 //!
 //! [`devices`]: crate::devices
 
+mod signals;
+
+pub use signals::{Answer, Exchange, Operation, ProviderError, Retries, Signals, Unregistration};
+
 use crate::{
     credential::DeviceId,
     devices::{Counts, Devices},
@@ -129,6 +133,8 @@ pub struct Metrics {
     platforms: [AtomicU64; PushPlatform::ALL.len()],
     pushes: [AtomicU64; Reply::ALL.len()],
     revocations: [AtomicU64; Reply::ALL.len()],
+    /// Providers, latencies, the store, and registrations.
+    pub signals: Signals,
     started: Instant,
     started_unix: u64,
 }
@@ -145,6 +151,7 @@ impl Default for Metrics {
             platforms: Default::default(),
             pushes: Default::default(),
             revocations: Default::default(),
+            signals: Signals::default(),
             started: Instant::now(),
             started_unix: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -158,12 +165,23 @@ fn add(counter: &AtomicU64) {
 }
 
 impl Metrics {
+    /// Counters that also show what the senders counting in `retries` retry.
+    #[must_use]
+    pub fn with_retries(retries: Vec<(PushPlatform, Retries)>) -> Self {
+        Self {
+            signals: Signals::with_retries(retries),
+            ..Self::default()
+        }
+    }
+
     fn devices(&self) -> std::sync::MutexGuard<'_, Devices> {
         self.devices.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn attestation(&self, outcome: Attestation) {
+    /// A device on `platform` asked to register, by attesting.
+    pub fn attestation(&self, platform: Platform, outcome: Attestation) {
         add(&self.attestations[outcome.index()]);
+        self.signals.registration(platform, outcome);
     }
 
     pub fn challenge(&self, outcome: Challenge) {
@@ -196,11 +214,14 @@ impl Metrics {
     /// What a revocation was answered.
     pub fn revocation(&self, reply: Reply) {
         add(&self.revocations[reply.index()]);
+        if reply == Reply::Revoked {
+            self.signals.unregistered(Unregistration::Revoked);
+        }
     }
 
-    /// A device that attested.
-    pub fn attested(&self, device: &DeviceId) {
-        self.devices().attested(device);
+    /// A device on `platform` that attested.
+    pub fn attested(&self, device: &DeviceId, platform: Platform) {
+        self.devices().attested(device, platform);
     }
 
     /// A device a push went to APNs for, at `now_s`.
@@ -257,18 +278,19 @@ impl Metrics {
     /// The Prometheus text exposition at `now_s`, format 0.0.4.
     #[must_use]
     pub fn render(&self, now_s: u64) -> String {
-        let mut out = String::with_capacity(4096);
+        let mut out = String::with_capacity(16 * 1024);
         let load = |counters: &[AtomicU64], index: usize| counters[index].load(Relaxed);
         family(
             &mut out,
             "sheprd_push_relay_build_info",
             "gauge",
-            "The relay's version.",
+            "The relay's version, and the commit it was built from.",
         );
         let _ = writeln!(
             out,
-            "sheprd_push_relay_build_info{{version=\"{}\"}} 1",
-            env!("CARGO_PKG_VERSION")
+            "sheprd_push_relay_build_info{{version=\"{}\",commit=\"{}\"}} 1",
+            env!("CARGO_PKG_VERSION"),
+            sheprd_relay::commit().unwrap_or("unknown")
         );
         single(
             &mut out,
@@ -349,6 +371,16 @@ impl Metrics {
         );
         series(
             &mut out,
+            "sheprd_push_relay_rate_limited_total",
+            "counter",
+            "The same as sheprd_push_relay_limited_total, under the name the relay uses.",
+            "reason",
+            Limit::ALL,
+            Limit::label,
+            |limit| load(&self.limited, limit.index()),
+        );
+        series(
+            &mut out,
             "sheprd_push_relay_dashboard_logins_total",
             "counter",
             "Dashboard logins by outcome.",
@@ -357,13 +389,26 @@ impl Metrics {
             Login::label,
             |outcome| load(&self.logins, outcome.index()),
         );
-        let devices = self.devices().counts(now_s);
+        let (devices, by_platform) = {
+            let devices = self.devices();
+            (devices.counts(now_s), devices.by_platform())
+        };
         single(
             &mut out,
             "sheprd_push_relay_attested_devices",
             "gauge",
             "Distinct devices attested since the relay started.",
             devices.attested,
+        );
+        series(
+            &mut out,
+            "sheprd_push_relay_devices",
+            "gauge",
+            "Distinct devices attested since the relay started, by platform.",
+            "platform",
+            PushPlatform::ALL,
+            PushPlatform::label,
+            |platform| by_platform[platform.index()],
         );
         family(
             &mut out,
@@ -393,6 +438,8 @@ impl Metrics {
                 "sheprd_push_relay_device_events_skipped_total{{count=\"{count}\"}} {skipped}"
             );
         }
+        self.signals.render(&mut out);
+        out.push_str(&sheprd_relay::ops::process::Process::now().render());
         out
     }
 }

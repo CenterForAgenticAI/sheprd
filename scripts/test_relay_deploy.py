@@ -288,6 +288,13 @@ class ListenTokenTest(unittest.TestCase):
         with open(os.path.join(ROOT, "deploy", "relay", "compose.yml"), encoding="utf-8") as file:
             self.assertIn("env_file: .env", file.read())
 
+    def test_the_metrics_switch_is_the_operators_to_change(self) -> None:
+        env, _ = first_secrets(rendered(""))
+        self.assertIn("\nRELAY_METRICS_UNAUTHENTICATED=1\n", env)
+        # An `environment` entry would override the operator's .env.
+        with open(os.path.join(ROOT, "deploy", "relay", "compose.yml"), encoding="utf-8") as file:
+            self.assertNotRegex(file.read(), r"(?m)^\s*RELAY_METRICS_(UNAUTHENTICATED|TOKEN\w*):")
+
     def test_create_droplet_makes_a_token_unless_open(self) -> None:
         with open(CREATE_DROPLET, encoding="utf-8") as file:
             script = file.read()
