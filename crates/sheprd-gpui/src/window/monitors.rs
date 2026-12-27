@@ -53,6 +53,9 @@ impl SheprdWindow {
         if self.update_system_load() {
             self.load_changed(cx);
         }
+        // After the load, which it counts.
+        #[cfg(feature = "prometheus")]
+        self.poll_prometheus(cx);
     }
 
     pub(crate) fn load_changed(&self, cx: &mut Context<Self>) {
