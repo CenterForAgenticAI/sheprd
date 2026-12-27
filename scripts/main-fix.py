@@ -175,17 +175,19 @@ def closing_line(tokens, end, ends):
     return end
 
 
-def is_test(language, name, attributes, parameters):
+def is_test(language, name, attributes, signature):
     """Whether the runner calls this function; any other one is a helper."""
     marks = [item.replace(" ", "") for item in attributes]
     if language == "rs":
         return any(re.match(r"#\[(?:\w+::)*(?:test|rstest|test_case)\b", mark) for mark in marks)
     if any(re.match(r"@(?:\w+\.)*(?:Test|ParameterizedTest)\b", mark) for mark in marks):
         return True
-    return language == "swift" and name.startswith("test") and parameters == ["(", ")"]
+    # XCTest calls what takes and returns nothing.
+    return (language == "swift" and name.startswith("test") and signature[:2] == ["(", ")"]
+            and signature[2:] in (["{"], ["async"], ["throws"]))
 
 
-def helper(tokens, index, ends):
+def helper(tokens, index):
     """A whole function: its body in braces, or Kotlin's after an equals sign."""
     end = index
     while end < len(tokens) and tokens[end] not in ("{", "=", ";", "}"):
@@ -193,7 +195,9 @@ def helper(tokens, index, ends):
     if tokens[end:end + 1] == ["{"]:
         end = closing(tokens, end)
     elif tokens[end:end + 1] == ["="]:
-        end = closing_line(tokens, end, ends)
+        # To the next declaration: where the expression ends takes a parser.
+        while end < len(tokens) and tokens[end] not in ("fun", "class", "object", "@", "}"):
+            end = closing(tokens, end) if tokens[end] in "([{" else end + 1
     return joined(tokens[index:end])
 
 
@@ -239,8 +243,8 @@ def units(path, text):
         if token in ("fn", "func", "fun") and following[0] not in ("(", ""):
             function = following[0]
             found.append(("function", *attributes, function))
-            if not is_test(language, function, attributes, tokens[index + 2:index + 4]):
-                found.append(("helper", function, helper(tokens, index, ends)))
+            if not is_test(language, function, attributes, tokens[index + 2:index + 5]):
+                found.append(("helper", function, helper(tokens, index)))
             attributes = []
         elif token in (";", "{", "}"):
             found += [("attribute", item) for item in attributes]
