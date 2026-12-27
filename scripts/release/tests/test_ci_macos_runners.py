@@ -216,15 +216,6 @@ class MacosRunners(unittest.TestCase):
         for event in ("push", "merge_group"):
             self.assertEqual(macos_legs(context(event)), ["all", "default"])
 
-    def test_windows_arm64_waits_for_main_unless_asked_for(self):
-        for job in ("windows", "windows-native"):
-            text = re.search(r"^        exclude: (.+)$", JOBS[job], re.M)[1]
-            with self.subTest(job=job):
-                self.assertEqual(evaluate(text, context("pull_request")), [{"runner": "windows-11-arm"}])
-                for values in (context("pull_request", every="true"), context("push"),
-                               context("merge_group"), context("workflow_dispatch")):
-                    self.assertEqual(evaluate(text, values), [])
-
     def test_members_check_linux_on_arm64_and_others_on_x86_64(self):
         # A members' pull request runs Linux on ARM64, our own machines;
         # x86_64 waits for main and the merge queue.

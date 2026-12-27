@@ -45,6 +45,7 @@ mod web_edge;
 mod web_hub;
 #[cfg(feature = "client")]
 mod web_quic;
+mod windows;
 
 pub(crate) use crate::tests::{hello, public, sign, signing_key};
 use crate::{

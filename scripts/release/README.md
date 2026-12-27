@@ -235,8 +235,8 @@ validated `HERDR_RELEASE_VERSION` before packaging.
 
 The Windows targets are `x86_64-pc-windows-msvc` and
 `aarch64-pc-windows-msvc`, built natively on `windows-2025` and
-`windows-11-arm` after clippy, the protocol/client suites and the CLI tests pass
-there. `scripts/release/package-windows.py VERSION TARGET BINARY LAUNCHER
+`windows-11-arm`. CI runs clippy and the tests on `windows-2025` only; the ARM64
+build is smoke-tested and its installer installed here. `scripts/release/package-windows.py VERSION TARGET BINARY LAUNCHER
 OUTPUT_DIR THIRD_PARTY_NOTICES` (standard-library Python, since the runner has no
 zip tool) writes one `Sheprd-VERSION-TARGET.zip` per target with a same-named root
 containing `sheprd.exe`, the windowed `sheprd-launcher.exe` that the

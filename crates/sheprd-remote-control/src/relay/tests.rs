@@ -32,6 +32,7 @@ mod ios_vectors;
 mod labels;
 mod nearest;
 mod shared;
+mod socket;
 mod standby;
 mod tokens;
 

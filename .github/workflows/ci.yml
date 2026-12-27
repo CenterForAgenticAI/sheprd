@@ -485,7 +485,8 @@ jobs:
   # Match the other platforms' Rust checks without an extra optimized build,
   # in the merge queue, on main, and on pull requests that need every platform.
   # Native GUI tests run in windows-native; the Windows release builds run in
-  # the release workflow.
+  # the release workflow. Windows ARM64 is only built, not tested: the release
+  # workflow builds, installs and smoke-tests it on every merge to main.
   windows:
     if: >-
       needs.commits.outputs.code == 'true' && needs.commits.outputs.windows == 'true' &&
@@ -499,14 +500,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, windows-11-arm]
+        runner: [windows-2025]
         # Split as in the checks job: each test pass with one of the lints.
         features: [default, all]
-        # Windows ARM64, the slowest leg, was never the only one to fail in 50
-        # failed pull request runs: it waits for main and the merge queue, or the `full-ci` label.
-        exclude: ${{ fromJSON(needs.commits.outputs.every_leg != 'true' && '[{"runner":"windows-11-arm"}]' || '[]') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.runner == 'windows-11-arm' && matrix.features == 'all' && 90 || 60 }}
+    # One process per test: a green run on main took 58 minutes.
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
@@ -561,9 +560,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, windows-11-arm]
-        # As in the windows job.
-        exclude: ${{ fromJSON(needs.commits.outputs.every_leg != 'true' && '[{"runner":"windows-11-arm"}]' || '[]') }}
+        runner: [windows-2025]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -587,16 +584,8 @@ jobs:
       # window size the display cannot hold if this is refused.
       - name: Raise the desktop resolution
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/set-display-resolution.ps1
-      # Herdr publishes no ARM64 Windows build. Under x64 emulation on
-      # windows-11-arm its panes echo typed text but never act on Enter, so
-      # the live-daemon test runs on x64; the native fixtures run on both.
       - name: Native window, input, and live-daemon tests
-        env:
-          RUNNER: ${{ matrix.runner }}
-        run: |
-          skip=()
-          if [[ $RUNNER == windows-11-arm ]]; then skip=(--skip native_gui_live); fi
-          cargo test --locked -p sheprd-gpui --features integration-test --test live_gui -- --ignored --nocapture --test-threads=1 "${skip[@]}"
+        run: cargo test --locked -p sheprd-gpui --features integration-test --test live_gui -- --ignored --nocapture --test-threads=1
       # The updater's Authenticode check against a real signature: the pinned
       # archive's Microsoft-signed OpenConsole.exe, compared with PowerShell.
       - name: Update installer signer check

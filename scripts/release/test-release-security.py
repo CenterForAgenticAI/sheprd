@@ -126,7 +126,9 @@ class ReleaseTargets(unittest.TestCase):
         # longer runs the update manifest contract itself.
         self.assertIn("python3 -m unittest discover -s scripts -p 'test_*manifest.py' -v", jobs["source-checks"])
         windows = jobs["windows"]
-        self.assertIn("        runner: [windows-2025, windows-11-arm]\n", windows)
+        # The release workflow builds Windows ARM64; CI runs no tests there.
+        self.assertIn("        runner: [windows-2025]\n", windows)
+        self.assertNotIn("windows-11-arm", workflow)
         self.assertIn("    runs-on: ${{ matrix.runner }}\n", windows)
         # Each platform splits into a default-features and an all-features
         # leg that run side by side; every check runs in exactly one of them.
@@ -201,7 +203,7 @@ class ReleaseTargets(unittest.TestCase):
         # and their absence otherwise.
         native = jobs["windows-native"]
         self.assertIn("needs.commits.outputs.windows_native == 'true'", native)
-        self.assertIn("        runner: [windows-2025, windows-11-arm]\n", native)
+        self.assertIn("        runner: [windows-2025]\n", native)
         self.assertNotIn("secrets.", native)
         for command in ('python scripts/install-herdr-windows.py "$RUNNER_TEMP/herdr"',
                         "cargo test --locked -p sheprd-gpui --features integration-test --test live_gui -- --ignored",

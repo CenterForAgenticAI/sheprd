@@ -10,6 +10,7 @@
 
 pub mod access;
 mod allow;
+mod buffers;
 mod busy;
 mod census;
 mod guards;
@@ -38,6 +39,7 @@ use crate::{
     web_share::{AcmeValue, HostLabel, Zone},
     wire::{Key, MAX_DIAL_KEYS},
 };
+use buffers::Buffered;
 use busy::{BusyDials, BusyReason, log_milestone};
 use rates::PerAddress;
 use serde::Serialize;
@@ -147,18 +149,6 @@ struct State {
     /// Browsers' dials and sessions held against each route.
     web_on_route: Counts<RouteId>,
 }
-
-/// Bytes of window granted, in all and per caller.
-#[derive(Debug, Default)]
-struct Buffered {
-    blocks: Counts<IpAddr>,
-    sources: Counts<IpAddr>,
-    total: u64,
-}
-
-/// One public address may hold this share of `max_buffer`, and its wide
-/// block twice that, so one caller cannot spend everyone's.
-const BUFFER_SHARE: u64 = 16;
 
 impl State {
     /// Removes `route`'s listener, giving back its address's count.
@@ -395,48 +385,6 @@ impl Hub {
             Direction::FromListener => 1,
         };
         self.total[index].as_ref()
-    }
-
-    /// Takes `bytes` from the budget for what QUIC peers may have the relay
-    /// hold for `address`, or `None` when that would pass `max_buffer`, or
-    /// that address's or block's share of it. A private address, which
-    /// only a relay on a private network sees, has only the total.
-    pub fn reserve_buffer(self: &Arc<Self>, address: IpAddr, bytes: u64) -> Option<Buffer> {
-        let max = self.limits.max_buffer;
-        let counted = (!crate::guard::exempt(address)).then_some(address);
-        let amount = usize::try_from(bytes).ok()?;
-        let mut state = self.state();
-        let buffer = &mut state.buffer;
-        if buffer.total.saturating_add(bytes) > max {
-            return None;
-        }
-        if let Some(address) = counted {
-            let (source, block) = (source_key(address), crate::guard::wide_key(address));
-            let share = usize::try_from(max / BUFFER_SHARE).unwrap_or(usize::MAX);
-            if buffer.sources.get(&source).saturating_add(amount) > share
-                || buffer.blocks.get(&block).saturating_add(amount) > share.saturating_mul(2)
-            {
-                return None;
-            }
-            buffer.sources.add_by(source, amount);
-            buffer.blocks.add_by(block, amount);
-        }
-        buffer.total += bytes;
-        drop(state);
-        Some(Buffer::new(Arc::clone(self), counted, bytes))
-    }
-
-    /// Gives back what [`Hub::reserve_buffer`] took.
-    fn release_buffer(&self, counted: Option<IpAddr>, bytes: u64) {
-        let mut state = self.state();
-        let buffer = &mut state.buffer;
-        buffer.total = buffer.total.saturating_sub(bytes);
-        if let (Some(address), Ok(amount)) = (counted, usize::try_from(bytes)) {
-            buffer.sources.remove_by(&source_key(address), amount);
-            buffer
-                .blocks
-                .remove_by(&crate::guard::wide_key(address), amount);
-        }
     }
 
     /// Takes a connection slot for `address`, or says which limit is full.
