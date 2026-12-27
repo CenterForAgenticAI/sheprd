@@ -27,5 +27,8 @@ chat-board-proof-stale = 마지막 검사 이후 수정됨
 chat-board-thinking = 생각하는 중
 chat-board-asks-in-chat = 채팅에서 답변해야 합니다
 chat-board-merge = 병합…
+# Asks a chat whose checks do not cover its code to run them, or fix them.
+chat-board-send-back = 돌려보내기
+chat-board-sending-back = 보내는 중…
 chat-board-open = 채팅 열기
 chat-board-from = { $chat }에서 시작

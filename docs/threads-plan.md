@@ -188,8 +188,8 @@ Each phase is its own pull request.
 
 ## Not in scope
 
-- Moving a thread between hosts. Teleport already moves the worktree and
-  its agents; carrying thread records with it is a follow-up there.
+- Moving a thread between hosts. Teleport does that, with the worktree
+  ([session continuity](teleport-sessions.md#sheprd-chats)).
 - Picking the model by plan usage (separate from picking the agent).
 - An LLM-written summary as the handoff.
 

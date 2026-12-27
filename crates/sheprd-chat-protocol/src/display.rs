@@ -78,6 +78,15 @@ impl TurnSummary {
     }
 }
 
+/// `text` without the code ticks an agent often wraps a command in.
+pub fn unticked(text: &str) -> &str {
+    let text = text.trim();
+    text.strip_prefix('`')
+        .and_then(|inner| inner.strip_suffix('`'))
+        .filter(|inner| !inner.contains('`'))
+        .unwrap_or(text)
+}
+
 /// Agents such as Claude wrap pasted text in a `<pasted_content id="…">`
 /// envelope, which reaches logs, titles, and replayed prompts. Shown, the
 /// text is what was pasted: `text` without a leading envelope, `text` itself

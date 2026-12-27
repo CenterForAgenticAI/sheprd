@@ -40,6 +40,9 @@ chat-board-proof-stale = edited since its last check
 chat-board-thinking = thinking
 chat-board-asks-in-chat = Asks something to answer in its chat
 chat-board-merge = Merge…
+# Asks a chat whose checks do not cover its code to run them, or fix them.
+chat-board-send-back = Send back
+chat-board-sending-back = Sending…
 chat-board-open = Open chat
 # $chat is the name of the chat that started this one.
 chat-board-from = from { $chat }

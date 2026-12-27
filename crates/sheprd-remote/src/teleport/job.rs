@@ -2,7 +2,7 @@
 //! find destinations, review what will move, and move it.
 
 use super::{
-    core, credentials,
+    chat, core, credentials,
     error::{Error, Result, Step},
     git,
     host::Host,
@@ -207,6 +207,7 @@ pub fn run(
     // Both backends are checked before
     // anything changes, so a refusal leaves nothing behind on either host.
     confirm::sessions(from, review, cancelled)?;
+    confirm::chats(&source.place, review, &confirm::Copied::new(), cancelled)?;
 
     // The repository comes first: if it cannot be put on the destination,
     // nothing on the source has been touched.
@@ -323,11 +324,20 @@ pub fn run(
     // alive until their destination has acknowledged the resume and the app
     // has durably recorded its arrival.
     confirm::sessions(from, review, cancelled)?;
+    let copied = confirm::chats(&source.place, review, &confirm::Copied::new(), cancelled)?;
 
     report(Step::Sessions);
     let mut launches = Vec::new();
     for (plan, target) in review.panes().zip(&panes) {
         let mut resume = None;
+        let route = Route {
+            environment: None,
+            source: from,
+            destination: to,
+            from: &review.checkout,
+            to: &landing.checkout,
+            cwd: &target.cwd,
+        };
         let line = match &plan.action {
             Action::Shell | Action::Missing(_) => None,
             Action::Resume(agent) => {
@@ -344,11 +354,7 @@ pub fn run(
                 )?;
                 let route = Route {
                     environment: Some(&environment),
-                    source: from,
-                    destination: to,
-                    from: &review.checkout,
-                    to: &landing.checkout,
-                    cwd: &target.cwd,
+                    ..route
                 };
                 let reference = move_session(*agent, session, &route, cancelled)?;
                 let argv = environment.resume(
@@ -358,8 +364,26 @@ pub fn run(
                     &review.checkout,
                     &landing.checkout,
                 );
-                resume = Some(acknowledge::Resume::new(*agent, reference));
+                resume = Some(Resumed::Session(acknowledge::Resume::new(
+                    *agent, reference,
+                )));
                 Some(argv)
+            }
+            Action::ResumeChat(_) => {
+                let Work::Chat(chat) = &plan.work else {
+                    continue;
+                };
+                let there = &destination.place;
+                let argv = chat::carry(chat, &source.place, there, &route, cancelled)?;
+                resume = Some(Resumed::Chat(chat));
+                Some(argv)
+            }
+            Action::NewChat(_) => {
+                let Work::Chat(chat) = &plan.work else {
+                    continue;
+                };
+                let there = &destination.place;
+                Some(chat::start(chat, there, route.from, route.to, cancelled)?)
             }
             Action::Handoff { note, to: agent } => {
                 let note = format!("{}/{note}", landing.checkout);
@@ -409,12 +433,20 @@ pub fn run(
             )?,
             _ => terminals::type_line(to, &target.pane_id, &line, cancelled)?,
         }
-        if let Some(resume) = resume {
-            acknowledge::wait(to, target, &resume, &destination.place.label, cancelled)?;
+        let there = &destination.place;
+        match resume {
+            Some(Resumed::Session(resume)) => {
+                acknowledge::wait(to, target, &resume, &there.label, cancelled)?;
+            }
+            Some(Resumed::Chat(chat)) => {
+                chat::wait(there, target.generation, &target.pane_id, chat, cancelled)?;
+            }
+            None => {}
         }
     }
 
     confirm::sessions(from, review, cancelled)?;
+    confirm::chats(&source.place, review, &copied, cancelled)?;
     if cancelled.load(Ordering::Acquire) {
         return Err(Error::Cancelled);
     }
@@ -442,6 +474,8 @@ pub fn run(
         }
     }
     match confirm::sessions(from, review, &finish)
+        .and_then(|()| confirm::chats(&source.place, review, &copied, &finish))
+        .map(drop)
         .and_then(|()| retire(source, review, &finish))
         .and_then(|()| terminals::stop(from, &core::ids(&source.core_tabs), &finish))
     {
@@ -535,6 +569,12 @@ pub(super) fn open_workspace(
     }
     let opened: WorkspaceCreated = to.herdr(Step::Open, &args, cancelled)?;
     Ok(opened.workspace.workspace_id)
+}
+
+/// What a started pane must show before the source may stop.
+enum Resumed<'a> {
+    Session(acknowledge::Resume),
+    Chat(&'a chat::Chat),
 }
 
 /// A destination pane standing in for a source pane: a Herdr 1 pane, or a

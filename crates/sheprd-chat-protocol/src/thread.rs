@@ -14,6 +14,7 @@ pub mod file;
 mod index;
 pub mod page;
 pub mod read;
+pub mod transfer;
 
 pub use error::Error;
 pub use page::{

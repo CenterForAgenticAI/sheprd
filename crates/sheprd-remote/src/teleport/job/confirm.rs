@@ -4,6 +4,39 @@
 
 use super::*;
 use crate::teleport::snapshot::SnapshotResult;
+use sheprd_chat_protocol::EntryId;
+
+/// The newest entry of each chat, by pane, when its history was copied.
+pub(super) type Copied = HashMap<String, Option<EntryId>>;
+
+/// Each chat still in its pane, idle, with nothing said since it was
+/// `copied`. Returns what [`Copied`] takes for the chats of this moment.
+pub(super) fn chats(
+    place: &Place,
+    review: &Review,
+    copied: &Copied,
+    cancelled: &AtomicBool,
+) -> Result<Copied> {
+    let mut found = Copied::new();
+    for tab in &review.tabs {
+        for pane in &tab.panes {
+            let Work::Chat(expected) = &pane.work else {
+                continue;
+            };
+            let id = &pane.pane_id;
+            let last = chat::confirm(
+                place,
+                tab.generation,
+                id,
+                expected,
+                copied.get(id).copied(),
+                cancelled,
+            )?;
+            found.insert(id.clone(), last);
+        }
+    }
+    Ok(found)
+}
 
 pub(super) fn sessions(host: &Host, review: &Review, cancelled: &AtomicBool) -> Result<()> {
     // Herdr 1's panes, then the app's terminals, read by the backend that

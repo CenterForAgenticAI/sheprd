@@ -119,6 +119,9 @@ pub enum Error {
     ArgumentsJoined { program: String, host: String },
     #[error(transparent)]
     Arrival(#[from] super::arrival::Error),
+    /// No `sheprd-acp` there can export or import a chat's thread.
+    #[error("Sheprd on {host} is missing or too old to move a chat; update it there first")]
+    ChatProgramMissing { host: String },
     /// The destination opens new workspaces in Herdr 2, whose core did not
     /// answer there.
     #[error("Herdr 2 is not running on {host}, where the work would open")]

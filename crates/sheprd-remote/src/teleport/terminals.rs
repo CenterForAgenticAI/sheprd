@@ -29,6 +29,22 @@ pub(super) fn tab_backend(panes: &Panes) -> TerminalBackend {
         .map_or(TerminalBackend::Core, |id| TerminalBackend::owner(id))
 }
 
+/// Each of `ids` as its backend reports it, without looking for agent
+/// sessions. A terminal its backend no longer knows is left out.
+pub(super) fn list(
+    host: &Host,
+    ids: &[String],
+    cancelled: &AtomicBool,
+) -> Result<HashMap<String, Terminal>> {
+    let (in_tmux, in_core): (Vec<String>, Vec<String>) = ids
+        .iter()
+        .cloned()
+        .partition(|id| backend(id) == TerminalBackend::Tmux);
+    let mut found = core::terminals(host, &in_core, cancelled)?;
+    found.extend(tmux::terminals(host, &in_tmux, cancelled)?);
+    Ok(found)
+}
+
 /// Each of `ids` as its backend reports it, and the agent sessions found in
 /// them. A terminal its backend no longer knows is left out.
 pub(super) fn read(

@@ -7,6 +7,7 @@
 //! moves, into an existing home-relative directory on the destination.
 
 use super::{
+    chat,
     error::{Error, Step},
     git,
     job::{self, Destination, HostRepositories, Keeping, Place, Repository, Source, plan},
@@ -19,6 +20,8 @@ use super::{
     snapshot::{SnapshotResult, TabCreated, WorktreeCreated},
     warning::Warning,
 };
+use sheprd_backend::TerminalBackend;
+use sheprd_chat_protocol::EntryId;
 use sheprd_client::shell_quote;
 use std::{collections::HashMap, io::Seek, sync::atomic::AtomicBool};
 
@@ -167,7 +170,7 @@ fn review_repository(
         branch: None,
         tab_labels: HashMap::new(),
         core_tabs: Vec::new(),
-        terminals: sheprd_backend::TerminalBackend::Herdr,
+        terminals: TerminalBackend::Herdr,
     };
     let candidate = job::resolve(&source, hosts, cancelled)?;
     // Only a repository sharing a remote is the same project; a name alone
@@ -211,7 +214,13 @@ fn review_repository(
     {
         return Err(Error::OutsideCheckout { path: cwd.clone() });
     }
-    let work = Work::classify(pane, &process);
+    let work = match chat::in_pane(&origin.place, pane, &process, cancelled)? {
+        Some((chat, _)) => {
+            chat::program(&destination.place, Step::Review, cancelled)?;
+            Work::Chat(Box::new(chat))
+        }
+        None => Work::classify(pane, &process),
+    };
     let mut programs: Vec<&str> = AgentKind::FALLBACKS.iter().map(|k| k.binary()).collect();
     programs.extend(work.program());
     programs.sort_unstable();
@@ -343,6 +352,8 @@ fn run_repository(
     let to = &review.destination.host;
     let key = &review.repository.key;
     let mut warnings = Vec::new();
+    // A chat must be idle, and stay so until its history is copied.
+    let last = confirm_chat(origin, review, None, cancelled)?;
 
     // The note is written into the source checkout first, so it travels with
     // the uncommitted changes.
@@ -414,7 +425,7 @@ fn run_repository(
         Landing::Worktree { branch } => into_worktree(
             review,
             branch.as_deref(),
-            from,
+            &origin.place,
             &reference,
             &mut warnings,
             &mut report,
@@ -427,7 +438,7 @@ fn run_repository(
             fast_forward,
         } => into_space(
             review,
-            from,
+            &origin.place,
             &Space {
                 workspace_id,
                 checkout,
@@ -449,8 +460,11 @@ fn run_repository(
     };
 
     // The work runs on the destination now; a source pane that will not
-    // close is only worth a warning.
-    retire(origin, &mut warnings, &mut report);
+    // close, or a chat that went on here meanwhile, is only worth a warning.
+    match confirm_chat(origin, review, last, &AtomicBool::new(false)) {
+        Ok(_) => retire(origin, &mut warnings, &mut report),
+        Err(source) => warnings.push(Warning::SourcePaneOpen { source }),
+    }
 
     Ok(Carried {
         endpoint_id: review.destination.endpoint_id.clone(),
@@ -458,6 +472,21 @@ fn run_repository(
         pane_id,
         warnings,
     })
+}
+
+/// The newest entry of the pane's chat, which must be idle and, given `last`,
+/// have none newer; `None` when the pane runs no chat.
+fn confirm_chat(
+    origin: &Origin,
+    review: &RepositoryReview,
+    last: Option<Option<EntryId>>,
+    cancelled: &AtomicBool,
+) -> Result<Option<Option<EntryId>>> {
+    let Work::Chat(chat) = &review.work else {
+        return Ok(None);
+    };
+    let (place, pane) = (&origin.place, &origin.pane_id);
+    chat::confirm(place, TerminalBackend::Herdr, pane, chat, last, cancelled).map(Some)
 }
 
 fn retire(origin: &Origin, warnings: &mut Vec<Warning>, report: &mut impl FnMut(Step)) {
@@ -477,7 +506,7 @@ fn retire(origin: &Origin, warnings: &mut Vec<Warning>, report: &mut impl FnMut(
 fn into_worktree(
     review: &RepositoryReview,
     branch: Option<&str>,
-    from: &super::Host,
+    from: &Place,
     reference: &str,
     warnings: &mut Vec<Warning>,
     report: &mut impl FnMut(Step),
@@ -524,7 +553,7 @@ struct Space<'a> {
 #[allow(clippy::too_many_arguments)]
 fn into_space(
     review: &RepositoryReview,
-    from: &super::Host,
+    from: &Place,
     space: &Space<'_>,
     reference: &str,
     warnings: &mut Vec<Warning>,
@@ -579,7 +608,7 @@ fn into_space(
 /// `pane`, a fresh shell in `path`, from the pane's own subdirectory.
 fn launch(
     review: &RepositoryReview,
-    from: &super::Host,
+    from: &Place,
     path: &str,
     pane: &str,
     warnings: &mut Vec<Warning>,
@@ -602,10 +631,16 @@ fn launch(
         (None, None) => return Ok(()),
     };
     report(Step::Launch);
-    review
-        .destination
+    let there = &review.destination;
+    there
         .host
-        .herdr_ok(Step::Launch, &["pane", "run", pane, &line], cancelled)
+        .herdr_ok(Step::Launch, &["pane", "run", pane, &line], cancelled)?;
+    match (&review.action, &review.work) {
+        (Action::ResumeChat(_), Work::Chat(chat)) => {
+            chat::wait(there, TerminalBackend::Herdr, pane, chat, cancelled)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// A worktree on the destination at the source's HEAD: on the source's
@@ -652,11 +687,24 @@ fn create_worktree(
 /// has one.
 fn destination_argv(
     review: &RepositoryReview,
-    from: &super::Host,
+    from: &Place,
     path: &str,
     warnings: &mut Vec<Warning>,
     cancelled: &AtomicBool,
 ) -> Result<Option<Vec<String>>> {
+    let cwd = review
+        .cwd
+        .as_deref()
+        .and_then(|cwd| remap(cwd, &review.checkout, path))
+        .unwrap_or_else(|| path.to_owned());
+    let route = Route {
+        environment: None,
+        source: &from.host,
+        destination: &review.destination.host,
+        from: &review.checkout,
+        to: path,
+        cwd: &cwd,
+    };
     Ok(match &review.action {
         Action::Shell => None,
         Action::Missing(program) => {
@@ -669,19 +717,6 @@ fn destination_argv(
         Action::Resume(agent) => {
             let Work::Session { session, flags, .. } = &review.work else {
                 return Ok(None);
-            };
-            let cwd = review
-                .cwd
-                .as_deref()
-                .and_then(|cwd| remap(cwd, &review.checkout, path))
-                .unwrap_or_else(|| path.to_owned());
-            let route = Route {
-                environment: None,
-                source: from,
-                destination: &review.destination.host,
-                from: &review.checkout,
-                to: path,
-                cwd: &cwd,
             };
             Some(
                 match resume_session(*agent, session, flags, &route, cancelled) {
@@ -697,6 +732,26 @@ fn destination_argv(
                 },
             )
         }
+        Action::ResumeChat(_) => match &review.work {
+            Work::Chat(chat) => Some(chat::carry(
+                chat,
+                from,
+                &review.destination,
+                &route,
+                cancelled,
+            )?),
+            _ => None,
+        },
+        Action::NewChat(_) => match &review.work {
+            Work::Chat(chat) => Some(chat::start(
+                chat,
+                &review.destination,
+                route.from,
+                route.to,
+                cancelled,
+            )?),
+            _ => None,
+        },
         Action::Handoff { note, to: agent } => {
             let note = format!("{path}/{note}");
             Some(agent.start_argv(Some(&handoff_resume_prompt(&note))))

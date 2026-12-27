@@ -5,7 +5,7 @@ fn standing(status: Status, proof: &Proof, merged: bool) -> Standing {
         status,
         ..Transcript::default()
     };
-    Standing::of(&transcript, proof, merged)
+    Standing::unchecked(&transcript, merged).unwrap_or_else(|| Standing::checked(proof.verdict()))
 }
 
 #[test]

@@ -26,6 +26,7 @@ fn pane(agent: Option<&str>, session: Option<AgentSession>) -> Pane {
         agent: agent.map(Into::into),
         agent_session: session,
         status: super::super::snapshot::PaneStatus::Idle,
+        tokens: Default::default(),
     }
 }
 
@@ -160,6 +161,16 @@ fn paths_move_only_at_boundaries() {
     assert_eq!(
         rewrite_paths(text, "/w/feat", "/home/u/feat"),
         br#"{"cwd":"/home/u/feat","file":"/home/u/feat/a.rs","other":"/w/feature","x":"/w/feat.bak"}"#
+    );
+}
+
+#[test]
+fn paths_in_json_keep_it_readable() {
+    let (from, to) = (r#"/w/"a"\b"#, r#"/h/say "hi"\now"#);
+    let line = |path: &str| serde_json::json!({"text": format!("edited {path}/x.rs")}).to_string();
+    assert_eq!(
+        String::from_utf8(rewrite_json_paths(line(from).as_bytes(), from, to)).unwrap(),
+        line(to)
     );
 }
 

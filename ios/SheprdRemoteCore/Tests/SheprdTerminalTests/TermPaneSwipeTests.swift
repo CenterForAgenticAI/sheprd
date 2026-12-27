@@ -64,6 +64,14 @@ struct TermPaneSwipeTests {
         }
     }
 
+    @Test func aPaneWithNoNameOrABlankOneGoesByItsNumber() throws {
+        var tab = try #require(try tabs([["a", "b", "c", "d"]]).first)
+        tab.panes[1].label = ""
+        tab.panes[2].label = " \n"
+        tab.panes[3].label = "logs"
+        #expect(tab.panes.indices.map(tab.paneName) == ["Pane 1", "Pane 2", "Pane 3", "logs"])
+    }
+
     @Test func neighborsAreTheTabsPanesThenTheTabsBesideIt() throws {
         let tabs = try tabs([["a"], ["b", "c", "d"], ["e"]])
         let middle = TermPaneNeighbors(of: "c", in: tabs)
