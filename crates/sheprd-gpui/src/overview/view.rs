@@ -113,7 +113,18 @@ impl SheprdWindow {
         let active_filter = self.overview.status_filter;
         let all_count = base.active_count();
         let needs_count = base.count_status(StatusFilter::Needs);
-        let ready_count = base.count_status(StatusFilter::Ready);
+        // The board lists merged work in a column of its own.
+        let merged = if self.overview.board {
+            let rows = base.board_active();
+            rows.iter()
+                .filter(|row| row.state == State::Done && self.overview_merged(row))
+                .count()
+        } else {
+            0
+        };
+        let ready_count = base
+            .count_status(StatusFilter::Ready)
+            .saturating_sub(merged);
         let working_count = base.count_status(StatusFilter::Working);
         let idle_count = base.count_status(StatusFilter::Idle);
 

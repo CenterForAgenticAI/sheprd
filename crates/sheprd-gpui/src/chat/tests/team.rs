@@ -1,0 +1,196 @@
+//! The chats a chat started: found by their creator, counted over its
+//! composer, answered from there, and drawn in the rail's Board.
+
+use super::overlay::open;
+use crate::{
+    SheprdWindow,
+    chat::{Error, Route, Surface, Target, rail_tabs::Front, team::Standing},
+};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use sheprd_chat_protocol::{
+    Cursor, EndpointId, Permission, PermissionId, PermissionKind, PermissionOption, PlanEntry,
+    PlanStatus, ServerMessage, Status, Transcript,
+};
+use sheprd_client::ConnectTarget;
+
+const PARENT: &str = "w1:p1";
+
+fn target(id: &str) -> Target {
+    Target {
+        endpoint: EndpointId::random(),
+        existing: None,
+        pane_id: id.into(),
+        route: Route::Local,
+        surface: Surface::Herdr,
+    }
+}
+
+fn hold(view: &mut SheprdWindow, pane: &str, transcript: Transcript) {
+    let chat = view.chats.pane_mut(pane).unwrap();
+    chat.session.receive(super::welcome()).unwrap();
+    chat.session
+        .receive(ServerMessage::Snapshot {
+            cursor: Cursor::new_epoch(),
+            transcript: Box::new(transcript),
+        })
+        .unwrap();
+}
+
+fn idle() -> Transcript {
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![super::agent(1, "Done.")];
+    transcript
+}
+
+/// A parent, a chat of its that asks, a quiet one, and a stranger.
+fn family(cx: &mut TestAppContext) -> (Entity<SheprdWindow>, impl Sized, &mut VisualTestContext) {
+    let (view, peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, cx| {
+        let parent = target(PARENT);
+        let creator = parent.endpoint.chat_target();
+        view.chats.reconcile(
+            vec![parent, target("asks"), target("quiet"), target("stranger")],
+            std::time::Instant::now(),
+            &mut |_, _, _| Err(Error::Closed),
+        );
+        let mut lead = idle();
+        lead.plan = vec![PlanEntry {
+            content: "Publish it".into(),
+            priority: Default::default(),
+            status: PlanStatus::Pending,
+        }];
+        hold(view, PARENT, lead);
+        hold(view, "stranger", idle());
+        let child = Transcript {
+            creator: Some(creator),
+            ..idle()
+        };
+        hold(view, "quiet", child.clone());
+        hold(
+            view,
+            "asks",
+            Transcript {
+                permissions: vec![Permission {
+                    call_id: None,
+                    guest: None,
+                    id: PermissionId(1),
+                    options: vec![PermissionOption {
+                        id: "both".into(),
+                        kind: PermissionKind::AllowOnce,
+                        name: "Keep both".into(),
+                    }],
+                    question: None,
+                    title: "Keep both?".into(),
+                }],
+                ..child
+            },
+        );
+        cx.notify();
+    });
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    draw(cx);
+    (view, peer, cx)
+}
+
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+}
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let Some(bounds) = cx.debug_bounds(selector) else {
+        panic!("{selector} is not drawn");
+    };
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    draw(cx);
+}
+
+#[gpui::test]
+fn a_chat_lists_the_ones_it_started_most_urgent_first(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    view.update(cx, |view, cx| {
+        let standings = |pane: &str| {
+            view.chat_team(view.chats.pane(pane).unwrap(), cx)
+                .iter()
+                .map(|member| (member.chat.target.pane_id.clone(), member.standing))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            standings(PARENT),
+            [
+                ("asks".to_owned(), Standing::Asks),
+                ("quiet".to_owned(), Standing::Done)
+            ]
+        );
+        assert!(standings("asks").is_empty());
+    });
+}
+
+#[gpui::test]
+fn the_strip_opens_its_rows_and_gives_way_to_the_board(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    assert!(cx.debug_bounds("chat-team-head").is_some());
+    assert!(cx.debug_bounds("chat-team-row-asks").is_none(), "folded");
+    view.update(cx, |view, cx| {
+        let chat = view.chats.pane_mut(PARENT).unwrap();
+        chat.team.strip.set(true, crate::motion::now(), true);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-team-row-asks").is_some());
+    assert!(
+        cx.debug_bounds("chat-team-answer-strip-0-asks").is_some(),
+        "answered without leaving the chat"
+    );
+
+    click(cx, "chat-team-board");
+    view.update(cx, |view, _| {
+        let tabs = &view.chats.pane(PARENT).unwrap().rail_state.tabs;
+        assert_eq!(tabs.front, Front::Board);
+    });
+    assert!(cx.debug_bounds("chat-board").is_some());
+    assert!(cx.debug_bounds("chat-board-card-asks").is_some());
+    assert!(cx.debug_bounds("chat-board-card-stranger").is_none());
+    assert!(cx.debug_bounds("chat-team").is_none(), "said once");
+}
+
+#[gpui::test]
+fn a_press_on_a_question_that_just_came_up_is_not_an_answer(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    view.update(cx, |view, cx| view.show_chat_board(PARENT, cx));
+    draw(cx);
+    let given = |view: &Entity<SheprdWindow>, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            let chat = view.chats.pane("asks").unwrap();
+            let request = crate::agent_answers::Request::of(chat).unwrap();
+            crate::agent_answers::Outbox::given(&request, cx).is_some()
+        })
+    };
+    click(cx, "chat-team-answer-board-0-asks");
+    assert!(!given(&view, cx));
+    view.update(cx, |view, _| {
+        let chat = view.chats.pane("asks").unwrap();
+        chat.team.settle();
+    });
+    click(cx, "chat-team-answer-board-0-asks");
+    assert!(given(&view, cx));
+    assert!(cx.debug_bounds("chat-team-undo-board-asks").is_some());
+}
+
+#[gpui::test]
+fn the_board_gives_way_to_the_context_without_chats(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    view.update(cx, |view, cx| view.show_chat_board(PARENT, cx));
+    view.update(cx, |view, cx| {
+        let parent = view.chats.pane(PARENT).unwrap().target.clone();
+        view.chats
+            .reconcile(vec![parent], std::time::Instant::now(), &mut |_, _, _| {
+                Err(Error::Closed)
+            });
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-board").is_none());
+    assert!(cx.debug_bounds("chat-rail-tab-board").is_none());
+    assert!(cx.debug_bounds("chat-rail-tab-context").is_some());
+}

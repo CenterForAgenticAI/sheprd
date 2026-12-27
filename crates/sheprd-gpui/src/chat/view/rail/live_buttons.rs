@@ -74,7 +74,7 @@ impl SheprdWindow {
 
     /// How merge button `id` of chat `pane`, which merges `url`, shows now,
     /// and its label.
-    pub(super) fn rail_merge_button(
+    pub(in crate::chat::view) fn rail_merge_button(
         &self,
         pane: &str,
         id: &str,

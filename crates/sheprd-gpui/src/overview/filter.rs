@@ -195,7 +195,10 @@ impl SheprdWindow {
     /// order when Board is active, otherwise List order for `group_by`.
     pub(super) fn overview_displayed_active<'a>(&self, sections: &'a Sections) -> Vec<&'a Row> {
         if self.overview.board {
-            sections.board_active()
+            // As the board shows them: merged work in a column of its own.
+            let mut rows = sections.board_active();
+            rows.sort_by_key(|row| self.overview_merged(row));
+            rows
         } else {
             sections.displayed_active(self.overview.group_by, self.overview.idle_open)
         }

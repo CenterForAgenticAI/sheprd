@@ -57,6 +57,7 @@ pub(super) mod sign_in;
 mod spoken;
 mod suggestions;
 mod summary;
+pub(crate) mod team;
 mod text;
 mod tool_pane;
 mod uploads;
@@ -549,6 +550,10 @@ impl SheprdWindow {
                             .children(
                                 self.render_chat_permissions(chat, cx)
                                     .into_iter()
+                                    .map(|content| self.chat_column(content)),
+                            )
+                            .children(
+                                self.render_chat_team(chat, rail_shows, cx)
                                     .map(|content| self.chat_column(content)),
                             )
                             .children(
