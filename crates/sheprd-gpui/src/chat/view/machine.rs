@@ -194,13 +194,14 @@ impl SheprdWindow {
                     let Some(watch) = open_watch(&pane, cx) else {
                         return false;
                     };
-                    if watch.remote.is_some()
-                        || watch.cadence.mode == StreamMode::Paused
-                        || !view.viewer_drawn(Some(watch.drawn))
-                    {
+                    if watch.remote.is_some() || watch.cadence.mode == StreamMode::Paused {
                         return false;
                     }
                     let name = watch.machine.clone();
+                    if !view.viewer_drawn(Some(watch.drawn)) {
+                        stream::unsubscribe(&id, &name, cx);
+                        return false;
+                    }
                     let previous = watch.stream_idle;
                     let Some(idle) = stream::renew(&id, &name, STREAM_LEASE_TTL, cx) else {
                         return false;
@@ -586,7 +587,8 @@ impl SheprdWindow {
                 let step = this.update(cx, |view, cx| {
                     let watches = cx.default_global::<ChatMachineWatches>();
                     let watch = watches.0.get_mut(&pane_id)?;
-                    if !watch.open
+                    if !view.window_visible
+                        || !watch.open
                         || watch.cadence.mode == StreamMode::Paused
                         || (watch.drawn.elapsed() > visibility_timeout
                             && !view.viewer_drawn(Some(watch.drawn)))

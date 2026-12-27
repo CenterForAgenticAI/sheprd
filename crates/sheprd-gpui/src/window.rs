@@ -139,6 +139,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) _space_progress: Subscription,
     /// Clears `chrome_region` when the terminal takes focus back.
     pub(crate) _terminal_focus: Subscription,
+    pub(crate) _visibility: Subscription,
     /// Lists again the tabs carried off to a window that closed.
     pub(crate) _window_closed: Subscription,
     /// Another window may edit a note this one shows.
@@ -594,6 +595,7 @@ pub(crate) struct SheprdWindow {
     /// Tells a sleep from the clocks, so connections are checked on waking.
     pub(crate) wake: endpoint::WakeClock,
     pub(crate) wheel: WheelAccumulator,
+    pub(crate) window_visible: bool,
     /// A press on a workspace row that may lift it for reordering.
     pub(crate) workspace_drag: Option<sidebar::WorkspaceDrag>,
     /// Cached worktree task context files (`herdr/context.json`) for checkouts

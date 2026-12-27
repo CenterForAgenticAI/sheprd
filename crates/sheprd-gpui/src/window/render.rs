@@ -62,7 +62,8 @@ impl SheprdWindow {
     /// Replaying a cached body preserves its viewers. A newer render that
     /// did not visit a viewer means it was scrolled away or closed.
     pub(crate) fn viewer_drawn(&self, drawn: Option<std::time::Instant>) -> bool {
-        drawn.is_some_and(|at| self.last_body_render.is_none_or(|render| at >= render))
+        self.window_visible
+            && drawn.is_some_and(|at| self.last_body_render.is_none_or(|render| at >= render))
     }
 
     fn render_contents(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {

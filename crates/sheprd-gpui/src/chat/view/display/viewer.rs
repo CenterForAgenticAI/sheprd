@@ -136,7 +136,7 @@ impl SheprdWindow {
         let recorder = watch(&pane_id, cx)?.recorder.clone();
         let mut source = None;
         let mut idle = false;
-        if mode != StreamMode::Paused && active.online {
+        if self.window_visible && mode != StreamMode::Paused && active.online {
             self.ensure_display_lease_timer(&pane_id, cx);
             let (snap, detected_backend) = stream::subscribe(
                 &viewer_id(&pane_id),

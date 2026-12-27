@@ -187,6 +187,30 @@ fn a_cached_body_keeps_a_viewer_until_a_render_omits_it(cx: &mut TestAppContext)
     assert!(!main.read_with(cx, |view, _| view.viewer_drawn(None)));
 }
 
+#[gpui::test]
+fn a_hidden_window_suspends_cached_viewers_and_redraws_on_return(cx: &mut TestAppContext) {
+    let (main, cx) = hosted(Region::Worktrees, cx);
+    let drawn = std::time::Instant::now();
+    let current =
+        |cx: &mut VisualTestContext| main.read_with(cx, |view, _| view.viewer_drawn(Some(drawn)));
+    assert!(current(cx));
+    let before = cx.update(|_, cx| Counters::get(cx, "render.body"));
+    cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+    assert!(!current(cx));
+    assert_eq!(cx.update(|_, cx| Counters::get(cx, "render.body")), before);
+
+    cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+    renders(cx);
+    assert!(cx.update(|_, cx| Counters::get(cx, "render.body")) > before);
+    assert!(
+        !current(cx),
+        "a stale viewer cannot resume unless it is drawn again"
+    );
+    assert!(main.read_with(cx, |view, _| {
+        view.viewer_drawn(Some(std::time::Instant::now()))
+    }));
+}
+
 /// A hosted SVG spinner stays in its cached region across frames.
 #[gpui::test]
 fn hosted_spinners_stay_in_their_cached_region(cx: &mut TestAppContext) {
