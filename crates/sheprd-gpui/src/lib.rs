@@ -170,6 +170,7 @@ mod project_activity;
 mod project_size;
 mod pull_request;
 mod px0;
+mod redraw;
 mod relay_sharing;
 mod release_notes;
 mod remote;

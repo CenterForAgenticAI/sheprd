@@ -207,7 +207,8 @@ impl MarkLayer {
 }
 
 impl Render for MarkLayer {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::count(cx, "render.marks");
         #[cfg(test)]
         {
             self.renders += 1;

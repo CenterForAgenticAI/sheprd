@@ -36,6 +36,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let bound = self.chat_bound_machine(chat, cx)?;
+        crate::redraw::count(cx, "render.machine_viewer");
         let pane_id = chat.target.pane_id.clone();
         let host_id = bound.remote.as_ref().map(|(id, _)| id.as_str());
         let recent_action = live::last_action(&bound.name, host_id, cx);
@@ -100,10 +101,12 @@ impl SheprdWindow {
                 &bound.name,
                 recorder.spec(stream_spec(mode, tall)),
                 STREAM_LEASE_TTL,
+                Some(self.surface_signal.downgrade()),
                 cx,
             );
             match snap.status {
                 StreamStatus::Streaming | StreamStatus::Connecting => {
+                    self.ensure_machine_lease(&pane_id, cx);
                     if let Some(streamed) = snap.frame {
                         frame = Some(streamed.texture.clone());
                         frame_size = (streamed.width, streamed.height);
@@ -127,6 +130,7 @@ impl SheprdWindow {
                             let retired = watch.picture.show(streamed.texture.clone());
                             watch.frame_size = frame_size;
                             watch.frame_bytes = frame_bytes;
+                            watch.stream_idle = unchanged_streak >= 2;
                             watch.hash = Some(streamed.hash.clone());
                             watch.problem = None;
                             picture::release(retired, cx);

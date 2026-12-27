@@ -1,6 +1,7 @@
 #![allow(clippy::expect_used)]
 
 use crate::embed::*;
+use crate::redraw::Counters;
 use crate::sidebar::layout_tests::{fixture_window, run_frames};
 use gpui::{
     AnchoredPositionMode, FocusHandle, InteractiveElement as _, IntoElement, Modifiers,
@@ -48,6 +49,7 @@ fn hosted(
     region: Region,
     cx: &mut TestAppContext,
 ) -> (Entity<SheprdWindow>, &mut VisualTestContext) {
+    Counters::enable(cx);
     let mut main = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| {
@@ -71,10 +73,14 @@ fn hosted(
     (main, cx)
 }
 
-fn renders(cx: &mut VisualTestContext) -> usize {
+fn row_renders(cx: &App) -> u64 {
+    Counters::get(cx, "render.worktrees") + Counters::get(cx, "render.agents")
+}
+
+fn renders(cx: &mut VisualTestContext) -> u64 {
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
-        cx.default_global::<RegionRenders>().0
+        row_renders(cx)
     })
 }
 
@@ -118,7 +124,7 @@ fn braille_frames_reuse_the_body_but_terminal_and_window_changes_redraw_it(
     let counts = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             (
-                cx.default_global::<BodyRenders>().0,
+                Counters::get(cx, "render.body"),
                 main.read(cx).mark_layer.read(cx).renders,
             )
         })
@@ -146,6 +152,41 @@ fn braille_frames_reuse_the_body_but_terminal_and_window_changes_redraw_it(
     assert!(cx.debug_bounds("window-body").is_some());
 }
 
+#[gpui::test]
+fn load_updates_redraw_host_rows_and_reuse_the_chat_body(cx: &mut TestAppContext) {
+    let (main, cx) = hosted(Region::Worktrees, cx);
+    let rows = renders(cx);
+    let bodies = cx.update(|_, cx| Counters::get(cx, "render.body"));
+    assert!(bodies > 0);
+    main.update(cx, |view, cx| view.load_changed(cx));
+    assert_eq!(
+        cx.update(|_, cx| Counters::get(cx, "request.load_regions")),
+        1
+    );
+    assert!(renders(cx) > rows);
+    assert_eq!(cx.update(|_, cx| Counters::get(cx, "render.body")), bodies);
+}
+
+#[gpui::test]
+fn load_updates_leave_unrelated_agent_rows_alone(cx: &mut TestAppContext) {
+    let (main, cx) = hosted(Region::Agents, cx);
+    let rows = renders(cx);
+    main.update(cx, |view, cx| view.load_changed(cx));
+    assert_eq!(renders(cx), rows);
+}
+
+#[gpui::test]
+fn a_cached_body_keeps_a_viewer_until_a_render_omits_it(cx: &mut TestAppContext) {
+    let (main, cx) = hosted(Region::Worktrees, cx);
+    let drawn = std::time::Instant::now();
+    renders(cx);
+    assert!(main.read_with(cx, |view, _| view.viewer_drawn(Some(drawn))));
+    main.update(cx, |view, cx| view.redraw_terminal(cx));
+    renders(cx);
+    assert!(!main.read_with(cx, |view, _| view.viewer_drawn(Some(drawn))));
+    assert!(!main.read_with(cx, |view, _| view.viewer_drawn(None)));
+}
+
 /// A hosted SVG spinner stays in its cached region across frames.
 #[gpui::test]
 fn hosted_spinners_stay_in_their_cached_region(cx: &mut TestAppContext) {
@@ -159,7 +200,7 @@ fn hosted_spinners_stay_in_their_cached_region(cx: &mut TestAppContext) {
 
     run_frames(cx, 4, Duration::from_millis(150));
     cx.update(|_, cx| {
-        assert_eq!(cx.default_global::<RegionRenders>().0, first);
+        assert_eq!(row_renders(cx), first);
     });
     assert!(cx.debug_bounds("status-orbit").is_some());
 }

@@ -208,6 +208,7 @@ pub(crate) type RegionLayers = [Entity<RegionView>; 3];
 
 impl Render for RegionView {
     fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        crate::redraw::count(_cx, "render.terminal_layer");
         #[cfg(test)]
         if let Some(counts) = _cx.try_global::<tests::Paints>() {
             counts.0.set(counts.0.get() + 1);

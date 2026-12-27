@@ -339,6 +339,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) key_layout: fn(u16) -> Option<prefix::KeyChars>,
     /// The key code and Shift of the key being handled, from AppKit's event.
     pub(crate) key_press: fn() -> Option<(u16, bool)>,
+    pub(crate) last_body_render: Option<std::time::Instant>,
     /// When this window last forwarded user input; gates re-claiming a frame another client sized.
     pub(crate) last_input: Option<std::time::Instant>,
     /// The last pointer position over the panes, so a move event that did not move is not use.
@@ -614,16 +615,16 @@ pub(crate) struct SurfaceSignal {
 }
 
 impl SheprdWindow {
-    /// Redraws for a surface-only update. Notifying this view instead would
-    /// also invalidate the cached sidebar, rebuilding every row for a frame
-    /// whose rows did not change.
+    /// Redraw the surface while leaving cached sidebar rows alone.
     pub(crate) fn redraw_terminal(&mut self, cx: &mut Context<Self>) {
+        crate::redraw::count(cx, "request.surface");
         self.surface_signal.update(cx, |_, cx| cx.notify());
     }
 
     /// A window-wide change also invalidates both cached regions.
     pub(crate) fn invalidate_sidebar(cx: &mut Context<Self>) -> Subscription {
         cx.observe_self(|this, cx| {
+            crate::redraw::count(cx, "request.window");
             if this.hosted {
                 this.redraw_terminal(cx);
             }
@@ -964,9 +965,7 @@ impl SheprdWindow {
         self.poll_library(cx);
         self.poll_automations(cx);
         self.poll_remote_updates(window, cx);
-        if self.update_system_load() {
-            cx.notify();
-        }
+        self.poll_system_load(cx);
         self.poll_mods(window, cx);
         let network_quality = crate::network_quality::poll(self.config.show_network_quality, cx);
         if network_quality != self.network_quality_seen {

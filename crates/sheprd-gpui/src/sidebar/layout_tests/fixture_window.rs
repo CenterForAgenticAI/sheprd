@@ -205,6 +205,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         last_queued_options: None,
         last_typed: None,
         pending_resize: None,
+        last_body_render: None,
         last_input: None,
         last_pointer: None,
         active: false,
