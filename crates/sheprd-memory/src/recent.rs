@@ -102,7 +102,8 @@ impl Recent {
     /// Opens `path`, creating the private file when missing.
     pub fn open(path: &Path) -> Result<Self> {
         sheprd_client::private_file::prepare(path)?;
-        let connection = Connection::open(path)?;
+        let mut connection = Connection::open(path)?;
+        sheprd_client::profile_sql!(connection, "recent", false);
         enable_wal(&connection)?;
         Self::with(connection)
     }
@@ -115,7 +116,8 @@ impl Recent {
             return Ok(None);
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let connection = Connection::open_with_flags(path, flags)?;
+        let mut connection = Connection::open_with_flags(path, flags)?;
+        sheprd_client::profile_sql!(connection, "recent", true);
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "query_only", "ON")?;
         let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;

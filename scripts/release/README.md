@@ -7,6 +7,25 @@ eight-digit UTC date (the commit's) and a counter, without `v`,
 prerelease/build suffixes, or leading zeros. The counter is the release
 workflow's run number, which a rerun keeps, so no two runs pick the same version.
 
+## Crash Report Symbols
+
+Releases ship without symbols, so a crash report's backtrace holds addresses
+alone. The release workflow links `sheprd`, the only program that writes crash
+reports, with its symbols, and `split-symbols.sh` moves them out before the
+executable is tested or packaged. They are never published: each release run
+keeps them for 90 days as its `symbols-TARGET` artifacts. Download those of the
+report's version and platform, then name the functions:
+
+```sh
+gh run download RUN_ID -n symbols-aarch64-apple-darwin -D symbols
+python3 scripts/release/symbolicate.py crash-….txt symbols/sheprd-aarch64-apple-darwin.dSYM
+```
+
+Symbols of another build are refused in nearly every case, but check the
+version and platform yourself. Linux symbols are `sheprd-TARGET.debug`. On Windows, open the crash's `.dmp`
+against `sheprd-TARGET.pdb`, renamed `sheprd.pdb`, in WinDbg or Visual Studio
+instead. A promoted beta keeps the symbols of the run that built it.
+
 ## Build Identity
 
 Packaging and `just bundle` require Python 3 and read a versioned identity record
@@ -170,7 +189,8 @@ same-named root containing `bin/sheprd`, `bin/sheprd-acp`,
 `bin/sheprd-remote-control`, `bin/sheprd-automate`, `bin/sheprd-notify`, the
 daemon that posts notifications while the app is closed, and `bin/sheprd-nearby`, the
 Bluetooth helper for nearby pairing and presence (all taken from beside the binary), a scalable SVG icon, desktop entry, license and
-notice under `share/`, plus `herdr-gpui -> sheprd` and real legacy helper copies.
+notice under `share/`, plus the legacy names as links: `herdr-gpui -> sheprd` and
+`herdr-HELPER -> sheprd-HELPER`.
 The relative main-command symlink follows standalone updates to `sheprd`.
 Install that tree into a chosen prefix with its `bin` on
 PATH. Archives are not promised to be bit-for-bit reproducible.
@@ -179,7 +199,10 @@ PATH. Archives are not promised to be bit-for-bit reproducible.
 --nfpm NFPM` then repackages that manual archive as `Sheprd-VERSION-TARGET.deb`,
 `.rpm` and `.pkg.tar.zst`. It extracts only the expected regular files, installs
 them under `/usr`, and builds all three formats before publishing any, so every
-Linux format ships the tarball's exact bytes. nfpm is the only packaging tool;
+Linux format ships the tarball's exact bytes. The helpers' legacy names stay
+links; only `herdr-gpui` becomes a second copy of `sheprd`, since the updater's
+privileged helper runs only as a real `/usr/bin/herdr-gpui`. `.deb` and `.rpm`
+are compressed with xz. nfpm is the only packaging tool;
 `scripts/release/install-nfpm.sh` downloads its pinned release and checks a
 SHA-256 copied from that release's Sigstore-verified `checksums.txt`. Package
 dependencies are declared explicitly, not inferred: the binary requires
@@ -438,10 +461,11 @@ The compatibility exceptions are intentional:
   and a real root-owned `/usr/bin/herdr-gpui`. The desktop ID is
   `org.sheprd.Sheprd`, matching the app's Wayland app ID and X11 `WM_CLASS`.
   They also install `/usr/bin/sheprd` and both names of each owned helper.
-  These are regular copies, not shell shims or symlinks.
-  Distro packaging accepts only the standalone tree's exact `bin/herdr-gpui ->
-  sheprd` symlink and materializes it as a regular file; other archive links
-  are rejected. Signed single-executable update archives still reject symlinks.
+  Each helper's legacy name is a symlink to its `sheprd-*` program.
+  Distro packaging accepts only the standalone tree's exact links: `bin/herdr-gpui
+  -> sheprd`, which it materializes as a regular file, and the four
+  `bin/herdr-HELPER -> sheprd-HELPER`, which stay links. Any other archive link
+  is rejected. Signed single-executable update archives still reject symlinks.
   Nix provides legacy main/helper command symlinks in `$out/bin`, with the main
   alias targeting the final wrapped `sheprd`; Nix owns updates to those paths.
 - Windows retains AppId `{7FA70894-4FC0-4923-BDCB-B05F7475610A}`,

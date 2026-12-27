@@ -159,11 +159,33 @@ pub(super) fn bell(context: &Context) -> crate::Result<Output> {
     context.act(Request::Settings, SettingsOp::Bell)
 }
 
+/// The password piped in. A terminal is refused, as for a listen token.
+fn piped_password() -> crate::Result<sheprd_control_protocol::protocol::settings::UpdatePassword> {
+    use std::io::IsTerminal as _;
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Err(crate::control::update_password::Error::Terminal.into());
+    }
+    Ok(crate::control::update_password::read(stdin.lock())?)
+}
+
 pub(super) fn update(command: UpdateCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
         UpdateCommand::Status => SettingsOp::Update,
         UpdateCommand::Check => SettingsOp::CheckUpdate,
-        UpdateCommand::Install { confirmed } => SettingsOp::InstallUpdate { confirmed },
+        UpdateCommand::Install {
+            confirmed,
+            password_stdin,
+            remember,
+        } => SettingsOp::InstallUpdate {
+            confirmed,
+            password: if password_stdin {
+                Some(piped_password()?)
+            } else {
+                None
+            },
+            remember,
+        },
         UpdateCommand::Clis { run: false, .. } => SettingsOp::CliUpdates,
         UpdateCommand::Clis { run: true, agent } => SettingsOp::RunCliUpdates { agent },
     };

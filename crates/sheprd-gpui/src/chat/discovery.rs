@@ -52,6 +52,11 @@ pub(crate) fn endpoint(tokens: &[(String, String)]) -> Option<EndpointId> {
         .and_then(|(_, value)| value.parse().ok())
 }
 
+/// Whether a pane's metadata names a chat running in it.
+pub(crate) fn holds_chat(tokens: &[(String, String)]) -> bool {
+    endpoint(tokens).is_some()
+}
+
 /// The chat panes of a reachable daemon's snapshot, in its order, one per
 /// pane, each reached by `route`. A daemon with no route has none. The
 /// window bounds them with every other source in [`bounded`].

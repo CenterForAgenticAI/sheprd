@@ -19,6 +19,16 @@ struct MCPServer: Decodable, Identifiable, Sendable {
 
     var requiresAuth: Bool { authentication ?? (auth != "none") }
     var attention: Bool { !approved || (enabled && requiresAuth && signed != true) }
+    /// How it signs in, for a kind this app knows.
+    var authenticationLabel: String? {
+        switch auth {
+        case "oauth": "OAuth"
+        case "bearer": "Bearer token"
+        case "header": "Custom header"
+        case "client_credentials": "Client credentials"
+        default: nil
+        }
+    }
     var status: String {
         if !approved { return "Review on computer" }
         if !enabled { return "Disabled" }

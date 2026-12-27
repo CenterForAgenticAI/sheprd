@@ -1,6 +1,7 @@
 #![allow(clippy::expect_used)]
 
-use super::*;
+use crate::embed::*;
+use crate::redraw::Counters;
 use crate::sidebar::layout_tests::{fixture_window, run_frames};
 use gpui::{
     AnchoredPositionMode, FocusHandle, InteractiveElement as _, IntoElement, Modifiers,
@@ -48,6 +49,7 @@ fn hosted(
     region: Region,
     cx: &mut TestAppContext,
 ) -> (Entity<SheprdWindow>, &mut VisualTestContext) {
+    Counters::enable(cx);
     let mut main = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| {
@@ -71,10 +73,14 @@ fn hosted(
     (main, cx)
 }
 
-fn renders(cx: &mut VisualTestContext) -> usize {
+fn row_renders(cx: &App) -> u64 {
+    Counters::get(cx, "render.worktrees") + Counters::get(cx, "render.agents")
+}
+
+fn renders(cx: &mut VisualTestContext) -> u64 {
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
-        cx.default_global::<RegionRenders>().0
+        row_renders(cx)
     })
 }
 
@@ -105,30 +111,120 @@ fn a_cached_region_skips_terminal_frames_and_follows_the_window(cx: &mut TestApp
     );
 }
 
-/// Working agents spin in the overlay's mark layer: their marks stay drawn
-/// across animation-only frames, which redraw the layer and never rebuild
-/// the cached region holding their rows.
 #[gpui::test]
-fn hosted_spinners_draw_in_the_overlay_without_rebuilding_their_region(cx: &mut TestAppContext) {
+fn braille_frames_reuse_the_body_but_terminal_and_window_changes_redraw_it(
+    cx: &mut TestAppContext,
+) {
     let (main, cx) = hosted(Region::Agents, cx);
-    let layer = cx.update(|_, cx| main.read(cx).mark_layer.clone());
-    let (first, layer_renders) = cx.update(|window, cx| {
+    main.update(cx, |view, cx| {
+        view.config.status_icons = crate::config::StatusIcons::Braille;
+        cx.notify();
+    });
+    run_frames(cx, 2, Duration::from_millis(100));
+    let counts = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            (
+                Counters::get(cx, "render.body"),
+                main.read(cx).mark_layer.read(cx).renders,
+            )
+        })
+    };
+    let (initial, marks) = counts(cx);
+    assert!(initial > 0);
+    assert!(cx.debug_bounds("status-braille").is_some());
+    run_frames(cx, 5, Duration::from_millis(100));
+    let (body, animated) = counts(cx);
+    assert!(animated >= marks + 5);
+    assert_eq!(body, initial);
+    assert!(cx.debug_bounds("status-braille").is_some());
+    main.update(cx, |view, cx| view.redraw_terminal(cx));
+    renders(cx);
+    let (surface, _) = counts(cx);
+    assert!(surface > body);
+    main.update(cx, |_, cx| cx.notify());
+    renders(cx);
+    let (changed, _) = counts(cx);
+    assert!(changed > surface);
+
+    cx.simulate_resize(size(px(1040.), px(650.)));
+    renders(cx);
+    assert!(counts(cx).0 > changed);
+    assert!(cx.debug_bounds("window-body").is_some());
+}
+
+#[gpui::test]
+fn load_updates_redraw_host_rows_and_reuse_the_chat_body(cx: &mut TestAppContext) {
+    let (main, cx) = hosted(Region::Worktrees, cx);
+    let rows = renders(cx);
+    let bodies = cx.update(|_, cx| Counters::get(cx, "render.body"));
+    assert!(bodies > 0);
+    main.update(cx, |view, cx| view.load_changed(cx));
+    assert_eq!(
+        cx.update(|_, cx| Counters::get(cx, "request.load_regions")),
+        1
+    );
+    assert!(renders(cx) > rows);
+    assert_eq!(cx.update(|_, cx| Counters::get(cx, "render.body")), bodies);
+}
+
+#[gpui::test]
+fn load_updates_leave_unrelated_agent_rows_alone(cx: &mut TestAppContext) {
+    let (main, cx) = hosted(Region::Agents, cx);
+    let rows = renders(cx);
+    main.update(cx, |view, cx| view.load_changed(cx));
+    assert_eq!(renders(cx), rows);
+}
+
+#[gpui::test]
+fn a_cached_body_keeps_a_viewer_until_a_render_omits_it(cx: &mut TestAppContext) {
+    let (main, cx) = hosted(Region::Worktrees, cx);
+    let drawn = std::time::Instant::now();
+    renders(cx);
+    assert!(main.read_with(cx, |view, _| view.viewer_drawn(Some(drawn))));
+    main.update(cx, |view, cx| view.redraw_terminal(cx));
+    renders(cx);
+    assert!(!main.read_with(cx, |view, _| view.viewer_drawn(Some(drawn))));
+    assert!(!main.read_with(cx, |view, _| view.viewer_drawn(None)));
+}
+
+#[gpui::test]
+fn a_hidden_window_suspends_cached_viewers_and_redraws_on_return(cx: &mut TestAppContext) {
+    let (main, cx) = hosted(Region::Worktrees, cx);
+    let drawn = std::time::Instant::now();
+    let current =
+        |cx: &mut VisualTestContext| main.read_with(cx, |view, _| view.viewer_drawn(Some(drawn)));
+    assert!(current(cx));
+    let before = cx.update(|_, cx| Counters::get(cx, "render.body"));
+    cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+    assert!(!current(cx));
+    assert_eq!(cx.update(|_, cx| Counters::get(cx, "render.body")), before);
+
+    cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+    renders(cx);
+    assert!(cx.update(|_, cx| Counters::get(cx, "render.body")) > before);
+    assert!(
+        !current(cx),
+        "a stale viewer cannot resume unless it is drawn again"
+    );
+    assert!(main.read_with(cx, |view, _| {
+        view.viewer_drawn(Some(std::time::Instant::now()))
+    }));
+}
+
+/// A hosted SVG spinner stays in its cached region across frames.
+#[gpui::test]
+fn hosted_spinners_stay_in_their_cached_region(cx: &mut TestAppContext) {
+    let (_main, cx) = hosted(Region::Agents, cx);
+    let first = renders(cx);
+    cx.update(|window, cx| {
         let marks = Marks::of(window, cx).expect("the window has a layer");
-        assert!(
-            marks.len() > 0,
-            "the fixture's working agents reserve slots from the region"
-        );
-        (
-            cx.default_global::<RegionRenders>().0,
-            layer.read(cx).renders,
-        )
+        assert_eq!(marks.len(), 0);
     });
     assert!(cx.debug_bounds("status-orbit").is_some());
 
     run_frames(cx, 4, Duration::from_millis(150));
     cx.update(|_, cx| {
-        assert_eq!(cx.default_global::<RegionRenders>().0, first);
-        assert!(layer.read(cx).renders >= layer_renders + 4);
+        assert_eq!(row_renders(cx), first);
     });
     assert!(cx.debug_bounds("status-orbit").is_some());
 }

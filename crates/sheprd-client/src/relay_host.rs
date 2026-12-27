@@ -42,6 +42,11 @@ pub const KNOWN_HOSTS: &str = "known_hosts.d";
 /// whichever relay answers, early enough for the banner to cross it. It
 /// replaces the 10 seconds a direct connection gets.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// The line `relay-connect` prints when macOS refused it the local
+/// network while it dialed a `d-ID` machine there, which an offline machine
+/// never causes: `ssh` passes it on, and [`crate::SshFailure`] reads it as
+/// the Local Network permission rather than as no route.
+pub const LOCAL_NETWORK_REFUSED: &str = "relay-connect: macOS refused this app the local network";
 
 /// The program and state directory `relay-connect` runs with.
 #[derive(Clone, Debug, Eq, PartialEq)]

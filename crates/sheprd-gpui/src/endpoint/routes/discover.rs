@@ -4,8 +4,8 @@
 //! trusted SSH host keys before it is ever accepted as a route.
 
 use super::RouteSource;
-use sheprd_client::RouteKind;
-use std::{path::Path, time::Duration};
+use sheprd_client::{HostKeyProof, RouteKind, RouteProbeOutcome, SshFailure};
+use std::{cell::Cell, path::Path, time::Duration};
 
 /// How long background Bonjour discovery listens for `_ssh._tcp.local.` peers.
 const BONJOUR_WINDOW: Duration = Duration::from_secs(2);
@@ -64,6 +64,61 @@ pub(crate) struct VerifiedRoute {
     pub(crate) target: String,
     pub(crate) kind: RouteKind,
     pub(crate) source: RouteSource,
+}
+
+/// What one probe's host key checks over the local network found: whether
+/// macOS refused this app the local network, which reads as no route to
+/// the host and would otherwise leave its Local route out without a word.
+#[derive(Debug, Default)]
+pub(crate) struct LocalNetwork {
+    checked: Cell<bool>,
+    refused: Cell<bool>,
+}
+
+impl LocalNetwork {
+    /// [`sheprd_client::check_host_key`], noting what a check over the
+    /// local network found.
+    fn confirm(&self, target: &str, key: &str) -> sheprd_client::Result<bool> {
+        let proof = sheprd_client::check_host_key(target, key)?;
+        Ok(self.note(target, &proof))
+    }
+
+    /// Notes `proof`, from a check over `target`, and whether it is proven.
+    pub(super) fn note(&self, target: &str, proof: &HostKeyProof) -> bool {
+        self.observe(
+            target,
+            *proof == HostKeyProof::Unproven(SshFailure::LocalNetworkDenied),
+        );
+        *proof == HostKeyProof::Proven
+    }
+
+    /// Notes a latency check of a route the host already has, which a
+    /// refusal reaches as well once its key was proven earlier.
+    pub(super) fn note_probe(&self, target: &str, outcome: RouteProbeOutcome) {
+        if outcome != RouteProbeOutcome::Unsupported {
+            self.observe(target, outcome == RouteProbeOutcome::LocalNetworkDenied);
+        }
+    }
+
+    /// Only a check that went over the local network says whether macOS
+    /// still refuses it: an alias counts when it resolves to a LAN address,
+    /// a Tailscale or relay route never does. One probe checks every route,
+    /// so a refusal that still holds is noted in the same probe, and a
+    /// refusal anywhere wins.
+    fn observe(&self, target: &str, refused: bool) {
+        if refused {
+            self.checked.set(true);
+            self.refused.set(true);
+        } else if !self.checked.get() && sheprd_client::reaches_over_local_network(target) {
+            self.checked.set(true);
+        }
+    }
+
+    /// Whether macOS refused this app the local network: `None` when no
+    /// check went over it, so there is nothing new to say.
+    pub(crate) fn refused(&self) -> Option<bool> {
+        self.checked.get().then(|| self.refused.get())
+    }
 }
 
 /// Normalizes a display label or host name to its short machine identifier for
@@ -134,6 +189,7 @@ pub(crate) fn candidate_target(saved_user: Option<&str>, peer_target: &str) -> S
 /// Fails closed if `state_dir` or the saved SSH user is unavailable, if
 /// `candidate` would resolve to a different SSH user, or if pinning fails.
 /// Blocking: call off the UI thread.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_discovered_routes(
     label: &str,
     saved_target: &str,
@@ -142,6 +198,7 @@ pub(crate) fn verify_discovered_routes(
     existing_targets: &[String],
     snapshot: &DiscoverySnapshot,
     state_dir: Option<&Path>,
+    local_network: &LocalNetwork,
 ) -> Vec<VerifiedRoute> {
     let Some(state_dir) = state_dir else {
         return Vec::new();
@@ -166,7 +223,7 @@ pub(crate) fn verify_discovered_routes(
                 .ok()
                 .map(|destination| destination.user)
         },
-        |target, key| sheprd_client::confirm_host_key(target, key).unwrap_or(false),
+        |target, key| local_network.confirm(target, key).unwrap_or(false),
         |target, key| {
             sheprd_client::write_verified_route_known_hosts(state_dir, target, key).is_ok()
         },
@@ -236,8 +293,17 @@ pub(crate) fn verify_fleet_targets(
     saved_user: Option<&str>,
     host_keys: &[String],
     state_dir: Option<&Path>,
+    local_network: &LocalNetwork,
 ) -> Vec<String> {
-    let (Some(state_dir), Some(saved_user)) = (state_dir, saved_user) else {
+    if pending_targets.is_empty() {
+        return Vec::new();
+    }
+    let Some(state_dir) = state_dir else {
+        log_unchecked(pending_targets, Unchecked::NoStateDir);
+        return Vec::new();
+    };
+    let Some(saved_user) = saved_user else {
+        log_unchecked(pending_targets, Unchecked::UserUnresolved);
         return Vec::new();
     };
     verify_fleet_targets_with(
@@ -249,11 +315,55 @@ pub(crate) fn verify_fleet_targets(
                 .ok()
                 .map(|destination| destination.user)
         },
-        |target, key| sheprd_client::confirm_host_key(target, key).unwrap_or(false),
         |target, key| {
-            sheprd_client::write_verified_route_known_hosts(state_dir, target, key).is_ok()
+            local_network.confirm(target, key).unwrap_or_else(|error| {
+                tracing::warn!(
+                    category = "host_route",
+                    host = %sheprd_client::target_host_name(target),
+                    ?error,
+                    "Could not check a fleet route's host key"
+                );
+                false
+            })
+        },
+        |target, key| {
+            sheprd_client::write_verified_route_known_hosts(state_dir, target, key)
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        category = "host_route",
+                        host = %sheprd_client::target_host_name(target),
+                        ?error,
+                        "Could not pin a verified fleet route's host key"
+                    );
+                })
+                .is_ok()
         },
     )
+}
+
+/// Why fleet routes were left out before any of them was checked.
+#[derive(Clone, Copy, Debug)]
+enum Unchecked {
+    /// No state directory to pin a verified key in.
+    NoStateDir,
+    /// The saved host's SSH user did not resolve.
+    UserUnresolved,
+    /// The saved host's SSH user is empty.
+    UserEmpty,
+    /// No trusted host key is known for the saved host.
+    NoTrustedKey,
+}
+
+/// Logs that `targets` were left out before any of them was checked.
+fn log_unchecked(targets: &[String], reason: Unchecked) {
+    for target in targets {
+        tracing::warn!(
+            category = "host_route",
+            host = %sheprd_client::target_host_name(target),
+            ?reason,
+            "Fleet route not checked"
+        );
+    }
 }
 
 pub(super) fn verify_fleet_targets_with(
@@ -264,7 +374,18 @@ pub(super) fn verify_fleet_targets_with(
     confirm_key: impl Fn(&str, &str) -> bool,
     pin_key: impl Fn(&str, &str) -> bool,
 ) -> Vec<String> {
-    if pending_targets.is_empty() || host_keys.is_empty() || saved_user.is_empty() {
+    if pending_targets.is_empty() {
+        return Vec::new();
+    }
+    if host_keys.is_empty() || saved_user.is_empty() {
+        log_unchecked(
+            pending_targets,
+            if host_keys.is_empty() {
+                Unchecked::NoTrustedKey
+            } else {
+                Unchecked::UserEmpty
+            },
+        );
         return Vec::new();
     }
     let mut verified = Vec::new();
@@ -272,16 +393,29 @@ pub(super) fn verify_fleet_targets_with(
         if verified.contains(target) {
             continue;
         }
-        if resolve_user(target).as_deref() != Some(saved_user) {
+        let host = sheprd_client::target_host_name(target);
+        let user = resolve_user(target);
+        if user.as_deref() != Some(saved_user) {
+            tracing::warn!(
+                category = "host_route",
+                %host,
+                resolved = user.is_some(),
+                "Fleet route dropped: its SSH user differs from the saved host's"
+            );
             continue;
         }
-        for key in host_keys {
-            if confirm_key(target, key) {
-                if pin_key(target, key) {
-                    verified.push(target.clone());
-                }
-                break;
-            }
+        let Some(key) = host_keys.iter().find(|key| confirm_key(target, key)) else {
+            tracing::warn!(
+                category = "host_route",
+                %host,
+                keys = host_keys.len(),
+                "Fleet route dropped: no trusted host key was proven over it"
+            );
+            continue;
+        };
+        if pin_key(target, key) {
+            tracing::info!(category = "host_route", %host, "Fleet route verified");
+            verified.push(target.clone());
         }
     }
     verified

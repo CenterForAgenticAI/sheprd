@@ -134,15 +134,20 @@ fn a_run_script_is_located_reviewed_trusted_and_typed_into_a_new_tab(
     assert!(cx.debug_bounds("worktree-script-run").is_some());
     assert!(cx.debug_bounds("worktree-script-setup").is_some());
     assert!(cx.debug_bounds("worktree-script-trust-run").is_some());
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            // A click landing as the question opens is not an answer.
-            view.trust_worktree_script(window, cx);
-            assert_eq!(view.menu.page, Some(Page::WorktreeScript));
-            assert_eq!(step(view), "asking");
-            view.arm_worktree_script();
-        })
-    });
+    // A click landing as the question opens is not an answer. The test's own
+    // clock decides how long ago that was, however slow the machine is.
+    let early = std::time::Duration::from_millis(1);
+    for wait in [std::time::Duration::ZERO, ARMING_DELAY - early] {
+        cx.executor().advance_clock(wait);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.trust_worktree_script(window, cx);
+                assert_eq!(view.menu.page, Some(Page::WorktreeScript));
+                assert_eq!(step(view), "asking");
+            })
+        });
+    }
+    cx.executor().advance_clock(early);
     crate::sidebar::layout_tests::press_enter(cx);
     view.read_with(cx, |view, _| assert_eq!(step(view), "asking"));
     cx.simulate_keystrokes("f6");
@@ -235,7 +240,11 @@ fn trust_covers_one_file_and_a_changed_file_asks_again(cx: &mut gpui::TestAppCon
             assert_eq!(step(view), "asking");
             view.poll_worktree_script(window, cx);
             assert_eq!(view.menu.page, Some(Page::WorktreeScript));
-            view.arm_worktree_script();
+        })
+    });
+    cx.executor().advance_clock(ARMING_DELAY);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
             view.skip_worktree_script(window, cx);
             assert_eq!(step(view), "none");
             assert!(view.menu.page.is_none() && view.removal.is_none());

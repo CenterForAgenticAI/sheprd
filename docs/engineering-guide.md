@@ -116,6 +116,22 @@ agents in Herdr panes can use what only this client shows or keeps
 - Animate UI that appears, disappears, moves, or changes in response to a click or hover when motion helps the user follow it: tabs, panels, popovers, revealed controls. Animate both ways, so what slides in slides back out, and reverse from where it is when interrupted. Skip it where motion would only delay the result, such as typing, scrolling content, or terminal output.
 - Time animations through `crate::motion`: read `motion::now()` instead of `Instant::now()` for start stamps and progress, pass GPUI `Animation` lengths through `motion::duration`, and prefer `motion::ENTER`/`LEAVE`, `progress`, and `Toggle` over new curves and constants. That keeps motion consistent and lets QA > Slow Animations slow every animation tenfold.
 
+### Measuring redraws
+
+Launch the desktop process with SHEPRD_REDRAW_STATS=1 to log app-wide counts.
+Filter the app log for “Sheprd redraw stats”. Each record covers about ten seconds
+and reports the elapsed milliseconds. Missing counters are zero. No extra timer
+runs and the records contain only fixed component names and counts.
+
+- `poll.window` counts mailbox checks across main windows.
+- `request.*` counts invalidations at each stage. A chat timer can request a chat
+  update and a surface redraw in the same tick. These numbers overlap.
+- `update.terminal_preview` counts preview changes offered to the layout.
+- `skip.*` counts updates that needed no redraw.
+- `render.*` counts calls to GPUI render methods and viewer builders. Compare
+  `render.root` with `render.body` and `render.worktrees` to check cache reuse.
+  One terminal pane can render several layers. GPU presentations are separate.
+
 ## UI Feedback
 
 These rules apply to the desktop (GPUI) and iOS (SwiftUI) apps alike. A user must never wonder whether a tap, click, or key press registered.
@@ -236,8 +252,9 @@ what was deferred to CI.
   runs no CI on `main`; every other merge also publishes a desktop beta. The
   Nix flake builds on pull requests only when the flake or the toolchain pin
   changes, and on `main` and every release otherwise.
-- macOS jobs, and the ARM64 Linux legs, run on our own machines when the
-  repository variables `CI_MACOS_RUNNER` and `CI_LINUX_ARM_RUNNER` name their
+- macOS jobs, and the ARM64 and x86_64 Linux legs, run on our own machines
+  when the repository variables `CI_MACOS_RUNNER`, `CI_LINUX_ARM_RUNNER` and
+  `CI_LINUX_RUNNER` name their
   labels (`docs/self-hosted-runners.md`), for
   members' code only: `main`, the merge queue, and pull requests from
   branches of this repository opened by its owner, members, or

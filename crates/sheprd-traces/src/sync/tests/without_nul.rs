@@ -38,35 +38,16 @@ fn text_with_nul_is_indexed_and_replicated_without_it() {
 
 /// Rewrites `store`'s first journal record as an older build left it.
 fn as_older_build(store: &Store, edit: impl FnOnce(&mut Record)) {
-    let (position, payload): (i64, String) = store
-        .connection
-        .query_row(
-            "SELECT position, payload FROM trace_journal ORDER BY position LIMIT 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    let mut record: Record = serde_json::from_str(&payload).unwrap();
+    let position = 1;
+    let mut record = journal::at(&store.connection, position).unwrap();
     edit(&mut record);
     store
         .connection
         .execute(
-            "UPDATE trace_journal SET payload = ?1 WHERE position = ?2",
+            "UPDATE trace_journal SET payload = ?1,session_id=NULL WHERE position = ?2",
             rusqlite::params![serde_json::to_string(&record).unwrap(), position],
         )
         .unwrap();
-}
-
-fn journal(store: &Store) -> Vec<String> {
-    let mut query = store
-        .connection
-        .prepare("SELECT payload FROM trace_journal ORDER BY origin, sequence")
-        .unwrap();
-    query
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect()
 }
 
 #[test]
@@ -89,7 +70,8 @@ fn journals_holding_nul_from_older_builds_replicate_and_echo_back() {
     );
     // B forwards A's own record back; it must match the one A holds.
     converge(&mut b, &mut a, "A");
-    assert_eq!(log_len(&a), log_len(&b));
+    assert_eq!(a.sessions(None, 10).unwrap().len(), 1);
+    assert_eq!(b.sessions(None, 10).unwrap().len(), 1);
 }
 
 /// Peers have always accepted NUL in usage models, so a record holding one
@@ -108,12 +90,23 @@ fn usage_model_with_nul_from_an_older_peer_stays_as_accepted() {
             tokens: Default::default(),
         });
     });
+    // Keep the original rows available for a direct comparison.
+    let mut lagging = Store::in_memory().unwrap();
+    for store in [&mut old, &mut a, &mut b] {
+        step(
+            &mut lagging,
+            store,
+            &storage::identity(&store.connection).unwrap(),
+        );
+    }
     converge(&mut old, &mut a, "A");
     converge(&mut a, &mut b, "B");
     // The upgraded hosts forward it back to its origin and to each other.
     converge(&mut b, &mut old, "Old");
     converge(&mut b, &mut a, "A");
-    assert_eq!(journal(&a), journal(&old));
-    assert_eq!(journal(&b), journal(&old));
-    assert!(journal(&b)[0].contains("mo\\u0000del"));
+    for store in [&a, &b] {
+        let record = journal::at(&store.connection, 1).unwrap();
+        assert_eq!(record, journal::at(&old.connection, 1).unwrap());
+        assert_eq!(record.usage[0].model, "mo\0del");
+    }
 }

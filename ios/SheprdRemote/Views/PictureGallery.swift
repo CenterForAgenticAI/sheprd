@@ -41,13 +41,20 @@ struct GalleryPicture: Identifiable, Hashable {
 }
 
 extension ChatImage {
-    /// The picture, decoded off the main thread; scaled down to fit a
-    /// square of `side` points when given, as a thumbnail needs no more.
-    func decoded(fitting side: CGFloat? = nil) async -> UIImage? {
+    /// The picture, decoded off the main thread.
+    func decoded() async -> DecodedPicture? {
+        let data = data
+        return await Task.detached(priority: .userInitiated) {
+            Data(base64Encoded: data).flatMap { DecodedPicture(data: $0) }
+        }.value
+    }
+
+    /// The picture as a still, decoded off the main thread and scaled down
+    /// to fit a square of `side` points, as a thumbnail needs no more.
+    func thumbnail(fitting side: CGFloat) async -> UIImage? {
         let data = data
         return await Task.detached(priority: .userInitiated) {
             guard let bytes = Data(base64Encoded: data), let image = UIImage(data: bytes) else { return nil }
-            guard let side else { return image }
             let scale = side * 3 / max(image.size.width, image.size.height, 1)
             guard scale < 1 else { return image }
             return await image.byPreparingThumbnail(ofSize: CGSize(width: image.size.width * scale, height: image.size.height * scale))
@@ -119,8 +126,9 @@ private struct Thumbnail: View {
             }
         }
         .frame(width: side, height: side)
+        .overlay(alignment: .bottomLeading) { PictureTypeBadge(mimeType: image.mimeType) }
         .clipShape(.rect(cornerRadius: 12))
         .contentShape(.rect(cornerRadius: 12))
-        .task(id: image) { decoded = await image.decoded(fitting: side) }
+        .task(id: image) { decoded = await image.thumbnail(fitting: side) }
     }
 }

@@ -1,6 +1,6 @@
 //! Settings > Tabs picks the tab layout, as View > Tab Layout does.
 use super::*;
-use crate::config::{TabLayoutMode, preferences::Preference};
+use crate::config::{HeaderLayout, TabLayoutMode, preferences::Preference};
 use std::sync::{Arc, Mutex};
 
 #[gpui::test]
@@ -34,4 +34,12 @@ fn the_tabs_page_saves_each_tab_layout(cx: &mut TestAppContext) {
             "{selector}"
         );
     }
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    let two_rows = cx.debug_bounds("tabs-header-layout-control-1").unwrap();
+    cx.simulate_click(two_rows.center(), Default::default());
+    cx.run_until_parked();
+    assert_eq!(
+        edits.lock().unwrap().last(),
+        Some(&Preference::HeaderLayout(HeaderLayout::TwoRows))
+    );
 }

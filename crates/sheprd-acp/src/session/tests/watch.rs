@@ -1,4 +1,4 @@
-//! Pull requests the chat watches waking its agent.
+//! Pull requests the chat watches, and the CPU it waits for, waking its agent.
 
 use std::{
     path::Path,
@@ -7,8 +7,8 @@ use std::{
 };
 
 use super::*;
-use crate::watch::{Check, CheckOutcome, Snapshot, Watches};
-use sheprd_chat_protocol::{PullRequest, watch};
+use crate::watch::{Check, CheckOutcome, Snapshot, Watches, cpu::CpuWatch};
+use sheprd_chat_protocol::{PullRequest, cpu_watch, watch};
 
 fn checks(outcome: &CheckOutcome) -> Snapshot {
     Snapshot {
@@ -186,4 +186,44 @@ fn a_watch_the_rail_has_no_room_to_list_is_refused() {
     create_call(&mut harness);
     tick(&mut harness, Instant::now());
     assert!(harness.session.watches.listed().is_empty(), "not hidden");
+}
+
+#[test]
+fn the_cpu_the_chat_waits_for_wakes_the_agent_once() {
+    let mut harness = ready();
+    harness.session.watches.cpu = CpuWatch::new(Box::new(|| Some(12.)));
+    let wait = Command::WatchCpu {
+        below: 40,
+        seconds: 10,
+    };
+    harness.command(1, wait.clone());
+    assert_eq!(harness.session.handled.back().unwrap().1, None);
+    let listed = |harness: &Harness| cpu_watch::listed(&harness.transcript().rail_panels);
+    assert_eq!(listed(&harness).unwrap().below, 40, "listed at once");
+    for stop in [
+        Command::UnwatchCpu,
+        Command::UnwatchPullRequest { url: None },
+    ] {
+        harness.command(1, stop);
+        assert_eq!(listed(&harness), None);
+        harness.command(1, wait.clone());
+        assert!(listed(&harness).is_some());
+    }
+    harness.command(1, wait);
+    harness.sent();
+    let start = Instant::now();
+    harness.session.tick(start + Duration::from_secs(6));
+    assert!(prompts(&harness).is_empty());
+    for later in [12, 18, 24] {
+        harness.session.tick(start + Duration::from_secs(later));
+    }
+    let sent = prompts(&harness);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("CPU load is now 12%"), "{}", sent[0]);
+    assert!(
+        sent[0].contains("The person did not write this"),
+        "{}",
+        sent[0]
+    );
+    assert_eq!(listed(&harness), None, "it ends as it tells");
 }

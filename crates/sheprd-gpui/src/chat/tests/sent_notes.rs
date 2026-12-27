@@ -29,6 +29,7 @@ fn as_sent_shows_each_prompts_note_and_hides_it_again(cx: &mut TestAppContext) {
         ),
         cx,
     );
+    overlay::expand_header(&view, &program, cx);
     wait_until(|| {
         cx.run_until_parked();
         overlay::poll(&view, &program, cx);

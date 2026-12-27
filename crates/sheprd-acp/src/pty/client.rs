@@ -143,6 +143,8 @@ pub(crate) fn spawn_detached_holder(spec: DetachedHolderSpec) -> Result<Detached
         .arg("--announce-ready")
         .current_dir(&spec.cwd);
 
+    #[cfg(unix)]
+    super::unix::default_holder_term(&mut command);
     // Pass terminal environment through the child process's private environ
     // (restricted to the owning user) rather than argv (`/proc/<pid>/cmdline`).
     for (key, value) in &spec.env {

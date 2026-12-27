@@ -1,0 +1,10 @@
+[Unit]
+Description=Run one CI job at a time on this VM
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -u /usr/local/sbin/mf-runner-exclusive
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

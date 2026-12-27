@@ -89,6 +89,11 @@ impl Edge {
         };
         match name.as_deref().and_then(|name| self.zone.host_of(name)) {
             Some(host) => {
+                // To the browser, a blocked host is an unknown name.
+                if hub.web_blocked(&host) {
+                    hub.metrics.visit(Visit::Blocked);
+                    return refuse(stream).await;
+                }
                 let Some(route) = hub.web_route(&host) else {
                     hub.metrics.visit(Visit::Offline);
                     return refuse(stream).await;

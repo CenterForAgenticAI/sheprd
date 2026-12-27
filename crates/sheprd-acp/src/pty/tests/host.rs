@@ -122,3 +122,87 @@ fn unix_pty_spawns_echoes_resizes_and_injects_osc7577_token() {
     drop(host);
     let _ = reader_thread.join();
 }
+
+#[cfg(unix)]
+#[test]
+fn unix_holder_launcher_defaults_only_an_inherited_dumb_term() {
+    use std::io::Read;
+
+    use sheprd_daemon::{boot::BootId, protocol::TerminalId};
+
+    use crate::pty::{
+        Error,
+        client::{DetachedHolderSpec, spawn_detached_holder},
+        host::{DEFAULT_TERM, PtySpawnConfig, spawn},
+    };
+
+    const TEST: &str = "unix_holder_launcher_defaults_only_an_inherited_dumb_term";
+    let exe = std::env::current_exe().unwrap();
+    // The unit-test binary cannot dispatch `pty-holder`. Run just the holder's
+    // PTY spawn in a subprocess with the launcher's actual environment.
+    if std::env::var_os("SHEPRD_TEST_HOLDER").as_deref() == Some(exe.as_os_str()) {
+        let host = spawn(PtySpawnConfig {
+            argv: vec!["/bin/sh".into(), "-c".into(), "printf %s \"$TERM\"".into()],
+            cwd: std::env::current_dir().unwrap(),
+            ..PtySpawnConfig::default()
+        })
+        .unwrap();
+        let mut output = String::new();
+        host.try_clone_reader()
+            .unwrap()
+            .read_to_string(&mut output)
+            .unwrap();
+        std::fs::write("result", output).unwrap();
+        return;
+    }
+
+    // Never mutate the test runner's environment while other tests run.
+    let Ok(expected) = std::env::var("SHEPRD_TEST_EXPECTED_TERM") else {
+        for (term, expected) in [("screen", "screen"), ("dumb", DEFAULT_TERM)] {
+            let status = sheprd_client::new_command(&exe)
+                .args([TEST, "--nocapture"])
+                .env("TERM", term)
+                .env("SHEPRD_TEST_EXPECTED_TERM", expected)
+                .status()
+                .unwrap();
+            assert!(status.success(), "inherited TERM={term}");
+        }
+        return;
+    };
+
+    for explicit in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut spec = DetachedHolderSpec::new(
+            TerminalId::new("term").unwrap(),
+            BootId::new("boot").unwrap(),
+            dir.join("socket"),
+            dir.join("scrollback"),
+            dir.to_owned(),
+        );
+        spec.binary = Some("/bin/sh".into());
+        std::fs::write(
+            dir.join("pty-holder"),
+            format!("exec \"$SHEPRD_TEST_HOLDER\" {TEST} > probe.log 2>&1\n"),
+        )
+        .unwrap();
+        spec.env
+            .push(("SHEPRD_TEST_HOLDER".into(), exe.to_str().unwrap().into()));
+        if explicit {
+            spec.env.push(("TERM".into(), "dumb".into()));
+        }
+        // The probe exits instead of announcing a live holder.
+        let result = spawn_detached_holder(spec);
+        assert!(
+            matches!(result, Err(Error::HolderExitedEarly { status: Some(0) })),
+            "{result:?}: {:?}",
+            std::fs::read_to_string(dir.join("probe.log"))
+        );
+        let output = std::fs::read_to_string(dir.join("result")).unwrap();
+        assert_eq!(
+            output,
+            if explicit { "dumb" } else { &expected },
+            "explicit={explicit}"
+        );
+    }
+}

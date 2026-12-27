@@ -7,7 +7,7 @@ use sheprd_client::{
     ConnectTarget, ScriptLimits,
     herdr::{
         observe::{self, observable},
-        processes::{self, ProcessIdentity, agent_args, agent_processes},
+        processes::{self, ProcessIdentity, observed_args, observed_processes},
     },
     protocol::{ClientShellAgent, ClientShellSnapshot},
     shell_quote,
@@ -353,7 +353,7 @@ fn inspect_host(
     let pids: BTreeSet<_> = selected
         .iter()
         .filter_map(|selected| {
-            agent_processes(selected.agent, infos.get(selected.pane.pane_id.as_str())?)
+            observed_processes(selected.agent, infos.get(selected.pane.pane_id.as_str())?)
         })
         .flatten()
         .map(|process| process.pid)
@@ -415,7 +415,7 @@ fn inspect_host(
                 .foreground_processes
                 .iter()
                 .find(|process| process.pid == pid)?;
-            if !observe::launch_agrees(agent, agent_args(agent, &process.argv)?, &session.value) {
+            if !observe::launch_agrees(agent, observed_args(agent, process)?, &session.value) {
                 return None;
             }
             let unchanged = last.snapshot.pane(&pane.pane_id).is_some_and(|after| {

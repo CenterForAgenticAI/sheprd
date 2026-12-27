@@ -212,6 +212,12 @@ pub(super) const CORE: &[Entry] = &[
     ),
     entry(
         Section::Indicators,
+        "indicators-still-motion",
+        "settings-indicators-motion",
+        "settings-indicators-motion-description",
+    ),
+    entry(
+        Section::Indicators,
         "indicators-edge-rail",
         "settings-indicators-edge-rail",
         "settings-indicators-edge-rail-description",
@@ -492,6 +498,12 @@ pub(super) const CORE: &[Entry] = &[
         "general-update-beta",
         "settings-general-update-beta",
         "settings-general-update-beta-description",
+    ),
+    entry(
+        Section::Tabs,
+        "tabs-header-layout",
+        "settings-tabs-header-layout",
+        "settings-tabs-header-layout-description",
     ),
     entry(
         Section::Tabs,

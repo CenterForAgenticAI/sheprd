@@ -28,6 +28,7 @@ use std::{
 mod browser;
 pub(crate) mod buttons;
 mod files;
+pub(crate) mod interactions;
 mod picture;
 pub(crate) mod tool;
 

@@ -2,7 +2,8 @@
 """Repackage the manual Linux archive as .deb, .rpm, and Arch packages.
 
 The packages install the files of Sheprd-VERSION-TARGET.tar.gz under /usr,
-materializing its main command alias for the deployed privileged updater.
+materializing its main command alias for the deployed privileged updater, which
+runs only as a real /usr/bin/herdr-gpui. The helpers' aliases stay links.
 Every Linux format ships the same bytes. nfpm (pinned by
 install-nfpm.sh) writes each format from one generated configuration.
 """
@@ -21,10 +22,12 @@ MAINTAINER = "Fabien Penso <fabienpenso@gmail.com>"
 ARCHES = {"x86_64-unknown-linux-gnu": "amd64", "aarch64-unknown-linux-gnu": "arm64"}
 # (nfpm packager, published extension)
 FORMATS = (("deb", "deb"), ("rpm", "rpm"), ("archlinux", "pkg.tar.zst"))
+# Each helper's name from before the rename, a link to its program.
+HELPER_LINKS = {f"bin/herdr-{helper}": f"sheprd-{helper}"
+                for helper in ("acp", "automate", "nearby", "remote-control")}
 TREE = {
     "bin/herdr-core", "bin/herdr-gpui", "bin/sheprd", "bin/sheprd-notify",
-    *(f"bin/{prefix}-{helper}" for prefix in ("sheprd", "herdr")
-      for helper in ("acp", "automate", "nearby", "remote-control")),
+    *HELPER_LINKS, *(f"bin/{program}" for program in HELPER_LINKS.values()),
     "share/applications/org.sheprd.Sheprd.desktop",
     "share/icons/hicolor/scalable/apps/sheprd.svg",
     *(f"share/licenses/herdr-gpui/{name}" for name in (
@@ -67,7 +70,10 @@ def check_version(version):
 
 
 def extract(archive, prefix, destination):
-    """Extract regular files and materialize the sole permitted command symlink."""
+    """Extract regular files and materialize the main command's symlink.
+
+    The helpers' links are checked here and written by config().
+    """
     with tarfile.open(archive) as source:
         members = source.getmembers()
         files = {}
@@ -80,14 +86,18 @@ def extract(archive, prefix, destination):
             if relative in seen:
                 raise ValueError(f"Duplicate archive entry: {member.name}")
             seen.add(relative)
-            if member.isfile() or (member.issym() and relative == "bin/herdr-gpui"
-                                   and member.linkname == "sheprd"):
+            if relative in HELPER_LINKS:
+                if not member.issym() or member.linkname != HELPER_LINKS[relative]:
+                    raise ValueError(f"Archive entry is not a link to its program: {member.name}")
+                files[relative] = member
+            elif member.isfile() or (member.issym() and relative == "bin/herdr-gpui"
+                                     and member.linkname == "sheprd"):
                 files[relative] = member
             elif not member.isdir():
                 raise ValueError(f"Archive entry is not a regular file or directory: {member.name}")
         if set(files) != TREE:
             raise ValueError("Archive does not contain the expected Linux tree")
-        # Never extract a link. The validated canonical entry must be regular;
+        # Never extract a link. The validated canonical entries must be regular;
         # copy its bytes only after the entire archive has passed validation.
         source.extractall(destination, members=[m for m in files.values() if m.isfile()], filter="data")
     root = destination / prefix
@@ -103,7 +113,13 @@ def config(version, target, root, mtime):
         "type": "file",
         "file_info": {"mode": 0o755 if relative.startswith("bin/") else 0o644,
                       "mtime": mtime, "owner": "root", "group": "root"},
-    } for relative in sorted(TREE)]
+    } for relative in sorted(TREE - HELPER_LINKS.keys())]
+    contents += [{
+        "src": program,
+        "dst": f"/usr/{relative}",
+        "type": "symlink",
+        "file_info": {"mtime": mtime, "owner": "root", "group": "root"},
+    } for relative, program in HELPER_LINKS.items()]
     return {
         # Deployed package ownership and the privileged updater pin this name.
         "name": "herdr-gpui",
@@ -122,8 +138,11 @@ def config(version, target, root, mtime):
         "description": "Native GPUI client for an existing local Herdr daemon.\n"
                        "Herdr itself is not included and must be installed separately.",
         "contents": contents,
+        # xz is a quarter smaller than nfpm's gzip default, and every dpkg and
+        # rpm the packages' glibc requirement allows reads it.
+        "deb": {"compression": "xz"},
         # Keep the build machine's hostname out of the published RPM header.
-        "rpm": {"buildhost": "herdr-gpui-release"},
+        "rpm": {"buildhost": "herdr-gpui-release", "compression": "xz"},
         "archlinux": {"packager": MAINTAINER},
         "overrides": {packager: {"depends": DEPENDS[packager], "recommends": RECOMMENDS[packager]}
                       for packager, _ in FORMATS},

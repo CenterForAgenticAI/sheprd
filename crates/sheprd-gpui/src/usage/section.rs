@@ -44,6 +44,7 @@ impl SheprdWindow {
         let machines_shown = view.page == Page::Machines;
         let activity_shown = self.usage_activity_shown();
         let you_shown = self.usage_you_shown();
+        let traces_off = !self.config.traces.enabled && (activity_shown || you_shown);
         let header = div()
             .debug_selector(|| "usage-section-header".into())
             .flex_none()
@@ -65,15 +66,19 @@ impl SheprdWindow {
             .when(machines_shown, |header| {
                 header.child(machines::controls(&look, view, cx))
             })
-            .when(activity_shown, |header| {
+            .when(activity_shown && !traces_off, |header| {
                 header.child(self.usage_activity_controls(&look, cx))
             })
-            .when(you_shown, |header| {
+            .when(you_shown && !traces_off, |header| {
                 header.child(self.usage_you_controls(&look, cx))
             })
-            .child(self.usage_share_button(&look, cx))
+            .when(!traces_off, |header| {
+                header.child(self.usage_share_button(&look, cx))
+            })
             .when(
-                !machines_shown && (activity_shown || you_shown || self.config.usage.show),
+                !traces_off
+                    && !machines_shown
+                    && (activity_shown || you_shown || self.config.usage.show),
                 |header| {
                     header.child(
                         div()
@@ -116,7 +121,13 @@ impl SheprdWindow {
             now,
         };
         let mut body = div().p_5().flex().flex_col().gap_5();
-        if activity_shown {
+        if traces_off {
+            body = body.child(
+                div()
+                    .text_color(rgb(theme.muted))
+                    .child(fl!("traces-disabled")),
+            );
+        } else if activity_shown {
             body = body.child(self.usage_activity_body(&ui, cx));
         } else if you_shown {
             body = body.child(self.usage_you_body(cx));
@@ -136,7 +147,7 @@ impl SheprdWindow {
             else {
                 continue;
             };
-            if !self.config.usage.show || machines_shown || activity_shown {
+            if !self.config.usage.show || machines_shown || activity_shown || traces_off {
                 break;
             }
             body = body.child(self.usage_host(index, &endpoint.label, &host, &ui));

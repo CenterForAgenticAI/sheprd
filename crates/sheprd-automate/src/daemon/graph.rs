@@ -34,7 +34,17 @@ impl TaskExecutor for Daemon<'_> {
         {
             return false;
         }
-        self.start_with_task(&task.path, 0, Reason::Manual, None, None, Some(task));
+        self.start_with_task(
+            &task.path,
+            0,
+            Reason::Manual,
+            None,
+            None,
+            Extra {
+                task: Some(task),
+                hook: None,
+            },
+        );
         self.live.contains_key(&task.path)
     }
 }

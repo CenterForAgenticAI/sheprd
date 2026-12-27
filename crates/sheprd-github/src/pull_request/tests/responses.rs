@@ -39,8 +39,9 @@ fn badge_colors_report_readiness_and_preserve_terminal_lifecycles() {
             .unwrap()
             .unwrap();
         assert_eq!(pr.tone(), expected, "{merge}, {review}, {checks:?}");
+        // A draft stands where its checks and review put it.
         pr.is_draft = true;
-        assert_eq!(pr.tone(), Tone::Muted);
+        assert_eq!(pr.tone(), expected);
         pr.state = State::Merged;
         assert_eq!(pr.tone(), Tone::Merged);
         pr.state = State::Closed;

@@ -7,6 +7,7 @@ mod actions;
 mod agent_summary;
 mod devices;
 pub(super) mod group_actions;
+mod mobile_row;
 pub(crate) use group_actions::for_endpoint as groups_for;
 pub(crate) mod project_groups;
 
@@ -51,6 +52,9 @@ pub struct HostedState {
     /// The open new worktree dialog, for a layout that draws it; `null`
     /// otherwise. Apart from `main`, so typing in it runs only its view.
     pub new_worktree: Value,
+    /// The built-in layouts the switcher offers, by `ids`. Apart from
+    /// `main`, so the shell can hear a change without taking every row.
+    pub offered_layouts: Value,
 }
 
 /// Sheprd's theme and UI font, for a host's own widgets, so what it draws
@@ -135,8 +139,12 @@ pub struct Stamp {
     agent_activity: u64,
     /// The unread agents, which each answer from a daemon replaces whole.
     agent_read: Arc<crate::agent_read::Sets>,
+    /// Which rows the daemons tell phones of are drawn, and at which minute.
+    agent_rows: (u64, u64),
     agent_sort: AgentSort,
     agents_list: bool,
+    /// The favorite agents, which each answer from a daemon replaces whole.
+    agent_favorites: Arc<crate::agent_favorites::Sets>,
     /// What the attached chats show of their agents; see
     /// `chat_marks_stamp`.
     chat_marks: u64,
@@ -166,6 +174,7 @@ pub struct Stamp {
     navigation: bool,
     moonframe_layouts: bool,
     moonframe_tools: bool,
+    window_layouts: Vec<crate::config::WindowLayout>,
     panel: ActivityPanel,
     /// Bumps when a background checkout activity scan completes with a change.
     project_activity: u64,
@@ -195,6 +204,8 @@ impl PartialEq for Stamp {
         same_snapshot
             && self.agent_activity == other.agent_activity
             && Arc::ptr_eq(&self.agent_read, &other.agent_read)
+            && Arc::ptr_eq(&self.agent_favorites, &other.agent_favorites)
+            && self.agent_rows == other.agent_rows
             && self.agent_sort == other.agent_sort
             && self.agents_list == other.agents_list
             && self.chat_marks == other.chat_marks
@@ -212,6 +223,7 @@ impl PartialEq for Stamp {
             && self.metrics == other.metrics
             && self.moonframe_layouts == other.moonframe_layouts
             && self.moonframe_tools == other.moonframe_tools
+            && self.window_layouts == other.window_layouts
             && self.navigation == other.navigation
             && self.panel == other.panel
             && self.project_activity == other.project_activity
@@ -251,6 +263,8 @@ fn panel_id(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Tasks => "tasks",
         ActivityPanel::Usage => "usage",
         ActivityPanel::Traces => "traces",
+        ActivityPanel::Webhooks => "webhooks",
+        ActivityPanel::Pods => "pods",
         ActivityPanel::Workspaces => "workspaces",
     }
 }
@@ -288,17 +302,19 @@ fn format_time_label(
 struct AgentRowMeta<'a> {
     status: AgentStatus,
     summary: agent_summary::AgentSummary,
+    pane: Option<String>,
     show_state: bool,
     unread: bool,
     drafted: bool,
-    /// `None` when no star can be kept for it: its core does not answer.
-    favorite: Option<bool>,
+    favorite: bool,
     recency: u64,
     preview: Option<&'a crate::chat::RowPreview>,
     endpoint: &'a str,
     host: Option<&'a str>,
     hide_host: bool,
     project: Option<&'a MergedProjectMeta>,
+    /// Its row in the Agent View; see `mobile_row`.
+    row: Option<Value>,
 }
 
 /// An agent as the window's agents list and Details panel label it: the place
@@ -332,7 +348,7 @@ fn agent_state(agent: &Listed<'_>, meta: AgentRowMeta<'_>) -> Value {
         "kind": agent.identity(),
         "name": agent.name(),
         "pane": agent.id(),
-        "pane_name": agent.pane(),
+        "pane_name": meta.pane,
         "project_id": meta.project.map(|p| p.project_id.as_str()),
         "project_name": meta.project.map(|p| p.project_name.as_str()),
         "show_backend": if meta.hide_host {
@@ -357,11 +373,14 @@ fn agent_state(agent: &Listed<'_>, meta: AgentRowMeta<'_>) -> Value {
         if meta.recency > 0 {
             map.insert("recency".into(), json!(meta.recency));
         }
-        if let Some(favorite) = meta.favorite {
-            map.insert("favorite".into(), json!(favorite));
+        if meta.favorite {
+            map.insert("favorite".into(), json!(true));
         }
         if let Some(text) = meta.preview.and_then(|p| p.text.as_deref()) {
             map.insert("preview".into(), json!(text));
+        }
+        if let Some(mobile) = meta.row {
+            map.insert("row".into(), mobile);
         }
         if let Some(label) = time_label {
             map.insert("time_label".into(), json!(label));
@@ -455,8 +474,10 @@ impl SheprdWindow {
     /// Whether a host's state may have changed; see [`Stamp`].
     pub(crate) fn hosted_stamp(&self, cx: &App) -> Stamp {
         Stamp {
-            agent_activity: self.hosted_agent_activity_stamp(),
+            agent_activity: self.hosted_agent_activity_stamp(cx),
             agent_read: self.agent_read.clone(),
+            agent_favorites: self.agent_favorites.clone(),
+            agent_rows: self.agent_rows_stamp(cx),
             agent_sort: self.agent_sort,
             agents_list: self.hosted_agents_list(),
             chat_drafts: self.chat_drafts.clone(),
@@ -490,6 +511,7 @@ impl SheprdWindow {
             metrics: self.hosted_metrics(),
             moonframe_layouts: self.config.features.moonframe_layouts,
             moonframe_tools: self.config.features.moonframe_tools,
+            window_layouts: self.config.window_layouts.clone(),
             navigation: self.navigation_fits_sidebar(self.viewport_width),
             sidebar_pick_seq: self.sidebar_link.pick_seq,
             sidebar_visible: self.sidebar_visible,
@@ -512,41 +534,34 @@ impl SheprdWindow {
 
     /// Cheap fingerprint of live chat summaries and herdr-core terminal titles.
     /// Allocates nothing so it is safe to run on every window notification.
-    fn hosted_agent_activity_stamp(&self) -> u64 {
+    fn hosted_agent_activity_stamp(&self, cx: &App) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut stamp = self.core_terminals.titles_stamp();
+        // A rename in another window can change a row without changing
+        // this window's cached tabs, or even restoring the tab here.
+        if let Some(store) = cx.try_global::<crate::browser::Store>() {
+            let mut saved = DefaultHasher::new();
+            for tab in store.tabs() {
+                if let Some(crate::browser::Location::CoreTerminal { names, .. }) = &tab.location
+                    && !names.is_empty()
+                {
+                    (tab.id.number(), names).hash(&mut saved);
+                }
+            }
+            stamp = stamp.wrapping_add(saved.finish());
+        }
         for pane in self.chats.panes() {
             let mut hasher = DefaultHasher::new();
             (
                 pane.target.pane_id.as_str(),
                 pane.session.synced(),
+                pane.session.live(),
                 pane.session.summary_revision(),
             )
                 .hash(&mut hasher);
             stamp = stamp.wrapping_add(hasher.finish());
         }
         stamp
-    }
-
-    /// The user-assigned name of a `herdr-core` split pane, if any: first from
-    /// the live tab's `shown.names`, falling back to its saved `Store` entry
-    /// when the tab has not yet been opened in this window.
-    fn hosted_core_pane_label(&self, agent: &Listed<'_>, cx: &App) -> Option<String> {
-        let Listed::Core(core) = agent else {
-            return None;
-        };
-        let tab = crate::browser::TabId::from(core.agent.tab.parse::<u64>().ok()?);
-        let terminal = sheprd_backend::TerminalId::new(core.agent.pane.as_str()).ok()?;
-        if let Some(name) = self.core_terminals.pane_name(tab, &terminal) {
-            return Some(name.to_owned());
-        }
-        let store = cx.try_global::<crate::browser::Store>()?;
-        let Some(crate::browser::Location::CoreTerminal { names, .. }) =
-            store.get(tab)?.location.as_ref()
-        else {
-            return None;
-        };
-        names.get(&terminal).cloned()
     }
 
     /// Every listed device's agents in the order the agents list paints them,
@@ -557,6 +572,7 @@ impl SheprdWindow {
         project_meta: &HashMap<(String, String), MergedProjectMeta>,
     ) -> Vec<Value> {
         let multi = self.endpoints.len() > 1;
+        let rows = self.agent_rows(cx);
         self.panel_agents()
             .into_iter()
             .filter_map(|(index, agent)| {
@@ -571,9 +587,7 @@ impl SheprdWindow {
                     .favorite_key()
                     .is_some_and(|key| self.agent_read.contains(&endpoint.id, &key));
                 let drafted = self.drafted(index, &agent);
-                let favorite = agent
-                    .favorite_key()
-                    .map(|key| self.agent_favorites.contains(&endpoint.id, &key));
+                let favorite = self.favorite_agent(index, &agent);
                 let recency = match &agent {
                     Listed::Herdr1 { agent, .. } => {
                         let live = if index == self.selected_endpoint {
@@ -597,18 +611,36 @@ impl SheprdWindow {
                 let project =
                     project_meta.get(&(endpoint.id.clone(), agent.workspace().to_owned()));
                 let status = self.listed_status(index, &agent);
-                let core_label = self.hosted_core_pane_label(&agent, cx);
+                let core_label = self.core_agent_pane_name(&agent, cx);
                 let transcript = self
                     .listed_chat_pane(index, &agent)
                     .filter(|pane| pane.session.synced())
                     .map(|pane| pane.session.transcript());
                 let summary =
                     agent_summary::summarize(&agent, core_label.as_deref(), transcript, status);
+                // One kept from an earlier connection may be older than what
+                // the daemon says.
+                let attached = self
+                    .listed_chat_pane(index, &agent)
+                    .filter(|pane| pane.session.live())
+                    .map(|pane| pane.session.transcript());
+                let row = rows.as_ref().map(|rows| {
+                    rows.row(mobile_row::Known {
+                        agent: &agent,
+                        attached,
+                        endpoint,
+                        preview: preview.as_ref(),
+                        status,
+                        title: summary.title.as_deref(),
+                        unread,
+                    })
+                });
                 Some(agent_state(
                     &agent,
                     AgentRowMeta {
                         status,
                         summary,
+                        pane: agent.pane(core_label),
                         show_state: shows,
                         unread,
                         drafted,
@@ -619,6 +651,7 @@ impl SheprdWindow {
                         host,
                         hide_host: self.merge_hosts_hides_host(),
                         project,
+                        row,
                     },
                 ))
             })
@@ -823,6 +856,10 @@ impl SheprdWindow {
             load: self.hosted_load(),
             device_load: self.hosted_device_loads(),
             new_worktree: self.hosted_new_worktree(),
+            offered_layouts: json!({
+                "ids": self.config.window_layouts.iter()
+                    .map(|layout| layout.id()).collect::<Vec<_>>(),
+            }),
             palette: Palette {
                 accent: theme.primary(),
                 active: theme.active,
@@ -853,8 +890,6 @@ impl SheprdWindow {
                 "dirty": hex(self.theme.palette[3]),
                 "dirty_ink": hex(self.theme.ink(self.theme.palette[3])),
                 "foreground": hex(self.theme.foreground),
-                // The Settled Stream's lanes, hues apart from the statuses'.
-                "lanes": ([4, 5, 6].map(|slot| hex(self.theme.ink(self.theme.palette[slot])))),
                 "muted": hex(self.theme.muted),
                 "on_accent": hex(self.theme.text_on(self.theme.primary())),
                 "on_muted": hex(self.theme.text_on(self.theme.muted)),

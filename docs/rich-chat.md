@@ -24,7 +24,11 @@ future requests. These confirmations wait for your answer even with
 auto-accept on.
 
 `render_existing` opts into discovery of running Codex and Claude sessions.
-It is disabled by default. The chat header cycles
+It is disabled by default.
+
+With top tabs, a single attached composer chat puts its status in the title
+bar. Click the arrow beside the status to show or hide the chat header.
+Split panes keep separate headers. The layout button in the chat header cycles
 through **Timeline**, **Bubbles**, **Terminal**, **Document**, **Cards**,
 **iMessage**, **iA**, and **OpenCode**. **iA** sets the chat like iA Writer: one
 column at about 70 characters a line, your prompts and the agent's steps as quiet
@@ -269,6 +273,16 @@ conversation in a new chat in the current workspace. History can lag behind
 the agent. Check partial edits before asking it to continue. On a lost
 connection use **Check request status**. If the computer restarted or the
 preview expired, check open tabs before trying again.
+
+## Slow connections
+
+A chat on another machine says what it waits for until its conversation is
+here: opening a connection, waiting for room on the host's shared connection,
+trying again, waiting for the conversation, or receiving it, with a bar and how
+much has arrived. It keeps showing this between its first attempts, and names
+how long nothing has arrived after five seconds. **Use terminal** stays
+available throughout. A picture still on the other machine shows the same bar
+and sizes in its place.
 
 ## Idle chat memory
 
@@ -871,7 +885,10 @@ Graphviz diagrams, attached images, and explicitly loaded remote pictures.
 A Markdown image's alt text and optional quoted title
 (`![Variant A · glass pill](/path/a.png "Matches the viewer's buttons")`) render
 as a caption over the image in the conversation and in the full-screen viewer,
-so agents do not need to bake labels into screenshots or mockups. Hovering an
+so agents do not need to bake labels into screenshots or mockups. A local
+picture on a line of its own shows at that line as soon as the agent has written
+it, up to four in a message; one linked within a line of text follows the
+message. Pictures in code fences and `:::` blocks stay text. Hovering an
 image or opening it full screen offers **Copy** (pasteboard, `Cmd/Ctrl+C` in the
 viewer) and **Download** (`Cmd/Ctrl+S` in the viewer); local file attachment
 cards offer **Download** and **Copy** alongside **Open** and **Show in
@@ -1025,9 +1042,11 @@ reaches all of them. A host without the program is skipped.
 
 On iOS and Android, tap **+** to browse Commands, Shortcuts and Skills.
 The sheet remembers the last tab. Search matches names and descriptions.
-Type `/` at the start of a draft for grouped suggestions. Pick a shortcut to
-insert its text and edit it before sending. Next suggestions still send in
-one tap. **Manage** opens shortcut settings. The mobile `/status` and
+In a chat, tap a shortcut to send it immediately when the composer is empty.
+If you already have text, photos or context, the shortcut joins the draft.
+Type `/` at the start of a draft for grouped suggestions. Picking a shortcut
+there replaces the query so you can edit the text before sending.
+Next suggestions send in one tap. **Manage** opens shortcut settings. The mobile `/status` and
 `/model` rows open session settings when the agent has no command of its
 own with that name and the setting is available.
 
@@ -1329,37 +1348,45 @@ Tests pass and the branch is pushed.
 ::next Apply the fix to iOS too
 ```
 
-The iPhone and iPad app and the Android app show them above the composer:
-one suggestion as a single button, several as a card with one row each, the
-first one emphasised. Tapping a row sends it as a prompt; long-pressing puts
-it in the composer to edit; ✕ dismisses them all. The desktop chat shows them
-as chips above an empty composer: a click sends one, Option-click puts it in
-the composer, and ✕ dismisses them. Every client hides the lines: the
-desktop chat, the terminal chat view, the phone web app, voice reading, a
-list row's excerpt, and a push's text. The rule for a line
+On iPhone, iPad and Android, a single suggestion appears as a button above
+the composer. Several appear as a card with a row for each suggestion and
+the first one emphasised. Desktop shows the same choices as chips. A tap
+or click sends one suggestion immediately.
+
+To combine suggestions, hold one with your finger or mouse, or Alt-click
+(Option-click on Mac). It goes into the composer. Tap or click any remaining
+**+** choices to append them, one per line, in the order you pick. **Add all**
+inserts all remaining choices in display order. You can edit the message
+before pressing Send. ✕ hides the remaining suggestions and keeps the draft.
+
+The suggestion lines stay hidden in desktop chat, the terminal chat view,
+the phone web app, voice reading, list excerpts, and push notifications.
+The rule for a line
 (`sheprd_chat_protocol::next_step`) is shared by every Rust reader:
 
 - It sits outside a code fence, indented by three spaces at most and no tab,
   and is `::next`, then at least one space or tab, then the suggestion,
   trimmed. A bare `::next` suggests nothing but is still hidden.
+- `::next[suggestion]`, which agents write by analogy with `::button[label]`,
+  reads the same. When the line does not end with the closing `]`, it
+  suggests nothing but is still hidden.
 - Inside a bubble effect or an interaction block, the same rule holds.
 - A reply offers its suggestions in the order written, exact repeats
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
 
-A reply that has no `::next` lines and ends with a question offers **Yes**,
-with a thumbs-up, so answering takes one tap. The question counts when the
-reply's last line of prose outside code ends with `?` (or `？`), perhaps
-inside emphasis, parentheses or quotes. A bubble's text counts, without its
-closing `:::`. Blank lines and directive lines such as `::wizz` after it do
-not matter, but a fenced or indented code block or an interaction block
-after it means no Yes. Yes
-comes before the computer's live suggestions, and dismissing it works like
-any other suggestion. The agent's own `::next` lines replace it, so an agent
-asking "A or B?" should offer those choices. [Auto](#auto) never sends Yes
-on its own, a finished turn's push does not offer it, and `/suggestions`
-does not list it. The rule for a line is `next_step::question`, mirrored by
-the iOS and Android apps.
+When a reply ends with a question, the agent gives its likely answers as
+`::next` lines, the one it recommends first, such as `::next Yes, start with
+step 1` and `::next No, leave it as it is`, or one line per choice. The app
+never makes up an answer: a question without `::next` lines offers none.
+Answers come before the computer's live suggestions, which otherwise lead.
+The question counts when the reply's last line of prose outside code ends
+with `?` (or `？`), perhaps inside emphasis, parentheses or quotes. A
+bubble's text counts, without its closing `:::`. Blank lines and directive
+lines such as `::wizz` after it do not matter, but a fenced or indented code
+block or an interaction block after it does. [Auto](#auto) never sends an
+answer. The rule for a line is `next_step::question`, mirrored by the iOS
+and Android apps.
 
 On desktop, type `/suggestions` and press Enter to revisit up to 100 distinct
 suggestions from this chat's loaded messages, newest replies first. They
@@ -1563,7 +1590,8 @@ A prompt from a client that shows a [suggested next
 message](#suggested-next-message) as a button carries `suggests` in its
 origin, which the remote control daemon also keeps from the phone's claimed
 origin. Its note then holds `suggest.md`, before any `spoken.md`, asking the
-agent for a `::next` line when the next message is obvious. It goes with
+agent for a `::next` line when the next message is obvious, and for the
+likely answers when it asks a question. It goes with
 every such message, since the person may switch to a client without the
 button at any message. An older client omits the field and its agent is
 never asked.
@@ -1652,7 +1680,11 @@ title bar. Follow the links one at a time through nested launches. On phones
 an older worker may only identify the **Coordinator** of its initial turn.
 Sheprd saves the creator when the agent opens its session, so resuming a
 worker keeps the link even if it started without a prompt. The link follows
-renames and disappears if the source is no longer listed.
+renames, and finds a creator that was closed and resumed by the thread it
+holds. If no chat on the host is the creator, as when it was closed, a muted
+label names it by its first prompt and opens nothing. A link saved by an older
+version has no thread, so it cannot follow a creator resumed before the worker
+next starts.
 Sheprd never infers a parent from the brief text or the focused tab.
 
 On iOS, a chat and its delegated workers share a progress count. By default
@@ -1776,6 +1808,10 @@ run on the agent's host through the existing encrypted connection. Remote helper
 installation is explicit. Observation creates no listening port or persistent
 service. Closing the GUI stops its observer children and leaves agents running.
 Unsupported hosts or unverifiable identities retain the original terminal.
+On WSL, Herdr omits the launch arguments of agents it knows by name. Claude Code
+is still observed there, by its exact process name; Codex keeps its terminal
+when its arguments are missing, because they are checked against the session.
+Moving either into a chat is refused then, so its launch options are not lost.
 Explicit historical mirrors remain available through `chat.mirrors`, but are
 ignored while `render_existing` is enabled so they cannot mask a changed or lost
 live session.

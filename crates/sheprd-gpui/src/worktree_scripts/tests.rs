@@ -3,8 +3,8 @@
 // Not a glob: the parent's `gpui::*` would shadow the `#[test]` that
 // `gpui::test` expands to.
 use super::{
-    Checkout, Launch, NavigationTarget, Page, ScriptKind, SheprdWindow, Step, Trust, config,
-    launch, script_lines,
+    ARMING_DELAY, Checkout, Launch, NavigationTarget, Page, ScriptKind, SheprdWindow, Step, Trust,
+    config, launch, script_lines,
 };
 use crate::{sidebar::layout_tests::fixture_window, window::MockPeer};
 use serde_json::{Value, json};

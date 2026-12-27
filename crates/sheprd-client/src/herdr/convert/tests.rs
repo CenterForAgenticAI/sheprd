@@ -6,6 +6,7 @@ mod line;
 mod recorded;
 mod refusals;
 mod stopping;
+mod wsl;
 
 /// A Claude session as Herdr's own integration reports it.
 const SESSION: &str = "0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10";

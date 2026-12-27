@@ -30,11 +30,11 @@ struct PullRequestMappingTests {
         ]))
     }
 
-    @Test func aDraftIsMuted() throws {
+    @Test func aDraftTakesItsStandingsTone() throws {
         let pr = try #require(try parse("draft")["feature"]?.get())
         #expect(pr.isDraft)
         #expect(pr.reviewDecision == .none)
-        #expect(pr.tone == .other)
+        #expect(pr.tone == .waiting)
         #expect(pr.checks.map(\.state) == [.pending])
     }
 

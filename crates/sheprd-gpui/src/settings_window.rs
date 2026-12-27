@@ -20,6 +20,8 @@ mod navigation;
 mod open;
 mod pages;
 mod providers;
+#[cfg(feature = "mcp")]
+pub(crate) use gateway::callback::show_server as show_mcp_server;
 pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
 pub(crate) use open::open;
 #[cfg(test)]

@@ -124,6 +124,13 @@ impl Script {
             }
             fire.raw_set(key, item)?;
         }
+        if matches!(trigger.schedule, Schedule::Webhook(_)) {
+            let hook = self.lua.create_table()?;
+            for (field, token) in tokens::HOOK_FIELDS {
+                hook.raw_set(*field, *token)?;
+            }
+            fire.raw_set("hook", hook)?;
+        }
         self.meter.reset();
         let steps = self.limits.steps;
         let halted = RefCell::new(None);

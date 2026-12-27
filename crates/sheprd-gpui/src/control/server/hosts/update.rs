@@ -57,6 +57,13 @@ pub(super) fn ask(
         Some(Pill::Updating) => {
             return nothing(label, Some("it is updating now".into()));
         }
+        // Only the user, from the host's pill, sends a password.
+        Some(Pill::Password { .. }) => {
+            return nothing(
+                label,
+                Some("it waits for its password; click its Password pill in Sheprd".into()),
+            );
+        }
         None => return nothing(label, host.note()),
     };
     if !view.ask_remote_update(&machine, window, cx) {

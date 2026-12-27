@@ -53,7 +53,7 @@ const DUPLICATE_ATTEMPTS: u32 = 12;
 /// The control endpoint's answer, for other modules' tests.
 #[cfg(test)]
 pub(crate) fn answer_for_tests(
-    state: &State,
+    state: &web::Shared,
     stop: &watch::Sender<bool>,
     request: crate::control::Request,
 ) -> crate::control::Response {
@@ -136,9 +136,16 @@ pub async fn run(options: Options) -> Result<()> {
     // Relays may be shared with this computer while it runs, so loopback,
     // where relay sessions are served, is always certified.
     let relayed = true;
+    // On macOS a second mDNS responder beside mDNSResponder is invisible
+    // to browsers on the same Mac; there Sheprd's `herdr-nearby` helper
+    // registers the service through the system while the pairing dialog is
+    // open.
+    let advertise = options.bonjour && !cfg!(target_os = "macos");
+    let computer = options.name.clone().unwrap_or_else(options::computer_name);
+    let advertised_host = advertise.then(|| bonjour::host_name(&computer));
     let (authority, resolver, names) = match &options.certificate {
         Certificate::Own => {
-            let names = Names::current().bound_to(bind);
+            let names = current_names(bind, advertised_host.as_deref());
             let authority = Authority::load_or_create(&options.state_dir)?;
             let resolver =
                 Resolver::issue(&authority, certified(&names, relayed), SystemTime::now())?;
@@ -208,8 +215,7 @@ pub async fn run(options: Options) -> Result<()> {
     let load = crate::load::start(load_history.clone());
     // Kept even with no relay set, for ones another computer shares later.
     // Only a computer told to listen on relays fails without its keys.
-    let web_share = options
-        .web_share
+    let web_share = (options.web_share || options.webhooks)
         .then(|| {
             let directory = match &options.acme_directory {
                 Some(url) => crate::web_share::Directory {
@@ -218,7 +224,21 @@ pub async fn run(options: Options) -> Result<()> {
                 },
                 None => crate::web_share::Directory::lets_encrypt(),
             };
-            crate::web_share::WebShare::load(&options.state_dir, directory)
+            let serves = crate::web_share::Serves {
+                ui: options.web_share,
+                hooks: if options.webhooks {
+                    Some(
+                        options
+                            .hooks_socket
+                            .clone()
+                            .or_else(sheprd_client::local_path::automate_hooks_socket)
+                            .ok_or(crate::web_share::Error::NoHooksSocket)?,
+                    )
+                } else {
+                    None
+                },
+            };
+            crate::web_share::WebShare::serving(&options.state_dir, directory, serves)
         })
         .transpose()?
         .map(Arc::new);
@@ -251,7 +271,7 @@ pub async fn run(options: Options) -> Result<()> {
         chat_moves: Default::default(),
         continuations: Default::default(),
         creations: Default::default(),
-        computer: options.name.clone().unwrap_or_else(options::computer_name),
+        computer,
         connected: Mutex::new(HashMap::new()),
         demo: options.demo,
         drivers: Default::default(),
@@ -372,6 +392,7 @@ pub async fn run(options: Options) -> Result<()> {
     tokio::spawn(crate::fleet::grants::follow(state.clone()));
     if let Some(fleet) = state.fleet.clone() {
         tokio::spawn(crate::fleet::removals::flood(fleet.clone()));
+        tokio::spawn(crate::fleet::hook_labels::run(state.clone(), fleet.clone()));
         tokio::spawn(crate::fleet::spread::run(fleet));
     }
     tokio::spawn(web::follow_favorite_boot(state.clone()));
@@ -394,14 +415,11 @@ pub async fn run(options: Options) -> Result<()> {
             resolver.clone(),
             bind,
             relayed,
+            advertised_host,
         ));
     }
     tokio::spawn(expire(state.clone(), options.device_idle));
-    // On macOS a second mDNS responder beside mDNSResponder is invisible
-    // to browsers on the same Mac and contends for its host name; there
-    // Sheprd's `herdr-nearby` helper registers the service through the
-    // system while the pairing dialog is open.
-    if options.bonjour && !cfg!(target_os = "macos") {
+    if advertise {
         tokio::spawn(bonjour::advertise(state.clone(), stopped.clone()));
     }
     let router = web::router(state.clone());
@@ -549,12 +567,33 @@ fn certified(advertised: &Names, relayed: bool) -> Names {
     }
 }
 
+/// This computer's names on `bind`. While the daemon advertises over Bonjour
+/// they include `advertised_host`, the name it answers for, so a phone still
+/// has a name to reconnect by where no system responder answers for
+/// `HOSTNAME.local`, which stays listed for phones already paired with it.
+/// Blocking but quick.
+fn current_names(bind: IpAddr, advertised_host: Option<&str>) -> Names {
+    let mut names = Names::current();
+    if let Some(host) = advertised_host {
+        names.add_dns(host);
+    }
+    names.bound_to(bind)
+}
+
 /// Adds certificates for new addresses and renews existing ones independently.
-async fn watch_addresses(state: Arc<State>, resolver: Arc<Resolver>, bind: IpAddr, relayed: bool) {
+async fn watch_addresses(
+    state: Arc<State>,
+    resolver: Arc<Resolver>,
+    bind: IpAddr,
+    relayed: bool,
+    advertised_host: Option<String>,
+) {
     let mut ticker = tokio::time::interval(ADDRESS_CHECK);
     loop {
         ticker.tick().await;
-        let Ok(names) = tokio::task::spawn_blocking(move || Names::current().bound_to(bind)).await
+        let host = advertised_host.clone();
+        let Ok(names) =
+            tokio::task::spawn_blocking(move || current_names(bind, host.as_deref())).await
         else {
             continue;
         };

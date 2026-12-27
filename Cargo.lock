@@ -393,9 +393,9 @@ dependencies = [
 
 [[package]]
 name = "ammonia"
-version = "4.2.5"
+version = "4.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b34ca49e407c06daac53f0c4debe8ff5df9cc2a4e9369d164a5d86ef8c219319"
+checksum = "46e8e86c5554732f3adf61fa85d9e5acd628c3399fce7211147b32a724532156"
 dependencies = [
  "cssparser 0.38.0",
  "html5ever 0.40.1",
@@ -12419,6 +12419,9 @@ dependencies = [
 name = "sheprd-automate"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
  "jiff 0.2.38",
  "rusqlite",
  "rustix",
@@ -12450,6 +12453,7 @@ version = "0.1.0"
 dependencies = [
  "jiff 0.2.38",
  "mlua",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -12556,6 +12560,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -12672,6 +12677,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sheprd-announcements",
+ "sheprd-chat-protocol",
  "sheprd-credentials",
  "sheprd-relay-directory",
  "sheprd-remote-control",
@@ -12835,6 +12841,7 @@ dependencies = [
  "winresource",
  "x11rb",
  "zed-font-kit 0.3.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -13275,6 +13282,8 @@ dependencies = [
  "listeners",
  "maud",
  "mdns-sd",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "p256 0.14.0",
  "percent-encoding",
  "process-wrap",
@@ -13479,7 +13488,9 @@ dependencies = [
  "sheprd-client",
  "tempfile",
  "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
  "uuid",
+ "winapi-util",
  "windows-sys 0.61.2",
 ]
 
@@ -13521,6 +13532,7 @@ dependencies = [
  "tracing",
  "ureq",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

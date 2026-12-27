@@ -448,6 +448,7 @@ impl SheprdWindow {
             (
                 (place.index == 0).then_some(&self.git),
                 self.config.sidebar_style.change_counts,
+                self.uncommitted_source(place.index, cx).as_ref(),
             ),
             (&self.teleport_marks, &place.endpoint.id),
             (note, place.muted),

@@ -1,5 +1,6 @@
 //! A message Sheprd itself sent to wake the agent: news of a watched pull
-//! request, or a report from a chat this one started. It shows as what is
+//! request, a report from a chat this one started, or the CPU being less
+//! busy. It shows as what is
 //! new, in one line or a short list as the layout reads, and opens to the
 //! whole text the agent got.
 
@@ -28,6 +29,7 @@ pub(super) fn name(kind: Automatic) -> String {
     match kind {
         Automatic::PullRequests => fl!("chat-automatic-pull-requests"),
         Automatic::Workers => fl!("chat-automatic-workers"),
+        Automatic::Cpu => fl!("chat-automatic-cpu"),
     }
 }
 
@@ -108,7 +110,9 @@ impl SheprdWindow {
                     .items_center()
                     .gap(px(12.))
                     .text_size(small)
-                    .children(url.map(|url| self.chat_automatic_open(id, url, cx)))
+                    .children(url.map(|url| {
+                        self.chat_automatic_open(("chat-automatic-open", id.0), url, cx)
+                    }))
                     .child(self.chat_disclosure(
                         header,
                         pane_id,
@@ -133,17 +137,17 @@ impl SheprdWindow {
     }
 
     /// The button that opens the pull request an update is about.
-    fn chat_automatic_open(
+    pub(super) fn chat_automatic_open(
         &self,
-        id: EntryId,
+        (name, id): (&'static str, u64),
         url: String,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = &self.theme;
         let label = fl!("chat-automatic-open");
         div()
-            .id(("chat-automatic-open", id.0))
-            .debug_selector(move || format!("chat-automatic-open-{}", id.0))
+            .id((name, id))
+            .debug_selector(move || format!("{name}-{id}"))
             .role(Role::Button)
             .aria_label(label.clone())
             .flex_none()

@@ -225,6 +225,7 @@ impl Localize for Error {
             Self::Tunnel(error) => error.localize(),
             Self::UnsupportedCommand => fl!("error-unsupported-command"),
             Self::Update(error) => error.localize(),
+            Self::UpdatePassword(error) => error.localize(),
             Self::Usage(error) => error.localize(),
             Self::Vcs(error) => error.localize(),
             Self::WebView(error) => fl!("error-web-view", error = error.to_string()),

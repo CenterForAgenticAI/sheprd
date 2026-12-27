@@ -581,6 +581,7 @@ impl Chat {
                         call_id,
                         detail: detail.map(str::to_owned),
                         finished_ms: None,
+                        hidden_steps: Vec::new(),
                         kind,
                         label: label.to_owned(),
                         started_ms: now_ms(),

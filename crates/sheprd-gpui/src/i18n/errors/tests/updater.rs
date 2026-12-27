@@ -54,6 +54,7 @@ fn every_variant_without_fields_has_a_message() {
         Error::PackageChanged,
         Error::MissingPolicyKit,
         Error::PackageAuthorization,
+        Error::AuthorizationTimeout,
         Error::PackageElevation,
         Error::UnsafePackageHelper,
         Error::PackageVersion,

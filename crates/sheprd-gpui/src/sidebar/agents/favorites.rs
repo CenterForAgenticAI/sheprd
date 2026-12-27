@@ -108,32 +108,6 @@ impl SheprdWindow {
         ))
     }
 
-    /// Stars or unstars the agent the agents list lists as `id` on
-    /// `endpoint`. One no longer listed, or whose core does not answer, is
-    /// left as it was.
-    pub(crate) fn set_listed_favorite(
-        &mut self,
-        endpoint: &str,
-        id: &str,
-        favorite: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let key = self
-            .panel_agents()
-            .into_iter()
-            .find(|(index, agent)| {
-                agent.id() == id
-                    && self
-                        .endpoints
-                        .get(*index)
-                        .is_some_and(|listed| listed.id == endpoint)
-            })
-            .and_then(|(_, agent)| agent.favorite_key());
-        if let Some(key) = key {
-            AgentFavorites::set(cx, endpoint, key, favorite);
-        }
-    }
-
     /// The agent in `pane`, as `chat` keys panes: a Herdr 1 pane of the
     /// selected host, or a herdr-core terminal of this computer (`core:t7`)
     /// or another host (`core@…`). `None` when no agent runs there, or its

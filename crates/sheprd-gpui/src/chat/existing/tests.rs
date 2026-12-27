@@ -255,6 +255,8 @@ mod host {
     use super::*;
     use std::fs;
 
+    mod wsl;
+
     pub(super) fn fixture(session_changes: bool, shell: bool) -> (tempfile::TempDir, Host) {
         let temp = tempfile::tempdir().unwrap();
         let bin = temp.path().join(".local/bin");

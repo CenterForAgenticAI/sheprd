@@ -50,6 +50,14 @@ data class Home(
             .firstOrNull { it.labelTarget == target && it.pane != child.pane }
     }
 
+    /** What names [child]'s creator when no chat listed here is it, as when it was closed; null otherwise. */
+    fun unlistedCreatorOf(child: ChatRow): String? =
+        if (child.creator.isNullOrEmpty() || originOf(child) != null) {
+            null
+        } else {
+            child.creatorTitle?.ifBlank { null } ?: "another chat"
+        }
+
     fun machineFor(pane: String, workspaceId: String?): Machine? =
         machines.firstOrNull { pane in it.panes }
             ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
@@ -276,6 +284,8 @@ data class Home(
         val recommendations: Recommendations? = null,
         @SerialName("label_target") val labelTarget: String? = null,
         val creator: String? = null,
+        /** What the creator worked on, for when no listed chat is [creator]. */
+        @SerialName("creator_title") val creatorTitle: String? = null,
         val coordinator: String? = null,
     ) {
         /** The backend as the desktop names it, such as `Herdr 2`; one this app does not know shows as sent. */

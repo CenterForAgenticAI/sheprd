@@ -245,6 +245,7 @@ impl Config {
             refresh_token: None,
             client_id: None,
             token_endpoint: None,
+            client: Default::default(),
             tenant: None,
             email: None,
             api_url: r.server.url.clone(),

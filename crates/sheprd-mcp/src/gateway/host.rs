@@ -1,9 +1,10 @@
 //! The process-wide session pool. Never hold the pool lock over network I/O.
 use super::{Config, Error, Record, Result, upstream::Upstream};
-use crate::{Call, Handler, Tool, ToolResult, UnknownTool};
+use crate::{Call, Handler, MAX_GATEWAY_MESSAGE, Tool, ToolResult, UnknownTool};
 use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -11,6 +12,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct Host {
@@ -69,14 +71,14 @@ impl Host {
             discovery: Arc::default(),
         }
     }
-    pub(super) fn probe(&self, name: &str, key: &str) -> Result<usize> {
+    pub(super) fn probe(&self, name: &str, key: &str) -> Result<Vec<super::ToolDetail>> {
         let settings = self.config.read()?;
         let record = settings.find(name)?;
         if record.key()? != key || !settings.trusted(record) || !record.server.enabled {
             return Err(Error::Changed);
         }
         let cwd = sheprd_client::local_path::home_dir().ok_or(Error::Invalid)?;
-        self.with(record, cwd, |up| Ok(up.tools.len()))
+        self.with(record, cwd, |up| Ok(up.details.clone()))
     }
     /// Discard idle upstream connections only. Never tear down a running
     /// tool call or its waiting callers on behalf of another client.
@@ -101,6 +103,33 @@ impl Host {
         self.with(r, cwd, |up| Ok(up.tools.len()))
     }
 
+    /// The tools of every connected server, for this computer's Settings.
+    /// Never waits for a running call.
+    pub(super) fn tools(&self) -> Result<BTreeMap<Uuid, Vec<super::ToolDetail>>> {
+        let settings = self.config.read()?;
+        let pool = self.pool.lock().map_err(|_| Error::Remote)?;
+        let mut found = BTreeMap::new();
+        let mut bytes = 0;
+        for slot in pool.iter() {
+            let id = slot.record.id;
+            if !found.contains_key(&id)
+                && settings.find(&slot.record.server.name).ok() == Some(&slot.record)
+                && settings.trusted(&slot.record)
+                && let Ok(guard) = slot.session.try_lock()
+                && let Some(upstream) = guard.as_ref()
+                && !upstream.stopped()
+                && !upstream.stale()
+            {
+                bytes += serde_json::to_vec(&upstream.details)?.len();
+                // Leave room for the ids around them in one reply.
+                if bytes > MAX_GATEWAY_MESSAGE / 2 {
+                    break;
+                }
+                found.insert(id, upstream.details.clone());
+            }
+        }
+        Ok(found)
+    }
     pub(super) fn recent(&self) -> Result<super::Connections> {
         let settings = self.config.read()?;
         let mut active = super::Connections {

@@ -26,6 +26,14 @@ fn now_ms() -> i64 {
 }
 
 fn open_read_only() -> crate::Result<Option<(Store, Option<String>)>> {
+    let settings =
+        sheprd_traces::Settings::load().map_err(|e| rejected(ErrorCode::Failed, e.to_string()))?;
+    if !settings.enabled {
+        return Err(rejected(
+            ErrorCode::Unsupported,
+            sheprd_traces::Error::Disabled.to_string(),
+        ));
+    }
     let Some(path) = sheprd_traces::path() else {
         return Ok(None);
     };

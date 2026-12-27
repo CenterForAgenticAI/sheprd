@@ -1,0 +1,11 @@
+[Unit]
+Description=Resume runner VMs when jobs queue, suspend them when idle
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -u %h/.local/bin/mf-runner-scaler
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

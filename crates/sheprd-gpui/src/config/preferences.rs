@@ -102,6 +102,7 @@ pub(crate) enum Preference {
     TabAgentTitle(bool),
     /// `[tab_labels] backend`: tabs draw their backend in a corner.
     TabBackend(bool),
+    HeaderLayout(HeaderLayout),
     /// `tab_layout`: how tab strips draw their tabs.
     TabLayout(TabLayoutMode),
     /// `[undo_close_tab] enabled`: closed tabs wait before Herdr closes them.
@@ -113,6 +114,8 @@ pub(crate) enum Preference {
     EdgeLightTrail(u8),
     /// `edge_rail`: the bar on busy and finished rows.
     EdgeRail(bool),
+    /// `[power] still_motion`: when animations stand still to save power.
+    StillMotion(StillMotion),
     ShowDeviceIcons(bool),
     SmoothScroll(bool),
     FocusFollowsMouse(bool),
@@ -447,12 +450,16 @@ impl Config {
                     (Some("edge_light"), "trail", Some(i64::from(value).into()))
                 }
                 Preference::EdgeRail(value) => (None, "edge_rail", Some(value.into())),
+                Preference::StillMotion(value) => {
+                    (Some("power"), "still_motion", Some(value.as_str().into()))
+                }
                 Preference::TabAgentTitle(value) => {
                     (Some("tab_labels"), "agent_title", Some(value.into()))
                 }
                 Preference::TabBackend(value) => {
                     (Some("tab_labels"), "backend", Some(value.into()))
                 }
+                Preference::HeaderLayout(mode) => (None, "header_layout", Some(mode.name().into())),
                 Preference::TabLayout(mode) => (None, "tab_layout", Some(mode.name().into())),
                 Preference::UndoCloseTab(value) => {
                     (Some("undo_close_tab"), "enabled", Some(value.into()))

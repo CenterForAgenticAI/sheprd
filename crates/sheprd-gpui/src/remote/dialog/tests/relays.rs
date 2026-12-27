@@ -41,6 +41,7 @@ fn status(restarted: bool) -> Status {
         voice_asks: 0,
         shares: Default::default(),
         web: None,
+        hooks: None,
     }
 }
 

@@ -6,7 +6,10 @@
 //! in the transaction that imports its reply. No network or background runtime
 //! is owned here: the app supplies its existing authenticated host transport.
 mod error;
+pub(crate) mod journal;
 mod protocol;
+pub(crate) mod retention;
+mod snapshot;
 pub(crate) mod storage;
 pub(crate) mod tags;
 
@@ -15,7 +18,9 @@ mod tests;
 
 use crate::{Result, Store, StoreWriterHandle};
 pub use error::Error;
-pub use protocol::{MAX_BYTES, Request, Response, decode, encode, serve, serve_stream};
+pub use protocol::{
+    MAX_BYTES, Request, Response, decode, encode, serve, serve_stream, serve_stream_while,
+};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_RECORDS: usize = 64;

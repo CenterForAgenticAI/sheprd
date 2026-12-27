@@ -61,7 +61,7 @@ enum Showing {
 
 /// How much of a picture there is to draw.
 enum Show<'a> {
-    Failed(&'a str),
+    Failed(String),
     /// Its thumbnail, if it has one, until the picture is read.
     Loading(Option<&'a Arc<Image>>),
     Ready(&'a Drawn),
@@ -114,15 +114,23 @@ impl Viewer {
                 });
             }
         };
-        let Shown::Ready(drawn) = chat.prepared.visuals.shown(picture.id) else {
+        let visuals = &chat.prepared.visuals;
+        if !visuals.wants(picture.id) {
             return None;
+        }
+        // The viewer can navigate well outside the rows drawn by the list.
+        visuals.mark_image_visible(picture.id);
+        let show = match visuals.shown(picture.id) {
+            Shown::Ready(drawn) => Show::Ready(drawn),
+            Shown::Pending => Show::Loading(None),
+            Shown::Failed(error) => Show::Failed(error.to_string()),
         };
         Some(Frame {
             caption: picture_caption(chat, picture),
             next: Self::neighbor(picture, chat, true).is_some(),
             position: Self::position(picture, chat),
             previous: Self::neighbor(picture, chat, false).is_some(),
-            show: Show::Ready(drawn),
+            show,
         })
     }
 
@@ -144,12 +152,11 @@ impl Viewer {
     fn neighbor(picture: Picture, chat: &ChatPane, forward: bool) -> Option<Picture> {
         let pictures = &chat.prepared.pictures;
         let index = pictures.iter().position(|item| *item == picture)?;
-        let ready =
-            |item: &&Picture| matches!(chat.prepared.visuals.shown(item.id), Shown::Ready(_));
+        let available = |item: &&Picture| chat.prepared.visuals.browsable(item.id);
         if forward {
-            pictures[index + 1..].iter().find(ready).copied()
+            pictures[index + 1..].iter().find(available).copied()
         } else {
-            pictures[..index].iter().rev().find(ready).copied()
+            pictures[..index].iter().rev().find(available).copied()
         }
     }
 
@@ -157,7 +164,7 @@ impl Viewer {
         let mut total = 0usize;
         let mut current = None;
         for item in &chat.prepared.pictures {
-            if matches!(chat.prepared.visuals.shown(item.id), Shown::Ready(_)) {
+            if chat.prepared.visuals.browsable(item.id) || *item == picture {
                 total += 1;
                 if *item == picture {
                     current = Some(total);
@@ -459,7 +466,7 @@ impl SheprdWindow {
                 cx,
             ));
         }
-        if matches!(frame.show, Show::Failed(_)) {
+        if matches!(frame.show, Show::Failed(_)) && matches!(viewer.showing, Showing::Shared(_)) {
             let pane_id = chat.target.pane_id.clone();
             toolbar_items.push(
                 self.rich_button("chat-viewer-open", fl!("chat-file-open"))

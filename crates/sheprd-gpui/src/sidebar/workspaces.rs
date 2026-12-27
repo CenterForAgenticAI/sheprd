@@ -452,18 +452,32 @@ pub(super) fn workspace_badge(
     (note, muted): (Option<&str>, bool),
     theme: &Theme,
 ) -> Option<RowBadge> {
-    workspace_badge_with_saved_pr(workspace, pr, None, git, marks, (note, muted), theme)
+    let uncommitted = git.0.map(crate::uncommitted::Source::Local);
+    workspace_badge_with_saved_pr(
+        workspace,
+        pr,
+        None,
+        (git.0, git.1, uncommitted.as_ref()),
+        marks,
+        (note, muted),
+        theme,
+    )
 }
 
 pub(super) fn workspace_badge_with_saved_pr(
     workspace: &Workspace,
     pr: Option<(&crate::pull_request::Cache, &crate::pull_request::View)>,
     saved_pr: Option<&crate::pull_request::SavedPullRequest>,
-    git: (Option<&crate::git::Git>, ChangeCounts),
+    (git, change_counts, uncommitted): (
+        Option<&crate::git::Git>,
+        ChangeCounts,
+        Option<&crate::uncommitted::Source<'_>>,
+    ),
     marks: (&crate::teleport::Marks, &str),
     (note, muted): (Option<&str>, bool),
     theme: &Theme,
 ) -> Option<RowBadge> {
+    let git = (git, change_counts);
     let read_only = crate::browser::is_herdr_app(&workspace.id);
     let input = crate::pull_request::session_workspace_input(
         workspace,
@@ -490,15 +504,12 @@ pub(super) fn workspace_badge_with_saved_pr(
             }
         })
         .flatten();
-    let focused_dirty = tracks_this_workspace
-        .then(|| git.0.and_then(|git| git.uncommitted()))
-        .flatten();
     let cached_counts = git
         .0
         .and_then(|git| input.as_ref().and_then(|input| git.counts_for_input(input)));
-    let cached_dirty = git
-        .0
-        .and_then(|git| input.as_ref().and_then(|input| git.dirty_for_input(input)));
+    // This computer's Git for its own rows, a device's report for its rows:
+    // the same answer the chat's right pane gives.
+    let dirty = uncommitted.and_then(|source| source.of(workspace));
     let checkout = workspace
         .worktree
         .as_ref()
@@ -566,7 +577,7 @@ pub(super) fn workspace_badge_with_saved_pr(
             pr.map(|pr| PrBadge::new(&pr, theme))
                 .or_else(|| unopened.then(|| PrBadge::unopened(theme))),
             counts,
-            focused_dirty.or(cached_dirty).unwrap_or(false),
+            dirty.unwrap_or(false),
             checkout.is_some_and(|(key, branch)| marks.find(endpoint, key, branch).is_some()),
             checkout.is_some() && note.is_some(),
             muted,

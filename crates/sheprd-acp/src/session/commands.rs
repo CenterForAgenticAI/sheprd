@@ -216,6 +216,8 @@ impl<R: FnMut(Update)> Session<R> {
             Command::ReportWorker { report } => self.hear_worker(id, &report),
             Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
             Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
+            Command::WatchCpu { below, seconds } => self.watch_cpu(below, seconds),
+            Command::UnwatchCpu => self.unwatch_cpu(),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
@@ -600,6 +602,7 @@ impl<R: FnMut(Update)> Session<R> {
         images: Vec<sheprd_chat_protocol::Image>,
         guest: Option<sheprd_chat_protocol::Guest>,
     ) {
+        self.end_agent_text();
         let mut prompt = self.projector.prompt(shown, files, sent);
         if let Change::Push { entry } = &mut prompt
             && let sheprd_chat_protocol::EntryKind::User { guest: by, .. } = &mut entry.kind

@@ -42,6 +42,15 @@ impl SheprdWindow {
                 fl!("remote-update-pill-tooltip-updating", host = host),
                 theme.muted,
             ),
+            Pill::Password { rejected } => (
+                fl!("remote-update-pill-password"),
+                if *rejected {
+                    fl!("remote-update-pill-tooltip-rejected", host = host)
+                } else {
+                    fl!("remote-update-pill-tooltip-password", host = host)
+                },
+                theme.ink(FAILED),
+            ),
             Pill::Failed(_) => (
                 fl!("remote-update-pill-failed"),
                 fl!("remote-update-pill-tooltip-failed", host = host),

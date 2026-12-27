@@ -69,9 +69,17 @@ return style {
 		[".mf-spaces-inline"] = { transition = "slide-fade 180ms ease-out" },
 		[".mf-spaces-pane"] = { transition = "slide-fade 180ms ease-out" },
 		[".mf-chip:hover"] = { opacity = 0.88 },
-		-- The Settled Stream's rows and headings ease to their new places as
+		-- The Agent View's rows and headings ease to their new places as
 		-- the order changes, and close up as one goes.
 		[".mf-stream-item"] = { transition = "slide-fade 260ms ease-in-out" },
+		[".mf-stream-row:hover"] = { background = "secondary" },
+		-- The agent's right-click menu; its column draws the card.
+		[".mf-agent-menu"] = { padding = 0, radius = 14 },
+		[".mf-agent-tile"] = { background = "secondary" },
+		[".mf-agent-tile:hover"] = { background = "muted" },
+		[".mf-agent-item:hover"] = { background = "secondary" },
+		-- Code in a row's title and preview.
+		["text-mark"] = { background = "secondary", color = "foreground" },
 		[".mf-agent-card:hover"] = { background = "secondary" },
 		[".mf-settled-row:hover"] = { background = "secondary" },
 		-- New worktree dialog controls (mods/new_worktree).

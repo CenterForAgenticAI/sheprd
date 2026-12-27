@@ -23,10 +23,10 @@ fn narrow_tables_scroll_inside_the_page_with_and_without_details(cx: &mut gpui::
                 Some("A long session title that must not push columns outside the window".into());
             view.traces.status = Status::Ready(Arc::new(Snapshot {
                 sessions: vec![session],
-                activity: Vec::new(),
                 ..Snapshot::default()
             }));
             view.poll_traces(cx);
+            view.traces.page.as_mut().unwrap().activity = Some(Ok(Vec::new()));
             let point = sheprd_traces::OverlapPoint { at: NOW, count: 3 };
             view.traces
                 .page

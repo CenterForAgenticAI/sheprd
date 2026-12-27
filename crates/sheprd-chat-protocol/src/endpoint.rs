@@ -35,6 +35,10 @@ impl EndpointId {
     /// The immediate launching chat, independent of the turn that owns a Live Activity.
     pub const CREATOR_ENV: &str = "SHEPRD_CHAT_CREATOR";
 
+    /// The launching chat's [`crate::thread::ThreadId`]. Its endpoint changes
+    /// when it is resumed; its thread does not.
+    pub const CREATOR_THREAD_ENV: &str = "SHEPRD_CHAT_CREATOR_THREAD";
+
     /// The short name of the task the launching chat sets, when it arrives as
     /// the first prompt instead of a brief: the chat then reports to it.
     pub const TASK_ENV: &str = "SHEPRD_CHAT_TASK";

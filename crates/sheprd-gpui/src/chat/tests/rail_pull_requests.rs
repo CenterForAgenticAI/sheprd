@@ -390,6 +390,15 @@ fn only_the_branchs_pull_request_leads_and_the_rest_are_mentioned(cx: &mut TestA
     assert!(own.top() < heading.top() && heading.top() < other.top());
     assert_eq!(opens("chat-rail-pull-request-0", cx).as_deref(), Some(OWN));
     assert_eq!(opens("chat-rail-pull-request-1", cx).as_deref(), Some(URL));
+    assert!(cx.debug_bounds("chat-rail-pr-lines").is_some());
+    view.read_with(cx, |view, cx| {
+        assert!(view.chat_displays_pull_request(OWN, cx));
+        assert!(!view.chat_displays_pull_request(URL, cx));
+    });
+    let toggle = cx.debug_bounds("chat-rail-toggle").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(!view.read_with(cx, |view, cx| view.chat_displays_pull_request(OWN, cx)));
 }
 
 #[gpui::test]
@@ -593,4 +602,64 @@ fn merge_when_ready_asks_the_agent_to_fix_then_merges(cx: &mut TestAppContext) {
         cx.debug_bounds(MERGE_NOW).is_some(),
         "it shows the merge running"
     );
+}
+
+#[gpui::test]
+fn the_branchs_pull_request_shows_the_pencil_while_work_waits_for_a_commit(
+    cx: &mut TestAppContext,
+) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let tree = snapshot.workspaces[0].worktree.as_mut().unwrap();
+        tree.key = crate::sidebar::layout_tests::REPO_KEY.into();
+    });
+    let program = Program::new();
+    let pr = crate::pull_request::fixture().unwrap();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = idle(vec![agent(1, "Opened it.")])
+    else {
+        unreachable!("idle is a snapshot");
+    };
+    transcript.pull_requests = vec![PullRequest::parse(&pr.url).unwrap()];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    view.update(cx, |view, cx| {
+        view.seed_chat_own_pull_request("w1:p1", pr);
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-pull-request-0").is_some());
+    assert!(cx.debug_bounds("chat-rail-pull-request-dirty").is_none());
+
+    // The checkout's sidebar row gets its pencil, and so does the rail.
+    view.update(cx, |view, cx| {
+        let chat = view.chats.pane("w1:p1").unwrap();
+        let (index, id) = view.chat_workspace_id(chat).unwrap();
+        let sessions = view.sessions(index);
+        let workspace = sessions
+            .each()
+            .find_map(|session| session.workspace(&id))
+            .unwrap();
+        let input = crate::pull_request::session_workspace_input(
+            workspace,
+            &crate::pull_request::Origin::Local,
+        )
+        .unwrap();
+        let status = crate::git::Status {
+            additions: 3,
+            deletions: 0,
+            untracked: 0,
+        };
+        view.git = crate::git::Git::fixture(input, status);
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-pull-request-dirty").is_some());
 }

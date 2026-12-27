@@ -112,3 +112,39 @@ fn details_no_longer_wanting_ci_stops_its_reads() {
     ci.want(None);
     assert!(ci.wanted.borrow().is_none());
 }
+
+#[test]
+fn a_nudge_about_the_branch_reads_sooner_but_not_after_a_failure() {
+    use sheprd_chat_protocol::nudge::{FLOOR, Kind, Nudge, Target};
+    let now = Instant::now();
+    let mut ci = MainCi::default();
+    read(&mut ci, "/repo", Outcome::Passed, now);
+    let (repo, oid) = {
+        let checks = ci.get("/repo").unwrap();
+        let path = checks.runs_url.strip_prefix("https://github.com/").unwrap();
+        let (repo, _) = path.split_once("/actions").unwrap();
+        (repo.to_owned(), checks.oid.clone())
+    };
+    let push = |repo: &str, branch: &str| {
+        Nudge::new(repo, Kind::Base, Target::Branch(branch.to_owned())).unwrap()
+    };
+    let soon = now + FLOOR;
+    ci.nudge(&push(&repo, "other"));
+    ci.nudge(&push("someone/else", "main"));
+    assert!(!ci.due("/repo", soon));
+    ci.nudge(&push(&repo, "main"));
+    assert!(!ci.due("/repo", now));
+    read(&mut ci, "/repo", Outcome::Passed, soon);
+    let later = soon + FLOOR;
+    assert!(!ci.due("/repo", later));
+    if let Some(check) = Nudge::new(&repo, Kind::Checks, Target::Head(oid)) {
+        ci.nudge(&check);
+        assert!(ci.due("/repo", later));
+    }
+    ci.nudge(&push(&repo, "main"));
+    assert!(ci.start("/repo", later));
+    let error = sheprd_github::Error::PullRequest(sheprd_github::pull_request::Error::Timeout);
+    ci.finish("/repo", Err(error), None, later);
+    ci.nudge(&push(&repo, "main"));
+    assert!(!ci.due("/repo", later + FLOOR));
+}

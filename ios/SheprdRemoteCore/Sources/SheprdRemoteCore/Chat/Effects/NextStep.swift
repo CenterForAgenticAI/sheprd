@@ -19,16 +19,24 @@ public struct NextDirective: Hashable, Sendable {
         offered.append(text)
     }
 
-    /// What it suggests: `nil` for a `::next` with no text, or one too long.
+    /// What it suggests: `nil` for a `::next` with no text, one too long, or
+    /// a bracket the line does not end by closing.
     public var text: String?
 
     /// The directive `line` is: `::next`, then at least one space or tab
-    /// and the suggestion, indented by three spaces at most.
+    /// and the suggestion, indented by three spaces at most. Agents also
+    /// write `::next[suggestion]`, as they do `::button[label]`.
     public init?(line: String) {
         guard let trimmed = directive(line), trimmed.hasPrefix("::next") else { return nil }
         let rest = trimmed.dropFirst("::next".count)
-        guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { return nil }
-        let words = rest.trimmingCharacters(in: .whitespaces)
+        let words: String
+        if rest.first == "[" {
+            words = rest.count > 1 && rest.last == "]"
+                ? rest.dropFirst().dropLast().trimmingCharacters(in: .whitespaces) : ""
+        } else {
+            guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { return nil }
+            words = rest.trimmingCharacters(in: .whitespaces)
+        }
         text = words.isEmpty || words.unicodeScalars.count > Self.maxLength ? nil : words
     }
 }
@@ -86,10 +94,6 @@ extension AgentMessage {
 /// When a chat offers its agent's suggested next messages (`::next`) as
 /// buttons above the composer.
 public enum NextStep {
-    /// What a reply offers when it suggests nothing itself and ends with a
-    /// question (`next_step::YES` on the computer).
-    public static let yes = "Yes"
-
     /// Closing marks that may follow a question's mark at a line's end.
     private static let closers: Set<Character> = ["*", "_", ")", "\"", "'", "\u{201D}", "\u{2019}", "\u{BB}"]
 
@@ -181,21 +185,31 @@ public enum NextStep {
         public let hints: [Hint]
         public let passed: Bool
 
-        func merge(_ agent: [String], hidden: Set<String>, shortcuts: [TextShortcut]) -> [String] {
-            var result: [String] = []
-            for hint in hints where !hidden.contains(hint.key) {
-                let shortcut = hint.shortcut.flatMap { name in
-                    shortcuts.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
-                }
-                NextDirective.offer(shortcut.map { "shortcut:\($0.id)" } ?? hint.label, to: &result)
-            }
-            for step in agent {
-                guard let chip = Suggestion(text: step, shortcuts: shortcuts) else { continue }
+        /// The live suggestions, then the agent's. With `answers`, the
+        /// agent's answer its question, so they come first.
+        func merge(_ agent: [String], answers: Bool, hidden: Set<String>, shortcuts: [TextShortcut]) -> [String] {
+            let chips = agent.compactMap { Suggestion(text: $0, shortcuts: shortcuts) }
+                .filter { !(passed && $0.label.lowercased() == "fix ci") }
+            func same(_ hint: Hint, _ chip: Suggestion) -> Bool {
                 let label = chip.label.lowercased()
-                if passed && label == "fix ci" { continue }
-                if hints.contains(where: { $0.label.lowercased() == label || $0.shortcut?.lowercased() == label }) { continue }
-                if result.contains(where: { Suggestion(text: $0, shortcuts: shortcuts)?.text == chip.text }) { continue }
-                NextDirective.offer(step, to: &result)
+                return hint.label.lowercased() == label || hint.shortcut?.lowercased() == label
+            }
+            let live = hints
+                .filter { hint in
+                    !hidden.contains(hint.key) && !(answers && chips.contains { same(hint, $0) })
+                }
+                .compactMap { hint in
+                    let shortcut = hint.shortcut.flatMap { name in
+                        shortcuts.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
+                    }
+                    return Suggestion(text: shortcut.map { "shortcut:\($0.id)" } ?? hint.label, shortcuts: shortcuts)
+                }
+            let ranked = answers ? chips + live : live + chips.filter { chip in !hints.contains { same($0, chip) } }
+            // Two that send the same words are one, whatever they are called.
+            var sent: Set<String> = []
+            var result: [String] = []
+            for chip in ranked where sent.insert(chip.text).inserted {
+                NextDirective.offer(chip.id, to: &result)
             }
             return result
         }
@@ -207,14 +221,10 @@ public enum NextStep {
     public struct Offer: Hashable, Sendable {
         public var entry: EntryId
         public var texts: [String]
-        /// The reply suggests nothing and ends with a question, so the main
-        /// suggestion is the answer `NextStep.yes`, shown with a thumbs-up.
-        public var asks: Bool
 
-        public init(entry: EntryId, texts: [String], asks: Bool = false) {
+        public init(entry: EntryId, texts: [String]) {
             self.entry = entry
             self.texts = texts
-            self.asks = asks
         }
 
         /// The main suggestion.
@@ -226,6 +236,29 @@ public enum NextStep {
         /// `shortcuts` lacks, so possibly empty.
         public func suggestions(shortcuts: [TextShortcut]) -> [Suggestion] {
             texts.compactMap { Suggestion(text: $0, shortcuts: shortcuts) }
+        }
+    }
+
+    /// Keep the remaining rows available while composing from this reply.
+    public struct Draft: Sendable {
+        public let entry: EntryId
+        public private(set) var hintKeys: Set<String> = []
+        private var picked: [String] = []
+        public private(set) var text = ""
+
+        public init(entry: EntryId) { self.entry = entry }
+
+        public mutating func add(_ choices: [Suggestion], live: Recommendations? = nil) {
+            if let live { hintKeys.formUnion(live.hints.map(\.key)) }
+            for choice in choices where !picked.contains(choice.text) {
+                picked.append(choice.text)
+            }
+            text = picked.joined(separator: "\n")
+        }
+
+        public func remaining(in offer: Offer, shortcuts: [TextShortcut]) -> [Suggestion] {
+            guard entry == offer.entry else { return [] }
+            return offer.suggestions(shortcuts: shortcuts).filter { !picked.contains($0.text) }
         }
     }
 
@@ -262,9 +295,8 @@ public enum NextStep {
 
     /// The suggestions `transcript` offers: the last agent message's, when
     /// nothing was said after it, the turn is over with nothing waiting on
-    /// the person, and it is not the one `dismissed`. A reply that suggests
-    /// nothing and ends with a question offers `yes`, ahead of `live`'s.
-    /// The composer offers it only while empty.
+    /// the person, and it is not the one `dismissed`. They come after
+    /// `live`'s, unless the reply ends with a question they answer.
     public static func offer(
         in transcript: Transcript, dismissed: EntryId? = nil, live: Recommendations? = nil,
         hidden: Set<String> = [], shortcuts: [TextShortcut] = []
@@ -278,13 +310,11 @@ public enum NextStep {
                 return nil
             case let .agent(text):
                 let agent = entry.id == dismissed ? [] : AgentMessage.nextSteps(in: text)
-                let asks = agent.isEmpty && entry.id != dismissed && AgentMessage.asks(text)
-                var next: [String] = asks ? [yes] : []
-                for step in live?.merge(agent, hidden: hidden, shortcuts: shortcuts) ?? agent {
-                    NextDirective.offer(step, to: &next)
-                }
+                let next = live?.merge(
+                    agent, answers: !agent.isEmpty && AgentMessage.asks(text), hidden: hidden, shortcuts: shortcuts
+                ) ?? agent
                 guard !next.isEmpty else { return nil }
-                return Offer(entry: entry.id, texts: next, asks: asks)
+                return Offer(entry: entry.id, texts: next)
             case .thought, .image, .tool, .turn, .notice:
                 continue
             }

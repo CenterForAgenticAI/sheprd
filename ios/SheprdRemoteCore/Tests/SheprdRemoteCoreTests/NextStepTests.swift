@@ -37,6 +37,18 @@ import Testing
         #expect(next("Done.\n   ::next\tRun it  ") == "Run it")
     }
 
+    @Test func aBracketedSuggestionReadsTheSame() {
+        let text = "Ready.\n\n::next[Merge the plan]\n::next[ Fix [a] and [b] ]"
+        #expect(nexts(text) == ["Merge the plan", "Fix [a] and [b]"])
+        #expect(!shown(text).contains("::next"))
+        for line in ["::next[", "::next[]", "::next[Merge the", "::next[Merge] it"] {
+            #expect(nexts(line) == [], "\(line)")
+            #expect(!shown(line).contains("::next"), "\(line)")
+        }
+        #expect(next("::next [WIP] Push") == "[WIP] Push")
+        #expect(AgentMessage.rowLine("Ready. ::next[Merge the plan] ::next[Wait]") == "Ready.")
+    }
+
     @Test func upToThreeAreOfferedInTheOrderWritten() {
         let text = "Tests pass.\n::next Commit and open a PR\n::next Run it 50 times to confirm\n::next Apply the fix to iOS too"
         #expect(nexts(text) == ["Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"])
@@ -106,6 +118,18 @@ import Testing
         transcript.status = .idle
         transcript.entries = entries
         return transcript
+    }
+
+    @Test func submittingWithAPhotoDismissesTheOriginalHints() throws {
+        let chat = finished([Entry(id: 2, kind: .agent(text: "Done."))])
+        let live = NextStep.Recommendations(hints: [.init(key: "job", label: "Fix CI", shortcut: nil)], passed: false)
+        let offer = try #require(NextStep.offer(in: chat, live: live))
+        var draft = NextStep.Draft(entry: offer.entry)
+        draft.add(offer.suggestions(shortcuts: []), live: live)
+        // During upload the composer clears before the transcript changes.
+        #expect(NextStep.offer(in: chat, dismissed: draft.entry, live: live, hidden: draft.hintKeys) == nil)
+        let fresh = NextStep.Recommendations(hints: [.init(key: "new", label: "Review", shortcut: nil)], passed: true)
+        #expect(NextStep.offer(in: chat, dismissed: draft.entry, live: fresh, hidden: draft.hintKeys)?.texts == ["Review"])
     }
 
     @Test func liveSuggestionsChangeWithoutAnotherReply() {
@@ -190,7 +214,7 @@ import Testing
         #expect(NextStep.question("    ::next Is it?") == true)
     }
 
-    @Test func aReplyEndingWithAQuestionOffersYes() {
+    @Test func aReplyEndingWithAQuestionOffersOnlyItsOwnAnswers() {
         #expect(AgentMessage.asks("Plan ready.\n\nWant me to start on step 1 + 2?"))
         #expect(AgentMessage.asks("**Ship it?**\n\n::wizz"))
         #expect(!AgentMessage.asks("Is that right? It is.\n"))
@@ -205,14 +229,25 @@ import Testing
         #expect(AgentMessage.asks(":::modal Deploy\nWhich host\n:::\nGo ahead?"))
         #expect(!AgentMessage.asks(":::slam ```text\nwhy?\n```\n:::"))
 
+        // No answer is made up for a question that comes with none.
         let question = Entry(id: 4, kind: .agent(text: "Plan ready.\nWant me to start?"))
-        #expect(NextStep.offer(in: finished([asked, question])) == NextStep.Offer(entry: 4, texts: ["Yes"], asks: true))
-        #expect(NextStep.offer(in: finished([asked, question]), dismissed: 4) == nil)
-        // The agent's own suggestions win over Yes.
-        let own = Entry(id: 5, kind: .agent(text: "Which one?\n::next The first"))
-        #expect(NextStep.offer(in: finished([asked, own])) == NextStep.Offer(entry: 5, texts: ["The first"]))
-        // Yes comes before the computer's live suggestions.
-        let live = NextStep.Recommendations(hints: [.init(key: "commit", label: "Commit", shortcut: nil)], passed: false)
-        #expect(NextStep.offer(in: finished([asked, question]), live: live)?.texts == ["Yes", "Commit"])
+        #expect(NextStep.offer(in: finished([asked, question])) == nil)
+        // The agent's answers come before the computer's live suggestions.
+        let live = NextStep.Recommendations(
+            hints: ["Commit", "B", "C"].map { .init(key: $0, label: $0, shortcut: nil) }, passed: false)
+        func texts(_ reply: String) -> [String]? {
+            NextStep.offer(in: finished([asked, Entry(id: 5, kind: .agent(text: reply))]), live: live)?.texts
+        }
+        #expect(texts("Push it too?\n::next Yes, push it\n::next No, wait") == ["Yes, push it", "No, wait", "Commit"])
+        #expect(texts("What now?\n::next Test it\n::next commit") == ["Test it", "commit", "B"])
+        #expect(texts("Push it too?") == ["Commit", "B", "C"])
+        #expect(texts("Done.\n::next Test it") == ["Commit", "B", "C"])
+        // A live shortcut that sends an answer's words leaves its place to another.
+        let ship = TextShortcut(id: "ship", title: "Commit", text: "Commit and open a PR")
+        let named = NextStep.Recommendations(
+            hints: [.init(key: "a", label: "Commit", shortcut: "Commit"), .init(key: "b", label: "B", shortcut: nil)], passed: false)
+        let reply = Entry(id: 6, kind: .agent(text: "Ship it?\n::next Commit and open a PR\n::next No, wait"))
+        #expect(NextStep.offer(in: finished([asked, reply]), live: named, shortcuts: [ship])?.texts
+            == ["Commit and open a PR", "No, wait", "B"])
     }
 }

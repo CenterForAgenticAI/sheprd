@@ -98,17 +98,23 @@ enum class AgentSort(val label: String) {
     companion object {
         fun organize(sort: AgentSort, chats: List<ChatItem>, agents: List<TerminalItem>): List<Section> {
             val all = chats.map { HomeRow.Chat(it) } + agents.map { HomeRow.AgentTerminal(it) }
-            if (all.isEmpty()) return emptyList()
+            val (favorites, rest) = all.partition { it.favorite }
+            return buildList {
+                if (favorites.isNotEmpty()) {
+                    add(Section("starred", "Favorites", favorites.sortedByDescending { it.recencyMs }))
+                }
+                if (rest.isNotEmpty()) addAll(ordered(sort, rest))
+            }
+        }
 
+        private fun ordered(sort: AgentSort, all: List<HomeRow>): List<Section> {
             return when (sort) {
                 PRIORITY -> {
                     val needsYou = all.filter { it.needsYou }.sortedByDescending { it.recencyMs }
-                    val starred = all.filter { !it.needsYou && it.favorite }.sortedByDescending { it.recencyMs }
-                    val working = all.filter { !it.needsYou && !it.favorite && it.working }.sortedByDescending { it.recencyMs }
-                    val idle = all.filter { !it.needsYou && !it.favorite && !it.working }.sortedByDescending { it.recencyMs }
+                    val working = all.filter { !it.needsYou && it.working }.sortedByDescending { it.recencyMs }
+                    val idle = all.filter { !it.needsYou && !it.working }.sortedByDescending { it.recencyMs }
                     buildList {
                         if (needsYou.isNotEmpty()) add(Section("needs_you", "Needs you", needsYou))
-                        if (starred.isNotEmpty()) add(Section("starred", "Starred", starred))
                         if (working.isNotEmpty()) add(Section("working", "Working", working))
                         if (idle.isNotEmpty()) add(Section("idle", "Idle & Done", idle))
                     }

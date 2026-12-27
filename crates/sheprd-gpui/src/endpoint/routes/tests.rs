@@ -409,6 +409,7 @@ fn verify_discovered_routes_requires_key_proof_pin_and_matching_user() {
             &["alice@m4-pro-1.ts.net".into()],
             &snapshot,
             None,
+            &discover::LocalNetwork::default(),
         )
         .is_empty()
     );
@@ -521,4 +522,56 @@ fn peer_matching_matches_label_or_short_hostname() {
     );
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].target, "m4-pro-1.local");
+}
+
+/// A check macOS refused the local network is remembered, so the picker can
+/// say why the Local route does not answer; a check over a LAN address
+/// without a refusal clears it, and one through Tailscale or a relay says
+/// nothing.
+#[test]
+fn a_refused_local_network_is_noted_only_from_checks_over_it() {
+    use super::discover::LocalNetwork;
+    use sheprd_client::{HostKeyProof, SshFailure};
+    let direct = "me@d-0123456789abcdef.sheprd.invalid";
+    let relay = "me@r-0123456789abcdef.sheprd.invalid";
+    let refused = HostKeyProof::Unproven(SshFailure::LocalNetworkDenied);
+
+    let untouched = LocalNetwork::default();
+    assert!(!untouched.note(relay, &HostKeyProof::Unproven(SshFailure::NoRoute)));
+    assert_eq!(untouched.refused(), None);
+
+    let blocked = LocalNetwork::default();
+    assert!(!blocked.note(direct, &refused));
+    assert!(blocked.note(relay, &HostKeyProof::Proven));
+    assert_eq!(blocked.refused(), Some(true));
+
+    let open = LocalNetwork::default();
+    assert!(open.note(direct, &HostKeyProof::Proven));
+    assert_eq!(open.refused(), Some(false));
+    // A route verified before the refusal shows it in its latency check.
+    let verified = LocalNetwork::default();
+    verified.note_probe(direct, sheprd_client::RouteProbeOutcome::LocalNetworkDenied);
+    assert_eq!(verified.refused(), Some(true));
+    // A saved LAN address clears the warning once it answers; a Tailscale
+    // one never went over the local network.
+    let answered = sheprd_client::RouteProbeOutcome::Reachable(Duration::from_millis(1));
+    let lan = LocalNetwork::default();
+    lan.note_probe("me@192.168.1.20", answered);
+    assert_eq!(lan.refused(), Some(false));
+    let tailscale = LocalNetwork::default();
+    tailscale.note_probe("me@100.101.102.103", answered);
+    tailscale.note_probe("me@studio.tail1234.ts.net", answered);
+    assert_eq!(tailscale.refused(), None);
+    let proxied = LocalNetwork::default();
+    proxied.note_probe(direct, sheprd_client::RouteProbeOutcome::Unsupported);
+    assert_eq!(proxied.refused(), None);
+}
+
+/// A new saved target starts without the warning the old one earned.
+#[test]
+fn changing_the_saved_target_clears_a_refused_local_network() {
+    let mut routes = HostRoutes::new("me@host.local");
+    routes.local_network_refused = true;
+    routes.reset("me@other.local");
+    assert!(!routes.local_network_refused);
 }

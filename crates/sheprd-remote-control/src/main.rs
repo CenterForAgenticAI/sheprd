@@ -6,8 +6,8 @@
 
 use sheprd_remote_control::{
     app::{
-        enroll, favorites, presence, pull_requests, push_status, read, relay_enroll, relay_info,
-        share, shortcuts, tags,
+        agent_rows, enroll, favorites, presence, pull_requests, push_status, read, relay_enroll,
+        relay_info, share, shortcuts, tags,
     },
     control::{self, DeviceId},
     desktop, fleet,
@@ -127,6 +127,12 @@ fn main() -> ExitCode {
                     Some(unread) => print_json(&unread),
                     None => Ok(()),
                 }
+            });
+        }
+        Ok(Invocation::Rows { state_dir }) => {
+            return host(state_dir, |state_dir| match agent_rows::read(state_dir)? {
+                Some(rows) => print_json(&rows),
+                None => Ok(()),
             });
         }
         Ok(Invocation::Shortcuts { state_dir, offer }) => {

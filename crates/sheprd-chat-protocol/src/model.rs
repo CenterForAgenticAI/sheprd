@@ -13,7 +13,8 @@ mod question;
 mod question_answers;
 mod standing;
 pub use activity::{
-    Activity, ActivityKind, ActivityState, MAX_ACTIVITIES, MAX_ACTIVITY_TEXT, Running,
+    Activity, ActivityKind, ActivityState, MAX_ACTIVITIES, MAX_ACTIVITY_TEXT, MAX_HIDDEN_STEPS,
+    Running,
 };
 pub use pull_request::{MAX_PULL_REQUESTS, PullRequest, PullRequestAction};
 pub use question::{MAX_ANSWER_TEXT, MAX_QUESTION_CHOICES, Question, QuestionOption};
@@ -68,6 +69,9 @@ pub struct Transcript {
     /// Immediate creator's opaque chat target. Remains after the initial turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator: Option<String>,
+    /// The creator's conversation, which outlives the program `creator` names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_thread: Option<crate::thread::CreatorThread>,
     /// How many attached clients watch, not counting the program's own view.
     #[serde(default)]
     pub clients: u32,

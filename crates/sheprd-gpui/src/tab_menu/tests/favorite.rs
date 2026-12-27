@@ -79,28 +79,3 @@ fn a_tab_with_several_agents_stars_its_focused_one(cx: &mut TestAppContext) {
         assert_eq!(v.tab_favorite("w1", "w1:t1").unwrap().key, "w1:p1");
     });
 }
-
-/// A layout's own menu names the agent as the agents list does.
-#[gpui::test]
-fn a_layouts_menu_stars_a_listed_agent(cx: &mut TestAppContext) {
-    use crate::sidebar::hosted;
-    let (view, cx) = window(cx);
-    cx.update(|window, cx| {
-        view.update(cx, |v, cx| {
-            let device = v.endpoints[v.selected_endpoint].id.clone();
-            for (pane, favorite, starred) in [
-                ("gone", true, false),
-                ("w1:p1", true, true),
-                ("w1:p1", false, false),
-            ] {
-                let action = hosted::Action::SetFavorite {
-                    endpoint: Some(device.clone()),
-                    pane: pane.into(),
-                    favorite,
-                };
-                v.hosted_action(action, window, cx);
-                assert_eq!(AgentFavorites::current(cx).contains(&device, pane), starred);
-            }
-        })
-    });
-}

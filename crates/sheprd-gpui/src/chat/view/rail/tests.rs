@@ -33,6 +33,7 @@ fn activity(call: &str, kind: ActivityKind, state: ActivityState, ended: Option<
         call_id: call.to_owned(),
         detail: None,
         finished_ms: ended,
+        hidden_steps: Vec::new(),
         kind,
         label: call.to_owned(),
         started_ms: 1,

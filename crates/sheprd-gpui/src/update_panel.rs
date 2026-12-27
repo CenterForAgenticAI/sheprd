@@ -236,6 +236,8 @@ fn step(progress: &crate::updater::Progress) -> String {
     use crate::updater::Progress;
     match progress {
         Progress::Approve => fl!("update-panel-step-approve"),
+        Progress::Rejected => fl!("update-panel-step-rejected"),
+        Progress::Authorized => fl!("update-panel-step-authorized"),
         Progress::Asking => fl!("update-panel-step-asking"),
         Progress::Checking => fl!("update-panel-step-checking"),
         Progress::Homebrew(line) => fl!("update-panel-step-homebrew", line = line.as_str()),

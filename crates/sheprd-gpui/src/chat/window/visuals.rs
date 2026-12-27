@@ -120,7 +120,16 @@ impl SheprdWindow {
         let mut claimed = Vec::new();
         // Each pane holds at most `MAX_RUNNING`, so that many rounds offer
         // every pane all it could take.
+        let mut before_round = 0;
         for offset in 0..visible.len() * visual::MAX_RUNNING {
+            // With no jobs in a full pass, another scan cannot find any
+            // until a render, a worker result, or a later poll.
+            if offset > 0 && offset % visible.len() == 0 {
+                if claimed.len() == before_round {
+                    break;
+                }
+                before_round = claimed.len();
+            }
             if claimed.len() >= free {
                 break;
             }

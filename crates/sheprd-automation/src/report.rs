@@ -5,6 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 
+mod hooks;
+
+pub use hooks::{
+    DeliveryAbout, RECENT_DELIVERIES, REPOSITORY_WEBHOOK, RepoConnection, RepoConnections,
+    RepoWebhook, RepoWebhooks, RunHook, WebhookAdding, WebhookDelivery, WebhookOwner,
+    WebhookSecrets, WebhookStatus,
+};
+
 /// Bumped when a client could misread a report.
 pub const PROTOCOL: u32 = 1;
 
@@ -44,12 +52,30 @@ pub struct Status {
     /// Registered repository paths on this host.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// Repositories (`owner/name`) whose own webhook GitHub sends to this
+    /// host's daemon, scripts or not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connected: Vec<String>,
+    /// Whether deliveries reach the host now: its daemon runs, and remote
+    /// control has an address GitHub can send to. What a webhook last
+    /// delivered does not tell. Asked only of a host that has a webhook.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub receiving: bool,
+    /// Every webhook the host takes, by script and trigger, a repository's
+    /// own ones last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub webhooks: Vec<WebhookStatus>,
     pub scripts: Vec<ScriptStatus>,
     /// Recent runs of every script, newest first, at most [`RECENT_RUNS`].
     pub runs: Vec<RunSummary>,
+    /// Older runs a webhook started that opened a chat, newest first, at
+    /// most [`WEBHOOK_CHATS`], so the chat still tells where it came from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub webhook_chats: Vec<RunSummary>,
 }
 
 pub const RECENT_RUNS: usize = 50;
+pub const WEBHOOK_CHATS: usize = 100;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Daemon {
@@ -438,6 +464,8 @@ pub enum Reason {
     Commit,
     /// GitHub reported a pull request's new state (`sheprd.on_pr`).
     PullRequest,
+    /// A delivery reached its webhook (`sheprd.on_webhook`).
+    Webhook,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -478,6 +506,9 @@ pub struct RunSummary {
     /// What a person started the run for; `None` for every other run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<RunInput>,
+    /// The webhook delivery it was started for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook: Option<Box<RunHook>>,
 }
 
 /// `herdr-automate runs show ID --json`.

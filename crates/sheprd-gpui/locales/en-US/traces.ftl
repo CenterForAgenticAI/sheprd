@@ -5,6 +5,7 @@
 traces-title = Traces
 traces-subtitle = Agent sessions across your connected computers, kept here for offline access
 traces-search = Search sessions, folders, branches, models
+traces-disabled = Traces is off. Set traces.enabled to true to index agent sessions.
 traces-starting = Reading agent sessions…
 traces-failed = Traces could not read agent sessions: { $error }
 traces-none = No sessions match. Widen the range or clear the search.
@@ -101,7 +102,6 @@ traces-overlap-agent = { $count } { $agent }
 traces-pods-title = Virtual pods
 traces-pods-short = Pods
 traces-pods-open = View all pods
-traces-pods-sessions = Session history
 traces-pods-subtitle = Sheprd groups recent work across connected hosts. Each agent keeps its own branch.
 traces-pods-all = All
 traces-pods-overlap = Overlap

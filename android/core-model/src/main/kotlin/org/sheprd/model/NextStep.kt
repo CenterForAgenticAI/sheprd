@@ -8,22 +8,24 @@ data class Recommendations(val hints: List<Hint>, val passed: Boolean) {
     @Serializable
     data class Hint(val key: String, val label: String, val shortcut: String? = null)
 
-    fun merge(agent: List<String>, hidden: Set<String>, shortcuts: TextShortcuts): List<String> {
-        val result = mutableListOf<String>()
-        for (hint in hints) {
-            if (hint.key in hidden) continue
-            val shortcut = hint.shortcut?.let { name ->
-                shortcuts.shortcuts.firstOrNull { !it.isReserved && it.trigger.equals(name, ignoreCase = true) }
+    /** The live suggestions, then the [agent]'s; when those are [answers] to its question, they come first. */
+    fun merge(agent: List<String>, answers: Boolean, hidden: Set<String>, shortcuts: TextShortcuts): List<String> {
+        fun resolved(step: String) = NextSuggestion.resolve(listOf(step), shortcuts).firstOrNull()?.let { step to it }
+        val chips = agent.mapNotNull(::resolved).filterNot { (_, chip) -> passed && chip.label.equals("Fix CI", ignoreCase = true) }
+        fun same(hint: Hint, chip: NextSuggestion) =
+            hint.label.equals(chip.label, true) || hint.shortcut.equals(chip.label, true)
+        val live = hints
+            .filterNot { hint -> hint.key in hidden || (answers && chips.any { (_, chip) -> same(hint, chip) }) }
+            .mapNotNull { hint ->
+                val shortcut = hint.shortcut?.let { name ->
+                    shortcuts.shortcuts.firstOrNull { !it.isReserved && it.trigger.equals(name, ignoreCase = true) }
+                }
+                resolved(shortcut?.let { "shortcut:${it.id}" } ?: hint.label)
             }
-            NextStep.offer(result, shortcut?.let { "shortcut:${it.id}" } ?: hint.label)
-        }
-        for (step in agent) {
-            val chip = NextSuggestion.resolve(listOf(step), shortcuts).firstOrNull() ?: continue
-            if (passed && chip.label.equals("Fix CI", ignoreCase = true)) continue
-            if (hints.any { it.label.equals(chip.label, true) || it.shortcut.equals(chip.label, true) }) continue
-            if (NextSuggestion.resolve(result, shortcuts).any { it.text == chip.text }) continue
-            NextStep.offer(result, step)
-        }
+        val ranked = if (answers) chips + live else live + chips.filterNot { (_, chip) -> hints.any { same(it, chip) } }
+        val result = mutableListOf<String>()
+        // Two that send the same words are one, whatever they are called.
+        ranked.distinctBy { (_, chip) -> chip.text }.forEach { (step, _) -> NextStep.offer(result, step) }
         return result
     }
 }
@@ -37,12 +39,25 @@ data class NextStep(
     val entry: Long,
     /** One to [MAX_SUGGESTIONS] distinct suggestions, in the order written; the first is the main one. */
     val suggestions: List<String>,
-    /**
-     * The reply suggests nothing and ends with a question, so the main suggestion is the
-     * answer [YES], shown with a thumbs-up.
-     */
-    val asks: Boolean = false,
 ) {
+    /** Keep offering the other rows only while this reply's draft is unchanged. */
+    data class Draft(
+        val entry: Long,
+        private val picked: List<String> = emptyList(),
+        val hintKeys: Set<String> = emptySet(),
+    ) {
+        val text = picked.joinToString("\n")
+
+        fun add(choices: List<NextSuggestion>, live: Recommendations? = null) = Draft(
+            entry,
+            (picked + choices.map { it.text }).distinct(),
+            hintKeys + live?.hints.orEmpty().map { it.key },
+        )
+
+        fun remaining(offer: NextStep, suggestions: List<NextSuggestion>): List<NextSuggestion> =
+            if (entry != offer.entry) emptyList() else suggestions.filterNot { it.text in picked }
+    }
+
     /** The main suggestion. */
     val text: String get() = suggestions.first()
 
@@ -110,9 +125,6 @@ data class NextStep(
 
     companion object {
         const val DIRECTIVE = "::next"
-
-        /** What a reply offers when it suggests nothing itself and ends with a question (`next_step::YES`). */
-        const val YES = "Yes"
 
         /** Closing marks that may follow a question's mark at a line's end. */
         private val CLOSERS = setOf('*', '_', ')', '"', '\'', '\u201D', '\u2019', '\u00BB')
@@ -183,15 +195,20 @@ data class NextStep(
         /**
          * For a `::next` directive line, its suggestion: empty when the line has no text or
          * too long a text, as the line is still hidden. Null for any other line. Like every
-         * directive, the line is indented by three spaces at most, and no tab.
+         * directive, the line is indented by three spaces at most, and no tab. Agents also write
+         * `::next[suggestion]`, as they do `::button[label]`; one the line does not end by
+         * closing suggests nothing.
          */
         fun fromLine(line: String): String? {
             val trimmed = directiveLine(line) ?: return null
             if (!trimmed.startsWith(DIRECTIVE)) return null
             val rest = trimmed.substring(DIRECTIVE.length)
             if (rest.isEmpty()) return ""
-            if (rest[0] != ' ' && rest[0] != '\t') return null
-            val text = rest.trim()
+            val text = when (rest[0]) {
+                '[' -> if (rest.length > 1 && rest.endsWith(']')) rest.substring(1, rest.length - 1).trim() else ""
+                ' ', '\t' -> rest.trim()
+                else -> return null
+            }
             return if (text.codePointCount(0, text.length) <= MAX_CHARS) text else ""
         }
 
@@ -200,18 +217,17 @@ data class NextStep(
          * message after it. Tool calls, thoughts, notices, and turn ends after it do not count.
          */
         fun latest(entries: List<Entry>): NextStep? =
-            lastReply(entries)?.takeIf { it.suggestions.isNotEmpty() }
+            lastReply(entries)?.first?.takeIf { it.suggestions.isNotEmpty() }
 
-        private fun lastReply(entries: List<Entry>): NextStep? {
+        /** The latest agent message's suggestions, perhaps none, and its text. */
+        private fun lastReply(entries: List<Entry>): Pair<NextStep, String>? {
             for (index in entries.indices.reversed()) {
                 val entry = entries[index]
                 when (val kind = entry.kind) {
                     is EntryKind.User -> return null
                     is EntryKind.Image -> if (kind.author == Author.USER) return null
-                    is EntryKind.Agent -> {
-                        val steps = AgentMessage.parse(kind.text).nextSteps
-                        return NextStep(entry.id, steps, asks = steps.isEmpty() && asks(kind.text))
-                    }
+                    is EntryKind.Agent ->
+                        return NextStep(entry.id, AgentMessage.parse(kind.text).nextSteps) to kind.text
                     else -> Unit
                 }
             }
@@ -221,8 +237,8 @@ data class NextStep(
         /**
          * The suggestions the chat shows above its composer, or null: only when the turn ended
          * (idle, nothing asked, nothing queued), the chat takes prompts, the composer is empty
-         * and not dictating, and the person has not dismissed this entry's suggestion. A reply
-         * that suggests nothing and ends with a question offers [YES], ahead of [live]'s.
+         * and not dictating, and the person has not dismissed this entry's suggestion. They come
+         * after [live]'s, unless the reply ends with a question they answer.
          */
         fun shown(
             transcript: Transcript?,
@@ -235,13 +251,10 @@ data class NextStep(
         ): NextStep? {
             if (transcript == null || !composerEmpty || dictating) return null
             if (!transcript.isTurnEnded || transcript.readOnly) return null
-            val reply = lastReply(transcript.entries) ?: return null
+            val (reply, text) = lastReply(transcript.entries) ?: return null
             val agent = if (reply.entry == dismissedEntry) emptyList() else reply.suggestions
-            val asks = reply.asks && reply.entry != dismissedEntry
-            val steps = mutableListOf<String>()
-            if (asks) offer(steps, YES)
-            (live?.merge(agent, hidden, shortcuts) ?: agent).forEach { offer(steps, it) }
-            return if (steps.isEmpty()) null else NextStep(reply.entry, steps, asks)
+            val steps = live?.merge(agent, agent.isNotEmpty() && asks(text), hidden, shortcuts) ?: agent
+            return if (steps.isEmpty()) null else NextStep(reply.entry, steps)
         }
 
         /** The most characters a notification action's title shows before it would be cut. */

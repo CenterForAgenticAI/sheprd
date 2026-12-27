@@ -106,7 +106,7 @@ impl Layer {
 
     /// The badge tone, as the pull request's own would be.
     pub fn tone(&self) -> Tone {
-        super::model::lifecycle_tone(self.state, self.is_draft, || self.standing().tone())
+        super::model::lifecycle_tone(self.state, || self.standing().tone())
     }
 
     /// The layer's status as a stable word: `merged`, `ready`, or why it

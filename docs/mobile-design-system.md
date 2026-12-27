@@ -129,6 +129,7 @@ not use a system transition. `arrive` is a spring: on iOS
 | Toast or banner | Arrives from the bottom edge with the `arrive` spring and leaves with a fade over `motion.leave`. | The same. |
 | Needs-you card answered | The card collapses over `motion.quick` once the answer is acknowledged. A spinner or step shows within 50 ms before that. | The same. |
 | Open or close the prompt panel | The ribbon unfolds over `motion.quick` with `easing.enter` and folds over `motion.leave` with `easing.exit`, the scrim fading with it. | The same, under the top bar. |
+| Type in a chat | While the on-screen keyboard is up for the composer, the title ribbon and pinned prompt slide up, and the suggestions and credit line fold into the composer, all over `motion.quick`. Suggestions left to add to a draft stay. A hardware keyboard hides nothing. | The same, and the end of the chat stays in view above the keyboard. |
 | Press a control | System button styles. | Material's ripple, plus the pressed state over `motion.press`. |
 | Message effects (confetti, slam, …) | Their own timings, outside these tokens. | The same. |
 
@@ -144,6 +145,10 @@ animations follow it, and custom loops must check it. Under Reduce Motion:
 - The working orbit holds still and shows its static arc.
 - Nothing animates into or out of a blur.
 - Message effects play as their static end state.
+- A GIF or other animated picture holds its first frame on Android. iOS has
+  its own setting for these, Auto-Play Animated Images, and follows that
+  (`accessibilityPlayAnimatedImages`). Otherwise animated pictures loop
+  without end in the chat, its full-screen viewer, and the Library.
 
 
 ## Type roles
@@ -217,9 +222,10 @@ the same change.
 | `ContextTray` | Draft context above the Composer. A count and Preview message lead up to two rows of removable references, with overflow in a menu. Tap an item to inspect its source or recover from a changed revision. See [Draft context](mobile-draft-context.md). |
 | `MessageEditor` | Separate sheet for a saved or queued prompt. Edits text and photos without replacing the composer draft. |
 | `QueuedRow` / `QueuedPromptRow` | Computer queue. Show Edit only with a current edit token. Keep Steer now or Send now on this row. |
+| `AutomaticUpdateCard` / `AutomaticUpdateContent` | An update Sheprd sent the agent (a watched pull request's news, a worker's report), queued, steering, or delivered, never shown as the person's words. Its news on the header; a tap opens a line per item, Open pull request, Full text, and “Sent by Sheprd”. A guest's prompt is never one. Read by `sheprd-fleet-ffi`. Other long queued messages open in place the same way. |
 | `QuestionFileRow` | One explicitly selected document for a supported custom answer, with upload status and Remove. |
 | `OutboxRow` | A submitted message still on this phone, above the composer. Ordinal, preview, picture count, Edit and Remove. An in-flight or uncertain row locks editing. Only the host queue offers steering. See [mobile outbox](mobile-outbox.md). |
-| `ComposerPalette` | The chat’s **+** sheet. Quick actions sit above Commands, Shortcuts and Skills. Search expands the sheet and filters the selected tab. The sheet and inline `/` results insert into the draft or open session settings. Context actions require a connected workspace. |
+| `ComposerPalette` | The chat’s **+** sheet. Quick actions sit above Commands, Shortcuts and Skills. Search expands the sheet and filters the selected tab. An up arrow sends a shortcut immediately from an empty chat composer. A diagonal arrow inserts text for editing, including for inline `/` results and first prompts. A chevron opens session settings. Context actions require a connected workspace. |
 | `Composer` | The message field, one row until the draft needs more. Attach leads; one trailing button is the mic while empty, stop while dictating or while the agent answers, and send once there are words or pictures, which show as 56 thumbnails above the draft. It grows upward with the buttons on the last line. Android (`ComposerBar`, with its pictures in `ComposerPictures`): one flat pill with a hairline outline and no shadow, 56 tall, holding 40 buttons (`Tokens.Size.composerButton`) in 48 targets. iOS: one glass capsule holding attach at its start, the field, then mic and talk while empty, or send or stop, at its end as a solid disc (`ComposerCircleStyle`), each with a 44 pt target. Use it wherever someone writes to an agent; `FilledField` and `SearchField` are for forms and search. |
 
 ## Reviewing a response

@@ -101,3 +101,5 @@ chat-rail-main-ci-partial = { $verdict ->
    *[passed] 통과
 }
 chat-rail-shared = 여기서 공유함
+chat-rail-pull-live = 실시간 · GitHub 웹훅 · { $ago }
+chat-rail-pull-live-waiting = GitHub 웹훅 · 첫 전송을 기다리는 중

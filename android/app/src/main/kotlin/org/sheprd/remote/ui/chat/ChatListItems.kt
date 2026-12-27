@@ -21,7 +21,7 @@ internal sealed class ChatListItem {
     abstract val key: String
     abstract val contentType: String
 
-    data class Prompt(val turnId: Long, val text: String) : ChatListItem() {
+    data class Prompt(val turnId: Long, val text: String, val guest: Boolean = false) : ChatListItem() {
         override val key: String = "p:$turnId"
         override val contentType: String = "prompt"
     }
@@ -92,7 +92,7 @@ internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<
         for (turn in turns) {
             turn.prompt?.let { p ->
                 val userText = (p.kind as? EntryKind.User)?.text.orEmpty()
-                add(ChatListItem.Prompt(turn.id, userText))
+                add(ChatListItem.Prompt(turn.id, userText, guest = (p.kind as? EntryKind.User)?.guest != null))
             }
             if (promptsOnly) {
                 // The person's own attachments belong with their prompt.

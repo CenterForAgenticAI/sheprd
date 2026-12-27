@@ -6,6 +6,7 @@ use std::{fs, io::Write};
 
 const NOW: i64 = 1_794_916_800_000;
 
+mod retention;
 mod tags;
 mod without_nul;
 
@@ -107,7 +108,8 @@ fn lost_reply_replays_without_duplicate_events_or_totals() {
     b.sync_respond(request).unwrap(); // simulate a lost reply
     converge(&mut a, &mut b, "B");
     assert_eq!(b.sessions(None, 1).unwrap()[0].messages, 3);
-    assert_eq!(log_len(&b), log_len(&a));
+    assert_eq!(log_len(&a), 0);
+    assert_eq!(storage::journal_end(&b.connection).unwrap(), 1);
     assert_eq!(a.sync_peers().unwrap()[0].synced_at, Some(NOW));
 }
 
@@ -122,7 +124,11 @@ fn bounded_batches_catch_up_without_truncating_history() {
         b.sessions(None, 1).unwrap()[0].messages,
         (MAX_RECORDS * MAX_EVENTS + 7) as i64
     );
-    assert_eq!(log_len(&a), log_len(&b));
+    assert_eq!(log_len(&a), 0);
+    assert_eq!(
+        storage::journal_end(&b.connection).unwrap(),
+        storage::journal_end(&a.connection).unwrap()
+    );
 }
 
 #[test]
@@ -264,7 +270,7 @@ fn schema_one_history_is_seeded_once_for_replication() {
     let mut a = Store::open(&path).unwrap();
     let _a = source(&mut a, "A", MAX_EVENTS + 1);
     // As schema 1 left it: no replication tables, no usage, no counted cursors.
-    a.connection.execute_batch("DROP TABLE trace_host_tags; DROP TABLE trace_peers; DROP TABLE trace_versions; DROP TABLE trace_journal; DROP TABLE trace_heads; DROP TABLE trace_replica; DROP TABLE usage; ALTER TABLE file_cursors DROP COLUMN counted; PRAGMA user_version=1;").unwrap();
+    a.connection.execute_batch("DROP TABLE trace_streams; DROP TABLE trace_retention; DROP TABLE trace_host_tags; DROP TABLE trace_peers; DROP TABLE trace_versions; DROP TABLE trace_journal; DROP TABLE trace_heads; DROP TABLE trace_replica; DROP TABLE usage; ALTER TABLE file_cursors DROP COLUMN counted; PRAGMA user_version=1;").unwrap();
     drop(a);
     let mut a = Store::open(&path).unwrap();
     let mut b = Store::in_memory().unwrap();
@@ -366,4 +372,20 @@ fn streaming_exchange_converges_over_one_stdio_session() {
     assert!(rounds >= 2, "new peer handshake + exchange took {rounds}");
     assert_eq!(a.sessions(None, 10).unwrap().len(), 2);
     assert_eq!(b.sessions(None, 10).unwrap().len(), 2);
+}
+
+#[test]
+fn disabling_sharing_stops_an_open_stream_before_the_next_request() {
+    let (a, mut b) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
+    let mut input = encode(&a.sync_request("B").unwrap()).unwrap();
+    input.extend_from_slice(b"\ninvalid if decoded\n");
+    let mut output = Vec::new();
+    let mut requests = 0;
+    serve_stream_while(&mut b, input.as_slice(), &mut output, || {
+        requests += 1;
+        Ok(requests == 1)
+    })
+    .unwrap();
+    assert_eq!(requests, 2);
+    assert_eq!(output.iter().filter(|&&b| b == b'\n').count(), 1);
 }

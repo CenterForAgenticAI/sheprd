@@ -398,7 +398,7 @@ impl SheprdWindow {
     }
 
     fn schedule_sidebar_trace_search(&mut self, key: TraceSearchKey, cx: &mut Context<Self>) {
-        if key.hosts.as_ref().is_some_and(Vec::is_empty) {
+        if !self.config.traces.enabled || key.hosts.as_ref().is_some_and(Vec::is_empty) {
             self.sidebar_search.traces.clear();
             self.sidebar_search.traces.key = Some(key);
             return;

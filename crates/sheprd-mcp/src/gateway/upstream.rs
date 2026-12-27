@@ -2,6 +2,7 @@
 //! while idle and let the caller terminate a stuck child during a blocked write.
 use super::{
     Auth, Config, Error, Record, Result,
+    keys::Sent,
     process::{Group, Supervisor},
 };
 use crate::{
@@ -233,6 +234,8 @@ pub(super) struct Upstream {
     listed: u64,
     http_refresh_at: Option<Instant>,
     pub tools: Vec<crate::Tool>,
+    /// The same tools, as Settings shows them.
+    pub details: Vec<super::ToolDetail>,
     pub credential: Option<SavedCredential>,
 }
 impl Upstream {
@@ -244,10 +247,19 @@ impl Upstream {
         let changes = Arc::default();
         let transport = if r.server.url.is_some() {
             Transport::Http {
-                agent: if r.server.auth == Auth::Oauth {
-                    crate::client::oauth::agent(r.server.url.as_deref(), true)?
-                } else {
-                    http::build_agent(true, TIMEOUT)
+                // Plain HTTP must stay on the local network, whatever its
+                // name resolves to, and never pass through a proxy.
+                agent: {
+                    let url = r.server.url.as_deref().ok_or(Error::Invalid)?;
+                    // Only the address decides, not the server's options.
+                    let base = url.split_once('?').map_or(url, |(base, _)| base);
+                    if matches!(r.server.auth, Auth::Oauth | Auth::ClientCredentials)
+                        || crate::client::validate_api_url(base).is_err()
+                    {
+                        crate::client::oauth::agent(Some(base), true)?
+                    } else {
+                        http::build_agent(true, TIMEOUT)
+                    }
                 },
                 session: None,
             }
@@ -268,6 +280,7 @@ impl Upstream {
             listed: 0,
             http_refresh_at: None,
             tools: Vec::new(),
+            details: Vec::new(),
             credential,
         };
         let init = this.request_with_timeout(
@@ -286,6 +299,7 @@ impl Upstream {
         }
         this.version = version.to_owned();
         this.send(
+            config,
             r,
             &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
             STDIO_CALL_TIMEOUT,
@@ -312,6 +326,7 @@ impl Upstream {
         // A notification racing any page must also invalidate this listing.
         let version = self.changes.load(Ordering::Relaxed);
         let mut tools = Vec::new();
+        let mut details = Vec::new();
         let mut params = json!({});
         let mut bytes = 0;
         for _ in 0..8 {
@@ -327,6 +342,7 @@ impl Upstream {
                 if tools.len() >= 256 || bytes > MAX_MESSAGE {
                     return Err(Error::Limit);
                 }
+                details.push(super::ToolDetail::new(name, item));
                 tools.push(crate::Tool {
                     name: format!("{}__{name}", r.server.name),
                     description: format!(
@@ -341,6 +357,7 @@ impl Upstream {
             }
             let Some(cursor) = result["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
                 self.tools = tools;
+                self.details = details;
                 self.listed = version;
                 if matches!(self.transport, Transport::Http { .. }) {
                     self.http_refresh_at = Some(Instant::now() + HTTP_TOOL_TTL);
@@ -370,15 +387,15 @@ impl Upstream {
     ) -> Result<Value> {
         self.id += 1;
         let payload = json!({"jsonrpc":"2.0","method":method,"id":self.id,"params":params});
-        let reply = match self.send(r, &payload, stdio_timeout) {
+        let reply = match self.send(config, r, &payload, stdio_timeout) {
             Err(Error::Client(crate::client::Error::Authentication))
-                if r.server.auth == Auth::Oauth =>
+                if matches!(r.server.auth, Auth::Oauth | Auth::ClientCredentials) =>
             {
                 self.credential =
                     config.credential(r, self.credential.as_ref().map(super::TokenId::of))?;
                 // The replacement grant can expose a different inventory.
                 self.changes.fetch_add(1, Ordering::Relaxed);
-                self.send(r, &payload, stdio_timeout)?
+                self.send(config, r, &payload, stdio_timeout)?
             }
             other => other?,
         };
@@ -387,32 +404,36 @@ impl Upstream {
         }
         reply.get("result").cloned().ok_or(Error::Remote)
     }
-    fn send(&mut self, r: &Record, payload: &Value, stdio_timeout: Duration) -> Result<Value> {
+    fn send(
+        &mut self,
+        config: &Config,
+        r: &Record,
+        payload: &Value,
+        stdio_timeout: Duration,
+    ) -> Result<Value> {
+        self.exchange(r, payload, stdio_timeout)
+            .map_err(|error| match error {
+                Error::Client(crate::client::Error::InsufficientScope(scope)) => {
+                    config.insufficient_scope(r, &scope)
+                }
+                other => other,
+            })
+    }
+    fn exchange(&mut self, r: &Record, payload: &Value, stdio_timeout: Duration) -> Result<Value> {
         match &mut self.transport {
             Transport::Stdio(child) => child.send(payload.clone(), stdio_timeout),
             Transport::Http { agent, session } => {
-                let mut headers = Vec::new();
-                let bearer;
-                if let Some(credential) = &self.credential {
-                    let secret = credential.bearer().expose_secret();
-                    super::credentials::check(secret)?;
-                    if let Some(header) = r.server.header.as_deref() {
-                        headers.push((header, secret))
-                    } else {
-                        bearer = format!("Bearer {secret}");
-                        headers.push(("Authorization", &bearer));
-                    }
-                }
+                let sent = Sent::new(&r.server, self.credential.as_ref())?;
+                let mut headers: Vec<_> = sent
+                    .headers
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.expose_secret()))
+                    .collect();
                 if !self.version.is_empty() {
                     headers.push(("MCP-Protocol-Version", &self.version));
                 }
-                let response = http::post(
-                    agent,
-                    r.server.url.as_deref().ok_or(Error::Invalid)?,
-                    session.as_deref(),
-                    &headers,
-                    payload,
-                )?;
+                let response =
+                    http::post(agent, &sent.endpoint, session.as_deref(), &headers, payload)?;
                 if payload.get("id").is_none() && response.status().is_success() {
                     return Ok(Value::Null);
                 }
@@ -420,7 +441,7 @@ impl Upstream {
                     http::response_with_events(response, session, &payload["id"], |message| {
                         observe(message, &self.changes);
                     })?;
-                redact(&reply, self.credential.iter().map(SavedCredential::bearer))?;
+                redact(&reply, sent.hidden.iter())?;
                 Ok(reply)
             }
         }
