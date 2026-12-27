@@ -133,6 +133,17 @@ fn a_herdr_1_mark_comes_off_before_the_snapshot_shows_it(cx: &mut gpui::TestAppC
     );
     assert_eq!(peer.request()["params"]["label"], original);
 
+    // The person renames it from the menu: the shown name is marked again.
+    rename(SpaceNaming::Label("new".into()), cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let endpoint = view.endpoints[0].id.clone();
+            view.note_manual_herdr_rename(&endpoint, "boot-v1", "w1", cx);
+        })
+    });
+    let marked = rename(SpaceNaming::Prefix("auto: ".into()), cx);
+    assert_eq!(marked.label, format!("auto: {original}"));
+
     // A name somebody else gave meanwhile is the one marked next.
     view.update(cx, |view, _| {
         let snapshot = std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap());
