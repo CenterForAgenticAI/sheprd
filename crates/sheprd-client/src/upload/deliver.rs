@@ -56,6 +56,7 @@ impl DeliveryDestination {
 /// Blocking: call only on a background worker. Accepts at most 256 paths;
 /// existing files or directories at the destination are never overwritten
 /// (`name (2).ext` is picked instead). Linux and macOS clients only.
+#[track_caller]
 pub fn deliver_to_host(
     target: &str,
     paths: &[PathBuf],
@@ -64,8 +65,9 @@ pub fn deliver_to_host(
     progress: impl FnMut(u64, u64),
 ) -> std::result::Result<Vec<String>, DeliveryError> {
     validate_target(target).map_err(DeliveryError::none)?;
+    let origin = crate::SshOrigin::here();
     deliver_to_host_with(paths, destination, cancelled, progress, |script| {
-        Ok(crate::ssh::command(target, script))
+        Ok(crate::ssh::command(origin, target, script))
     })
 }
 

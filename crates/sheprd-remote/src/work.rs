@@ -34,6 +34,7 @@ pub use reuse::pull_existing;
 /// The host of an app-kept Herdr 2 workspace. A custom Herdr 1 socket does
 /// not relocate the app's local core or files. This is deliberately
 /// separate from `Host::new`: a socket still cannot route Herdr 1 commands.
+#[track_caller]
 pub fn host_for_kept(
     target: &sheprd_client::ConnectTarget,
 ) -> Result<Host, crate::teleport::Error> {

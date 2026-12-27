@@ -42,8 +42,12 @@ impl CommandHost for Scripted {
                 } else {
                     SshLane::Quick
                 };
-                let (command, channel) =
-                    sheprd_client::ssh::shared_script_command(target, script, lane)?;
+                let (command, channel) = sheprd_client::ssh::shared_script_command_from(
+                    host.made_for.0,
+                    target,
+                    script,
+                    lane,
+                )?;
                 run(match channel {
                     Some(channel) => HostCommand::with_lease(command, channel),
                     None => HostCommand::new(command),
