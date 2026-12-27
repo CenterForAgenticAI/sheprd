@@ -90,8 +90,8 @@ class ReviewTest(unittest.TestCase):
         self.assert_held(self.reasons(text=commented), "a check")
 
     def test_a_removed_or_renamed_test_waits(self):
-        self.assert_held(self.reasons(text=BEFORE.replace("fn waits", "fn other")), "no longer has `waits`")
-        self.assert_held(self.reasons(text=BEFORE.replace("#[test]\n", "")), "fewer tests")
+        self.assert_held(self.reasons(text=BEFORE.replace("fn waits", "fn other")), "a function: `waits`")
+        self.assert_held(self.reasons(text=BEFORE.replace("#[test]\n", "")), "a function: `waits`")
 
     def test_a_skipped_test_waits(self):
         for added in ("#[ignore]\n", "#[ignore = \"flaky\"]\n", "#[cfg(unix)]\n", "#[should_panic]\n"):
@@ -122,7 +122,7 @@ class ReviewTest(unittest.TestCase):
         cases = BEFORE.replace("#[test]", "#[rstest]\n#[case(1, 3)]")
         self.write(TESTS, cases)
         self.base = self.commit()
-        self.assert_held(self.reasons(text=cases.replace("(1, 3)", "(1, 4)")), "changes or removes `#[case")
+        self.assert_held(self.reasons(text=cases.replace("(1, 3)", "(1, 4)")), "a function: `waits`")
 
     def test_changed_cases_over_several_lines_wait(self):
         for mark, path in (("#[case(\n    1,\n    3,\n)]", TESTS),
@@ -131,8 +131,8 @@ class ReviewTest(unittest.TestCase):
                 cases = BEFORE.replace("#[test]", mark)
                 self.write(path, cases)
                 self.base = self.commit()
-                self.assert_held(self.reasons(path, cases.replace("    3,\n", "    4,\n", 1)), "changes or removes `")
-                self.assert_held(self.reasons(path, cases.replace("    3,\n", "", 1)), "changes or removes `")
+                self.assert_held(self.reasons(path, cases.replace("    3,\n", "    4,\n", 1)), "a function: `waits`")
+                self.assert_held(self.reasons(path, cases.replace("    3,\n", "", 1)), "a function: `waits`")
 
     def test_a_check_with_a_bracket_or_quote_in_a_comment_is_read_whole(self):
         for comment in ("// 1) first", '// the "last', "// {"):
@@ -148,7 +148,37 @@ class ReviewTest(unittest.TestCase):
         self.base = self.commit()
         self.write(TESTS, BEFORE.replace("    let", "    assert!(ready());\n    let") + other.replace(
             "    assert!(ready());\n", ""))
-        self.assert_held(self.reasons(), "moves `assert!(ready());`")
+        self.assert_held(self.reasons(), "a check: `assert ! ( ready ( ) )")
+
+    def test_a_bracket_or_quote_in_a_literal_hides_nothing(self):
+        for literal in ("')'", "'\"'", "'\\''", "b'('", 'r#"a " ) "#', '") // "', "'\\u{29}'"):
+            with self.subTest(literal):
+                text = BEFORE.replace("wait(limit),", f"text.find({literal}),")
+                self.write(TESTS, text)
+                self.base = self.commit()
+                self.assertEqual(self.reasons(text=text.replace("limit = 1", "limit = 2")), [])
+                self.assert_held(self.reasons(text=text.replace("        3,", "        4,")), "a check")
+
+    def test_a_check_moved_and_wrapped_differently_waits(self):
+        other = "#[test]\nfn other() {\n    run();\n}\n"
+        self.write(TESTS, BEFORE + other)
+        self.base = self.commit()
+        check = BEFORE[BEFORE.index("    assert_eq!"):BEFORE.index("}\n")]
+        self.assert_held(self.reasons(text=BEFORE.replace(check, "") + other.replace(
+            "run();", "run();\n    assert_eq!(wait(limit), 3);")), "a check")
+
+    def test_a_function_put_between_a_test_and_its_attribute_waits(self):
+        self.assert_held(self.reasons(text=BEFORE.replace("#[test]\n", "#[test]\nfn empty() {}\n")),
+                         "a function: `waits`")
+
+    def test_every_attribute_on_a_line_counts(self):
+        text = BEFORE.replace("#[test]", "#[test] #[case(\n    1,\n    3,\n)]")
+        self.write(TESTS, text)
+        self.base = self.commit()
+        self.assert_held(self.reasons(text=text.replace("    3,\n)]", "    4,\n)]")), "a function: `waits`")
+
+    def test_code_it_cannot_read_waits(self):
+        self.assert_held(self.reasons(text=BEFORE + 'const A: &str = "open;\n'), "cannot read")
 
     def test_a_deleted_moved_or_linked_test_waits(self):
         (self.root / TESTS).unlink()

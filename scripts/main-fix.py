@@ -12,7 +12,6 @@ the same GitHub sign-in as this script.
 """
 
 import argparse
-from collections import Counter
 from datetime import datetime, timezone
 import difflib
 import json
@@ -45,14 +44,14 @@ TEST_FILE = re.compile(
     r"|ios/SheprdRemote(?:UI)?Tests/(?:[^/]+/)*\w+\.swift"
     r"|android/[^/]+/src/(?:test|androidTest)\w*/(?:[^/]+/)*\w+\.kt"
 )
-ASSERTION = re.compile(
-    r"\b(?:debug_)?assert\w*!|\bpanic!|\bunreachable!|\bmatches!|\.expect(?:_err)?\(|\.unwrap(?:_err)?\("
-    r"|\bXCTAssert\w*|\bXCTFail\b|\bXCTUnwrap\b|#expect\b|#require\b|\bassert\w*\s*[({]|\bfail\("
+# Rust, Swift and Kotlin alike, and nothing is dropped but white space.
+TOKEN = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|\b[bc]?r(?P<hashes>\#*)".*?"(?P=hashes)|\"{3}.*?\"{3}"""
+    r"""|"(?:\\.|[^"\\])*"|'(?:\\[^\n']+|\\'|[^\\'\n])'|\w+|\n|[^\S\n]+|.""",
+    re.DOTALL,
 )
-FUNCTION = re.compile(r"\b(?:fn|func|fun)\s+(`[^`]+`|\w+)")
-# Attributes carry a test's cases and the values they expect.
-ATTRIBUTE = re.compile(r"^(?:#!?\[|@[\w.:]+)", re.MULTILINE)
-TEST_MARK = re.compile(r"#\[(?:\w+::)*test\b|#\[(?:rstest|test_case)\b|@Test\b")
+CHECK = re.compile(
+    r"\w*assert\w*|panic|unreachable|matches|expect(?:_err)?|unwrap(?:_err)?|require|XCT\w+|fail\w*", re.IGNORECASE)
 # Ways to keep a test's name and assertions but not run them.
 WEAKENING = re.compile(
     r"#!?\[\s*(?:ignore|cfg|cfg_attr|should_panic|path|allow|expect)\b|\bcfg!\s*\(|\bcatch_unwind\b"
@@ -100,93 +99,96 @@ def state_file():
 # What may merge without a person.
 
 def code_lines(text):
-    """The lines that do something, without indentation or lines that are comments.
-
-    A comment after code stays: telling it from a `//` in a string takes a parser.
-    """
+    """The lines that do something, without indentation or lines that are comments."""
     lines = (line.strip() for line in text.splitlines())
     return [line for line in lines if line and not line.startswith("//")]
 
 
-def edits(old, new):
-    """The lines `new` removes and adds, in place: a moved line is both."""
-    removed, added = [], []
+def added_lines(old, new):
+    """The lines `new` adds, in place: one moved to another test is added there."""
     matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
-    for tag, start, end, new_start, new_end in matcher.get_opcodes():
-        if tag != "equal":
-            removed += old[start:end]
-            added += new[new_start:new_end]
-    return removed, added
+    return [line for tag, _, _, start, end in matcher.get_opcodes() if tag != "equal" for line in new[start:end]]
 
 
-def closing(text, end):
-    """Where the bracket at `end` closes; the end of `text` when it never does,
+def closing(tokens, start):
+    """The index after the bracket `tokens[start]` opens closes."""
+    depth = 0
+    for index in range(start, len(tokens)):
+        depth += (tokens[index] in "([{") - (tokens[index] in ")]}")
+        if depth == 0:
+            return index + 1
+    raise ValueError("a bracket never closes")
 
-    so that any later change is held. Without a bracket there, `end` itself.
-    """
-    if text[end:end + 1] not in ("(", "[", "{"):
-        return end
-    depth, quoted = 0, False
-    while end < len(text):
-        char = text[end]
-        if quoted and char == "\\":
-            end += 1
-        elif char == '"':
-            quoted = not quoted
-        elif not quoted and text.startswith("//", end):
-            # A bracket or quote in a comment closes nothing.
-            newline = text.find("\n", end)
-            if newline < 0:
-                break
-            end = newline
-        elif not quoted and char in "([{":
-            depth += 1
-        elif not quoted and char in ")]}":
-            depth -= 1
-            if depth == 0:
-                return end + 1
+
+def statement(tokens, index, ends):
+    """The whole statement around the check at `index`, with what is chained to it."""
+    start = index
+    while start and tokens[start - 1] not in ends:
+        start -= 1
+    end = index + 1
+    while tokens[end] not in "([{":
         end += 1
-    return len(text)
+    end = closing(tokens, end)
+    while end < len(tokens) and tokens[end] not in ends and tokens[end] not in ")]":
+        end = closing(tokens, end) if tokens[end] in "([" else end + 1
+    return " ".join(token for token in tokens[start:end] if token != "\n")
 
 
-def whole(pattern, lines):
-    """Everything `pattern` starts in `lines`, to its closing bracket's line.
+def units(path, text):
+    """What a test file promises, in order: each function with its attributes,
+    each other attribute, and each check with the function it is in.
 
-    A check or an attribute can span lines, with the value it wants on another.
+    Raises ValueError for text it cannot read.
     """
-    text = "\n".join(lines)
-    found = Counter()
-    for match in pattern.finditer(text):
-        start = text.rfind("\n", 0, match.start()) + 1
-        bracket = match.end() - 1 if text[match.end() - 1] in "([{" else match.end()
-        # To the end of its last line, for what is chained to it.
-        stop = text.find("\n", closing(text, bracket))
-        found["".join(text[start:stop if stop >= 0 else len(text)].split())] += 1
-    return found
+    tokens = [match[0] for match in TOKEN.finditer(text) if match[0] == "\n" or not match[0].isspace()]
+    if '"' in tokens:
+        raise ValueError("a string never closes")
+    # Only Rust ends its statements with something other than a new line.
+    ends = (";", "{", "}") if path.endswith(".rs") else (";", "{", "}", "\n")
+    found, attributes, function, index = [], [], None, 0
+    while index < len(tokens):
+        token = tokens[index]
+        following = tokens[index + 1:index + 3] + ["", ""]
+        if token == "@" or token == "#" and (following[0] == "[" or following[:2] == ["!", "["]):
+            end = index + 1
+            while end < len(tokens) and (tokens[end] in "!.:" or tokens[end][0].isalnum()):
+                end += 1
+            if end < len(tokens) and tokens[end] in "([":
+                end = closing(tokens, end)
+            attributes.append(" ".join(item for item in tokens[index:end] if item != "\n"))
+            index = end
+            continue
+        if token in ("fn", "func", "fun") and following[0] not in ("(", ""):
+            function = following[0]
+            found.append(("function", *attributes, function))
+            attributes = []
+        elif token in (";", "{", "}"):
+            found += [("attribute", item) for item in attributes]
+            attributes = []
+        if CHECK.fullmatch(token) and following[0] in ("!", "(", "{", "<"):
+            found.append(("check", function, statement(tokens, index, ends)))
+        index += 1
+    return found + [("attribute", item) for item in attributes]
+
+
+def broken_promise(path, before, after):
+    """The first unit of `before` that `after` lacks or has in another order."""
+    rest = iter(units(path, after))
+    # `in` reads on from the last match, so order counts.
+    return next((unit for unit in units(path, before) if unit not in rest), None)
 
 
 def file_reasons(path, before, after):
     """Why a changed test file (`before` is None for a new one) needs a person."""
-    new = code_lines(after)
-    old = code_lines(before or "")
     reasons = []
-    removed, added = edits(old, new)
-    if weak := next((line for line in added if WEAKENING.search(line)), None):
+    if weak := next((line for line in added_lines(code_lines(before or ""), code_lines(after))
+                     if WEAKENING.search(line)), None):
         reasons.append(f"{path} may skip or loosen a test: `{weak[:120]}`")
-    # The rest compares what a file has, not where: moving a check or an
-    # attribute can take it from the test it belongs to.
-    if moved := next((line for line in added if line in removed and any(
-            pattern.search(line) for pattern in (ASSERTION, ATTRIBUTE, FUNCTION, WEAKENING))), None):
-        reasons.append(f"{path} moves `{moved[:120]}`")
-    gone = Counter(FUNCTION.findall("\n".join(old))) - Counter(FUNCTION.findall("\n".join(new)))
-    if gone:
-        reasons.append(f"{path} no longer has `{next(iter(gone))}`")
-    if len(TEST_MARK.findall("\n".join(new))) < len(TEST_MARK.findall("\n".join(old))):
-        reasons.append(f"{path} has fewer tests")
-    if changed := whole(ATTRIBUTE, old) - whole(ATTRIBUTE, new):
-        reasons.append(f"{path} changes or removes `{next(iter(changed))[:120]}`")
-    if changed := whole(ASSERTION, old) - whole(ASSERTION, new):
-        reasons.append(f"{path} changes or removes a check: `{next(iter(changed))[:120]}`")
+    try:
+        if broken := broken_promise(path, before or "", after):
+            reasons.append(f"{path} changes, moves or removes a {broken[0]}: `{broken[-1][:120]}`")
+    except (ValueError, IndexError):
+        reasons.append(f"{path} has code this script cannot read")
     return reasons
 
 
