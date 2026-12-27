@@ -23,7 +23,7 @@ pub enum Origin {
 /// no worktree metadata to, where `checkout` is then the workspace directory
 /// and the worker asks Git, on the host that has it, which repository it
 /// belongs to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Input {
     pub checkout: Option<String>,
     pub repo_key: Option<String>,

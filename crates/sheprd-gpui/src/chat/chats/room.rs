@@ -123,7 +123,7 @@ struct Aside {
     discarded_remote: Option<bool>,
 }
 
-fn thread(pane: &ChatPane) -> Option<ThreadId> {
+pub(super) fn thread(pane: &ChatPane) -> Option<ThreadId> {
     pane.session
         .transcript()
         .thread

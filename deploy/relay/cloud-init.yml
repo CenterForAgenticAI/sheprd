@@ -15,7 +15,8 @@
 # leaves the running relay alone and exits non-zero.
 #
 # The dashboard login and the listen token are written to
-# /root/sheprd-relay-login.txt (0600).
+# /root/sheprd-relay-login.txt (0600), and the token Prometheus needs to
+# /opt/sheprd-relay/metrics/token.
 
 package_update: true
 packages: [docker.io, docker-compose-v2, ufw, curl, jq]
@@ -72,8 +73,14 @@ write_files:
         # block an address for 15 minutes anyway.
         token=$(head -c 32 /dev/urandom | base64 | tr -d '/+=\n')
         printf 'RELAY_DASHBOARD_TOKEN=%s\n' "$token" > .env
-        # Compose publishes the metrics port on the host's loopback only.
-        printf 'RELAY_METRICS_UNAUTHENTICATED=1\n' >> .env
+        # /metrics answers only to this token, here and over HTTPS. It is
+        # for a Prometheus alone, so it gets no line in the login file.
+        mkdir -p metrics
+        if [ ! -s metrics/token ]; then
+          metrics_token=$(head -c 32 /dev/urandom | base64 | tr -d '/+=\n')
+          printf '%s\n' "$metrics_token" > metrics/token
+        fi
+        printf 'RELAY_METRICS_TOKEN_FILE=/metrics/token\n' >> .env
         printf 'https://%s/dashboard\naccess token: %s\n' "$domain" "$token" > /root/sheprd-relay-login.txt
         # Split like the domain's sentinel above. printf is a builtin, so
         # the token reaches no process's arguments.
@@ -105,8 +112,8 @@ write_files:
       mkdir -p quic
       chown 65532:65532 quic
       chmod 700 quic
-      # The metrics token, once the operator makes one (README.md,
-      # Monitoring), is private to the same user.
+      # The metrics token (README.md, Monitoring) is private to the same
+      # user.
       mkdir -p metrics
       chown -R 65532:65532 metrics
       chmod -R u=rwX,go= metrics

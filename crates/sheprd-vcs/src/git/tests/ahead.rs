@@ -274,9 +274,9 @@ fn a_finished_action_asks_again_at_the_next_scan() {
     let now = Instant::now();
     let listed = [input("feature")];
     cache.record(input("feature"), None, now + PROBE_REFRESH);
-    cache.schedule(&listed, true, now);
+    cache.schedule(listed.iter(), now);
     assert_eq!(cache.next(), None);
     cache.expire(&input("feature"), now);
-    cache.schedule(&listed, true, now);
+    cache.schedule(listed.iter(), now);
     assert_eq!(cache.next(), Some(input("feature")));
 }

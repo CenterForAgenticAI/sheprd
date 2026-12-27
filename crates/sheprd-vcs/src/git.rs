@@ -27,7 +27,7 @@ use sheprd_github::{
     pull_request::{Input, clean, local_checkout, run, run_bytes},
 };
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     process::Command,
     sync::{
         Arc,
@@ -298,13 +298,14 @@ impl Git {
             self.due = Some(now);
             changed = true;
         }
-        let Some(input) = self.input.clone() else {
-            return changed;
-        };
-        if refresh && self.waiting.is_none() && !self.busy && self.due.is_some_and(|due| now >= due)
+        if refresh
+            && self.waiting.is_none()
+            && !self.busy
+            && self.due.is_some_and(|due| now >= due)
+            && let Some(input) = &self.input
         {
             self.due = None;
-            self.waiting = Some((input, Job::Status));
+            self.waiting = Some((input.clone(), Job::Status));
         }
         changed
     }
@@ -369,29 +370,35 @@ impl Git {
         refresh: bool,
         now: Instant,
     ) {
-        let mut listed = Vec::new();
-        for input in inputs.into_iter().take(CACHE_LIMIT) {
-            if !listed.contains(&input) {
-                listed.push(input);
-            }
-        }
-        self.probes.retain(|probe| listed.contains(&probe.input));
-        self.queue.retain(|input| listed.contains(input));
+        // Prune on every tick, even between scans. Share one borrowed index
+        // across both caches and both queues, keeping scan order separate.
+        let inputs: Vec<_> = inputs.into_iter().take(CACHE_LIMIT).collect();
         let scan = refresh && self.next_scan.is_none_or(|next| now >= next);
-        // Unlike the status above, the focused checkout has no refresh of its
-        // own here, and may not be listed at all.
-        let mut tracked = listed.clone();
-        if let Some(input) = self.input.as_ref().filter(|input| !listed.contains(input)) {
-            tracked.push(input.clone());
+        // For a handful of rows a linear search costs less than hashing
+        // every key. A scan also needs the index to deduplicate the queue.
+        if !scan && inputs.len() < 8 {
+            self.retain_listed(|input| inputs.contains(input));
+            return;
         }
-        self.ahead.schedule(&tracked, scan && self.read_ahead, now);
+        let mut listed: HashSet<_> = inputs.iter().collect();
+        self.retain_listed(|input| listed.contains(input));
         if !scan {
             return;
         }
         self.next_scan = Some(now + SCAN_INTERVAL);
-        for input in listed {
+        let focused = self.input.as_ref().filter(|input| !listed.contains(*input));
+        // Repeated checkouts take only their first place in either queue.
+        let ordered: Vec<_> = inputs
+            .iter()
+            .filter(|input| listed.remove(*input))
+            .collect();
+        if self.read_ahead {
+            self.ahead
+                .schedule(ordered.iter().copied().chain(focused), now);
+        }
+        for input in ordered {
             // The focused checkout is counted by its own status refresh.
-            if self.input.as_ref() == Some(&input) || self.queue.contains(&input) {
+            if self.input.as_ref() == Some(input) || self.queue.contains(input) {
                 continue;
             }
             // A dirty-only answer is stale once counts are wanted; a failure
@@ -399,15 +406,23 @@ impl Git {
             if self
                 .probes
                 .iter()
-                .find(|probe| probe.input == input)
+                .find(|probe| probe.input == *input)
                 .is_none_or(|probe| {
                     now >= probe.due
                         || self.counted && matches!(probe.answer, Some(Answer::Dirty(_)))
                 })
             {
-                self.queue.push_back(input);
+                self.queue.push_back(input.clone());
             }
         }
+    }
+
+    fn retain_listed(&mut self, listed: impl Fn(&Input) -> bool) {
+        self.probes.retain(|probe| listed(&probe.input));
+        self.queue.retain(&listed);
+        // Only the ahead cache also tracks an unlisted focused checkout.
+        self.ahead
+            .retain(|input| self.input.as_ref() == Some(input) || listed(input));
     }
 
     /// Whether the checkout's answer changed, or is its first.

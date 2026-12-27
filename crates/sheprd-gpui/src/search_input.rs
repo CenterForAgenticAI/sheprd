@@ -280,6 +280,27 @@ impl SearchInput {
         cx.notify();
     }
 
+    /// The scroll that keeps `caret` in view in a field `width` wide, for a
+    /// shaped line of `line_width`.
+    fn scroll_for(&self, caret: Pixels, line_width: Pixels, width: Pixels) -> Pixels {
+        let visible_width = (width - px(1.)).max(px(0.));
+        let empty = self.text().is_empty();
+        // Right to left, a line that fits sets against the field's right, its
+        // start, and so does a placeholder however long, so the caret after
+        // it stays at that edge.
+        if crate::direction::is_rtl() && (empty || line_width < visible_width) {
+            return line_width - visible_width;
+        }
+        if empty {
+            return px(0.);
+        }
+        self.scroll
+            .min((line_width - visible_width).max(px(0.)))
+            .min(caret)
+            .max(caret - visible_width)
+            .max(px(0.))
+    }
+
     fn mouse_index(&self, position: Point<Pixels>) -> usize {
         match (&self.layout, self.bounds) {
             (Some(line), Some(bounds)) if !self.edit.text.is_empty() => {
@@ -501,13 +522,12 @@ impl EntityInputHandler for SearchInput {
         &mut self,
         range: Range<usize>,
         _: Bounds<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let line = self.layout.as_ref()?;
         let bounds = self.bounds?;
-        // An empty field's layout is the placeholder's, which can read the
-        // other way: the input method's box is the caret where text starts.
+        // An empty field's caret waits where text starts, whatever its
+        // laid-out placeholder reads: the input method's box is there.
         if self.text().is_empty() {
             let x = match crate::direction::is_rtl() {
                 false => bounds.left(),
@@ -518,8 +538,40 @@ impl EntityInputHandler for SearchInput {
                 point(x, bounds.bottom()),
             ));
         }
+        // The platform can ask mid-composition, right after the marked
+        // text arrived and before the next frame relaid the field, so the
+        // laid-out carets may be gone; shape the display text now instead
+        // of answering nothing, which the platform reads as the screen's
+        // origin and opens the candidate window there. The layout is kept
+        // until the next edit, as Wayland asks once per composed character.
+        let carets = match self.layout.take() {
+            Some(carets) => carets,
+            None => {
+                let text = if self.masked {
+                    "*".repeat(self.text().chars().count())
+                } else {
+                    self.text().to_owned()
+                };
+                let run = TextRun {
+                    len: text.len(),
+                    font: self.font.font(),
+                    color: rgb(self.theme.foreground).into(),
+                    ..Default::default()
+                };
+                let line =
+                    window
+                        .text_system()
+                        .shape_line(text.into(), px(self.font.size), &[run], None);
+                let carets = Carets::new(&line.text, &line);
+                // The scroll is still the previous text's, or placeholder's.
+                let caret = carets.x(self.shown(self.edit.cursor));
+                self.scroll = self.scroll_for(caret, line.width, bounds.size.width);
+                carets
+            }
+        };
         let range = byte_range(self.text(), range);
-        let extent = line.extent(self.shown(range.start)..self.shown(range.end));
+        let extent = carets.extent(self.shown(range.start)..self.shown(range.end));
+        self.layout = Some(carets);
         let x = |x| {
             (bounds.left() + x - self.scroll)
                 .max(bounds.left())
@@ -659,7 +711,7 @@ impl Render for SearchInput {
                         };
                         let run = TextRun {
                             len: text.len(),
-                            font: window.text_style().font(),
+                            font: input.font.font(),
                             color: rgb(if placeholder {
                                 input.theme.muted
                             } else {
@@ -723,7 +775,6 @@ impl Render for SearchInput {
                     },
                     move |bounds, line, window, cx| {
                         painter.update(cx, |input, cx| {
-                            let visible_width = (bounds.size.width - px(1.)).max(px(0.));
                             let carets = Carets::new(&line.text, &line);
                             let rtl = crate::direction::is_rtl();
                             // An empty field's caret waits where text starts.
@@ -732,22 +783,7 @@ impl Render for SearchInput {
                                 (true, true) => line.width,
                                 (false, _) => carets.x(input.shown(input.edit.cursor)),
                             };
-                            input.scroll = input
-                                .scroll
-                                .min((line.width - visible_width).max(px(0.)))
-                                .min(caret)
-                                .max(caret - visible_width)
-                                .max(px(0.));
-                            if input.text().is_empty() {
-                                input.scroll = px(0.);
-                            }
-                            // Right to left, a line that fits sets against
-                            // the field's right, its start, and so does a
-                            // placeholder however long, so the caret after
-                            // it stays at that edge.
-                            if rtl && (input.text().is_empty() || line.width < visible_width) {
-                                input.scroll = line.width - visible_width;
-                            }
+                            input.scroll = input.scroll_for(caret, line.width, bounds.size.width);
                             let origin = point(bounds.left() - input.scroll, bounds.top());
                             window.handle_input(
                                 &input.focus,
