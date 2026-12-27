@@ -311,7 +311,13 @@ impl Checkouts {
                     Instant::now() + HOST_DEADLINE
                 };
                 let recovered = if answering && Instant::now() < deadline {
-                    renamed::resolve(&target, &folders, snapshot.as_deref(), deadline)
+                    renamed::resolve(
+                        &target,
+                        &folders,
+                        snapshot.as_deref(),
+                        &known_recovered,
+                        deadline,
+                    )
                 } else {
                     // Not asked, so what was found before still stands.
                     still_recovered(known_recovered, &folders)
@@ -394,15 +400,15 @@ fn probe_local(cwd: &str) -> Answer {
     }
 }
 
-/// The recoveries in `known` of folders that did not answer.
+/// The recoveries in `known` that no answer in `folders` contradicts.
 fn still_recovered(
     mut known: HashMap<String, FolderCheckout>,
     folders: &[Answer],
 ) -> HashMap<String, FolderCheckout> {
-    known.retain(|cwd, _| {
+    known.retain(|cwd, kept| {
         folders
             .iter()
-            .any(|answer| answer.cwd == *cwd && matches!(answer.identity, Lookup::Unavailable))
+            .any(|answer| answer.cwd == *cwd && renamed::stands(kept, &answer.identity))
     });
     known
 }
