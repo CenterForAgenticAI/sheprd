@@ -721,8 +721,16 @@ fn sign_out_stops_every_workspace_even_during_a_blocked_call() {
     std::fs::create_dir(&other).unwrap();
     let mut idle = host.handler("codex".into(), root.path().into());
     let mut active = second.handler("codex".into(), other.clone());
-    assert_eq!(idle.tools().len(), 1);
-    assert_eq!(active.tools().len(), 1);
+    // A listing leaves out a server that takes over a second to start, as on
+    // a busy computer; a later one has it.
+    for handler in [&mut idle, &mut active] {
+        let start = Instant::now();
+        while handler.tools().is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(handler.tools().len(), 1);
+    }
     let call = thread::spawn(move || {
         active.call_value(Call {
             name: "local__wait".into(),
