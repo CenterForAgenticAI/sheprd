@@ -166,9 +166,23 @@ def condition(tokens, index, language):
 
 def closing_line(tokens, end, ends):
     """The index where the statement at `end` ends, past any brackets in it."""
-    while end < len(tokens) and tokens[end] not in (";", "}") and not (tokens[end] == "\n" and "\n" in ends):
+    while end < len(tokens) and tokens[end] not in (";", "}"):
+        if tokens[end] == "\n" and "\n" in ends:
+            after = next((token for token in tokens[end:] if token != "\n"), "")
+            if tokens[end - 1] not in "\n=,&|+-.?:" and after not in (".", "?", "&", "|", "else"):
+                break
         end = closing(tokens, end) if tokens[end] in "([{" else end + 1
     return end
+
+
+def is_test(language, name, attributes, parameters):
+    """Whether the runner calls this function; any other one is a helper."""
+    marks = [item.replace(" ", "") for item in attributes]
+    if language == "rs":
+        return any(re.match(r"#\[(?:\w+::)*(?:test|rstest|test_case)\b", mark) for mark in marks)
+    if any(re.match(r"@(?:\w+\.)*(?:Test|ParameterizedTest)\b", mark) for mark in marks):
+        return True
+    return language == "swift" and name.startswith("test") and parameters == ["(", ")"]
 
 
 def helper(tokens, index, ends):
@@ -225,7 +239,7 @@ def units(path, text):
         if token in ("fn", "func", "fun") and following[0] not in ("(", ""):
             function = following[0]
             found.append(("function", *attributes, function))
-            if not re.match("`?test", function) and not any(re.search("test", item, re.I) for item in attributes):
+            if not is_test(language, function, attributes, tokens[index + 2:index + 4]):
                 found.append(("helper", function, helper(tokens, index, ends)))
             attributes = []
         elif token in (";", "{", "}"):
@@ -239,7 +253,7 @@ def units(path, text):
             if not blocks:
                 raise ValueError("a block closes twice")
             closed = blocks.pop()
-        if token in ("const", "static") and function is None and following[0] != "fn":
+        if token in ("const", "static") and following[0] not in ("fn", "func", "fun"):
             found.append(("constant", joined(tokens[index:closing_line(tokens, index, ends)])))
         if token in BRANCHES[language] and following[0] != ":" and tokens[index - 1:index] != ["#"]:
             found.append(("condition", function, condition(tokens, index, language)))

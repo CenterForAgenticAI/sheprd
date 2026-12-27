@@ -234,6 +234,19 @@ class ReviewTest(unittest.TestCase):
         self.held_edit("android/app/src/test/kotlin/org/ATest.kt", kotlin, "wait(1)", "3", "a helper")
         swift = "private func got() -> Int {\n    wait(1)\n}\nfunc testWaits() {\n    run(1)\n}\n"
         self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "wait(1)", "3", "a helper")
+        self.held_edit(TESTS, BEFORE + "const WANT: u8 = 3;\n", "u8 = 3", "u8 = 4", "a constant")
+
+    def test_a_helper_named_like_a_test_is_still_one(self):
+        self.held_edit(TESTS, "#[cfg(test)]\nfn test_got() -> u8 {\n    wait(1)\n}\n" + BEFORE, "wait(1)", "3", "a helper")
+        swift = "func testGot(_ at: Int) -> Int {\n    wait(at)\n}\n"
+        self.held_edit("ios/SheprdRemoteTests/ATests.swift", swift, "wait(at)", "3", "a helper")
+
+    def test_a_kotlin_helper_over_several_lines_is_read_whole(self):
+        path = "android/app/src/test/kotlin/org/ATest.kt"
+        text = "class A {\n    fun got() =\n        wait(1)\n            .also { run(2) }\n            .value()\n}\n"
+        for old, new in (("wait(1)", "3"), ("run(2)", "run(3)"), ("value()", "other()")):
+            with self.subTest(old):
+                self.held_edit(path, text, old, new, "a helper")
 
     def test_code_it_cannot_read_waits(self):
         self.assert_held(self.reasons(text=BEFORE + 'const A: &str = "open;\n'), "cannot read")
